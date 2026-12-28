@@ -2654,7 +2654,8 @@ class StationaryCombustionExtractor:
                 if field_id in DOCUMENT_FIELDS:
                     header = document_values.get(field_id)
                     own = self._record_own_value(field_id, record)
-                    if field_id == "facility_name" and own is None and record is not None:
+                    if field_id == "facility_name" and own is None and record is not None \
+                            and (header is None or header.last_resort):  # the document names no facility of its own
                         own = self._run_log_location(rows, record)
                     if field_id == "facility_name" and header is not None and header.last_resort and record is not None \
                             and record.extra.get("address") is not None:

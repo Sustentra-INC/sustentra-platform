@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from backend.app.services import ai_first_extraction as af
+from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.tests.services.test_ai_first_extraction import ELEC, FakeAI, aliases, by, rd, run
 
 DOUBLE = af.POSSIBLE_DOUBLE_COUNT
@@ -17,7 +18,7 @@ LINES = (("Cedar Works", "QA-700101", "110,200"), ("Cedar Works", "QA-700102", "
          ("Birch Yard", "QB-880201", "60,000"), ("Birch Yard", "QB-880202", "95,510"))
 CEDAR, BIRCH, GRAND = "155,510", "155,510", "311,020"  # two sites with equal figures
 TOTAL_ROWS = [(2, f"Cedar Works usage {CEDAR} kWh"), (2, f"Birch Yard usage {BIRCH} kWh"),
-              (2, f"All usage {GRAND} kWh"), (2, "Ash Depot usage 7,777 kWh")]
+              (2, f"All locations {GRAND} kWh"), (2, "Ash Depot usage 7,777 kWh")]
 
 
 def bill(lines: tuple[tuple[str, str, str], ...] = LINES, account: bool = True) -> list[tuple[int, str]]:
@@ -99,14 +100,14 @@ def test_a_subtotal_per_site_and_a_grand_total_over_two_sites_of_equal_figures()
     rows = bill()
     result = read(rows, total(rows, f"Cedar Works usage {CEDAR} kWh", CEDAR, "Cedar Works", start=False),
                   total(rows, f"Birch Yard usage {BIRCH} kWh", BIRCH, "Birch Yard"),
-                  total(rows, f"All usage {GRAND} kWh", GRAND, start=False))
+                  total(rows, f"All locations {GRAND} kWh", GRAND, start=False))
     assert result["record_count"] == 4
     assert sorted(shown(result)) == [(45.31, False), (60.0, False), (95.51, False), (110.2, False)]
 
 
 def test_a_grand_total_stays_when_the_document_prints_no_account() -> None:
     rows = bill(account=False)
-    result = read(rows, total(rows, f"All usage {GRAND} kWh", GRAND, start=False))
+    result = read(rows, total(rows, f"All locations {GRAND} kWh", GRAND, start=False))
     assert result["record_count"] == 5 and all(flag for _, flag in shown(result))
 
 
@@ -117,12 +118,13 @@ def test_a_sum_that_is_not_exact_keeps_and_flags_every_record() -> None:
     assert result["record_count"] == 3 and all(flag for _, flag in shown(result))
 
 
-def test_a_total_missing_its_start_flags_the_lines_both_readers_found() -> None:
+def test_a_doubtful_total_flags_itself_and_not_the_lines_both_readers_found() -> None:
     lines = (LINES[0], ("Cedar Works", "QA-700102", "45,311"))
     rows = bill(lines)
     both = [record(rows, k, k, s, m) for s, m, k in lines]
     result = read(rows, *both, total(rows, f"Cedar Works usage {CEDAR} kWh", CEDAR, "Cedar Works", start=False))
-    assert result["record_count"] == 3 and all(flag for _, flag in shown(result))
+    assert result["record_count"] == 3
+    assert sorted(shown(result)) == [(45.311, False), (110.2, False), (155.51, True)]
 
 
 def test_a_site_with_one_line_keeps_the_repeat_beside_it() -> None:
@@ -131,8 +133,8 @@ def test_a_site_with_one_line_keeps_the_repeat_beside_it() -> None:
     both = [record(rows, k, k, s, m) for s, m, k in lines]
     result = read(rows, *both, total(rows, "Ash Depot usage 7,777 kWh", "7,777", "Ash Depot", start=False),
                   total(rows, f"Cedar Works usage {CEDAR} kWh", CEDAR, "Cedar Works"))
-    assert result["record_count"] == 4  # one line and its repeat: both stay and are flagged
-    assert sorted(shown(result)) == [(7.777, True), (7.777, True), (45.31, False), (110.2, False)]
+    assert result["record_count"] == 4  # one line and its repeat: both stay, the repeat flagged
+    assert sorted(shown(result)) == [(7.777, False), (7.777, True), (45.31, False), (110.2, False)]
 
 
 def test_a_third_meter_that_happens_to_equal_the_sum_is_a_line() -> None:
@@ -163,3 +165,173 @@ def test_a_decision_on_a_line_keeps_no_total() -> None:
     result = read(ONE_SITE, total(ONE_SITE, f"Cedar Works usage {CEDAR} kWh", CEDAR, "Cedar Works", start=False),
                   decisions=decisions)
     assert result["record_count"] == 2
+
+
+# --- the document itself must print the figure as a total -----------------------------------------------------------
+
+def combined(records: list[tuple[str, str | None, str | None, float]], printed: list[str],
+             decisions: Any = ()) -> dict[str, Any]:
+    """``combine`` on records given as (who read it, site, meter, MWh), with the document's lines as ``printed``."""
+
+    targets = ExtractionTargetService().get_targets_for_canonical_type(ELEC)
+    names = {t["field_id"] for t in targets}
+    ai: list[af.AiRecord] = []
+    rules: list[dict[str, Any]] = []
+    for index, (who, site, meter, quantity) in enumerate(records, start=1):
+        values = {"facility_name": site, "meter_number": meter, "activity_quantity": quantity,
+                  "service_period_start": "2025-07-01", "service_period_end": "2025-07-31"}
+        where = {"source_reference_id": f"s{index}"}
+        if who in ("ai", "both"):
+            record = af.AiRecord()
+            for name, value in values.items():
+                if value is not None:
+                    raw = f"{round(value * 1000):,}" if name == "activity_quantity" else str(value)
+                    record.add(af.Value(name, raw, value, "MWh" if name == "activity_quantity" else None,
+                                        where, 0.6, True))
+            ai.append(record)
+        if who in ("rule", "both"):
+            rules += [{"field_name": name, "normalized_value": values.get(name), "raw_value": values.get(name),
+                       "unit": "MWh" if name == "activity_quantity" else None, "confidence": 0.9,
+                       "source_reference": where, "validation_flags": [], "record_index": index}
+                      for name in names]
+    read_ = af.Read(kinds=[("electricity_bill", "", "")], spec=af.ELECTRICITY, records=ai)
+    reader = af.AiFirstExtraction.__new__(af.AiFirstExtraction)
+    result, counts, *_ = reader.combine(read_, {"items": rules}, targets, ELEC, [], af.ELECTRICITY, accounts=("a1",),
+                                        decisions=decisions, printed=printed)
+    return {**result, "left_out": counts.left_out}
+
+
+METERED = [("both", "Cedar Works", "QA-1", 12.0), ("both", "Cedar Works", "QA-2", 8.0),
+           ("ai", "Cedar Works", None, 20.0)]
+
+
+@pytest.mark.parametrize("line", [
+    "Total 20,000 kWh", "Subtotal | 20,000", "All meters 20,000", "Cedar Works usage 20,000",
+    "Cedar Works consumption (kWh) 20,000", "Cedar Works usage: 20,000 kWh", "Total (MWh) 20",
+])
+def test_a_figure_printed_as_a_total_is_left_out(line: str) -> None:
+    assert combined(METERED, [line])["record_count"] == 2
+
+
+@pytest.mark.parametrize("line", [
+    "Cedar Works | 20,000 kWh", "Cedar Works yard lights 20,000 kWh", "QA-2 total 20,000 kWh", "Total due $20,000",
+    "Total amount 20,000", "Cedar Works usage charge 20,000 kWh at 0.1", "Birch Yard usage 20,000", "Total 120,000",
+])
+def test_a_figure_not_printed_as_a_total_keeps_the_record_flagged(line: str) -> None:
+    result = combined(METERED, [line])
+    assert result["record_count"] == 3
+    assert sorted(shown(result)) == [(8.0, False), (12.0, False), (20.0, True)]
+
+
+def test_random_bills_with_no_printed_total_lose_no_line() -> None:
+    import random
+
+    for seed in range(600):
+        draw = random.Random(seed)
+        lines: list[tuple[str, str | None, str | None, float]] = []
+        for site in ["Cedar Works", "Birch Yard", "Ash Depot"][:draw.randint(1, 3)]:
+            for n in range(draw.randint(1, 4)):
+                loose = draw.random() < 0.3
+                who = draw.choice(["ai", "both"] if loose else ["both", "rule"])
+                quantity = float(draw.choice([0, draw.randint(1, 30), -draw.randint(1, 9)]))
+                lines.append((who, site, None if loose else f"{site[0]}-{n}", quantity))
+        printed = [f"{site} | {meter or ''} | {round(q * 1000):,} kWh" for _, site, meter, q in lines]
+        assert combined(lines, printed)["left_out"] == [], seed
+
+
+@pytest.mark.parametrize("decision", [
+    {"field_name": "facility_name", "normalized_value": None, "record_key": "r1:2025-07-01..2025-07-31"},
+    {"field_name": "service_period_end", "normalized_value": "2025-07-30", "record_key": "r3:Cedar:..2025-07-30"},
+    {"field_name": "activity_quantity", "normalized_value": 19.0, "record_key": "r3:Cedar_Works:..2025-07-31"},
+    None,
+])
+def test_a_decision_that_may_be_the_totals_keeps_it(decision: dict[str, Any] | None) -> None:
+    made = [{"review_decision_id": "d1", "decision": "accepted", "candidate_snapshot": decision}]
+    result = combined(METERED, ["Total 20,000 kWh"], decisions=made)
+    assert result["record_count"] == 3 and (20.0, True) in shown(result)
+
+
+def test_a_decision_saved_while_the_ai_is_reading_counts() -> None:
+    saved: list[dict[str, Any]] = []
+
+    class Late(FakeAI):
+        def structured(self, **kwargs: Any) -> Any:
+            saved.append({"review_decision_id": "d1", "decision": "accepted", "candidate_snapshot": {
+                "field_name": "activity_quantity", "normalized_value": 155.51}})
+            return super().structured(**kwargs)
+
+    reply = {"document_kind": "electricity_bill", "kind_quote": "Electricity Bill", "kind_line": "L1",
+             "document_values": [], "records": [
+                 total(ONE_SITE, f"Cedar Works usage {CEDAR} kWh", CEDAR, "Cedar Works", start=False)]}
+    original = af.AiFirstExtraction.run
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(af.AiFirstExtraction, "run",
+                      lambda self, **kw: original(self, **kw, decisions=lambda: list(saved)))
+        outcome, _ = run(ELEC, ONE_SITE, Late(reply))
+    assert outcome.outcome.result["record_count"] == 3
+
+
+def test_the_summary_names_the_figure_left_out() -> None:
+    reply = {"document_kind": "electricity_bill", "kind_quote": "Electricity Bill", "kind_line": "L1",
+             "document_values": [], "records": [
+                 total(ONE_SITE, f"Cedar Works usage {CEDAR} kWh", CEDAR, "Cedar Works")]}
+    outcome, _ = run(ELEC, ONE_SITE, FakeAI(reply))
+    summary = next(w for w in outcome.outcome.warnings if w.startswith(af.SUMMARY))
+    assert "dropped 1 (printed_total 1)" in summary and f"{CEDAR} (155.51 MWh), Cedar Works" in summary
+
+
+def test_twelve_months_and_an_annual_total_leave_the_months_unflagged() -> None:
+    targets = ExtractionTargetService().get_targets_for_canonical_type(ELEC)
+    months = []
+    for month in range(1, 13):
+        record = af.AiRecord()
+        for name, value in (("facility_name", "Cedar Works"), ("activity_quantity", 10.0),
+                            ("service_period_start", f"2025-{month:02d}-01"),
+                            ("service_period_end", f"2025-{month:02d}-28")):
+            record.add(af.Value(name, str(value), value, "MWh" if name == "activity_quantity" else None,
+                                {"source_reference_id": f"m{month}-{name}"}, 0.6, True))
+        months.append(record)
+    rules = [{"field_name": name, "normalized_value": record.get(name), "raw_value": record.get(name),
+              "unit": "MWh" if name == "activity_quantity" else None, "confidence": 0.9,
+              "source_reference": {}, "validation_flags": [], "record_index": index}
+             for index, record in enumerate(months, start=1) for name in record.values]
+    year = af.AiRecord()
+    for name, value in (("facility_name", "Cedar Works"), ("activity_quantity", 120.0),
+                        ("service_period_end", "2025-12-28")):
+        year.add(af.Value(name, str(value), value, "MWh" if name == "activity_quantity" else None,
+                          {"source_reference_id": f"y-{name}"}, 0.6, True))
+    read_ = af.Read(kinds=[("electricity_bill", "", "")], spec=af.ELECTRICITY, records=[*months, year])
+    result, *_ = af.AiFirstExtraction.__new__(af.AiFirstExtraction).combine(
+        read_, {"items": rules}, targets, ELEC, [], af.ELECTRICITY, printed=["Total 120"])
+    assert [flag for _, flag in shown(result)].count(True) == 1 and result["record_count"] == 13
+
+
+# --- labels and locations (the reading gaps) ------------------------------------------------------------------------
+
+def test_a_run_log_location_does_not_replace_the_facility_the_document_names(tmp_path: Any) -> None:
+    from backend.app.services.parser_service import ParserService
+    from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
+
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-FUELQTY")
+    log = ("Facility: Quill Harbour Plant\nDate,Generator ID,Location,Run hours,Diesel used (gal)\n"
+           "2025-01-03,GEN-7,Parts Warehouse,0.5,3\n2025-02-03,GEN-7,Parts Warehouse,0.5,4\n")
+    path = tmp_path / "log.csv"
+    path.write_text(log)
+    parsed = ParserService().parse_document(path, "D", "R")
+    found = StationaryCombustionExtractor().extract(parsed, targets, "E").candidates
+    names = {c["normalized_value"] for c in found if c["field_name"] == "facility_name"}
+    assert names == {"Quill Harbour Plant"}
+
+
+def test_a_label_under_generator_is_no_generator(tmp_path: Any) -> None:
+    from backend.app.services.extraction_candidate_service import ExtractionCandidateService
+    from backend.app.services.parser_service import ParserService
+
+    path = tmp_path / "statement.txt"
+    path.write_text("Certificate retirement statement\nExample Attribute Registry (EXAR)\n"
+                    "Generator\nGenerator location\nRegistry account\nAccount status\nOPEN\n")
+    parsed = ParserService().parse_document(path, "D", "R")
+    targets = [t for t in ExtractionTargetService().get_targets_for_canonical_type("CT-S2-EAC")
+               if t["field_id"] == "generating_facility"]
+    found = ExtractionCandidateService().generate_candidates(parsed, targets, evidence_id="E")
+    assert [c["raw_value"] for c in found] == [None]

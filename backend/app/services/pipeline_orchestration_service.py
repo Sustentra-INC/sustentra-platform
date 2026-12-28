@@ -868,7 +868,7 @@ class PipelineOrchestrationService:
                         parser_output=parser_output, rule_result=halted_rules, targets=extraction_targets,
                         canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
                         engagement_id=engagement_id, started=started, fallback=lambda: AssistOutcome(halted_rules),
-                        progress=read_scope, decisions=self._decisions_on(resolved_document_id))
+                        progress=read_scope, decisions=lambda: self._decisions_on(resolved_document_id))
                     if halted_first.outcome.result.get("halt_reason"):
                         warnings.extend(halted_first.outcome.warnings)
                         halted_reading = bool(halted_first.outcome.reading)  # the next pass finishes the read
@@ -921,7 +921,7 @@ class PipelineOrchestrationService:
                             parser_output=parser_output, rule_result=extraction_result, targets=extraction_targets,
                             canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
                             engagement_id=engagement_id, started=started, fallback=todays_read,
-                            progress=read_scope, decisions=self._decisions_on(resolved_document_id))
+                            progress=read_scope, decisions=lambda: self._decisions_on(resolved_document_id))
                         assist, ai_first_ran = first.outcome, first.ran
                         if first.held:
                             ai_first_held = True

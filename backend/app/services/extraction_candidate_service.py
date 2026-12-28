@@ -63,7 +63,8 @@ _NAMED_FIELDS: dict[str, tuple[tuple[str, ...], re.Pattern[str]]] = {
                                 re.compile(r"(?=[A-Z0-9-]*\d)[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+")),
 }
 _LABEL_CONTINUATION = re.compile(
-    r"\([^()]*\)|(?:location|address|county|state|type|name|number|no\.?|id|account|reference|status|capacity)",
+    r"\([^()]*\)|(?:(?:generator|generating facility|facility|plant|project|registry)\s+)?"
+    r"(?:location|address|county|state|type|name|number|no\.?|id|account|reference|status|capacity)(?:\s+(?:number|no\.?|id))?",
     re.IGNORECASE)
 
 _MISSING_CONFIDENCE = 0.20
@@ -480,6 +481,8 @@ class ExtractionCandidateService:
             for label, value in zip(lines, lines[1:]):
                 if label.rstrip(":").casefold() not in labels or value_pattern.fullmatch(value) is None:
                     continue
+                if _LABEL_CONTINUATION.fullmatch(value.strip(" :")):
+                    continue  # the next label, not this one's value
                 iso = _iso_date(value) if target.get("value_type") == "date" else None
                 if target.get("value_type") == "date" and iso is None:
                     continue  # "Feb 30, 2025" or a word that is no month: not a date
