@@ -710,3 +710,57 @@ def test_a_kept_facility_stays_when_edits_were_saved_and_the_documents_then_chan
     now = {f["name"]: f for f in facilities_of(eid)}
     assert set(now) == {"Kent Cannery", "Kent Plant", "Salem Annex", "Salem Works"}
     assert (now["Salem Works"]["facilityId"], now["Salem Works"]["gridRegion"]) == ("F9", "RFCE")
+
+
+def inputs_of(eid: str) -> dict[str, Any]:
+    held = call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]["recalculation"]
+    return {k: held.get(k) for k in ("steam_heat_content", "grid_regions")}
+
+
+@pytest.mark.parametrize("by", ["the facilities changed", "nothing but the inputs changed"])
+def test_a_value_entered_on_an_open_page_is_saved_whatever_a_colleague_changed_meanwhile(monkeypatch: pytest.MonkeyPatch, by: str) -> None:
+    documents_now(monkeypatch)
+    kent, reno = ({"facilityId": f"facility-{n.lower()}", "name": n, "added": True} for n in ("Kent", "Reno"))
+    eid = create(settings={"facilities": [kent, reno], "recalculation": {
+        "steam_heat_content": {"facility-kent": 1170.0, "facility-reno": 1000}, "grid_regions": {"facility-kent": "SRMW"}}})["id"]
+    tab = call("GET", f"{BASE}/{eid}", "a_member").json()  # tab B opens
+    if by == "the facilities changed":
+        saved(patch(eid, facilities=[{**kent, "address": "1 A St, Kent, WA 98032"}, reno]))
+    # and a colleague changes one input and adds another
+    saved(patch(eid, recalculation={"steam_heat_content": {"facility-kent": 1170, "facility-reno": 1050},
+                                    "grid_regions": {"facility-kent": "SRMW", "facility-reno": "NWPP"}}))
+
+    def save(**inputs: Any) -> dict[str, Any]:
+        sent = {k: v for k, v in tab["settings"].items() if k != "facilities"}
+        saved(call("PATCH", f"{BASE}/{eid}", "a_member", {
+            "settings": {**sent, "recalculation": {**sent["recalculation"], **inputs}}, "facilities_rev": tab["facilities_rev"]}))
+        return inputs_of(eid)
+
+    theirs = {"steam_heat_content": {"facility-kent": 1170, "facility-reno": 1050},
+              "grid_regions": {"facility-kent": "SRMW", "facility-reno": "NWPP"}}
+    assert save() == theirs  # what tab B only sends back undoes nothing
+    now = save(steam_heat_content={"facility-kent": 1200, "facility-reno": 1000}, grid_regions={"facility-kent": "RFCE"})
+    assert now == {"steam_heat_content": {"facility-kent": 1200, "facility-reno": 1050},
+                   "grid_regions": {"facility-kent": "RFCE", "facility-reno": "NWPP"}}
+    assert save(grid_regions={"facility-kent": "RFCE", "facility-reno": "NEWE"})["grid_regions"]["facility-reno"] == "NEWE"  # chosen here
+
+
+def test_a_page_with_no_version_fills_a_gap_and_replaces_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    documents_now(monkeypatch)
+    kent = {"facilityId": "facility-kent", "name": "Kent", "added": True}
+    eid = create(settings={"facilities": [kent], "recalculation": {"grid_regions": {"facility-kent": "SRMW"}}})["id"]
+    sent = {"recalculation": {"grid_regions": {"facility-kent": "RFCE"}, "steam_heat_content": {"facility-kent": 1200, "facility-gone": 600}}}
+    saved(call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": sent}))
+    assert inputs_of(eid) == {"grid_regions": {"facility-kent": "SRMW"}, "steam_heat_content": {"facility-kent": 1200}}
+
+
+def test_an_input_is_removed_only_by_a_page_that_showed_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    documents_now(monkeypatch)
+    kent = {"facilityId": "facility-kent", "name": "Kent", "added": True}
+    eid = create(settings={"facilities": [kent], "recalculation": {"steam_heat_content": {"facility-kent": 1000}}})["id"]
+    first = rev(eid)
+    saved(patch(eid, recalculation={"steam_heat_content": {"facility-kent": 1100}}))
+    saved(patch(eid, first, recalculation={"steam_heat_content": {}}))
+    assert inputs_of(eid)["steam_heat_content"] == {"facility-kent": 1100}
+    saved(patch(eid, recalculation={"steam_heat_content": {}}))
+    assert inputs_of(eid)["steam_heat_content"] == {}
