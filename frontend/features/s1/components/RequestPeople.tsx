@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import type { RequestPeople } from "../api/requests";
+import type { PeopleAdded, RequestPeople } from "../api/requests";
 import type { ClientContact, EngagementConfig } from "../types";
 import type { Ask } from "../types/requests";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -14,11 +14,15 @@ import { Dialog } from "./Dialog";
  */
 
 export interface RequestPeopleActions {
-  /** POST .../follow-up. `notified`: how many of the contacts could be emailed (those with portal access). */
-  followUp: (askId: string) => Promise<{ notified: number }>;
-  /** PATCH .../people: each list replaces the request's. */
-  setPeople: (askId: string, people: RequestPeople) => Promise<unknown>;
+  /** POST .../follow-up with the contacts confirmed. `notified`: how many were emailed (those with portal access). */
+  followUp: (askId: string, contacts: string[]) => Promise<{ notified: number }>;
+  /** POST .../people: adds to who is on the request. */
+  addPeople: (askId: string, people: RequestPeople) => Promise<Pick<PeopleAdded, "contacts_added" | "contacts_emailed">>;
+  /** The request as the server holds it now. */
+  refresh: (askId: string) => Promise<Ask>;
 }
+
+const PORTAL_ONLY = "Only contacts with portal access are emailed.";
 
 const named = (contacts: ClientContact[]) => contacts.map((c) => `${c.name} (${c.email})`).join(", ");
 
@@ -29,7 +33,9 @@ export function RequestPeopleBar({ ask, engagement, actions }: { ask: Ask; engag
 
   const [picking, setPicking] = useState<{ assignees: string[]; contacts: string[] } | null>(null);
   /** What waits for a confirmation that names who is emailed. */
-  const [confirm, setConfirm] = useState<{ kind: "follow" } | { kind: "people"; people: RequestPeople; added: ClientContact[] } | null>(null);
+  const [confirm, setConfirm] = useState<
+    { kind: "follow"; contacts: ClientContact[]; ids: string[] } | { kind: "people"; people: RequestPeople; message: string } | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; problem: boolean } | null>(null);
   // Set at once, so a second click before the screen redraws does nothing.
@@ -51,32 +57,59 @@ export function RequestPeopleBar({ ask, engagement, actions }: { ask: Ask; engag
       });
   };
 
-  const followUp = () =>
+  // Each window opens on the request as it is now: a colleague may have changed it.
+  const openPeople = () =>
     run(async () => {
-      const { notified } = await actions.followUp(ask.id);
-      if (notified >= onRequest.length) return `Follow-up sent to ${named(onRequest)}.`;
+      await actions.refresh(ask.id);
+      setPicking({ assignees: [], contacts: [] });
+      return null;
+    });
+
+  const openFollowUp = () =>
+    run(async () => {
+      const now = await actions.refresh(ask.id);
+      const ids = now.client_contacts ?? [];
+      if (now.state !== "requested" || !ids.length) return "This request has changed, so there is no follow-up to send.";
+      setConfirm({ kind: "follow", ids, contacts: contacts.filter((c) => ids.includes(c.id!)) });
+      return null;
+    });
+
+  const followUp = (ids: string[], asked: ClientContact[]) =>
+    run(async () => {
+      const { notified } = await actions.followUp(ask.id, ids);
+      if (notified >= ids.length) return `Follow-up sent to ${named(asked)}.`;
       return notified === 0
         ? "Nobody was emailed: no client contact on this request has portal access. The follow-up is in the thread."
-        : `Emailed ${notified} of ${onRequest.length} contacts: the others have no portal access.`;
+        : `Emailed ${notified} of ${ids.length} contacts: the others have no portal access.`;
     });
 
   const save = (people: RequestPeople) =>
     run(async () => {
-      await actions.setPeople(ask.id, people);
+      const { contacts_added: added, contacts_emailed: emailed } = await actions.addPeople(ask.id, people);
       setPicking(null);
-      return null;
+      if (!added || ask.state !== "requested" || emailed >= added) return null;
+      return emailed === 0
+        ? "Added. No client contact was emailed: none of those added has portal access."
+        : `Added. Emailed ${emailed} of ${added} client contacts: the others have no portal access.`;
     });
 
   const submit = () => {
     if (!picking) return;
     const added = contacts.filter((c) => picking.contacts.includes(c.id!) && !onRequest.includes(c));
-    // A list nobody was added to is left out, so it is not touched. A contact since removed from Setup is left off:
-    // the server refuses a list that names one.
+    const colleagues = team.filter((m) => picking.assignees.includes(m.userId!) && !ask.assignees?.includes(m.userId!));
+    const emailsClients = ask.state === "requested" && added.length > 0;
     const people: RequestPeople = {
-      ...(picking.assignees.length ? { assignees: [...new Set([...(ask.assignees ?? []), ...picking.assignees])] } : {}),
-      ...(added.length ? { client_contacts: [...onRequest.map((c) => c.id!), ...added.map((c) => c.id!)] } : {}),
+      ...(colleagues.length ? { assignees: colleagues.map((m) => m.userId!) } : {}),
+      ...(added.length ? { client_contacts: added.map((c) => c.id!) } : {}),
+      ...(emailsClients ? { confirmed_contacts: added.map((c) => c.id!) } : {}),
     };
-    if (ask.state === "requested" && added.length) setConfirm({ kind: "people", people, added });
+    const message = [
+      colleagues.length ? `This emails the team members you add, except yourself: ${colleagues.map((m) => m.name).join(", ")}.` : "",
+      emailsClients ? `This adds ${named(added)} to this request and emails them. ${PORTAL_ONLY}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (message) setConfirm({ kind: "people", people, message });
     else save(people);
   };
 
@@ -115,12 +148,12 @@ export function RequestPeopleBar({ ask, engagement, actions }: { ask: Ask; engag
       <div className="s1-reqthread__bar">
         <div className="s1-reqthread__bar-left">
           {contacts.length || team.length ? (
-            <button className="s1-button" type="button" disabled={busy} onClick={() => setPicking({ assignees: [], contacts: [] })}>
+            <button className="s1-button" type="button" disabled={busy} onClick={openPeople}>
               Add people
             </button>
           ) : null}
           {ask.state === "requested" && onRequest.length ? (
-            <button className="s1-button" type="button" disabled={busy} onClick={() => setConfirm({ kind: "follow" })}>
+            <button className="s1-button" type="button" disabled={busy} onClick={openFollowUp}>
               Follow up
             </button>
           ) : null}
@@ -154,15 +187,13 @@ export function RequestPeopleBar({ ask, engagement, actions }: { ask: Ask; engag
         <ConfirmDialog
           title={confirm.kind === "follow" ? "Send a follow-up?" : "Add to this request?"}
           message={
-            confirm.kind === "follow"
-              ? `This emails a follow-up to ${named(onRequest)}.`
-              : `This emails ${named(confirm.added)} about this request.`
+            confirm.kind === "follow" ? `This emails a follow-up to ${named(confirm.contacts)}. ${PORTAL_ONLY}` : confirm.message
           }
           confirmLabel={confirm.kind === "follow" ? "Send follow-up" : "Add and email"}
           onCancel={() => setConfirm(null)}
           onConfirm={() => {
             setConfirm(null);
-            if (confirm.kind === "follow") followUp();
+            if (confirm.kind === "follow") followUp(confirm.ids, confirm.contacts);
             else save(confirm.people);
           }}
         />

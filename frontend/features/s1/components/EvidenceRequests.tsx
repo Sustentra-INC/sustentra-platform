@@ -300,13 +300,14 @@ export function EvidenceRequests({
         peopleActions={
           peopleActions && {
             // The follow-up is a reply: the thread and the tree are read again. A failed read is not a failed send.
-            followUp: (askId) =>
+            followUp: (askId, contacts) =>
               after(async () => {
-                const sent = await peopleActions.followUp(askId);
+                const sent = await peopleActions.followUp(askId, contacts);
                 await readThread(askId).catch(() => undefined);
                 return sent;
               })(),
-            setPeople: (askId, people) => after(() => peopleActions.setPeople(askId, people))(),
+            addPeople: (askId, people) => after(() => peopleActions.addPeople(askId, people))(),
+            refresh: peopleActions.refresh,
           }
         }
         requestTree={view}

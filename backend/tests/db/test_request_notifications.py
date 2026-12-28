@@ -11,6 +11,7 @@ Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -23,6 +24,7 @@ from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` a
     MAILS,
     PORTAL,
     SAM,
+    _send,
     A_ADMIN,
     A_MEMBER,
     APP_URL,
@@ -384,6 +386,95 @@ def test_follow_up_refusals() -> None:
     assert req("POST", url, "a_member", body={"message": "  é中\U0001f600  "}).status_code == 201
     assert rows("SELECT body FROM request_replies WHERE ask_id = 'ASK-3'")[0]["body"] == "é中\U0001f600"
     assert rows("SELECT count(*) AS n FROM request_replies WHERE ask_id <> 'ASK-3'")[0]["n"] == 0  # refusals wrote nothing
+
+
+# --- two people at once ------------------------------------------------------------------------
+
+def both(*calls: tuple[str, str, dict[str, Any], str]) -> list[Any]:
+    async def together() -> list[Any]:
+        return list(await asyncio.gather(*[_send(method, path, token, body=body) for method, path, body, token in calls]))
+
+    return asyncio.run(together())
+
+
+def people_of(engagement: str) -> dict[str, Any]:
+    payload = rows("SELECT payload::text AS p FROM workpaper_items WHERE kind = 'ask' AND item_key = 'ASK-1'")[0]["p"]
+    return json.loads(payload)
+
+
+def test_two_people_adding_at_once_both_stay_on_the_request() -> None:
+    engagement, ids, _ = scene(client=False, tag=(), assign=False)
+    url = f"{BASE}/{engagement}/requests/ASK-1/people"
+    dana, sam = ids[DANA["email"]], ids[SAM["email"]]
+    for _round in range(3):
+        rows("UPDATE workpaper_items SET payload = payload - 'client_contacts' - 'assignees' WHERE item_key = 'ASK-1'")
+        first, second = both(
+            ("POST", url, {"client_contacts": [dana], "confirmed_contacts": [dana]}, "a_member"),
+            ("POST", url, {"client_contacts": [sam], "confirmed_contacts": [sam], "assignees": [str(COLLEAGUE)]},
+             "colleague"))
+        assert (first.status_code, second.status_code) == (200, 200), (first.text, second.text)
+        held = people_of(engagement)
+        assert sorted(held["client_contacts"]) == sorted([dana, sam]) and held["assignees"] == [str(COLLEAGUE)]
+
+
+def test_someone_who_left_the_engagement_does_not_block_adding_others() -> None:
+    engagement, ids, _ = scene(client=False, tag=())
+    rows("UPDATE engagement_members SET removed_at = now() WHERE user_id = $1", COLLEAGUE)
+    url = f"{BASE}/{engagement}/requests/ASK-1/people"
+    done = req("POST", url, "a_member", body={"assignees": [str(A_ADMIN)]})
+    assert done.status_code == 200, done.text
+    assert done.json()["ask"]["assignees"] == [str(COLLEAGUE), str(A_ADMIN)]
+    assert req("POST", url, "a_member", body={"assignees": [str(OUTSIDER)]}).json() == {"detail": "not_a_member"}
+    assert req("POST", url, "a_member", body={}).json() == {"detail": "nothing_to_change"}
+
+
+def test_a_contact_is_never_emailed_who_was_not_confirmed() -> None:
+    engagement, ids, dana = scene(tag=())
+    assert dana is not None
+    url = f"{BASE}/{engagement}/requests/ASK-1/people"
+    contact = ids[DANA["email"]]
+    MAILS.clear()
+    # the request was sent after the window was opened: nothing was said about email, so nothing happens
+    refused = req("POST", url, "a_member", body={"client_contacts": [contact]})
+    assert (refused.status_code, refused.json()) == (409, {"detail": "contacts_changed"})
+    assert "client_contacts" not in people_of(engagement) and MAILS == []
+    done = req("POST", url, "a_member", body={"client_contacts": [contact], "confirmed_contacts": [contact]})
+    assert done.json()["contacts_added"] == 1 and done.json()["contacts_emailed"] == 1
+    assert len(emails_to(DANA["email"])) == 1
+
+
+def test_a_follow_up_is_refused_when_the_contacts_are_not_those_confirmed() -> None:
+    engagement, ids, dana = scene()
+    assert dana is not None
+    contact, sam = ids[DANA["email"]], ids[SAM["email"]]
+    MAILS.clear()
+    added = req("POST", f"{BASE}/{engagement}/requests/ASK-1/people", "colleague",
+                body={"client_contacts": [sam], "confirmed_contacts": [sam]})
+    assert added.status_code == 200 and added.json()["contacts_emailed"] == 0  # Sam has no portal access
+    refused = post_follow_up(engagement, body={"client_contacts": [contact]})
+    assert (refused.status_code, refused.json()) == (409, {"detail": "contacts_changed"})
+    assert MAILS == [] and rows("SELECT count(*) AS n FROM request_replies")[0]["n"] == 0
+    assert post_follow_up(engagement, body={"client_contacts": [sam, contact]}).status_code == 201
+
+
+def test_two_follow_ups_at_once_email_once() -> None:
+    engagement, ids, dana = scene()
+    assert dana is not None
+    MAILS.clear()
+    url = f"{BASE}/{engagement}/requests/ASK-1/follow-up"
+    body = {"client_contacts": [ids[DANA["email"]]]}
+    answers = both(("POST", url, body, "a_member"), ("POST", url, body, "colleague"))
+    assert sorted(a.status_code for a in answers) == [201, 429]
+    assert len(emails_to(DANA["email"])) == 1
+
+
+def test_a_follow_up_that_emails_nobody_does_not_use_up_the_hour() -> None:
+    engagement, ids, _ = scene(client=False)
+    MAILS.clear()
+    for _round in range(2):
+        sent = post_follow_up(engagement)
+        assert sent.status_code == 201 and sent.json()["notified"] == 0, sent.text
+    assert MAILS == []
 
 
 # --- email failure ----------------------------------------------------------------------------

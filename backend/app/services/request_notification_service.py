@@ -671,7 +671,8 @@ def schedule_emails(background: Any, sessions: Any, sender: Any, org_id: Any, em
 # --- follow-up ---------------------------------------------------------------------------------------
 
 async def check_follow_up_allowed(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any]) -> None:
-    """A follow-up is for a sent request that is still open and has someone tagged; once an hour per request. The
+    """A follow-up is for a sent request that is still open and has someone tagged; once an hour per request, counting
+    only those that emailed somebody. The
     caller holds the request's row lock, so two follow-ups at once take turns here."""
 
     if ask.get("state") != rs.REQUESTED:
@@ -681,7 +682,8 @@ async def check_follow_up_allowed(db: AsyncSession, engagement: Mapping[str, Any
     last = (await db.execute(
         text("SELECT extract(epoch FROM now() - max(created_at)) FROM audit_logs WHERE org_id = :org "
              "AND event_type = 'request_follow_up' AND target_type = 'engagement' AND target_id = :eid "
-             "AND metadata->>'ask_id' = :ask AND created_at > now() - make_interval(secs => :secs)"),
+             "AND metadata->>'ask_id' = :ask AND COALESCE((metadata->>'notified')::int, 0) > 0 "
+             "AND created_at > now() - make_interval(secs => :secs)"),
         {"org": engagement["org_id"], "eid": str(engagement["id"]), "ask": str(ask["id"]),
          "secs": FOLLOW_UP_EVERY_SECONDS})).scalar()
     if last is not None:

@@ -19,7 +19,8 @@ import {
   withdrawRequest,
   type RequestAction,
   followUpRequest,
-  setRequestPeople,
+  addRequestPeople,
+  type PeopleAdded,
   type RequestPeople,
 } from "../api/requests";
 import type { Ask, ClientRequest } from "../types/requests";
@@ -43,9 +44,11 @@ export interface BackendRequestsStore {
   resolveAsk(askId: string, resolution?: { link?: string | null; note?: string | null }): Promise<void>;
   reopenAsk(askId: string): Promise<void>;
   withdrawAsk(askId: string, reason: string): Promise<void>;
-  /** A follow-up to the request's client contacts; `notified` were emailed. */
-  followUpAsk(askId: string): Promise<{ notified: number }>;
-  setAskPeople(askId: string, people: RequestPeople): Promise<void>;
+  /** A follow-up to the request's client contacts, as confirmed; `notified` were emailed. */
+  followUpAsk(askId: string, contacts: string[]): Promise<{ notified: number }>;
+  addAskPeople(askId: string, people: RequestPeople): Promise<PeopleAdded>;
+  /** The request as the server holds it now. */
+  refreshAsk(askId: string): Promise<Ask>;
   /** Replace every ask with ones loaded from the backend (an engagement was opened). */
   replaceAsks(asks: Ask[]): void;
 }
@@ -226,16 +229,26 @@ export function useBackendRequestsStore({
   );
 
   const followUpAsk = useCallback(
-    (askId: string): Promise<{ notified: number }> => perform("follow_up", (id, signal) => followUpRequest(id, askId, signal), () => []),
+    (askId: string, contacts: string[]): Promise<{ notified: number }> =>
+      perform("follow_up", (id, signal) => followUpRequest(id, askId, contacts, signal), () => []),
     [perform]
   );
 
-  const setAskPeople = useCallback(
-    async (askId: string, people: RequestPeople): Promise<void> => {
-      await perform("people", (id, signal) => setRequestPeople(id, askId, people, signal), (ask) => [ask]);
+  const addAskPeople = useCallback(
+    (askId: string, people: RequestPeople): Promise<PeopleAdded> =>
+      perform("people", (id, signal) => addRequestPeople(id, askId, people, signal), (added) => [added.ask]),
+    [perform]
+  );
+
+  const refreshAsk = useCallback(
+    async (askId: string): Promise<Ask> => {
+      const held = await perform("people", (id, signal) => loadAsks(id, signal), (all) => all);
+      const found = held.find((a) => a.id === askId);
+      if (!found) throw new RequestActionError("This request is no longer there.", 404);
+      return found;
     },
     [perform]
   );
 
-  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, reopenAsk, withdrawAsk, followUpAsk, setAskPeople, replaceAsks };
+  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, reopenAsk, withdrawAsk, followUpAsk, addAskPeople, refreshAsk, replaceAsks };
 }

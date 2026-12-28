@@ -229,20 +229,34 @@ export function withdrawRequest(
   return api<Ask>(`${one(engagementId, askId)}/withdraw`, { method: "POST", body: { reason }, signal });
 }
 
-/** Who is on a request: team user ids and Setup client contact ids. A list given replaces the request's; one left out stays. */
+/** People to add to a request: team user ids and Setup client contact ids. Who is on it stays. */
 export interface RequestPeople {
   assignees?: string[];
   client_contacts?: string[];
+  /** The contacts the confirmation said would be emailed. */
+  confirmed_contacts?: string[];
 }
 
-export function setRequestPeople(engagementId: string, askId: string, people: RequestPeople, signal?: AbortSignal): Promise<Ask> {
-  return api<Ask>(`${one(engagementId, askId)}/people`, { method: "PATCH", body: people, signal });
+export interface PeopleAdded {
+  ask: Ask;
+  contacts_added: number;
+  /** Of those added, how many were emailed (portal access, on a sent request). */
+  contacts_emailed: number;
 }
 
-/** A team reply that emails the request's client contacts again (no body: the server's short default line). At most
- *  one per request per hour. `notified`: the contacts with portal access, who were emailed. */
-export function followUpRequest(engagementId: string, askId: string, signal?: AbortSignal): Promise<{ reply: Reply; notified: number }> {
-  return api<{ reply: Reply; notified: number }>(`${one(engagementId, askId)}/follow-up`, { method: "POST", signal });
+export function addRequestPeople(engagementId: string, askId: string, people: RequestPeople, signal?: AbortSignal): Promise<PeopleAdded> {
+  return api<PeopleAdded>(`${one(engagementId, askId)}/people`, { method: "POST", body: people, signal });
+}
+
+/** A team reply that emails the request's client contacts again (the server's short default line). `contacts`: those the
+ *  confirmation named; the server refuses when the request has others now. `notified`: those with portal access, who
+ *  were emailed. At most one an hour per request that emails somebody. */
+export function followUpRequest(engagementId: string, askId: string, contacts: string[], signal?: AbortSignal): Promise<{ reply: Reply; notified: number }> {
+  return api<{ reply: Reply; notified: number }>(`${one(engagementId, askId)}/follow-up`, {
+    method: "POST",
+    body: { client_contacts: contacts },
+    signal,
+  });
 }
 
 /** The engagement's requests, as the server stores them. */
@@ -275,6 +289,7 @@ const PEOPLE_CODE_TEXT: Record<string, string> = {
   unknown_contact: "A contact isn't one of this engagement's client contacts.",
   not_a_member: "Someone chosen isn't on this engagement's team.",
   too_many_people: "That is too many people for one request.",
+  contacts_changed: "Who is on this request has changed, so nothing was sent. Check the list and try again.",
 };
 
 function followUpTooSoon(retryAfter: number | null): string {

@@ -136,14 +136,13 @@ describe("Requests: the open request", () => {
 
   it("offers Follow up in the open request, and sends it from there only once confirmed", async () => {
     const followUp = vi.fn(async () => ({ notified: 1 }));
-    setup({
-      asks: seedAsks.map((a) => (a.state === "requested" ? { ...a, client_contacts: ["c1"] } : a)),
-      people: { followUp, setPeople: vi.fn(async () => undefined) },
-    });
+    const asks = seedAsks.map((a) => (a.state === "requested" ? { ...a, client_contacts: ["c1"] } : a));
+    const refresh = vi.fn(async (id: string) => asks.find((a) => a.id === id)!);
+    setup({ asks, people: { followUp, addPeople: vi.fn(async () => ({ contacts_added: 0, contacts_emailed: 0 })), refresh } });
     openThread("scan_0417.pdf");
     fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Follow up" }));
     expect(followUp).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Send follow-up" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send follow-up" }));
     expect(await screen.findByText("Follow-up sent to Dana Whitfield (dana@client.test).")).toBeInTheDocument();
     expect(followUp).toHaveBeenCalledTimes(1);
   });

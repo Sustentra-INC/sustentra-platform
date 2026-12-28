@@ -2919,7 +2919,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onWithdraw={requests.withdrawAsk}
             onEdit={requests.editAsk}
             onReopen={reopenRequest}
-            peopleActions={dataMode === "backend" ? { followUp: backendRequests.followUpAsk, setPeople: backendRequests.setAskPeople } : undefined}
+            peopleActions={dataMode === "backend" ? { followUp: backendRequests.followUpAsk, addPeople: backendRequests.addAskPeople, refresh: backendRequests.refreshAsk } : undefined}
             onOpenSource={(ask) => ask.source.documentId && openExtraction(ask.source.documentId)}
             serverRecordsActor={dataMode === "backend"}
           />
