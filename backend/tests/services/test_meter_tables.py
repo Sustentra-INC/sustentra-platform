@@ -116,3 +116,21 @@ def test_a_bill_nothing_else_can_read_stays_held() -> None:
     rows = extractor._rows({"pages": [{"page_number": 1, "text": TWO_SITES}], "tables": [], "text_blocks": [
         {"block_id": "b1", "page_number": 1, "text": TWO_SITES}]})
     assert extractor._meter_records(rows) and extractor._part_records(rows, None)[0] == []
+
+
+LETTERHEAD = "Lakeside Power\n900 Commerce Street, Dallas, TX 75201\n"
+TABLE = "Meter\tPrevious read\tCurrent read\tMultiplier\tkWh used\n"
+
+
+@pytest.mark.parametrize("above", [
+    "Service Address\t40 Kiln Lane, Brookfield, OH 44001\n",
+    "Facility\tAlder Works\nService Address\t40 Kiln Lane, Brookfield, OH 44001\n",
+    "Service Address: 40 Kiln Lane, Brookfield, OH 44001\n",
+    "Remit payment to\n",
+], ids=["labelled address", "facility and address", "one cell", "remit address"])
+def test_a_supplier_letterhead_over_each_table_is_not_taken_as_its_site(above: str) -> None:
+    head = LETTERHEAD if not above.startswith("Remit") else above + LETTERHEAD
+    text = "".join(head + ("" if above.startswith("Remit") else above) + TABLE + row
+                   for row in ("LP-1001\t100\t200\t100\t10,000\nUsage\t10,000\n",
+                               "LP-3003\t100\t170\t100\t7,000\nUsage\t7,000\n"))
+    assert not _steps_in(text)

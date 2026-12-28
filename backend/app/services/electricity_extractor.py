@@ -605,6 +605,8 @@ _READ_HEADER_RE = re.compile(r"^(?:previous|prior|present|current|start|end)(?:\
 _USED_HEADER_RE = re.compile(r"^(?:(kwh|mwh)\s+(?:used|usage|consumed)|(?:usage|used|consumption)\s*\(?(kwh|mwh)\)?)$")
 _FIGURE_WITH_UNIT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:kwh|mwh)\b")
 _MONTH_YEAR_RE = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[ -]((?:19|20)\d\d)\b", re.IGNORECASE)
+_SITE_LABEL_RE = re.compile(
+    r"\b(?:service|premises?|site|facility|supply) (?:address|location)\b|\b(?:remit|bill to|mail)")
 _MONEY_AMOUNT_RE = re.compile(r"[$€£]\s?\d")
 _TOTAL_CELL_RE = re.compile(r"\b(?:total|usage|subtotal)\b")
 _ACCOUNT_IN_LINE_RE = re.compile(r"\baccount(?:\s*(?:number|no\.?|#))?\s*:?\s*([A-Z0-9][A-Z0-9-]*\d[A-Z0-9-]*)", re.IGNORECASE)
@@ -871,6 +873,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         """Give one of several meter tables the site printed above it: its name, address, account and dates."""
 
         block = [r for r in block if r.page == page]
+        if any(_SITE_LABEL_RE.search(_norm(r.text)) for r in block):
+            return False  # the bill labels its site, or the address above the table is where to pay
         for position in range(len(block) - 1, -1, -1):
             row = block[position]
             cell = row.cells[0] if row.cells else None
