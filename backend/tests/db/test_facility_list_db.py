@@ -42,7 +42,7 @@ def documents(monkeypatch: pytest.MonkeyPatch) -> None:
         return SimpleNamespace(docs=[doc])
 
     monkeypatch.setattr(api, "_loaded", loaded)
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: [RENO])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: [RENO])
 
 
 def listing(eid: str) -> dict[str, Any]:
@@ -256,7 +256,7 @@ def documents_now(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
         return SimpleNamespace(docs=[doc])
 
     monkeypatch.setattr(api, "_loaded", loaded)
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: [])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: [])
 
 
 @pytest.mark.parametrize("before_accept", [True, False])
@@ -283,7 +283,7 @@ def test_an_accepted_facility_the_documents_drop_stays_until_removed_and_a_hand_
     eid = accepted({})
     saved(patch(eid, facilities=[*facilities_of(eid), {"facilityId": "new-1", "name": "Reno Depot", "added": True}]))
     documents_now(monkeypatch, "Kent Cannery", "Boston")
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: [RENO])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: [RENO])
     signature, chosen = chosen_of(eid)
     assert listing(eid)["excluded"] == [] and not (exclusion(eid)["suggestion"] or {}).get("value")
     assert [f["name"] for f in chosen] == ["Kent Cannery", "Boston", "Reno Depot", "Kent Plant"]
@@ -298,7 +298,7 @@ def test_a_document_value_a_save_would_refuse_is_not_accepted(monkeypatch: pytes
     eid = create()["id"]
     approach(eid, "Operational Control")
     bad = facility_tables.row_of("Lodi", {"document_id": "d1", "file_name": "x.xlsx", "quote": "Lodi"}, accounts=["no digits"])
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: [bad])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: [bad])
     before = facilities_of(eid)
     assert send(eid, *chosen_of(eid)).status_code == 422 and facilities_of(eid) == before
 
@@ -314,14 +314,14 @@ def test_a_joint_venture_share_changed_in_the_document_can_be_accepted(monkeypat
     def rows(jv: float) -> list[dict[str, Any]]:
         return [facility_tables.row_of("Stockton", {"document_id": "d1", "file_name": "W.xlsx", "quote": "Stockton"}, jv=jv)]
 
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: rows(50.0))
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: rows(50.0))
     eid = create()["id"]
     approach(eid, "Financial Control")
     signature, chosen = chosen_of(eid)
     chosen[2]["controlShare"] = {"approach": "Financial Control", "pct": 50}
     saved(patch(eid, facilityDraft={"signature": signature, "facilities": chosen}))
     assert send(eid, signature, chosen).status_code == 200
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: rows(40.0))
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: rows(40.0))
     signature, chosen = chosen_of(eid)
     assert send(eid, signature, chosen).status_code == 200
     assert facilities_of(eid)[2]["controlShare"]["pct"] == facilities_of(eid)[2]["jointVenturePct"] == 40
@@ -350,7 +350,7 @@ def test_the_accepted_list_stands_when_the_documents_are_gone_or_cannot_be_read(
 
 def test_a_workbook_that_cannot_be_read_is_counted_and_does_not_reopen_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
     eid = accepted()
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: None)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: None)
     found = listing(eid)
     assert found["state"] == "accepted" and found["blocked_by"] == ["Facility list.pdf"] and not found["unread_documents"]
 
@@ -359,7 +359,7 @@ def test_a_workbook_a_reviewer_moved_to_the_summary_documents_is_read(monkeypatc
     from backend.app.services.calculation_lines import BLOCK_SUMMARY, BLOCK_UNASSIGNED, Slot
 
     row = facility_tables.row_of("Stockton", {"document_id": "d2", "file_name": "Facility list.xlsx", "quote": "Stockton"})
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: [row])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: [row])
     for target, names in ((BLOCK_SUMMARY, ["Stockton"]), (BLOCK_UNASSIGNED, [])):
         doc = SimpleNamespace(document_id="d2", document={"file_name": "Facility list.xlsx"}, canonical_type_id="",
                               records=[], slots=[Slot(target)])
@@ -374,7 +374,7 @@ def test_a_workbook_a_reviewer_moved_to_the_summary_documents_is_read(monkeypatc
 def test_two_sites_with_one_name_are_accepted_and_a_row_that_is_unread_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[bool] = []
 
-    def rows(document: Any, inventory: Any, is_list: bool) -> list[dict[str, Any]]:
+    def rows(document: Any, inventory: Any, is_list: bool, ghg_workbook: bool = False) -> list[dict[str, Any]]:
         asked.append(is_list)
         source = {"document_id": "d1", "file_name": "Sites.xlsx", "quote": "Warehouse"}
         return [facility_tables.row_of("Warehouse", source, address="1 A St"), facility_tables.row_of("Warehouse", source, address="2 B St"),
@@ -460,7 +460,7 @@ def test_an_accept_with_a_stale_signature_or_a_share_the_approach_does_not_allow
 def workbook(monkeypatch: pytest.MonkeyPatch, *rows: list[str]) -> None:
     documents_now(monkeypatch)
     entries = facility_tables.from_grid(grid({"Sites": [["Site", "Address", "City", "State"], *rows]}), "d1", "Sites.xlsx", is_list=True)
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: entries)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: entries)
 
 
 KENT_SITE, RENO_SITE = ["Warehouse", "12 Dock Rd", "Kent", "WA"], ["Warehouse", "12 Dock Rd", "Reno", "NV"]
@@ -541,7 +541,7 @@ def test_a_mailing_address_never_sets_the_grid_region(monkeypatch: pytest.Monkey
     documents_now(monkeypatch)
     rows = [["Site", "Address", "Mailing address"], ["Kent", "1 A St, Kent, WA 98032", "500 HQ Way, St Louis, MO 63101"]]
     entries = facility_tables.from_grid(grid({"Sites": rows}), "d1", "Sites.xlsx", is_list=True)
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: entries)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: entries)
     eid = create()["id"]
     approach(eid, "Operational Control")
     kent = accept_now(eid)["Kent"]
@@ -608,7 +608,7 @@ def test_a_page_opened_before_the_list_changed_never_gives_its_value_to_another_
 def test_steam_of_three_typed_sites_stays_when_a_list_is_accepted_and_the_first_is_removed(monkeypatch: pytest.MonkeyPatch, order: str) -> None:
     documents_now(monkeypatch)
     rows = facility_tables.from_grid(grid({"Sites": [["Site"], ["Warehouse"], ["Troy"]]}), "d1", "Sites.xlsx", is_list=True)
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: rows)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: rows)
     klb, btu = {"A": 1000, "B": 5000, "C": 2000}, {"A": 1000, "B": 1200, "C": 1100}
     eid = create(settings={"facilities": [{"facilityId": f, "name": "Warehouse", "added": True} for f in order],
                            "recalculation": {"steam_heat_content": btu}})["id"]
@@ -662,7 +662,7 @@ def test_a_facility_in_use_is_never_dropped_when_no_document_lists_facilities(
 
     out = documents_say == "only a facility that is out"
     documents_now(monkeypatch)
-    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: [RENO] if out else [])
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: [RENO] if out else [])
     held = [{"facilityId": "F1", "name": "Kent Cannery", "gridRegion": "NWPP"}, {"facilityId": "F9", "name": "Hill Office", "gridRegion": "NWPP"},
             {"facilityId": "F10", "name": "Troy", "gridRegion": "NYUP", "added": True}]
     eid = create(settings={"facilities": held[:1] if before != "never accepted" else held})["id"]
