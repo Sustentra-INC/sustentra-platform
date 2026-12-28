@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import pytest
 
+from backend.app.services import line_plan
+from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.services import test_golden_pro97 as world
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.calc_trace.test_calc_trace_fugitive import rec
 from backend.tests.services.test_calculation_lines import _elec, _gas
-from backend.tests.services.test_engagement_recalculation_service import FakeStore
-from backend.tests.services.test_shared_line_shares import CHI, GAS, KC, POWER, STL, _line, _run
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+from backend.tests.services.test_shared_line_shares import CHI, COOLANT, GAS, KC, PLAN, POWER, STL, _line, _run
 
 EQUITY = "Equity Share"
 SITES = [{k: v for k, v in f.items() if k != "address"} for f in world.FACILITIES]  # no ZIP code to find a region by
@@ -100,3 +102,62 @@ def test_a_refused_change_says_what_to_do_instead() -> None:
     edit = event(POWER, "input|activity.total|recomputed", "edited", 1, "MWh")
     [refused] = _line(_run(None, store=store, line_decisions=[edit]), POWER)["decisions"]["not_applied"]
     assert "grid" in refused["message"] and "fuels or units" not in refused["message"]
+
+
+def test_certificates_are_spread_over_a_0_percent_facility_with_no_region_too() -> None:
+    def market(regions: dict[str, str]) -> float:
+        store = _bills(("E1", 1000, "MWh", KC), ("E2", 2000, "MWh", STL), ("E3", 500, "MWh", CHI))
+        settings = {"facilities": SITES, line_plan.SETTINGS_KEY: PLAN, "recalculation": {
+            "grid_regions": regions, "certificates": [{"label": "RECs", "mwh": 950}]}}
+        moves = {d["document_id"]: {"placements": [{"from": "supporting:unassigned", "to": POWER}]}
+                 for d in store.documents}
+        response = EngagementRecalculationService(store, store, store).recalculate(
+            world._engagement(settings, EQUITY), _own, moves)
+        assert not [n for n in response["needs_input"] if n["kind"] == "grid_region"]
+        return response["scope_totals"]["scope2_market"]["total_co2e"]
+
+    with_region = market({KC: "NYUP", STL: "RFCE", CHI: "RFCW"})
+    assert market({KC: "NYUP", STL: "RFCE"}) == pytest.approx(with_region, rel=1e-12)
+
+
+def test_a_facility_with_no_share_and_no_region_is_not_taken_for_a_0_percent_one() -> None:
+    facilities = [{**f, "sharePct": None} if f["name"] == CHI else f for f in SITES]
+    response = _run(EQUITY, store=_bills(*ALL_THREE), regions={KC: "NYUP", STL: "RFCE"}, facilities=facilities)
+    assert [n["key"] for n in response["needs_input"] if n["kind"] == "grid_region"] == [CHI]
+    assert response["scope_totals"]["scope2_location"] is None
+
+
+def test_refrigerant_in_other_units_and_recovered_refrigerant_weigh_the_share() -> None:
+    store = FakeStore()
+    store.add_document("R1", "CT-S1-REFRSVC", [rec("R-410A", "2025-04-09", added=100, plant=KC)])
+    pounds = _line(_run(EQUITY, store=store), COOLANT)["consolidated_share_pct"]
+    assert pounds == pytest.approx(100.0)
+    kilos = rec("R-410A", "2025-05-09", added=60, plant=STL, unit="kg")
+    store.add_document("R2", "CT-S1-REFRSVC", [kilos])
+    weight = 60 * 2.20462262185
+    assert _line(_run(EQUITY, store=store), COOLANT)["consolidated_share_pct"] == pytest.approx(
+        (100 * 100 + weight * 40) / (100 + weight), abs=1e-6)
+    store.add_document("R3", "CT-S1-REFRSVC", [rec("R-410A", "2025-06-09", "disposal", plant=STL, recovered=30,
+                                                   capacity=30)])
+    line = _line(_run(EQUITY, store=store), COOLANT)
+    every = _line(_run(None, store=store), COOLANT)
+    assert line["consolidated_share_pct"] == pytest.approx(
+        line["results"]["total_co2e_t"] / every["results"]["total_co2e_t"] * 100, rel=1e-9)
+
+
+def test_a_changed_kwh_record_is_converted_and_the_traces_share_follows() -> None:
+    store = _bills(("E1", 1000, "MWh", KC), ("E2", 800000, "kWh", STL))
+    regions = {KC: "NYUP", STL: "NYUP"}
+    before = _line(_run(EQUITY, store=store, regions=regions, with_traces=True), POWER)
+    row = next(r for r in before["trace"]["inputs"]["activity.total"]["rows"] if r["id"].startswith("E2/"))
+    unit = row["recomputed"]["unit"]
+    value = 2_400_000 if unit == "kWh" else 2400
+    edit = event(POWER, f"input|activity.total/{row['id']}|recomputed", "edited", value, unit)
+    after = _line(_run(EQUITY, store=store, regions=regions, line_decisions=[edit], with_traces=True), POWER)
+    assert after["decisions"]["not_applied"] == []
+    assert after["step2"]["result"]["quantity"] == pytest.approx(3400)
+    pct = (1000 * 100 + 2400 * 40) / 3400
+    assert after["consolidated_share_pct"] == pytest.approx(pct)
+    total = next(b for s in after["trace"]["steps"] for b in s["blocks"] if b["id"] == "results.total")
+    assert total["recomputed"]["terms"][1]["operand"]["value"] == pytest.approx(pct / 100)
+    assert total["recomputed"]["result"]["value"] == pytest.approx(after["results"]["total_co2e_t"], rel=1e-9)

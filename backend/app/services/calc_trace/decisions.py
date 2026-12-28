@@ -421,7 +421,9 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             _move_to_not_applied(outcome, f"activity.total/{input_id}", "line_has_no_working",
                                  "Not applied: this line has no working to calculate from.", side=OPERATOR_SIDE)
         operators.clear()
-    if (not values and not operators and not outcome.routes) or out.state == "blocked" or not out.steps:
+    moved_elsewhere = panel == "mobile" and (context or {}).get("other_fuel")  # PRO-97: the fuel's other lines
+    if (not values and not operators and not outcome.routes and not moved_elsewhere) or out.state == "blocked" \
+            or not out.steps:
         for input_id in values:
             _move_to_not_applied(outcome, input_id, "line_has_no_working",
                                  "Not applied: this line has no working to calculate from.")
@@ -1019,6 +1021,8 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
     run_weighted: dict[int, float] = {}
     run_change: dict[int, float] = {}
     fuel_driven: set[str] = set((context or {}).get("fuel_driven") or ()) if panel == "mobile" else set()
+    # PRO-97: a lone Setup non-road group used all of the fuel; what other lines' decisions added to it (gallons)
+    other_fuel: float | None = (context or {}).get("other_fuel") if panel == "mobile" else None
     driven_change = 0.0  # PRO-97: what the reviewer's records added to the non-road fuel
 
     # Step 1: the activity total, decided outright or as the sum of its rows (each decided or as found)
@@ -1112,6 +1116,9 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
             activity_value = _f(first.value) + run_change.get(run, 0.0) * _f(conversion_block.recomputed.terms[1].operand.value)
         elif first.input_id == "distance":  # on-road CH4 and N2O: Eq. 4
             activity_value = distance[0] if distance is not None else first.value
+        elif gas != "CO2" and other_fuel is not None and first.unit == "gal":
+            # PRO-97: the group's total gallons, moved by what changed on this line and on the fuel's other lines
+            activity_value = _f(first.value) + (converted - old_converted) + other_fuel
         elif gas != "CO2" and fuel_driven and first.unit == "gal":
             # PRO-97: non-road CH4 and N2O (Eq. 5) follow their records' fuel; a total typed for the line scales them
             was, now = old_factor, factor[0] if factor is not None else old_factor

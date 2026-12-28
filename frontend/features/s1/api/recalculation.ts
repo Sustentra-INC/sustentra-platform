@@ -137,7 +137,7 @@ export interface RecalcComparison {
   recalculated: number | null;
   difference: number | null;
   difference_pct: number | null;
-  status: ComparisonStatus;
+  status: ComparisonStatus | "incomplete";
   /** Why there is no recalculated figure, when the server says. */
   reason?: string;
   message?: string;
@@ -1286,6 +1286,8 @@ export function recalculationRows(result: Recalculation): VerificationRow[] {
           ? "not in scope"
           : c.status === "not_recalculated"
           ? "compared under fugitive sources"
+          : c.reason === "partial_total"
+          ? "not available"
           : DATA_POINT_TYPE[c.key] && (result.excluded ?? []).some((e) => e.canonical_type_id === DATA_POINT_TYPE[c.key])
             ? "its records are left out (see why)"
             : "no reviewed evidence yet"

@@ -306,7 +306,8 @@ def _market(market: calc.CategoryResult | None, location_lines: list[calc.LineRe
     try:
         rerun = calc.electricity_market_based(
             [replace(f, consumption=calc.Measure(mwh[f.facility], "MWh", f.consumption.source)) for f in facilities],
-            certificates, ref, gwp_set=market.gwp_set)
+            certificates, ref, gwp_set=market.gwp_set,
+            uncounted_mwh=float(market.details.get("uncounted_mwh", 0.0)))
     except (calc.CalculationError, EmissionFactorNotFoundError):
         return False, None
     coverage = float(rerun.details["coverage"])

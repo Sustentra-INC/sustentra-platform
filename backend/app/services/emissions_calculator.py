@@ -541,8 +541,9 @@ def electricity_location_based(facilities: list[FacilityElectricity],
 
 def electricity_market_based(facilities: list[FacilityElectricity], certificates: list[Certificate],
                              ref: EmissionFactorReference | None = None,
-                             gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
-    """Certificates (1 certificate = 1 MWh) are spread across facilities pro rata to consumption.
+                             gwp_set: str | None = DEFAULT_GWP_SET, uncounted_mwh: float = 0.0) -> CategoryResult:
+    """Certificates (1 certificate = 1 MWh) are spread across facilities pro rata to consumption. ``uncounted_mwh``:
+    consumption that takes its part of the certificates but is in no figure (a 0% facility with no grid region).
 
     No certificates and no residual mix source: coverage 0%, market-based equals location-based. A facility with
     ``residual`` set reads those factors only. Certificates above total consumption: coverage capped at 100% and the
@@ -551,7 +552,7 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
 
     ref = ref or default_emission_factor_reference()
     converted = [(facility, *_facility_mwh(facility)) for facility in facilities]
-    total_mwh = sum(mwh for _, mwh, _ in converted)
+    total_mwh = sum(mwh for _, mwh, _ in converted) + uncounted_mwh
     covered = sum(c.mwh for c in certificates)
     flags: list[str] = []
     if total_mwh <= 0:
@@ -584,7 +585,7 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
         lines.append(line)
     residual_mix = {"residual_mix": True} if any(f.residual is not None for f in facilities) else {}
     return _category("purchased_electricity_market_based", lines, ref, flags=flags, gwp_set=gwp_set,
-                     details={**residual_mix, "covered_mwh": covered, "total_mwh": total_mwh, "coverage": coverage,
+                     details={**residual_mix, **({"uncounted_mwh": uncounted_mwh} if uncounted_mwh else {}), "covered_mwh": covered, "total_mwh": total_mwh, "coverage": coverage,
                               "coverage_steps": [asdict(s) for s in coverage_steps]})
 
 

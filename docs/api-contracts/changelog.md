@@ -1,5 +1,13 @@
 # Changelog
 
+## Second fixes after review (PRO-97, 27 Dec 2026)
+
+- **Certificates:** a 0% facility with no grid region still has no figure and no question, but its MWh stays in the total the certificates are divided by, so the market-based total is the same with or without its region. `details.uncounted_mwh` on the market-based category says how much that is.
+- **A Setup non-road group that used all of a fuel:** its CH4 and N2O follow the change in the fuel's total gallons, whether the reviewer edits its line or another line of the same fuel. A group with its own fuel figure does not move.
+- **A gas no record gives:** its data point (`comparisons` `scope1_ch4` / `scope1_n2o`) has `recalculated`, `difference` and `difference_pct` null, `reason: "partial_total"`, and `status` `incomplete` (a figure was reported) or `not_reported`. The mobile category's total steps for that gas have `result: null`.
+- **Dashboard:** a vehicle line whose CH4 or N2O is empty because no record gives it keeps its CO2e and its total step. A gas with a working and no factor still leaves no total.
+- Lines worked from records no longer carry `ch4_n2o_need_vehicle_groups`.
+
 ## CH4/N2O and shared-line fixes after review (PRO-97, 27 Dec 2026)
 
 Figures that change:

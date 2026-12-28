@@ -1102,7 +1102,8 @@ class EngagementRecalculationService:
             if "contractual" in locked:  # BE-14: contractual instruments are locked, so no certificate applies
                 certificates = []
             categories["purchased_electricity_market_based"] = calc.electricity_market_based(
-                electricity, certificates, self.reference, gwp_set=inputs.gwp_set)
+                electricity, certificates, self.reference, gwp_set=inputs.gwp_set,
+                uncounted_mwh=self._ledger.boundary_mwh)
             # Which reviewed bills each facility's MWh came from, as for the fuel categories.
             facility_inputs = [{"fuel": f.facility, "unit": "MWh", "quantity": f.consumption.value,
                                 "documents": bills.get(f.facility, []), "grid_region": f.egrid_subregion,
@@ -2406,6 +2407,7 @@ class EngagementRecalculationService:
                     # its share is 0 whatever its region: its bills stay on their line, in no figure, and nothing waits
                     self._ledger.contributions.extend(_set_aside(entry))
                     self._ledger.boundary_only.add(key)
+                    self._ledger.boundary_mwh += entry["mwh"]
                     continue
                 self._hold_shared_lines(entry.get("ledger", []), key, message)
                 needs_input.append({

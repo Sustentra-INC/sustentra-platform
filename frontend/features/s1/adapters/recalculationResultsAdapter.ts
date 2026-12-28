@@ -323,7 +323,18 @@ function uniqueIds(names: string[]): string[] {
 function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number | null {
   const split = rollup?.gas_split?.[line.key];
   if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), split.unsplit_co2e_t ?? 0);
-  return sumOrNull(Object.entries(line.mass_t).map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0))));
+  return sumOrNull(
+    Object.entries(line.mass_t)
+      .filter(([gas, mass]) => !(mass === null && notWorked(line, gas)))
+      .map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0)))
+  );
+}
+
+/** A vehicle line's CH₄ or N₂O that no record gave: empty, and the line's CO₂e is what was worked. A gas with a
+ * working but no figure (a missing factor) still leaves no total. */
+function notWorked(line: RecalcLine, gas: string): boolean {
+  const vehicle = line.flags.some((flag) => flag === "ch4_n2o_need_vehicle_data" || flag === "ch4_n2o_need_vehicle_groups");
+  return vehicle && (gas === "CH4" || gas === "N2O") && !line.steps.some((step) => step.label.startsWith(`${gas} (`));
 }
 
 /**

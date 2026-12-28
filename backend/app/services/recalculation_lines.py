@@ -743,7 +743,7 @@ class _Builder:
                         "biogenic_co2_t": sum(a["biogenic_co2_t"] for a in after)}
         if family == "mobile" and any(c.per_record for c in bucket.contribs):
             self.per_record.add(id(out))
-            out["flags"] = sorted({*out["flags"], "per_record_vehicle_data"})
+            out["flags"] = sorted({*out["flags"], "per_record_vehicle_data"} - {"ch4_n2o_need_vehicle_groups"})
             worked = [c.vehicle for c in bucket.contribs if c.per_record and c.in_total]
             if None in worked:
                 out["flags"] = sorted({*out["flags"], vehicle_data.SOME_MISSING,
@@ -780,9 +780,10 @@ class _Builder:
                     if self.line_source(bucket)[0] != before:
                         return self.assemble(bucket, float(out["consolidated_share_pct"]))
         # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
+        regrouped = self._other_fuel(bucket) not in (None, 0.0)  # PRO-97: other lines moved this group's fuel
         company_default = family == "stationary" and line is not None and any(
             method_source.company_method_of_line(out.get("key")).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
-        if records or company_default:  # the reviewer's decisions on the line, read into its working
+        if records or company_default or regrouped:  # the reviewer's decisions on the line, read into its working
             records = records or {}
             decided = decided_trace(family, out, self._context(family, bucket, primary, out), records,
                                     serialise=self.with_traces)
@@ -820,16 +821,36 @@ class _Builder:
                 found.append((f"{row['document_id']}/{row.get('candidate_id') or len(found)}", c))
         return found
 
-    def _fuel_driven(self, out: dict[str, Any], bucket: _Bucket, primary: _Sub | None) -> set[str]:
-        """PRO-97: the Step 1 rows whose fuel is the fuel of the line's non-road CH4 and N2O (Eq. 5): the records worked
-        from their own non-road vehicle data, or all of them when a lone Setup group used all of the fuel."""
+    def _fuel_driven(self, out: dict[str, Any], bucket: _Bucket) -> set[str]:
+        """PRO-97: the Step 1 rows worked from their own non-road vehicle data: their fuel is the fuel of the line's
+        CH4 and N2O (Eq. 5)."""
 
-        group = bucket.groups.get(primary.sub) if primary is not None else None
-        all_of_it = group is not None and not group.on_road and group.fuel_quantity is not None \
-            and group.fuel_quantity.source == vehicle_data.ALL_OF_THE_FUEL
         return {row for row, c in self._row_ids(out, bucket)
-                if (c.per_record and c.vehicle is not None and not c.vehicle.on_road)
-                or (not c.per_record and all_of_it)}
+                if c.per_record and c.vehicle is not None and not c.vehicle.on_road}
+
+    @staticmethod
+    def _whole_group(bucket: _Bucket) -> tuple[str, ...] | None:
+        """The fuel and unit whose whole quantity a lone non-road Setup group on this line used, or None."""
+
+        return next((sub for sub, group in bucket.groups.items()
+                     if not group.on_road and group.fuel_quantity is not None
+                     and group.fuel_quantity.source == vehicle_data.ALL_OF_THE_FUEL), None)
+
+    def _other_fuel(self, bucket: _Bucket) -> float | None:
+        """PRO-97: for a line whose group used all of a fuel, the gallons reviewers' decisions on the fuel's other lines
+        added (those lines are built first); None for any other line."""
+
+        sub = self._whole_group(bucket)
+        if sub is None:
+            return None
+        added = 0.0
+        for item in self.decided:
+            if item.family == "mobile" and item.sub[:2] == sub[:2] and bucket.line is not None \
+                    and item.line["key"] != bucket.line.key:
+                change = item.figures.activity - item.activity
+                unit = item.line["step2"]["result"]["unit"]
+                added += change if unit == "gal" else fuel_units.convert_exact(change, unit, "gal")
+        return added
 
     def _note_rows(self, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]]) -> None:
         """Each Step 1 row of a shared line with its calculator run and its bill's share, so a record a reviewer
@@ -1049,7 +1070,8 @@ class _Builder:
         if family == "mobile":
             context.update(picked)
             if out is not None:
-                context["fuel_driven"] = self._fuel_driven(out, bucket, primary)
+                context["fuel_driven"] = self._fuel_driven(out, bucket)
+                context["other_fuel"] = self._other_fuel(bucket)
         group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
         if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
             context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "
@@ -1547,7 +1569,8 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         return basis.resolve(inputs.consolidation_basis, facility_names.get(anchor_id), anchor_id)
 
     unmapped_seen: set[tuple[str, str]] = set()
-    for bucket in buckets.values():
+    # a group that used all of a fuel is built after the fuel's other lines: its CH4 and N2O follow their decisions
+    for bucket in sorted(buckets.values(), key=lambda b: builder._whole_group(b) is not None):
         pending_unmapped: tuple[tuple[str, str], dict[str, Any]] | None = None
         nameless = 0  # PRO-97: bills on a shared line with no known facility and, under Equity Share, no share
         unshared = False  # PRO-97: a shared line with a bill that has no share

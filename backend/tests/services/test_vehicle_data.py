@@ -15,6 +15,7 @@ from backend.app.services.engagement_recalculation_service import EngagementReca
 from backend.tests import pro97_golden_support as golden
 from backend.tests.services import test_golden_pro97 as world
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
+from backend.tests.services.test_calculation_lines import _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
 from backend.tests.services.test_line_plan import _entry, _plan
 
@@ -307,3 +308,59 @@ def test_km_and_litres_are_converted() -> None:
     off = REF.non_road("Industrial/Commercial Equipment", "Diesel")
     assert result["calculation_lines"][0]["results"]["mass_t"]["CH4"] == pytest.approx(
         (621.371192237334 * road["ch4_g_per_mile"] + 100 / 3.785411784 * off["ch4_g_per_gallon"]) / 1e6, rel=1e-9)
+
+
+def _split_fleet(**kwargs: Any) -> dict[str, Any]:
+    """A lone Setup non-road group with 100 gal on its own line and 200 gal moved to a line a reviewer made."""
+
+    store = FakeStore()
+    store.add_document("S1", "CT-S1-MOBFUEL", [_record("d", "kc", 100, None, None, None, None)])
+    store.add_document("S2", "CT-S1-MOBFUEL", [_record("d", "kc", 200, None, None, None, None)])
+    group = {k: v for k, v in world.GROUP_OFF.items() if k not in ("fuel_quantity", "fuel_unit")}
+    own = cl.normalize_evidence_lines([{"category": "mobile", "level2_label": "Diesel Fuel", "anchor_kind": "facility",
+                                        "anchor_id": "fac-kc01", "label": "Pumps"}])
+    engagement = world._engagement({"evidenceLines": own, "recalculation": {"vehicle_groups": [group]}}, None)
+    moves = {"S2": {"placements": [{"from": "s1:mobile:diesel-fuel:vg-forklifts", "to": own[0]["key"]}]}}
+    return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, moves, **kwargs)
+
+
+@pytest.mark.parametrize(("own_line", "value", "expected"), [(False, 1000, 12.464), (True, 2000, 21.811)])
+def test_a_lone_groups_ch4_follows_the_fuels_total_whichever_line_is_edited(own_line: bool, value: float,
+                                                                          expected: float) -> None:
+    lines = _split_fleet(with_traces=True)["calculation_lines"]
+    edited = next(ln for ln in lines if ln["key"].endswith(":fac-kc01") is own_line)
+    edit = event(edited["key"], "input|activity.total|recomputed", "edited", value, "gal")
+    result = _split_fleet(line_decisions=[edit], with_traces=True)
+    assert result["categories"]["mobile_combustion"]["total_co2e"] == pytest.approx(expected, abs=5e-4)
+    assert sum(ln["results"]["total_co2e_t"] for ln in result["calculation_lines"]) == pytest.approx(expected, abs=5e-4)
+
+
+def test_scope_1_keeps_the_ch4_that_stationary_gives_and_the_data_point_of_an_unworked_gas_is_empty() -> None:
+    def response(*, gas_bill: bool) -> dict[str, Any]:
+        store = FakeStore()
+        store.add_document("X1", "CT-S1-MOBFUEL", [_record("d", "kc", 100, None, None, None, None)])
+        if gas_bill:
+            store.add_document("G1", "CT-S1-FUELQTY", [_gas(100)])
+        lines = {"X1": "s1:mobile:diesel-fuel:company", "G1": "s1:stationary:natural-gas:company"}
+        plan = _plan(mobile__diesel_fuel=[_entry()], stationary__natural_gas=[_entry()])
+        settings = {line_plan.SETTINGS_KEY: plan, "recalculation": {"reported": {"scope1_ch4": 1.0}}}
+        moves = {d["document_id"]: {"placements": [{"from": "supporting:unassigned", "to": lines[d["document_id"]]}]}
+                 for d in store.documents}
+        return EngagementRecalculationService(store, store, store).recalculate(
+            world._engagement(settings, None), _own, moves)
+
+    with_stationary = response(gas_bill=True)
+    assert with_stationary["scope_totals"]["scope1"]["mass_t"]["CH4"] > 0
+    alone = response(gas_bill=False)
+    assert alone["scope_totals"]["scope1"]["mass_t"]["CH4"] is None
+    items = {c["key"]: c for c in alone["comparisons"]}
+    for key, status in (("scope1_ch4", "incomplete"), ("scope1_n2o", "not_reported")):
+        assert (items[key]["recalculated"], items[key]["difference_pct"], items[key]["status"]) == (None, None, status)
+    steps = alone["categories"]["mobile_combustion"]["steps"]
+    assert all(s["result"] is None for s in steps if s["label"].startswith(("Total CH4", "Total N2O")))
+    assert not any("CH4" in s["inputs"] for s in steps)
+
+
+def test_a_record_line_never_shows_the_vehicle_group_flag() -> None:
+    [line] = _run([("X1", "d", "kc", 100, None, None, None, None)], None, split=False)["calculation_lines"]
+    assert "ch4_n2o_need_vehicle_groups" not in line["flags"] and "ch4_n2o_not_calculated" in line["flags"]

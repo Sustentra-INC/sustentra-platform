@@ -149,11 +149,42 @@ def blank_totals(response: dict[str, Any], categories: Mapping[str, Any]) -> Non
                 held["mass_t"][gas] = None
     scope = (response.get("scope_totals") or {}).get("scope1")
     fugitive = categories.get("fugitive_refrigerants")
-    for gas in unworked(mobile):
+    lacking = unworked(mobile)
+    _blank_steps(served.get("steps") or [], mobile, lacking)
+    for gas in lacking:
         served["total_mass_t"][gas] = served["total_co2e_t"][gas] = None
         if scope is not None and categories.get("stationary_combustion") is None \
                 and not (fugitive is not None and fugitive.total_mass_t.get(gas)):
             scope["mass_t"][gas] = scope["co2e_t"][gas] = None
+            _blank_data_point(response, f"scope1_{gas.lower()}")
+
+
+def _blank_data_point(response: dict[str, Any], key: str) -> None:
+    """The data point of a gas no record gives: empty and not concluded, as its final output is."""
+
+    for item in response.get("comparisons") or []:
+        if item.get("key") != key or item["status"] in ("not_in_scope", "not_recalculated"):
+            continue
+        reported = item.get("reported") is not None
+        item.update(recalculated=None, difference=None, difference_pct=None, reason="partial_total",
+                    status="incomplete" if reported else "not_reported",
+                    inputs_incomplete=reported or item["inputs_incomplete"])
+
+
+def _blank_steps(steps: list[dict[str, Any]], mobile: Any, lacking: set[str]) -> None:
+    """The category's total steps (the workpaper's Working sheet): no 0 for a line, or a gas, that nothing gave."""
+
+    for gas in GASES:
+        worked = {line.key for line in mobile.lines if any(s.label.startswith(f"{gas} (") for s in line.steps)}
+        without = {line.key for line in mobile.lines} - worked
+        for step in steps:
+            if step["label"].startswith(f"Total {gas} emissions"):
+                if gas in lacking:
+                    step["inputs"], step["result"] = {}, None
+                else:
+                    step["inputs"] = {k: v for k, v in step["inputs"].items() if k not in without}
+            elif gas in lacking:  # the category's grand total: the gas is not one of its parts
+                step.get("inputs", {}).pop(gas, None)
 
 
 def blank_unknown(lines: Iterable[dict[str, Any]]) -> None:
