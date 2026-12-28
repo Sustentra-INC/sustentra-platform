@@ -1455,6 +1455,10 @@
             "boolean",
             "null"
           ]
+        },
+        "source": {
+          "$ref": "#/$defs/SourceRef",
+          "description": "Stationary, company side only: the workbook cell the value was read from (or who entered it)."
         }
       }
     }

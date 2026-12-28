@@ -988,7 +988,10 @@ describe("company workbook column on the stationary panel (placeholder controls)
     const step1 = await open();
     const record = () => within(step1).getByRole("group", { name: "Company value Record 1" });
     const total = () => within(step1).getByRole("group", { name: "Company value Activity total" });
-    expect(record().textContent).toContain("Suggested: 640000 therm");
+    expect(record().textContent).toMatch(/^Suggested/);
+    // The cell itself shows what the workbook says, once.
+    expect(record().closest("td")!.textContent).toContain("640,000");
+    expect(record().closest("td")!.textContent!.match(/640,?000/g)).toHaveLength(1);
     // On a line of its own under the value, not run into it.
     for (const group of [record(), total()]) expect(group.parentElement?.tagName).toBe("DIV");
     vi.mocked(api).mockClear();
@@ -1036,7 +1039,7 @@ describe("company workbook column on the stationary panel (placeholder controls)
 
   it("a read-only user sees the status but no Accept, Edit, Reject, Revert or workbook field", async () => {
     const step1 = await open(values, false);
-    expect(within(step1).getByText(/Suggested: 640000 therm/)).toBeTruthy();
+    expect(within(step1).getAllByText(/^Suggested$/).length).toBeGreaterThan(0);
     for (const name of ["Accept", "Edit", "Reject", "Revert"]) expect(within(step1).queryByRole("button", { name })).toBeNull();
     expect(within(step1).queryByLabelText("Company workbook")).toBeNull();
     expect(within(step1).queryByRole("button", { name: "Read workbook" })).toBeNull();

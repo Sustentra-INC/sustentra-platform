@@ -1,0 +1,211 @@
+"""The company side of a stationary line's panel, from the company's workbook (Claire's panel spec, columns G and H).
+
+``fill`` puts the values the company column holds (``column.company_values``) on the ``company`` side of the trace's
+blocks: Step 2, Step 3 per gas, Results per gas and the Total, each with the cell it was read from. It restates what
+the workbook says and works nothing out:
+
+* a value the workbook does not state is empty (``value`` null). Sustentra's own factor, GWP, share or conversion is never
+  put there, and a missing company result is never calculated from the ones beside it;
+* a value a reviewer accepted or edited is shown as decided, one only located as read, a rejected one not at all;
+* the activity typed in Setup (or confirmed from the workbook) that the trace already shows in Step 1 stays there;
+* a difference is on a result only: ``recomputed − company`` in the recomputed unit, and only where the two units measure
+  the same thing. A line that mixes units or fuels keeps Steps 2 and 3 empty: the workbook's figures are the whole line's.
+
+Display only: the recomputed side, the line's figures and every total are read, never changed. Works on the JSON-ready
+trace and returns a copy.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace._line import normalise_unit
+from backend.app.services.company_column import column
+from backend.app.services.company_column import values as cv
+
+_DECIDED = ("accepted", "edited")
+_OWN_UNIT = "t"
+
+
+def stated(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """What one company value says: ``{value, unit, source}``, or None when the workbook has none (or it was rejected)."""
+
+    if not value:
+        return None
+    if value.get("status") in _DECIDED:
+        number, unit, source = value.get("value"), value.get("unit"), value.get("source")
+        if source is None:
+            source = {"kind": "entered", "by": (value.get("decision") or {}).get("by")}
+    elif value.get("status") == "suggested":
+        suggestion = value.get("suggestion") or {}
+        number, unit, source = suggestion.get("value"), suggestion.get("unit"), suggestion.get("source")
+    else:
+        return None
+    if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number):
+        return None
+    return {"value": float(number), "unit": unit, "source": source}
+
+
+def _shown_unit(unit: Any, column_unit: str | None) -> str | None:
+    """A unit that is the column's under another name ("mt", "tonnes", "tCO2e") as the column writes it; any other as
+    the workbook has it (a mass in kg stays in kg)."""
+
+    if not isinstance(unit, str) or not unit.strip():
+        return None
+    if column_unit is not None and column._converted(1.0, unit, column_unit) == 1.0:  # noqa: SLF001 - the one conversion
+        return column_unit
+    return normalise_unit(unit)
+
+
+def _operand(name: str, found: Mapping[str, Any] | None, column_unit: str | None = None, **more: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {"column": name, "value": None, **more}
+    if found is None:
+        return out
+    value, unit = found["value"], found["unit"]
+    if name == "share":  # the panel's share operand is a fraction, whatever the workbook writes
+        value, unit = (value if unit == "fraction" else value / 100.0), None
+    out["value"] = value
+    shown = _shown_unit(unit, column_unit)
+    if shown is not None:
+        out["unit"] = shown
+    if found["source"] is not None:
+        out["source"] = dict(found["source"])
+    return out
+
+
+def _put(block: dict[str, Any] | None, terms: list[dict[str, Any]], result: dict[str, Any], op: str = "×") -> None:
+    """The company's working on ``block``, when the workbook states any of it, and the result's difference."""
+
+    if block is None or all(o["value"] is None for o in (*terms, result)):
+        return
+    block["company"] = {"terms": [{"op": op if i else None, "operand": o} for i, o in enumerate(terms)],
+                        "result": result}
+    _difference((block.get("recomputed") or {}).get("result"), result)
+
+
+def _difference(mine: dict[str, Any] | None, theirs: Mapping[str, Any]) -> None:
+    if mine is None or isinstance(mine.get("value"), bool) or not isinstance(mine.get("value"), (int, float)):
+        return
+    judged = column.compare(theirs.get("value"), theirs.get("unit"), [(mine["value"], mine.get("unit"))], 0.0)
+    difference = judged["difference"] if judged is not None else None
+    if difference is None or not math.isfinite(difference):
+        return
+    mine["difference"], mine["differs"] = difference, ops.differs(difference, float(mine["value"]))
+
+
+def heat_contents(found: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    return [v for k, v in found.items() if k.startswith("hhv.")]
+
+
+def _heat_content(given: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The line's heat content: the one the workbook gives. Records with different ones have no single value to show."""
+
+    if not given or any((v["value"], v["unit"]) != (given[0]["value"], given[0]["unit"]) for v in given):
+        return None
+    return given[0]
+
+
+def _per(unit: Any) -> str | None:
+    """What a rate is per: "kg/MMBtu" -> "MMBtu"."""
+
+    return normalise_unit(unit).split("/", 1)[1] if isinstance(unit, str) and "/" in normalise_unit(unit) else None
+
+
+def used_activity(found: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """The activity data the company's factor (or heat content) multiplies, as a cell of its workbook: the converted one, or
+    the total itself where the rate is per the unit the total is in. A quantity of energy beside a heat content is
+    fuel x heat content, not a unit conversion, so it is not that activity."""
+
+    total, heats = found.get("activity.total"), heat_contents(found)
+    if not heats and "activity.converted" in found:
+        return found["activity.converted"]
+    if total is None or not isinstance(total["unit"], str):
+        return None
+    rates = heats or [v for k, v in found.items() if k.startswith("ef.")]
+    unit = normalise_unit(total["unit"])
+    return total if rates and all(_per(r["unit"]) == unit for r in rates) else None
+
+
+def fill(trace: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """The trace with the company side of its boxes as the workbook states it."""
+
+    out: dict[str, Any] = copy.deepcopy(dict(trace))
+    found = {str(v.get("id")): s for v in values if (s := stated(v)) is not None}
+    if not found:
+        return out
+    blocks: dict[str, dict[str, Any]] = {str(b["id"]): b for s in out.get("steps") or [] for b in s.get("blocks") or []}
+    if not any("#" in block_id for block_id in blocks):
+        _activity(blocks, found)
+        _emissions(blocks, found)
+    _results(out, blocks, found)
+    return out
+
+
+def _activity(blocks: Mapping[str, dict[str, Any]], found: Mapping[str, dict[str, Any]]) -> None:
+    step1 = blocks.get("activity")
+    if step1 is not None and step1.get("company") is None and "activity.total" in found:
+        total = _operand("activity", found["activity.total"], _unit_of(step1, "activity"))
+        _put(step1, [dict(total)], total)
+    given = found.get("activity.total")
+    own = (((step1 or {}).get("company") or {}).get("result"))  # typed in Setup, where the workbook has none
+    activity = _operand("activity", given) if given is not None else (
+        {k: own[k] for k in ("column", "value", "unit") if k in own} if own else _operand("activity", None))
+    conversion = blocks.get("conversion")
+    _put(conversion, [activity, _operand("factor", found.get("unit_conversion"))],
+         _operand("converted", used_activity(found), _unit_of(conversion, "converted")))
+
+
+def _unit_of(block: Mapping[str, Any] | None, name: str) -> str | None:
+    return next((c.get("unit") for c in (block or {}).get("columns") or [] if c.get("key") == name), None)
+
+
+def _emissions(blocks: Mapping[str, dict[str, Any]], found: Mapping[str, dict[str, Any]]) -> None:
+    heats = heat_contents(found)
+    for gas in cv.GASES:
+        carbon = found.get("carbon_content") if gas == "CO2" and "ef.CO2" not in found else None
+        mass = found.get(f"mass.{gas}")
+        terms = [_operand("activity", used_activity(found))]
+        if carbon is not None:  # Eq. 3: the carbon content stands where the others have a factor
+            terms += [_operand("cc", carbon), _operand("co2_per_c", None)]
+        else:
+            terms += [_operand("hhv", _heat_content(heats))] if heats else []
+            terms += [_operand("ef", found.get(f"ef.{gas}"))]
+        _put(blocks.get(f"emissions.{gas}"), [*terms, _operand("conversion", None)], _operand("mass", mass, _OWN_UNIT))
+        _put(blocks.get(f"gwp.{gas}"), [_operand("mass", mass, _OWN_UNIT), _operand("gwp", found.get(f"gwp.{gas}"))],
+             _operand("co2e", found.get(f"co2e.{gas}"), "t CO2e"))
+
+
+def _results(out: dict[str, Any], blocks: Mapping[str, dict[str, Any]], found: Mapping[str, dict[str, Any]]) -> None:
+    share = found.get("share")
+    for gas in cv.GASES:
+        biogenic = blocks.get(f"results.gas.{gas}.biogenic")
+        kind = "biogenic" if biogenic is not None else "mass"  # a biogenic fuel's CO2 mass is reported apart
+        _put(biogenic or blocks.get(f"results.gas.{gas}.mass"),
+             [_operand(kind, found.get(f"mass.{gas}"), _OWN_UNIT), _operand("share", share)],
+             _operand(f"{kind}_share", found.get(f"mass_share.{gas}"), _OWN_UNIT))
+        # the workbook's mtCO2e per gas after the share is not a value the company column reads: empty, never worked out
+        _put(blocks.get(f"results.gas.{gas}.co2e"),
+             [_operand("co2e", found.get(f"co2e.{gas}"), "t CO2e"), _operand("share", share)],
+             _operand("co2e_share", None))
+    total = found.get("total")
+    _put(blocks.get("results.sum"), [_operand("co2e", None)], _operand("sum", found.get("sum_co2e"), "t CO2e"))
+    _put(blocks.get("results.total"), [_operand("sum", found.get("sum_co2e"), "t CO2e"), _operand("share", share)],
+         _operand("total", total, "t CO2e"))
+    gases = blocks.get("results.gas_total")
+    if gases is not None and total is not None:
+        refs = [t["operand"].get("step_ref") for t in (gases.get("recomputed") or {}).get("terms") or []]
+        _put(gases, [_operand("co2e_share", None, **({"step_ref": ref} if ref else {})) for ref in refs or [None]],
+             _operand("total", total, "t CO2e"), "+")
+    result = out.get("result")
+    if not isinstance(result, dict) or total is None:
+        return
+    in_t = column._converted(total["value"], total["unit"], "t CO2e")  # noqa: SLF001 - as the comparisons convert
+    if in_t is None:
+        return
+    result["company"] = in_t
+    mine_total = result.get("recomputed")
+    result["difference"] = mine_total - in_t if isinstance(mine_total, (int, float)) else None

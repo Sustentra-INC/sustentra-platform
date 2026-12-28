@@ -213,9 +213,11 @@ export interface TraceOperand {
   input_id?: string;
   /** The result of another step or block (no popover). */
   step_ref?: string;
-  /** Recomputed row only: recomputed − company, same unit. */
+  /** Recomputed row only: recomputed − company, in the recomputed unit. */
   difference?: number;
   differs?: boolean;
+  /** Stationary, company row only: the workbook cell the value was read from, or who entered it. */
+  source?: TraceSourceRef;
 }
 
 export interface TraceTerm {

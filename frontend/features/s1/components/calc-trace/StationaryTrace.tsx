@@ -286,8 +286,11 @@ function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = 
 
 /* ------------------------------------------ Step 1 ------------------------------------------ */
 
-const confirmed = (v: CompanyValue | undefined): v is CompanyValue & { value: number } =>
-  Boolean(v) && (v?.status === "accepted" || v?.status === "edited") && isNumber(v?.value);
+/** What the workbook says for a Step 1 record: the reviewer's value where one decided it, else the one read. */
+function statedOf(v: CompanyValue | undefined): Pick<TraceOperand, "value" | "unit" | "source"> | null {
+  const held = v?.status === "accepted" || v?.status === "edited" ? v : v?.status === "suggested" ? v.suggestion : undefined;
+  return held && isNumber(held.value) ? { value: held.value, unit: held.unit ?? undefined, source: held.source } : null;
+}
 
 /** The value a record counts at: its size, the sign being its operator's (a credit of −5,000 reads − and 5,000). */
 export const recordSize = (value: number | string, operator: TraceOperator | undefined) => (operator && typeof value === "number" ? Math.abs(value) : value);
@@ -384,16 +387,16 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
   const values = first ? (trace.company_values ?? []) : [];
   const valueOf = (id: string) => values.find((v) => v.id === id);
   const total = valueOf("activity.total");
-  const companyTotal = confirmed(total)
-    ? operandText({ column: column?.key ?? "", value: total.value, unit: total.unit ?? undefined }, column)
-    : hasValue(block?.company)
-      ? operandText(block!.company!.result, column)
-      : null;
+  // The trace's company total: the reviewer's own (accepted, or typed in Setup), else the workbook's.
+  const theirs = hasValue(block?.company) ? block!.company!.result : first ? statedOf(total) : null;
+  const companyTotal = theirs ? operandText({ column: column?.key ?? "", value: theirs.value, unit: theirs.unit }, column) : null;
+  const accepted = total?.status === "accepted" || total?.status === "edited";
+  const totalSource = theirs?.source ?? (accepted ? total?.source : undefined);
   // With a record that could not be calculated, the working's total leaves it out: it is not the records' total.
   const recomputedTotal = leftOut.length ? (
     DASH
   ) : block?.recomputed ? (
-    <OperandValue operand={block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult onOpenDocument={ctx.onOpenDocument} />
+    <OperandValue operand={block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company)} isResult onOpenDocument={ctx.onOpenDocument} />
   ) : (
     <em className="s1-muted">Awaiting review</em>
   );
@@ -438,8 +441,9 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
           <tbody>
             {input && rows.map((r, i) => {
               const own = valueOf(`activity.record.${i + 1}`);
-              const co = confirmed(own)
-                ? operandText({ column: column?.key ?? "", value: own.value, unit: own.unit ?? undefined }, column)
+              const said = statedOf(own);
+              const co = said
+                ? operandText({ column: column?.key ?? "", value: said.value, unit: said.unit }, column)
                 : r.company && r.company.value !== null && r.company.value !== undefined
                   ? operandText({ column: column?.key ?? "", value: r.company.value, unit: r.company.unit }, column)
                   : null;
@@ -454,8 +458,8 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
                   row={r}
                   company={
                     <>
-                      {co ? (confirmed(own) && own.source ? <TraceSourceNote label={co} side="company" source={own.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
-                      {own ? <div><CompanyValueControls value={own} /></div> : null}
+                      {co ? (said?.source ? <TraceSourceNote label={co} side="company" source={said.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
+                      {own ? <div><CompanyValueControls value={own} inCell={Boolean(said)} /></div> : null}
                     </>
                   }
                 >
@@ -474,8 +478,8 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
             <tr className="s1-sp-t1__total">
               <td>Total</td>
               <td>
-                {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : companySource ? null : <Missing />}
-                {total ? <div><CompanyValueControls value={total} /></div> : null}
+                {companyTotal ? (totalSource ? <TraceSourceNote label={companyTotal} side="company" source={totalSource} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : companySource ? null : <Missing />}
+                {total ? <div><CompanyValueControls value={total} inCell={Boolean(theirs?.source)} /></div> : null}
                 {companySource ? <span className="s1-muted"> {COMPANY_SOURCE_TEXT[companySource]}</span> : null}
               </td>
               <td className="s1-sp-plus s1-sp-shade">=</td>

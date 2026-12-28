@@ -146,6 +146,29 @@ def without_new(value: Any) -> Any:
     return _strip(restore_share_source(without_pro114(without_g2_step1(value))))
 
 
+def without_company_working(value: Any) -> Any:
+    """A stationary trace without the company side Sustentra used to work out (the company's activity on our own factors and
+    GWPs) and the differences to it. The company's activity in Step 1 stays: it is the company's."""
+
+    if isinstance(value, list):
+        return [without_company_working(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: without_company_working(v) for k, v in value.items()}
+    if out.get("panel") != "stationary" or not isinstance(out.get("result"), dict):
+        return out
+    out["result"] = {**out["result"], "company": None, "difference": None}
+    for block in (b for s in out.get("steps") or [] for b in s["blocks"]):
+        if block["id"] == "activity":
+            continue
+        block.pop("company", None)
+        mine = block.get("recomputed") or {"terms": []}
+        for operand in [t["operand"] for t in mine["terms"]] + ([mine["result"]] if "result" in mine else []):
+            operand.pop("difference", None)
+            operand.pop("differs", None)
+    return out
+
+
 PRO114_WHY_NOT = {
     "unit_conversion": "the unit conversion comes from the conversion table",
     "share": "the consolidated share follows the consolidation approach confirmed in Methodology review (or the share "

@@ -39,7 +39,7 @@ from backend.app.services import calc_line_review as line_store
 from backend.app.services import category_lock, reported_totals
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
-from backend.app.services.company_column import column, locate as locator, values as cv
+from backend.app.services.company_column import column, locate as locator, panel, values as cv
 from backend.app.services.company_column.ai import AiLocator
 from backend.app.services.document_content_service import (
     FocusError,
@@ -213,13 +213,12 @@ async def get_company_values(
 
 async def with_company_values(db: AsyncSession, engagement: dict[str, Any], line_key: str, trace: dict[str, Any],
                               tolerance_pct: float) -> dict[str, Any]:
-    """The trace with ``company_values`` (the line's, then the engagement-wide ones). Display only."""
+    """The trace with ``company_values`` (the line's, then the engagement-wide ones) and the company side of its boxes
+    filled from them (``panel.fill``). Display only."""
 
     states = _states(await line_store.current(db, engagement["id"], company=True))
-    out = dict(trace)
-    out["company_values"] = column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace,
-                                                  tolerance_pct)
-    return out
+    values = column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace, tolerance_pct)
+    return {**panel.fill(trace, values), "company_values": values}
 
 
 class _refusals:

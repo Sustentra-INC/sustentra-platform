@@ -10,8 +10,12 @@ review data only: it never feeds a calculation. Reading the company's *method* f
 gas, its unit conversion: `calc_trace/company_method.py`) would change the recomputed defaults (BE-11i), so it stays a
 separate ticket with its own before and after numbers.
 
-Today's "company" side of the trace (the activity typed in Setup, run through our own factors) stays as it is. The
-workbook values are a new, separate list on the trace: `company_values`.
+**The panel's Company row** (28 Dec, `company_column/panel.py`) is what the workbook states, box by box, each value with
+its cell. A value the workbook does not state is empty: Sustentra's factor, GWP, share or conversion is never put there,
+and a missing company result is never worked out from the values beside it. The activity typed in Setup shows in Step 1
+only. `company_values` stays on the trace as the review list behind it. No cell is located for Step 3's mass unit
+conversion or for a gas's mtCO₂e after the share, so those two are always empty; records with different heat contents
+leave the line's one heat content box empty; a line that mixes units or fuels has its total only.
 
 ## 1. What the company side holds
 
@@ -96,8 +100,8 @@ moved, is blank, or holds another number is refused (422) and nothing is saved.
 
 Each company value shows one of:
 
-* **suggested**: a value and its cell, from the rules or Sustentra's AI. Not yet the company's value: no difference
-  is shown.
+* **suggested**: a value and its cell, from the rules or Sustentra's AI. The panel's Company row shows it as read, with
+  its cell and, on a result, its difference; it is not yet the line's company figure (the row, `reported_total_co2e_t`).
 * **accepted** or **edited**: the company's value, linked to its cell (or "entered by reviewer" with no link when
   typed without a cell). Its difference to the recomputed value is shown.
 * **rejected**: the suggestion was wrong; the value stays empty.
@@ -114,7 +118,8 @@ the cell marked.
 
 ## 6. The comparison
 
-Only a confirmed value is compared. `difference = recomputed − company`, in the recomputed value's unit, with
+In `company_values[].comparison` only a confirmed value is compared (the panel's results show the difference to the value as
+read, too). `difference = recomputed − company`, in the recomputed value's unit, with
 `difference_pct` and `within_tolerance` or `exceeds_tolerance` against the engagement's materiality tolerance (the
 same rule as the Results comparisons). Units must be the same; the only conversion is a share held as a fraction
 (0.6 → 60 %). Otherwise `not_comparable`, with no difference. No rounding.

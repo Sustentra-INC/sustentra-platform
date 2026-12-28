@@ -48,7 +48,7 @@ def gated(records: FakeStore, *, gwp: str | None, ef: bool, events: list[dict] |
 
 # --- C1: a typed share is Sustentra's side only ----------------------------------------------------------------------
 @pytest.mark.parametrize("share", [60.0, 0.0])
-def test_a_typed_share_on_a_line_with_a_company_figure_keeps_every_block_and_the_companys_share(share: float) -> None:
+def test_a_typed_share_on_a_line_with_a_company_figure_keeps_every_block(share: float) -> None:
     before = line_of(run(store(), **COMPANY), GAS_KC)
     line = line_of(run(store(), line_decisions=[share_of(share)], **COMPANY), GAS_KC)
     trace = line["trace"]
@@ -62,21 +62,9 @@ def test_a_typed_share_on_a_line_with_a_company_figure_keeps_every_block_and_the
             assert shown["recomputed"]["terms"][1]["operand"]["value"] == share / 100
             assert shown["recomputed"]["result"]["value"] == pytest.approx(
                 was["recomputed"]["result"]["value"] * share / 100, rel=1e-12)
-            theirs = shown["company"]["terms"][1]["operand"]
-            assert theirs["value"] == 1.0 and "input_id" not in theirs  # 100%, not the reviewer's own share
-            assert shown["company"]["result"]["value"] == was["company"]["result"]["value"]
-            assert shown["recomputed"]["result"]["difference"] == pytest.approx(
-                shown["recomputed"]["result"]["value"] - was["company"]["result"]["value"], rel=1e-12)
+            assert "company" not in shown  # our share is never the company's
     total = block(trace, "results.gas_total")
-    assert total["company"]["result"]["value"] == pytest.approx(before["results"]["company_total_co2e_t"], rel=1e-12)
     assert total["recomputed"]["result"]["value"] == line["results"]["total_co2e_t"]
-
-
-def test_the_companys_share_stays_the_engagements_when_it_is_below_100() -> None:
-    line = line_of(run(store(), line_decisions=[share_of(60)], consolidated_shares={"fac-kc01": 50.0}, **COMPANY), GAS_KC)
-    shown = block(line["trace"], "results.gas.CO2.mass")
-    assert shown["company"]["terms"][1]["operand"]["value"] == 0.5
-    assert shown["recomputed"]["terms"][1]["operand"]["value"] == 0.6
 
 
 def test_a_biogenic_line_with_a_company_figure_keeps_its_blocks_under_a_typed_share() -> None:
@@ -85,8 +73,7 @@ def test_a_biogenic_line_with_a_company_figure_keeps_its_blocks_under_a_typed_sh
     line = line_of(run(solid_store("wood", 1000), line_decisions=[share_of(60, key)], **COAL_KW,
                        reported_activity={key: {"quantity": 900, "unit": "short tons"}}), key)
     shown = block(line["trace"], "results.gas.CO2.biogenic")
-    assert shown["recomputed"]["terms"][1]["operand"]["value"] == 0.6
-    assert shown["company"]["terms"][1]["operand"]["value"] == 1.0
+    assert shown["recomputed"]["terms"][1]["operand"]["value"] == 0.6 and "company" not in shown
 
 
 def test_the_difference_to_the_company_follows_a_decision() -> None:

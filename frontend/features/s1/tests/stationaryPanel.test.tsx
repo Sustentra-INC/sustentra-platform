@@ -442,6 +442,26 @@ describe("what the review of 27 December found", () => {
     expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1))).toEqual(["2,443.27 mtCO₂e", "1,434.09 mtCO₂e (−1,009.18)"]);
   });
 
+  it("links each company figure of the working to the workbook cell it was read from", async () => {
+    const trace = structuredClone(traceOf("added")) as LineTrace;
+    const cell = (at: string) => ({ kind: "workbook_cell", document_id: "WB-1", file_name: "inventory.xlsx", sheet: "Calc", cell: at });
+    const co2 = trace.steps.flatMap((s) => s.blocks).find((b) => b.id === "emissions.CO2")!;
+    co2.company = {
+      terms: [
+        { op: null, operand: { column: "activity", value: null } },
+        { op: "×", operand: { column: "ef", value: 35.06, unit: "kg/MMBtu", source: cell("D5") } },
+        { op: "×", operand: { column: "conversion", value: null } },
+      ],
+      result: { column: "mass", value: null },
+    } as never;
+    await open(trace);
+    const theirs = grid("Step 3 · CO₂")[1];
+    expect(theirs.join()).toContain("35.06 kg/MMBtu");
+    expect(theirs.join()).not.toMatch(/53\.06/); // never our factor in the company's row
+    await userEvent.setup().click(screen.getByRole("button", { name: "35.06 kg/MMBtu" }));
+    expect(document.body.textContent).toMatch(/cell D5.*inventory\.xlsx.*Sheet: Calc/);
+  });
+
   it("says Edited on a typed share once, not once per gas", async () => {
     await open(traceOf("shared"));
     expect(within(screen.getByRole("region", { name: "Results" })).getAllByText("Edited")).toHaveLength(1);
@@ -495,8 +515,8 @@ describe("what the review of 27 December found", () => {
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "10.612 mt", "10.61 mtCO₂e", "×", "—", "=", "—", "", "—"]);
     expect(document.body.textContent).not.toMatch(/null|undefined|NaN/);
     cleanup();
-    summary("unmapped_company"); // the company's total takes the same share: unknown, never 0
-    expect(grid("Results · CO₂")[1][2]).toBe("13.27 mtCO₂e");
+    summary("unmapped_company"); // the summary's company figures are worked on our factors: never shown as the company's
+    expect(grid("Results · CO₂")[1][2]).toBe("—");
     expect(grid("Total").slice(1).map((r) => r.at(-1))).toEqual(["—", "—"]);
   });
 
@@ -587,17 +607,17 @@ describe("what the review of 27 December found", () => {
   });
 
   it("does not compare the worked part of a line with the company's whole figure, on the working or its summary", async () => {
-    const check = () => {
-      expect(grid("Step 2 · Conversion").slice(1).map((r) => r.at(-1))).toEqual(["500.00 MMBtu", "100.00 MMBtu"]);
-      expect(grid("Step 3 · CO₂").slice(1).map((r) => r.at(-1))).toEqual(["36.98 mtCO₂e", "7.40 mtCO₂e"]);
+    const check = (theirs: string[]) => {
+      expect(grid("Step 2 · Conversion").slice(1).map((r) => r.at(-1))).toEqual([theirs[0], "100.00 MMBtu"]);
+      expect(grid("Step 3 · CO₂").slice(1).map((r) => r.at(-1))).toEqual([theirs[1], "7.40 mtCO₂e"]);
       expect(grid("Step 3 · CO₂")[2].join()).toContain("7.396 mt,");
       expect(document.body.textContent).not.toMatch(/\([+−][\d,.]+\)/);
       expect(grid(/^Total/).at(-1)!.at(-1)).toBe("Not available");
     };
     await openLine("no_factor_mixed_company", traceOf("no_factor_mixed_company"));
-    check();
+    check(["—", "—"]); // the summary: nothing worked on our factors under the company's name
     await waitFor(() => expect(document.querySelector('[data-trace-state="partial"]')).toBeTruthy());
-    check();
+    check(["500.00 MMBtu", "36.98 mtCO₂e"]);
   });
 
   it("lists the records of a line of which nothing could be calculated, on the working as on its summary", async () => {

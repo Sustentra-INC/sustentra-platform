@@ -1,5 +1,15 @@
 # Changelog
 
+## The company side of the stationary panel is the workbook's (28 Dec 2026)
+
+No migration, no new route. **No recomputed figure, line total, category or roll-up moves**, and neither does the line's company figure (`reported_total_co2e_t`, `difference_t`) or `calculation_lines[].company`.
+
+- `GET .../recalculation/lines/{line_key}/trace`, stationary lines: the `company` side of Steps 1 to 3, Results and Total is what the company's workbook states (`trace.company_values`: accepted or edited, else as read), not the company's activity on Sustentra's factors. `value: null` where the workbook has none; a block with nothing from the workbook has no `company`.
+- **`result.company` and `result.difference` move**: from that our-factor working to the workbook's own total, or `null`.
+- New on a company operand: `source` (the workbook cell, or `{"kind": "entered", "by"}`).
+- `difference` / `differs` are on a block's result only, in the recomputed unit; a term no longer carries one on a stationary line.
+- The activity typed in Setup shows in Step 1, as before, and in no other box unless the workbook states values too.
+
 ## Several reviewers sign one thing (PRO-79, 28 Dec 2026)
 
 No migration, no new route, no stored row changes. **No figure or count moves.** Details in `comments-and-signoff.md`.
