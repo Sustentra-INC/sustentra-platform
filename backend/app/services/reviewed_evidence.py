@@ -801,6 +801,25 @@ def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = Fa
 # On the first decision an Accept writes on a record: the values the read has for the record that the accepted record
 # does not hold, {field name: [each value as read]}.
 LEFT_OUT = "left_out"
+# A date an Accept left out of the record stays out whatever a re-read finds there: the reviewer gave the record its date.
+DATE_FIELDS = (*PERIOD_FIELDS, "transaction_date")
+# What that date rests on: the date the record kept, and the quantity
+_DATED_ON = ("service_period_start", "transaction_date", "activity_quantity", "activity_unit")
+_TAKEN = object()  # a side of a decided period that the decision's Accept took out of the record
+
+
+def read_moved(items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> set[Any]:
+    """The records (by index) whose Accept left a date out and whose kept date or quantity the read now gives
+    otherwise: that Accept no longer holds, and the date it left out is waited for again."""
+
+    dated: set[Any] = set()
+    changed: set[Any] = set()
+    for item, found in zip(items, resolved):
+        if found.decision is not None and set(found.decision.get(LEFT_OUT) or {}) & set(DATE_FIELDS):
+            dated.add(item.get("record_index"))
+        if found.value_changed and item.get("field_name") in _DATED_ON:
+            changed.add(item.get("record_index"))
+    return dated & changed
 
 
 NO_PLACE, TAKEN_OUT = "no_place", "taken_out"
@@ -824,10 +843,12 @@ def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved
     for item, found in zip(items, resolved):
         if found.decision is not None and isinstance(found.decision.get(LEFT_OUT), dict):
             taken_out.setdefault(item.get("record_index"), {}).update(found.decision[LEFT_OUT])
+    moved = read_moved(items, resolved)
     out: list[str | None] = []
     for item, found in zip(items, resolved):
         name, gone = str(item.get("field_name")), taken_out.get(item.get("record_index"), {})
-        taken = found.decision is None and name in gone and item.get("normalized_value") in gone[name]
+        taken = found.decision is None and name in gone and (
+            item.get("record_index") not in moved if name in DATE_FIELDS else item.get("normalized_value") in gone[name])
         out.append(NO_PLACE if name not in places else TAKEN_OUT if taken else None)
     return out
 
@@ -929,9 +950,12 @@ class ReviewedRecord:
     @property
     def period_dated(self) -> bool:
         """A mobile record holding a total over several purchases is dated by its service period, not by one
-        purchase's transaction date."""
+        purchase's transaction date; so is one whose transaction date the reviewer turned into a period."""
 
-        return self.holds_total and self.canonical_type_id == MOBILE and "transaction_date" not in self.fields
+        transaction = self.fields.get("transaction_date")
+        if self.canonical_type_id != MOBILE:
+            return False
+        return (self.holds_total and transaction is None) or (transaction is not None and transaction.outside_record)
 
     @property
     def has_alternate(self) -> bool:
@@ -997,7 +1021,7 @@ class ReviewedRecord:
         """Reviewed value when there is one, else the extracted value (descriptive fields)."""
 
         item = self.fields.get(name)
-        if item is None:
+        if item is None or (item.outside_record and name in DATE_FIELDS):  # taken out: gone for every reader
             return None
         return item.value if item.status in REVIEWED else item.extracted
 
@@ -1247,6 +1271,11 @@ def decision_period(decisions: list[dict], position: int) -> tuple[Any, Any]:
     reviewer never decided them. Used only when a record key is missing."""
 
     index, doc = _index_of(decisions[position]), _doc_of(decisions[position])
+    accept = decisions[position].get("accept_id")
+    left: set[str] = set()
+    for other in decisions if accept else []:
+        if other.get("accept_id") == accept and _index_of(other) == index and _doc_of(other) == doc:
+            left.update(other.get(LEFT_OUT) or {})
     out: list[Any] = []
     for name in PERIOD_FIELDS:
         best: tuple[int, Any] | None = None
@@ -1258,7 +1287,7 @@ def decision_period(decisions: list[dict], position: int) -> tuple[Any, Any]:
             distance = abs(i - position)
             if best is None or distance <= best[0]:
                 best = (distance, snap.get("normalized_value"))
-        out.append(None if best is None else best[1])
+        out.append(best[1] if best is not None else _TAKEN if name in left else None)
     return out[0], out[1]
 
 
@@ -1293,8 +1322,8 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
         ``item_key`` / ``decided_key`` are the keys of the record the item / decision sits in (given by
         ``resolve_decisions``; they default to the ones the item and the snapshot carry). When either
         side has no key the service periods are compared instead (``item_period`` and ``decided_period``:
-        ``(start, end)`` as the read and the review saw them; a side the review never decided is not compared), and
-        the decision must sit under the item's own candidate id. A decision with no period evidence at all cannot be told apart from its record:
+        ``(start, end)`` as the read and the review saw them; a side the decision's Accept took out of the record is not
+        compared), and the decision must sit under the item's own candidate id. A decision with no period evidence at all cannot be told apart from its record:
         it is kept (the value rule below still protects an accept);
       * an accept also needs the accepted value to be unchanged (value and unit, numbers numerically);
       * an edit, a reject or "needs more evidence" carries over when the record is the same, even
@@ -1326,9 +1355,10 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
     elif not decided_key and not item_key and _index_of(decision) is None and item.get("record_index") is None:
         same_record = True  # a single-record document before and after
     else:
-        # a side the reviewer never decided is no evidence: a date accepted alone does not say the other one changed
-        same_record = same_id and all(decided is None or decided == read for decided, read
-                                      in zip(decided_period or (None, None), item_period or (None, None)))
+        no_evidence = decided_period in (None, (None, None))
+        same_record = same_id and (no_evidence or all(
+            decided is _TAKEN or decided == read
+            for decided, read in zip(decided_period or (None, None), item_period or (None, None))))
     if not same_record:
         return none
     unchanged = same_value(snapshot.get("normalized_value"), item.get("normalized_value")) \

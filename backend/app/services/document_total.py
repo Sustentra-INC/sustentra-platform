@@ -50,6 +50,7 @@ from backend.app.services.reviewed_evidence import (
     retracted_ids,
     reviewed_field,
     to_number,
+    read_moved,
 )
 
 # The shape of a document's record: one read record; the total of several; or several that are on different facilities or
@@ -300,7 +301,9 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
         return _with_total(document, canonical_type_id, records, parts, total, with_history)
     merged = items_with_added(items, reviews)
     standing: dict[Any, set[str]] = {}
-    for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
+    decided = resolve_decisions(merged, reviews)
+    moved = read_moved(merged, decided)
+    for item, resolved in zip(merged, decided):
         if resolved.decision is not None:
             standing.setdefault(item.get("record_index"), set()).add(str(resolved.decision["review_decision_id"]))
     holding: dict[Any, Accept] = {}  # the latest on each record: every value it took still stands there
@@ -309,7 +312,7 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
             continue
         taken = {str(d["review_decision_id"]) for d in one.values}
         for index, ids in standing.items():
-            if taken <= ids:
+            if taken <= ids and index not in moved:
                 one.record_index = index
                 holding[index] = one
     return Counted(records, holding.get(rec.record_index_of(items)), accepts=list(holding.values()))
