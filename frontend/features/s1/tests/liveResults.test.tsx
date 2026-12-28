@@ -256,7 +256,7 @@ describe("the calculation panel on live data", () => {
     expect(gas.steps.map((s) => s.step)).toEqual(["CO₂ (Eq 1)", "CH₄ (Eq 1)", "N₂O (Eq 1)", "Total CO₂e"]);
     expect(text(gas.steps[0].how)).toBe("24,000 mmBtu × 53.06 kg CO₂ per mmBtu");
     expect(gas.steps.every((s) => s.reported === null)).toBe(true);
-    expect(gas.note).toMatch(/only the client's totals are entered/);
+    expect(gas.note).toMatch(/only the client's total is entered/);
   });
 
   it("rounds results as the demo card does (whole tCO₂e, gas tonnes to one decimal); factors as printed", () => {
@@ -415,7 +415,7 @@ describe("the calculation panel on live data", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Natural Gas" }));
     const panel = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
     expect(within(panel).queryByText("Checked by system")).toBeNull();
-    expect(within(panel).queryByText(/only the client's totals are entered/)).toBeNull();
+    expect(within(panel).queryByText(/only the client's total is entered/)).toBeNull();
     // The CO₂, CH₄ and N₂O steps each read the same fuel energy.
     fireEvent.click(within(panel).getAllByRole("button", { name: "24,000 mmBtu" })[0]);
     const source = within(panel).getByRole("region", { name: "Source" });

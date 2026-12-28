@@ -1163,8 +1163,8 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
             flags.add(COMPONENTS_FLAG)
         else:
             blocking.append(Blocking(gwp_id, (
-                f"the {gas} GWP. Sustentra's reference data has no {gwp_set} GWP for {gas}: enter it under "
-                "Recalculation inputs.")))
+                f"the {gas} GWP. Sustentra's reference data has no {gwp_set} GWP for {gas}: enter it in "
+                "the inputs on the Fugitive emissions row.")))
     else:
         flags.discard(NO_GWP_FLAG)
     if emitted is not None and emitted < 0:

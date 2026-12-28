@@ -2333,7 +2333,7 @@ class EngagementRecalculationService:
             # A choice on the results screen wins, then the facility's region from Setup, then
             # its ZIP code when EPA maps that ZIP code to a single subregion.
             region = inputs.grid_regions.get(key)
-            source = "chosen under Recalculation inputs"
+            source = "chosen by a reviewer"
             if not region and entry.get("setup_region"):
                 region, source = entry["setup_region"], "set in Setup"
             if region:

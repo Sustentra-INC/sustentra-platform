@@ -845,7 +845,7 @@ def test_a_zip_with_several_subregions_asks_with_just_those() -> None:
     result = _service(store).recalculate(_engagement(**chosen), _own)
     assert result["needs_input"] == []
     source = result["categories"]["purchased_electricity_location_based"]["details"]["inputs"][0]["grid_region_source"]
-    assert source == "chosen under Recalculation inputs"
+    assert source == "chosen by a reviewer"
 
 
 # --- review findings: records that would net a negative or vanish silently --------------------

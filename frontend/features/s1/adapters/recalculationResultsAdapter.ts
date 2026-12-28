@@ -46,7 +46,7 @@ import { formatGasTonnes, formatInputQuantity, formatPercent, formatTonnes } fro
  *    refrigerant (Scope 1, summed across facilities) and per facility (Scope 2): the rows
  *    of the calculation panel.
  *  - The client's reported values only per data point of the GHG Required Data workbook
- *    (scope totals, category rows 43-51), typed in under Recalculation inputs: a line's own
+ *    (scope totals, category rows 43-51), entered on Verification or accepted from a summary document: a line's own
  *    `reported`, and each box's reported total. Nothing is reported per fuel or facility, so
  *    those cells stay empty rather than invented, and the card says why.
  *  - Each panel row's card: the backend's own steps (Recomputed side), its amounts linked to
@@ -200,7 +200,7 @@ const ZERO_REASON: Partial<Record<MissingReason, string>> = {
 
 const GAP_WORDS: Partial<Record<MissingReason, string>> = {
   vehicle_groups_missing:
-    "CH₄ and N₂O need vehicle groups (vehicle type, model year, distance) under Recalculation inputs",
+    "CH₄ and N₂O need vehicle groups (vehicle type, model year, distance) in Engagement setup",
   gas_split_unknown: "a refrigerant's gases are not known, so its split into the seven gases is open",
 };
 
@@ -219,7 +219,7 @@ const NOT_IN_SCOPE: ResultState = {
   detail: "Engagement setup leaves this data point out of the engagement, so it is shown but not compared.",
 };
 
-/** What holds a source open: records awaiting review, questions under Recalculation inputs, gaps. */
+/** What holds a source open: records awaiting review, open inputs, gaps. */
 function openItems(result: Recalculation, sources: RollupSourceKey[]): string[] {
   const own = (category?: RollupSourceKey) => category !== undefined && sources.includes(category);
   const awaiting = result.awaiting_review.filter((a) => own(a.category));
@@ -433,7 +433,7 @@ export function awaitingFacilities(lines: CalculationLine[], spec: { id: string;
 
 /** The empty Reported column, said once under the steps. */
 export const REPORTED_SIDE_NOTE =
-  "Reported: only the client's totals are entered (under Recalculation inputs), so its own calculation is not shown step by step.";
+  "Reported: only the client's total is entered, so its own calculation is not shown step by step.";
 
 type CategoryInput = NonNullable<RecalcCategory["details"]["inputs"]>[number];
 
@@ -815,7 +815,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
     state = {
       tone: "unverifiable",
       label: "Reported total not entered",
-      detail: "Enter the client's reported total under Recalculation inputs to compare it.",
+      detail: "Accept the client's reported total on its summary document in Supporting documents to compare it.",
     };
   } else if (node.status === "partial" && open.length) {
     notes.unshift(`Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 ? "is" : "are"} open.`);
@@ -901,7 +901,7 @@ function gasState(result: Recalculation, out: Output, box: ResultBoxKey): Result
         tone: "open",
         label: "Unit to confirm",
         detail:
-          "Confirm under Recalculation inputs whether the client reported tonnes of the gas or tonnes of CO₂e." +
+          "It is not confirmed whether the client reported tonnes of the gas or tonnes of CO₂e." +
           (out.unitHint ? ` The reported value matches ${out.unitHint === "t" ? "tonnes of the gas" : "tonnes of CO₂e"}.` : ""),
       };
     case "not_in_scope":

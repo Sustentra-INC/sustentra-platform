@@ -58,7 +58,7 @@ ENTHALPY_FLAG = "steam_enthalpy_needed"
 METHOD = "location_based"
 EQUATION = "Emissions (t CO₂e) = Σ per gas [ Steam energy (MMBtu) × emission factor × GWP ]"
 ROUTE = "Location-based: steam energy (MMBtu) × emission factor, per gas, × GWP"
-HEAT_CONTENT_SOURCE = "Steam heat content entered under Recalculation inputs"
+HEAT_CONTENT_SOURCE = "Steam heat content entered in the inputs on the Steam row"
 DECIDED = ("accepted", "edited")
 KG_PER_T, G_PER_T = 1000.0, 1_000_000.0
 CONDITIONS_HINT = "supplier statement or steam conditions"  # where the enthalpy, pressure and return are read
@@ -538,7 +538,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
             f"condensate at {_g(from_tables[2])} °F" if condensate is not None else "no condensate return")
                       ) if from_tables is not None else (
             "as decided for this line" if NET_ENTHALPY in decided else
-            "heat content entered under Recalculation inputs" if steam.get("enthalpy") else "not stated yet")
+            "heat content entered in the inputs on the Steam row" if steam.get("enthalpy") else "not stated yet")
         mine = _single("h", enthalpy, "Btu/lb", input_id=NET_ENTHALPY)
         theirs_h = _single("h", their_enthalpy, "Btu/lb", input_id=NET_ENTHALPY) if their_enthalpy is not None \
             and stated is not None else None
@@ -806,7 +806,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
     if has_mass and enthalpy is None:
         blocking.append(Blocking(NET_ENTHALPY, (
             "the steam's net enthalpy. Enter it for this line (Btu per lb, from the supplier's statement), or the steam "
-            "pressure and condensate return, or the facility's heat content under Recalculation inputs.")))
+            "pressure and condensate return, or the facility's heat content in the inputs on the Steam row.")))
         flags.add(ENTHALPY_FLAG)
     else:
         flags.discard(ENTHALPY_FLAG)

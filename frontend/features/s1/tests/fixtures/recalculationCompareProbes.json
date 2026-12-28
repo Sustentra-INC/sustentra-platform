@@ -996,7 +996,7 @@
        }
       ],
       "grid_region": "NYUP",
-      "grid_region_source": "chosen under Recalculation inputs"
+      "grid_region_source": "chosen by a reviewer"
      },
      {
       "fuel": "Facility B",
@@ -1012,7 +1012,7 @@
        }
       ],
       "grid_region": "RFCE",
-      "grid_region_source": "chosen under Recalculation inputs"
+      "grid_region_source": "chosen by a reviewer"
      }
     ]
    },
@@ -1497,7 +1497,7 @@
        }
       ],
       "grid_region": "NYUP",
-      "grid_region_source": "chosen under Recalculation inputs"
+      "grid_region_source": "chosen by a reviewer"
      },
      {
       "fuel": "Facility B",
@@ -1513,7 +1513,7 @@
        }
       ],
       "grid_region": "RFCE",
-      "grid_region_source": "chosen under Recalculation inputs"
+      "grid_region_source": "chosen by a reviewer"
      }
     ]
    },
