@@ -31,6 +31,8 @@ PARSER_NAME_FALLBACK = "pdf_parser"
 
 # (line text, parser_output bounding box {left, top, width, height} normalized 0-1)
 PageLine = tuple[str, dict[str, float]]
+CELL_LENGTH = 25  # a piece of text this short is taken for a table cell
+MIN_CELLS = 6  # fewer short pieces than this say nothing about a table
 
 
 class PdfParser:
@@ -243,26 +245,76 @@ class PdfParser:
 
     @staticmethod
     def _page_lines(page: Any) -> list[PageLine]:
-        """Visual lines of a pymupdf page with boxes normalized to the page size."""
+        """Visual lines of a pymupdf page with boxes normalized to the size of the page as shown.
+
+        pymupdf gives positions on the page as stored. A rotated page whose table reads left to right once shown is
+        turned to the shown page (``shows_upright``). Any other page keeps the stored positions, the whole page one way."""
 
         width = float(page.rect.width) or 1.0
         height = float(page.rect.height) or 1.0
+        raw = [line for block in page.get_text("dict").get("blocks", []) for line in block.get("lines", []) or []]
+        turn = bool(page.rotation) and PdfParser.shows_upright(page, raw)
         lines: list[PageLine] = []
-        for block in page.get_text("dict").get("blocks", []):
-            for line in block.get("lines", []) or []:
-                for text, (x0, y0, x1, y1) in PdfParser._line_segments(line.get("spans", []) or []):
-                    lines.append(
-                        (
-                            text,
-                            {
-                                "left": round(max(0.0, x0 / width), 6),
-                                "top": round(max(0.0, y0 / height), 6),
-                                "width": round(max(0.0, (x1 - x0) / width), 6),
-                                "height": round(max(0.0, (y1 - y0) / height), 6),
-                            },
-                        )
+        for line in raw:
+            segments = PdfParser._shown_segments(page, line) if turn else PdfParser._line_segments(line.get("spans", []))
+            for text, (x0, y0, x1, y1) in segments:
+                lines.append(
+                    (
+                        text,
+                        {
+                            "left": round(max(0.0, x0 / width), 6),
+                            "top": round(max(0.0, y0 / height), 6),
+                            "width": round(max(0.0, (x1 - x0) / width), 6),
+                            "height": round(max(0.0, (y1 - y0) / height), 6),
+                        },
                     )
+                )
         return lines
+
+    @staticmethod
+    def _reads_left_to_right(page: Any, line: dict) -> bool:
+        """Whether a line of a pymupdf page reads left to right on the page as shown."""
+
+        import fitz
+
+        matrix = page.rotation_matrix
+        direction = fitz.Point(line.get("dir") or (1, 0)) * matrix - fitz.Point(0, 0) * matrix
+        return bool(direction.x > 0.9)
+
+    @staticmethod
+    def shows_upright(page: Any, lines: list[dict]) -> bool:
+        """Whether a page's table reads left to right on the page as shown: at least half of its short pieces of text
+        (table cells, not notes or footers) do. A page with fewer than ``MIN_CELLS`` of them has no table to go by (a
+        lone "Page 1 of 1" must not decide it): it goes by its characters."""
+
+        pieces = [
+            (text, PdfParser._reads_left_to_right(page, line))
+            for line in lines
+            for text, _ in PdfParser._shown_segments(page, line)
+        ]
+        cells = [upright for text, upright in pieces if len(text) <= CELL_LENGTH]
+        if len(cells) >= MIN_CELLS:
+            return 2 * sum(cells) >= len(cells)
+        return 2 * sum(len(text) for text, upright in pieces if upright) >= sum(len(text) for text, _ in pieces)
+
+    @staticmethod
+    def _shown_segments(page: Any, line: dict) -> list[tuple[str, tuple[float, float, float, float]]]:
+        """``_line_segments`` of one line of a rotated page, in the coordinates of the page as shown.
+
+        A line that reads left to right once shown is turned first, so the column gap is measured across the page.
+        The few that do not (writing in a margin) are split along their own writing and their boxes turned after."""
+
+        import fitz
+
+        spans = line.get("spans", []) or []
+        matrix = page.rotation_matrix
+
+        def turned(box: Any) -> tuple[float, float, float, float]:
+            return tuple(fitz.Rect(box) * matrix)
+
+        if PdfParser._reads_left_to_right(page, line):
+            return PdfParser._line_segments([{**span, "bbox": turned(span["bbox"])} for span in spans])
+        return [(text, turned(box)) for text, box in PdfParser._line_segments(spans)]
 
     @staticmethod
     def _line_segments(spans: list[dict]) -> list[tuple[str, tuple[float, float, float, float]]]:
