@@ -213,8 +213,12 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
         tag, trace = run_tag(*piece.part), piece.trace
         for input_id, item in (trace.get("inputs") or {}).items():
             if not is_parts_own(input_id):
-                if input_id not in inputs or (item.get("recomputed") or {}).get("status") in ("accepted", "edited"):
+                own_of_line = inputs.get(input_id)
+                if own_of_line is None or (item.get("recomputed") or {}).get("status") in ("accepted", "edited"):
                     inputs[input_id] = item
+                elif piece.first:  # the line's own figure, open to a change wherever a part's would be
+                    inputs[input_id] = {**{k: v for k, v in own_of_line.items() if k != "why_not"},
+                                        **{k: item[k] for k in ("decidable", "why_not") if k in item}}
                 continue
             item = {**item, "id": f"{input_id}{tag}"}
             theirs = given.get(input_id) if piece.first else None

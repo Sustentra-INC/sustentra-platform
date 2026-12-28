@@ -116,3 +116,10 @@ def test_a_mobile_line_of_two_fuels_in_one_unit_takes_each_fuels_factor() -> Non
     assert line["results"]["total_co2e_t"] == pytest.approx(sum(alone), rel=1e-12)
     assert worked["rollup"]["nodes"]["scope1_total"]["co2e_t"] == pytest.approx(sum(alone), rel=1e-12)
     assert len(line["decisions"]["applied"]) == 2 and line["decisions"]["not_applied"] == []
+
+
+def test_the_share_and_gwp_of_a_line_of_two_parts_are_open_to_a_change() -> None:
+    inputs = line_of(work(two_fuels(), hhv(DIST, 0.138), hhv(KERO, 0.135)), LINE)["trace"]["inputs"]
+    for name in ("share", "gwp.CO2", "gwp.CH4", "gwp.N2O"):
+        assert inputs[name]["decidable"] is True, (name, inputs[name].get("why_not"))
+        assert "why_not" not in inputs[name]

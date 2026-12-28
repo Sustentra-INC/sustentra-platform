@@ -1,5 +1,15 @@
 # Changelog
 
+## Every number on a line that mixes units or fuels can be edited (PRO-128, 28 Dec 2026)
+
+No migration, no new route. **No figure moves on deploy.** Details in `verification.md`, "A line of several parts".
+
+- On a stationary or mobile line with two or more parts (a fuel in one unit), each part's input and choice ids end in its tag, the first part's too: `activity.total#natural-gas.scf`, `unit_conversion#…`, `ef.CO2#…`, `ef2.CO2#…`, `hhv#…`, `cc#…`, `equation:CO2#…`, `hhv_source#…`. The plain ids are no longer served on such a line (a `POST` to one is `404`). `share`, `gwp.<gas>` and `ef_source` are the whole line's and keep their names, as does `activity.total/<row id>`. A one-part line is unchanged. `#` is sent percent-encoded (`%23`).
+- Those inputs read `decidable: true`, take `edit`, `accept`, `reject` and `revert`, and the preview route. Line, category and Scope 1 totals follow. While a part has no figure, the line and Scope 1 have none.
+- Each part has its own heat content. The messages no longer send a part's bills to their own calculation line, except where the part can take no heat content.
+- A decision stores its part and is never used for another one. Its part gone, it is in `decisions.not_applied`; back, it applies again.
+- Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
+
 ## A fuel log accepted as its record keeps each record's vehicle data (PRO-97 with PRO-124, 28 Dec 2026)
 
 - While a document's accepted total is the sum of its records, CH4 and N2O take vehicle type, model year and distance from each record in it, the same result as accepting them one by one; a record lacking one is named in `vehicle_data` as before.
