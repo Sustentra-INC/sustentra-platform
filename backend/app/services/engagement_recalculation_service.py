@@ -1807,8 +1807,10 @@ class EngagementRecalculationService:
                               decisions: dict[str, dict[str, Any]],
                               line_decisions: Iterable[Mapping[str, Any]] | None, locked: frozenset[str]
                               ) -> tuple[set[str], list[Contribution]]:
-        """The calculation lines (fuel x facility, vehicle group, electricity x facility) whose accepted records net
-        to 0 or below, and their contributions. Judged per line: a credit never offsets another line. Also the lines
+        """The calculation lines (fuel x facility, vehicle group, electricity x facility) whose accepted records give
+        no figure, and their contributions: a part of the line (a site's electricity, a fuel and unit) nets below 0, or
+        no part is above 0. A part at exactly 0 beside others counts 0 and takes nothing from them. Judged per line: a
+        credit never offsets another line. Also the lines
         a reviewer's stored decisions bring to 0 or below. The categories are worked on a scratch ledger here and the
         numbers thrown away, as ``_off_line_questions`` does."""
 
@@ -1822,6 +1824,7 @@ class EngagementRecalculationService:
             self._electricity(records, inputs, period, scratch_needs, scratch_wait, {}, {})
             contributions = list(self._ledger.contributions)
             nets: dict[tuple[str, tuple[str, ...]], float] = {}
+            gross: dict[tuple[str, tuple[str, ...]], float] = {}
             keys: dict[int, str] = {}
             for c in contributions:
                 line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
@@ -1833,7 +1836,11 @@ class EngagementRecalculationService:
                 else:
                     amount = fuel_units.convert_exact(c.counted, c.unit, c.sub[1])
                 nets[(line.key, c.sub)] = nets.get((line.key, c.sub), 0.0) + amount
-            bad = {key for (key, _), net in nets.items() if net <= 0}
+                gross[(line.key, c.sub)] = gross.get((line.key, c.sub), 0.0) + abs(amount)
+            parts_of: dict[str, list[float]] = {}
+            for (key, part), net in nets.items():
+                parts_of.setdefault(key, []).append(recalculation_lines.netted(net, gross[(key, part)]))
+            bad = {key for key, parts in parts_of.items() if min(parts) < 0 or max(parts) <= 0}
             events = [e for e in line_decisions or [] if isinstance(e, Mapping) and e.get("line_key") is not None
                       and category_lock.category_of_target(str(e["line_key"])) not in locked]
             if events:  # decisions stored earlier may bring a line to 0 or below, too
@@ -2108,6 +2115,8 @@ class EngagementRecalculationService:
             return None
         usable: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
         for (fuel, base, source, hhv), entry in totals.items():
+            entry["quantity"] = recalculation_lines.netted(entry["quantity"], sum(
+                abs(fuel_units.convert_exact(d["quantity"], d["unit"], base)) for d in entry["documents"]))
             if source != DEFAULT_SOURCE_ID:
                 # BE-11e: a source other than the default (the scope's, or a line's own) with no factor for the fuel,
                 # gas or unit is never replaced by another one: the reviewer is asked to pick (a coded reason).
@@ -2248,6 +2257,9 @@ class EngagementRecalculationService:
                     "message": f"{fuel_name}, {group.get('label') or group.get('vehicle_type')}: there are no reviewed "
                                f"{fuel_name} records in the reporting period, so this vehicle group is not used.",
                 })
+        for (_fuel, base, _source), entry in totals.items():
+            entry["quantity"] = recalculation_lines.netted(entry["quantity"], sum(
+                abs(fuel_units.convert_exact(d["quantity"], d["unit"], base)) for d in entry["documents"]))
         if not totals:
             return None
         per_record = self._per_record_vehicles(totals, inputs, needs_input)
@@ -2559,6 +2571,9 @@ class EngagementRecalculationService:
                 [flag] if flag else [],
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
                                      record.date_missing)))
+        for entry in facilities.values():
+            entry["mwh"] = recalculation_lines.netted(entry["mwh"], sum(
+                abs(d["quantity"] / 1000 if d["unit"] == "kWh" else d["quantity"]) for d in entry["documents"]))
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
             # one source per facility: its bills' lines follow one, else nothing is calculated for it
@@ -2581,6 +2596,13 @@ class EngagementRecalculationService:
             candidates = egrid_zip.subregions_for_zip(zip_code)
             if not region and len(candidates) == 1:
                 region, source = candidates[0], f"ZIP {zip_code} ({egrid_zip.DATASET})"
+            no_row = scope2_source.no_region_message(factor_source, region) if region else None
+            if (not region or no_row) and entry["mwh"] == 0 and self._beside_others(
+                    entry.get("ledger", []), [e.get("ledger", []) for e in facilities.values() if e["mwh"] > 0]):
+                # 0 MWh emits 0 in any region: it asks nothing and holds nothing back from the sites beside it
+                self._ledger.contributions.extend(_set_aside(entry))
+                self._ledger.boundary_only.add(key)
+                continue
             if not region:
                 where = f" ({entry['address']})" if entry.get("address") else ""
                 if len(candidates) > 1:
@@ -2601,7 +2623,6 @@ class EngagementRecalculationService:
                         r["egrid_subregion"] for r in self.reference.egrid_subregions()],
                 })
                 continue
-            no_row = scope2_source.no_region_message(factor_source, region)
             if no_row:  # the source has no row for this region (eGRID2023 has no "US Average"): never another's
                 self._ledger.contributions.extend(_set_aside(entry))
                 self._ledger.no_region_row.add(key)
@@ -2646,6 +2667,19 @@ class EngagementRecalculationService:
             if share.unmapped or share.pct != 0.0:
                 return False
         return True
+
+    def _beside_others(self, mine: list[Contribution], others: list[list[Contribution]]) -> bool:
+        """Every one of these bills sits on a line of several facilities that also holds one of ``others``' bills."""
+
+        filing = getattr(self, "_filing", None)
+        if filing is None or not mine:
+            return False
+
+        def lines_of(contribs: list[Contribution]) -> list[cl.CalculationLine | None]:
+            return [recalculation_lines.line_for(filing.known, filing.slot_of, c) for c in contribs]
+
+        held = {line.key for contribs in others for line in lines_of(contribs) if line is not None}
+        return all(line is not None and cl.spans_facilities(line) and line.key in held for line in lines_of(mine))
 
     def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
         """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
@@ -2759,9 +2793,10 @@ class EngagementRecalculationService:
                                     "category": source,
                                     "message": f"{record.label}: {unit} is not a thermal energy unit."})
                 continue
-            entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "documents": [], "sources": set()})
+            entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "gross": 0.0, "documents": [], "sources": set()})
             entry["sources"].add(factor_source)
             entry["mmbtu"] += mmbtu
+            entry["gross"] += abs(mmbtu)
             entry.setdefault("records", []).append(part)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": 1.0})
@@ -2777,6 +2812,8 @@ class EngagementRecalculationService:
             if (not any(source == category for source, _ in totals)
                     and not self._share_of_nothing(lacking_parts.get(category, []), inputs)):
                 self._no_factor[(category, "")] = scope2_source.missing_message(found, scope2_source.THERMAL)
+        for entry in totals.values():
+            entry["mmbtu"] = recalculation_lines.netted(entry["mmbtu"], entry["gross"])
         for (source, facility), entry in totals.items():
             factor_source = self._one_source(entry["sources"], source, facility)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):

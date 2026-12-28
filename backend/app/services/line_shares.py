@@ -44,6 +44,8 @@ def weighted(pairs: Iterable[tuple[float, float]]) -> float | None:
     shares = {share for _, share in found}
     if len(shares) <= 1:
         return next(iter(shares), 100.0)
+    if all(quantity == 0.0 for quantity, _ in found):
+        return max(shares)  # nothing at any share is nothing: the share changes no figure
     total = sum(quantity for quantity, _ in found)
     if math.isclose(total, 0.0, abs_tol=1e-12):
         return None
