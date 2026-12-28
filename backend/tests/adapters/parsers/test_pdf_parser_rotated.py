@@ -223,6 +223,8 @@ def _stored_boxes(path: Path, output: dict) -> None:
         words = page.get_text("words")
         width, height = page.rect.width, page.rect.height
     for text, (left, top, _, _) in _lines(output):
+        if text.startswith("Terms"):  # a note, drawn upright as shown: the table's boxes are the question
+            continue
         first = text.split()[0]
         assert any(w[4] == first and w[0] / width == pytest.approx(left, abs=0.002)
                    and w[1] / height == pytest.approx(top, abs=0.002) for w in words), text
@@ -249,14 +251,15 @@ def test_every_fill_of_the_dense_card_is_read(tmp_path: Path) -> None:
     assert sorted(float(v) for _, name, v, _ in values if name == "activity_quantity") == [31.5 + n for n in range(19)]
 
 
-@pytest.mark.parametrize("sideways,turned", [(1, True), (30, False)])
-def test_one_way_is_chosen_for_the_whole_page_by_most_of_its_characters(sideways: int, turned: bool,
-                                                                        tmp_path: Path) -> None:
+@pytest.mark.parametrize("note,count,turned", [("a note written the other way", 30, True), ("a short note", 1, True),
+                                                ("a short note", 60, False)])
+def test_one_way_is_chosen_for_the_whole_page_by_its_short_pieces(note: str, count: int, turned: bool,
+                                                                  tmp_path: Path) -> None:
     document = fitz.open()
     _draw(document, DOCUMENTS["CT-S1-FUELQTY"], 90)
     page = document[0]
-    for n in range(sideways):  # written across the stored page, so shown running down it
-        page.insert_text(fitz.Point(40, 30 + 20 * n), "a note written the other way", fontsize=8)
+    for n in range(count):  # written across the stored page, so shown running down it
+        page.insert_text(fitz.Point(40 + 260 * (n // 30), 30 + 20 * (n % 30)), note, fontsize=8)
     path = tmp_path / "mixed.pdf"
     document.save(path)
     document.close()
@@ -277,3 +280,78 @@ def test_sideways_writing_on_a_page_with_no_rotation_is_as_before(drawn: int, tm
     output = _read(path)
     assert sorted(text for text, _ in _lines(output)) == ["500", "Usage", "therms"]
     _assert_boxes_are_on_the_ink(path, output)
+
+
+# --- writing in two directions on one page: the table's cells decide --------------------------------------------------
+
+_NOTE = "Terms of supply and general notes for the reader of this fictional sheet number"
+TABLES = {
+    "gas bill": WRONG_FLAG["gas bill"],
+    "electricity bill": WRONG_FLAG["electricity bill"],
+    "dense fuel card": WRONG_FLAG["dense fuel card"],
+    "refrigerant log": ("CT-S1-REFRSVC", [
+        ("Fictional Cooling - refrigerant service log", 50, 40),
+        *_rows_at((50, 150, 250, 350, 470),
+                  (80, ("Date", "Equipment", "Refrigerant", "Added (lb)", "Recovered (lb)")),
+                  (98, ("04/01/2025", "Rooftop", "R-410A", "12.5", "0"))),
+        ("unit north", 150, 108),
+        *_rows_at((50, 150, 250, 350, 470), (126, ("04/15/2025", "Chiller-2", "R-134a", "30.0", "4.0")))]),
+}
+
+
+def _table_and_notes(document: fitz.Document, rows: list[tuple[str, int, int]], flag: int, notes: int) -> None:
+    """A table written across the stored page, so shown sideways or upside down, and long notes that show upright."""
+
+    page = document.new_page(width=612, height=792)
+    page.set_rotation(flag)
+    for text, x, y in rows:
+        page.insert_text(fitz.Point(x, y), text, fontsize=9)
+    for n in range(notes):
+        start = {90: (60 + 18 * n, 770), 270: (60 + 18 * n, 430), 180: (560, 440 + 12 * n)}[flag]
+        page.insert_text(fitz.Point(*start), f"{_NOTE} {n}", fontsize=9, rotate=flag)
+
+
+def _saved(path: Path, *pages: tuple[list[tuple[str, int, int]], int, int]) -> Path:
+    document = fitz.open()
+    for rows, flag, notes in pages:
+        _table_and_notes(document, rows, flag, notes)
+    document.save(path)
+    document.close()
+    return path
+
+
+@pytest.mark.parametrize("name,flag,notes", [("gas bill", 180, 3), ("electricity bill", 90, 6),
+                                             ("refrigerant log", 90, 3), ("dense fuel card", 90, 20)])
+def test_upright_notes_do_not_turn_a_page_away_from_its_table(name: str, flag: int, notes: int,
+                                                              tmp_path: Path) -> None:
+    kind, rows = TABLES[name]
+    path = _saved(tmp_path / "noted.pdf", (rows, flag, notes))
+    output = _read(path)
+    assert _values(kind, output) == _values(kind, _read(_saved(tmp_path / "upright.pdf", (rows, 0, 0))))
+    _stored_boxes(path, output)
+
+
+@pytest.mark.parametrize("flag", ROTATIONS)
+def test_two_pages_of_one_table_are_read_the_same_way(flag: int, tmp_path: Path) -> None:
+    columns = (50, 150, 250, 350, 450)
+    head = (80, ("Date", "Vehicle", "Fuel", "Quantity", "Unit"))
+
+    def fills(first: int, last: int) -> list[tuple[int, tuple[str, ...]]]:
+        return [(80 + 18 * n, (f"03/{i:02d}/2025", f"TRK-{i}", "Diesel", f"{30 + i}.5", "gallons"))
+                for n, i in enumerate(range(first, last + 1), start=1)]
+
+    pages = [_rows_at(columns, head, *fills(1, 5)), _rows_at(columns, head, *fills(6, 7))]
+    output = _read(_saved(tmp_path / "noted.pdf", (pages[0], flag, 0), (pages[1], flag, 4)))
+    upright = _read(_saved(tmp_path / "upright.pdf", (pages[0], 0, 0), (pages[1], 0, 0)))
+    assert _values("CT-S1-MOBFUEL", output) == _values("CT-S1-MOBFUEL", upright)
+
+
+def test_a_page_with_no_short_piece_goes_by_its_characters(tmp_path: Path) -> None:
+    document = fitz.open()
+    page = document.new_page(width=612, height=792)
+    page.set_rotation(90)
+    page.insert_text(fitz.Point(100, 500), _NOTE, fontsize=9, rotate=90)
+    path = tmp_path / "prose.pdf"
+    document.save(path)
+    document.close()
+    _assert_boxes_are_on_the_ink(path, _read(path))

@@ -31,6 +31,7 @@ PARSER_NAME_FALLBACK = "pdf_parser"
 
 # (line text, parser_output bounding box {left, top, width, height} normalized 0-1)
 PageLine = tuple[str, dict[str, float]]
+CELL_LENGTH = 25  # a piece of text this short is taken for a table cell
 
 
 class PdfParser:
@@ -245,8 +246,8 @@ class PdfParser:
     def _page_lines(page: Any) -> list[PageLine]:
         """Visual lines of a pymupdf page with boxes normalized to the size of the page as shown.
 
-        pymupdf gives positions on the page as stored. A rotated page whose writing mostly reads left to right once
-        shown is turned to the shown page. Any other page keeps the stored positions, the whole page one way."""
+        pymupdf gives positions on the page as stored. A rotated page whose table reads left to right once shown is
+        turned to the shown page (``shows_upright``). Any other page keeps the stored positions, the whole page one way."""
 
         width = float(page.rect.width) or 1.0
         height = float(page.rect.height) or 1.0
@@ -281,18 +282,22 @@ class PdfParser:
 
     @staticmethod
     def shows_upright(page: Any, lines: list[dict]) -> bool:
-        """Whether at least half of a page's characters read left to right on the page as shown."""
+        """Whether a page's table reads left to right on the page as shown: at least half of its short pieces of text
+        (table cells, not notes or footers) do. A page with no short piece goes by its characters."""
 
-        counts = [
-            (sum(len("".join(span.get("text", "").split())) for span in line.get("spans", []) or []),
-             PdfParser._reads_left_to_right(page, line))
+        pieces = [
+            (text, PdfParser._reads_left_to_right(page, line))
             for line in lines
+            for text, _ in PdfParser._shown_segments(page, line)
         ]
-        return 2 * sum(count for count, upright in counts if upright) >= sum(count for count, _ in counts)
+        cells = [upright for text, upright in pieces if len(text) <= CELL_LENGTH]
+        if cells:
+            return 2 * sum(cells) >= len(cells)
+        return 2 * sum(len(text) for text, upright in pieces if upright) >= sum(len(text) for text, _ in pieces)
 
     @staticmethod
     def _shown_segments(page: Any, line: dict) -> list[tuple[str, tuple[float, float, float, float]]]:
-        """``_line_segments`` of one line of an upright-showing rotated page, in the coordinates of the page as shown.
+        """``_line_segments`` of one line of a rotated page, in the coordinates of the page as shown.
 
         A line that reads left to right once shown is turned first, so the column gap is measured across the page.
         The few that do not (writing in a margin) are split along their own writing and their boxes turned after."""

@@ -4,14 +4,17 @@
 
 No migration, no new route or field. **This changes numbers on purpose** (AR4 and AR6 for "Sulfur hexafluoride" and "Nitrous oxide"; every set for "SF₆"; methane, which gave no figures at all before).
 
-- A refrigerant written "Sulfur hexafluoride" or "SF₆" is read as SF6 and counts its held GWP. Its line key and any GWP entered under the written name are kept.
+- A refrigerant written "Sulfur hexafluoride" or "SF₆" is read as SF6 and counts its held GWP. On a record naming one gas, its line key and any GWP entered under the written name are kept.
+- A record naming "SF₆" or "Sulfur hexafluoride" beside another gas is now read as "SF6 / …" already is: it asks, on a line named by the whole text, and what was saved on the other gas's line does not carry over (SF₆ / R-410A, 100 lb, AR6: 102.308 t CO2e before, asks for a GWP now). Where the other gas is only the one being replaced, the record counts as SF6.
+- When a document is read again, "Sulfur hexafluoride" and "SF₆" are stored as "SF6": the record moves to the SF6 line, and what was saved on the old line stays behind.
+- The GWP values were checked against the repo's own transcribed table, not the original documents.
 - "Nitrous oxide" under AR4 and AR6 counts 298 and 273, as "N2O" does. Its line key and any GWP entered under that name are kept.
 - A refrigerant record written "Methane" or "CH4" no longer fails the recalculation. It counts at the set's non-fossil methane GWP, in the CH4 row.
 - `CALCULATION_RULES_VERSION` is `2026-12-27-sf6-spelling`: every verification sign-off reads "changed since signing" once.
 
 ## Pages stored rotated are boxed and read as shown (27 Dec 2026, PRO-129)
 
-No migration, no new route or field. A PDF page can be stored rotated (90, 180 or 270 degrees). Where at least half of such a page's characters read left to right once shown, the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before.
+No migration, no new route or field. A PDF page can be stored rotated (90, 180 or 270 degrees). Where at least half of such a page's short pieces of text (25 characters or fewer: its table cells; all its characters when it has none) read left to right once shown, the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before.
 
 A rotated page that does not show upright (the rotate flag is wrong, so the writing shows sideways or upside down) is read as before: same lines, same boxes, same values. Its highlight stays where it was, which is not on the text.
 
