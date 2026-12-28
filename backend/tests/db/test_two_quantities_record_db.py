@@ -341,3 +341,75 @@ def test_accept_shows_the_boxes_first_when_it_would_swap_them(store: Any) -> Non
     refused = call("POST", url(engagement_id, "/accept"), "a_member")
     assert refused.status_code == 409 and refused.json()["detail"] == "record_out_of_date", refused.text
     assert boxes(engagement_id)[0] == (103.7, "xx")
+
+
+# --- a unit as printed or typed counts as that unit -------------------------------------------------------------------
+ENERGY_SPELLINGS = {"Therms": 0.1, "therms": 0.1, "THERM": 0.1, "mmbtu": 1.0, "MMBTU": 1.0, "kwh": 0.003412141633}
+VOLUME_SPELLINGS = {"Ccf": 1.0, "CCF": 1.0, "cu ft": 0.01}  # in ccf
+SPELLINGS = [*ENERGY_SPELLINGS, *VOLUME_SPELLINGS]
+
+
+@pytest.mark.parametrize("box", ["quantity", "quantity_second"])
+@pytest.mark.parametrize("unit", SPELLINGS)
+def test_what_the_main_box_shows_counts_however_the_unit_is_spelled(store: Any, unit: str, box: str) -> None:
+    energy = unit in ENERGY_SPELLINGS
+    # the box's quantity is energy when an energy spelling is typed in it; the line counts in the main box's dimension
+    main_is_energy = energy if box == "quantity" else not energy
+    engagement_id = bill(store, two_quantity_items(basis="primary" if main_is_energy else "alternate"))  # the other default
+    count_in(engagement_id, "MMBtu" if main_is_energy else "ccf")
+    record = page(engagement_id)
+    record[box] = {**record[box], "number": "1047", "unit": unit}
+    saved = put(engagement_id, record)
+    assert saved.status_code == 200, saved.text
+    before = boxes(engagement_id)
+    assert before[0 if box == "quantity" else 1] == (1047, unit)
+    accept(engagement_id)
+    assert boxes(engagement_id) == before
+    number, shown = before[0]
+    if main_is_energy:
+        expected = total_co2(number * ENERGY_SPELLINGS.get(shown, 1.0))
+    else:
+        expected = pytest.approx(number * VOLUME_SPELLINGS.get(shown, 1.0) / 1000 * CCF_T, rel=1e-6)
+    assert co2(store, engagement_id) == expected
+
+
+@pytest.mark.parametrize("box", ["quantity", "quantity_second"])
+def test_what_was_accepted_before_a_unit_was_read_by_its_name_still_counts_that(
+        store: Any, monkeypatch: pytest.MonkeyPatch, box: str) -> None:
+    """Accepted earlier with a hand-typed "therms", on a CCF-default bill of a line counted in MMBtu: the CCF counted
+    (the typed unit was not known), and it keeps counting while that Accept stands."""
+
+    from backend.app.services import review_decision_service
+
+    engagement_id = bill(store, two_quantity_items(basis="primary"))
+    count_in(engagement_id, "MMBtu")
+    with monkeypatch.context() as earlier:  # as the decisions were written then: nothing said how to read the unit
+        earlier.setattr(review_decision_service, "_unit_to_read_by_name", lambda *_: False)
+        record = page(engagement_id)
+        record[box] = {**record[box], "number": "1047" if box == "quantity" else "1000",
+                       "unit": "therms" if box == "quantity" else "Ccf"}
+        assert put(engagement_id, record).status_code == 200
+        accept(engagement_id)
+    assert not any(d.get("unit_by_name") for d in decisions())
+    counted = co2(store, engagement_id)
+    if box == "quantity":
+        assert counted == pytest.approx(CCF_T, rel=1e-6)
+    else:
+        assert counted == total_co2(103.7)
+    assert record_of(engagement_id)["accepted"] is not None
+    assert co2(store, engagement_id) == counted
+    undo(engagement_id)
+    accept(engagement_id)  # accepted again: what the main box shows
+    number, shown = boxes(engagement_id)[0]
+    assert co2(store, engagement_id) == total_co2(number * ENERGY_SPELLINGS.get(shown, 1.0))
+
+
+def test_a_fuel_volume_typed_by_another_name_is_accepted(store: Any) -> None:
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{"fuel_type": "propane", "activity_quantity": (100, "gal"),
+                                    "service_period_start": "2025-01-01", "service_period_end": "2025-01-31"}])
+    record = page(engagement_id)
+    record["quantity"] = {**record["quantity"], "number": "120", "unit": "Gallons"}
+    assert put(engagement_id, record).status_code == 200
+    accept(engagement_id)
+    assert boxes(engagement_id)[0] == (120, "Gallons")
