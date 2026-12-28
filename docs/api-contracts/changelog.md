@@ -1,17 +1,13 @@
 # Changelog
 
-## Where a usage table ends, and quarter and year rows beside their months (28 Dec 2026, PRO-137)
+## Rows missed by a usage table, and doubtful rows flagged (28 Dec 2026, PRO-137)
 
-No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
+No migration, no new route, field, flag or screen text. A document already read keeps what is stored.
 
-- Fixed: a quarter, half-year or year row beside its months was counted again (monthly table with a cost column, gas, electricity and steam). It is left out when all its months are listed for the same year, or when it adds up to the months listed or just above it, for the same site, meter and fuel. Otherwise it is read; with only some of its months listed it is also flagged `possible_double_count` (bulk accept skips it). A dated line spanning months that are each listed is left out only when it adds up to them.
-- A second block under a Total or Subtotal is read, a site or meter printed once is carried down, and a gas table goes on under a repeated header after a Total. Money words in a site or meter name ("Late Street Depot", "Credit Union Tower") no longer drop its rows.
-- A "Degree days" line is not usage; a site named "Degree Day Cafe" is a site.
-- A file with a row that has no figure is also read as if that row were not listed; if the listing would lose a figure, that reading is used.
-- Under a passed-over Total, a payment, fee, balance, deposit, refund, interest or tax line is no longer read as usage. Only a cell saying nothing but that ("Balance forward") counts, so a status, note or name never costs a row. Everything else is read, a negative correction included.
-- Tables with no dates ("Meter, Usage", "Site, kWh") read past a blank when a row of the same shape follows; that row is a record with an empty quantity.
-- A blank quarter in a table of quarters no longer ends it, and a blank month in a "Month, Usage" table is a record with an empty quantity.
-- A document already read keeps what is stored. It changes only when someone reads it again.
+- A file is read as before, then read a second time past rows with no figure and, after a Total, under a repeated header. The second reading is used only when it holds every figure of the first with the same value, unit, dates and site; otherwise the first stands whole.
+- Added rows: rows after a blank first month, past a blank in a table with no dates, past a blank month beside quarter rows, and a second block under its own header. A quarter left out before is now read unless it equals what the listed months of the same site, meter and other words add up to (a tenant billed by the quarter, say).
+- Flagged `possible_double_count` (Accept all leaves it for the reviewer): a quarter row with months of its quarter listed, and a line under a Total that names a payment, fee, balance, deposit, refund, interest or tax, or shows money in the usage column. It is read, not dropped. A site or a note with one of those words is flagged too.
+- Unchanged: quarter rows that were read beside their months are still read (now flagged); year rows are read and not flagged.
 
 ## A gas table in CCF and therms is one quantity a row (PRO-144, 28 Dec 2026)
 

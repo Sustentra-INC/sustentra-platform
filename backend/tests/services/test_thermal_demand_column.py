@@ -85,8 +85,7 @@ BLANK_USAGE = (
 @pytest.mark.parametrize("kind", ["pipe", "csv", "spaced"])
 def test_a_blank_usage_cell_never_lets_the_demand_value_count_as_steam_used(kind: str) -> None:
     outcome = _read(*BLANK_USAGE, csv=kind == "csv", spaced=kind == "spaced")
-    # the second meter is listed with no figure in the delimited reads, never with the demand figure
-    assert [q for q in _quantities(outcome) if q[0] is not None] == [(218.5, "klb")]
+    assert _quantities(outcome) == [(218.5, "klb")]
 
 
 @pytest.mark.parametrize("kind", ["pipe", "csv", "spaced"])

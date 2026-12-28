@@ -425,7 +425,8 @@ class ThermalExtractor(ElectricityExtractor):
             header = self._usage_header(row)
             if header is None:
                 continue
-            records = self._without_quarter_subtotals(self._table_records(rows, row, header))
+            records = self._table_records(rows, row, header)
+            self._flag_quarters(records)
             if not records:
                 unread.append(row)
                 continue

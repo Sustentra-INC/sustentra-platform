@@ -1,19 +1,33 @@
-"""Where a usage table ends: lines under its Total, tables with no dates, and quarter, half-year and year rows beside
-their months."""
+"""A second reading of a usage table (past rows with no figure, under a repeated header) only ever adds to the first;
+doubtful lines under a Total, and quarter rows beside their months, are flagged for the reviewer."""
 
 from __future__ import annotations
 
+import copy
+import random
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from backend.tests.services.test_blank_quantity_rows import FORMATS, KINDS, _records
+from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.parser_service import ParserService
+from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
+from backend.tests.services.test_blank_quantity_rows import FORMATS, KINDS, _file, _records
 
 
 def _values(kind: str, folder: Path, rows: list[list[object]], fmt: str = "csv") -> list[float | None]:
     found = [r["activity_quantity"]["normalized_value"] for r in _records(kind, folder, rows, fmt)]
     return [None if v is None else round(v / KINDS[kind][4], 6) for v in found]  # as printed
+
+
+def _counted(kind: str, folder: Path, rows: list[list[object]], fmt: str = "csv") -> list[float | None]:
+    """The values "Accept all" would take: those not flagged as a possible double count."""
+
+    found = [r["activity_quantity"] for r in _records(kind, folder, rows, fmt)]
+    return [None if q["normalized_value"] is None else round(q["normalized_value"] / KINDS[kind][4], 6)
+            for q in found if "possible_double_count" not in q["validation_flags"]]
 
 
 def _head(kind: str) -> list[object]:
@@ -24,10 +38,12 @@ def _month(q: int, value: object, year: int = 2025) -> list[object]:
     return [f"{year}-{q:02d}-01", f"{year}-{q:02d}-28", value]
 
 
-@pytest.mark.parametrize("line", ["Payment received", "Late fee", "Balance forward", "Deposit", "Sales tax"])
-def test_a_dated_line_about_money_under_the_total_is_not_usage(tmp_path: Path, line: str) -> None:
-    rows = [_head("gas"), _month(1, 100), _month(2, 110), _month(3, 120), ["Total", "", 330], [line, "2025-04-05", 120]]
-    assert _values("gas", tmp_path, rows) == [100, 110, 120]
+@pytest.mark.parametrize("line", ["Payment received", "Late fee", "Balance forward", "Deposit", "Sales tax", "$120"])
+def test_a_doubtful_line_under_the_total_is_read_and_flagged(tmp_path: Path, line: str) -> None:
+    rows = [_head("gas"), _month(1, 100), _month(2, 110), _month(3, 120), ["Total", "", 330],
+            ["2025-04-05", "", line] if line.startswith("$") else [line, "2025-04-05", 120]]
+    assert _values("gas", tmp_path, rows) == [100, 110, 120, 120]
+    assert _counted("gas", tmp_path, rows) == [100, 110, 120]
 
 
 @pytest.mark.parametrize("figure", [120, -40])
@@ -74,20 +90,13 @@ def _with_quarters(kind: str, header: str, blank: tuple[int, ...] = ()) -> list[
 @pytest.mark.parametrize("header", ["Month", "Billing month", "Period"])
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_quarter_rows_beside_their_months_are_not_counted_again(tmp_path: Path, kind: str, header: str, fmt: str) -> None:
-    assert _values(kind, tmp_path, _with_quarters(kind, header), fmt) == [100] * 12
+    assert _counted(kind, tmp_path, _with_quarters(kind, header), fmt) == [100] * 12
 
 
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_a_blank_month_beside_quarter_rows_stays_and_reading_goes_on(tmp_path: Path, kind: str) -> None:
-    values = _values(kind, tmp_path, _with_quarters(kind, "Month", blank=(6,)))
+    values = _counted(kind, tmp_path, _with_quarters(kind, "Month", blank=(6,)))
     assert values == [100] * 5 + [None] + [100] * 6
-
-
-def test_half_year_and_year_rows_beside_their_months_are_left_out(tmp_path: Path) -> None:
-    months = [[_named(q), 100, "$5"] for q in range(1, 13)]
-    rows = [["Month", "Usage (therms)", "Cost"], *months[:6], ["H1 2025", 600, "$1"], *months[6:],
-            ["H2 2025", 600, "$1"], ["2025", 1200, "$1"]]
-    assert _values("gas", tmp_path, rows) == [100] * 12
 
 
 def test_a_quarter_or_year_whose_months_are_not_listed_is_read(tmp_path: Path) -> None:
@@ -95,21 +104,12 @@ def test_a_quarter_or_year_whose_months_are_not_listed_is_read(tmp_path: Path) -
     rows = [["Month", "Usage (therms)", "Cost"], *months, ["Q2 2025", 310, "$1"], ["Q3 2025", 320, "$1"],
             ["2024", 1100, "$1"]]
     assert _values("gas", tmp_path, rows) == [100, 100, 100, 310, 320, 1100]
-    two = [["Month", "Usage (therms)"], *[r[:2] for r in months], ["Q2 2025", 310]]
-    found = _records("gas", tmp_path, two)
-    assert [r["activity_quantity"]["raw_value"] for r in found] == ["100", "100", "100", "310"]
 
 
 def test_a_blank_quarter_in_a_table_of_quarters_does_not_end_it(tmp_path: Path) -> None:
     rows = [["Quarter", "Usage (therms)", "Cost"], ["Q1 2025", 300, "$1"], ["Q2 2025", "", "$1"],
             ["Q3 2025", 320, "$1"], ["Q4 2025", 330, "$1"]]
     assert _values("gas", tmp_path, rows) == [300, None, 320, 330]
-
-
-@pytest.mark.parametrize("figure, kept", [(1278, False), (5000, True)])
-def test_a_dated_year_line_is_left_out_only_when_it_adds_up_the_months(tmp_path: Path, figure: int, kept: bool) -> None:
-    rows = [_head("gas"), *[_month(q, 100 + q) for q in range(1, 13)], ["2025-01-01", "2025-12-31", figure]]
-    assert (figure in _values("gas", tmp_path, rows)) is kept
 
 
 _SITE = ["Facility", "Start date", "End date", "Usage (therms)"]
@@ -151,16 +151,19 @@ def test_a_quarter_is_compared_with_its_own_meter_only(tmp_path: Path) -> None:
     months = [["M-1", _named(q), 100] for q in (1, 2, 3)]
     assert _values("gas", tmp_path, [head, *months, ["M-2", "Q1 2025", 900]]) == [100] * 3 + [900]
     both = [head, *months, ["M-1", "Q1 2025", 300], *[["M-2", r[1], 100] for r in months], ["M-2", "Q1 2025", 300]]
-    assert _values("gas", tmp_path, both) == [100] * 6
+    assert _counted("gas", tmp_path, both) == [100] * 6
 
 
-@pytest.mark.parametrize("figure, flagged", [(330, True), (200, False)])
-def test_a_quarter_with_only_some_months_listed(tmp_path: Path, figure: int, flagged: bool) -> None:
+@pytest.mark.parametrize("figure", [330, 200])
+def test_a_quarter_with_only_some_months_listed(tmp_path: Path, figure: int) -> None:
     rows = [["Month", "Usage (therms)", "Cost"], [_named(1), 100, "$5"], [_named(2), 100, "$5"], ["Q1 2025", figure, "$1"]]
-    found = _records("gas", tmp_path, rows)
-    assert len(found) == (3 if flagged else 2)  # one that adds up to the months listed is their sum
-    if flagged:
-        assert "possible_double_count" in found[-1]["activity_quantity"]["validation_flags"]
+    assert _counted("gas", tmp_path, rows) == [100, 100]
+
+
+def test_a_tenant_billed_by_the_quarter_is_read(tmp_path: Path) -> None:
+    rows = [["Tenant", *_head("gas")], *[["T-1", *_month(q, 100)] for q in (1, 2, 3)],
+            ["T-2", "2025-01-01", "2025-03-31", 500]]
+    assert _values("gas", tmp_path, rows) == [100, 100, 100, 500]
 
 
 def test_a_year_alone_under_a_table_is_a_caption(tmp_path: Path) -> None:
@@ -207,7 +210,7 @@ def test_quarters_beside_months_with_invoice_numbers_and_a_blank_month(tmp_path:
         rows.append([_named(month), "" if month == 5 else 100, f"INV-{month}"])
         if month % 3 == 0:
             rows.append([f"Q{month // 3} 2025", 200 if month == 6 else 300, ""])
-    assert _values("gas", tmp_path, rows) == [100] * 4 + [None] + [100] * 7
+    assert _counted("gas", tmp_path, rows) == [100] * 4 + [None] + [100] * 7
 
 
 def test_a_site_named_like_the_weather_is_a_site(tmp_path: Path) -> None:
@@ -215,16 +218,57 @@ def test_a_site_named_like_the_weather_is_a_site(tmp_path: Path) -> None:
     assert _values("gas", tmp_path, rows) == [100, 200, 300]
 
 
-def test_degree_days_are_not_usage(tmp_path: Path) -> None:
-    rows = [["Facility", "Usage (therms)"], ["North Plant", 100], ["South Yard", ""], ["East Barn", 300],
-            ["Degree days", 812]]
-    assert _values("gas", tmp_path, rows) == [100, None, 300]
+def _random_table(seed: int) -> tuple[str, str, list[list[object]]]:
+    """Blank first months, notes, money words and signs, subtotals, quarter rows, several sites."""
+
+    r = random.Random(seed)
+    kind = list(KINDS)[seed % len(KINDS)]
+    shape = r.choice(["dated", "month", "site"])
+    head: list[object] = {"dated": ["Start date", "End date"], "month": ["Month"],
+                          "site": ["Facility", "Start date", "End date"]}[shape]
+    head += [f"Usage ({KINDS[kind][3]})", "Notes"]
+    rows = [head]
+    for block in range(r.randint(1, 3)):
+        site = [r.choice(["North Plant", "South Yard", "Deposit", "Mill"])] if shape == "site" else []
+        total = 0
+        first = r.choice([1, 4])
+        for q in range(first, first + r.randint(2, 7)):
+            value: object = r.choice([100 + q, 200 + q, "", "n/a", f"${q}0"]) if r.random() < 0.25 or q == first else 100 + q
+            total += value if isinstance(value, int) else 0
+            when = [_named(q)] if shape == "month" else _month(q, "")[:2]
+            note = r.choice(["", "", "", "Late fee", "Paid", "Balance due", "estimated"])
+            rows.append([*site, *when, value, note])
+            if q % 3 == 0 and r.random() < 0.4:
+                quarter = [f"Q{q // 3} 2025"] if shape == "month" else [f"2025-{q - 2:02d}-01", f"2025-{q:02d}-28"]
+                rows.append([*site, *quarter, r.choice([300 + 3 * q - 3, 500]), ""])
+        if r.random() < 0.6:
+            rows.append([r.choice(["Total", "Subtotal", "Total usage"]), *[""] * (len(head) - 3), total, ""])
+        if r.random() < 0.3:
+            rows.append(r.choice([["Payment received", *[""] * (len(head) - 3), 45, ""], head, [""] * len(head)]))
+    return kind, FORMATS[seed // 3 % len(FORMATS)], rows
 
 
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_listing_a_blank_row_never_costs_a_row_that_was_read(tmp_path: Path, fmt: str) -> None:
-    head = _head("gas")
-    # the blank first row is read now, and the block under the second header must still be read
-    rows = [head, _month(3, ""), _month(4, 102), _month(5, 103), ["2025-12-20", "Payment received", 45], head,
-            _month(3, 106), _month(4, 107), _month(5, 108)]
-    assert {106, 107, 108} <= set(_values("gas", tmp_path, rows, fmt))
+@pytest.mark.parametrize("start", range(0, 300, 25))
+def test_nothing_the_first_reading_has_is_lost_or_changed(tmp_path: Path, start: int,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first reading is the one made with ``_reads_on`` off; the reader as used must hold all of it."""
+
+    read = StationaryCombustionExtractor.extract
+    compared: list[int] = []
+
+    def checked(self: StationaryCombustionExtractor, *args: Any) -> Any:
+        first = copy.copy(self)._extract_document(*args)
+        outcome = read(self, *args)
+        lost = self._figures(first) - self._figures(outcome)
+        assert not lost, lost
+        compared.append(sum(self._figures(first).values()))
+        return outcome
+
+    monkeypatch.setattr(StationaryCombustionExtractor, "extract", checked)  # electricity and thermal inherit it
+    for seed in range(start, start + 25):
+        kind, fmt, rows = _random_table(seed)
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        parsed = ParserService().parse_document(_file(folder, fmt, rows), document_id="D", processing_run_id="R")
+        KINDS[kind][0]().extract(parsed, ExtractionTargetService().get_targets_for_canonical_type(KINDS[kind][1]), "E")
+    assert len(compared) == 25 and sum(compared) > 50

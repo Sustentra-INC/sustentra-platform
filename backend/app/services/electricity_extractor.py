@@ -605,7 +605,6 @@ class ElectricityExtractor(StationaryCombustionExtractor):
 
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
     SUMS_TIME_OF_USE = True  # on-/off-peak columns with no total: their sum, flagged summed_time_of_use
-    READS_ON_UNDER_REPEATED_HEADER = False  # every table of a bill is looked at by itself (and thermal, below)
     PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS  # exactly as before: a "Fuel Type" column is the stationary reader's alone
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
     CHECKS_UNIT_FIT = False  # the fuel-and-unit fit rule is the combusted fuels' alone
