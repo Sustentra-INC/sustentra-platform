@@ -15,7 +15,7 @@ No migration, no new route. **This changes counts on purpose**: after Accept, a 
 
 - For a document type that has a record, two kinds of value are no value to review: one the record has no place for (`no_place`, such as `statement_date`), decided or not, and one the reviewer took out of the record they accepted (`taken_out`), while that Accept stands and the read still says the same. They stay stored. They are in no `counts` of the Evidence tree, not in accept-all's `values`, `fields` or `skipped`, and accept-all does not accept them. One rule: `reviewed_evidence.outside_record`.
 - New optional field on an item of `GET /documents/{id}/extraction-result/latest`: `outside_record` (`"no_place"` or `"taken_out"`). Absent on every counted item.
-- New field on a review decision: `left_out` (`{field name: [values as read]}` or `null`), on the quantity's decision an Accept of a record writes.
+- New field on a review decision: `left_out` (`{field name: [values as read]}` or `null`), on the first decision an Accept of a record writes (a mobile record can hold a distance and no quantity).
 
 ## The document panel uses the record routes (27 Dec 2026, PRO-100 to PRO-103, PRO-105)
 
@@ -84,6 +84,23 @@ No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `docu
 ## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
 
 Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header only; document menus keep it. The tree's "Set aside" fold is called "Excluded documents".
+
+## One record per document: the document's total (27 Dec 2026, PRO-124)
+
+No migration, no AI call. **This changes numbers on purpose**: a document with several usage figures for one facility and one fuel is one record holding their total, once its record is accepted.
+
+- `GET`, `PUT .../record` and `POST .../record/accept`, `/undo-accept`: the record of such a document holds the total and the whole period; records on several facilities or fuels are never added up. New in the answer: `can_undo_accept`, `counted_in_total` (the read's records counted in the accepted total), `version`; `fields.level2`. The `PUT` takes an optional `version`, and Accept an optional body `{ "version" }`: `409 record_out_of_date` with `fields: []` when the document's values changed since.
+- `fuel` is the document's Level 2 (Scope 1 only, `null` for electricity); one shared Reference information list; `distance` is read; a model year is four digits (`422 value_invalid`).
+- Accept is one transaction. The total is saved as decisions of its own (`document_total`), never on a read value, so Undo accept leaves the read's values as they were. A re-read, an added record or a Setup change that alters what was added up ends the accepted total at once; Accept answers `409 record_out_of_date` once with the figures refreshed.
+- A decision on a value counted in an accepted total: `409 {"detail": {"code": "counted_in_total", "message"}}` from the review `PUT` and added values `POST` and `DELETE`; accept-all lists it as `counted_in_total` when `field_keys` names it.
+- Every decision carries `accept_id` and `document_total` (`contracts/review_decision.schema.json`, which also has `accept`, never served). New activity event `review_values_counted_in_total`.
+- The data quality checks and the schedule's months read the records a total counts: no warning goes away because of an Accept. A record on no facility or with no fuel is not added to one that has one.
+- With records on several calculation lines, an Accept replaces only an Accept of the same record, and each line's `accepted_values` holds only the values accepted on it (one row per Accept that holds).
+- A record whose quantity was rejected is in no total. While its second quantity is not rejected too it stays a record of its own beside the total, waiting for review, and the workpaper never calls its values counted in the total.
+- A fuel typed on the record is dropped when a re-read makes it another record's; the refused Accept names `fuel` in `fields`.
+- `rows[].record_key` of an accepted total in a line's schedule is `<document id>:total`.
+- The workpaper keeps "rejected" and "needs more evidence" for the values of a total's records. The `PUT` takes a negative number for a value that is one already (a credit).
+- Records accepted before this release stay accepted while the document has one read record; with several, the accepted first record keeps counting on its own until the total is accepted.
 
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 

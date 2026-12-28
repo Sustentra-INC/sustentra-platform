@@ -19,16 +19,18 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
 # AI-first (ai_first_extraction): the two readers contradict on facility, fuel or kind (the document is held), or Sustentra's
 # AI's quote for a value is not on the document (no place to check it against), or only the rules read the value (it
 # may repeat a record Sustentra's AI read another way): a person decides each one
 from backend.app.services.ai_first_extraction import AI_DID_NOT_READ, AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT
+from backend.app.services.bill_alternate import BASIS_FIELD, TWO_QUANTITIES_FLAG
+from backend.app.services.document_total import COUNTED_IN_TOTAL, Placing, counted
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
-    group_reviewed_records,
     items_with_added,
     outside_record,
     resolve_decisions,
@@ -61,6 +63,7 @@ NOT_SELECTED = "not_selected"
 REFERENCE_DOCUMENT = "reference_document"  # a value of a record in Block 1
 PARTLY_READ = "partly_read"  # C-1: the document's latest read stopped in it and nobody resolved that; never lifted by include_flagged
 CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
+# ``COUNTED_IN_TOTAL`` (PRO-124): a value of a record counted in its document's accepted total
 INVALID = "invalid"  # a value a click on Accept would refuse (or no decision can hold): left, never coerced
 UNREADABLE_FLAGS = "invalid_flags"
 # What the click needs present on the candidate (the review screen sends these as stored)
@@ -142,7 +145,8 @@ class Plan:
     accept: list[dict[str, Any]] = field(default_factory=list)  # candidates, in the order the screen lists them
     skipped: list[dict[str, Any]] = field(default_factory=list)  # {field, reason, warning_codes?}
     # The values of the document, as the Evidence tree and the review screen count them (``value_counts``): every
-    # one is either in ``accept`` or in ``skipped`` with a reason, so ``values == count + len(skipped)``.
+    # one is either in ``accept`` or in ``skipped`` with a reason, so ``values == count + len(skipped)``. A value named in
+    # ``field_keys`` that is counted in its document's total is in ``skipped`` (``counted_in_total``) but not in ``values``.
     values: int = 0
 
     @property
@@ -161,6 +165,7 @@ def plan_accept_all(
     locked: bool = False,
     partly_read: bool = False,
     fuel_differs: Callable[[dict[str, Any]], bool] | None = None,
+    placing: Placing | None = None,
     reference: frozenset[Any] = frozenset(),
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
@@ -174,7 +179,9 @@ def plan_accept_all(
     would have been said of it. ``partly_read`` (C-1: the document's latest read stopped in it and nobody has
     resolved that): every value with no decision yet is left, ``partly_read``, even with ``include_flagged``, after
     ``category_locked``. ``fuel_differs`` (B-11): true for a fuel type value that names another fuel than its record's
-    single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. ``field_keys`` name values by
+    single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. A value of a record
+    counted in its document's accepted total (PRO-124) is not a value here, the total's own values are; named in
+    ``field_keys``, it is left as ``counted_in_total``. ``placing``: the engagement's Setup and document decisions. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too). ``reference``: the record indexes that sit
     in Block 1: their values are no part of the plan (neither counted, accepted nor held), except one that
     ``field_keys`` names, which is left as ``reference_document``."""
@@ -191,20 +198,30 @@ def plan_accept_all(
                                                              if k.startswith("candidate:"))}
     # BE-15d: the records with no date, as the decisions leave them (a rejected date is no date)
     canonical = str(latest.get("canonical_type_id") or "")
-    undated = {r.record_index for r in group_reviewed_records(
-        {"document_id": document_id, "file_name": None}, canonical, items, applying)
-        if r.date_missing} if canonical in DATED_TYPES else set()
+    found = counted({"document_id": document_id, "file_name": None}, canonical, latest.get("items") or [], applying,
+                    placing or Placing(default_emission_factor_reference))
+    undated = {r.record_index for r in found.records if r.date_missing} if canonical in DATED_TYPES else set()
     seen: set[str] = set()
     decided = resolve_decisions(items, applying)
-    for item, resolved, outside in zip(items, decided, outside_record(canonical, items, decided)):
+    pairs = [*zip(items, decided), *found.total_items]
+    outsides = [*outside_record(canonical, items, decided), *([None] * len(found.total_items))]
+    for number, ((item, resolved), outside) in enumerate(zip(pairs, outsides)):
         key = str(item.get("candidate_id") or "")
         summary = item.get("record_index") in reference  # Block 1: only a value asked for by name is answered
         if key in seen or (summary and (wanted is None or key not in wanted)):  # a repeated id: one value per id
             continue
-        seen.add(key)
-        if outside:  # the document's record leaves it out: no value to review, so neither accepted nor held back
+        if number < len(items) and item.get("record_index") in found.in_total:
+            if wanted is not None and key in wanted:  # named, so said why it is left; not one of ``values``
+                seen.add(key)
+                plan.skipped.append({"field": key, "reason": COUNTED_IN_TOTAL})
             continue
+        seen.add(key)
         flags = flag_codes(item.get("validation_flags"))
+        # the document's record leaves it out: no value to review, so neither accepted nor held back. Nobody clears the
+        # choice between a bill's two quantities from a record, and it decides what counts: unflagged, it is still settled
+        # here (every read of the product flags it, which leaves it to a person)
+        if outside and (item.get("field_name") != BASIS_FIELD or TWO_QUANTITIES_FLAG in flags):
+            continue
         if not value_counts(str(item.get("field_name") or ""), decided=resolved.decision is not None,
                             blank=is_empty(item.get("normalized_value")),
                             ai_pending=AI_SUGGESTED in flags and not is_empty(item.get("normalized_value")),

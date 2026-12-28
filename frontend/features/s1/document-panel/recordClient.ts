@@ -150,7 +150,7 @@ const REFUSED: Record<string, string> = {
   busy_try_again: "The server was busy. Try again.",
   too_many_saved_changes: "The record is too long to save.",
   not_accepted: "The record isn't accepted.",
-  counted_in_total: "This value is counted in the document's total. Change the total instead.",
+  counted_in_total: "This value is counted in the document's total. Undo accept to change it.",
   id_repeated: "The same value is on the record twice. Close the document and open it again.",
   sheet_required: "Select the value on its sheet again.",
   invalid_cell: "Select the value's cell again.",
