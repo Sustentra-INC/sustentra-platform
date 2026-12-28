@@ -231,3 +231,19 @@ def test_methane_written_as_the_refrigerant_does_not_stop_the_recalculation(writ
     assert response["needs_input"] == []
     assert scope1(response) == pytest.approx(blend + T * gwp)
     assert _row(response, "CH4") == pytest.approx(T * gwp)
+
+
+@pytest.mark.parametrize("gwp_set,gwp", [("AR4", 298), ("AR5", 265), ("AR6", 273)])
+@pytest.mark.parametrize("written,key", [("Nitrous oxide", "nitrous-oxide"), ("N2O", "n2o")])
+def test_nitrous_oxide_counts_by_name_as_by_formula(written: str, key: str, gwp_set: str, gwp: float) -> None:
+    response = run((written, KC_PLANT), gwp_set=gwp_set)
+    assert response["needs_input"] == []
+    assert scope1(response) == pytest.approx(T * gwp)
+    assert _row(response, "N2O") == pytest.approx(T * gwp)
+    assert [ln["key"] for ln in response["calculation_lines"] if ln["counts_toward"] == "fugitive"] \
+        == [f"s1:fugitive:{key}:fac-kc01"]
+
+
+def test_a_gwp_entered_for_nitrous_oxide_by_name_still_counts() -> None:
+    entered = run(("Nitrous oxide", KC_PLANT), gwps={"Nitrous oxide": {"value": 1000, "gwp_set": "AR6"}})
+    assert scope1(entered) == pytest.approx(T * 1000)

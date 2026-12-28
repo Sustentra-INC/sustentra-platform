@@ -1,10 +1,11 @@
 # Changelog
 
-## SF6 spellings count under every GWP set; methane as a refrigerant no longer fails the recalculation (27 Dec 2026)
+## SF6 and nitrous oxide by name count under every GWP set; methane as a refrigerant no longer fails the recalculation (27 Dec 2026)
 
-No migration, no new route or field. **This changes numbers on purpose** (AR4 and AR6 for "Sulfur hexafluoride"; every set for "SF₆").
+No migration, no new route or field. **This changes numbers on purpose** (AR4 and AR6 for "Sulfur hexafluoride" and "Nitrous oxide"; every set for "SF₆"; methane, which gave no figures at all before).
 
 - A refrigerant written "Sulfur hexafluoride" or "SF₆" is read as SF6 and counts its held GWP. Its line key and any GWP entered under the written name are kept.
+- "Nitrous oxide" under AR4 and AR6 counts 298 and 273, as "N2O" does. Its line key and any GWP entered under that name are kept.
 - A refrigerant record written "Methane" or "CH4" no longer fails the recalculation. It counts at the set's non-fossil methane GWP, in the CH4 row.
 - `CALCULATION_RULES_VERSION` is `2026-12-27-sf6-spelling`: every verification sign-off reads "changed since signing" once.
 
