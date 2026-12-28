@@ -526,6 +526,7 @@
   --et-col-pct:       168px;   /* "1000 of 1000 accepted", or a waiting count and Review, on one line */
   --ws-stack-gap:      16px;   /* Evidence: between header, toolbar and cards (exact px) */
   --et-col-act:        88px;   /* two icon buttons */
+  --et-col-date:      176px;   /* "Dec 15, 2024 – Jan 14, 2025" */
   --et-indent-step:    22px;
   --et-tag-w:          34px;
   --et-tag-h:          18px;

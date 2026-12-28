@@ -3800,13 +3800,16 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* A file sits one level below its fold, its name under the fold's title; what is known about it
    follows the name, and "n of N accepted" and the row menu share the fold's right-hand columns. */
 .s1-et-doc {
-  display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr) 10.5rem 5.5rem; align-items: center; gap: var(--sp-3);
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--et-col-date) var(--et-col-pct) var(--et-col-act); align-items: center; gap: var(--sp-3);
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + (var(--et-depth, 0) + 1) * var(--et-step) + var(--et-step));
   border-top: var(--border-hairline); min-height: var(--et-row);
 }
 /* Block 1 rows: the status ("Not read yet · Read") stays on one line, so the column fits its text. */
-.s1-et-doc--summary { grid-template-columns: fit-content(50%) minmax(0, 1fr) max-content 5.5rem; }
-.s1-et-doc--aside { grid-template-columns: minmax(0, 1fr) 5.5rem; }
+.s1-et-doc--aside { grid-template-columns: minmax(0, 1fr) var(--et-col-act); }
+/* The name and what is known about the file: one line while it fits. A long name ends in "…" (the full one on hover). */
+.s1-et-doc__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; }
+.s1-et-doc .s1-et-doc__name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.s1-et-doc__date { font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .s1-et-docpanel { padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-3) + (var(--et-depth, 0) + 2) * var(--et-step)); border-top: var(--border-hairline); }
 .s1-et-doc--summary .s1-et-doc__vals { white-space: nowrap; }
 .s1-et-doc .s1-doc-link { font-weight: var(--weight-regular); min-width: 0; overflow-wrap: anywhere; }
@@ -3898,6 +3901,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   .s1-et-locked { grid-column: auto; }
   /* A file's name, what is known about it and its status flow along one line and wrap to a second at most;
      the row menu stays at the end. */
+  .s1-et-doc__date:empty { display: none; }
   .s1-et-doc, .s1-et-doc--summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-2); }
   .s1-et-doc__meta, .s1-et-doc__vals { text-align: left; }
   .s1-et-doc > :last-child { margin-inline-start: auto; }
@@ -4829,7 +4833,7 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 }
 /* Documents on a line, in Unassigned supporting evidence and in Unassigned documents: the demo's file-type tag
    leads the row and the name is the strong text; every staging part of the row (meta, status, menu) keeps its column. */
-.s1-et-doc--tagged { grid-template-columns: auto fit-content(45%) minmax(0, 1fr) 10.5rem 5.5rem; }
+.s1-et-doc--tagged { grid-template-columns: auto minmax(0, 1fr) var(--et-col-date) var(--et-col-pct) var(--et-col-act); }
 .s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
 .s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }
