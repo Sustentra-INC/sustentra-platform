@@ -1,12 +1,24 @@
 # Changelog
 
+## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
+
+No migration, no new route. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:
+
+- `value_totals` counts them.
+- Accept all and its preview accept them; `409 reference_document` only for a document wholly in Summary documents.
+- `POST` / `DELETE .../added-values` allow them; `409 reference_document` for a record that sits in Summary documents, or a value that would be filed there.
+- Its row in `blocks.summary` adds `summary_record_indexes`.
+- Requests are unchanged: such a document still cannot be replaced by a supporting file.
+
 ## GWPs from the GWP Values document; gases named in words; written mixtures (PRO-126/127 review, 27 Dec 2026)
 
 No migration, no new route. **This changes numbers on purpose.**
 
 - Every HFC, PFC, SF6 and NF3 the GWP Values document gives a plain number for now has that AR4 and AR6 value (AR5 stays the Hub's; a gas the Hub lacks takes the document's AR5). They count without a GWP being entered. Blank, `<` and `>` cells still ask.
-- HFOs, HCFOs, hydrocarbons and ammonia written by name are read as such and are in no total. CO2 and R-744 as a refrigerant stay in the CO2 row.
-- A refrigerant field naming more than one gas, or a percentage, is not its first gas: its make-up is unknown, it asks for a GWP, and its HFC and PFC figures are `null`.
+- One rule for a written name. One gas named, with or without a percentage or purity, is that gas. A listed blend, alone or followed by its own components or a percentage, is that blend. Gases all outside the seven are listed and not counted. Anything else naming several gases is a mixture that asks for a GWP; if it names a CFC, HCFC, halon or hydrocarbon beside an HFC or PFC, an entered GWP is not counted (`refrigerant_gwp_not_used`) and the item says so. One of those latter with no GWP entered is a `refrigerant_record` item.
+- HFOs, HCFOs, hydrocarbons and ammonia are not asked about and no longer leave Scope 1 incomplete: like HCFCs they have no line and are listed in `excluded_records` (reason `outside_seven_gases`; data-quality reason `outside_seven_gas`). CO2 and R-744 as a refrigerant stay in the CO2 row.
+- A GWP entered under another set gives way to the value held for the accepted set, single gases and blends alike; `refrigerant_gwp_not_used` says the entered one no longer applies. Where no value is held, it asks again.
+- Line keys and saved GWP keys are the ones staging made from the written name ("R-116" stays `r-116` while counting as PFC-116), so saved decisions, documents and sign-offs keep their line.
 - `needs_input` items of kind `refrigerant_gwp` carry `not_in_reference: true` when the reference has no value. `refrigerant_gwp_not_used` is built after the lines' decisions, only for a refrigerant that counts, and is in the workpaper's Summary.
 - Component GWPs: a value equal to the set's own keeps a Hub blend's GWP. The stored decision basis records `gwp_set`; one typed while the set had no value, under another or no recorded set, is not applied (`gwp_set_changed`).
 - A component GWP waiting for the refrigerant's other lines is **saved** and returned in `decisions.not_applied` with `gwp_waits_for_other_lines` (no `409`). A refused component GWP leaves the line's other decisions counted, and a blocked line keeps the typed values in its trace.
@@ -15,10 +27,10 @@ No migration, no new route. **This changes numbers on purpose.**
 
 ## One Scope 1 total (PRO-127, 27 Dec 2026)
 
-No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer in `categories.fugitive_refrigerants.total_co2e`, so it is out of `scope_totals`, `comparisons`, the workpaper's Summary and everything else built on the category, as the roll-up already had it. Its line keeps its own figure and `rollup.categories.fugitive_refrigerants` shows it under `excluded`.
+No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer counted or given a line, so it is out of `categories.fugitive_refrigerants.total_co2e`, `scope_totals`, `comparisons` and the workpaper's Summary. It is listed in `excluded_records`.
 - A refrigerant whose make-up is unknown, with an entered GWP, now counts in the roll-up too (`gas_split.<gas>.unsplit_co2e_t`). Its HFCs and PFCs are `null` in both `mass_t` and `co2e_t` (gas split, gas nodes, category `gases`, final outputs), and the gas rows carry `reason: "gas_split_unknown"`. The `gas_split_unknown` gap is gone: the totals are no longer open because of it.
 - A blend's component GWPs decided on one line now apply only when every line of that refrigerant gives the same component GWPs, the ones outside the total included; otherwise each is returned in `decisions.not_applied` (`gwp_differs_between_lines`).
-- `CALCULATION_RULES_VERSION` is raised: every verification sign-off reads "changed since signing" once (PRO-117, PRO-126, PRO-127).
+- `CALCULATION_RULES_VERSION` is raised to `2026-12-27-blends-missing-factor`: every verification sign-off reads "changed since signing" once (PRO-117, PRO-126, PRO-127).
 
 ## A blend counts its HFCs and PFCs in the accepted GWP set (PRO-126, 27 Dec 2026)
 
@@ -28,14 +40,14 @@ No migration, no new route. **This changes numbers on purpose** (AR4 and AR6 ref
 - Single HFCs and PFCs that are blend components now have AR4 and AR6 GWPs too.
 - A GWP entered for a whole blend holding an HCFC or hydrocarbon is not counted: `needs_input` kind `refrigerant_gwp_not_used` (`key`: the refrigerant) says so. For other refrigerants an entered GWP counts as before.
 - `component_gwp.<name>` inputs exist for every component under AR4 and AR6 (and under AR5 for blends holding an HCFC or hydrocarbon), with the set's value; a decided one is used. A refrigerant with several lines takes one only when every line gives the same GWP (`gwp_differs_between_lines`).
-- `categories.fugitive_refrigerants.gwp.<gas>` may carry `excluded_per_t` and `components` (additive). `excluded.co2e_t` is the HCFC (and HFO) part and is in no total.
+- `categories.fugitive_refrigerants.gwp.<gas>` may carry `excluded_per_t` and `components` (additive). `excluded.co2e_t` is the HCFC (and HFO) part of the blends and is in no total.
 - Flag `kyoto_share_uses_ar5_blend_gwp` is removed. `gas_split_no_component_gwp` stays, but no blend in today's reference data can raise it.
 
 ## One server count of values, and the accepted boundary approach (27 Dec 2026, PRO-125)
 
 No migration. Additive only.
 
-- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a document with a row in Summary documents adds nothing. Dashboard, Requests and Findings read it.
+- `GET /engagements/{id}/evidence-tree` adds `value_totals` (`accepted`, `to_review`), each document value once; a record in Summary documents adds nothing, a split document's other records count. Dashboard, Requests and Findings read it.
 - New `GET /engagements/{id}/methodology-review/boundary-approach`: the accepted consolidation approach, or `null`.
 
 ## Methane GWP by emission source; blend gas splits use the accepted set only (PRO-119, 27 Dec 2026)
