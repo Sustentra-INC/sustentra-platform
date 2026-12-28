@@ -14,7 +14,7 @@ import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from collections.abc import Mapping
 from typing import Any, Iterable, NamedTuple
 
@@ -1136,6 +1136,11 @@ class Resolution:
     history: list[dict] = field(default_factory=list)
 
 
+# The key under which the latest read's items say which record of each earlier read they were (``read_trail``). Never
+# stored with a decision and never sent to a client.
+READ_TRAIL = "read_trail"
+
+
 def record_key_of(container: Any) -> str | None:
     """The ``record_key`` of an extracted item or a decision's candidate snapshot."""
 
@@ -1416,10 +1421,16 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
     top = top_record_index(items)
     number: dict[str, int] = {}
     read_records: dict[str, dict[Any, str]] = {}  # identity of a read record -> the index and key of each that has it
+    keys: dict[tuple[str, Any], str | None] = {}
     for read in items:
         key = record_key_of(read)
+        keys.setdefault((_doc_of(read), read.get("record_index")), key)
         if key and record_identity(key):
             read_records.setdefault(str(record_identity(key)), {}).setdefault(read.get("record_index"), key)
+    trails = _trails(items)
+    made: dict[str, dict[str, Any]] = {}  # the decision each value was added by
+    for decision in without_retracted(reviews):
+        made.setdefault(str(decision.get("candidate_id")), decision)
     placed: list[dict[str, Any]] = []
     for item in fresh:
         identity = item.get("added_record")
@@ -1429,38 +1440,26 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
                 number[identity] = top
             item["record_index"] = number[identity]
             item["record_key"] = f"r{number[identity]}:{identity}"
-        elif record_identity(record_key_of(item)):
-            # a value added to a record the read made: it goes on the record that has the same identity in THIS read, not
-            # on whichever record sits at the old index (a re-read renumbers); no such record: it applies to nothing
-            found = read_records.get(str(record_identity(record_key_of(item))), {})
-            index = next(iter(found)) if len(found) == 1 else _twin_of(item, set(found), items, reviews)
-            if index not in found:
+            placed.append(item)
+            continue
+        document = _doc_of(item)
+        read_then = _read_of(made[str(item.get("candidate_id"))], trails.get(document), items)
+        if read_then is not None:
+            # added to a record of an earlier read: it goes on the record that one is now, or on none
+            now = _records_now(trails[document], read_then)
+            if item.get("record_index") not in now:
                 continue
+            item["record_index"] = now[item.get("record_index")]
+            item["record_key"] = keys.get((document, item["record_index"]))
+        elif record_identity(record_key_of(item)):
+            # added on this read: the record with the same hint and period, at its own number when several have them
+            found = read_records.get(str(record_identity(record_key_of(item))), {})
+            if not found:
+                continue
+            index = item.get("record_index") if item.get("record_index") in found else next(iter(found))
             item["record_index"], item["record_key"] = index, found[index]
-        else:  # no identity to find the record by: the places decided beside it still do
-            records = {i.get("record_index"): record_key_of(i) for i in items if _doc_of(i) == _doc_of(item)}
-            index = _twin_of(item, set(records), items, reviews)
-            if index != item.get("record_index"):
-                item["record_index"], item["record_key"] = index, records[index]
         placed.append(item)
     return [*items, *placed]
-
-
-def _twin_of(added: dict[str, Any], records: set[Any], items: list[dict[str, Any]],
-             reviews: list[dict[str, Any]]) -> Any:
-    """Which of ``records`` a value was added to: the one holding a place decided on the record it was added to (a place
-    no other record shares), else the one still at its number."""
-
-    identity, index = record_identity(record_key_of(added)), added.get("record_index")
-    places = {_place_of(d.get("candidate_snapshot")) for d in reviews
-              if _doc_of(d) == _doc_of(added) and _index_of(d) == index
-              and record_identity(record_key_of(d.get("candidate_snapshot"))) == identity} - {None}
-    holders: dict[tuple[Any, ...], set[Any]] = {}
-    for item in items:
-        if _doc_of(item) == _doc_of(added) and (place := _place_of(item)) is not None and place in places:
-            holders.setdefault(place, set()).add(item.get("record_index"))
-    held = {next(iter(found)) for found in holders.values() if len(found) == 1} & records
-    return next(iter(held)) if len(held) == 1 else index
 
 
 def top_record_index(items: list[dict[str, Any]]) -> int:
@@ -1476,7 +1475,7 @@ def added_record_numbers(items: list[dict[str, Any]]) -> dict[str, int]:
             if i.get("added_record") and isinstance(i.get("record_index"), int)}
 
 
-def _place_of(value: Any) -> tuple[Any, ...] | None:
+def place_of_value(value: Any) -> tuple[Any, ...] | None:
     """Where a value (an item, or the snapshot a decision was made on) stands in the file: (sheet, page, cell, box).
     None when the read found nothing there."""
 
@@ -1489,127 +1488,106 @@ def _place_of(value: Any) -> tuple[Any, ...] | None:
     return (ref.get("sheet_name"), ref.get("page_number"), cell, None) if cell else None
 
 
-def _at_the_place(items: list[dict[str, Any]], pool: list[int], place: tuple[Any, ...] | None) -> list[int]:
-    """The items of ``pool`` standing at ``place``; when a box moved a little, the nearest one on the same page within
-    the same row, never one on another row."""
-
-    if place is None:
-        return []
-    found = [(at, _place_of(items[at])) for at in pool]
-    exact = [at for at, other in found if other == place]
-    if exact or place[3] is None:
-        return exact
-    x, y, _, height = place[3]
-    near = [(abs(other[3][0] - x) + abs(other[3][1] - y), at) for at, other in found
-            if other is not None and other[3] is not None and other[:2] == place[:2]
-            and abs(other[3][1] - y) < min(height, other[3][3]) / 2]
-    return [at for distance, at in near if distance == min(near)[0]]
-
-
 def _is_alternative(candidate_id: Any) -> bool:
     return bool(re.search(r"::ai\d+$", str(candidate_id)))
 
 
+def _trails(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each document's earlier reads, as ``read_trail.with_read_trail`` put them on its latest items."""
+
+    return {_doc_of(i): i[READ_TRAIL] for i in items if i.get(READ_TRAIL)}
+
+
+def _when(value: Any) -> datetime | None:
+    moment = _moment(value)
+    return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _read_of(decision: dict[str, Any], trail: dict[str, Any] | None,
+             items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The earlier read a decision was made on: the last one stored before it was saved. None when that is the latest
+    read; ``{}`` when the decision is older than every stored read, so its records cannot be told."""
+
+    made = _when(decision.get("reviewed_at"))
+    if trail is None or made is None:
+        return None
+    before = [read for read in trail["earlier"] if (at := _when(read["at"])) is not None and at <= made]
+    latest = _when(trail["at"])
+    if latest is None or latest > made:
+        if before:
+            return before[-1]
+        return {}
+    # saved after the latest read, but from a page opened before it: the cell it shows is an earlier read's
+    place = place_of_value(decision.get("candidate_snapshot"))
+    if place is None or any(str(i.get("candidate_id")) == str(decision.get("candidate_id"))
+                            and place_of_value(i) == place for i in items):
+        return None
+    from backend.app.services.read_trail import shown_in
+
+    field, index = str(decision.get("field_name")), _index_of(decision)
+    return next((read for read in reversed(trail["earlier"]) if shown_in(read, field, index) == place), None)
+
+
+def _records_now(trail: dict[str, Any], read: dict[str, Any]) -> dict[Any, Any]:
+    """Record of an earlier read -> the same record in the latest one; none of them when that read is not stored."""
+
+    from backend.app.services.read_trail import record_map
+
+    return record_map(trail, read) if read else {}
+
+
 @dataclass
 class _Placement:
-    """A decision the record key does not settle: the items it is on (``certain``), or those to ask about again."""
+    """A decision made on an earlier read: the item it is on now (``certain``), or the one to ask about again."""
 
     items: list[int]
     certain: bool
 
 
-def _placed_by_position(items: list[dict[str, Any]], decisions: list[dict], decided_keys: list[str | None],
-                        item_key_of: list[str | None]) -> dict[int, _Placement]:
-    """Where the record key does not single out one record (two sites with the same months, rows with no period, a
-    table that had one row and now has more), a decision follows the place it was made on, never the record number:
-    a re-read that finds more rows renumbers the records. A value that was not found has no place of its own: its
-    record's other decided values give one. Keyed by the decision's position; a decision not here is matched by its
-    key as usual."""
+def _placed_by_read(items: list[dict[str, Any]], decisions: list[dict]) -> dict[int, _Placement]:
+    """A decision made on an earlier read follows its record to where that record is now, never its record number. A
+    decision made on the latest read, and one on a record added by hand, is not here: it is matched by its candidate id
+    and record key. Keyed by the decision's position."""
 
-    keys = [record_identity(k) for k in item_key_of]
+    trails = _trails(items)
+    if not trails:
+        return {}  # one read of every document: nearly always
     of_field: dict[tuple[str, str], list[int]] = {}
-    of_identity: dict[tuple[str, str, str], list[int]] = {}
     for at, item in enumerate(items):
-        document, name = _doc_of(item), str(item.get("field_name"))
-        of_field.setdefault((document, name), []).append(at)
-        if (identity := keys[at]) is not None:
-            of_identity.setdefault((document, name, identity), []).append(at)
-
-    ambiguous: list[tuple[int, str, str | None, list[int]]] = []
-    moved: set[str] = set()  # documents where a record now has another number
+        of_field.setdefault((_doc_of(item), str(item.get("field_name"))), []).append(at)
+    placed: dict[int, _Placement] = {}
+    lost: list[tuple[int, list[int], list[int]]] = []  # decisions whose record the latest read cannot tell
+    made: dict[str, dict[str, Any]] = {}  # the decision each added value was added by
+    for decision in without_retracted(decisions):
+        made.setdefault(str(decision.get("candidate_id")), decision)
     for i, decision in enumerate(decisions):
         snapshot = decision.get("candidate_snapshot")
-        if not isinstance(snapshot, dict) or not snapshot:
+        if not isinstance(snapshot, dict) or not snapshot or snapshot.get("added_record") or decision.get("added_record"):
             continue
         document, name = _doc_of(decision), str(snapshot.get("field_name") or decision.get("field_name"))
-        identity = record_identity(decided_keys[i])
-        pool = of_field.get((document, name), []) if identity is None else of_identity.get((document, name, identity), [])
-        if _index_of(decision) is None and all(items[at].get("record_index") is None for at in pool):
-            continue  # one record when decided and one now: nothing to mistake it for
-        if identity is not None and len(pool) <= 1:
-            if pool and items[pool[0]].get("record_index") != _index_of(decision):
-                moved.add(document)
-            continue  # the key settles it
-        ambiguous.append((i, document, identity, pool))
-    if not ambiguous:
-        return {}  # nearly every document: nothing below is worked out
-
-    owners: dict[tuple[str, tuple[Any, ...]], set[Any]] = {}
-    for item in items:
-        if (place := _place_of(item)) is not None:
-            owners.setdefault((_doc_of(item), place), set()).add(item.get("record_index"))
-    own: dict[tuple[str, Any], set[tuple[Any, ...]]] = {}  # each record's places that no other record shares
-    for (document, place), records in owners.items():
-        if len(records) == 1:
-            own.setdefault((document, next(iter(records))), set()).add(place)
-    beside: dict[tuple[str, int | None, str | None], set[tuple[Any, ...]]] = {}  # places decided on the same record
-    for i, decision in enumerate(decisions):
-        if (place := _place_of(decision.get("candidate_snapshot"))) is not None:
-            beside.setdefault((_doc_of(decision), _index_of(decision), record_identity(decided_keys[i])), set()).add(place)
-
-    placed: dict[int, _Placement] = {}
-    unplaced: list[tuple[int, str, list[int]]] = []
-    for i, document, identity, pool in ambiguous:
-        if not any((document, items[at].get("record_index")) in own for at in pool):
-            continue  # nothing in the read says where its records stand
-        decision, index = decisions[i], _index_of(decisions[i])
-        hits = _at_the_place(items, pool, _place_of(decision.get("candidate_snapshot")))
-        if len({items[at].get("record_index") for at in hits}) != 1:
-            places = beside.get((document, index, identity), set())
-            hits = [at for at in pool if places & own.get((document, items[at].get("record_index")), set())]
-        hits = [at for at in hits if str(items[at].get("candidate_id")) == str(decision.get("candidate_id"))] or hits
-        hits = [at for at in hits if _is_alternative(items[at].get("candidate_id"))
-                == _is_alternative(decision.get("candidate_id"))] or hits
-        records = {items[at].get("record_index") for at in hits}
-        if len(records) == 1:
+        # a value added to a record keeps the record number of the read it was added on, however often it is edited
+        added = ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or [])
+        basis = made.get(str(decision.get("candidate_id")), decision) if added else decision
+        read = _read_of(basis, trails.get(document), items)
+        pool = of_field.get((document, name), [])
+        if read is None or not pool:
+            continue
+        candidate, index = str(decision.get("candidate_id")), _index_of(decision)
+        same = [at for at in pool if str(items[at].get("candidate_id")) == candidate]
+        hits = []
+        now = _records_now(trails[document], read)
+        if index in now:
+            hits = [at for at in pool if items[at].get("record_index") == now[index]
+                    and _is_alternative(items[at].get("candidate_id")) == _is_alternative(candidate)]
+            hits = [at for at in hits if str(items[at].get("candidate_id")) == candidate] or hits
+        if hits:
             placed[i] = _Placement(hits[:1], True)
-            if next(iter(records)) != index:
-                moved.add(document)
         else:
-            unplaced.append((i, document, pool))
-    left: list[tuple[int, str, list[int], list[int], bool]] = []
-    for i, document, pool in unplaced:
-        decision = decisions[i]
-        same = [at for at in pool if str(items[at].get("candidate_id")) == str(decision.get("candidate_id"))]
-        # A value decided beside it that now stands only on other records (another sheet's header, say) shows the move.
-        places = beside.get((document, _index_of(decision), record_identity(decided_keys[i])), set())
-        elsewhere = any(items[at].get("record_index") not in owners[(document, place)]
-                        for at in same for place in places if (document, place) in owners)
-        if elsewhere:
-            moved.add(document)  # before any of the others is judged
-        left.append((i, document, pool, same, elsewhere))
-    for i, document, pool, same, elsewhere in left:
-        decision = decisions[i]
-        snapshot = decision["candidate_snapshot"]
-        if document not in moved and any(
-                _place_of(items[at]) == _place_of(snapshot) and _same_unit(snapshot.get("unit"), items[at].get("unit"))
-                and same_value(snapshot.get("normalized_value"), items[at].get("normalized_value")) for at in same):
-            continue  # its own value, still where it stood (or still with no place): matched as usual
-        # By its number only on a read that shows no sign of renumbering, and onto a value that is still not found.
-        if (_index_of(decision) is None or _place_of(snapshot) is not None or document in moved
-                or any(_blank(snapshot.get("normalized_value")) and not _blank(items[at].get("normalized_value"))
-                       for at in same)):
-            placed[i] = _Placement(same or pool[:1], False)  # to no row: "Review it again"
+            lost.append((i, same, pool))
+    held = {at for where in placed.values() for at in where.items}
+    for i, same, pool in lost:  # asked about again on a value no other earlier decision holds
+        placed[i] = _Placement((([at for at in same if at not in held]) or
+                                [at for at in pool if at not in held] or pool)[:1], False)
     return placed
 
 
@@ -1639,7 +1617,7 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
     item_key_of = [record_key_of(i) or read_keys.get((_doc_of(i), i.get("record_index"))) for i in items]
     identities = Counter((_doc_of(i), str(i.get("field_name")), record_identity(k))
                          for i, k in zip(items, item_key_of) if record_identity(k))
-    placed = _placed_by_position(items, decisions, decided_keys, item_key_of)
+    placed = _placed_by_read(items, decisions)
     on_item: dict[int, list[int]] = {}
     for i, placement in placed.items():
         for at in placement.items:
@@ -1667,7 +1645,7 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
                     item, decisions[i], item_key=item_key, decided_key=decided_keys[i],
                     item_period=periods.get((_doc_of(item), item.get("record_index"))),
                     decided_period=decided_periods.get(i, (None, None)), twin=twin)
-            elif where.certain:  # the same place in the file: the same record, and no twin to mistake it for
+            elif where.certain:  # the same record of the file, and no twin to mistake it for
                 verdict = effective_decision(item, decisions[i], item_key="r1:place", decided_key="r1:place")
             else:
                 verdict = EffectiveDecision(None, False, same_record=True)

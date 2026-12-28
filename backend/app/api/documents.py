@@ -42,6 +42,7 @@ from backend.app.services import file_renderer as renderer
 from backend.app.services.uploader_names import with_uploader_names
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.bill_alternate import with_printed_units
+from backend.app.services.read_trail import without_read_trail
 from backend.app.services.reviewed_evidence import (
     mark_reread_items,
     reviews_for_latest_type,
@@ -578,7 +579,7 @@ def extraction_result_view(results: list[dict], reviews: list[dict]) -> dict:
         "canonical_type_id": latest.get("canonical_type_id"),
         "status": latest.get("status"),
         "candidate_count": latest.get("candidate_count", 0),
-        "items": with_printed_units(items),
+        "items": with_printed_units(without_read_trail(items)),
         "created_at": latest.get("created_at"),
         # Claude's facility suggestion for a bill that names none (a suggestion, not a placement); absent otherwise
         # the model id stays in the stored record; no customer sees it
