@@ -6,7 +6,7 @@ here. Sheets: Summary, Final outputs, Roll-up, Categories (the emissions roll-up
 recalculation has one), Data points, Warnings (the data quality checks), Method (the Methodology
 review answers), Working, Sources (from each calculation line to its documents), Monthly (month by month
 for each calculation line, only when the caller gives it), Evidence, Reviewed values, Requests, Findings, Notes (the
-team's live notes, only when the caller gives them), Sign-offs (the latest sign-offs, only when the caller
+team's live notes, only when the caller gives them), Sign-offs (who signed what, only when the caller
 gives them), Left out.
 
 Links inside the workbook (they only ever point at a row that exists, else there is no link): each row of Final
@@ -1162,8 +1162,8 @@ _SIGNOFFS_UNAVAILABLE = ("The sign-offs could not be read for this export, so no
 _SIGNOFFS_HEADER = ["Where", "Kind", "Signed by", "Initials", "Role", "Signed at (UTC)", "State", "What changed since",
                     "What it covered"]
 _SIGNOFFS_WIDTHS = [52, 20, 24, 10, 12, 26, 22, 36, 60]
-_SIGNOFFS_NOTE = ("The latest sign-off on each page, block and calculation line of this engagement. A sign-off that was "
-                  "cancelled is not listed. \"Changed since signing\" means something it covered was changed after it "
+_SIGNOFFS_NOTE = ("The sign-offs on the pages, blocks, lines and summary documents of this engagement, one row for each "
+                  "person who signed. A sign-off that was cancelled is not listed. \"Changed since signing\" means something it covered was changed after it "
                   "was signed (the sign-off is then stale and needs signing again). The verification page, its blocks "
                   "and its lines cover the engagement's values, calculation lines, methodology, settings and documents "
                   "as a whole; the methodology page covers the methodology answers. Display only: no number on any "
