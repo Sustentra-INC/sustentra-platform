@@ -6,7 +6,7 @@ here. Sheets: Summary, Final outputs, Roll-up, Categories (the emissions roll-up
 recalculation has one), Data points, Warnings (the data quality checks), Method (the Methodology
 review answers), Working, Sources (from each calculation line to its documents), Monthly (month by month
 for each calculation line, only when the caller gives it), Evidence, Reviewed values, Requests, Findings, Notes (the
-team's live notes, only when the caller gives them), Sign-offs (the latest sign-offs, only when the caller
+team's live notes, only when the caller gives them), Sign-offs (who signed what, only when the caller
 gives them), Left out.
 
 Links inside the workbook (they only ever point at a row that exists, else there is no link): each row of Final
@@ -85,7 +85,15 @@ def _waits(output: Mapping[str, Any]) -> bool:
     return output.get("status") == "no_evidence" and output.get("reason") == "awaiting_inputs"
 
 
-def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = ()) -> Any:
+def _nothing_to_accept(recalculation: Mapping[str, Any]) -> bool:
+    """Methodology review has nothing left to accept: what the gate still holds waits for a reviewer's input (the
+    source to choose among several accepted ones)."""
+
+    gate = recalculation.get("methodology_gate")
+    return isinstance(gate, Mapping) and gate.get("awaiting") == []
+
+
+def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = (), chooses: bool = False) -> Any:
     """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status.
     ``waiting``: the keys of the final outputs that wait for an input."""
 
@@ -93,6 +101,8 @@ def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = ()) -> 
         return _SOURCE_STATUS["awaiting_inputs"]
 
     reason = str(item.get("reason"))
+    if chooses and reason == "methodology_not_accepted":
+        return _SOURCE_STATUS["awaiting_inputs"]
     if reason in ("factor_not_available", "methodology_not_accepted"):
         return _REASON[reason]
     if item.get("status") == "not_recalculated" and str(item.get("key")).endswith(("_hfcs", "_pfcs", "_sf6", "_nf3")):
@@ -100,9 +110,11 @@ def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = ()) -> 
     return _STATUS.get(str(item.get("status")), item.get("status"))
 
 
-def _source_status(category: dict[str, Any]) -> Any:
+def _source_status(category: dict[str, Any], chooses: bool = False) -> Any:
     if category.get("status") == "awaiting_methodology" and category.get("reason") == "factor_not_available":
         return "Not available"
+    if chooses and category.get("status") == "awaiting_methodology":
+        return _SOURCE_STATUS["awaiting_inputs"]
     return _SOURCE_STATUS.get(str(category.get("status")), category.get("status"))
 
 
@@ -372,7 +384,8 @@ def _missing(items: list[dict[str, Any]] | None, labels: dict[str, str]) -> str:
                      f"{_MISSING.get(str(m.get('reason')), m.get('reason'))}" for m in items or [])
 
 
-def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[[Any], str | None]) -> None:
+def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[[Any], str | None],
+                   chooses: bool = False) -> None:
     """Final outputs, the Steps 1a/1b/2 nodes, and each category's state. ``to_sources`` gives the link target of a
     final output's or node's key."""
 
@@ -394,6 +407,8 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
         return _STATUS.get(str(o.get("status")), o.get("status"))
 
     def why(o: dict[str, Any]) -> Any:
+        if chooses and o.get("reason") == "methodology_not_accepted":
+            return _REASON["awaiting_inputs"]
         text = _REASON.get(str(o.get("reason")), o.get("reason"))
         return words(text) if isinstance(text, str) else text
 
@@ -434,7 +449,7 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     _sheet(
         book, "Categories",
         ["Category", "Scope", "Workbook row", "Status", "Open questions", "Reviewer's reason it is absent", "Notes"],
-        [[c.get("label"), c.get("scope"), c.get("workbook_row"), _source_status(c),
+        [[c.get("label"), c.get("scope"), c.get("workbook_row"), _source_status(c, chooses),
           c.get("open_items"), c.get("absent_reason"), flag_words(c.get("flags"))]
          for c in categories.values()],
         [48, 10, 12, 26, 14, 44, 40],
@@ -1162,14 +1177,14 @@ _SIGNOFFS_UNAVAILABLE = ("The sign-offs could not be read for this export, so no
 _SIGNOFFS_HEADER = ["Where", "Kind", "Signed by", "Initials", "Role", "Signed at (UTC)", "State", "What changed since",
                     "What it covered"]
 _SIGNOFFS_WIDTHS = [52, 20, 24, 10, 12, 26, 22, 36, 60]
-_SIGNOFFS_NOTE = ("The latest sign-off on each page, block and calculation line of this engagement. A sign-off that was "
-                  "cancelled is not listed. \"Changed since signing\" means something it covered was changed after it "
+_SIGNOFFS_NOTE = ("The sign-offs on the pages, blocks, lines and summary documents of this engagement, one row for each "
+                  "person who signed. A sign-off that was cancelled is not listed. \"Changed since signing\" means something it covered was changed after it "
                   "was signed (the sign-off is then stale and needs signing again). The verification page, its blocks "
                   "and its lines cover the engagement's values, calculation lines, methodology, settings and documents "
                   "as a whole; the methodology page covers the methodology answers. Display only: no number on any "
                   "other sheet comes from here.")
 _SIGNOFF_KIND = {"page": "Page", "verification_block": "Data point review block", "calc_line": "Calculation line",
-                 "evidence_line": "Supporting evidence line"}
+                 "evidence_line": "Supporting evidence line", "summary_document": "Summary document"}
 _SIGNOFF_PAGE = {"methodology_review": "Methodology review", "verification": "Data point review (verification)"}
 
 
@@ -1182,7 +1197,7 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
     from backend.app.services.signoff_service import PART_NAMES, parts_of
 
     lines, _boxes = _line_places(recalculation, source_entries, lambda key: key)
-    order = {"page": 0, "verification_block": 1, "calc_line": 2, "evidence_line": 3}
+    order = {"page": 0, "verification_block": 1, "calc_line": 2, "evidence_line": 3, "summary_document": 4}
     listed = []
     for state in states:
         if not state.get("signed") or not isinstance(state.get("by"), Mapping):
@@ -1196,16 +1211,20 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
             link = f"'Sources'!A{row}" if row is not None else None
         elif kind in ("calc_line", "evidence_line"):
             where = f"Calculation line (no longer on the engagement): {key}"
+        elif kind == "summary_document":
+            where = str(state.get("label") or f"Document (no longer in Summary documents and workbook): {key}")
         else:
             where = f"Data point review, block: {key}"
-        by = state["by"]
         covered = ", ".join(PART_NAMES[p] for p in parts_of(kind, key))
-        stale = bool(state.get("stale"))
-        listed.append((order.get(kind, 4), where.lower(), [
-            where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
-            _plain(state.get("role")) if state.get("role") else None, _when_utc(state.get("at")),
-            "Changed since signing" if stale else "Current",
-            state.get("stale_reason") if stale else None, covered], link))
+        # one row per reviewer, in signing order (PRO-79)
+        for by in state.get("signatures") or [{**state["by"], "at": state.get("at"), "stale": state.get("stale"),
+                                              "stale_reason": state.get("stale_reason")}]:
+            stale = bool(by.get("stale"))
+            listed.append((order.get(kind, 5), where.lower(), [
+                where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
+                _plain(state.get("role")) if state.get("role") else None, _when_utc(by.get("at")),
+                "Changed since signing" if stale else "Current",
+                by.get("stale_reason") if stale else None, covered], link))
     listed.sort(key=lambda t: (t[0], t[1]))
     return [t[2] for t in listed], [t[3] for t in listed]
 
@@ -1305,7 +1324,8 @@ def build_workbook_with_fingerprint(
         # Claire's Q2: a total that waits for Methodology review says so, in words
         held = {k: v for k, v in ((recalculation.get("methodology_gate") or {}).get("categories") or {}).items()
                 if any(k.startswith(p) for p in _GATE_PREFIXES.get(name, ()))}
-        for words, missing_factor in (("Awaiting Accept on Methodology review", False), ("Not available", True)):
+        waits = _SOURCE_STATUS["awaiting_inputs" if _nothing_to_accept(recalculation) else "awaiting_methodology"]
+        for words, missing_factor in ((waits, False), ("Not available", True)):
             named = [_category_words(k) for k, v in held.items()
                      if (v.get("reason") == "factor_not_available") is missing_factor]
             if named:
@@ -1356,7 +1376,7 @@ def build_workbook_with_fingerprint(
             elif label.value.endswith("(%)"):
                 value.number_format = _PERCENT
     if rollup:
-        _rollup_sheets(book, rollup, to_sources)
+        _rollup_sheets(book, rollup, to_sources, _nothing_to_accept(recalculation))
 
     waiting = {str(o.get("key")) for o in rollup.get("final_outputs") or [] if _waits(o)}
     _sheet(
@@ -1364,7 +1384,7 @@ def build_workbook_with_fingerprint(
         ["Workbook row", "Data point", "Unit", "Reported", "Recalculated", "Difference", "Difference %",
          "Outcome", "Inputs incomplete"],
         [[c.get("workbook_row"), c.get("data_point"), c.get("unit"), c.get("reported"), c.get("recalculated"),
-          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c, waiting),
+          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c, waiting, _nothing_to_accept(recalculation)),
           "yes" if c.get("inputs_incomplete") else ""]
          for c in recalculation.get("comparisons") or []],
         [12, 52, 10, 14, 14, 14, 13, 44, 16],

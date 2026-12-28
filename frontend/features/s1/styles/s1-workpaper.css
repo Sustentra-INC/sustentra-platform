@@ -2101,12 +2101,12 @@ html, body { margin: 0; padding: 0; }
 .s1-vw-amber { color: var(--state-open-fg); }
 .s1-vw-delta--below { color: var(--state-open-fg); background: var(--state-open-bg); }
 /* Live boxes: the pill says above or below materiality in words, so its column is wider. That
-   row fits beside the box name only from 70rem with the sidebar open; from 64rem to 70rem the
+   row fits beside the box name, the Note and the Review buttons only from 79.5rem with the sidebar open; from 64rem to 79.5rem the
    live figures wrap under the name, as every box's do below 64rem, so nothing is clipped. */
-.s1-vw-box__figures.s1-vw-box__figures--live { grid-template-columns: 5.5rem 1.25rem 5.5rem 4.75rem 13rem 3.5rem; }
-@media (min-width: 64rem) and (max-width: 70rem) {
-  .s1-vw-box__head.s1-vw-box__head--live { grid-template-columns: 1rem auto minmax(0, 1fr); }
-  .s1-vw-box__head--live .s1-vw-box__figures { grid-column: 1 / -1; justify-content: start; }
+.s1-vw-box__figures.s1-vw-box__figures--live { grid-template-columns: 5.5rem 1.25rem 5.5rem minmax(4.75rem, max-content) 13rem 3.5rem; }
+@media (min-width: 64rem) and (max-width: 79.5rem) {
+  .s1-vw-box__head.s1-vw-box__head--live:has(> .s1-vw-box__figures--live) { grid-template-columns: 1rem auto minmax(0, 1fr); }
+  .s1-vw-box__head--live .s1-vw-box__figures--live { grid-column: 1 / -1; justify-content: start; }
 }
 .s1-vw-table td.s1-vw-amber { color: var(--state-open-fg); font-weight: var(--weight-strong); }
 /* Live results: a state chip with its reason behind the ⓘ, beside a name or under a table */
@@ -3780,7 +3780,12 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-lead > .s1-et-toggle { flex: 1 0 auto; max-width: calc(100% + var(--et-title-at)); margin-inline-start: calc(-1 * var(--et-title-at)); }
 /* Stale, it is two pills and two buttons: they wrap inside the cell rather than run into the count beside it. */
 .s1-et-lead > .s1-signoff { display: flex; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.s1-et-lead > .s1-signoff--many { flex-wrap: nowrap; }
 .s1-et-lead > .s1-signoff:last-child:not(:only-child) { padding-bottom: var(--sp-1); }
+/* Long names, several reviewers: inside its cell a sign-off wraps, the name too, rather than run over the counts. */
+.s1-et-lead > .s1-signoff, .s1-et-doc__accept > .s1-signoff { min-width: 0; max-width: 100%; white-space: normal; }
+.s1-et-lead > .s1-signoff .s1-signoff__row, .s1-et-doc__accept > .s1-signoff .s1-signoff__row { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.s1-et-lead > .s1-signoff .s1-state, .s1-et-doc__accept > .s1-signoff .s1-state { min-width: 0; white-space: normal; }
 .s1-et-toggle:hover { background: var(--accent-softer); }
 .s1-et-toggle:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
 .s1-et-node--d0 { --et-depth: 0; }
@@ -3823,6 +3828,9 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 }
 /* Block 1 rows: the status ("Not read yet · Read") stays on one line, so the column fits its text. */
 .s1-et-doc--aside { grid-template-columns: minmax(0, 1fr) var(--et-col-act); }
+/* A summary document's Accept and sign-off (PRO-62) sit before its status, ending where the other rows' columns start. */
+.s1-et-doc--checked { grid-template-columns: minmax(12rem, 1fr) minmax(0, auto) var(--et-col-pct) var(--et-col-act); }
+.s1-et-doc__accept { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-1); }
 /* The name and what is known about the file: one line while it fits. A long name ends in "…" (the full one on hover). */
 .s1-et-doc__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; padding-block: var(--sp-2); }
 .s1-et-doc .s1-et-doc__name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -4751,6 +4759,10 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-vw-box__headrow { display: flex; align-items: center; gap: var(--sp-2); padding-inline-end: var(--sp-3); background: var(--sf-card); transition: background-color 160ms ease; }
 .s1-vw-box__headrow > .s1-vw-box__head { flex: 1; min-width: 0; background: transparent; }
 .s1-vw-box__headrow:has(> .s1-vw-box__head:hover) { background: var(--accent-softer); }
+/* Signed, the sign-offs take their own line under the header, wrapping between them: beside it they cover the figures. */
+.s1-vw-box__headrow:has(> .s1-signoff--signed) { flex-wrap: wrap; }
+.s1-vw-box__headrow > .s1-signoff.s1-signoff--signed { order: 1; flex: 1 0 100%; flex-flow: row wrap; align-items: center; gap: var(--sp-2) var(--sp-4); min-width: 0; padding: 0 0 var(--sp-3) var(--sp-4); }
+.s1-vw-box__headrow > .s1-signoff--signed .s1-signoff__row { flex-wrap: wrap; max-width: 100%; }
 /* The icon sits on the row's centre line without making the row taller. */
 .s1-mr-card__notes, .s1-mb-notes { display: flex; align-items: center; height: 0; margin-inline-start: auto; }
 .s1-cp-notes-col { width: calc(var(--icon-button-size) + var(--sp-3)); text-align: right; white-space: nowrap; }
@@ -4772,6 +4784,9 @@ th .s1-cp-unit { white-space: nowrap; }
 
 /* Reviewer sign-off (W-10): "Review", then the green "Reviewed by …" pill and its cancel. */
 .s1-signoff { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+/* Several reviewers (PRO-79): Review, then one line each, in signing order. */
+.s1-signoff__row { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.s1-signoff.s1-signoff--many { flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .s1-signoff__confirm { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); color: var(--ink-2); }
 @media (max-width: 64rem) { .s1-signoff__date { display: none; } }
 

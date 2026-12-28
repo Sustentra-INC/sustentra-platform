@@ -196,7 +196,7 @@ describe("the Review button", () => {
     await post(PAGE, "sign"); // meanwhile, someone else
     fireEvent.click(review);
     expect(await screen.findByText(/^Reviewed by /, {}, SOON)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Someone signed this off first.");
+    expect(screen.getByRole("alert")).toHaveTextContent("You already signed this off.");
   }, 20000);
 
   it("hides Review on an archived engagement (one muted line) and for read-only staff", async () => {
@@ -229,7 +229,7 @@ describe("the Review button", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("This engagement is archived. Sign-offs can't change.");
   });
 
-  it("keeps a box's pill short: the date only, and the time in its tooltip", async () => {
+  it("says the date and time in a box header too (PRO-79), with a short confirm", async () => {
     render(
       <WithSignOffs>
         <SignOffControl target={SCOPE1} name="Scope 1" compact />
@@ -237,7 +237,7 @@ describe("the Review button", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Review Scope 1: sign off as reviewer" }));
     const pill = await screen.findByText(/^Reviewed by /, {}, SOON);
-    expect(pill.querySelector(".s1-signoff__date")?.textContent).toMatch(/^ · [A-Z][a-z]{2} \d{1,2}$/);
+    expect(pill.querySelector(".s1-signoff__date")?.textContent).toMatch(/^ · .*\d{1,2}:\d{2}/);
     fireEvent.click(screen.getByRole("button", { name: "Cancel sign-off on Scope 1" }));
     // A tight header shows the two buttons; the group's label asks the question.
     const confirm = screen.getByRole("group", { name: "Cancel this sign-off on Scope 1?" });
@@ -287,5 +287,41 @@ describe("sign-off on Verification", () => {
     fireEvent.click(scope1);
     expect(head.getAttribute("aria-expanded")).toBe(folded);
     expect(await screen.findByRole("button", { name: "Cancel sign-off on Scope 1" }, SOON)).toBeInTheDocument();
+  });
+});
+
+describe("PRO-79: several reviewers sign one thing", () => {
+  const signature = (name: string, initials: string, mine: boolean, stale = false) =>
+    ({ name, initials, user_id: initials, at: `2026-12-28T1${initials.length}:00:00Z`, mine, stale, stale_reason: stale ? "values" : null, stale_parts: stale ? ["values" as const] : [] });
+  const state = (signatures: ReturnType<typeof signature>[]): SignoffState => ({
+    target_type: "page", target_key: "verification", role: "reviewer", signed: true, by: signatures.at(-1)!, at: signatures.at(-1)!.at,
+    stale: false, stale_reason: null, stale_parts: [], signatures,
+  });
+  const draw = (signed: SignoffState) => {
+    const post = vi.fn().mockResolvedValue(signed);
+    render(
+      <SignOffContext.Provider value={{ states: new Map([["page|verification", signed]]), readOnly: null, post, onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() }}>
+        <SignOffControl target={{ type: "page", key: "verification" }} name="Verification" />
+      </SignOffContext.Provider>
+    );
+    return post;
+  };
+  const pills = () => screen.getAllByText(/^Reviewed by [A-Z]+ · /).map((p) => p.textContent!.split(" · ")[0]);
+
+  it("lists each reviewer in signing order under Review, with nothing to cancel for the others", () => {
+    const post = draw(state([signature("Ana Reyes", "AR", false), signature("Ben Cole", "BC", false, true)]));
+    expect(pills()).toEqual(["Reviewed by AR", "Reviewed by BC"]);
+    expect(screen.getAllByText("Needs review again")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Cancel sign-off|Sign .* off again/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review Verification: sign off as reviewer" }));
+    expect(post).toHaveBeenCalledWith({ type: "page", key: "verification" }, "sign");
+  });
+
+  it.each([1, 2, 5])("with %i names, one of them mine, only mine can be cancelled", (count) => {
+    const names = ["AR", "BC", "CD", "DE", "EF"].slice(0, count);
+    draw(state(names.map((initials, i) => signature(initials, initials, i === 0))));
+    expect(pills()).toHaveLength(count);
+    expect(screen.getAllByRole("button", { name: "Cancel sign-off on Verification" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
   });
 });

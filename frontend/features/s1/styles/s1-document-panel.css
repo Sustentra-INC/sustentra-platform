@@ -46,7 +46,7 @@
 }
 .s1-dp-card.is-accepted { border-color: var(--dot-success); }
 .s1-dp-card__top { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) 0 var(--sp-1); background: var(--sf-card); }
-.s1-dp-card__actions { display: flex; align-items: center; gap: var(--sp-2); }
+.s1-dp-card__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); }
 .s1-dp-card__gap { flex: 1; }
 .s1-dp-card__actions .s1-button { padding: 0 var(--sp-3); }
 .s1-dp-card__actions .s1-button--icon { flex: none; padding: 0; font-size: var(--text-title); }

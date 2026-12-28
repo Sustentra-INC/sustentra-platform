@@ -47,6 +47,26 @@ describe("AuditLog (COMP-002 contract)", () => {
     expect(screen.queryByRole("button", { name: /load more/i })).not.toBeInTheDocument();
   });
 
+  it("says a summary document's Accept and its undo as the Activity log does (PRO-62)", async () => {
+    const meta = { target_type: "summary_document", role: "preparer" };
+    const row = { ...EVENT, target: null, metadata: meta };
+    fetchMock.mockResolvedValueOnce(
+      page(
+        [
+          { ...row, id: "a", event_type: "signoff_signed" },
+          { ...row, id: "b", event_type: "signoff_cancelled" },
+          { ...row, id: "c", event_type: "signoff_signed", metadata: { ...meta, role: "reviewer" } },
+        ],
+        null,
+      ),
+    );
+    render(<AuditLog orgId="o1" />);
+
+    await waitFor(() => expect(screen.getByRole("cell", { name: "Document accepted" })).toBeInTheDocument());
+    expect(screen.getByRole("cell", { name: "Document Accept undone" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Signed off" })).toBeInTheDocument();
+  });
+
   it("filters by the backend's event names", async () => {
     fetchMock.mockResolvedValue(page([], null));
     render(<AuditLog orgId="o1" />);

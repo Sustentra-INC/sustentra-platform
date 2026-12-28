@@ -61,6 +61,8 @@ export interface TreeFacilitySuggestion {
 
 export interface TreeDocRow {
   document_id: string;
+  /** A "Summary documents and workbook" row's Accept (PRO-62); null: not accepted. Absent elsewhere and on an older server. */
+  accepted_by_preparer?: { by: string; initials: string; at: string } | null;
   file_name: string;
   period_start: string | null;
   period_end: string | null;

@@ -104,6 +104,14 @@ describe("the Verification table while Methodology review has not accepted the s
     expect(line["s1-fugitive"].state?.label).not.toBe("Awaiting Methodology accept");
   });
 
+  it("says Awaiting review on the row and the total when nothing is left to accept, only a choice on a line", () => {
+    const next = gated();
+    next.methodology_gate!.awaiting = [];
+    const built = liveResultsFromRecalculation(next);
+    expect(built.lines.find((l) => l.id === "s1-stationary")!.state).toMatchObject({ label: "Awaiting review", detail: MESSAGE });
+    expect(built.boxTotals.scope1?.state).toMatchObject({ label: "Awaiting review", detail: MESSAGE });
+  });
+
   it("keeps the company's reported figure and the row is not the greyed Not reported row", () => {
     expect(line["s1-stationary"].reported).toBe(1250);
     const boxes = buildResultBoxes(lines, undefined, boxTotals);

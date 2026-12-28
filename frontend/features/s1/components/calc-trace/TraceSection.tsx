@@ -88,6 +88,8 @@ export function TraceSection({
           ) : (
             <TracePanel trace={state.trace} decisions={state.decisions} onOpenDocument={onOpenDocument} />
           )}
+          {/* A line held for its source choice has no working of its own: its summary figures stay under the choice. */}
+          {!stationary && !state.trace.steps?.length && state.trace.choices?.some((c) => c.id === "ef_source") ? fallback : null}
         </TraceActionsProvider>
       </Boundary>
     );

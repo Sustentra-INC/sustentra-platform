@@ -13,6 +13,35 @@ No migration, no new route, field or screen text. One new flag code, `found_on_s
 - The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
 
+## Several reviewers sign one thing (PRO-79, 28 Dec 2026)
+
+No migration, no new route, no stored row changes. **No figure or count moves.** Details in `comments-and-signoff.md`.
+
+- A second person's `sign` adds to the first; `409 already_signed` is only for the same person again. `cancel` takes back one's own only (`409 not_signed` otherwise; before, anyone could cancel).
+- A `calc_line` keeps one signature: another person's `sign` replaces it only once it needs review again.
+- Activity log: sign-off events name the page; a summary document's read "accepted / undid the accept of / signed off / cancelled the sign-off of <file>", and `target_type=summary_document` filters.
+- Sign-off states gain `signatures`. The workpaper's Sign-offs sheet has one row per reviewer.
+- A cancel of someone else's sign-off saved before this still counts.
+
+## Accept and sign-off on summary documents (PRO-62, 28 Dec 2026)
+
+**Migration `0064_summary_document_signoff`** (add-only: one more `target_type`; the downgrade is refused once such events exist). **No figure or count moves.**
+
+- `POST .../signoffs`: `target_type: "summary_document"`, `target_key` the document id, and a new optional `role` (`"reviewer"`, default, or `"preparer"`). `preparer` is the document's Accept and `action: "cancel"` its Undo accept; it writes no value review decision. `422 invalid_role` elsewhere; `404 document_not_found` when the document is not in Summary documents and workbook for this user; `409 document_not_accepted` for a sign-off with no standing Accept.
+- `GET .../signoffs` lists reviewer sign-offs only (`history` lists both roles). New `stale_parts` codes: `reading`, `accept`.
+- `GET .../evidence-tree`: each `blocks.summary[]` row has `accepted_by_preparer` (`{by, initials, at}` or null).
+- An Accept stands while the document reads as it did (its type and values as read). Read differently, it lapses and can be given again; the sign-off then needs review again, as it does when the Accept is undone or given again. Moving folders, moving out of the block and back, and withdrawing and restoring keep both (the sign-off reads as needing review while the document is not in the block). A replacement is another document and starts with neither.
+## Facility list: an exclusion written as a sentence (PRO-142, 28 Dec 2026)
+
+No route, field or migration changes. A facility the company marks out of scope is left out of the suggested facility list also when "Regions or specific facilities excluded" names it in a known sentence ("Boise Storage Annex is leased to a tenant that controls its operations."), not only as "Name (reason)". Any other sentence keeps the facility in the list, as before.
+## A printed subtotal is no record of its own (PRO-142, 28 Dec 2026)
+
+No migration, no new route, field or flag. A document already read keeps what is stored until it is read again.
+
+- A record only Sustentra's AI found, with no meter of its own, whose quantity is exactly the sum of two or more records of its site (or of the whole account) with the same end date, is the document's printed total when the document also prints that figure on a total line (total words, or the site's name with "usage" or "consumption", and nothing else but a unit, energy word or money): it is not a record, and the read's summary names it. The records it adds up then carry no `possible_double_count` for sharing its days, unless another record still holds the figure.
+- It stays when a reviewer has decided on it, and when the sum is not exact or neither the site nor one account is known: then the records it may repeat are flagged `possible_double_count`.
+- A record missing its start or its end overlaps a period its one date falls in.
+
 ## Initials from Setup on every stamp (PRO-76, 28 Dec 2026)
 
 No migration, no new route. New fields only; no stored figure or decision changes.

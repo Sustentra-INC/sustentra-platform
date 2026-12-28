@@ -35,7 +35,7 @@ from backend.app.services import facility_choices
 from backend.app.services import facility_identifiers as ids
 from backend.app.services.calc_trace.electricity import facility_region
 from backend.app.services.calculation_lines import facility_anchor_id, slug
-from backend.app.services.facility_tables import KNOWN_REASONS, clean, differing_repeats, key_of, row_of, says_in, unread_row
+from backend.app.services.facility_tables import KNOWN_REASONS, clean, differing_repeats, key_of, row_of, says_in, says_why_out, unread_row
 from backend.app.services.reviewed_evidence import place_of, same_address, with_address, without_address
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
@@ -222,11 +222,15 @@ def excluded_text(excluded: Iterable[Mapping[str, Any]]) -> str:
     return "; ".join(f"{e['name']} ({e['reason']})" if e.get("reason") else str(e["name"]) for e in excluded)
 
 
+# A part of the exclusions that says something, rather than names a place ("Canada").
+_SPEAKS = re.compile(r"\b(?:its?|is|are|was|were|has|have|will|still|but|however|except|not|includ\w*|count\w*|runs?)\b")
+
+
 def _said_excluded(rows: Sequence[Mapping[str, Any]], exclusions: str | None) -> tuple[set[str], list[dict[str, Any]]]:
     """Of the facilities the company leaves out, those the exclusions item names or will name: a facility is never both
     out of the list and unnamed there. ``exclusions``: the item's text when it is not this list's to write. It names a
-    facility only as a whole entry between semicolons, ``Name`` or ``Name (reason)`` with a reason we know: "Reno (still
-    counted)" could not be read, and is the second answer."""
+    facility only as a whole entry between semicolons, ``Name``, ``Name (reason)`` with a reason we know, or the sentences
+    ``says_why_out`` knows, as the AI writes them: "Reno (still counted)" could not be read, and is the second answer."""
 
     if exclusions is None:
         taken: list[Mapping[str, Any]] = []
@@ -235,6 +239,8 @@ def _said_excluded(rows: Sequence[Mapping[str, Any]], exclusions: str | None) ->
                 taken.append(row)
         return {key_of(r["name"]) for r in taken}, []
     said, unread, names = set(), [], {key_of(r["name"]) for r in rows}
+    explained: set[str] = set()
+    doubted = False
     for entry in map(clean, re.findall(r"(?:[^;(]|\([^()]*\)|\()+", exclusions)):
         named = re.fullmatch(r"(.*?)\s*\(([^()]*)\)", entry)
         if key_of(entry) in names:
@@ -244,7 +250,11 @@ def _said_excluded(rows: Sequence[Mapping[str, Any]], exclusions: str | None) ->
                 said.add(key_of(named[1]))
             else:
                 unread.append(unread_row(entry, {}))
-    return said, unread
+        elif why := says_why_out(entry, names):
+            explained |= why
+        elif _SPEAKS.search(key_of(entry)) or any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", key_of(entry)) for n in names):
+            doubted = True  # "...; but it is still counted": the sentences beside it do not settle it
+    return said if doubted else said | explained, unread
 
 
 def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]], int, list[dict[str, Any]]]:

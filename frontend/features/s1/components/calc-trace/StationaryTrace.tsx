@@ -5,7 +5,7 @@ import { Fragment, useContext, useRef, useState, type ReactNode } from "react";
 import { decideInput, type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
 import type { CalcLineFailedRun, CalcLineStep1Row } from "../../api/recalculation";
 import { NoteButton } from "../Notes";
-import { currentOf, signoffCode, signoffKey, signoffMessage } from "../../api/signoffs";
+import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage } from "../../api/signoffs";
 import { isExamined } from "../../types/verification";
 import type { VerificationStore } from "../../verification/verificationStore";
 import { SignOffContext, SignOffControl, followSignoffRefusal } from "../SignOff";
@@ -826,10 +826,14 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   const sign = useContext(SignOffContext);
   const [problem, setProblem] = useState<string | null>(null);
   const examined = isExamined(accept.store.examinations[accept.key]);
-  const signed = Boolean(sign?.states.get(signoffKey(target))?.signed);
+  const signatures = signaturesOf(sign?.states.get(signoffKey(target)));
+  const signed = signatures.length > 0;
+  // One Accept is enough (PRO-79): someone else's leaves nothing to press, and only one's own can be undone.
+  const mine = signatures.find((s) => s.mine) ?? null;
+  const theirs = signed && !mine;
   // Signed before something it depends on changed: it is accepted again.
-  const stale = signed && Boolean(sign?.states.get(signoffKey(target))?.stale);
-  const others = accept.rollup?.siblings.filter((k) => k !== accept.key) ?? [];
+  const stale = signatures.some((s) => s.stale);
+  const siblings = accept.rollup?.siblings.filter((k) => k !== accept.key) ?? [];
   const [saving, setSaving] = useState(false);
 
   /** One sign-off write at a time, so a double-click sends one request. */
@@ -863,11 +867,11 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   async function run() {
     setProblem(null);
     accept.store.recordExamination(accept.key);
-    if (accept.rollup && others.every((k) => isExamined(accept.store.examinations[k]))) accept.store.recordExamination(accept.rollup.key);
+    if (accept.rollup && siblings.every((k) => isExamined(accept.store.examinations[k]))) accept.store.recordExamination(accept.rollup.key);
     if (!sign || sign.readOnly || (signed && !stale)) return;
     await save(
       async (ctx) => {
-        if (stale) await cancel(ctx);
+        if (stale && mine) await cancel(ctx);
         ctx.onState(await ctx.post(target, "sign"));
       },
       (error) => {
@@ -877,7 +881,7 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
       }
     );
   }
-  const canCancel = signed && Boolean(sign && !sign.readOnly);
+  const canCancel = Boolean(mine) && Boolean(sign && !sign.readOnly);
   async function undo() {
     setProblem(null);
     accept.store.clearExamination(accept.key);
@@ -890,12 +894,12 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   return (
     <>
       {signed ? <SignOffControl target={target} name={name} statusOnly /> : null}
-      {accept.readOnly || (examined && signed && !stale) ? null : (
+      {accept.readOnly || (signed && !stale && (examined || theirs)) ? null : (
         <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} disabled={saving} onClick={() => void run()}>
           Accept
         </button>
       )}
-      {(examined || canCancel) && !accept.readOnly ? (
+      {(examined || canCancel) && !theirs && !accept.readOnly ? (
         <button className="s1-linklike" type="button" disabled={saving} onClick={() => void undo()}>
           Undo accept
         </button>

@@ -434,9 +434,10 @@ def _explains_exclusion(said: str, sites: Iterable[str], inventory: Inventory) -
     named = "|".join(re.escape(n) for n in sorted(sites, key=len, reverse=True))
     if not named:
         return False
-    site = f"(?:{named})"
+    site = f"(?:the )?(?:{named})"
     if re.fullmatch(
-            rf"{site} is leased to (?:a|the) tenant(?: (?:that|who) (?:controls|runs|operates) (?:it|its operations))?\."
+            rf"{site} is leased to (?:a|the) tenant(?: (?:that|who) (?:controls|runs|operates) (?:it|its operations))?"
+            r"(?: and is (?:excluded|not included|out of scope))?\."
             rf"|{site} is (?:controlled|operated|run) by (?:a|the|its) (?:tenant|landlord)\."
             rf"|the (?:tenant|landlord) controls {site}\."
             rf"|{site} was (?:sold|closed) before the (?:reporting )?(?:year|period)\."
@@ -444,6 +445,18 @@ def _explains_exclusion(said: str, sites: Iterable[str], inventory: Inventory) -
         return True
     ended = re.fullmatch(rf"{site} was (?:sold|closed) (?:in|on) (?:{_MONTH_NAME} )?((?:19|20)\d\d)\.", said)
     return bool(ended and inventory.years and ended[1] < min(str(y) for y in inventory.years))
+
+
+def says_why_out(text: str, names: Iterable[str]) -> set[str]:
+    """The sites, by ``key_of``, that a text of nothing but known explanations leaves out."""
+
+    names, said = list(names), set()
+    for part in re.split(r"(?<=\.) +(?=[a-z])", key_of(text).rstrip(".") + "."):
+        found = {n for n in names if _explains_exclusion(part, [n], Inventory())}
+        if not found:
+            return set()
+        said.add(max(found, key=len))  # "The Depot" is not "Depot"
+    return said
 
 
 def _explained(text: str, sites: Iterable[str], inventory: Inventory) -> bool:

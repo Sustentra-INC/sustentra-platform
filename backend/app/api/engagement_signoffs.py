@@ -41,12 +41,23 @@ class SignoffRequest(BaseModel):
     target_key: str
     action: str
     note: str | None = None
+    role: str = "reviewer"  # "preparer": a summary document's Accept (PRO-62)
 
 
 class Signer(BaseModel):
     name: str
     initials: str  # "" when the name has no letter: show the name
     user_id: uuid.UUID | None
+
+
+class Signature(Signer):
+    """One person's standing sign-off (PRO-79)."""
+
+    at: datetime
+    mine: bool  # the caller's own: the one they can cancel
+    stale: bool
+    stale_reason: str | None
+    stale_parts: list[str]
 
 
 class SignoffState(BaseModel):
@@ -59,6 +70,7 @@ class SignoffState(BaseModel):
     stale: bool
     stale_reason: str | None  # e.g. "methodology" or "values, documents"; null when not stale
     stale_parts: list[str]  # codes: methodology, values, lines, settings, documents, rules
+    signatures: list[Signature] = []  # every standing sign-off, in signing order; by/at/stale above are the latest's
 
 
 class SignoffListResponse(BaseModel):
@@ -120,7 +132,7 @@ def _depends_on_documents(payload: SignoffRequest) -> bool:
         kind, key = signoffs.check_target(payload.target_type, payload.target_key)
     except SignoffError:
         return False  # a bad target is answered by ``apply`` (422), as before
-    return kind == signoffs.EVIDENCE_LINE or "documents" in signoffs.parts_of(kind, key)
+    return kind == signoffs.EVIDENCE_LINE or "documents" in signoffs.parts_of(kind, key)  # not a summary document: no figure is built from it
 
 
 @router.post("/engagements/{engagement_id}/signoffs", response_model=SignoffState, status_code=201)
@@ -140,7 +152,7 @@ async def post_signoff(
     try:
         state = await signoffs.apply(
             db, engagement, user, target_type=payload.target_type, target_key=payload.target_key,
-            action=payload.action, note=payload.note, meta=_meta(request))
+            action=payload.action, note=payload.note, role=payload.role, meta=_meta(request))
     except SignoffError as exc:
         return _fail(exc)
     return SignoffState(**state)

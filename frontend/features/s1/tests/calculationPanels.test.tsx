@@ -1042,3 +1042,19 @@ describe("company workbook column on the stationary panel (placeholder controls)
     expect(within(step1).queryByRole("button", { name: "Read workbook" })).toBeNull();
   });
 });
+
+describe("PRO-79: a calculation line someone else accepted", () => {
+  const theirs = (stale: boolean) => ({ name: "Ana Reyes", initials: "AR", user_id: "a", at: "2026-12-28T15:49:00.000Z", mine: false, stale, stale_reason: stale ? "values" : null, stale_parts: stale ? ["values"] : [] });
+
+  it("shows their stamp, with no Accept and no Undo accept", async () => {
+    const { foot } = await openFoot({ stale: false, signatures: [theirs(false)] } as { stale: boolean }, () => Promise.resolve(SIGNED));
+    expect(foot().textContent).toContain("Accepted by AR · ");
+    expect(within(foot()).queryByRole("button", { name: /Accept/ })).toBeNull();
+  });
+
+  it("brings Accept back when it needs review again, and signs without cancelling theirs", async () => {
+    const { post, foot } = await openFoot({ stale: true, signatures: [theirs(true)] } as { stale: boolean }, () => Promise.resolve(SIGNED));
+    fireEvent.click(within(foot()).getByRole("button", { name: /^Accept / }));
+    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["sign"]));
+  });
+});

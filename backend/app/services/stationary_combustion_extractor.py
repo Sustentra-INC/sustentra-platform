@@ -263,6 +263,7 @@ REMIT_LABELS: tuple[tuple[str, ...], ...] = (
 # single plant (the golden set's SC-03 and SC-05). Set False to leave such a document with no facility,
 # so it waits in Unassigned supporting evidence until a reviewer picks one.
 BILL_TO_NAME_IS_LAST_RESORT_FACILITY = True
+_BILL_NUMBER_LINE = re.compile(r"\s*(?:invoice|account)\b", re.IGNORECASE)
 ADDRESS_LABELS: tuple[tuple[str, ...], ...] = (
     ("service address", "service location", "premises address", "site address", "facility address",
      "delivery address", "delivered to", "deliver to", "ship to", "service at"),
@@ -1097,6 +1098,21 @@ def _is_a_site_name(value: str) -> bool:
     name = " ".join(value.split()).strip(" :;,.")
     head = name.split(",")[0].strip(" :;,.")
     return _has_letters(value) and not _NOT_A_SITE.match(head) and not _NOT_A_SITE.match(name)
+
+
+# A run log's "Location" column names a site only when its cell ends in a word for one ("Missoula Plant") and says
+# nothing of a place inside one ("North pad", "Roof", "Boiler plant", "Building 3 basement").
+_SITE_NAME_END = re.compile(
+    r"\S.*\b(?:plant|works|facility|campus|depot|warehouse|mill|refinery|terminal|cent(?:er|re)|factory|foundry)(?: \d+)?")
+_INSIDE_A_SITE = re.compile(
+    r"\b(?:rooms?|roof\w*|basement|floor|level|pad|yard|bay|lot|area|building|bldg|wing|shed|dock|tank|house|"
+    r"boiler|chiller|central|utility|power|pump\w*|compressor|generator|cooling|mechanical|maintenance|water|wastewater|"
+    r"treatment|pilot|data|north|south|east|west|main|the|at|near|behind|by|outside|inside)\b")
+
+
+def _is_site_of_a_run(value: str) -> bool:
+    name = " ".join(value.split(",")[0].split()).strip(" .;:").casefold()
+    return bool(_SITE_NAME_END.fullmatch(name)) and not _INSIDE_A_SITE.search(name) and _is_a_site_name(value)
 
 
 def _has_letters(value: str) -> bool:
@@ -2754,6 +2770,9 @@ class StationaryCombustionExtractor:
                 if field_id in DOCUMENT_FIELDS:
                     header = document_values.get(field_id)
                     own = self._record_own_value(field_id, record)
+                    if field_id == "facility_name" and own is None and record is not None \
+                            and (header is None or header.last_resort):  # the document names no facility of its own
+                        own = self._run_log_location(rows, record)
                     if field_id == "facility_name" and header is not None and header.last_resort and record is not None \
                             and record.extra.get("address") is not None:
                         header = None  # the customer is not a site: a record with its own address is placed by it
@@ -3527,7 +3546,9 @@ class StationaryCombustionExtractor:
         under_heading = self._service_address_block(rows)
         if under_heading is not None and under_heading[1] is not None:
             return under_heading[1]
-        return (self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
+        return (self._find_labeled(rows, ADDRESS_LABELS,
+                                   # the column beside a "Service location" heading may hold the bill's own numbers
+                                   accept=lambda v: bool(re.search(r"\d", v)) and not _BILL_NUMBER_LINE.match(v),
                                    accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
                                    inline_gap=True) or self._service_block(rows)[1]
                 or self._point_address(rows))
@@ -6523,6 +6544,23 @@ class StationaryCombustionExtractor:
         if field_id == "account_number" and found is not None and not _looks_like_account(found.raw):
             return None  # a ledger code or a description ("6100 Fuel Expense") in an "Account" column is no account
         return found
+
+    def _run_log_location(self, rows: Sequence[Row], record: UsageRecord) -> Located | None:
+        """The site in a generator run log's "Location" column, on the record's own row."""
+
+        row = record.quantity.row
+        if row is None:
+            return None
+        for header in reversed([r for r in rows if (r.sheet, r.page) == (row.sheet, row.page) and r.index < row.index]):
+            texts = [" ".join(_norm(c.text).replace("_", " ").split()).strip(" :#") for c in header.cells]
+            if "location" not in texts or not any(_RUN_HOURS_RE.search(t) for t in texts):
+                continue
+            column = self._column_of(header.cells[texts.index("location")])
+            cell = next((c for c in row.cells if column is not None and self._column_of(c) == column), None)
+            if cell is None or not _is_site_of_a_run(cell.text):
+                return None
+            return Located(cell.text, [cell], row, CONF_TABLE, context=cell.text)
+        return None
 
     @staticmethod
     def _same_header_value(field_id: str, record_value: str, header_value: str) -> bool:
