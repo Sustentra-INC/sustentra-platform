@@ -4851,6 +4851,9 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
 .s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }
+/* PRO-61: a document's "⋯" is plain, a folder's, fuel's and line's keep the grey chip. */
+.s1-et-doc .s1-menu .s1-button--icon { background: transparent; }
+.s1-et-doc .s1-menu .s1-button--icon:hover, .s1-et-doc .s1-menu .s1-button--icon[aria-expanded="true"] { background: var(--sf-inset); }
 
 /* Verification and calculation-line tables: the difference reads on one line, number and note in one chip, like the demo. */
 .s1-cp-diffcell { flex-direction: row; align-items: center; justify-content: flex-end; gap: 0; white-space: nowrap; }
