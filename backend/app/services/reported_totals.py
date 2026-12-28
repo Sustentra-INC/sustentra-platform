@@ -249,7 +249,8 @@ def _value_cell(text: Any) -> bool:
     return (number_of(text) is not None and not _is_year(text)) or is_not_reported(text)
 
 
-_ROW = re.compile(r"scope\s*([123])\s*(?:[-:,]\s*)?(?:\(?\s*(location|market)[\s-]*based\s*\)?)?(?:\s+(?:total|emissions?))?")
+_ROW = re.compile(r"scope\s*([123])\s*(?:[-:,]\s*)?(?:\(?\s*(location|market)[\s-]*based\s*\)?)?"
+                  r"(?P<direct>\s*\(?\s*direct(?:\s+(?:ghg\s+)?emissions?)?\s*\)?)?(?:\s+(?:total|emissions?))?")
 
 
 def scope_row(label: str) -> str | None:
@@ -263,6 +264,8 @@ def scope_row(label: str) -> str | None:
     scope, basis = match.group(1), match.group(2)
     if scope == "1":
         return "s1" if basis is None else None
+    if match.group("direct"):
+        return None  # "direct" is Scope 1's word: on another scope the label is not one we know
     if scope == "2":
         return {"location": "s2_location", "market": "s2_market"}.get(basis or "")
     return "s3"
