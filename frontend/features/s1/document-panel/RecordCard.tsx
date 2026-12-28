@@ -8,7 +8,7 @@ import { formatStampTime, stampInitials } from "./stamp";
 import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm } from "./recordForm";
 import type { AddValueOption, RecordAnswer, RecordFields } from "./recordClient";
 import { addable } from "./selection";
-import { FieldNotes, TopNotes } from "./notes";
+import { FieldNotes, ReferenceNotes, TopNotes } from "./notes";
 import type { DocumentRecordState, RecordNotice } from "./useDocumentRecord";
 
 /**
@@ -215,6 +215,7 @@ export function RecordCard({
             </div>
           );
         })}
+        <ReferenceNotes />
         {readOnly ? null : (
           <button className="s1-dp-add s1-dp-add--plain" type="button" data-add="reference" onClick={() => {
             const id = newId("r");

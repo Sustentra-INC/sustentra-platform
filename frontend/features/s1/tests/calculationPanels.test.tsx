@@ -23,6 +23,7 @@ import calcLines from "./fixtures/calculationLines.json";
 import unplacedExample from "./fixtures/calculationUnplaced.json";
 import liveExample from "./fixtures/recalculationLive.json";
 import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
+import { formatSavedAt } from "../utils/formatSavedAt";
 import traceFixture from "../api/__fixtures__/calcTraceStationary.json";
 
 /*
@@ -123,6 +124,20 @@ async function pick(label: string, value: string, optionLabel: string, reason: s
 }
 
 /** A document opens over this page, which stays: what is saved in it moves the figures here. */
+const SIGNED = { type: "calc_line", key: "s1:stationary:natural-gas:fac-kc01", signed: true, stale: false, by: { name: "Thanishque Harshaa", initials: "TH" }, at: "2026-12-28T15:49:00.000Z" };
+
+/** The stationary line's foot, its sign-off as given. */
+async function openFoot(state: { stale: boolean }, answer: (action: string) => Promise<unknown>) {
+  responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+  const post = vi.fn((_target: unknown, action: string) => answer(action));
+  const ctx = { states: new Map([[`calc_line|${STATIONARY}`, { ...SIGNED, ...state }]]), readOnly: null, post, onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() };
+  renderScreen({}, ENGAGEMENT, ctx as never);
+  await panel("Scope 1 › Stationary combustion");
+  expand(lineButton());
+  await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+  return { post, ctx, foot: () => document.querySelector<HTMLElement>(".s1-sp-foot")! };
+}
+
 describe("a save in a document open over the page", () => {
   it("reads the figures and the open line's working again, and leaves the line open", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
@@ -438,6 +453,116 @@ describe("calculation panels in Verification results", () => {
     expect(list.textContent).toContain("none → 640000 therm");
     expect(list.textContent).toContain("Invoice shows less");
     expect(api).toHaveBeenCalledWith(historyPath);
+  });
+
+  it("names each history entry as the panel does, with the app's date and no ids", async () => {
+    const historyPath = `/engagements/ENG-1/calculation-lines/${encodeURIComponent(STATIONARY)}/history`;
+    await openStationaryTrace();
+    const inputs = (traceWithChoices() as unknown as { inputs: unknown }).inputs as Record<string, { label: string; rows?: { id: string; label: string; period?: string }[] }>;
+    const row = inputs["activity.total"].rows![0];
+    const at = "2026-12-28T15:49:05.956Z";
+    const entry = (seq: number, id: string, side: string | null, old: [unknown, string | null], now: [unknown, string | null]) => ({
+      at, by: "Dana", target: "input", id, side, seq, action: "edit", old_status: null, old_value: old[0], old_unit: old[1], new_status: "edited", new_value: now[0], new_unit: now[1], reason: null,
+    });
+    responses.byPath[historyPath] = {
+      line_key: STATIONARY,
+      history: [
+        entry(1, `activity.total/${row.id}`, "operator", ["−", null], ["+", null]),
+        entry(2, `activity.total/${row.id}`, "recomputed", [null, null], [60, "therm"]),
+        entry(3, "ef.CO2", "recomputed", [null, null], [60, "kg_CO2/MMBtu"]),
+        entry(4, "activity.total/document::gone::activity_quantity", "recomputed", [null, null], [1, "therm"]),
+      ],
+    };
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const lines = (await screen.findAllByRole("listitem")).map((li) => li.textContent);
+    const when = formatSavedAt(at);
+    expect(lines).toEqual([
+      `${when} · Dana · Edited · Operator of ${[row.period, row.label].filter(Boolean).join(" · ")}: − → +`,
+      `${when} · Dana · Edited · ${inputs["activity.total"].label} · ${row.label}: none → 60 therm`,
+      `${when} · Dana · Edited · ${inputs["ef.CO2"].label}: none → 60 kg CO₂/MMBtu`,
+      `${when} · Dana · Edited · ${inputs["activity.total"].label}: none → 1 therm`,
+    ]);
+  });
+
+  it("says which part of a line with several an entry is about, and shows a deleted choice's stored values", async () => {
+    const historyPath = `/engagements/ENG-1/calculation-lines/${encodeURIComponent(STATIONARY)}/history`;
+    await openStationaryTrace((t) => {
+      const inputs = (t as unknown as { inputs: Record<string, object> }).inputs;
+      inputs["activity.total"] = { ...inputs["activity.total"], label: "Activity data (ccf)" };
+      inputs["activity.total#natural-gas.therm"] = { ...inputs["activity.total"], id: "activity.total#natural-gas.therm", label: "Activity data (therm)", rows: [] };
+      inputs["ef.CO2#natural-gas.therm"] = { ...inputs["ef.CO2"], id: "ef.CO2#natural-gas.therm" };
+    });
+    const at = "2026-12-28T15:49:05.956Z";
+    const entry = (seq: number, target: string, id: string, old: unknown, now: unknown) => ({
+      at, by: "Dana", target, id, side: target === "input" ? "recomputed" : null, seq, action: "edit", old_status: null, old_value: old, old_unit: null, new_status: "edited", new_value: now, new_unit: null, reason: null,
+    });
+    responses.byPath[historyPath] = {
+      line_key: STATIONARY,
+      history: [entry(1, "input", "ef.CO2", null, 53), entry(2, "input", "ef.CO2#natural-gas.therm", null, 54), entry(3, "choice", "equation:CH4#gone-fuel.gal", "eq_1", "eq_3")],
+    };
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const lines = (await screen.findAllByRole("listitem")).map((li) => li.textContent!.split("Edited · ")[1]);
+    expect(lines).toEqual([
+      "CO₂ emission factor (ccf): none → 53",
+      "CO₂ emission factor (therm): none → 54",
+      "Equation (Gone Fuel, gal): eq_1 → eq_3",
+    ]);
+  });
+
+  it.each([
+    ["Undo accept on a line already cancelled is done", false, "Undo accept", ["cancel"]],
+    ["Accept again on a line already cancelled goes on to sign", true, "accept", ["cancel", "sign"]],
+  ])("%s", async (_name, stale, press, calls) => {
+    const { post, ctx, foot } = await openFoot({ stale }, (action) =>
+      action === "cancel" ? Promise.reject(new ApiError(409, "not_signed", { detail: "not_signed" }, null)) : Promise.resolve(SIGNED)
+    );
+    const name = press === "accept" ? /^Accept / : press;
+    fireEvent.click(within(foot()).getByRole("button", { name }));
+    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(calls));
+    if (!stale) await waitFor(() => expect(ctx.refresh).toHaveBeenCalled());
+    else await waitFor(() => expect(ctx.onState).toHaveBeenCalledWith(SIGNED));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["Accept", true, /^Accept /, ["cancel", "sign"]],
+    ["Undo accept", false, "Undo accept", ["cancel"]],
+  ])("a double-click on %s writes once", async (_name, stale, name, calls) => {
+    const { post, foot } = await openFoot({ stale }, () => Promise.resolve(SIGNED));
+    const button = within(foot()).getByRole("button", { name });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect((within(foot()).getByRole("button", { name: "Undo accept" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(post.mock.calls.map((c) => c[1])).toEqual(calls);
+  });
+
+  it("an archived engagement is said and followed", async () => {
+    const { ctx, foot } = await openFoot({ stale: false }, () => Promise.reject(new ApiError(409, "engagement_archived", { detail: "engagement_archived" }, null)));
+    fireEvent.click(within(foot()).getByRole("button", { name: "Undo accept" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This engagement is archived. Sign-offs can't change.");
+    expect(ctx.onArchived).toHaveBeenCalled();
+  });
+
+  it("a calculation line's foot and pill say accepted, and ask for Accept again when it needs review", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    const target = { type: "calc_line", key: STATIONARY };
+    const signed = { ...target, signed: true, stale: false, by: { name: "Thanishque Harshaa", initials: "TH" }, at: "2026-12-28T15:49:00.000Z" };
+    const post = vi.fn((_t: unknown, action: string) => Promise.resolve(action === "sign" ? signed : { ...target, signed: false }));
+    const ctx = (state: object) => ({ states: new Map([[`calc_line|${STATIONARY}`, state]]), readOnly: null, post, onState: () => {}, refresh: () => {}, onArchived: () => {}, onEngagementGone: () => {}, onForbidden: () => {} });
+    renderScreen({}, ENGAGEMENT, ctx({ ...signed, stale: true }) as never);
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
+    await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+    const foot = document.querySelector<HTMLElement>(".s1-sp-foot")!;
+    expect(foot.textContent).toContain("Accepted by TH · 12/28/26");
+    expect(foot.textContent).toContain("Needs review again");
+    expect(foot.textContent).not.toMatch(/Reviewed|Sign again|examination/);
+    expect(within(foot).getAllByRole("button", { name: /^Accept / })).toHaveLength(1);
+    fireEvent.click(within(foot).getByRole("button", { name: /^Accept / }));
+    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["cancel", "sign"]));
+    post.mockClear();
+    fireEvent.click(within(foot).getByRole("button", { name: "Undo accept" }));
+    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["cancel"]));
   });
 
   it("Accept says so when the sign-off fails after the examination is recorded", async () => {

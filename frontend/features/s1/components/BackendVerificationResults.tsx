@@ -7,7 +7,7 @@ import { Children, isValidElement, useContext, useEffect, useMemo, useRef, useSt
 import { SignOffContext } from "./SignOff";
 
 import { lineRecomputed, lineReported } from "../utils/verificationTable";
-import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
+import { liveResultsFromRecalculation, rowOfLine } from "../adapters/recalculationResultsAdapter";
 import {
   documentsBasis,
   efSourceLabels,
@@ -41,14 +41,6 @@ import { neededInputRows, openInputCounts, rowsBlockedByInput } from "./NeededIn
 import { RecalculationInputs } from "./RecalculationInputs";
 import { VerificationResults } from "./VerificationResults";
 import type { RowExtra } from "./VerificationWorkspace";
-
-/** The Results row whose panel holds a calculation line: the row whose total counts it. An electricity bill on a Heating or
- *  Cooling line counts in purchased electricity; steam is the only other energy with calculation lines. */
-function rowOfLine(line: Pick<CalculationLine, "counts_toward">): string {
-  if (line.counts_toward === "steam") return "s2l-steam";
-  if (line.counts_toward !== "purchased_energy") return `s1-${line.counts_toward}`;
-  return "s2l-electricity";
-}
 
 /** The Results row a data quality finding's category belongs to. */
 function rowOfCategory(category: string): string | null {
