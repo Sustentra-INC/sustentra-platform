@@ -380,12 +380,23 @@ class _Builder:
         forced = self._forced_records.get(key) if key is not None else None
         return {**(records or {}), **forced} if forced else records
 
+    def heat_choice(self, bucket: _Bucket) -> dict[str, dict[str, Any]] | None:
+        """``heat_records``, with the heat content a decision POST is about to change as it is stored: which part of the
+        line it is for (``ef_source.heat_run``), while the line is worked without it (PRO-132)."""
+
+        key, moving = bucket.line.key if bucket.line is not None else None, self.proposal
+        records = self.heat_records(bucket)
+        if moving is None or moving.stored is None or moving.line_key != key or moving.stream != ef_source.HHV_STREAM \
+                or "hhv" in stationary.site_decided(records):  # the new one is in place (taken back, it says no part)
+            return records
+        return {**(records or {}), moving.stream: moving.stored}
+
     def line_hhv(self, bucket: _Bucket, sub: tuple[str, ...], source: str) -> float | None:
         """The heat content the line's factor matching uses for its run ``sub``: a reviewer's, else the bills' (C6)."""
 
         key = bucket.line.key if bucket.line is not None else None
         theirs = method_source.company_method_of_line(key)
-        if ef_source.hhv_is_anothers(source, [c.sub for c in bucket.contribs], sub, self.heat_records(bucket)):
+        if ef_source.hhv_is_anothers(sub, self.heat_records(bucket)):
             return None
         return stationary.matching_hhv(self.heat_records(bucket), source, sub[0], sub[1],
                                        [c for c in bucket.contribs if c.sub == sub], theirs)
@@ -606,7 +617,7 @@ class _Builder:
         subs: list[_Sub] = []
         source = self.line_source(bucket)[0] if family == "stationary" else DEFAULT_SOURCE_ID
         issue: dict[str, Any] | None = None
-        heat = ef_source.heat_run(source, subs_order, self.heat_records(bucket)) if family == "stationary" else None
+        heat = ef_source.heat_run(source, subs_order, self.heat_choice(bucket)) if family == "stationary" else None
         failed: list[dict[str, Any]] = []  # G2: the runs that could not be calculated, for the trace's blocking list
         for sub in subs_order:
             mine = [c for c in bucket.contribs if c.sub == sub]
@@ -950,7 +961,7 @@ class _Builder:
 
         source = self.line_source(bucket)[0]
         runs = (out or {}).get("step1", {}).get("runs") or []
-        heat = ef_source.heat_run(source, [(r["fuel"], r["base_unit"]) for r in runs], self.heat_records(bucket))
+        heat = ef_source.heat_run(source, [(r["fuel"], r["base_unit"]) for r in runs], self.heat_choice(bucket))
         if out is None or heat is None or bucket.no_evidence:
             return None
         own = next(r for r in runs if (r["fuel"], r["base_unit"]) == heat)
@@ -1018,7 +1029,7 @@ class _Builder:
                                     **({"issue": shown["issue"]} if shown.get("issue") else {})}
             if heat is not None:
                 context["heat_run"] = heat
-                context["other_parts"] = tuple(sub for sub in dict.fromkeys(c.sub for c in bucket.contribs) if sub != run)
+            context["other_parts"] = tuple(sub for sub in dict.fromkeys(c.sub for c in bucket.contribs) if sub != run)
             if primary is None and shown.get("issue", {}).get("missing") in ("unit", "hhv") and bucket.contribs:
                 # C6: a line blocked for want of a heat content: the bills' accepted ones are offered as the way out
                 context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == run], run[1],

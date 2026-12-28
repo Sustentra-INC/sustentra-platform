@@ -94,6 +94,15 @@ describe("the heat content of a line its factor source needs one for (PRO-132)",
     expect(server.posts).toEqual([]);
   });
 
+  it("says the expected range on its own line under the value, not inside the reason field where it was cut off", async () => {
+    const user = userEvent.setup();
+    await open("one_waiting");
+    await user.click(within(tables("CO₂")[0]).getByRole("button", { name: "Actions for Site heat content (HHV)" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    expect(screen.getByText("Expected 0.069 to 0.276 MMBtu per gal.")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Reason: Site heat content (HHV)").placeholder).toBe("Its source (document, page or record)");
+  });
+
   it("on a mixed line only the part with no factor has the box, with its own Equation dropdown", async () => {
     for (const [name, hhv] of [["mixed_waiting", "—"], ["mixed_entered", "0.138"]] as const) {
       await open(name);

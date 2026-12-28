@@ -484,16 +484,13 @@ def heat_run(source_id: str, runs: Iterable[tuple[str, ...]],
     return needing[0] if len(needing) == 1 else None
 
 
-def hhv_is_anothers(source_id: str, runs: Iterable[tuple[str, ...]], run: tuple[str, ...],
-                    records: Mapping[str, Mapping[str, Any]] | None) -> bool:
-    """True when the heat content entered on the line was entered for another of its fuels in the same unit. One saved
-    before that was stored says no fuel: it stays used for each of them, so no figure it gives goes empty."""
+def hhv_is_anothers(run: tuple[str, ...], records: Mapping[str, Mapping[str, Any]] | None) -> bool:
+    """True when the heat content entered on the line was entered for another fuel in the same unit, on the line still or
+    not: ``run`` then waits for its own. One saved before that was stored says no fuel: it stays used for each of them, so no
+    figure it gives goes empty."""
 
     part = part_of((records or {}).get(HHV_STREAM))
-    if part is None or part == run or hhv_available(records, run[1]) is None:
-        return False
-    return sum(1 for r in dict.fromkeys(runs)
-               if len(r) == 2 and r[1] == run[1] and no_unit_factor_why(source_id, r[0], r[1])) > 1
+    return part is not None and part != run and hhv_available(records, run[1]) is not None
 
 
 def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:

@@ -120,6 +120,8 @@ export function InputActions({
   const parsed = entered && "value" in entered ? entered.value : NaN;
   const signed = operator === "−" ? -Math.abs(parsed) : parsed;
   const valueOk = numeric ? Number.isFinite(parsed) : value.trim() !== "";
+  // The heat content's box is too narrow to read its hint inside the reason field: it wraps on its own line instead.
+  const hint = !company && input.id === "hhv" ? input.source_hint : null;
   const valueError = entered && "error" in entered ? entered.error : "";
 
   return (
@@ -132,7 +134,7 @@ export function InputActions({
       {mode === "edit" ? (
         <ReasonRow
           label={`Reason: ${label}`}
-          placeholder={company ? "Where does the company state this?" : input.source_hint ? `Its source (${input.source_hint})` : input.kind === "reviewer_entered" ? "Its source (document, page or record)" : "Why is this value changed?"}
+          placeholder={company ? "Where does the company state this?" : input.source_hint && !hint ? `Its source (${input.source_hint})` : input.kind === "reviewer_entered" ? "Its source (document, page or record)" : "Why is this value changed?"}
           submitLabel="Save"
           validate={() => valueOk}
           onCancel={close}
@@ -158,6 +160,7 @@ export function InputActions({
               </span>
             ) : null}
           </span>
+          {hint ? <span className="s1-cp-sourcehint s1-muted">{hint}</span> : null}
         </ReasonRow>
       ) : null}
       {mode === "reject" ? (

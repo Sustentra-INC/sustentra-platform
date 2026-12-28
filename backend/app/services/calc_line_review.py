@@ -76,11 +76,13 @@ class RecordTooLarge(ReviewInvalid):
 class Proposal:
     """A decision POST's move, made inside the one engine run that checks it (``recalculate(proposal=...)``): the
     engine offers the target line's automatic trace, ``make`` turns it into the stream's new record (or raises), and
-    the run then works the line with that record in place, by the rules the totals use."""
+    the run then works the line with that record in place, by the rules the totals use. ``stored``: the stream's current
+    record, which the run is not given among the line's decisions (it says which part a heat content is for, PRO-132)."""
 
     line_key: str
     stream: str
     make: Callable[[dict[str, Any]], dict[str, Any]]
+    stored: dict[str, Any] | None = None
     seen: bool = False
     trace: dict[str, Any] | None = None
     record: dict[str, Any] | None = None

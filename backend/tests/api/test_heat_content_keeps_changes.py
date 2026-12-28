@@ -231,14 +231,14 @@ def test_two_fuels_with_one_heat_content(subpart_c: FakeStore, rows: Rows) -> No
     old = {"input|hhv|recomputed": {"decision": {"status": "edited", "value": 0.138, "unit": "MMBtu/gal"}}}
     new = copy.deepcopy(old)
     new["input|hhv|recomputed"]["decision"]["basis"] = json.dumps({"part": list(both[0])})
-    assert [ef_source.hhv_is_anothers(CFR, both, r, old) for r in both] == [False, False]
-    assert [ef_source.hhv_is_anothers(CFR, both, r, new) for r in both] == [False, True]
+    assert [ef_source.hhv_is_anothers(r, old) for r in both] == [False, False]
+    assert [ef_source.hhv_is_anothers(r, new) for r in both] == [False, True]  # and alone: whatever else is on the line
     assert ef_source.heat_run(CFR, both, new) == both[0] and ef_source.heat_run(CFR, both, old) is None
     # gallons and short tons: the one entered says which part it is for
     assert ef_source.heat_run(CFR, [both[0], ("Bituminous", "short_ton")], old) == both[0]
     assert ef_source.heat_run(CFR, [both[0], ("Bituminous", "short_ton")], None) is None
-    # the fuel's name was corrected: the value stays the one part's that needs it
-    assert not ef_source.hhv_is_anothers(CFR, [both[1], (OIL, "MMBtu")], both[1], new)
+    # the part it was entered for is gone: the one that needs a heat content now is shown, and waits for its own
+    assert ef_source.heat_run(CFR, [both[1], (OIL, "MMBtu")], new) == both[1]
 
 
 TWO = 20.651148  # 138 MMBtu of each: distillate 10.240014 t + kerosene at 75.20 kg CO2, 3 g CH4, 0.6 g N2O, 10.411134 t

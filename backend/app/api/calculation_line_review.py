@@ -166,9 +166,9 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
 
 async def _refused(db: AsyncSession, user: CurrentUser, engagement: dict[str, Any], result: dict[str, Any],
                    others: list[dict[str, Any]], event: dict[str, Any]) -> dict[str, Any] | None:
-    """Why the working would not take the decision ``event``, or None. A heat content also decides which records the category
-    counts, and the run that checks it counted them without it: when the line has other changes (PRO-132) and that is why
-    they could not be worked in, it is checked again on a run with the heat content in place, as if stored."""
+    """Why the working would not take the decision ``event``, or None. A heat content, entered or the bills', also decides which
+    records the category counts, and the run that checks it counted them without it: when the line has other changes
+    (PRO-132) and that is why they could not be worked in, it is checked again on a run with it in place, as if stored."""
 
     def found(run: dict[str, Any]) -> dict[str, Any] | None:
         line = next((ln for ln in run.get("calculation_lines", []) if ln.get("key") == event["line_key"]), None)
@@ -176,7 +176,7 @@ async def _refused(db: AsyncSession, user: CurrentUser, engagement: dict[str, An
                      == event["target"] and n.get("id") == event["target_id"] and n.get("side") == event["side"]), None)
 
     refused = found(result)
-    if refused is not None and event["stream"] == HHV_STREAM and refused.get("reason") in (
+    if refused is not None and event["stream"] in (HHV_STREAM, recalculation_lines.HHV_SOURCE_STREAM) and refused.get("reason") in (
             "category_does_not_add_up", "could_not_apply"):
         refused = found(await recalculation_api.run_recalculation(db, engagement, user, line_decisions=[*others, event]))
     return refused
@@ -202,7 +202,7 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
     make = _mover(target=target, target_id=target_id, side=side, action=action, inputs=inputs, record=record,
                   actor=actor, now=now, switched=rules.is_switched(events, line_key, target_id))
 
-    proposal = rules.Proposal(line_key, stream, make)
+    proposal = rules.Proposal(line_key, stream, make, stored=stored["record"] if stored else None)
     others = [e for e in events if not (e.get("line_key") == line_key and e.get("stream") == stream)]
     result = await recalculation_api.run_recalculation(db, engagement, user, line_decisions=others,
                                                        proposal=proposal)
@@ -444,7 +444,7 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
         make = _mover(target=change.target, target_id=target_id, side=side, action=change.action, inputs=inputs,
                       record=record, actor=actor, now=now,
                       switched=rules.is_switched(current.values(), line_key, target_id))
-        proposal = rules.Proposal(line_key, stream, make)
+        proposal = rules.Proposal(line_key, stream, make, stored=stored["record"] if stored else None)
         others = [e for k, e in current.items() if k != (line_key, stream)]
         result = await recalculation_api.run_recalculation(db, engagement, user, line_decisions=others,
                                                            proposal=proposal)
