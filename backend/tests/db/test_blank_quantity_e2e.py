@@ -72,10 +72,11 @@ async def _run() -> dict[str, Any]:
             accepted = await api.ok("POST", f"{world.BASE}/{eng}/documents/{doc}/accept-all", json={})
             record = await api.ok("GET", f"{world.BASE}/{eng}/documents/{doc}/record")
             refused = await api.call("POST", f"{world.BASE}/{eng}/documents/{doc}/record/accept", json={})
+            recalculation = await api.ok("GET", f"{world.BASE}/{eng}/recalculation")
+            [line] = recalculation["calculation_lines"]  # no plan: the one Company-wide line
             return {"read": read, "accepted": accepted, "record": record, "refused": (refused.status_code, refused.json()),
-                    "schedule": await api.ok(
-                        "GET", f"{world.BASE}/{eng}/calculation-lines/s1:stationary:natural-gas:f1/schedule"),
-                    "recalculation": await api.ok("GET", f"{world.BASE}/{eng}/recalculation")}
+                    "schedule": await api.ok("GET", f"{world.BASE}/{eng}/calculation-lines/{line['key']}/schedule"),
+                    "recalculation": recalculation}
     finally:
         await engine.dispose()
 
