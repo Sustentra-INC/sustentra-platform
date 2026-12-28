@@ -284,7 +284,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // Which rows of the Evidence tree are open (null: the default). Kept here so it survives a visit
   // to a document or a schedule.
   const [evidenceTreeOpen, setEvidenceTreeOpen] = useState<string[] | null>(null);
-  const [evidenceGrouping, setEvidenceGrouping] = useState<"lines" | "types">("lines");
   const [evidenceFacility, setEvidenceFacility] = useState<string | null>(null);
   // Which tab of the Evidence page is selected: kept here, like the open rows, so a visit to a document comes back to it.
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>("supporting");
@@ -590,7 +589,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // Who and when are the server's (R-1): what it stored is what the screens show.
     onSaved: (kind, id, stored) => {
       if (kind === "finding" || kind === "examination") verification.applyStored(kind, id, stored);
-      else if (kind === "document" && Array.isArray(stored.notes)) {
+      else if (kind === "document") {
+        // The screen changed before the save: the tree and the sign-offs are read again now the server has it.
+        setTreeNudge((n) => n + 1);
+        if (!Array.isArray(stored.notes)) return;
         const notes = stored.notes as NoteEntry[];
         setDocumentDecisions((cur) => {
           const held = cur[id];
@@ -2203,11 +2205,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
   }, [dataMode, engagement.engagementId, arrivalsKey, evidenceSignature]);
   // The banner: read when Supporting documents opens, and again after a save, replace, accept or finished read.
-  // Sign-offs: read when Methodology review or Verification opens, and again after anything that can make one stale
+  // Sign-offs: read when Methodology review, Verification or Supporting documents opens, and again after anything that can make one stale
   // (requests.md "Stale sign-off"): a Methodology decision or a line decision (their screens call refresh), a value
   // accepted or corrected and Accept all (arrivalsKey), a document moved or set aside (documentDecisions, the
   // documents), a Setup save (setupSave.savedAt).
-  const signoffScreen = shownView.name === "methodology" || shownView.name === "results";
+  const signoffScreen = shownView.name === "methodology" || shownView.name === "results" || shownView.name === "evidence";
   useEffect(() => {
     if (!signoffScreen || !engagement.engagementId) return;
     let live = true;
@@ -3003,8 +3005,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               STAGING_SCREENS
                 ? {
                     openIds: evidenceTreeOpen,
-                    view: evidenceGrouping,
-                    onViewChange: setEvidenceGrouping,
                     facilityId: evidenceFacility,
                     onFacilityChange: setEvidenceFacility,
                     tab: evidenceTab,

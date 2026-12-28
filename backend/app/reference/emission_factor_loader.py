@@ -287,6 +287,9 @@ class EmissionFactorReference:
     def _known_as(self, gas: str) -> str:
         """The name the reference holds a gas under: "R-116" is PFC-116."""
 
+        # The Hub's own names, which the AR4 and AR6 values are not keyed by.
+        if formula := {"sulfur hexafluoride": "SF6", "nitrous oxide": "N2O"}.get(_norm(gas)):
+            return formula
         if _norm(gas) in self._gwp or _norm(gas) in _blend_component_values():
             return gas
         found = read_refrigerant(gas)

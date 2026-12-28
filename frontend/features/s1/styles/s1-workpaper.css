@@ -3754,17 +3754,29 @@ button.s1-ai__ref:active { transform: scale(0.97); }
    columns, so counts, bars, "% accepted" and actions line up from the blocks down to the files. */
 .s1-et { --et-step: calc(1rem + var(--sp-2)); --et-row: 2.75rem; }
 .s1-et-head {
-  display: grid; grid-template-columns: minmax(12rem, 1fr) 7rem minmax(6rem, 10rem) 7.5rem 5.5rem;
+  display: grid; grid-template-columns: minmax(12rem, 1fr) 7rem minmax(6rem, 10rem) var(--et-col-pct) var(--et-col-act);
   align-items: center; gap: var(--sp-3); padding-inline-end: var(--sp-3); min-height: var(--et-row);
 }
 /* A row with a document count only has no bar or percent: the title takes that room, the count ends by the actions. */
-.s1-et-head--count { grid-template-columns: minmax(12rem, 1fr) max-content 5.5rem; }
+.s1-et-head--count { grid-template-columns: minmax(12rem, 1fr) max-content var(--et-col-act); }
 .s1-et-head--count .s1-et-n { justify-self: end; }
 .s1-et-toggle {
   display: flex; align-items: center; gap: var(--sp-2); min-width: 0; align-self: stretch;
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + var(--et-depth, 0) * var(--et-step));
   border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer;
 }
+/* The title's cell: the fold button, and a line's sign-off beside it. */
+/* The cell is indented to the title (past the caret) and the button pulls back over it, so a sign-off that wraps
+   starts under the title, not at the card's edge. */
+.s1-et-lead {
+  --et-title-at: calc(var(--sp-3) + var(--et-depth, 0) * var(--et-step) + var(--et-step));
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; align-self: stretch;
+  padding-inline-start: var(--et-title-at);
+}
+.s1-et-lead > .s1-et-toggle { flex: 1 0 auto; max-width: calc(100% + var(--et-title-at)); margin-inline-start: calc(-1 * var(--et-title-at)); }
+/* Stale, it is two pills and two buttons: they wrap inside the cell rather than run into the count beside it. */
+.s1-et-lead > .s1-signoff { display: flex; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.s1-et-lead > .s1-signoff:last-child:not(:only-child) { padding-bottom: var(--sp-1); }
 .s1-et-toggle:hover { background: var(--accent-softer); }
 .s1-et-toggle:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
 .s1-et-node--d0 { --et-depth: 0; }
@@ -3784,7 +3796,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; font-weight: var(--weight-regular); }
 .s1-et-sub { font-size: var(--text-sm); color: var(--ink-3); font-weight: var(--weight-regular); text-transform: none; letter-spacing: 0; }
 .s1-et-n { font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.s1-et .s1-ws-gr__pct { font-weight: var(--weight-regular); color: var(--ink-2); }
+.s1-et .s1-ws-gr__pct { font-weight: var(--weight-regular); color: var(--ink-2); white-space: nowrap; }
 .s1-et-bar-track { min-width: 0; }
 .s1-et-fill { grid-column: 2 / 5; }
 /* A category not in scope for this engagement: the words in place of its counts and bar. */
@@ -3801,19 +3813,24 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* A file sits one level below its fold, its name under the fold's title; what is known about it
    follows the name, and "n of N accepted" and the row menu share the fold's right-hand columns. */
 .s1-et-doc {
-  display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr) 10.5rem 5.5rem; align-items: center; gap: var(--sp-3);
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--et-col-date) var(--et-col-pct) var(--et-col-act); align-items: center; gap: var(--sp-3);
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + (var(--et-depth, 0) + 1) * var(--et-step) + var(--et-step));
   border-top: var(--border-hairline); min-height: var(--et-row);
 }
 /* Block 1 rows: the status ("Not read yet · Read") stays on one line, so the column fits its text. */
-.s1-et-doc--summary { grid-template-columns: fit-content(50%) minmax(0, 1fr) max-content 5.5rem; }
+.s1-et-doc--aside { grid-template-columns: minmax(0, 1fr) var(--et-col-act); }
+/* The name and what is known about the file: one line while it fits. A long name ends in "…" (the full one on hover). */
+.s1-et-doc__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; }
+.s1-et-doc .s1-et-doc__name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.s1-et-doc__date { font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.s1-et-docpanel { padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-3) + (var(--et-depth, 0) + 2) * var(--et-step)); border-top: var(--border-hairline); }
 .s1-et-doc--summary .s1-et-doc__vals { white-space: nowrap; }
 .s1-et-doc .s1-doc-link { font-weight: var(--weight-regular); min-width: 0; overflow-wrap: anywhere; }
 .s1-et-doc > :last-child { justify-self: end; }
 .s1-et-body > .s1-et-docs > .s1-et-doc:first-child { border-top: 0; }
 /* a long group draws its rows in wrappers (windowed): the first row still has no top border */
 .s1-et-body > .s1-et-docs > [data-win-index="0"] > .s1-et-doc { border-top: 0; }
-.s1-et-doc__meta { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--text-sm); color: var(--ink-3); }
+.s1-et-doc__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); font-size: var(--text-sm); color: var(--ink-3); min-width: 0; }
 .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .s1-et-doc__vals { font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .s1-et-none {
@@ -3897,6 +3914,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   .s1-et-locked { grid-column: auto; }
   /* A file's name, what is known about it and its status flow along one line and wrap to a second at most;
      the row menu stays at the end. */
+  .s1-et-doc__date:empty { display: none; }
   .s1-et-doc, .s1-et-doc--summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-2); }
   .s1-et-doc__meta, .s1-et-doc__vals { text-align: left; }
   .s1-et-doc > :last-child { margin-inline-start: auto; }
@@ -4796,10 +4814,16 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 /* Supporting evidence card: scopes are sunken group rows in sentence case, categories and fuels plain, like the demo. */
 .s1-et-supp { display: flex; flex-direction: column; }
 .s1-et-supp .s1-et-node { border-width: var(--hairline-width) 0 0 0; box-shadow: none; }
+/* The hierarchy, each level its own size or weight (PRO-74): Scope, Category, Level 2, Level 3. */
 .s1-et-supp .s1-et-node--d1 > .s1-et-head .s1-et-title,
-.s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title {
+.s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title,
+.s1-et-supp .s1-et-node--d3 > .s1-et-head .s1-et-title,
+.s1-et-supp .s1-et-node--d4 > .s1-et-head .s1-et-title {
   font-size: var(--text-md); font-weight: var(--weight-regular); color: var(--ink); text-transform: none; letter-spacing: 0;
 }
+.s1-et-supp .s1-et-node--d1 > .s1-et-head .s1-et-title { font-size: var(--text-title); font-weight: var(--weight-strong); }
+.s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title { font-weight: var(--weight-strong); }
+.s1-et-supp .s1-et-node--d3 > .s1-et-head .s1-et-title { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-n { font-size: var(--text-sm); color: var(--ink-2); }
 .s1-et-supp > .s1-et-nofac { padding-inline-start: var(--sp-4); }
 @media (max-width: 64rem) {
@@ -4819,7 +4843,7 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 }
 /* Documents on a line, in Unassigned supporting evidence and in Unassigned documents: the demo's file-type tag
    leads the row and the name is the strong text; every staging part of the row (meta, status, menu) keeps its column. */
-.s1-et-doc--tagged { grid-template-columns: auto fit-content(45%) minmax(0, 1fr) 10.5rem 5.5rem; }
+.s1-et-doc--tagged { grid-template-columns: auto minmax(0, 1fr) var(--et-col-date) var(--et-col-pct) var(--et-col-act); }
 .s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
 .s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }

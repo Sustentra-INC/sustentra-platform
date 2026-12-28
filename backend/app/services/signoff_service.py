@@ -1,4 +1,6 @@
-"""BE-3: reviewer sign-off on a page, a verification block or a calculation line (migration 0033).
+"""BE-3: reviewer sign-off on a page, a verification block or a calculation line (migration 0033), and on a
+calculation line's supporting documents (``evidence_line``, PRO-77; migration 0063). The last is its own target: the
+Accept on the calculation panel signs ``calc_line``, and that must not read as the evidence having been reviewed.
 
 Add-only: signing and cancelling each INSERT an event into ``engagement_signoffs``; the current state of a target
 is its latest event for the role. Anyone with write access may sign or cancel (no role is assigned; the same person
@@ -10,6 +12,8 @@ under the engagement lock in the same transaction. ``stale`` is "a part the targ
 reason names the parts. The methodology page depends on the methodology decisions only; the verification page,
 its blocks and the calculation lines depend on the value review decisions, calc-line decisions, methodology
 decisions (the GWP choice lives there), ``settings.recalculation`` and the document items (placements, set-aside).
+An ``evidence_line`` depends on its own line's values only (which values its documents give it, and what was decided
+on each), and is signed only once the line has values and none are left to review.
 Comments and request items do not count. Blocks and lines are engagement-wide: which inputs feed one block or
 line is not cheap to resolve.
 
@@ -36,7 +40,8 @@ from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.methodology_review import META_KEY
 from backend.app.services.request_service import actor_of
 
-TARGET_TYPES = ("page", "verification_block", "calc_line")
+EVIDENCE_LINE = "evidence_line"
+TARGET_TYPES = ("page", "verification_block", "calc_line", EVIDENCE_LINE)
 PAGE_KEYS = ("methodology_review", "verification")
 DEFAULT_ROLE = "reviewer"
 ACTIONS = ("sign", "cancel")
@@ -126,6 +131,8 @@ PART_NAMES = {
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
 # input (a methodology decision), so sign-offs made under the old rules read "changed since signing". A sign-off
 # stored before this part existed has no "rules" and counts as the first version ("").
+# "sf6-after-carried-share": PRO-133, "Sulfur hexafluoride" and "SF₆" count under every GWP set, "Nitrous oxide" under
+# AR4 and AR6, and methane named as a refrigerant counts. It comes after "carried-share".
 # "carried-share": PRO-4, two facilities of one name no longer take a carried share by name, and one with another bracket
 # in its name keeps it. It comes after "facility-list-after-blends", which may be deployed before it.
 # "facility-list-after-blends": PRO-121, a facility's own grid region wins over an older choice, two facilities with one
@@ -135,7 +142,7 @@ PART_NAMES = {
 # the accepted GWP set and Scope 1 has one total; and PRO-124, a document's figures count as one total. No side's own
 # version, so sign-offs made between them read as changed as well. Before all of these, 2026-12-24-full-quantity: every
 # record counts in full, whatever the reporting period.
-CALCULATION_RULES_VERSION = "2026-12-28-carried-share"
+CALCULATION_RULES_VERSION = "2026-12-28-sf6-after-carried-share"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
@@ -195,7 +202,40 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
             "rules": CALCULATION_RULES_VERSION}
 
 
+async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
+    """Every calculation line's supporting documents as the Evidence tree files them, by line key: how many values
+    they give the line, how many are left to review, and a fingerprint of those values and the decisions on them."""
+
+    from backend.app.api import evidence_tree  # lazy: the api package imports services
+    from backend.app.services import calculation_lines as cl
+
+    service = evidence_tree._service()
+    stamp = await service.cache_stamp(db, dict(engagement), fresh=True)
+    loaded, _ = await evidence_tree.loaded_for(db, dict(engagement), user, service, stamp)
+    records: dict[str, list[tuple[str, Any]]] = {line.key: [] for line in loaded.lines}
+    for doc in loaded.docs:
+        for slot in doc.slots:
+            if slot.target in records:
+                records[slot.target] += [(doc.document_id, doc.records[i]) for i in slot.records]
+    out: dict[str, dict[str, Any]] = {}
+    for key, found in records.items():
+        tally = cl.tally([record for _, record in found])
+        values = sorted(
+            json.dumps([document_id, name, v.status, v.value if v.status != "unreviewed" else v.extracted, v.unit],
+                       default=str)
+            for document_id, record in found
+            for name, item in record.fields.items()
+            for v in item.each()
+            if v.counts_as_value)
+        waiting = tally["to_review"] + cl.needs_evidence(record for _, record in found)
+        out[key] = {"values": tally["values"], "to_review": waiting,
+                    "basis": {"values": evidence_cache.digest(values)}}
+    return out
+
+
 def parts_of(target_type: str, target_key: str) -> tuple[str, ...]:
+    if target_type == EVIDENCE_LINE:
+        return ("values",)
     return METHODOLOGY_PARTS if (target_type, target_key) == ("page", "methodology_review") else VERIFICATION_PARTS
 
 
@@ -242,12 +282,16 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
     return [_event(dict(r)) for r in rows]
 
 
-async def current_states(db: AsyncSession, engagement: Mapping[str, Any]) -> list[dict[str, Any]]:
+async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[dict[str, Any]]:
     events = await _latest_events(db, engagement["id"])
     if not events:
         return []
     now_basis = await compute_basis(db, engagement)
-    return [_state(e, now_basis) for e in events]
+    lines = (await evidence_lines(db, engagement, user)
+             if any(e["target_type"] == EVIDENCE_LINE and e["action"] == "signed" for e in events) else {})
+    gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
+    return [_state(e, lines.get(e["target_key"], {}).get("basis", gone) if e["target_type"] == EVIDENCE_LINE
+                   else now_basis) for e in events]
 
 
 async def history(db: AsyncSession, engagement: Mapping[str, Any], *, target_type: str | None,
@@ -302,7 +346,18 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     # A line deleted since is still cancellable: only a sign needs the line to exist.
     if kind == "calc_line" and verb == "sign" and key not in await _known_line_keys(locked, user, db):
         raise SignoffError(404, "line_not_found")
+    line: dict[str, Any] | None = None
+    if kind == EVIDENCE_LINE and verb == "sign":
+        line = (await evidence_lines(db, locked, user)).get(key)
+        if line is None:
+            raise SignoffError(404, "line_not_found")
     name, initials = signer_of(locked, user)
+
+    async def basis_now() -> dict[str, str]:
+        if kind != EVIDENCE_LINE:
+            return await compute_basis(db, locked)
+        found = (await evidence_lines(db, locked, user)).get(key)
+        return found["basis"] if found else {"values": evidence_cache.digest([])}
 
     async def current_signed() -> dict[str, Any] | None:
         latest = await _latest_events(db, locked["id"], target_type=kind, target_key=key)
@@ -310,7 +365,7 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         return found if found is not None and found["action"] == "signed" else None
 
     async def already_signed(current: dict[str, Any]) -> SignoffError:
-        return SignoffError(409, "already_signed", {"current": _state(current, await compute_basis(db, locked))})
+        return SignoffError(409, "already_signed", {"current": _state(current, await basis_now())})
 
     current = await current_signed()
     if verb == "sign" and current is not None:
@@ -318,7 +373,9 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     if verb == "cancel" and current is None:
         raise SignoffError(409, "not_signed")
 
-    basis = await compute_basis(db, locked) if verb == "sign" else None
+    if line is not None and (line["values"] == 0 or line["to_review"] > 0):
+        raise SignoffError(409, "line_not_reviewed")
+    basis = (line["basis"] if line is not None else await compute_basis(db, locked)) if verb == "sign" else None
     seq_no = (await db.execute(
         text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
              "AND target_type = :tt AND target_key = :tk AND role = :role"),

@@ -8,6 +8,37 @@ No migration, no new route. **No counted figure changes**, including records acc
 - A record accepted earlier shows the same way. Where a reviewer had edited the box that did not count, the value stays on that quantity, now in the second box.
 - `GET /documents/{id}/extraction-result/latest` (and the engagement's review-state batch): a converted `alternate_quantity` item has `printed_unit` ("Therms"), so the page shows "1,037 Therms" as printed, not "103.7 MMBtu".
 
+## A sign-off on a calculation line's supporting documents (27 Dec 2026, PRO-77)
+
+**Migration 0063** (the sign-off target check admits `evidence_line`). No new route.
+
+- `POST/GET .../signoffs` take `target_type: "evidence_line"`, `target_key` a line key. It is separate from `calc_line`, which Accept on the calculation panel signs.
+- Signing needs the line to have values with none left to review: `409 line_not_reviewed`. A value marked "needs more evidence" is not reviewed yet; a rejected one is. An unknown line is `404 line_not_found`.
+- `GET .../evidence-tree`: each line node has `needsEvidence`, the number of its values marked so.
+- It goes stale when the line's accepted values change; `stale_parts` is `["values"]`.
+- The activity log and the workpaper's sign-off sheet ("Supporting evidence line") include it.
+
+## SF6 and nitrous oxide by name count under every GWP set; methane as a refrigerant no longer fails the recalculation (27 Dec 2026)
+
+No migration, no new route or field. **This changes numbers on purpose** (AR4 and AR6 for "Sulfur hexafluoride" and "Nitrous oxide"; every set for "SF₆"; methane, which gave no figures at all before).
+
+- A refrigerant written "Sulfur hexafluoride" or "SF₆" is read as SF6 and counts its held GWP. On a record naming one gas, its line key and any GWP entered under the written name are kept.
+- A record naming "SF₆" or "Sulfur hexafluoride" beside another gas is now read as "SF6 / …" already is: it asks, on a line named by the whole text, and what was saved on the other gas's line does not carry over (SF₆ / R-410A, 100 lb, AR6: 102.308 t CO2e before, asks for a GWP now). Where the other gas is only the one being replaced, the record counts as SF6.
+- When a document is read again, "Sulfur hexafluoride" and "SF₆" are stored as "SF6": the record moves to the SF6 line, and what was saved on the old line stays behind.
+- The GWP values were checked against the repo's own transcribed table, not the original documents.
+- "Nitrous oxide" under AR4 and AR6 counts 298 and 273, as "N2O" does. Its line key and any GWP entered under that name are kept.
+- A refrigerant record written "Methane" or "CH4" no longer fails the recalculation. It counts at the set's non-fossil methane GWP, in the CH4 row.
+- `CALCULATION_RULES_VERSION` is `2026-12-28-sf6-after-carried-share`: every verification sign-off reads "changed since signing" once.
+
+## Pages stored rotated are boxed and read as shown (27 Dec 2026, PRO-129)
+
+No migration, no new route or field. A PDF page can be stored rotated (90, 180 or 270 degrees). Where at least half of such a page's short pieces of text (25 characters or fewer: its table cells; all its characters when it has fewer than 6) read left to right once shown, the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before. **Known limit:** a page with a wrong rotation, whose table shows sideways, beside about as many short upright labels as the table has cells (14 for a one-meter gas bill) can lose values that are read today. Seen on built test pages only.
+
+A rotated page that does not show upright (the rotate flag is wrong, so the writing shows sideways or upside down) is read as before: same lines, same boxes, same values. Its highlight stays where it was, which is not on the text.
+
+- **New reads of rotated pages that show upright can give different values**: the rules group rows and columns by these boxes.
+- A document already read keeps what is stored. It changes only when someone reads it again.
+
 ## Methodology review: row names as the sheet words them (27 Dec 2026, PRO-4, PRO-84)
 
 No migration, no new route. Only `label` words change; field ids, group ids, box ids and stored values do not.

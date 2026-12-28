@@ -244,7 +244,7 @@ async def _notes_for_export(db: AsyncSession, engagement: dict) -> list[dict] | 
         return None
 
 
-async def _signoffs_for_export(db: AsyncSession, engagement: dict) -> list[dict] | None:
+async def _signoffs_for_export(db: AsyncSession, engagement: dict, user: CurrentUser) -> list[dict] | None:
     """The Sign-offs sheet's states (as the screens read them). If they cannot be read the workpaper is still sent,
     and its Sign-offs sheet says so (None)."""
 
@@ -252,7 +252,7 @@ async def _signoffs_for_export(db: AsyncSession, engagement: dict) -> list[dict]
 
     try:
         async with db.begin_nested():
-            return await signoff_service.current_states(db, engagement)
+            return await signoff_service.current_states(db, engagement, user)
     except Exception:
         logger.exception("workpaper Sign-offs sheet left out: sign-offs not read (engagement %s)", engagement["id"])
         return None
@@ -296,7 +296,7 @@ async def export_workpaper(
     request_id = getattr(request.state, "request_id", None)
     monthly = await _monthly_for_export(db, engagement, user, recalculation)
     notes = await _notes_for_export(db, engagement)
-    signoffs = await _signoffs_for_export(db, engagement)
+    signoffs = await _signoffs_for_export(db, engagement, user)
     try:
         kept = await workpaper_copy_service.keep_for_download(
             copy_store(db),

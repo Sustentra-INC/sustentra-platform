@@ -1741,8 +1741,6 @@ describe("row actions on documents and the data point review", () => {
         onEvidenceChange={vi.fn()}
         onOpenExtraction={vi.fn()}
         tree={{
-          view: "lines",
-          onViewChange: vi.fn(),
           openIds: ["b:supporting", "scope:s1", "cat:s1:stationary", "l2:stationary:natural-gas", `line:${KENT.key}`],
           onOpenIdsChange: vi.fn(),
           facilityId: null,
@@ -1759,7 +1757,7 @@ describe("row actions on documents and the data point review", () => {
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent("feb.pdf");
   });
 
-  it("has the button on a document row of the document-type view, and Assign to in its menu but no Open", async () => {
+  it("has the button on a document row of the plain table, and Assign to in its menu but no Open", async () => {
     // a few documents: all 160 make every query by role walk 5,000 elements, several seconds on a CI runner
     const few = manufacturerEvidence.filter((item) => item.disposition !== "withdrawn").slice(0, 4);
     const view = render(
@@ -1783,7 +1781,7 @@ describe("row actions on documents and the data point review", () => {
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent(first.filename);
   });
 
-  it("PRO-81: shows the same counts on the calculation-line view, as figures with nothing to click", async () => {
+  it("PRO-81: shows the page counts above the tree, each one filtering it", async () => {
     render(
       <EvidenceWorkspace
         engagement={{ ...engagementConfig, engagementId: ENG }}
@@ -1793,8 +1791,6 @@ describe("row actions on documents and the data point review", () => {
         onEvidenceChange={vi.fn()}
         onOpenExtraction={vi.fn()}
         tree={{
-          view: "lines",
-          onViewChange: vi.fn(),
           tab: "summary",
           onTabChange: vi.fn(),
           openIds: null,
@@ -1809,11 +1805,11 @@ describe("row actions on documents and the data point review", () => {
         }}
       />,
     );
-    const counts = screen.getByRole("group", { name: "Document counts" });
+    const counts = screen.getByRole("group", { name: "Show only" });
     expect(counts).toHaveTextContent("To review");
     expect(counts).toHaveTextContent("New since last visit");
     expect(counts).toHaveTextContent("Blocked");
-    expect(within(counts).queryByRole("button")).toBeNull();
+    expect(within(counts).getAllByRole("button")).toHaveLength(3);
   });
 
   it("asks from the data point review for its line, in place of Assign to", async () => {

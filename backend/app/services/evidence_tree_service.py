@@ -466,6 +466,10 @@ class EvidenceTreeService:
                             seen |= {(doc.document_id, i) for i in slot.records}
             return sum(cl.tally([by_id[d].records[i]])["to_review"] for d, i in seen)
 
+        def needing_evidence(target: str) -> int:
+            seen = {(doc.document_id, i) for _, doc, slot in rows.get(target, []) for i in slot.records}
+            return cl.needs_evidence(by_id[d].records[i] for d, i in seen)
+
         superseded_rows = self._superseded_rows(loaded, decisions or {}, facility_names, facility_id)
 
         scopes = []
@@ -480,6 +484,7 @@ class EvidenceTreeService:
                     level2 = level2s.setdefault(line.level2, {"level2": line.level2, "label": line.level2_label,
                                                               "lines": []})
                     level2["lines"].append({"line": line_dict(line), "counts": counts_of([line.key]),
+                                            "needsEvidence": needing_evidence(line.key),
                                             "pendingFromRequests": pending_of([line.key]),
                                             "documents": documents(line.key),
                                             "supersededDocuments": superseded_rows.get(line.key, [])})
