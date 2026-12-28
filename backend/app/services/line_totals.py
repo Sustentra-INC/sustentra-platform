@@ -246,8 +246,11 @@ def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[
         for gas, row in item.figures.rows.items():
             if "gwp" in row and gas in category.gwp and item.family == "stationary":
                 mass = (item.figures.part or item.figures).mass_t.get(gas, 0.0)  # PRO-132: of two parts, the decided one's
-                out.append({"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]),
-                            "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))})
+                entry = {"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]),
+                         "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))}
+                if item.figures.part is not None:  # PRO-97: of two parts, at the decided one's share
+                    entry["share_pct"] = item.figures.part.row_share_pct
+                out.append(entry)
     return out
 
 

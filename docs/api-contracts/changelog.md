@@ -1,5 +1,10 @@
 # Changelog
 
+## A line of two parts counts each part at its own share (PRO-97 with PRO-132, 28 Dec 2026)
+
+- A Company-wide line whose heat content fills its second part multiplied both parts by one blended share, weighted with the figures before a change. Each part now takes the share of its own records, in the line's total, `results.share_adjusted`, the category's gases and totals, and what a GWP entered on the line changes. `consolidated_share_pct` is the two weighted by their CO2e.
+- A share entered on such a line stays applied after the heat content is saved. No field changes; lines whose records all count at one share are as before.
+
 ## Screens for Company-wide lines, and vehicle groups leave the screens (PRO-97, PRO-113, 28 Dec 2026)
 
 - Supporting documents: a "Company-wide" line is its own row (contractual instruments still sit under the instrument type). "New calculation line" offers Company-wide, the facilities or a typed name (`custom`, sent without `anchor_id`); biogenic, steam, heat and cooling offer the facilities only.

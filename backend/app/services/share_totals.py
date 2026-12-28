@@ -191,6 +191,13 @@ def _gather(family: str, members: list[dict[str, Any]], built: Built, applied: d
         parts = _parts(line, family, built, applied)
         if parts is None:
             return None
+        figures = applied[id(line)].figures if id(line) in applied else None
+        if figures is not None and figures.part is not None:  # PRO-97: of two parts, each at its own share
+            for index, (sub, mass, biogenic) in enumerate(parts):
+                held = figures.part.row_share_pct if index == 0 else figures.other_share_pct  # both set by two_parts
+                view = {**line, "consolidated_share_pct": held, "line_share_pct": share_of(line)}
+                grouped.setdefault(_key_of(family, sub, source), []).append((view, mass, biogenic))
+            continue
         for sub, mass, biogenic in parts:
             grouped.setdefault(_key_of(family, sub, source), []).append((line, mass, biogenic))
     return grouped
@@ -262,7 +269,8 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
     if category.details.get(calc.LINE_GWP):  # PRO-114: what a GWP entered on a line changes follows the line's share
         by_key = {str(line.get("key")): line for line in members}
         category = replace(category, details={**category.details, calc.LINE_GWP: [
-            {**e, "co2e_t": scaled(float(e["co2e_t"]), by_key[e["line_key"]])}
+            {**e, "co2e_t": scaled(float(e["co2e_t"]), {"consolidated_share_pct": e["share_pct"]} if "share_pct" in e
+                                   else by_key[e["line_key"]])}
             for e in category.details[calc.LINE_GWP]]})
     result = calc.retotal(category, new_lines, ref, [FLAG])
     result.details = {**result.details, "consolidated_share": _lines_note(touched)}

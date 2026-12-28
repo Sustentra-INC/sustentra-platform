@@ -91,6 +91,10 @@ class Figures:
     # PRO-114 (stationary): Step 2's factor and the consolidated share (%), when a reviewer decided it for the line
     step2_factor: float | None = None
     share_pct: float | None = None
+    # PRO-97 with PRO-132, a line of two parts: the share the other part counts at, and the line's figures after each
+    # part's own share (``results.share_adjusted``); the decided part's share is ``part.row_share_pct``
+    other_share_pct: float | None = None
+    share_adjusted: dict[str, Any] | None = None
     # PRO-132: on a line of two parts, the decided part's own figures; ``rows`` and the activity are that part's, too
     part: Figures | None = None
 

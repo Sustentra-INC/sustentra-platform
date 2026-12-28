@@ -125,7 +125,9 @@ class DecidedLine:
         if figures.share_pct is not None:  # PRO-114: the consolidated share a reviewer entered for the line
             out["consolidated_share_pct"] = figures.share_pct
             out["consolidated_share_source"] = {"kind": "entered", "field": "share"}
-        if self.family == "stationary":
+        if figures.share_adjusted is not None:  # PRO-97: a line of two parts, each after its own share
+            results["share_adjusted"] = figures.share_adjusted
+        elif self.family == "stationary":
             results["share_adjusted"] = share_adjusted(
                 results["mass_t"], results["gas_co2e_t"], float(out["consolidated_share_pct"]),
                 results["biogenic_co2_t"])
@@ -1011,10 +1013,13 @@ class _Builder:
         if found is None:
             return None
         line, plain = found
+        shares = {sub: pct for sub, _, _, pct in self.run_shares.get(id(out), ())}  # PRO-97: each part's own
         new = self.proposal.stream if self.proposal is not None and bucket.line is not None \
             and bucket.line.key == self.proposal.line_key else None
-        return WorkingPart(line, plain, run_tag(calculated[0]["fuel"], calculated[0]["base_unit"]),
-                           plain.get("other_parts") or (), new)
+        mine = (calculated[0]["fuel"], calculated[0]["base_unit"])
+        other = shares.get((calculated[1]["fuel"], calculated[1]["base_unit"]), float(out["consolidated_share_pct"]))
+        return WorkingPart(line, plain, run_tag(*mine), plain.get("other_parts") or (), new,
+                           share=float(line["consolidated_share_pct"]), other_share=other)
 
     def _without_heat_content(self, bucket: _Bucket, share_pct: float, records: Mapping[str, Mapping[str, Any]]
                               ) -> tuple[dict[str, Any], dict[str, Any]] | None:
