@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ReviewValue } from "../types/review";
 import { ACCEPT_AGAIN, CHANGED_ACCEPT_AGAIN, OPEN_TO_CHECK, noAnswerCame, type AfterLeaving } from "./afterLeaving";
+import { keepingCaret } from "./caret";
 import {
   acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
   type RecordAnswer,
@@ -196,8 +197,12 @@ export function useDocumentRecord({
   const keptKey = `${engagementId}|${documentId}`;
 
   const set = useCallback((next: Partial<Model>) => {
+    const form = model.current.form;
     model.current = inTheAnswersOrder({ ...model.current, ...next });
-    if (live.current) setM(model.current);
+    const turned = Boolean(form && model.current.form) && Boolean(form?.secondInMain) !== Boolean(model.current.form?.secondInMain);
+    if (!live.current) return;
+    if (turned) keepingCaret(() => setM(model.current));
+    else setM(model.current);
   }, []);
   const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main), []);
   const invalidIn = useCallback(
@@ -439,6 +444,12 @@ export function useDocumentRecord({
     // What was said before the click has been seen.
     const seen = model.current.notice;
     set({ acting: true, actProblem: null });
+    // Never accept the quantities in boxes the reviewer has not seen them in: they show first.
+    const turnedSince = () => Boolean(model.current.form?.secondInMain) !== Boolean(form.secondInMain);
+    const showTurned = (now: RecordAnswer | null) => {
+      if (model.current.notice === seen) set({ notice: { kind: "changed", changes: [] } });
+      notAccepted(form, now, CHANGED_ACCEPT_AGAIN);
+    };
     try {
       if (!(await flush())) {
         if (!ended.current) notAccepted(form, model.current.waiting, ACCEPT_AGAIN);
@@ -446,6 +457,7 @@ export function useDocumentRecord({
       }
       // Saving took in a change of someone else's: it shows first, and Accept is the reviewer's to press again.
       if (model.current.notice && model.current.notice !== seen) return notAccepted(form, model.current.answer, CHANGED_ACCEPT_AGAIN);
+      if (turnedSince()) return showTurned(model.current.answer);
       await inTurn(async () => {
         const before = model.current.answer!;
         const fresh = await getRecord(engagementId, documentId);
@@ -453,6 +465,7 @@ export function useDocumentRecord({
         if (!sameAnswer(fresh, before)) {
           takeIn(fresh);
           if ((model.current.notice && model.current.notice !== seen) || fresh.accepted) return notAccepted(form, fresh, CHANGED_ACCEPT_AGAIN);
+          if (turnedSince()) return showTurned(fresh);
         }
         const done = await acceptRecord(engagementId, documentId, fresh.version);
         set({ answer: done, showMissing: false, notice: null });

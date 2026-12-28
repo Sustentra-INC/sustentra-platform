@@ -280,3 +280,64 @@ def test_a_volume_added_back_is_shown_in_the_main_box_when_it_will_count(store: 
     accept(engagement_id)
     assert main == (1000, "ccf") and co2(store, engagement_id) == pytest.approx(CCF_T, rel=1e-6)
     assert boxes(engagement_id) == [(1000, "ccf"), (103.7, "MMBtu")]
+
+
+# --- a quantity half typed when the autosave goes out (the re-check of 947a9ed1) ----------------------------------
+
+
+def half(engagement_id: str, box: str, part: str, text: str | None) -> list[Any]:
+    """One autosave of the open page with ``text`` in that box; what the boxes are then."""
+
+    record = page(engagement_id)
+    record[box] = {**record[box], part: text}
+    saved = put(engagement_id, record)
+    assert saved.status_code == 200, saved.text
+    return boxes(engagement_id)
+
+
+@pytest.mark.parametrize(("unit", "main"), [(None, "MMBtu"), ("ccf", "ccf")])  # the therms are kept in MMBtu
+@pytest.mark.parametrize("box", ["quantity", "quantity_second"])
+def test_a_number_cleared_before_it_is_retyped_does_not_move_the_boxes(store: Any, unit: str | None, main: str,
+                                                                       box: str) -> None:
+    engagement_id = bill(store)
+    if unit:
+        count_in(engagement_id, unit)
+    before = boxes(engagement_id)
+    assert before[0][1] == main
+    at = 0 if box == "quantity" else 1
+    cleared = half(engagement_id, box, "number", None)
+    assert [b[1] for b in cleared] == [b[1] for b in before] and cleared[at][0] is None
+    typed_again = half(engagement_id, box, "number", "104")
+    assert typed_again[at] == (104, before[at][1]) and typed_again[1 - at] == before[1 - at]
+
+
+@pytest.mark.parametrize("unit", ["th", "therm"])
+def test_a_unit_half_typed_does_not_move_the_boxes(store: Any, unit: str) -> None:
+    engagement_id = bill(store)
+    half(engagement_id, "quantity", "unit", None)
+    assert half(engagement_id, "quantity", "unit", unit) == [(103.7, unit), (1000, "ccf")]
+    assert half(engagement_id, "quantity", "unit", "MMBtu") == [(103.7, "MMBtu"), (1000, "ccf")]
+
+
+@pytest.mark.parametrize("first", ["unit", "number"])
+def test_an_added_second_quantity_takes_the_main_box_only_once_it_can_be_compared(store: Any, first: str) -> None:
+    engagement_id = bill(store, volume_only())
+    count_in(engagement_id, "MMBtu")
+    values = {"unit": "MMBtu", "number": "1"}
+    record = page(engagement_id)
+    record["quantity_second"] = {"number": None, "unit": None, first: values[first]}
+    assert put(engagement_id, record).status_code == 200
+    assert boxes(engagement_id)[0] == (1000, "ccf")
+    then = "number" if first == "unit" else "unit"
+    assert half(engagement_id, "quantity_second", then, values[then]) == [(1, "MMBtu"), (1000, "ccf")]
+
+
+def test_accept_shows_the_boxes_first_when_it_would_swap_them(store: Any) -> None:
+    engagement_id = bill(store)
+    count_in(engagement_id, "ccf")
+    half(engagement_id, "quantity_second", "unit", "xx")  # therms' unit unreadable: the ccf stays in the main box
+    count_in(engagement_id, None)  # the bill's own default is the therms
+    assert boxes(engagement_id)[0] == (1000, "ccf")
+    refused = call("POST", url(engagement_id, "/accept"), "a_member")
+    assert refused.status_code == 409 and refused.json()["detail"] == "record_out_of_date", refused.text
+    assert boxes(engagement_id)[0] == (103.7, "xx")

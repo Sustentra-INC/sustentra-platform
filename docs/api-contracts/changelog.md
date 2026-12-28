@@ -7,6 +7,7 @@ No migration, no new route. **No counted figure changes**, including records acc
 - `GET/PUT .../documents/{id}/record` (and accept, undo-accept): on a bill with two quantities, `record.quantity` is the one that counts and `record.quantity_second` the other; they were the read's first and second. An edit of `quantity` now changes what counts. New `second_in_main`.
 - Before a record is accepted, `quantity` holds the one that will count once it is (the two can change places after a save, an added second quantity or a company unit change).
 - `PUT .../record` takes `second_in_main`: the answer's value for the boxes being sent (absent: false). When it no longer matches, the save is refused with 409 `record_out_of_date` and nothing is saved.
+- While a quantity of the saved record has no number or unit that can be compared (half typed), the two stay in the boxes they were typed in. If Accept would then exchange them, it answers 409 `record_out_of_date` and accepts nothing; the next `GET` shows them that way.
 - A record accepted earlier shows the same way. Where a reviewer had edited the box that did not count, the value stays on that quantity, now in the second box.
 - `GET /documents/{id}/extraction-result/latest` (and the engagement's review-state batch): a converted `alternate_quantity` item has `printed_unit` ("Therms"), so the page shows "1,037 Therms" as printed, not "103.7 MMBtu".
 

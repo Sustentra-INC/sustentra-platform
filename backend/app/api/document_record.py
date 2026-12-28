@@ -56,6 +56,7 @@ from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import org_of, require_visible, s1_reader, s1_writer, visible
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
+from backend.app.domain import fuel_units
 from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
@@ -319,16 +320,21 @@ def _place_in_tree(engagement: dict[str, Any], loaded: Loaded, payload: dict[str
     return loaded
 
 
-def _orient(state: dict[str, Any], loaded: Loaded) -> None:
+def _orient(state: dict[str, Any], loaded: Loaded, *, keep: bool = True) -> None:
     """Which quantity of a bill with two is in the main box (``Loaded.turned``, ``Loaded.second_in_main``): the one the
     recalculation will count once this record is accepted, so what the main box shows is what counts after Accept. The
     decisions Accept would write are laid over the document's and counted as any are: a person's choice, else the
-    reader's default and the line's company unit (``ReviewedRecord``)."""
+    reader's default and the line's company unit (``ReviewedRecord``).
+
+    ``keep``: while the saved record has a quantity the reviewer is half way through typing (nothing to compare), the
+    two stay in the boxes they were typed in (``ORDER``)."""
 
     loaded.turned = loaded.second_in_main = loaded.other_turned_down = False
-    decisions = loaded.decisions
+    decisions, kept = loaded.decisions, None
     if loaded.counted.accept is None:
         record = _current(state, loaded)[0]
+        if keep and ORDER in state and isinstance(state.get("draft"), dict) and _half_typed(loaded, record):
+            kept = bool(state[ORDER])
         if record["quantity_second"] is None and not _reads_two(loaded):
             return
         try:
@@ -342,20 +348,35 @@ def _orient(state: dict[str, Any], loaded: Loaded) -> None:
     total = next((r for r in counted if r.holds_total), None) if loaded.shape == dt.TOTAL else None
     if len(rec.records_of(loaded.shown_items)[0]) <= 1:  # one record's own values, kept as the read has them
         mine = total or next((r for r in counted if r.record_index == loaded.index), None)
-        if mine is None or not mine.swapped:
+        if mine is None or not (mine.swapped if kept is None else kept):
             return
         loaded.turned = loaded.second_in_main = True
-        first = mine.fields["alternate_quantity"]  # the read's first one, swapped out
+        first = mine.fields["alternate_quantity" if mine.swapped else "activity_quantity"]  # the read's first one
         loaded.other_turned_down = all(f.status == "rejected" for f in (first, *first.siblings))
         return
     # several: already added up with the counting quantity first (``rec.derived``); a company unit can turn the total
     by_choice = rec.counting_quantities(loaded.canonical, loaded.shown_items, loaded.decisions)[0]
+    if kept is not None:
+        loaded.turned, loaded.second_in_main = kept != bool(by_choice), kept
+        return
     if total is not None:
         loaded.turned = total.swapped
     else:
         parts = [r for r in counted if r.has_alternate and not rec.is_turned_down(r)]
         loaded.turned = bool(parts) and all(r.swapped != (r.record_index in by_choice) for r in parts)
     loaded.second_in_main = loaded.turned != bool(by_choice)
+
+
+def _half_typed(loaded: Loaded, record: dict[str, Any]) -> bool:
+    """Whether a quantity of the saved record has no number or no unit that is known, where the document's own has both
+    (or the reviewer added it)."""
+
+    def comparable(pair: dict[str, Any]) -> bool:
+        return pair["number"] is not None and fuel_units.canonical_unit(pair["unit"]) is not None
+
+    read = rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2)
+    return any(record[name] is not None and not comparable(record[name])
+               and (read[name] is None or comparable(read[name])) for name in ("quantity", "quantity_second"))
 
 
 def _reads_two(loaded: Loaded) -> bool:
@@ -412,6 +433,7 @@ def _fuel_value(loaded: Loaded, record: dict[str, Any]) -> Any:
 
 
 RECORD_INDEX = "record_index"
+ORDER = "second_in_main"  # in the saved record: which quantity the page had in its main box
 
 
 def _state(payload: dict[str, Any] | None, loaded: Loaded) -> dict[str, Any]:
@@ -507,7 +529,7 @@ def _new_draft(loaded: Loaded, record: dict[str, Any]) -> dict[str, Any]:
     """What the document's saved decision keeps for its record: the record as the reviewer has it, and what it rests on."""
 
     return {"draft": record, "basis": _tokens(loaded), "shape": loaded.shape, "records": _records(loaded),
-            "level2": loaded.level2,
+            "level2": loaded.level2, ORDER: loaded.second_in_main,
             # not the document's first record: which one it is about
             **({} if loaded.shape == dt.TOTAL or loaded.index == rec.record_index_of(loaded.items) else {RECORD_INDEX: loaded.index})}
 
@@ -983,6 +1005,12 @@ async def accept_record(
     missing = rec.missing_fields(loaded.as_shown(record), loaded.canonical)
     if missing:
         return JSONResponse(status_code=422, content={"detail": "record_incomplete", "missing": missing})
+    shown_order = loaded.second_in_main
+    _orient(state, loaded, keep=False)
+    if loaded.second_in_main != shown_order:  # Accept would swap the boxes: they are shown that way first
+        await _save(db, engagement, user, document_id, payload, _new_draft(loaded, record))
+        return JSONResponse(status_code=409, content={"detail": "record_out_of_date",
+                                                      "fields": ["quantity.number", "quantity.unit", "quantity_second"]})
     place = await run_in_threadpool(_guard_writable, db, loaded, user)
     await run_in_threadpool(_accept, loaded, record, state, request, user, place)
     return _shown(state, await run_in_threadpool(_reload, loaded, engagement, payload, user))
