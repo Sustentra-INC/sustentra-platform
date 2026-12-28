@@ -243,14 +243,14 @@ class PdfParser:
 
     @staticmethod
     def _page_lines(page: Any) -> list[PageLine]:
-        """Visual lines of a pymupdf page with boxes normalized to the page size."""
+        """Visual lines of a pymupdf page with boxes on the page as shown, normalized to its size."""
 
         width = float(page.rect.width) or 1.0
         height = float(page.rect.height) or 1.0
         lines: list[PageLine] = []
         for block in page.get_text("dict").get("blocks", []):
             for line in block.get("lines", []) or []:
-                for text, (x0, y0, x1, y1) in PdfParser._line_segments(line.get("spans", []) or []):
+                for text, (x0, y0, x1, y1) in PdfParser._shown_segments(page, line):
                     lines.append(
                         (
                             text,
@@ -263,6 +263,29 @@ class PdfParser:
                         )
                     )
         return lines
+
+    @staticmethod
+    def _shown_segments(page: Any, line: dict) -> list[tuple[str, tuple[float, float, float, float]]]:
+        """``_line_segments`` of one line, in the coordinates of the page as shown.
+
+        pymupdf gives positions on the page as stored. On a page stored rotated, a line that reads left to right
+        once shown is turned first, so the column gap is measured across the page. Any other line (shown sideways or
+        upside down) is split along its own writing, as stored, and its boxes are turned afterwards."""
+
+        spans = line.get("spans", []) or []
+        if not page.rotation:
+            return PdfParser._line_segments(spans)
+        import fitz
+
+        matrix = page.rotation_matrix
+
+        def turned(box: Any) -> tuple[float, float, float, float]:
+            return tuple(fitz.Rect(box) * matrix)
+
+        direction = fitz.Point(line.get("dir") or (1, 0)) * matrix - fitz.Point(0, 0) * matrix
+        if direction.x > 0.9:
+            return PdfParser._line_segments([{**span, "bbox": turned(span["bbox"])} for span in spans])
+        return [(text, turned(box)) for text, box in PdfParser._line_segments(spans)]
 
     @staticmethod
     def _line_segments(spans: list[dict]) -> list[tuple[str, tuple[float, float, float, float]]]:
