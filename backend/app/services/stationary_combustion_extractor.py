@@ -575,6 +575,16 @@ _FUEL_ADDED_RE = re.compile(
 _FUEL_USED_RE = re.compile(
     r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|fuel|diesel|propane)\s*(?:used|consumed|burned)\b"
     r"|\b(?:used|consumed|burned)\s*\(?(?:gal(?:lon)?s?|lit(?:re|er)s?)\b")
+# A rate, a running total, money or a percentage is no quantity; water, coolant or another oil is not the fuel used.
+_NOT_A_QUANTITY_RE = re.compile(
+    r"[/$%\u00a3\u20ac]|\b(?:per|hourly|hour|hr|rate|[gl]ph|ytd|to date|cumulative|running total|cost|price|percent|"
+    r"average|avg)\b")
+_NOT_A_USE_RE = re.compile(
+    _NOT_A_QUANTITY_RE.pattern + r"|\b(?:water|coolant|def)\b|(?<!fuel )(?<!heating )\boil\b")
+_OTHER_QUANTITY_RE = re.compile(
+    r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|l|ccf|mcf|scf|therms?|mmbtu|dth|m3|kg|lbs?)\b"
+    r"|\b(?:fuel|diesel|propane)\s+(?:qty|quantity|amount|total|volume|metered|delivered)\b"
+    r"|\btotal\s+(?:fuel|diesel|propane)\b|\brefill|\bdeliver|\brefrigerant")
 # A level, a before/after reading or a stock figure is not fuel added.
 _NOT_ADDED_RE = re.compile(r"\b(?:level|before|after|on hand|remaining|balance|capacity|start|end|opening|closing)\b")
 # What a run log is about, and what rules it out: a vehicle, a machine or a fleet is not a standby generator.
@@ -1636,8 +1646,15 @@ class StationaryCombustionExtractor:
             plain = re.sub(r"\b(?:added|refill(?:ed)?|filled)\s+(?:after|following|at the end of|at end of)\b", " ", text)
             if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(plain):
                 return index
-        # no column of fuel added: the fuel each run used is the log's quantity
-        return next((i for i, t in enumerate(keyed) if _FUEL_USED_RE.search(t) and not _NOT_ADDED_RE.search(t)), None)
+        # no column of fuel added: the fuel each run used is the log's quantity, but only when it is the table's one
+        # quantity. Beside any other (gallons, a delivery, a metered or total figure) the log is read as before.
+        used = [i for i, t in enumerate(keyed)
+                if _FUEL_USED_RE.search(t) and not _NOT_ADDED_RE.search(t) and not _NOT_A_USE_RE.search(t)]
+        if len(used) != 1 or any(
+                _OTHER_QUANTITY_RE.search(t) and not _NOT_ADDED_RE.search(t) and not _NOT_A_QUANTITY_RE.search(t)
+                for i, t in enumerate(keyed) if i != used[0]):
+            return None
+        return used[0]
 
     def _is_run_log(self, rows: Sequence[Row]) -> bool:
         """A header row with a run-hours column and a fuel-added column: a generator (or pump, or boiler)
