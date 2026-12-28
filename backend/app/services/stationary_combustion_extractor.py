@@ -5084,7 +5084,7 @@ class StationaryCombustionExtractor:
         if named is None or named[1] in UNIT_ONLY_GAS_CUES:
             return None  # (a heat unit alone names no fuel: it is no signal to compare)
         for record in records:
-            if record.fuel is not None or not record.quantity_header:
+            if record.fuel is not None or record.fuel_stated is not None or not record.quantity_header:
                 continue
             column = detect_fuel(record.quantity_header)
             if column is not None and column[1] not in UNIT_ONLY_GAS_CUES and self._fuel_family(column[0]) != self._fuel_family(named[0]):

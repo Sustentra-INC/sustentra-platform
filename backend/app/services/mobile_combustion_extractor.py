@@ -1442,7 +1442,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 "jet fuel) is named in the document, so it is not mobile-combustion evidence.",
             })
 
-        if (any(r.fuel is None for r in records) or not records) and self._fuel_in_conflict(rows):
+        if (any(r.fuel is None and r.fuel_stated is None for r in records) or not records) and self._fuel_in_conflict(rows):
             return ExtractionOutcome(candidates=[], halt_reason={
                 "code": HALT_UNSUPPORTED,
                 "message": "The document names different fuels (a table header and its text disagree, or a header names "

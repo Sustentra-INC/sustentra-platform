@@ -87,3 +87,16 @@ def test_a_stationary_log_by_month(tmp_path: Path, fmt: str) -> None:
     records = _records(tmp_path, rows, fmt, "CT-S1-FUELQTY")
     assert _values(records) == ["diesel", None, "propane"]
     assert _values(records, "activity_quantity") == [11, 22, 23]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_a_second_table_whose_quantity_header_names_the_fuel_keeps_the_whole_log(tmp_path: Path, fmt: str) -> None:
+    """The header states the empty cells' fuel, so the log's two fuels contradict nothing: every line is read."""
+
+    rows = [["Fleet log 2025"], HEADER, ["2025-01-05", "V00", "Diesel", 11], ["2025-02-05", "V01", "Diesel", 12],
+            ["2025-03-05", "V02", "Diesel", 13], ["2025-04-05", "V03", "Gasoline", 14], [],
+            ["Date", "Vehicle", "Gasoline gallons", "Fuel"], ["2025-05-05", "V10", 15, ""],
+            ["2025-06-05", "V11", 16, "Gasoline"], ["2025-07-05", "V12", 17, ""]]
+    records = _records(tmp_path, rows, fmt)
+    assert _values(records) == ["diesel"] * 3 + ["gasoline"] * 4
+    assert _values(records, "activity_quantity") == [11, 12, 13, 14, 15, 16, 17]
