@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Dropdown } from "./Dropdown";
-import type { AddedEntry } from "./ExtractionReview";
+import type { AddableField, AddedEntry } from "./ExtractionReview";
 
 import { api, apiPath } from "../../../lib/api";
+import { useUnitBox } from "../hooks/useUnitBox";
 import type { PageMark, ReviewSpan } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
@@ -48,7 +49,7 @@ export function BackendPageView({
   /** Saves the value with its box; answers when the server has it. */
   onAddValue?: (entry: AddedEntry) => Promise<void> | void;
   /** The fields of the document's type the figure can be saved as. */
-  fields?: { fieldName: string; label: string; hasValue?: boolean }[];
+  fields?: AddableField[];
   /** A new object turns to its page (when it names one) and brings the selected highlight into view, keeping the zoom. */
   goTo?: { page: number | null } | null;
   /** Drawn over the page image and its highlights: the text a reviewer can select. */
@@ -294,13 +295,13 @@ function PageAddForm({
   onAdd,
   onCancel,
 }: {
-  fields: { fieldName: string; label: string; hasValue?: boolean }[];
+  fields: AddableField[];
   onAdd: (entry: AddedEntry) => Promise<void>;
   onCancel: () => void;
 }) {
   const [fieldName, setFieldName] = useState(fields[0]?.fieldName ?? "");
   const [value, setValue] = useState("");
-  const [unit, setUnit] = useState("");
+  const { unit, setUnit, missing: unitMissing, fieldPicked } = useUnitBox(fields.find((f) => f.fieldName === fieldName));
   const [newRecord, setNewRecord] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -311,7 +312,7 @@ function PageAddForm({
       className="s1-pv__addform"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!fieldName || !value.trim() || (replaces && !note.trim()) || busy) return;
+        if (!fieldName || !value.trim() || unitMissing || (replaces && !note.trim()) || busy) return;
         setBusy(true);
         setProblem(null);
         onAdd({
@@ -329,7 +330,15 @@ function PageAddForm({
     >
       <div>
         <span id="pageadd-what">What it is</span>
-        <Dropdown value={fieldName} onChange={setFieldName} options={fields.map((f) => ({ value: f.fieldName, label: f.label }))} labelId="pageadd-what" />
+        <Dropdown
+          value={fieldName}
+          onChange={(next) => {
+            setFieldName(next);
+            fieldPicked();
+          }}
+          options={fields.map((f) => ({ value: f.fieldName, label: f.label }))}
+          labelId="pageadd-what"
+        />
       </div>
       <div>
         <span id="pageadd-record">Record</span>
@@ -355,7 +364,7 @@ function PageAddForm({
         <span>Reason{replaces ? "" : " (optional)"}</span>
         <input className="s1-input" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
       </label>
-      <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!value.trim() || (replaces && !note.trim()) || busy}>
+      <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!value.trim() || unitMissing || (replaces && !note.trim()) || busy}>
         Add value
       </button>
       <button className="s1-linklike" type="button" onClick={onCancel}>

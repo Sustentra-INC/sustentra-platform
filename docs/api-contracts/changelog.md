@@ -24,6 +24,22 @@ No migration, no new route, field or flag. **This changes numbers on purpose** f
 - A read-again document keeps each decision on the value it was made on. Where the record key does not single out a record (two sites with the same months, rows with no period, one row before and more now), a decision follows its sheet and cell, or page and position, never the record number. One that cannot be placed applies to no value and the existing "Review it again" note shows. A unique key works as before.
 - Missing months: a month is covered only by a record with a quantity that counts, not by an empty, rejected or "needs more evidence" one. **This changes findings on stored engagements** at once: a month with only such a record is now reported missing.
 
+## A value is never saved without its unit (28 Dec 2026, PRO-138)
+
+No migration, no new route or field. No stored figure changes.
+
+- `PUT /evidence/{evidence_id}/fields/{field_name}/review` (`edited`) and `POST /documents/{id}/added-values` answer `422 {"detail": "This value was corrected with another unit. Reload the page, then enter it again with its unit."}` and store nothing when the value is sent with no unit (missing, empty or blank) and the correction standing on it has another unit than the read's. A unit left out means the read's, so 1,048 sent bare over "1,047 therms" counted as 1,048 MMBtu.
+- A first correction with no unit is still taken (pages opened before this release send that), as is one after a correction in the read's unit or after a rejection.
+- The page now sends the unit on screen with every correction, so `reviewed_unit` is stored where it was `null` before for a correction of the number alone. A later read in another unit can't change what the number means.
+
+## A file keeps its name in any script, and a long name opens (28 Dec 2026, PRO-136)
+
+No migration, no new route, no new field.
+
+- `file_name` of an upload keeps letters, digits and marks of every script (before: only A to Z and 0 to 9, so "Счёт.pdf" was stored as `_.pdf`). Spaces, brackets and other punctuation are still `_`; invisible formatting characters, those that turn the reading direction among them, are dropped. The same holds for e-mail attachments and the parts of a split file. **Names already stored as `_.pdf` stay so: the original was never kept.**
+- A download or preview of such a name carries it as `filename*=utf-8''…` (RFC 5987).
+- A name too long for the server's disk (over 255 bytes) no longer answers 500 on reading, preview, pages or download, including for files already stored.
+
 ## An autosave no longer takes back a colleague's Accept (28 Dec 2026, PRO-134)
 
 No migration, no new route, no new field. No counted figure changes.

@@ -6,7 +6,7 @@ import { IconChevronDown, IconInfo } from "./icons";
 import { apiPath } from "../../../lib/api";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
-import { REJECTED_ACTION, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
+import { hasUnit, REJECTED_ACTION, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
 import type { EngagementConfig, EvidenceItem } from "../types";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { AiTypeNote } from "./AiTypeNote";
@@ -28,6 +28,7 @@ import type { AddedValueLocation } from "../api/addedValues";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
 import { useToast } from "./Toast";
 import { useTyped } from "../document-panel/leave";
+import { useUnitBox } from "../hooks/useUnitBox";
 
 /**
  * A document's values reviewed one by one: its source with the values highlighted, and the values as cards. It is what
@@ -1155,7 +1156,7 @@ function AddValueForm({
   base: ReviewValue;
   suggestions: string[];
   /** Live: the fields of the document's type to choose from, in place of a free name and a page. */
-  fields?: { fieldName: string; label: string; hasValue?: boolean }[];
+  fields?: AddableField[];
   onCancel: () => void;
   onTyped: (id: string, typed: boolean) => void;
   onAdd: (entry: AddedEntry) => Promise<void> | void;
@@ -1165,16 +1166,16 @@ function AddValueForm({
   const [newRecord, setNewRecord] = useState(false);
   const [value, setValue] = useState("");
   const [note, setNote] = useState("");
-  const [unit, setUnit] = useState(base.unit);
+  const { unit, setUnit, edited, missing: unitMissing, fieldPicked } = useUnitBox(fields?.find((f) => f.fieldName === fieldName), base.unit);
   const [page, setPage] = useState(base.page);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // Once sent it is not only typed: whether it was saved is for its answer to say. Refused, it is typed text again.
-  useTyped("add", !busy && (Boolean(whatItIs.trim() || value.trim() || note.trim()) || unit !== base.unit), onTyped);
+  useTyped("add", !busy && (Boolean(whatItIs.trim() || value.trim() || note.trim()) || edited), onTyped);
   // A highlight that replaces a value the field already has needs a reason (the server refuses without one).
   const replaces = Boolean(fields && !newRecord && fields.find((f) => f.fieldName === fieldName)?.hasValue);
   const ready = fields
-    ? fieldName && value.trim() && (!replaces || note.trim())
+    ? fieldName && value.trim() && !unitMissing && (!replaces || note.trim())
     : whatItIs.trim() && value.trim() && page >= 1 && page <= base.pageCount;
   const submit = () => {
     if (!ready || busy) return;
@@ -1212,7 +1213,15 @@ function AddValueForm({
         <>
           <div className="s1-xr-addform__what">
             <span id="addvalue-what">What it is</span>
-            <Dropdown value={fieldName} onChange={setFieldName} options={fields.map((f) => ({ value: f.fieldName, label: f.label }))} labelId="addvalue-what" />
+            <Dropdown
+              value={fieldName}
+              onChange={(next) => {
+                setFieldName(next);
+                fieldPicked();
+              }}
+              options={fields.map((f) => ({ value: f.fieldName, label: f.label }))}
+              labelId="addvalue-what"
+            />
           </div>
           <div>
             <span id="addvalue-record">Record</span>
@@ -1282,14 +1291,28 @@ function AddValueForm({
   );
 }
 
+/** A field a value can be added as. `unit`: the unit the selected record's value has now, "" when it has none yet, null
+ *  for a field that has no unit. */
+export interface AddableField {
+  fieldName: string;
+  label: string;
+  hasValue?: boolean;
+  unit?: string | null;
+}
+
 /** The fields of a document's type a value can be added as: those the document's values already name, once each. */
-export function addableFields(items: ReviewValue[], documentId: string, recordIndex: number | null = null): { fieldName: string; label: string; hasValue: boolean }[] {
+export function addableFields(items: ReviewValue[], documentId: string, recordIndex: number | null = null): AddableField[] {
   const seen = new Map<string, string>();
   for (const v of items) if (v.documentId === documentId && v.methodologyFieldId && !seen.has(v.methodologyFieldId)) seen.set(v.methodologyFieldId, v.whatItIs);
-  // `hasValue`: the selected record already holds a value for it (not a "not found" card), so adding one replaces it.
-  const has = (field: string) =>
-    items.some((v) => v.documentId === documentId && v.methodologyFieldId === field && (v.recordIndex ?? null) === recordIndex && !v.missing && v.value !== "" && v.value !== "not found");
-  return [...seen].map(([fieldName, label]) => ({ fieldName, label, hasValue: has(fieldName) }));
+  return [...seen].map(([fieldName, label]) => {
+    // The selected record's values for the field, a corrected one first (two readings of one field are possible).
+    const held = items
+      .filter((v) => v.documentId === documentId && v.methodologyFieldId === fieldName && (v.recordIndex ?? null) === recordIndex)
+      .sort((a, b) => Number(b.reviewState === "corrected") - Number(a.reviewState === "corrected"));
+    const unit = held.find((v) => v.unit)?.unit ?? "";
+    // `hasValue`: the selected record already holds a value for it (not a "not found" card), so adding one replaces it.
+    return { fieldName, label, hasValue: held.some((v) => !v.missing && v.value !== "" && v.value !== "not found"), unit: hasUnit(fieldName, unit) ? unit : null };
+  });
 }
 
 /* ============================ the document's key ============================ */
@@ -1404,6 +1427,8 @@ function ValueCard({
     setEditing(true);
   };
   const changed = draftValue.trim() !== v.value || draftUnit.trim() !== v.unit;
+  const needsUnit = hasUnit(v.methodologyFieldId, v.unit);
+  const canSave = Boolean(draftValue.trim()) && changed && !(needsUnit && !draftUnit.trim()) && !(hasValue && !draftReason.trim());
   useTyped(v.id, (editing && (changed || Boolean(draftReason.trim()))) || (rejecting && Boolean(reason.trim())), onTyped);
   const card = useRef<HTMLElement>(null);
   return (
@@ -1513,7 +1538,7 @@ function ValueCard({
               }}
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!draftValue.trim() || !changed || (hasValue && !draftReason.trim())) return;
+                if (!canSave) return;
                 setReasonError(null);
                 void onCorrect({ value: draftValue.trim(), unit: draftUnit.trim() }, draftReason).then((refusal) => {
                   if (!refusal) return;
@@ -1529,7 +1554,7 @@ function ValueCard({
               </label>
               <label className="s1-xr-edit__field s1-xr-edit__field--unit">
                 <span>Unit</span>
-                <input className="s1-input" value={draftUnit} onChange={(e) => setDraftUnit(e.target.value)} />
+                <input className="s1-input" value={draftUnit} required={needsUnit} onChange={(e) => setDraftUnit(e.target.value)} />
               </label>
               <label className="s1-xr-edit__field s1-xr-edit__field--reason">
                 <span>Reason</span>
@@ -1551,7 +1576,7 @@ function ValueCard({
                 ) : null}
               </label>
               <div className="s1-xr-edit__actions">
-                <button className="s1-button s1-button--pri" type="submit" disabled={!draftValue.trim() || !changed || (hasValue && !draftReason.trim())}>
+                <button className="s1-button s1-button--pri" type="submit" disabled={!canSave}>
                   Save correction
                 </button>
                 <button className="s1-button" type="button" onClick={() => setEditing(false)}>
