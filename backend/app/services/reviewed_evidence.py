@@ -1836,8 +1836,12 @@ def mark_reread_items(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
     Every other item comes back unchanged."""
 
     out: list[dict[str, Any]] = []
+    reviews = list(reviews)
     decided = resolve_decisions(items, reviews)
-    for item, resolved, outside in zip(items, decided, outside_record(canonical_type_id, items, decided)):
+    # with the records reviewers added, as the counts and Accept all have them; those come after the read's items
+    whole = items_with_added(items, reviews)
+    outsides = outside_record(canonical_type_id, whole, resolve_decisions(whole, reviews))[:len(items)]
+    for item, resolved, outside in zip(items, decided, outsides):
         if outside:
             item = {**item, "outside_record": outside}
         if resolved.reread_changed:
