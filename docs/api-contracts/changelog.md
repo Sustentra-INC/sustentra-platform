@@ -5,7 +5,9 @@
 No migration. `GET .../methodology-review` has `facility_list` (see `methodology-review.md`): the facilities read from the company's documents, those it leaves out, and what was not read.
 
 - Every filled row of a facility list is a facility, a header or title, a plain total, or unread. `unread` counts the unread ones and `unread_rows` gives them by file with the text of the first three. While there is one, `excluded` is empty.
-- `repeated` counts the rows that name a facility again. One name at two addresses is two facilities, neither excluded.
+- `repeated` counts the rows that name a facility again. One name at two addresses is two facilities, neither excluded, and each `name` shows its address. `listKey` holds the address too.
+- A new list matches the accepted facilities by name and address, so an id, a share or a grid region never moves to another site.
+- Recalculation adds up two facilities with one name apart. Their category lines are keyed "Name (address)", or "Name (1)" and "Name (2)" without one.
 - An entry `Name (reason)` of the exclusions item leaves a facility out only for a reason we know; any other is counted as unread.
 
 ## One grid region per facility (PRO-121, 27 Dec 2026)

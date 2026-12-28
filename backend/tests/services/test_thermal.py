@@ -69,6 +69,20 @@ def _thermal(energy: str, quantity: float, unit: str, facility: str = "Facility 
             "service_period_end": (end, None), "account_number": ("MDE-44120", None)}
 
 
+def test_steam_of_two_facilities_with_one_name_is_added_up_apart() -> None:
+    store = FakeStore()
+    store.add_document("ONE", "CT-S2-THERMAL", [_thermal("steam", 1000, "klb", "Warehouse")])
+    store.add_document("TWO", "CT-S2-THERMAL", [_thermal("steam", 500, "MMBtu", "Warehouse")])
+    result = _service(store).recalculate(_engagement(
+        facilities=[{"facilityId": "F1", "name": "Warehouse"}, {"facilityId": "F2", "name": "Warehouse"}],
+        recalculation={"steam_heat_content": {"Warehouse": 1100}}), _own, {"ONE": {"facilityId": "F1"}, "TWO": {"facilityId": "F2"}})
+    inputs = result["categories"]["purchased_steam_location_based"]["details"]["inputs"]
+    assert {i["fuel"]: round(i["quantity"], 6) for i in inputs} == {"Warehouse (1)": 1100, "Warehouse (2)": 500}
+    lines = [line for line in result["calculation_lines"] if line["counts_toward"] == "steam"]
+    total = sum(result["categories"]["purchased_steam_location_based"]["total_co2e_t"].values())
+    assert len(lines) == 2 and sum(line["results"]["total_co2e_t"] for line in lines) == pytest.approx(total)
+
+
 def test_steam_and_heat_are_recalculated_with_the_hub_table_7_factor() -> None:
     store = FakeStore()
     store.add_document("STEAM-JAN", "CT-S2-THERMAL", [_thermal("steam", 1250, "MMBtu")])

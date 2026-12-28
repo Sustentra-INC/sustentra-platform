@@ -4,6 +4,7 @@ Everything else keeps every facility in the list and the file typed as it was.""
 from __future__ import annotations
 
 import random
+import re
 from datetime import date
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 from backend.app.services import facility_list
 from backend.app.services import facility_tables as ft
 from backend.app.services.company_column.grid import Grid
+from backend.app.services.reviewed_evidence import match_facility_state, same_address
 
 Rows = list[list[str]]
 OURS = ft.inventory_of("Quillfern Packaging, Inc.", date(2025, 1, 1), date(2025, 12, 31))
@@ -157,8 +159,8 @@ def test_rows_after_a_blank_or_an_unknown_title_on_a_sheet_of_excluded_sites_lea
 def test_a_status_beside_something_that_changes_its_meaning_keeps_the_facility(header: str, value: str) -> None:
     rows = [[*H, "Status", header], [*K, "Included", ""], [*R, "Excluded", value]]
     for name in ("Sites", "Sheet1"):
-        assert names(read({name: rows})) == ([KENT, RENO], [])
-    assert names(read({"Excluded sites": [[*H, header], [*R, value]]})) == ([RENO], [])
+        assert names(read({name: rows})) == ([KENT] if header == "Site manager" else [KENT, RENO], [])
+    assert names(read({"Excluded sites": [[*H, header], [*R, value]]})) == ([] if header == "Site manager" else [RENO], [])
 
 
 @pytest.mark.parametrize("line", [
@@ -232,35 +234,66 @@ def seen(sheets: dict[str, Rows], is_list: bool = True) -> tuple[list[str], list
     return [e["name"] for e in entries if "name" in e], [e["text"] for e in entries if e.get("unread")]
 
 
-PLANTED = [KENT, RENO, "Kent JV", "* Kent plant", "As of Right Mall", "Source: Boise", "Warehouse", "Office building", "Total Wine",
-           "Operating Company Depot", "Building", "Region", "Status", "Included", "1042", "Note: Troy", "End of the Road Depot", "Site 4", "Boise ID"]
+PLANTED = [KENT, RENO, "Kent JV", "* Kent plant", "As of Right Mall", "Source: Boise", "Warehouse", "Warehouse", "Warehouse", "Office building",
+           "Total Wine", "Operating Company Depot", "Building", "Region", "Status", "Included", "1042", "Note: Troy", "End of the Road Depot",
+           "Site 4", "Boise ID", "Quillfern Packaging Troy", "12 Dock Road"]
 LINES = [["Note: estimated"], ["As of December 2025"], ["Facility list 2025"], ["Excluded sites"], ["2023 facility list"], ["* leased"],
-         ["Prepared by", "J. Smith"], ["Total"], ["Subtotal", "", "3"], ["Total sites: 12"], ["N/A", "1 A St"], ["", "9 Port Way"], [], []]
+         ["Prepared by", "J. Smith"], ["Total"], ["Subtotal", "", "3"], ["Total", "", "98032"], ["Total sites: 12"], ["N/A", "1 A St"],
+         ["", "9 Port Way"], ["Quillfern Packaging, Inc."], [], []]
 HEADERS = [["Site", "Address"], ["Site", "Status"], ["Site name"], ["Facility", "Address", "Joint venture %", "Site manager"], ["Plant", "Address"],
            ["Month", "kWh"], ["Address", "Site"], ["Site", "Address", "", "Site", "Address"], ["Site", "Address", "", "Plant"], ["Site", "Building", "Address"],
-           ["Fuel", "Site", "Quantity", "Unit"], ["Contact", "Email", "Phone"]]
-CELLS = {"Address": ["", "1 A St", "Boise", "2 B Rd"], "Status": ["", "Active", "Excluded", "Joint venture"], "Joint venture %": ["", "50%", "Joint venture"]}
+           ["Fuel", "Site", "Quantity", "Unit"], ["Contact", "Email", "Phone"], ["Site", "City", "State"], ["Site", "ZIP"], ["Site", "Address", "City", "ZIP"],
+           ["Facility", "Address", "Plant", "Plant address"], ["Site", "Address", "City", "Building", "Address", "City"], ["Site", "Address", "Plant name"],
+           ["Site", "Address", "Meter number", "Account number"]]
+CELLS = {"Address": ["", "1 A St", "Boise", "2 B Rd", "1 A St, Reno"], "Plant address": ["", "1 A St", "2 B Rd"], "Status": ["", "Active", "Excluded", "Joint venture"],
+         "Joint venture %": ["", "50%", "Joint venture"], "City": ["", "Kent", "Reno"], "State": ["", "WA", "Nevada"], "ZIP": ["", "98032", "89501"],
+         "Meter number": ["", "M-1", "M-2"], "Account number": ["", "4417-1"]}
+NAMES, WHERE = ("Site", "Site name", "Facility", "Plant", "Plant name", "Building"), ("Address", "Plant address", "City", "State", "ZIP")
 
 
-@pytest.mark.parametrize("seed", range(12))
-def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int) -> None:
-    """Random sheets: headers in the middle, two lists side by side, notes, blanks, totals, several sheets, repeated names. The
-    one-cell lines at the top of a sheet with a header are its titles, so a name alone up there is not a planted site."""
+def planted_in(header: list[str], row: list[str]) -> list[tuple[str, str]]:
+    """The sites of a row, each with the address cells up to the next site's name."""
 
+    out: list[tuple[str, str]] = []
+    for h, v in zip(header, row):
+        if h in NAMES and v:
+            out.append((v, ""))
+        elif h in WHERE and v and out:
+            out[-1] = (out[-1][0], ", ".join(dict.fromkeys([*filter(None, out[-1][1].split(", ")), *v.split(", ")])))
+    return out if header[0] in NAMES else [(name, "") for name, _ in out]
+
+
+@pytest.mark.parametrize("seed", range(16))
+def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Random sheets: headers in the middle, two lists side by side, names alone above and between the tables, notes, blanks,
+    totals, several sheets, names shared by sites in different cities. The first line of a sheet with a table is its title,
+    so a name alone there is not a planted site."""
+
+    monkeypatch.setattr(facility_list, "SHOWN_UNREAD", 10_000)
     pick = random.Random(seed)
     for _ in range(150):
         sheets: dict[str, Rows] = {}
-        planted: list[str] = []
+        planted: list[tuple[str, str]] = []
         for sheet in pick.sample(["Sites", "Sheet1", "Excluded sites", "Gas", "Notes"], pick.randint(1, 3)):
             rows: Rows = []
+
+            def line() -> list[str]:
+                if not any(map(any, rows)) or pick.random() < 0.7:
+                    return pick.choice(LINES)
+                planted.append((name := pick.choice(PLANTED), ""))
+                return [name]
+
             for header in pick.sample(HEADERS, pick.randint(1, 3)):
-                rows += [*pick.sample(LINES, pick.randint(0, 2)), *([header] if rows or pick.random() < 0.9 else [])]
+                for _line in range(pick.randint(0, 2)):
+                    rows.append(line())
+                rows += [header] if rows or pick.random() < 0.9 else []
                 for _row in range(pick.randint(0, 4)):
-                    row = [pick.choice(PLANTED) if h in ("Site", "Site name", "Facility", "Plant", "Building") else pick.choice(CELLS.get(h, [""]))
-                           for h in header]
-                    if any(sum(map(bool, r)) > 1 or r in HEADERS for r in [*rows, row]):
-                        planted += [v for h, v in zip(header, row) if v and h in ("Site", "Site name", "Facility", "Plant", "Building")]
-                    rows += [row, *(pick.sample(LINES, 1) if pick.random() < 0.2 else [])]
+                    row = [pick.choice(PLANTED) if h in NAMES else pick.choice(CELLS.get(h, [""])) for h in header]
+                    if any(map(any, rows)) or sum(map(bool, row)) > 1:
+                        planted += planted_in(header, row)
+                    rows.append(row)
+                    if pick.random() < 0.2:
+                        rows.append(line())
             sheets[sheet] = rows
         read_as = groups(sheets)
         filled = {(sheet, n) for sheet, rows in sheets.items() for n, row in enumerate(rows, start=1) if any(row)}
@@ -268,16 +301,23 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int) -> None:
         for (sheet, n), group in read_as.items():
             if isinstance(group, str):
                 cells = [c for c in sheets[sheet][n - 1] if c]
-                top = all(sum(map(bool, r)) < 2 and r not in HEADERS for r in sheets[sheet][:n])
-                assert group in (ft.HEADER, ft.TOTAL) and (top and group == ft.HEADER) or cells in [[c for c in line if c] for line in [*HEADERS, *LINES]], sheets
+                title = len(cells) == 1 and not any(map(any, sheets[sheet][:n - 1]))
+                assert group in (ft.HEADER, ft.TOTAL) and (title and group == ft.HEADER) or cells in [[c for c in known if c] for known in [*HEADERS, *LINES]], sheets
         found = facility_list.suggest([], ft.from_grid(grid(sheets), "doc-1", "Sites.xlsx", OURS, True), [])
         kinds = [g if isinstance(g, str) else "unread" if g[0].get("unread") else len(g) for g in read_as.values()]
-        rows_of_facilities = sum(k for k in kinds if isinstance(k, int))
-        assert len(found["facilities"]) + len(found["excluded"]) + found["repeated"] == rows_of_facilities, sheets
-        assert found["unread"] == kinds.count("unread") == sum(f["count"] for f in found["unread_rows"]), sheets
-        assert not (found["unread"] and found["excluded"]), sheets
-        text = [ft.key_of(t) for t in [*(f["name"] for f in found["facilities"]), *(e["name"] for e in found["excluded"]), *seen(sheets)[1]]]
-        assert all(any(ft.key_of(name) in t for t in text) for name in planted), sheets
+        unclear = found["unread"] - kinds.count("unread")  # a name with no address, for more than one site of another sheet
+        assert unclear >= 0 and len(found["facilities"]) + len(found["excluded"]) + found["repeated"] + unclear == sum(
+            k for k in kinds if isinstance(k, int)), sheets
+        assert found["unread"] == sum(f["count"] for f in found["unread_rows"]) and not (found["unread"] and found["excluded"]), sheets
+        quoted = [ft.key_of(t) for f in found["unread_rows"] for t in f["rows"]]
+        listed = [(ft.key_of(facility_list._plain_name(f)), f.get("address", "")) for f in found["facilities"]]
+        for name, where in planted:  # with its own address: a site of the same name somewhere else is not it
+            key, words = ft.key_of(name), [w for w in re.split(r", ", ft.key_of(where)) if w]
+            assert any(key in t and all(w in t for w in words) for t in quoted) or any(
+                n == key and (not where or same_address(address, where)) for n, address in listed) or (
+                key in [ft.key_of(e["name"]) for e in found["excluded"]]), (name, where, sheets)
+        shown = [ft.key_of(f["name"]) for f in found["facilities"]]
+        assert len(set(shown)) == len(shown), sheets
 
 
 @pytest.mark.parametrize(("rows", "listed", "unread"), [
@@ -287,14 +327,27 @@ def test_the_groups_add_up_and_no_planted_site_is_lost(seed: int) -> None:
     ([H, K, ["As of Right Mall"], ["Source: Boise"]], [KENT], ["As of Right Mall", "Source: Boise"]),
     ([H, ["As of Right Mall", "1 A St"], ["Source: Boise", "2 B St"]], ["As of Right Mall", "Source: Boise"], []),
     ([[*H, "", *H], [*K, "", *R], ["", "", "", "Troy", "1 A St"]], [KENT, RENO, "Troy"], []),  # side by side
-    ([[*H, "", "Plant", "Address"], [*K, "", *R]], [], [", ".join([*K, *R])]), ([[*H, "", "Plant"], [*K, "", RENO]], [], [", ".join([*K, RENO])]),
+    ([[*H, "", "Plant", "Address"], [*K, "", *R]], [KENT, RENO], []), ([[*H, "", "Plant"], [*K, "", RENO]], [], [", ".join([*K, RENO])]),
     ([H, [*K, "", RENO]], [], [", ".join([*K, RENO])]),  # a right-hand list with no header
     ([["Site", "Building", "Address"], [KENT, "", "1 A St"], [KENT, "North", "2 B St"]], [KENT], [f"{KENT}, North, 2 B St"]),
     ([H, K, ["Month", "kWh"], ["January", "100"], R], [KENT], ["Month, kWh", "January, 100", ", ".join(R)]),
     ([H, K, ["Plant", "Address"], R], [KENT], ["Plant, Address", ", ".join(R)]), ([["Plant", "Address"], R], [], ["Plant, Address", ", ".join(R)]),
     ([H, K, ["Site", "Included"], R], [KENT], ["Site, Included", ", ".join(R)]), ([H, K, H, R], [KENT, RENO], []),
     ([["Site name", KENT], ["Address", "1 A St"]], [], [f"Site name, {KENT}", "Address, 1 A St"]),  # a form, not a table
-    ([H, K, ["Total", RENO], ["Subtotal", "", "3"]], [KENT], [f"Total, {RENO}"]), ([H, K, ["Total", "3"], ["Subtotal"]], [KENT], []),
+    ([H, K, ["Total", RENO], ["Subtotal", "", "3"]], [KENT], [f"Total, {RENO}"]), ([[*H, "Size"], K, ["Total", "", "3"], ["Subtotal"]], [KENT], []),
+    ([H, K, ["Total", "3"]], [KENT], ["Total, 3"]), ([["Site", "ZIP"], [KENT, "98032"], ["Total", "98030"]], [KENT], ["Total, 98030"]),
+    ([[*H, "Meter number"], [*K, "M-1"], ["Total", "", "4417"]], [KENT], ["Total, 4417"]), ([[*H, "Account"], K, ["Total", "", "2"]], [KENT], ["Total, 2"]),
+    ([["Facility", "Address", "Plant", "Plant address"], [*K, *R], ["Troy", "1 A St"]], [KENT, RENO, "Troy"], []),
+    ([[*H, "City", "Building", "Address", "City"], [*K, "Kent", *R, "Reno"]], [KENT, RENO], []),
+    ([[*H, "Plant"], [*K, RENO], ["Troy", "1 A St"]], ["Troy"], [", ".join([*K, RENO])]), ([[*H, "Plant name"], [*K, RENO]], [], [", ".join([*K, RENO])]),
+    ([[*H, "Site contact"], [*K, "J. Smith"]], [KENT], []),
+    ([["Quillfern sites"], ["Quillfern Packaging Troy"], H, K], [KENT], ["Quillfern Packaging Troy"]),  # the company's name is no title
+    ([["Facility list 2025"], ["Reno Depot"], ["Operating facilities"], H, K, ["Troy"], ["Other facilities"], H, R], [KENT, RENO], ["Reno Depot", "Troy"]),
+    ([H, K, [*K]], [KENT, KENT], []), ([[*H, "JV %"], [*K, "50%"], [*K, "30%"]], [KENT], [", ".join([*K, "30%"])]),
+    ([H, K, [KENT], R], [KENT, RENO], [KENT]), ([[*H, "City"], [*K, "Kent"], K], [KENT], [", ".join(K)]),
+    ([[*H, "Meter number"], [*K, "M-1"], [KENT, "", "M-2"], [*K, "M-1"], [KENT, "", "M-1"]], [KENT] * 3, [f"{KENT}, M-1"]),
+    ([H, ["12 Dock Rd"], K], [KENT], ["12 Dock Rd"]), ([H, ["12 Dock Rd", "Kent, WA"], K], [KENT], ["12 Dock Rd, Kent, WA"]),
+    ([H, ["12 Dock Rd", "12 Dock Road, Kent"]], ["12 Dock Rd"], []), ([["Site", "Status"], ["12 Dock Rd", "Active"]], ["12 Dock Rd"], []),
     ([["Office building"], H, K], [KENT], []), ([["Operating facilities"], H, K], [KENT], []),
 ])
 def test_the_rows_that_were_lost_are_seen(rows: Rows, listed: list[str], unread: list[str]) -> None:
@@ -318,19 +371,20 @@ def test_one_name_at_two_addresses_is_two_facilities() -> None:
 
     one, two = ["Warehouse", "1 A Street"], ["Warehouse", "2 B St"]
     both = listed(one, two)
-    assert [(f["name"], f["address"]) for f in both] == [("Warehouse", "1 A Street"), ("Warehouse", "2 B St")]
+    assert [(f["name"], f["address"]) for f in both] == [("Warehouse (1 A Street)", "1 A Street"), ("Warehouse (2 B St)", "2 B St")]
     assert {f["facilityId"]: f["address"] for f in both} == {f["facilityId"]: f["address"] for f in listed(two, one)} and len({f["facilityId"] for f in both}) == 2
     assert len(listed(one, ["warehouse", "1 A St"], [*two], ["Warehouse", "2 b st"])) == 2  # one address, written another way
     # Its id and what the reviewer set stay with the address, from one to two and back.
     mine = [{**both[1], "gridRegion": "NWPP", "name": "North Warehouse"}]
-    assert [(f["name"], f.get("gridRegion")) for f in listed(one, two, existing=mine)] == [("Warehouse", None), ("North Warehouse", "NWPP")]
+    assert [(f["name"], f.get("gridRegion")) for f in listed(one, two, existing=mine)] == [
+        ("Warehouse (1 A Street)", None), ("North Warehouse", "NWPP")]
     assert [f["facilityId"] for f in listed(two, existing=both)] == [both[1]["facilityId"]]
     assert [f["address"] for f in listed(one, two, existing=both[:1], removed=[both[1]["listKey"]])] == ["1 A Street"]
 
 
 def test_one_of_two_facilities_with_a_name_is_never_left_out() -> None:
     rows = [[*H, "Status"], ["Warehouse", "1 A St", "Excluded"], ["Warehouse", "2 B St", "Included"], [*R, "Excluded"]]
-    assert names(read({"Sites": rows})) == (["Warehouse", "Warehouse"], [RENO]) and recognised({"Sites": rows})
+    assert names(read({"Sites": rows})) == (["Warehouse (1 A St)", "Warehouse (2 B St)"], [RENO]) and recognised({"Sites": rows})
 
 
 def test_a_wide_cover_line_that_limits_the_file_turns_the_statuses_off() -> None:
@@ -345,8 +399,9 @@ def test_a_line_above_the_first_header_is_a_title_and_an_unknown_one_leaves_nobo
     for line in ("Prepared by J. Smith", "As of December 2025", "Facility list 2025", "Quillfern Packaging, Inc."):
         assert names(read({"Sites": [[line], [], *table], **more})) == ([KENT], [RENO, "Troy"]), line
     for line in ("US facilities in the 2025 reporting boundary", "Sites chosen for the 2025 visits", "Scope 3 only", "* gas only"):
-        found = read({"Sites": [["Facility list 2025"], [line], [], *table], **more})
-        assert names(found) == ([KENT, RENO, "Troy"], []) and found["unread"] == 0, line
+        for above, unread in (([[line]], 0), ([["Facility list 2025"], [line]], 1)):  # only the first line is a title whatever it says
+            found = read({"Sites": [*above, [], *table], **more})
+            assert names(found) == ([KENT, RENO, "Troy"], []) and found["unread"] == unread, line
     assert seen({"Sites": [["Our plants"], ["Kent", "1 A St"], ["Reno"], H, R]}) == ([RENO], ["Kent, 1 A St", "Reno"])  # below a wider row
     assert seen({"Sites": [["Our plants"], ["Kent"]]}) == ([], ["Our plants", "Kent"])  # no header: nothing is a title
 
@@ -364,3 +419,108 @@ def test_the_first_rows_that_could_not_be_read_are_named_by_file() -> None:
     assert facility_list.suggest([], [*a, *b], [])["unread_rows"] == [
         {"file_name": "a.xlsx", "count": 4, "rows": ["As of Right Mall", "Source: Boise", "* Kent plant"]},
         {"file_name": "b.xlsx", "count": 1, "rows": ["As of Right Mall"]}]
+
+
+# --- a name shared by several sites -------------------------------------------------------------------------------------
+def test_the_city_state_and_zip_tell_two_sites_apart_and_are_in_the_name() -> None:
+    head = ["Site", "Street", "City", "State", "ZIP"]
+    found = read({"Sites": [["Site", "City"], ["Warehouse", "Kent"], ["Warehouse", "Reno"], R]})
+    assert names(found)[0] == ["Warehouse (Kent)", "Warehouse (Reno)", RENO]
+    found = read({"Sites": [["Site", "Address", *head[2:]], ["Warehouse", "12 Dock Rd", "Kent", "WA", ""], ["Warehouse", "12 Dock Rd", "Reno", "NV", "89501"],
+                            ["Depot", "1 A St, Kent, WA", "Kent", "Washington", "98032"], ["Office", "5 Main St", "New York", "NY", "10001"]]})
+    assert names(found)[0] == ["Warehouse (12 Dock Rd, Kent, WA)", "Warehouse (12 Dock Rd, Reno, NV 89501)", "Depot", "Office"]
+    assert [f["address"] for f in found["facilities"]][2:] == ["1 A St, Kent, WA 98032", "5 Main St, New York, NY 10001"]
+
+
+@pytest.mark.parametrize(("one", "other", "same"), [
+    ("12 Dock Road, Kent, Washington 98032-1234, USA", "12 dock rd., Kent, WA, 98032", True), ("12 Dock Rd", "12 Dock Rd, Kent, WA", True),
+    ("12 Dock Rd, Kent, 98032", "12 Dock Rd, Kent, WA 98032", True), ("Kent", "Kent, WA", True), ("Kent, WA 98032", "Kent, WA 98030", False),
+    ("Kent", "Reno", False), ("Portland, OR", "Portland, ME", False), ("12 Dock Rd, Kent", "12 Dock Rd, Reno", False), ("12 Dock Rd", "14 Dock Rd", False),
+    ("Kent, WA", "12 Dock Rd, Kent, WA", False), ("1 A St Suite 1", "1 A St Suite 2", False), ("London, Canada", "London, USA", False), ("WA", "WA, USA", False),
+    ("", "Kent", False), ("", "", False), ("2 B Rd, 98032", "2 B Rd, Reno", False), ("2 B Rd, Kent, 98032", "2 B Rd, Kent, WA", True),
+])
+def test_the_parts_of_an_address_two_rows_give_must_agree(one: str, other: str, same: bool) -> None:
+    assert same_address(one, other) is same_address(other, one) is same
+
+
+def test_a_name_with_no_address_that_fits_two_sites_is_unread() -> None:
+    sites = {"Sites": [["Site", "City"], ["Warehouse", "Kent"], ["Warehouse", "Reno"]]}
+    found = read({**sites, "More sites": [["Site", "Status"], ["Warehouse", "Active"]]})
+    assert names(found)[0] == ["Warehouse (Kent)", "Warehouse (Reno)"] and found["unread_rows"][0]["rows"] == ["Warehouse"]
+    found = read({"Sites": [H, K], "More sites": [["Site", "Status"], [KENT, "Active"]]})
+    assert names(found)[0] == [KENT] and (found["unread"], found["repeated"]) == (0, 1)
+
+
+def test_a_name_alone_matches_only_when_each_side_has_one() -> None:
+    held = [{"facilityId": "F1", "name": "Warehouse", "address": "12 Dock Rd, Kent, WA", "gridRegion": "NWPP"}, {"facilityId": "F2", "name": "Warehouse", "gridRegion": "SRMW"}]
+    row = ft.row_of("Warehouse", {"document_id": "d", "file_name": "a.xlsx"}, address="12 Dock Rd, Reno, NV")
+    for existing in (held, held[:1]):  # which of the two it is, or that it is another site, is for a person to say
+        new = facility_list.suggest([], [row], [], existing, accepted=existing)["facilities"][0]
+        assert new["name"] == "Warehouse (12 Dock Rd, Reno, NV)" and new["facilityId"] not in ("F1", "F2") and "gridRegion" not in new
+    assert facility_list.suggest([], [row], [], held[1:])["facilities"][0]["facilityId"] == "F2"  # one each, and no address to differ
+
+
+def test_a_bill_finds_its_site_by_the_name_the_company_writes() -> None:
+    sites = read({"Sites": [["Site", "Address", "City"], ["Warehouse", "12 Dock Rd", "Kent"], ["Warehouse", "12 Dock Rd", "Reno"], [KENT, "1 A St", "Kent"]]})["facilities"]
+    for address, at in (("12 Dock Road, Kent, WA 98032", 0), ("12 Dock Rd, Reno", 1)):
+        assert match_facility_state("Warehouse", address, sites) == (sites[at], False)
+    assert match_facility_state("Warehouse", None, sites) == (None, True)  # which of the two is for a person to say
+
+
+def test_a_hidden_sheet_with_a_facility_table_is_one_unread_line() -> None:
+    def block(n: int, sheet: str, cell: str, text: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        return {"text": text, "source_reference_id": n}, {"source_reference_id": n, "sheet_name": sheet, "cell_or_range": cell}
+
+    cells = [("Sites", "A1", "Site"), ("Sites", "B1", "Address"), ("Old", "A1", "Site"), ("Old", "B1", "Address"), ("Old", "A2", "Troy"), ("Calc", "A1", "Month")]
+    blocks, references = zip(*(block(n, *c) for n, c in enumerate(cells)))
+    parsed = {"text_blocks": blocks, "source_references": references, "hidden_sheets": ["Old", "Calc"]}
+    assert [r["text"] for r in ft.hidden_lists(parsed, "d", "Sites.xlsx")] == ["Hidden sheet Old"]
+    assert ft.hidden_lists({**parsed, "hidden_sheets": []}, "d", "Sites.xlsx") == []
+
+
+def test_a_workbook_that_could_not_be_opened_leaves_nobody_out() -> None:
+    rows = ft.from_grid(grid({"Sites": [[*H, "Status"], [*K, "Included"], [*R, "Excluded"]]}), "doc-1", "Sites.xlsx", OURS)
+    assert names(facility_list.suggest([], rows, [])) == ([KENT], [RENO])
+    assert names(facility_list.suggest([], rows, [], unread_documents=[{"document_id": "d2", "file_name": "Old.xlsx", "is_list": False}])) == ([KENT, RENO], [])
+
+
+Site = tuple[str, str]
+SITES: list[Site] = [("Warehouse", "12 Dock Rd, Kent, WA"), ("Warehouse", "12 Dock Rd, Reno, NV"), ("Warehouse", "Boise"), ("Warehouse", ""), (KENT, "1 A St"),
+                     (KENT, "2 B St, Kent"), (RENO, ""), (RENO, "9 Port Way")]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_no_accept_moves_an_id_a_share_or_a_region_to_another_site(seed: int) -> None:
+    """Random lists accepted one after the other, with facilities removed and typed by hand between them."""
+
+    pick = random.Random(seed)
+    settings: dict[str, Any] = {}
+    owner: dict[str, Site] = {}  # the site each id was first accepted for
+    for turn in range(40):
+        rows = [ft.row_of(name, {"document_id": "d", "file_name": "a.xlsx"}, address=pick.choice([address, address.upper(), address.replace("Rd", "Road")]))
+                for name, address in pick.sample(SITES, pick.randint(1, 5))]
+        before = {f["facilityId"]: f for f in settings.get("facilities") or []}
+        stored = settings.get(facility_list.ACCEPTED_KEY)
+        found = facility_list.suggest([], rows, [], **facility_list.reviewer_of(settings))
+        if not found["facilities"]:  # nothing waits for an Accept
+            continue
+        chosen, removed = facility_list.waiting(found, settings)
+        for f in chosen:
+            name, address = facility_list._plain_name(f), str(f.get("address") or "")
+            first = owner.setdefault(f["facilityId"], (name, address))
+            assert first[0] == name and (not first[1] or not address or same_address(first[1], address)), (turn, f, first)
+            owner[f["facilityId"]] = (name, address or first[1])
+            if old := before.get(f["facilityId"]):
+                assert (f.get("sharePct"), f.get("gridRegion")) == (old.get("sharePct"), old.get("gridRegion"))
+        for f in before.values():  # an accepted site stays, under its own id
+            assert any(c["facilityId"] == f["facilityId"] for c in chosen), (turn, f)
+        assert not [(turn, r, f, before, stored) for r in removed for f in chosen if f.get("address") and facility_list._parts(r)[1] and facility_list._may_be(r, f["listKey"])]
+        for n, f in enumerate(chosen):
+            f.setdefault("sharePct", turn * 10 % 100 + n / 10)
+            f.setdefault("gridRegion", pick.choice(["NWPP", "SRMW", "NYUP"]))
+        settings = {"facilities": chosen, facility_list.ACCEPTED_KEY: {"signature": found["signature"], "removed": removed}}
+        left = [f for f in chosen if pick.random() > 0.3]
+        if pick.random() < 0.2:
+            left.append({"facilityId": f"typed-{turn}", "name": f"Typed {turn}", "added": True})
+        settings, refused = facility_list.merge_save({"facilities": left}, settings, facility_list.rev_of(settings))
+        assert not refused

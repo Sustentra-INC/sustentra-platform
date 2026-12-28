@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from collections.abc import Mapping
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
@@ -184,13 +184,26 @@ _GENERIC_SITE_WORDS = frozenset({
     "north", "south", "east", "west", "main", "central", "unit", "shop", "lab", "restaurant", "clinic", "hub"})
 
 
+def with_address(name: str, address: str) -> str:
+    """The name a facility is listed under when another one has the same name (PRO-121)."""
+
+    return f"{name} ({address})"
+
+
+def without_address(name: Any, address: Any) -> str:
+    """The name as the company writes it, without what ``with_address`` added."""
+
+    text, end = " ".join(str(name or "").split()), f" ({' '.join(str(address or '').split())})"
+    return text[:-len(end)] if len(end) > 3 and text.casefold().endswith(end.casefold()) else text
+
+
 def _setup_names(facility: dict[str, Any], company: Any) -> set[str]:
     """What a Setup facility may be called on a bill: its name, and its name without the words it shares with the
     engagement's company at the front ("Brannock Dairy Fresno Distribution Center" of "Brannock Dairy Foods Inc." is
     also "Fresno Distribution Center", the way the bill's own site line writes it)."""
 
-    full = _norm_text(facility.get("name"))
-    names = {full} - {""}
+    full = _norm_text(without_address(facility.get("name"), facility.get("address")))
+    names = {full, _norm_text(facility.get("name"))} - {""}
     company_words = _company_key(company).split()
     words = full.split()
     shared = 0
@@ -302,13 +315,6 @@ def _address_rank(bill: _Address, setup: _Address) -> int | None:
     return 0 if bill.unit is None else 1  # a suite on the bill that Setup does not have is ignored
 
 
-def same_address(one: Any, other: Any) -> bool:
-    """Whether two addresses are written for the same place, by the rules a bill is placed with, or word for word."""
-
-    a, b = _Address(one), _Address(other)
-    return bool(a.full) and (a.full == b.full or _address_rank(a, b) is not None or _address_rank(b, a) is not None)
-
-
 _US_STATES = {
     "al": "Alabama", "ak": "Alaska", "az": "Arizona", "ar": "Arkansas", "ca": "California", "co": "Colorado",
     "ct": "Connecticut", "de": "Delaware", "dc": "District of Columbia", "fl": "Florida", "ga": "Georgia",
@@ -322,6 +328,54 @@ _US_STATES = {
     "wv": "West Virginia", "wi": "Wisconsin", "wy": "Wyoming",
 }
 _STATE_BY_NAME = {name.lower(): code for code, name in _US_STATES.items()}
+
+
+class Place(NamedTuple):
+    """An address in the parts that are compared, each spelled one way; "" where it is not given."""
+
+    street: str
+    unit: str
+    city: str
+    state: str
+    postal_code: str
+    country: str
+
+
+_US = (["united", "states", "of", "america"], ["united", "states"], ["usa"], ["us"])
+
+
+def place_of(address: Any) -> Place:
+    found = _Address(address)
+    words = list(found.rest) if found.street is not None else [w for seg in found.full for w in seg]
+    country = next((name for name in _US if words[-len(name):] == name), [])
+    words = words[:len(words) - len(country)]
+    postal = ""
+    if len(words) > 1 and re.fullmatch(r"\d{4}", words[-1]) and re.fullmatch(r"\d{5}", words[-2]):  # ZIP+4
+        words.pop()
+    if words and re.fullmatch(r"\d{5}", words[-1]):
+        postal = words.pop()
+    state = ""
+    for size in (2, 1):
+        name = " ".join(words[-size:]) if len(words) >= size else ""
+        if code := _STATE_BY_NAME.get(name) or (name if name in _US_STATES else ""):
+            state, words = code, words[:-size]
+            break
+    return Place(" ".join(found.street or []), found.unit or "", " ".join(words), state, postal, "us" if country else "")
+
+
+def same_address(one: Any, other: Any) -> bool:
+    """Whether two addresses are one place: the same street (or none in either), every part both give is the same, and one
+    of them only leaves parts out ("2 B Rd, 98032" may not be in "2 B Rd, Reno"), unless street and city are the same. With
+    no street the city must be in both. A US country says nothing the other parts do not."""
+
+    a, b = place_of(one), place_of(other)
+    if not any(a) or not any(b):
+        return False
+    street, city = a.street == b.street, bool(a.city) and a.city == b.city
+    parts = list(zip(a, b))[:-1]
+    shorter = any(all(x or not y for x, y in pairs) for pairs in (parts, [(y, x) for x, y in parts]))
+    return a == b or (street and (bool(a.street) or city) and all(x == y for x, y in zip(a, b) if x and y)
+                      and (shorter or (bool(a.street) and city)))
 
 
 _NOT_THE_SITE = re.compile(

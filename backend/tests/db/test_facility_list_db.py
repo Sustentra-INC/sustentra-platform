@@ -15,6 +15,7 @@ from backend.app.api import methodology_review as api
 from backend.app.services import facility_list, facility_tables
 from backend.tests.db.test_engagements import BASE, _call, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_facility_shares_db import accept, approach
+from backend.tests.services.test_facility_tables import grid
 from backend.tests.db.test_methodology_review import SUGGESTION, act, review, suggest
 
 
@@ -387,7 +388,7 @@ def test_two_sites_with_one_name_are_accepted_and_a_row_that_is_unread_is_named(
     signature, chosen = chosen_of(eid)
     chosen[-1]["sharePct"] = 0
     names = [f["name"] for f in chosen]
-    assert names.count("Warehouse") == 2 and len({f["facilityId"] for f in chosen}) == len(chosen)
+    assert {"Warehouse (1 A St)", "Warehouse (2 B St)"} < set(names) and len({f["facilityId"] for f in chosen}) == len(chosen)
     saved(patch(eid, facilityDraft={"signature": signature, "facilities": chosen}))
     assert send(eid, signature, chosen).status_code == 200 and [f["name"] for f in facilities_of(eid)] == names
     again = listing(eid)
@@ -452,3 +453,73 @@ def test_an_accept_with_a_stale_signature_or_a_share_the_approach_does_not_allow
     saved(patch(eid, facilityDraft={"signature": signature, "facilities": chosen}))
     assert send(eid, signature, chosen).status_code == 200
     assert send(eid, *chosen_of(eid)).status_code == 200 and send(eid, "", chosen[:1]).json()["detail"]["code"] == "facility_list_changed"  # not the list
+
+
+# --- one name at several addresses, from the file through Accept --------------------------------------------------------
+def workbook(monkeypatch: pytest.MonkeyPatch, *rows: list[str]) -> None:
+    documents_now(monkeypatch)
+    entries = facility_tables.from_grid(grid({"Sites": [["Site", "Address", "City", "State"], *rows]}), "d1", "Sites.xlsx", is_list=True)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list: entries)
+
+
+KENT_SITE, RENO_SITE = ["Warehouse", "12 Dock Rd", "Kent", "WA"], ["Warehouse", "12 Dock Rd", "Reno", "NV"]
+AT_KENT, AT_RENO = "Warehouse (12 Dock Rd, Kent, WA)", "Warehouse (12 Dock Rd, Reno, NV)"
+
+
+def accept_now(eid: str) -> dict[str, dict[str, Any]]:
+    done = send(eid, *chosen_of(eid))
+    assert done.status_code == 200, done.text
+    return {f["name"]: f for f in facilities_of(eid)}
+
+
+def with_region_and_share(eid: str) -> dict[str, Any]:
+    """The one accepted facility, with a region and a share of the reviewer's, accepted again."""
+
+    saved(patch(eid, facilities=[{**facilities_of(eid)[0], "gridRegion": "NWPP", "sharePct": 0}]))
+    assert send(eid, None, facilities_of(eid)).status_code == 200
+    return facilities_of(eid)[0]
+
+
+def test_sites_in_two_cities_are_two_accepted_facilities(monkeypatch: pytest.MonkeyPatch) -> None:
+    workbook(monkeypatch, KENT_SITE, RENO_SITE)
+    eid = create()["id"]
+    approach(eid, "Operational Control")
+    now = accept_now(eid)
+    assert list(now) == [AT_KENT, AT_RENO] and len({f["facilityId"] for f in now.values()}) == 2
+    assert listing(eid)["state"] == "accepted"
+
+
+@pytest.mark.parametrize("both", [True, False])
+def test_a_new_list_never_gives_a_site_the_id_the_share_or_the_region_of_another(monkeypatch: pytest.MonkeyPatch, both: bool) -> None:
+    workbook(monkeypatch, KENT_SITE)
+    eid = create()["id"]
+    approach(eid, "Operational Control")
+    assert list(accept_now(eid)) == ["Warehouse"]  # a name of its own stays as written
+    kent = with_region_and_share(eid)
+    workbook(monkeypatch, RENO_SITE, *([KENT_SITE] if both else []))
+    now = accept_now(eid)
+    assert set(now) == {AT_KENT, AT_RENO}  # the accepted site stays, whether the new list has it or not
+    assert {k: now[AT_KENT].get(k) for k in ("facilityId", "gridRegion", "sharePct")} == {k: kent[k] for k in ("facilityId", "gridRegion", "sharePct")}
+    assert now[AT_RENO]["facilityId"] != kent["facilityId"] and not {"gridRegion", "sharePct"} & set(now[AT_RENO])
+
+
+def test_a_removed_site_does_not_come_back_under_the_id_of_another(monkeypatch: pytest.MonkeyPatch) -> None:
+    workbook(monkeypatch, KENT_SITE, RENO_SITE)
+    eid = create()["id"]
+    approach(eid, "Operational Control")
+    before = accept_now(eid)
+    saved(patch(eid, facilities=[before[AT_KENT]]))
+    workbook(monkeypatch, RENO_SITE, KENT_SITE, ["Troy", "1 A St", "Troy", "NY"])
+    found = listing(eid)
+    assert [(f["name"], f["facilityId"]) for f in found["facilities"]][0] == (AT_KENT, before[AT_KENT]["facilityId"])
+    assert [f["name"] for f in found["facilities"]] == [AT_KENT, "Troy"] and found["removed"] == ["warehouse @@ 12 dock rd, reno, nv"]
+    workbook(monkeypatch, ["Warehouse", "7 Elm St", "Boise", "ID"])  # another site of that name is not the removed one
+    assert not {f["facilityId"] for f in listing(eid)["facilities"] if "Boise" in f["name"]} & {f["facilityId"] for f in before.values()}
+
+
+def test_a_list_with_a_line_that_could_be_a_site_says_so_and_can_be_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    workbook(monkeypatch, KENT_SITE, ["Total", "", "98032"], ["Warehouse", "", "", ""], ["Quillfern Packaging Troy"])
+    eid = create()["id"]
+    approach(eid, "Operational Control")
+    assert listing(eid)["unread_rows"] == [{"file_name": "Sites.xlsx", "count": 3, "rows": ["Total, 98032", "Warehouse", "Quillfern Packaging Troy"]}]
+    assert list(accept_now(eid)) == ["Warehouse"]

@@ -478,14 +478,15 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
         document_id = str(document["document_id"])
         key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory, is_list)
         if key not in _WORKBOOK_ROWS:
-            grid = facility_tables.grid_of(ParserService().parse_document(
-                path, document_id, "facility-list", mime_type=document.get("mime_type")))
+            parsed = ParserService().parse_document(path, document_id, "facility-list", mime_type=document.get("mime_type"))
+            grid = facility_tables.grid_of(parsed)
             if not grid.sheets:  # the parser answers a damaged file with no cells
                 raise ValueError("no cells")
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
             _WORKBOOK_ROWS[key] = facility_tables.from_grid(
-                grid, document_id, document.get("file_name"), inventory, is_list)
+                grid, document_id, document.get("file_name"), inventory, is_list) + facility_tables.hidden_lists(
+                parsed, document_id, document.get("file_name"), is_list)
         return _WORKBOOK_ROWS[key]
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",

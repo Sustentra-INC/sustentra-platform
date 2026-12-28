@@ -34,7 +34,7 @@ from backend.app.services import facility_identifiers as ids
 from backend.app.services.calc_trace.electricity import facility_region
 from backend.app.services.calculation_lines import facility_anchor_id, slug
 from backend.app.services.facility_tables import KNOWN_REASONS, clean, key_of, row_of, says_in, unread_row
-from backend.app.services.reviewed_evidence import same_address
+from backend.app.services.reviewed_evidence import place_of, same_address, with_address, without_address
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
 DRAFT_KEY = "facilityDraft"  # the reviewer's edits of the suggested list, saved with Setup's settings
@@ -45,7 +45,7 @@ ACCEPTED_KEY = "facilityList"  # which suggested list was accepted (action-owned
 # the draft of a new one, and the proxy (Caddyfile) refuses a body over 1 MB, so the two together must stay under it.
 MAX_LIST_BYTES = 420 * 1024
 SHOWN_UNREAD = 3  # how many rows of a file that could not be read are shown
-AT = " @@ "  # in the key of a facility that shares its name with one at another address
+AT = " @@ "  # between the name and the address in a facility's key
 MAX_EXCLUDED_TEXT = 2000  # methodology_review.MAX_TEXT: what the exclusions item holds
 
 
@@ -111,44 +111,109 @@ def _hash(name: str) -> str:
     return hashlib.sha256(name.encode()).hexdigest()[:8]
 
 
-def _match(listed: Mapping[str, Mapping[str, Any]], existing: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    """The existing facility of each listed one: by the name its document gave it (``listKey``), else by its name, the one
-    with its key or address first. An existing facility is matched once."""
+def list_key(name: Any, address: Any) -> str:
+    """What a document's facility goes by (``listKey``): its name as the document writes it, and its address if it has one."""
+
+    return f"{key_of(name)}{AT}{key_of(address)}" if key_of(address) else key_of(name)
+
+
+def _parts(key: Any) -> tuple[str, str]:
+    name, _, address = key_of(key).partition(AT)
+    return name, address
+
+
+def _address_of(facility: Mapping[str, Any]) -> str:
+    return str(facility.get("address") or "") or _parts(facility.get("listKey"))[1]
+
+
+def _plain_name(facility: Mapping[str, Any]) -> str:
+    """A facility's name without the address a shared name is shown with."""
+
+    name = clean(facility.get("name"))
+    for address in (facility.get("address"), _parts(facility.get("listKey"))[1]):
+        name = without_address(name, address)
+    return name
+
+
+def _may_be(one: str, other: str) -> bool:
+    """Whether two keys can be one site: the same name, and the same address unless one has none."""
+
+    (name, address), (its_name, its_address) = _parts(one), _parts(other)
+    return name == its_name and (not address or not its_address or same_address(address, its_address))
+
+
+def _left(facilities: Sequence[Mapping[str, Any]], out: Iterable[str]) -> list[Mapping[str, Any]]:
+    """The facilities without those named in ``out`` (keys): the one with that name and address, or the only one with the
+    name when one of the two has no address."""
+
+    left = list(facilities)
+    for key in out:
+        fits = [f for f in left if any(_may_be(key, list_key(name, _address_of(f))) for name in _names(f))]
+        same = [f for f in fits if place_of(_address_of(f)) == place_of(_parts(key)[1]) or same_address(_address_of(f), _parts(key)[1])]
+        if same or len(fits) == 1:
+            left = [f for f in left if not any(f is g for g in same or fits)]
+    return left
+
+
+def _names(facility: Mapping[str, Any]) -> tuple[str, str]:
+    """The names a facility goes by: the one its document gave it, and the one it has now."""
+
+    return _parts(facility.get("listKey"))[0], key_of(_plain_name(facility))
+
+
+def _match(listed: Mapping[str, Mapping[str, Any]], existing: Sequence[Mapping[str, Any]],
+           removed: Collection[str] = ()) -> tuple[dict[str, Mapping[str, Any]], set[str]]:
+    """The existing facility of each listed one, and the listed ones the reviewer removed. A facility is known by its name
+    (the one its document gave it, ``listKey``, before the one it has now) and its address. By the name alone only when
+    each side has one of that name and one of the two has no address: else what is stored for a site (its id, its share,
+    its grid region) could go to another. An existing facility is matched once."""
 
     out: dict[str, Mapping[str, Any]] = {}
     used: set[int] = set()
-    for field in ("listKey", "name"):
-        by: dict[str, list[int]] = {}
-        for i, facility in enumerate(existing):
-            if facility.get(field):
-                by.setdefault(key_of(facility[field]).split(AT)[0], []).append(i)
-        for near in (True, False):
-            for key, row in listed.items():
-                left = [] if key in out else [i for i in by.get(key_of(row["name"]), []) if i not in used]
-                found = next((i for i in left if not near or key_of(existing[i].get("listKey")) == key
-                              or same_address(existing[i].get("address"), row["address"])), None)
-                if found is not None:
-                    out[key] = existing[found]
-                    used.add(found)
-    return out
+    names = [_names(f) for f in existing]
+
+    def pairs(field: int, fits: Any) -> list[tuple[str, int]]:
+        return [(key, i) for key in listed if key not in out for i, f in enumerate(existing)
+                if i not in used and names[i][field] and names[i][field] == _parts(key)[0]
+                and fits(listed[key]["address"], _address_of(f))]
+
+    def take(found: list[tuple[str, int]], first: bool = False) -> None:
+        for key, i in found:
+            if key not in out and i not in used and (first or (
+                    sum(k == key for k, _ in found) == 1 and sum(j == i for _, j in found) == 1)):
+                out[key] = existing[i]
+                used.add(i)
+
+    for field in (0, 1):
+        take(pairs(field, lambda a, b: bool(a) and place_of(a) == place_of(b)), first=True)
+        take(pairs(field, same_address))
+    count = Counter(_parts(key)[0] for key in listed)
+    gone = {key for key in listed if key not in out and any(
+        _may_be(key, r) and (count[_parts(key)[0]] == 1 or (_parts(key)[1] and _parts(r)[1])) for r in removed)}
+    for field in (0, 1):
+        mine = Counter(name[field] for name in names)
+        take([(key, i) for key, i in pairs(field, lambda a, b: not a or not b) if key not in gone
+              and count[names[i][field]] == 1 and mine[names[i][field]] == 1])
+    return out, gone
 
 
-def _ids(keys: Sequence[str], matched: Mapping[str, Mapping[str, Any]],
-         existing: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+def _ids(keys: Sequence[str], matched: Mapping[str, Mapping[str, Any]], existing: Sequence[Mapping[str, Any]],
+         removed: Collection[str] = ()) -> dict[str, str]:
     """Each listed facility's id: a matched one keeps the id its placements are stored under; a new one is made from its
-    name, never one an existing facility has, and the same whatever order the documents list them in."""
+    name, never one an existing or a removed facility has (documents may still be placed on it), and the same whatever
+    order the documents list them in."""
 
     out: dict[str, str] = {}
-    taken = {slug(facility_anchor_id(dict(f))) for f in existing}
+    taken = {slug(facility_anchor_id(dict(f))) for f in existing} | {f"facility-{_slug(_parts(r)[0])}" for r in removed}
     given: set[str] = set()
     for key in keys:
         if key in matched and (anchor := facility_anchor_id(dict(matched[key]))) not in given:
             out[key] = anchor
             given.add(anchor)
     new = [k for k in keys if k not in out]
-    bases = Counter(f"facility-{_slug(k)}" for k in new)
+    bases = Counter(f"facility-{_slug(_parts(k)[0])}" for k in keys)
     for key in new:
-        base = facility_id = f"facility-{_slug(key)}"
+        base = facility_id = f"facility-{_slug(_parts(key)[0])}"
         if bases[base] > 1 or base in taken:
             facility_id = f"{base}-{_hash(key)}"
         n = 1
@@ -195,18 +260,27 @@ def _said_excluded(rows: Sequence[Mapping[str, Any]], exclusions: str | None) ->
     return said, unread
 
 
-def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]], int]:
-    """The facilities the rows name, and how many rows only repeat one. One name is one facility, but for rows that give it
-    different addresses: each address is a facility then, and a row with none says only that it is not left out."""
+def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]], int, list[dict[str, Any]]]:
+    """The facilities the rows name by ``list_key``, how many rows only repeat one, and those that could be more than one of
+    them (unread). A name is one facility at each address it is given with. A row with none is the one facility of that
+    name; it could not be read when there are several, or when the same document gives that name with an address in another
+    record. ``again``: a record of a row a table gave too, which never adds anything but that it is in."""
 
     by_name: dict[str, list[dict[str, Any]]] = {}
     repeated = 0
+    unclear: list[tuple[int, dict[str, Any]]] = []
     numbered = [{**row, "at": i} for i, row in enumerate(rows)]
-    for row in sorted(numbered, key=lambda r: not r["address"]):
+    for row in sorted(numbered, key=lambda r: -sum(map(bool, place_of(r["address"])))):  # the fullest address first
         sites = by_name.setdefault(key_of(row["name"]), [])
         same = [s for s in sites if not row["address"] or same_address(s["address"], row["address"])]
+        same = [s for s in same if place_of(s["address"]) == place_of(row["address"])] or same
         if not same:
             sites.append({**row, "accounts": list(row["accounts"]), "meters": list(row["meters"])})
+            continue
+        gap = row.get("record") and same[0]["address"] and not row["address"] and (
+            row["source"].get("document_id") == same[0]["source"].get("document_id"))
+        if not row.get("again") and (len(same) > 1 or gap):
+            unclear.append((row["at"], unread_row(", ".join(filter(None, (row["name"], row["address"]))), row["source"])))
             continue
         repeated += 1
         for kept in same:  # out only when a document leaves it out and none has it in
@@ -221,9 +295,9 @@ def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]
         kept["jv"] = kept["jv"] if kept["jv"] is not None else row["jv"]
         for numbers in ("accounts", "meters"):
             kept[numbers] += [n for n in row[numbers] if n not in kept[numbers]]
-    found = {name if len(sites) == 1 else f"{name}{AT}{key_of(s['address'])}":
-             {**s, "excluded": bool(s["excluded"]) and len(sites) == 1} for name, sites in by_name.items() for s in sites}
-    return dict(sorted(found.items(), key=lambda item: item[1]["at"])), repeated
+    found = {list_key(s["name"], s["address"]): {**s, "excluded": bool(s["excluded"]) and len(sites) == 1}
+             for sites in by_name.values() for s in sites}
+    return dict(sorted(found.items(), key=lambda item: item[1]["at"])), repeated, [r for _, r in sorted(unclear, key=lambda u: u[0])]
 
 
 def _by_file(unread: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -235,6 +309,18 @@ def _by_file(unread: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
         file["count"] += 1
         file["rows"] = [*file["rows"], row["text"]][:SHOWN_UNREAD]
     return list(out.values())
+
+
+def _name_apart(facilities: Iterable[dict[str, Any]], given: Mapping[str, int]) -> None:
+    """A name that more than one facility has shows the address its document gives it: the page does not show the address
+    itself. One the reviewer typed stays as they wrote it. ``given``: how many sites the documents give each name."""
+
+    named = [(f, _plain_name(f)) for f in facilities]
+    count = Counter(key_of(name) for _, name in named)
+    for facility, name in named:
+        if not facility.get("added") and key_of(name) == _parts(facility.get("listKey"))[0]:
+            shared = facility.get("address") and max(count[key_of(name)], given[key_of(name)]) > 1
+            facility["name"] = with_address(name, str(facility["address"])) if shared else name
 
 
 def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]], entities: Sequence[dict[str, Any]],
@@ -257,32 +343,36 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     in_tables = {(r["source"].get("document_id"), key_of(r["name"])) for r in tables if not r.get("unread")}
     unread = [r for r in [*records, *tables] if r.get("unread") and not (r in records and r["source"].get("document_id") in as_tables)]
     listed_rows = []
-    for row in (r for r in [*records, *tables] if not r.get("unread")):
-        if row["excluded"] is None:
-            again = (row["source"].get("document_id"), key_of(row["name"])) in in_tables
-            # another document names it and does not leave it out
-            row = {**row, "address": ""} if again else {**row, "excluded": False}
-        listed_rows.append(row)
-    merged, repeated = _merged(listed_rows or entities)
+    for row in (r for r in records if not r.get("unread")):
+        again = (row["source"].get("document_id"), key_of(row["name"])) in in_tables
+        if again:
+            row = {**row, "address": "", "again": True}
+        elif row["excluded"] is None:  # another document names it and does not leave it out
+            row = {**row, "excluded": False}
+        listed_rows.append({**row, "record": True})
+    listed_rows += [r for r in tables if not r.get("unread")]
+    merged, repeated, unclear = _merged(listed_rows or entities)
+    unread += unclear
     said, not_read = _said_excluded([r for r in merged.values() if r["excluded"]], exclusions)
     unread += not_read
     for row in merged.values():
-        row["excluded"] = row["excluded"] and not unread and key_of(row["name"]) in said
+        row["excluded"] = row["excluded"] and not unread and not unread_documents and key_of(row["name"]) in said
     # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
     says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
                   for k, r in merged.items())
     signature = hashlib.sha256(json.dumps(says).encode()).hexdigest()[:16]
-    added = {key_of(f.get(k)) for f in existing if f.get("added") for k in ("listKey", "name")}
+    added = [list_key(name, _address_of(f)) for f in existing if f.get("added")
+             for name in _names(f)]
     for key, row in merged.items():  # one the reviewer added is in, whatever a document says
-        row["excluded"] = row["excluded"] and not added & {key, key_of(row["name"])}
+        row["excluded"] = row["excluded"] and not any(_may_be(key, a) for a in added)
     left_out = [{"name": r["name"], "reason": r["reason"], "source": r["source"]} for r in merged.values() if r["excluded"]]
 
     listed = {k: r for k, r in merged.items() if not r["excluded"]}
-    mine = _match(listed, existing)
-    gone = {key_of(k) for k in removed} - set(mine)
+    matched, gone = _match(listed, [*existing, *earlier], removed)
     listed = {k: r for k, r in listed.items() if k not in gone}
-    matched = {**_match({k: r for k, r in listed.items() if k not in mine}, earlier), **mine}
-    ids_of = _ids(list(listed), matched, [*existing, *earlier])
+    # One that is in the list again is no longer removed.
+    still = {key_of(r) for r in removed if not any(_may_be(r, k) and (_parts(k)[1] or not _parts(r)[1]) for k in listed)}
+    ids_of = _ids(list(listed), matched, [*existing, *earlier], still)
     facilities: list[dict[str, Any]] = []
     for key, row in listed.items():
         old = matched.get(key) or {}
@@ -290,11 +380,13 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
                                                      ids.KINDS[ids.ACCOUNT][0], ids.KINDS[ids.METER][0],
                                                      "address") if old.get(k) not in (None, "", [])}
         # A name that is not the one the document gave is the reviewer's.
-        renamed = old.get("listKey") and str(old.get("name") or "").strip() and key_of(old["name"]) != old["listKey"].split(AT)[0]
+        renamed = old.get("listKey") and _plain_name(old) and key_of(_plain_name(old)) != _parts(old["listKey"])[0]
         entry.update({"facilityId": ids_of[key], "name": old["name"] if renamed else row["name"], "listKey": key,
                       "source": row["source"]})
         if row["address"]:
             entry["address"] = row["address"]
+        elif entry.get("address"):  # a document that leaves the address out does not take it away
+            entry["listKey"] = list_key(row["name"], entry["address"])
         for kind, numbers in ((ids.ACCOUNT, row["accounts"]), (ids.METER, row["meters"])):
             if numbers:
                 entry[ids.KINDS[kind][0]] = numbers[:ids.MAX_PER_FACILITY]
@@ -306,11 +398,11 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     if facilities or left_out:  # with nothing from the documents there is no list to suggest, and the reviewer's stands
         used = {id(f) for f in matched.values()}
         facilities += [dict(f) for f in existing if f.get("added") and id(f) not in used]
-        out = {*gone, *(k for k, r in merged.items() if r["excluded"])}
+        stay = _left([f for f in accepted if not f.get("added") and id(f) not in used], [k for k, r in merged.items() if r["excluded"]])
         # With a ``listKey``, so that a removal is remembered for one typed in before the lists too.
-        facilities += [{**f, "listKey": f.get("listKey") or key_of(f["name"])} for f in accepted if not f.get("added")
-                       and id(f) not in used and not out & {key_of(f.get("listKey")), key_of(f["name"])}]
-    return {"signature": signature, "facilities": facilities, "excluded": left_out, "removed": sorted(gone),
+        facilities += [{**f, "listKey": f.get("listKey") or list_key(_plain_name(f), f.get("address"))} for f in stay]
+    _name_apart(facilities, Counter(_parts(k)[0] for k in merged))
+    return {"signature": signature, "facilities": facilities, "excluded": left_out, "removed": sorted(still),
             "repeated": repeated, "unread": len(unread), "unread_rows": _by_file(unread), "unread_documents": [dict(d) for d in unread_documents],
             "documents": sorted({str(r["source"].get("document_id")) for r in listed_rows}),
             "names_only": bool(facilities) and not listed_rows}
@@ -334,9 +426,11 @@ def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
                 "removed": (accepted_of(settings) or {}).get("removed") or []}
     edited = [f for f in draft.get("facilities") or [] if isinstance(f, dict)]
     held = {facility_anchor_id(e) for e in edited}
+    before = {key_of(r) for r in (accepted_of(settings) or {}).get("removed") or []}
+    taken_out = [r for r in draft.get("removed") or [] if key_of(r) not in before]  # from the waiting list
     return {"existing": edited, "removed": draft.get("removed") or [],
             "earlier": [f for f in current if facility_anchor_id(f) not in held],
-            "accepted": [f for f in agreed if facility_anchor_id(f) not in held]}
+            "accepted": _left([f for f in agreed if facility_anchor_id(f) not in held], taken_out)}
 
 
 # --- what waits for Accept -------------------------------------------------------------------------------------------
@@ -443,8 +537,12 @@ def merge_save(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
         current = [f for f in before.get("facilities") or [] if isinstance(f, dict)]
         out["facilities"] = _with_keys(changed["facilities"], current)
         if accepted := accepted_of(before):
-            kept = {key_of(f.get(k)) for f in out["facilities"] for k in ("listKey", "name")}
-            gone = {*(accepted.get("removed") or []), *(f["listKey"] for f in current if f.get("listKey"))} - kept
+            known = {facility_anchor_id(f) for f in current}
+            gone = {*(accepted.get("removed") or []), *(f["listKey"] for f in current if f.get("listKey"))}
+            for f in out["facilities"]:  # one that is there, or typed in again
+                again = facility_anchor_id(f) not in known
+                gone -= {g for g in gone for name in _names(f) if _may_be(g, list_key(name, _address_of(f))) and (
+                    again or bool(_parts(g)[1]) == bool(_address_of(f)))}
             out[ACCEPTED_KEY] = {**accepted, "removed": sorted(gone)}
     if DRAFT_KEY in changed:
         out.pop(DRAFT_KEY, None)
@@ -462,6 +560,6 @@ def _with_keys(facilities: Iterable[Mapping[str, Any]], current: Iterable[Mappin
     for facility in facilities:
         old = before.get(str(facility.get("facilityId") or "")) or {}
         key = old.get("listKey") or facility.get("listKey") or (
-            key_of(old.get("name")) if key_of(facility.get("name")) != key_of(old.get("name")) and not old.get("added") else "")
+            list_key(_plain_name(old), old.get("address")) if key_of(facility.get("name")) != key_of(old.get("name")) and not old.get("added") else "")
         out.append({**facility, **({"listKey": key} if key else {})})
     return out

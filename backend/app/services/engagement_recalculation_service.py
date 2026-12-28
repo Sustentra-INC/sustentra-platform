@@ -89,6 +89,7 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     superseded_ids,
     to_date as _date,
     to_number as _number,
+    with_address,
 )
 from backend.app.services.facility_identifiers import clean_account, validate_numbers
 from backend.app.services.refrigerant_extractor import DISPOSAL, INSTALLATION, service_type_of
@@ -536,6 +537,28 @@ def validate_facilities(value: Any) -> None:
                 raise ValueError(f"facility {facility.get('name')!r}: unknown eGRID subregion {region!r}") from exc
 
 
+def facility_labels(facilities: list[dict[str, Any]]) -> dict[str, str]:
+    """One label for each facility, by its id: the name, and for facilities that share one the name with the address, or a
+    number when that does not tell them apart. Figures are added up by it, so two facilities are never one."""
+
+    def key(text: Any) -> str:
+        return " ".join(str(text or "").split()).casefold()
+
+    shared = Counter(key(f["name"]) for f in facilities)
+    taken = set(shared)
+    out: dict[str, str] = {}
+    for facility in facilities:
+        name, address = str(facility["name"]), str(facility.get("address") or "").strip()
+        label, n = name, 1
+        if shared[key(name)] > 1:
+            label = with_address(name, address) if address else name
+            while key(label) in taken:
+                label, n = f"{name} ({n})", n + 1
+            taken.add(key(label))
+        out[facility_anchor_id(facility)] = label
+    return out
+
+
 def setup_facilities(settings: dict[str, Any] | None) -> list[dict[str, Any]]:
     raw = (settings or {}).get("facilities") or []
     return [f for f in raw if isinstance(f, dict) and f.get("name")]
@@ -649,6 +672,7 @@ class EngagementRecalculationService:
         self._reference = reference
         # Set per recalculation: the engagement's Setup facilities and document decisions.
         self._facilities: list[dict[str, Any]] = []
+        self._labels: dict[str, str] = {}
         self._company: str | None = None
         self._decisions: dict[str, dict[str, Any]] = {}
         # Set per recalculation, for the calculation lines.
@@ -865,6 +889,13 @@ class EngagementRecalculationService:
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))
+        self._labels = facility_labels(self._facilities)
+        for facility in self._facilities:  # what was entered by the facility's name holds for each one with that name
+            name, label = facility["name"], self._label_of(facility)
+            if name in inputs.grid_regions:
+                inputs.grid_regions.setdefault(label, inputs.grid_regions[name])
+            if name in inputs.steam_heat_content:
+                inputs.steam_heat_content.setdefault(label, inputs.steam_heat_content[name])
         self._company = engagement.get("client_name")
         self._decisions = decisions
         self._ledger = Ledger()
@@ -2305,7 +2336,7 @@ class EngagementRecalculationService:
             quantity, unit = amount
             mwh = quantity / 1000 if unit == "kWh" else quantity
             setup = self._setup_facility(record)
-            key = setup["name"] if setup else " ".join(
+            key = self._label_of(setup) if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
             picked = self._source_for(record, "electricity", "purchased_electricity", inputs)
             entry = facilities.setdefault(key, {"mwh": 0.0, "documents": [], "address": record.best("service_address"),
@@ -2434,7 +2465,7 @@ class EngagementRecalculationService:
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
                 lacking[source] = factor_source
             setup = self._setup_facility(record)
-            facility = setup["name"] if setup else " ".join(
+            facility = self._label_of(setup) if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
             amount = self._quantity(record, thermal=True)
             if amount is None:
@@ -2732,7 +2763,7 @@ class EngagementRecalculationService:
             return None
         setup = self._setup_facility(record)
         if setup:
-            facility = setup["name"]
+            facility = self._label_of(setup)
         elif record.best("facility_name"):
             facility = " ".join(str(record.best("facility_name")).split())
         elif record.best("service_address"):  # no site name: the address says where, and Setup does not list it
@@ -2788,6 +2819,11 @@ class EngagementRecalculationService:
                                            and record.fields[counted_field].status in REVIEWED else "not_accepted"),
                               rejected=(counted_field in record.fields
                                         and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
+
+    def _label_of(self, setup: dict[str, Any]) -> str:
+        """What a facility's bills are added up under: its name, or for one that shares its name its own label."""
+
+        return self._labels.get(facility_anchor_id(setup)) or str(setup["name"])
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""

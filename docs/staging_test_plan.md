@@ -69,6 +69,7 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
    region and share; its address, account and meter numbers are kept but not shown.
    Add a note under the table and upload it again: the box says "1 row in Sites.xlsx could
    not be read: ..." with its text, and no facility is excluded until the file is fixed.
+   Give two sites the same name in different cities: both are listed, each with its address in the name.
 4. Accept the consolidation approach, set each facility's grid region, and accept the list.
    Reload: the list is still there. Change a grid region that was set, rename a facility and use "Add a facility":
    each is saved and the box asks for Accept again. Refresh the page by its link: the box still opens.

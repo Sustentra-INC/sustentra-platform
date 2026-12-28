@@ -874,6 +874,44 @@ def test_a_facility_has_one_grid_region_its_own_before_a_choice_saved_earlier(
     assert location["total_co2e_t"] == alone["categories"]["purchased_electricity_location_based"]["total_co2e_t"]
 
 
+KENT_ADDRESS, ST_LOUIS_ADDRESS = "12 Dock Rd, Kent, WA 98032", "9 Main St, St. Louis, MO 63101"
+
+
+def _two_with_one_name(kent_first: bool, *, addresses: bool = True, regions: bool = True, **settings: Any) -> dict[str, Any]:
+    store = FakeStore()
+    bills = [("KENT", 1000, KENT_ADDRESS), ("STL", 2000, ST_LOUIS_ADDRESS)]
+    for name, mwh, address in bills if kent_first else bills[::-1]:
+        store.add_document(name, "CT-S2-ELEC", [_elec(mwh, "Warehouse", address)])
+    facilities = [{"facilityId": "F1", "name": "Warehouse", "address": KENT_ADDRESS, "gridRegion": "NWPP"},
+                  {"facilityId": "F2", "name": "Warehouse", "address": ST_LOUIS_ADDRESS, "gridRegion": "SRMW"}]
+    chosen = {"KENT": {"facilityId": "F1"}, "STL": {"facilityId": "F2"}}
+    kept = [{k: v for k, v in f.items() if (addresses or k != "address") and (regions or k != "gridRegion")} for f in facilities]
+    return _service(store).recalculate(_engagement(facilities=kept, **settings), _own, chosen)
+
+
+@pytest.mark.parametrize("kent_first", [True, False])
+@pytest.mark.parametrize("addresses", [True, False])
+def test_two_facilities_with_one_name_are_added_up_apart(kent_first: bool, addresses: bool) -> None:
+    result = _two_with_one_name(kent_first, addresses=addresses)
+    location = result["categories"]["purchased_electricity_location_based"]
+    kent, st_louis = (("Warehouse (12 Dock Rd, Kent, WA 98032)", "Warehouse (9 Main St, St. Louis, MO 63101)") if addresses
+                      else ("Warehouse (1)", "Warehouse (2)"))
+    assert {line["key"]: round(sum(t * location["gwp"][gas]["value"] for gas, t in line["mass_t"].items()), 2) for line in location["lines"]} == {kent: 288.18, st_louis: 1131.30}
+    assert sum(location["total_co2e_t"].values()) == pytest.approx(1419.48, abs=0.01)
+    assert {i["fuel"]: (i["grid_region"], i["quantity"]) for i in location["details"]["inputs"]} == {
+        kent: ("NWPP", 1000), st_louis: ("SRMW", 2000)}
+    lines = {line["facility_id"]: line["results"]["total_co2e_t"] for line in result["calculation_lines"] if line["results"]}
+    assert {k: round(v, 2) for k, v in lines.items()} == {"F1": 288.18, "F2": 1131.30}
+    assert result["needs_input"] == [] and result["quality_checks"] == []
+
+
+def test_a_choice_saved_by_name_earlier_holds_for_each_facility_with_that_name() -> None:
+    result = _two_with_one_name(True, addresses=False, regions=False, recalculation={"grid_regions": {"Warehouse": "NWPP"}})
+    location = result["categories"]["purchased_electricity_location_based"]
+    assert [(i["grid_region"], i["grid_region_source"]) for i in location["details"]["inputs"]] == [
+        ("NWPP", "chosen under Recalculation inputs")] * 2 and result["needs_input"] == []
+
+
 # --- review findings: records that would net a negative or vanish silently --------------------
 def test_refrigerant_records_that_cannot_be_right_are_asked_about_not_netted() -> None:
     store = FakeStore()

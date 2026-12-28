@@ -111,7 +111,7 @@ def test_no_site_of_a_real_workbook_is_lost(tmp_path: Path) -> None:
         "More sites": [["Plant", "Address"], ["Troy", "6 A St"]]})
     grid = facility_tables.grid_of(ParserService().parse_document(path, "D", "R"))
     found = facility_list.suggest([], facility_tables.from_grid(grid, "D", path.name, is_list=True), [])
-    assert [f["name"] for f in found["facilities"]] == ["Kent JV", "* Kent plant", "As of Right Mall", "Source: Boise", "Warehouse", "Warehouse"]
+    assert [f["name"] for f in found["facilities"]] == ["Kent JV", "* Kent plant", "As of Right Mall", "Source: Boise", "Warehouse (3 A St)", "Warehouse (4 A St)"]
     assert found["unread_rows"] == [{"file_name": "Sites.xlsx", "count": 6, "rows": ["Site, Address, Type, Site, Address", "Month, kWh", "January, 100"]}]
     assert [e["text"] for e in facility_tables.from_grid(grid, "D", path.name, is_list=True) if e.get("unread")][3:] == [
         "Reno Depot, 5 A St", "Plant, Address", "Troy, 6 A St"]
@@ -128,3 +128,28 @@ def test_the_cell_a_csv_facility_came_from(tmp_path: Path) -> None:
     path.write_text("Facility list\n\nSite,Address\nDover Plant,1 Mill Rd\n")
     grid = facility_tables.grid_of(ParserService().parse_document(path, "D", "R"))
     assert facility_tables.from_grid(grid, "D", "sites.csv")[0]["source"]["source_reference"] == {"sheet_name": None, "cell_or_range": "A4"}
+
+
+@pytest.mark.parametrize(("hidden", "rows", "unread"), [
+    ("Old sites", [["Site", "Address"], ["Reno Depot", "3 Mill Rd, Reno NV"]], ["Hidden sheet Old sites"]),
+    ("Months", [["Month", "kWh"], ["January", 12]], []),
+])
+def test_a_hidden_sheet_of_a_real_workbook_is_said_when_it_looks_like_a_facility_list(
+        tmp_path: Path, hidden: str, rows: Rows, unread: list[str]) -> None:
+    path = tmp_path / "Sites.xlsx"
+    book = openpyxl.Workbook()
+    for name, cells in (("Sites", [["Site", "Address", "Status"], ["Dover Plant", "1 Mill Rd", "In scope"], ["Salem Plant", "2 Mill Rd", "Out of scope"]]),
+                        (hidden, rows)):
+        sheet = book.create_sheet(name)
+        for row in cells:
+            sheet.append(row)
+    book.remove(book.worksheets[0])
+    book[hidden].sheet_state = "hidden"
+    book.save(path)
+    parsed = ParserService().parse_document(path, "D", "R")
+    entries = facility_tables.from_grid(facility_tables.grid_of(parsed), "D", path.name, is_list=True)
+    entries += facility_tables.hidden_lists(parsed, "D", path.name, True)
+    found = facility_list.suggest([], entries, [], [])
+    assert [row for group in found["unread_rows"] for row in group["rows"]] == unread
+    # the hidden sheet could change what is out of scope, so nobody is left out while it is not read
+    assert [f["name"] for f in found["facilities"]] == (["Dover Plant", "Salem Plant"] if unread else ["Dover Plant"])

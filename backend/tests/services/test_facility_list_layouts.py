@@ -90,7 +90,8 @@ def test_a_clear_status_leaves_the_facility_out(header: str, kent: str, reno: st
     ("Included or Excluded?", "E"), ("Excluded?", "No"), ("Excluded?", "FALSE"), ("Excluded?", "Yes, for now"),
 ])
 def test_a_status_about_something_else_or_unclear_keeps_the_facility(header: str, reno: str) -> None:
-    check({"Sites": [[*H, header], [*K, ""], [*R, reno]]}, [KENT, RENO], [])
+    own = "site" in header.lower()  # a header we do not know with "site" in it: the cell may name another one
+    check({"Sites": [[*H, header], [*K, ""], [*R, reno]]}, [KENT] if own else [KENT, RENO], [], int(own))
 
 
 @pytest.mark.parametrize(("headers", "values"), [
@@ -130,7 +131,7 @@ def test_whose_inventory_it_is(client: str | None, start: date | None, end: date
 
 
 def test_a_table_with_two_rows_for_a_facility_has_no_status_about_facilities() -> None:
-    check({"Sites": [[*H, "Status"], [*K, "Included"], [*K, "Excluded"], [*R, "Excluded"]]}, [KENT, RENO], [])
+    check({"Sites": [[*H, "Status"], [*K, "Included"], [*K, "Excluded"], [*R, "Excluded"]]}, [KENT, RENO], [], 1)
 
 
 @pytest.mark.parametrize("above", [
@@ -191,7 +192,7 @@ def test_nobody_is_left_out_while_a_row_is_unread() -> None:
 
 
 def test_a_table_not_directly_under_the_heading_is_not_its_table() -> None:
-    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [KENT], [])
+    check({"Sites": [["Excluded sites"], ["As of December 2025"], H, K]}, [KENT], [], 1)
     check({"Sites": [["Excluded sites"], [], H, K]}, [KENT], [])
     check({"Sites": [H, K, ["Excluded sites"], ["North America"], R]}, [KENT, "North America", RENO], [], 1)
 
@@ -276,7 +277,8 @@ def test_new_ids_do_not_depend_on_the_order_of_the_rows() -> None:
 def test_a_match_by_the_documents_name_comes_before_one_by_the_edited_name() -> None:
     old = {"facilityId": "F1", "name": "Kent Plant", "listKey": "kent cannery", "gridRegion": "NWPP"}
     found = read({"Sites": [H, ["Kent Plant", "b"], K]}, [old])["facilities"]
-    assert [(f["facilityId"], f["listKey"]) for f in found] == [("facility-kent-plant", "kent plant"), ("F1", "kent cannery")]
+    assert [(f["facilityId"], f["listKey"]) for f in found] == [
+        ("facility-kent-plant", "kent plant @@ b"), ("F1", "kent cannery @@ 12 dock rd")]
     assert "gridRegion" not in found[0] and found[1]["gridRegion"] == "NWPP"
 
 
@@ -285,7 +287,7 @@ def test_a_name_the_reviewer_edited_stays_when_the_documents_change() -> None:
            {"facilityId": "F2", "name": "reno depot", "listKey": "reno depot"}]
     found = read({"Sites": [H, [KENT, "new address"], R]}, old)["facilities"]
     assert [(f["facilityId"], f["name"], f["listKey"]) for f in found] == [
-        ("F1", "Kent Main", "kent cannery"), ("F2", RENO, "reno depot")]
+        ("F1", "Kent Main", "kent cannery @@ new address"), ("F2", RENO, "reno depot @@ 9 port way")]
 
 
 # --- size and state ----------------------------------------------------------------------------------------------------
