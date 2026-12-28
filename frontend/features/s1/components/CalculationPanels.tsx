@@ -995,13 +995,13 @@ export function panelIds(lines: CalculationLine[], unplaced: CalcUnplaced[] = []
   return panelsOf(lines, unplaced).map((p) => p.id);
 }
 
-/** What stands in the panel's header beside its totals: its notes button, and where the reported total was read. */
-export function panelHeader(id: string, lines: CalculationLine[], unplaced: CalcUnplaced[], comparisons: RecalcComparison[]): { tools: ReactNode; reportedFrom: string | null } | null {
-  const panel = panelsOf(lines, unplaced).find((p) => p.id === id);
-  if (!panel) return null;
-  const source = comparisons.find((c) => c.key === panel.comparisonKey)?.reported_source;
+/** What stands in the header beside its totals: the panel's notes button (with several panels, each has its own), and where the reported total was read. */
+export function panelHeader(ids: string[], lines: CalculationLine[], unplaced: CalcUnplaced[], comparisons: RecalcComparison[]): { tools: ReactNode; reportedFrom: string | null } | null {
+  const panels = panelsOf(lines, unplaced).filter((p) => ids.includes(p.id));
+  if (!panels.length) return null;
+  const source = comparisons.find((c) => panels.some((p) => p.comparisonKey === c.key))?.reported_source;
   return {
-    tools: <NoteButton target={{ type: "verification_block", key: panel.noteKey }} name={panel.title} />,
+    tools: panels.length === 1 ? <NoteButton target={{ type: "verification_block", key: panels[0].noteKey }} name={panels[0].title} /> : null,
     reportedFrom: source?.document
       ? reportedSourceWords(source.document) +
         (source.excluded ? ` \u00b7 ${source.excluded}` : source.used === "manual" && source.differs ? " (the figure entered differs)" : "")
@@ -1040,8 +1040,8 @@ export function CalculationPanels({
   engagementId?: string;
   /** Called after a reviewer decision on a line's working is saved, so the recalculation is fetched again. */
   onDecided?: () => void;
-  /** The panel to draw, open: "stationary", "mobile", "fugitive", "steam" or "purchased_energy:electricity". */
-  only: string;
+  /** The panels to draw, open: "stationary", "mobile", "fugitive", "steam", or one "purchased_energy:<type>" per energy type on the row. */
+  only: string[];
   /** The Total row's figures, so the drawer's Total is the row's own (the scope table's). */
   totals?: { reported: number | null; recomputed: number | null; difference: number | null };
   lines: CalculationLine[];
@@ -1070,7 +1070,7 @@ export function CalculationPanels({
   // The drawer opens its first line that differs (or the first), as the reviewer's next click anyway.
   const [openLine, setOpenLine] = useState<string | null>(() => {
     if (focused) return focused.key;
-    const own = lines.filter((l) => panels.some((p) => p.id === only && belongs(l, p)) && l.category !== "biogenic");
+    const own = lines.filter((l) => panels.some((p) => only.includes(p.id) && belongs(l, p)) && l.category !== "biogenic");
     return (own.find((l) => l.status === "above") ?? own[0])?.key ?? null;
   });
   const focusRef = useRef<HTMLTableRowElement | null>(null);
@@ -1085,17 +1085,17 @@ export function CalculationPanels({
     if (openLine && openLine === focusLineKey) focusRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [openLine, focusLineKey]);
 
-  const shown = panels.filter((p) => p.id === only);
+  const shown = panels.filter((p) => only.includes(p.id));
   if (!shown.length) return null;
+  const head = comparisons.find((c) => shown.some((p) => p.comparisonKey === c.key));
 
   return (
-    <section className="s1-cp" aria-label={`${shown[0].title} by line`}>
+    <section className="s1-cp" aria-label={`${shown.map((p) => p.title).join(", ")} by line`}>
       {shown.map((panel) => {
         // Biogenic lines sit in the panel they count toward, after the others, under their own heading.
         const own = lines.filter((l) => belongs(l, panel));
         const panelLines = [...own.filter((l) => l.category !== "biogenic"), ...own.filter((l) => l.category === "biogenic")];
         const panelUnplaced = unplaced.filter((u) => belongs(u, panel));
-        const head = comparisons.find((c) => c.key === panel.comparisonKey);
         const status = comparisonStatus(head);
         const reported = totals ? totals.reported : (head?.reported ?? null);
         const recomputed = totals ? totals.recomputed : (head?.recalculated ?? null);
@@ -1105,6 +1105,12 @@ export function CalculationPanels({
         const cols = claire ? 5 : 8;
         return (
           <div key={panel.id} className="s1-cp-cat">
+            {shown.length > 1 ? (
+              <div className="s1-cp-cat__head">
+                <h3>{panel.title}</h3>
+                <NoteButton target={{ type: "verification_block", key: panel.noteKey }} name={panel.title} />
+              </div>
+            ) : null}
             <div className={`s1-vw-scroll s1-cp-scroll${panelLines.some((l) => l.key === openLine) ? " is-expanded" : ""}`}>
               <table className="s1-vw-table s1-cp-lines">
                 <thead>
@@ -1230,7 +1236,8 @@ export function CalculationPanels({
                         : null}
                     </>
                   ) : null}
-                  {claire ? null : (
+                  {/* The row's own total, once, under the last of its panels. */}
+                  {claire || panel !== shown[shown.length - 1] ? null : (
                   <tr className="s1-vw-total">
                     <td colSpan={3}>Total</td>
                     <td className="s1-vw-num">{reported === null ? "" : formatGasTonnes(reported)}</td>

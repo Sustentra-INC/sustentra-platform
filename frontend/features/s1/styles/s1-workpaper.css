@@ -3737,6 +3737,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Calculation lines in the Verification panel (backend mode). */
 .s1-cp { display: flex; flex-direction: column; gap: var(--sp-3); }
 .s1-cp-cat { --vw-tone: var(--chart-3); }
+.s1-cp-cat__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-2); }
+.s1-cp-cat__head h3 { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-cp-scroll { max-height: 32rem; overflow: auto; }
 .s1-cp-lines th { position: sticky; top: 0; z-index: 1; background: var(--sf-card); }
 .s1-cp-expanded > td { padding: 0; background: var(--sf-page); }

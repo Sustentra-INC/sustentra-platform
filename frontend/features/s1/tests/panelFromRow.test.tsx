@@ -10,8 +10,10 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 
 import type { CalculationLine, CalcUnplaced, Recalculation } from "../api/recalculation";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
+import { NotesContext, type NotesApi } from "../components/Notes";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { useVerificationStore } from "../verification/verificationStore";
+import { summaryKey } from "../api/comments";
 import calcLines from "./fixtures/calculationLines.json";
 import liveExample from "./fixtures/recalculationLive.json";
 
@@ -40,8 +42,11 @@ async function show(lines: CalculationLine[], props: { focusLineKey?: string; un
   }
   server.result = result;
   const store = renderHook(() => useVerificationStore()).result.current;
+  const counts = new Map([[summaryKey({ target_type: "verification_block", target_key: "purchased_energy:solar contract" }), 2]]);
   const screenFor = (focusLineKey?: string) => (
+    <NotesContext.Provider value={{ api: {} as NotesApi, counts, me: { userId: "u", isAdmin: false }, onChanged: () => {} }}>
     <BackendVerificationResults engagement={{ ...engagementConfig, engagementId: result.engagement_id }} store={store} onSaveInputs={async () => {}} onError={() => false} focusLineKey={focusLineKey} />
+    </NotesContext.Provider>
   );
   const view = render(screenFor(props.focusLineKey));
   const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
@@ -90,5 +95,53 @@ describe("the calculation is in the right-hand panel only (V1)", () => {
     expect(within(drawer()).getByRole("button", { name: /^Mill/ })).toBeTruthy();
     fireEvent.click(within(drawer()).getByRole("button", { name: /Not on a calculation line · 1/ }));
     expect(drawer().textContent).toContain("Loose bill");
+  });
+
+  const SOLAR = line({ key: "s2:purchased_energy:solar-contract:fac-stl", level2: "Solar contract", level2_key: "solar contract", label: "St Louis Plant", results: { ...structuredClone(ELECTRICITY.results!), total_co2e_t: 1131.3 } });
+
+  it("draws every energy type of the Electricity row, each with its name and Note button, and opens a link to the second (B3)", async () => {
+    const { focus } = await show([ELECTRICITY, SOLAR], { focusLineKey: SOLAR.key });
+    const own = within(drawer());
+    expect(own.getByRole("button", { name: /^St Louis Plant/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(own.getByRole("button", { name: new RegExp(`^${ELECTRICITY.label}`) }).getAttribute("aria-expanded")).toBe("false");
+    for (const name of ["Scope 2 › Purchased electricity", "Scope 2 › Purchased solar contract"]) expect(own.getByRole("heading", { name })).toBeTruthy();
+    expect(own.getAllByRole("button", { name: "Add a note on Scope 2 › Purchased electricity" })).toHaveLength(1);
+    expect(own.getAllByRole("button", { name: "2 notes on Scope 2 › Purchased solar contract" })).toHaveLength(1); // a note saved before
+    expect(drawer().querySelectorAll(".s1-cp-lines > tbody > .s1-vw-total")).toHaveLength(1); // the row's own total, once, under all its lines
+    focus(ELECTRICITY.key);
+    expect(own.getByRole("button", { name: new RegExp(`^${ELECTRICITY.label}`) }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("lists on a row's panel every line that counts on it", async () => {
+    const all = [...LINES, FUGITIVE, STEAM, SOLAR, line({ key: "s2:purchased_energy:wind:fac-1", level2: "Wind", level2_key: "wind", label: "Wind site" }),
+      ...["Heating", "Cooling"].map((name) => line({ key: `s2:purchased_energy:${name}:fac-1`, level2: name, level2_key: name.toLowerCase(), label: `${name} site` }))];
+    const { focus } = await show(all, { focusLineKey: all[0].key });
+    const listed = () => [...drawer().querySelectorAll(".s1-cp-lines tr.s1-vw-row .s1-vw-rowbtn")].map((b) => b.textContent!.split(" · ")[0]);
+    const seen: string[] = [];
+    for (const l of all) {
+      focus(l.key);
+      expect(listed(), l.key).toContain(l.label);
+      expect(drawer().querySelector(`.s1-cp-lines [aria-expanded="true"]`)!.textContent, l.key).toContain(l.label);
+      seen.push(...listed());
+    }
+    expect(new Set(seen)).toEqual(new Set(all.map((l) => l.label)));
+  });
+
+  it("gives the keyboard focus back to the row when the panel closes", async () => {
+    const { boxes } = await show([FUGITIVE, STEAM], { empty: true });
+    for (const close of [() => fireEvent.click(within(drawer()).getByRole("button", { name: "Close calculation" })), () => fireEvent.keyDown(window, { key: "Escape" })]) {
+      const row = within(boxes).getByRole("button", { name: "Fugitive emissions" });
+      fireEvent.click(row);
+      within(drawer()).getByRole("button", { name: "Close calculation" }).focus();
+      close();
+      expect(drawer()).toBeNull();
+      expect(document.activeElement).toBe(row);
+    }
+  });
+
+  it("says a figure that is not there is not calculated", async () => {
+    const { boxes } = await show([FUGITIVE], { empty: true });
+    fireEvent.click(within(boxes).getByRole("button", { name: "Fugitive emissions" }));
+    expect(drawer().querySelector(".s1-vw-summary")!.textContent).toContain("Recomputed Not calculated");
   });
 });

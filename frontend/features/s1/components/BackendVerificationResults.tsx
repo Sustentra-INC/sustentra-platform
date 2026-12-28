@@ -61,10 +61,10 @@ function rowOfCategory(category: string): string | null {
   return energy ? `s2l-${energy[1]}` : null;
 }
 
-/** The calculation panel a Results row opens, by its lines (and records on no line); null when it has none. */
-function panelOfRow(row: string, lines: CalculationLine[], unplaced: CalcUnplaced[]): string | null {
+/** The calculation panels a Results row opens, by its lines (and records on no line): one per energy type on the row. */
+function panelsOfRow(row: string, lines: CalculationLine[], unplaced: CalcUnplaced[]): string[] {
   const own = (l: CalculationLine | CalcUnplaced) => rowOfLine(l) === row;
-  return panelIds(lines.filter(own), unplaced.filter(own))[0] ?? null;
+  return panelIds(lines.filter(own), unplaced.filter(own));
 }
 
 /**
@@ -327,13 +327,13 @@ export function BackendVerificationResults({
       opens={new Set([...openLines, ...unplaced].map(rowOfLine))}
       focus={focused ? { row: rowOfLine(focused), key: focused.key } : undefined}
       lineHead={(line) => {
-        const only = panelOfRow(line.id, openLines, unplaced);
-        return only ? panelHeader(only, openLines, unplaced, result.comparisons) : null;
+        const only = panelsOfRow(line.id, openLines, unplaced);
+        return only.length ? panelHeader(only, openLines, unplaced, result.comparisons) : null;
       }}
       lineDetail={(line, tools) => {
-        const only = panelOfRow(line.id, openLines, unplaced);
+        const only = panelsOfRow(line.id, openLines, unplaced);
         // No line (and no unplaced record) in this panel: the drawer keeps its facility table.
-        if (!only) return null;
+        if (!only.length) return null;
         const reported = lineReported(line);
         const recomputed = lineRecomputed(line);
         return (
@@ -342,7 +342,7 @@ export function BackendVerificationResults({
             totals={{ reported, recomputed, difference: reported === null || recomputed === null ? null : recomputed - reported }}
             {...calculationProps}
             focusLineKey={focused && rowOfLine(focused) === line.id ? focused.key : undefined}
-            onRegisterFinding={only === "stationary" && tools.registerFinding ? () => tools.registerFinding?.() : undefined}
+            onRegisterFinding={only[0] === "stationary" && tools.registerFinding ? () => tools.registerFinding?.() : undefined}
           />
         );
       }}

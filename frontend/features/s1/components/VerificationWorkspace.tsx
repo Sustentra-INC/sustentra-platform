@@ -179,10 +179,14 @@ export function VerificationWorkspace({
     setSeenFocus(focus?.key);
     if (focus) select(focus.row);
   }
-  const close = () => {
+  const boxesRef = useRef<HTMLElement | null>(null);
+  const close = useCallback(() => {
+    // The keyboard goes back to the row the panel was opened from, unless it is already somewhere else on the page.
+    const at = document.activeElement;
+    if (!at || at === document.body || panelRef.current?.contains(at)) boxesRef.current?.querySelector<HTMLElement>('.s1-vw-rowbtn[aria-pressed="true"]')?.focus();
     setSelectedId(null);
     setSource(null);
-  };
+  }, []);
   const toggleBox = (key: ResultBoxKey) =>
     setOpenBoxes((cur) => {
       const next = new Set(cur);
@@ -196,14 +200,11 @@ export function VerificationWorkspace({
     const onKey = (event: KeyboardEvent) => {
       // A dialog over the panel takes its own Escape: Register finding stops it on the document
       // before it reaches this window listener. The check below only covers dialogs that do not.
-      if (event.key === "Escape" && !document.querySelector('[aria-modal="true"]')) {
-        setSelectedId(null);
-        setSource(null);
-      }
+      if (event.key === "Escape" && !document.querySelector('[aria-modal="true"]')) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId]);
+  }, [selectedId, close]);
 
   // On narrow screens Source stacks under Calculation: bring an opened document into view.
   const sourcePane = useRef<HTMLElement | null>(null);
@@ -213,7 +214,7 @@ export function VerificationWorkspace({
 
   return (
     <div className={`s1-vw${selected ? " has-panel" : ""}`}>
-      <section className="s1-vw-boxes" aria-label="Reported vs recomputed">
+      <section ref={boxesRef} className="s1-vw-boxes" aria-label="Reported vs recomputed">
         {boxes.map((box) => (
           <BoxPanel
             key={box.key}
@@ -1127,7 +1128,7 @@ function CalculationPane({
               {head?.reportedFrom ? <span className="s1-muted"> · {head.reportedFrom}</span> : null}
             </span>
             <span>
-              Recomputed <strong>{recomputed === null ? "not tested" : formatTonnes(recomputed)}</strong>
+              Recomputed <strong>{recomputed === null ? (detail ? "Not calculated" : "not tested") : formatTonnes(recomputed)}</strong>
             </span>
             {difference === null ? null : (
               <span>

@@ -406,7 +406,7 @@ describe("a line whose records add up to 0 or less", () => {
   it("does not take the page down: its records show, everything after them is empty", async () => {
     server.trace = null; // the server has no working for it
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<CalculationPanels only="stationary" engagementId="E1" lines={[lineOf("zero")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    render(<CalculationPanels only={["stationary"]} engagementId="E1" lines={[lineOf("zero")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
     const row = screen.getByRole("button", { name: "Kansas City Plant · MMBtu" });
     expect(Array.from(row.closest("tr")!.children).slice(3).map((c) => c.textContent)).toEqual(["—", "—"]);
     await waitFor(() => expect(server.gets).toBe(1));
@@ -451,7 +451,7 @@ describe("what the review of 27 December found", () => {
     const sentence = "Not counted: the accepted records add up to 0 or less.";
     server.trace = traceOf("net");
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<CalculationPanels only="stationary" engagementId="E1" lines={[lineOf("net")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    render(<CalculationPanels only={["stationary"]} engagementId="E1" lines={[lineOf("net")]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
     const row = screen.getByRole("button", { name: "Kansas City Plant · MMBtu" });
     expect(Array.from(row.closest("tr")!.children).slice(2).map((c) => c.textContent)).toEqual(["2,500.0", "—", "—"]);
     expect(screen.getByText(sentence)).toBeTruthy(); // the summary, before the working arrives
@@ -558,7 +558,7 @@ describe("what the review of 27 December found", () => {
   async function openLine(name: keyof typeof real.lines, trace: LineTrace | null) {
     server.trace = trace;
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<CalculationPanels only={panelIds([lineOf(name)])[0]!} engagementId="E1" lines={[lineOf(name)]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    render(<CalculationPanels only={panelIds([lineOf(name)])} engagementId="E1" lines={[lineOf(name)]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
     expect(screen.getByRole("button", { name: /^(Kansas City|Chicago) Plant/ }).getAttribute("aria-expanded")).toBe("true"); // the panel opens on it
   }
 
