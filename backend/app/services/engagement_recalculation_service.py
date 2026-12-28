@@ -3080,7 +3080,8 @@ class EngagementRecalculationService:
             if record.canonical_type_id == MOBILE and not record.period_dated:
                 start = end = _date(record.best("transaction_date"))
             else:
-                start, end = _date(record.best("service_period_start")), _date(record.best("service_period_end"))
+                start, end = (_date(record.shown_date("service_period_start")),
+                              _date(record.shown_date("service_period_end")))
             item = None if record.canonical_type_id == ELECTRICITY else (str(record.best("fuel_type") or "") or None)
             amounts = (_number(record.best("activity_quantity")),)
             unit = record.unit_of("activity_quantity")
