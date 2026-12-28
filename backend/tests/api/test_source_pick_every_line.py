@@ -65,6 +65,10 @@ def test_the_line_offers_the_choice_calculates_on_it_and_asks_again_after_revert
     def figure(found: dict[str, Any]) -> Any:
         return (found.get("results") or {}).get("total_co2e_t")
 
+    def waits_for(client: TestClient, key: str) -> list[str]:
+        trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
+        return [b["message"] for b in trace["blocking"] if b["input_id"].startswith("methodology.")]
+
     def pick(client: TestClient, key: str) -> dict[str, Any]:
         trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
         return next(c for c in trace["choices"] if c["id"] == "ef_source")
@@ -73,6 +77,8 @@ def test_the_line_offers_the_choice_calculates_on_it_and_asks_again_after_revert
         key = line(client)["key"]
         assert figure(line(client)) is None
         assert client.get(LINES).json()["methodology_gate"]["awaiting"] == []  # nothing left to accept
+        said = waits_for(client, key)  # the panel asks for the choice, not for an accept that was already given
+        assert said and all("Choose one on the line." in m and "Awaiting Accept" not in m for m in said), said
         choice = pick(client, key)
         assert choice["label"] == "Emission factor source" and not choice.get("chosen")  # nothing pre-chosen
         assert [o["id"] for o in choice["options"] if o["available"]] == [HUB25, HUB24]

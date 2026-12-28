@@ -455,7 +455,7 @@ def says_why_out(text: str, names: Iterable[str]) -> set[str]:
         found = {n for n in names if _explains_exclusion(part, [n], Inventory())}
         if not found:
             return set()
-        said |= found
+        said.add(max(found, key=len))  # "The Depot" is not "Depot"
     return said
 
 

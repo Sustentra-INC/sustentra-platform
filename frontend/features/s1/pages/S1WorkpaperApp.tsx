@@ -2538,28 +2538,25 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 ? (value) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "accepted" }, { isOpen, left })
                 : undefined
             }
-            acceptAll={
-              // It accepts the whole document's values, so it is not offered where only one line's show.
-              line
-                ? undefined
-                : {
-                    preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
-                    accept: (documentId, expectedCount) =>
-                      saveSaid(() => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount)), {
-                        isOpen,
-                        left,
-                        again: (error) => {
-                          const busy = acceptAllCode(error) === "busy_try_again" && !acceptAllAgain.current.has(documentId);
-                          if (busy) acceptAllAgain.current.add(documentId);
-                          else acceptAllAgain.current.delete(documentId);
-                          return busy;
-                        },
-                      }).then((result) => {
-                        acceptAllAgain.current.delete(documentId);
-                        return result;
-                      }),
-                  }
-            }
+            acceptAll={{
+              // Where only one line's values show, it takes those alone.
+              listedOnly: Boolean(line),
+              preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
+              accept: (documentId, expectedCount, fieldKeys) =>
+                saveSaid(() => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount, fieldKeys)), {
+                  isOpen,
+                  left,
+                  again: (error) => {
+                    const busy = acceptAllCode(error) === "busy_try_again" && !acceptAllAgain.current.has(documentId);
+                    if (busy) acceptAllAgain.current.add(documentId);
+                    else acceptAllAgain.current.delete(documentId);
+                    return busy;
+                  },
+                }).then((result) => {
+                  acceptAllAgain.current.delete(documentId);
+                  return result;
+                }),
+            }}
             onAcceptedAll={() => {
               setTreeNudge((n) => n + 1);
               setArrivalsNudge((n) => n + 1);
