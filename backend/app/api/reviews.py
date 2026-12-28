@@ -28,6 +28,7 @@ from backend.app.services import category_lock, engagement_service, workpaper_it
 from backend.app.services import document_total as dt
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.document_record import UNREADABLE_UNIT, unreadable_value
+from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import (
     HAND_ADDED_MARKERS,
@@ -366,11 +367,19 @@ def list_evidence_reviews(evidence_id: str, user: CurrentUser = Depends(s1_reade
     return with_location_keys(with_hand_added_markers(visible(_service.list_by_evidence(evidence_id), user)))
 
 
-def document_reviews_view(results: list[dict], reviews: list[dict]) -> list[dict]:
+def with_reviewer_initials(decisions: list[dict], settings: dict[str, Any] | None) -> list[dict]:
+    """Every decision also says who decided it as initials (``reviewer_initials``): Engagement setup's for that member,
+    else worked from the e-mail; None when there is no reviewer. ``reviewer_id`` is unchanged."""
+
+    known = {who: team_initials_for(settings, email=who) or None for who in {d.get("reviewer_id") for d in decisions} if who}
+    return [{**d, "reviewer_initials": known.get(d.get("reviewer_id"))} for d in decisions]
+
+
+def document_reviews_view(results: list[dict], reviews: list[dict], settings: dict[str, Any] | None = None) -> list[dict]:
     """The body of ``GET /documents/{id}/reviews`` from the document's visible extraction results (oldest first) and
     visible decisions. Shared with the engagement's review-state batch, so the two never differ."""
 
-    reviews = with_hand_added_markers(reviews)
+    reviews = with_reviewer_initials(with_hand_added_markers(reviews), settings)
     if not results:
         return with_location_keys(reviews, set())  # nothing was read: no decision applies to anything
     # A decision made before a read as another document type was stored applies to none of its values: still listed.
@@ -391,7 +400,8 @@ def document_reviews_view(results: list[dict], reviews: list[dict]) -> list[dict
 
 
 @router.get("/documents/{document_id}/reviews")
-def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reader)) -> list[dict]:
+def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reader),
+                          db: AsyncSession = Depends(get_db_session, scope="function")) -> list[dict]:
     """Every decision on the document, none removed. After a re-read, a decision that applies to a value
     under another candidate id says which (``applies_to_candidate_id``), and one that no longer applies to
     any value says None: the review screen leaves those values unreviewed."""
@@ -399,8 +409,11 @@ def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reade
     reviews = visible(_service.list_by_document(document_id), user)
     from backend.app.api.documents import current_pipeline_service as pipeline_service
 
+    document = current_upload_service().get_document(document_id) or {}
+    engagement_id = document.get("engagement_id")
+    engagement = anyio.from_thread.run(engagement_service.get_engagement, db, str(engagement_id)) if engagement_id else None
     return document_reviews_view(visible(pipeline_service().list_extraction_results_by_document(document_id), user),
-                                 reviews)
+                                 reviews, (engagement or {}).get("settings"))
 
 
 @router.get("/candidates/{candidate_id}/reviews/latest")

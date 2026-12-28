@@ -8,6 +8,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Keybo
 
 import { hasUnit, REJECTED_ACTION, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
 import type { EngagementConfig, EvidenceItem } from "../types";
+import { signerInitials } from "../document-panel/stamp";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { AiTypeNote } from "./AiTypeNote";
 import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
@@ -266,6 +267,12 @@ export function ExtractionReview({
   const { show: flash, toast } = useToast();
 
   const askById = useMemo(() => new Map(asks.map((a) => [a.id, a])), [asks]);
+  // A decision just made carries the signed-in person's (first) name and no server initials yet: theirs from Setup.
+  const signedBy: SignedBy = (actor, given) => {
+    const me = engagement.engagementTeam?.find((m) => m.login === engagement.signedInLogin);
+    const mine = actor === reviewerName && (me?.name === actor || me?.name.split(/\s+/)[0] === actor);
+    return signerInitials(actor, given ?? (mine ? me?.initials : undefined), engagement.engagementTeam);
+  };
   const filtered = items.filter(
     (v) => typing.has(v.id) || ((!filter || (v.reviewState === filter && !v.outsideRecord)) && (pageFilter === null || v.page === pageFilter))
   );
@@ -1086,6 +1093,7 @@ export function ExtractionReview({
                     <ValueCard
                       key={vs[0].id}
                       vs={vs}
+                      signedBy={signedBy}
                       request={linkedAsk(vs, asks)}
                       askById={askById}
                       selected={vs.some((x) => x.id === selectedId)}
@@ -1391,7 +1399,10 @@ function ValueCard({
   busy,
   onTyped,
   onAddToRequests,
+  signedBy,
 }: {
+  /** A person's initials for a record entry. */
+  signedBy: SignedBy;
   /** One reading: the values it feeds (two when location- and market-based share it). */
   vs: ReviewValue[];
   /** The ask the reading was added to, if any (the latest one). */
@@ -1515,7 +1526,7 @@ function ValueCard({
       ) : null}
       {/* An open card's record says who read the value, so it isn't said above it too (PRO-51). */}
       {(selected || editing || rejecting) && v.reviewState === "to_review" && !v.addedByHand && v.record.some((r) => r.kind === "machine") ? null : (
-        <div className="s1-xr-prov">{cardProvenance(v, request)}</div>
+        <div className="s1-xr-prov">{cardProvenance(v, request, signedBy)}</div>
       )}
       {v.reviewState === "rejected" ? <div className="s1-muted s1-xr-reread">{REJECT.notUsed}</div> : null}
       <EstimatedReadNote value={v} />
@@ -1533,18 +1544,20 @@ function ValueCard({
       {selected || editing || rejecting ? (
         <div className="s1-xr-card__more">
           <div className="s1-xr-record">
-            {v.record.map((r, i) => (
+            {v.record.map((r, i) => {
+              const who = r.kind === "machine" ? "" : signedBy(r.actor, r.initials);
+              return (
               <div key={i} className={`s1-xr-rec s1-xr-rec--${r.kind}`}>
                 {r.kind === "machine" ? (
                   <span className="s1-xr-rec__mk" aria-hidden />
                 ) : (
-                  <span className="s1-xr-rec__who" title={r.actor}>
-                    {initials(r.actor)}
+                  <span className="s1-xr-rec__who" title={r.actor.includes("@") ? who : r.actor}>
+                    {who === r.actor ? initials(r.actor) : who}
                   </span>
                 )}
                 <span className="s1-xr-rec__act">
                   {r.kind !== "machine"
-                    ? `${r.actor} · ${recordAction(r, askById)}`
+                    ? `${who} · ${recordAction(r, askById)}`
                     : v.addedByHand
                       ? // Nothing read it: a page only where the reviewer placed it.
                         `Entered by the reviewer · ${v.documentType}${v.span || v.anchor ? `, page ${v.page}` : ""}`
@@ -1554,7 +1567,8 @@ function ValueCard({
                 {/* A hand-added value's first line has no time of its own: the one it carries is the document's. */}
                 {r.kind === "machine" && v.addedByHand ? null : <span className="s1-muted s1-xr-rec__at">{formatTime(r.at)}</span>}
               </div>
-            ))}
+              );
+            })}
           </div>
 
         <div className="s1-xr-actions" onClick={(e) => e.stopPropagation()}>
@@ -2086,15 +2100,17 @@ function wasSent(ask: Ask): boolean {
   return ask.requestNumber != null || ask.history.some((e) => e.kind === "sent");
 }
 
+type SignedBy = (actor: string, initials?: string) => string;
+
 /** The one provenance label of a value card: who read it until a person decides, then who and when. */
-export function cardProvenance(v: ReviewValue, ask: Ask | null) {
+export function cardProvenance(v: ReviewValue, ask: Ask | null, signedBy: SignedBy = signerInitials) {
   const human = [...v.record].reverse().find((r) => r.kind === "human");
   if (v.reviewState === "to_review") {
     if (v.missing) return null;
     // Only a value the AI really read says so; a rule's reading says that.
     return v.ai?.suggested ? <ProvenanceLabel source="ai" /> : <ProvenanceLabel source="system" read />;
   }
-  const by = human?.actor;
+  const by = human ? signedBy(human.actor, human.initials) : undefined;
   const at = human?.at;
   if (v.reviewState === "corrected") {
     return v.originalValue ? (
@@ -2104,7 +2120,7 @@ export function cardProvenance(v: ReviewValue, ask: Ask | null) {
     );
   }
   if (v.reviewState === "rejected") return <ProvenanceLabel source="human" action="rejected" by={by} at={at} />;
-  if (v.reviewState === "requested") return <ProvenanceLabel source="human" action={ask && !wasSent(ask) ? "queued" : "requested"} by={ask?.raisedByName ?? by} at={ask?.raisedAt ?? at} />;
+  if (v.reviewState === "requested") return <ProvenanceLabel source="human" action={ask && !wasSent(ask) ? "queued" : "requested"} by={ask ? signedBy(ask.raisedByName) : by} at={ask?.raisedAt ?? at} />;
   return <ProvenanceLabel source="human" action="accepted" by={by} at={at} />;
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Reviewer initials on review decisions (PRO-76, 28 Dec 2026)
+
+No migration, no new route. `GET /documents/{id}/reviews` and each `reviews` list of `GET /engagements/{id}/documents/review-state` carry a new key on every decision, `reviewer_initials` (string or null): the Engagement setup team member's initials for `reviewer_id`, else initials worked from the e-mail; null when there is no reviewer. `reviewer_id` is unchanged. The workpaper's Reviewed values sheet shows the initials in "Reviewer" where it showed the e-mail.
+
 ## The 2025 Green-e residual mix is loaded (PRO-154, 28 Dec 2026)
 
 No migration, no new route, field or flag. **No figure moves for an engagement that has not accepted Green-e**, and no company wording names a different source than before.

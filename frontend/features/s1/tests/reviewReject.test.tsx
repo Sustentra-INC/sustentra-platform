@@ -93,7 +93,7 @@ describe("Reject on a value card", () => {
     expect(screen.getAllByText("Rejected").length).toBeGreaterThan(0);
     expect(screen.getByText("Not used in the calculation.")).toBeInTheDocument();
     // the record says who and why
-    expect(screen.getByText(/Rae Reviewer · rejected/)).toBeInTheDocument();
+    expect(screen.getByText(/RR · rejected/)).toBeInTheDocument();
     expect(screen.getByText(/Wrong supplier/)).toBeInTheDocument();
   });
 

@@ -70,7 +70,7 @@ describe("extraction review: a value added to requests", () => {
 
     expect(screen.getByText("Added to requests · not yet sent")).toBeInTheDocument();
     expect(view.chip()).toBe("Request not sent");
-    expect(view.lines()).toContain("Thanishque · added to requests");
+    expect(view.lines()).toContain("T · added to requests");
     expect(view.card().textContent).not.toMatch(/requested from client|Requested/);
     expect(view.filters().at(-2)).toMatch(/^2Requests$/);
 
@@ -78,8 +78,8 @@ describe("extraction review: a value added to requests", () => {
       view.live.store!.sendAsks([ask.id]);
     });
     expect(view.chip()).toBe("Requested");
-    expect(view.lines()).toContain("Thanishque · requested from client");
-    expect(view.lines()).not.toContain("Thanishque · added to requests");
+    expect(view.lines()).toContain("T · requested from client");
+    expect(view.lines()).not.toContain("T · added to requests");
 
     act(() => {
       view.live.store!.resolveAsk(ask.id);
@@ -89,8 +89,8 @@ describe("extraction review: a value added to requests", () => {
     expect(view.card().className).toContain("s1-xr-card--to_review");
     expect(view.lines()).toEqual([
       "System read · Electricity bill, page 1",
-      "Thanishque · requested from client",
-      "M. Osei · Request 1 resolved", // who the requests store records as resolving it
+      "T · requested from client",
+      "MO · Request 1 resolved", // who the requests store records as resolving it
     ]);
     expect(within(view.card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Accept", "Correct", "Request", "Reject"]);
     expect(view.filters().at(-2)).toMatch(/^0Requests$/);
@@ -108,8 +108,8 @@ describe("extraction review: a value added to requests", () => {
     expect(view.chip()).toBeUndefined();
     expect(view.lines()).toEqual([
       "System read · Electricity bill, page 1",
-      "Thanishque · added to requests",
-      "M. Osei · Request withdrawn",
+      "T · added to requests",
+      "MO · Request withdrawn",
     ]);
     expect(view.card().textContent).toContain("found on the next bill");
     expect(view.card().textContent).not.toContain("requested from client");
@@ -144,7 +144,7 @@ describe("extraction review: a value added to requests", () => {
     });
     expect(view.chip()).toBe("Request not sent");
     // The first request did reach the client, and its line still says so.
-    expect(view.lines()).toContain("Thanishque · requested from client");
+    expect(view.lines()).toContain("T · requested from client");
   });
 
   it("keeps a value requested before requests were tracked as requested", () => {
@@ -152,6 +152,6 @@ describe("extraction review: a value added to requests", () => {
     const seeded = manufacturerValues.find((v) => v.filename === "modesto_refrigerant_service.pdf" && v.reviewState === "requested")!;
     const view = renderReview(seeded.documentId, seeded.id);
     expect(view.chip()).toBe("Requested");
-    expect(view.lines()).toContain("M. Osei · requested from client");
+    expect(view.lines()).toContain("MO · requested from client");
   });
 });

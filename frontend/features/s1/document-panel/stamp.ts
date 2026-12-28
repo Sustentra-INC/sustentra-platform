@@ -8,6 +8,18 @@ export function stampInitials(name: string): string {
   return (first + last).toUpperCase();
 }
 
+/**
+ * Who a record entry is signed by, as initials: the server's, else the Setup team member's (by email, login or name),
+ * else worked from the name. An entry with no person ("Reviewer") is left as it is.
+ */
+export function signerInitials(actor: string, given?: string, team: { name: string; login: string; email?: string; initials?: string }[] = []): string {
+  if (given) return given;
+  if (!actor || actor === "Reviewer") return actor;
+  const key = actor.trim().toLowerCase();
+  const member = team.find((m) => [m.email, m.login].some((v) => v?.toLowerCase() === key)) ?? team.find((m) => m.name === actor.trim());
+  return member?.initials || stampInitials(member?.name || actor) || actor;
+}
+
 export function formatStampTime(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
