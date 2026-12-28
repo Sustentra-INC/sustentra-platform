@@ -91,7 +91,11 @@ def test_latest_extraction_result_matches_the_frontend_adapter(env: dict) -> Non
     assert body["canonical_type_id"] == "CT-S1-FUELQTY"
     assert body["pipeline_run_id"] == processed["pipeline_run"]["pipeline_run_id"]
     assert body["candidate_count"] == len(body["items"]) > 0
-    assert body["items"] == processed["extraction_result"]["items"]
+    # what the read stored, plus the one thing the page sends back with a decision: when that read was stored (PRO-135)
+    (stored,) = env["results"].list_by_document(doc["document_id"])
+    assert {item["read_at"] for item in body["items"]} == {stored["created_at"]}
+    assert ([{k: v for k, v in item.items() if k != "read_at"} for item in body["items"]]
+            == processed["extraction_result"]["items"])
     for item in body["items"]:
         assert ADAPTER_FIELDS <= set(item), ADAPTER_FIELDS - set(item)
         assert item["document_id"] == doc["document_id"]
