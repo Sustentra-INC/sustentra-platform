@@ -57,23 +57,23 @@ def test_the_hub_workbook_digest_in_the_list_is_the_committed_workbook() -> None
     assert xlsx["sha256"] == hashlib.sha256(committed.read_bytes()).hexdigest()
 
 
-def test_only_the_hub_is_available_and_the_rest_list_the_tables_they_will_supply() -> None:
+def test_the_hub_egrid_and_green_e_are_available_and_desnz_lists_the_tables_it_will_supply() -> None:
     catalog = loader.source_catalog()
     assert {k: v["available"] for k, v in catalog.items() if not v["retired"]} == {
-        HUB25: True, EGRID: False, GREEN_E: False, DESNZ: False}
+        HUB25: True, EGRID: True, GREEN_E: True, DESNZ: False}
     assert catalog[HUB25]["supplies"] == ["stationary", "mobile", "steam_heat", "electricity_location"]
     assert catalog[EGRID]["supplies"] == ["electricity_location"]
     assert catalog[GREEN_E]["supplies"] == ["electricity_residual"]
     assert {"stationary", "steam_heat", "electricity_location"} <= set(catalog[DESNZ]["supplies"])
     assert all(t in loader.TABLES for s in catalog.values() for t in s["supplies"])
-    for source_id in (EGRID, GREEN_E, DESNZ):
-        assert catalog[source_id]["data_file"] is None  # nothing loaded yet
+    assert catalog[DESNZ]["data_file"] is None  # nothing loaded yet
 
 
 def test_the_list_payload_keeps_a_deprecated_year_and_marks_availability() -> None:
     listed = {s["id"]: s for s in loader.emission_factor_sources()}
     assert {k: v["edition"] for k, v in listed.items()} == {HUB25: "2025", GREEN_E: "2025", EGRID: "2023", DESNZ: "2026"}
-    assert listed[EGRID]["available"] is False and "source_sha256" not in listed[EGRID]
+    assert listed[DESNZ]["available"] is False and "source_sha256" not in listed[DESNZ]
+    assert listed[EGRID]["available"] is True and listed[EGRID]["source_sha256"] == listed[EGRID]["files"][0]["sha256"]
     assert listed[HUB25]["available"] is True and listed[HUB25]["stationary_fuel_count"] == 63
 
 
@@ -85,7 +85,7 @@ def test_hub_2024_and_subpart_c_are_retired_still_load_and_are_not_offered() -> 
     assert {s["id"] for s in loader.emission_factor_sources()} == set(NAMES)
     assert loader.emission_factor_source(HUB24).dataset.endswith("Hub 2024")  # still loads
     assert loader.emission_factor_source(CFR).stationary_fuel_types()
-    assert ef_source.OFFERED_IDS == (HUB25,)
+    assert ef_source.OFFERED_IDS == (HUB25, GREEN_E, EGRID)
     assert HUB24 in ef_source.SOURCE_IDS and CFR in ef_source.SOURCE_IDS
 
 
@@ -158,7 +158,7 @@ def test_a_stored_edition_still_decides_which_source_an_accepted_row_named() -> 
 
 
 # --- an unavailable source never gives a number -----------------------------------------------------------------------
-@pytest.mark.parametrize("database", ["eGRID2023", "Green-e Residual Mix", "2026 Government GHG Conversion Factors"])
+@pytest.mark.parametrize("database", ["DESNZ", "2026 Government GHG Conversion Factors"])
 def test_a_scope_that_accepted_only_an_unavailable_source_has_no_source_and_says_so(database: str) -> None:
     for scope in ef_source.SCOPES:
         chosen = ef_source.scope_choice({f"{ef_source.ROW_PREFIX[scope]}:a": row({"database": database})}, scope)
@@ -170,26 +170,26 @@ def test_a_scope_that_accepted_only_an_unavailable_source_has_no_source_and_says
 
 
 def test_an_explicit_unavailable_source_id_is_never_replaced() -> None:
-    chosen = ef_source.scope_choice({"factor:scope2:a": row({"database": "anything", "source_id": EGRID})}, "s2")
-    assert chosen["source_id"] is None and chosen["flag"] == ef_source.NOT_LOADED and chosen["not_loaded"] == [EGRID]
+    chosen = ef_source.scope_choice({"factor:scope2:a": row({"database": "anything", "source_id": DESNZ})}, "s2")
+    assert chosen["source_id"] is None and chosen["flag"] == ef_source.NOT_LOADED and chosen["not_loaded"] == [DESNZ]
 
 
 def test_an_unavailable_source_cannot_be_loaded_or_picked_for_a_line() -> None:
-    for source_id in (EGRID, GREEN_E, DESNZ):
+    for source_id in (DESNZ,):
         with pytest.raises(loader.EmissionFactorNotFoundError, match="not loaded yet"):
             loader.emission_factor_source(source_id)
         assert source_id not in ef_source.SOURCE_IDS and not loader.is_available(source_id)
-    record = {ef_source.STREAM: {"decision": {"status": "accepted", "value": EGRID, "reason": "why"}}}
+    record = {ef_source.STREAM: {"decision": {"status": "accepted", "value": DESNZ, "reason": "why"}}}
     assert ef_source.line_override(record) is None  # the line follows its scope
 
 
 def test_per_table_only_one_accepted_source_is_used_and_several_wait_for_a_pick() -> None:
-    records = {"factor:scope2:a": row({"database": "eGRID2023"}),
+    records = {"factor:scope2:a": row({"database": "DESNZ"}),
                "factor:scope2:b": row({"database": "EPA Hub 2024"}),
                "factor:scope2:c": row({"database": "EPA Hub 2025"})}
     chosen = ef_source.scope_choice(records, "s2")
     assert chosen["source_id"] is None and chosen["flag"] == ef_source.SEVERAL
-    assert chosen["accepted_source_ids"] == [EGRID, HUB24, HUB25] and chosen["not_loaded"] == [EGRID]
+    assert chosen["accepted_source_ids"] == [DESNZ, HUB24, HUB25] and chosen["not_loaded"] == [DESNZ]
     assert {t["source_id"] for t in chosen["tables"].values()} == {None}
     # a source that does not supply a table is passed over for it when a later accepted one does
     mixed = ef_source.scope_choice({"factor:scope1:a": row({"database": "40 CFR Part 98 Subpart C"}),
@@ -217,7 +217,7 @@ def _figures(response: dict[str, Any]) -> Any:
 
 
 def test_accepting_only_listed_but_unloaded_sources_leaves_the_figures_empty() -> None:
-    for database in ("eGRID2023", "Green-e Residual Mix", "UK Government GHG Conversion Factors"):
+    for database in ("DESNZ", "UK Government GHG Conversion Factors"):
         records = {f"{prefix}:a": row({"database": database}) for prefix in ef_source.ROW_PREFIX.values()}
         response = _recalculate(ef_source.choice_from_records(records))
         assert all(v is None for v in response["scope_totals"].values()), database
@@ -324,14 +324,14 @@ def test_a_stored_row_and_a_read_that_joins_the_year_are_the_same_row() -> None:
 
 
 def test_an_accepted_source_that_is_not_loaded_is_an_open_item_and_flags_the_line() -> None:
-    only = ef_source.choice_from_records({"factor:scope2:a": row({"database": "eGRID2023"})})
+    only = ef_source.choice_from_records({"factor:scope2:a": row({"database": "DESNZ"})})
     items = ef_source.not_loaded_items(only)
-    assert [i["message"] for i in items] == ["eGRID2023 isn't available in Sustentra yet."]
+    assert [i["message"] for i in items] == [f"{NAMES[DESNZ]} isn't available in Sustentra yet."]
     assert ef_source.line_flag(only["s2"]["flag"]) == ef_source.NOT_LOADED_FLAG
     # an unloaded source beside a loaded one is still one of two accepted: the system does not pick the loaded one
-    after = ef_source.choice_from_records({"factor:scope1:a": row({"database": "eGRID2023"}),
+    after = ef_source.choice_from_records({"factor:scope1:a": row({"database": "DESNZ", "source_id": GREEN_E}),
                                            "factor:scope1:b": row({"database": "EPA Hub 2024"})})
-    assert after["s1"]["tables"]["stationary"]["source_id"] == HUB24  # eGRID has no stationary table
+    assert after["s1"]["tables"]["stationary"]["source_id"] == HUB24  # a residual mix has no stationary table
     assert after["s1"]["origin"] == "methodology"
     response = _recalculate(only)
     assert response["ef_sources"]["open_items"][0]["kind"] == "ef_source_not_loaded"
@@ -397,3 +397,17 @@ def test_gas_names_are_worded_as_the_gwp_file_words_them() -> None:
     for gas, name in (("PFC-318", "PFC-C-318 (PFC-318)"), ("PFC-31-10", "PFC-31-10 (n-C4F10)"),
                       ("PFC-41-12", "PFC-41-12 (n-C5F12)"), ("PFC-51-14", "PFC-51-14 (n-C6F14)")):
         assert ref.gwp(gas, source="stationary_combustion").source == f"{loader.GWP_DATABASE}, {name}, AR5"
+
+
+@pytest.mark.parametrize("database", [
+    "40 CFR 98 and eGRID2023", "40 CFR Part 98 Subpart C; eGRID2023", "EPA eGRID2023 / 40 CFR 98",
+    "40 CFR Part 98 (stationary), eGRID (electricity)", "EPA 40 CFR Part 98 Table C-1 and C-2, EPA eGRID 2023"])
+def test_naming_egrid_beside_40_cfr_98_still_reads_as_40_cfr_98(database: str) -> None:
+    """eGRID has no fuel factors: loading it must not empty a Scope 1 figure worked on 40 CFR 98."""
+
+    assert ef_source.normalise(database) == "epa_40cfr98_subpart_c"
+    assert not ef_source.names_several(database)
+
+
+def test_egrid_alone_reads_as_egrid() -> None:
+    assert ef_source.normalise("eGRID2023") == ef_source.EGRID
