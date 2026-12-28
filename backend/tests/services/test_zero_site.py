@@ -53,13 +53,13 @@ def equity(kc: float, stl: float, chi: float) -> dict[str, Any]:
 
 
 def recalculate(*records: Record, basis: dict[str, Any] | None = None, regions: dict[str, str] | None = None,
-                **kwargs: Any) -> dict[str, Any]:
+                stl: dict[str, Any] | None = None, **kwargs: Any) -> dict[str, Any]:
     store = FakeStore()
     for index, (kind, record) in enumerate(records):
         store.add_document(f"D{index}", kind, [record])
     engagement: dict[str, Any] = {
         "id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
-        "settings": {"facilities": [shares.KC, shares.STL, shares.CHI], "recalculation": {
+        "settings": {"facilities": [shares.KC, stl or shares.STL, shares.CHI], "recalculation": {
             "grid_regions": regions if regions is not None else {**shares.REGIONS, "Chicago Plant": "RFCW"}}}}
     if basis is not None:
         engagement[cb.ATTACHED] = basis
@@ -137,6 +137,78 @@ def test_a_reviewers_decision_that_brings_a_site_to_0_keeps_the_rest_of_the_line
     assert no_figure(response) == []
     assert line(response, POWER)["results"]["total_co2e_t"] == pytest.approx(KC_100_MWH, rel=1e-12)
     assert scope2(response) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
+
+
+def decided(bill: str, value: float) -> dict[str, Any]:
+    """A reviewer's edit of one bill's MWh in the company line's working."""
+
+    return event(POWER, f"input|activity.total/{bill}/{bill}:1:activity_quantity|recomputed", "edited", value, "MWh")
+
+
+def after_region_is_lost(records: list[Record], decisions: list[dict[str, Any]], lost: str
+                         ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The same records and decisions, with St Louis' grid region and without it (\"Not set\", or a ZIP code served by
+    two subregions)."""
+
+    with_region = recalculate(*records, line_decisions=decisions)
+    address = "1 Main St, Sugar Grove, IL 60518" if lost == "two_subregions" else "1 Main St, St Louis, MO"
+    stl = {**shares.STL, "address": address}
+    without = recalculate(*records, line_decisions=decisions, regions={"Kansas City Plant": "NYUP"}, stl=stl)
+    return with_region, without
+
+
+@pytest.mark.parametrize("lost", ["not_set", "two_subregions"])
+@pytest.mark.parametrize(("records", "decisions"), [
+    ([power("KC", 100), power("STL", 0)], [decided("D1", 50)]),
+    ([power("KC", 100), power("STL", 50), power("STL", -50)], [decided("D2", -20)]),
+    ([power("KC", 100), power("STL", 0)], [event(POWER, "input|activity.total|recomputed", "edited", 150, "MWh")]),
+], ids=["zero_edited_to_50", "cancelling_bills_one_edited", "line_total_decided"])
+def test_a_site_at_0_that_a_reviewer_changed_still_asks_for_its_region(records: list[Record],
+                                                                      decisions: list[dict[str, Any]],
+                                                                      lost: str) -> None:
+    with_region, without = after_region_is_lost(records, decisions, lost)
+    assert [i["kind"] for i in with_region["needs_input"] if i["kind"] == "grid_region"] == []
+    assert [i["facility"] for i in without["needs_input"] if i["kind"] == "grid_region"] == ["St Louis Plant"]
+    assert line(with_region, POWER)["results"] is not None and line(without, POWER)["results"] is None
+    assert [without["scope_totals"][s] for s in ("scope2_location", "scope2_market")] == [None, None]
+
+
+@pytest.mark.parametrize("lost", ["not_set", "two_subregions"])
+@pytest.mark.parametrize(("records", "decision"), [
+    ([power("KC", 100), power("STL", 0)], decided("D1", 50)),
+    ([power("KC", 100), power("STL", 50), power("STL", -50)], decided("D2", -20)),
+], ids=["zero_edited_to_50", "cancelling_bills_one_edited"])
+def test_a_reverted_decision_leaves_the_site_at_0_again(records: list[Record], decision: dict[str, Any],
+                                                       lost: str) -> None:
+    decision["record"]["decision"] = {"status": "pending", "value": None}  # as a revert to the detected value leaves it
+    _, without = after_region_is_lost(records, [decision], lost)
+    assert [i for i in without["needs_input"] if i["kind"] == "grid_region"] == []
+    assert scope2(without) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
+
+
+def test_edits_that_still_net_to_0_ask_nothing() -> None:
+    _, without = after_region_is_lost([power("KC", 100), power("STL", 50), power("STL", -50)],
+                                      [decided("D1", 20), decided("D2", -20)], "not_set")
+    assert [i for i in without["needs_input"] if i["kind"] == "grid_region"] == []
+    assert scope2(without) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
+
+
+def vehicle(site: str, quantity: float, fuel: str = "gasoline") -> Record:
+    return "CT-S1-MOBFUEL", {
+        "fuel_type": (fuel, None), "activity_quantity": (quantity, "gal"), "activity_unit": ("gal", None),
+        "transaction_date": ("2025-03-01", None), "facility_name": (SITES[site], None)}
+
+
+@pytest.mark.parametrize("zero", [
+    [vehicle("STL", 0)],
+    [vehicle("STL", 0.3), vehicle("STL", -0.1), vehicle("STL", -0.2)],
+    [vehicle("STL", 0, "diesel")],  # a fuel of its own at 0: its own line, which alone shows no figure
+], ids=["site", "residue", "another_fuel"])
+def test_vehicle_fuel_with_a_part_at_0_keeps_the_rest_counted(zero: list[Record]) -> None:
+    alone = recalculate(vehicle("KC", 100))["scope_totals"]["scope1"]["total_co2e"]
+    response = recalculate(vehicle("KC", 100), *zero)
+    assert alone > 0
+    assert response["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(alone, rel=1e-12)
 
 
 @pytest.mark.parametrize("zero", [

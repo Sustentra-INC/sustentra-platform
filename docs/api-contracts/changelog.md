@@ -6,8 +6,8 @@ No migration, no new route, field or wording.
 
 - A calculation line that holds several sites' bills, or several units of one fuel, showed no figure as soon as **one** of them netted to 0 (one bill of 0 kWh emptied a company's Scope 2). A part at exactly 0 now counts 0 and the rest of the line is counted: line, category, both Scope 2 totals, panel, export.
 - Unchanged: a line with nothing above 0, and a line with a part **below** 0 (a credit larger than its bills), show no figure (`negative_activity_total`), with the same words. Steam has one line per facility, so a facility at 0 shows no figure on its own line, as before.
-- Records that cancel to within floating-point residue (0.3 − 0.1 − 0.2) are exactly 0. A 0 MWh site on such a line asks for no grid region, and a share below 100% on a 0 does not flag its category line `consolidated_share_applied`.
-- The calculation rules version is now `2026-12-28-zero-site`: verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.
+- Records that cancel to within floating-point residue (0.3 − 0.1 − 0.2) are exactly 0. A 0 MWh site on such a line asks for no grid region (it still asks where a reviewer's saved decision leaves one of its bills' total other than 0, or the line's total is decided), and a share below 100% on a 0 does not flag its category line `consolidated_share_applied`.
+- The calculation rules version is now `2026-12-28-zero-site-and-green-e`: verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.
 
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
@@ -19,6 +19,10 @@ No migration, no new route, field or text. A record with no hand-added line unde
 ## Reviewer initials on review decisions (PRO-76, 28 Dec 2026)
 
 No migration, no new route. `GET /documents/{id}/reviews` and each `reviews` list of `GET /engagements/{id}/documents/review-state` carry a new key on every decision, `reviewer_initials` (string or null): the Engagement setup team member's initials for `reviewer_id`, else initials worked from the e-mail; null when there is no reviewer, or the decision is stored under an id that names nobody. `reviewer_id` is unchanged, and so is the workpaper.
+
+## Green-e is read only from the residual mix's own name (28 Dec 2026)
+
+No migration, route or field. A Methodology row that mentions Green-e or a residual mix in other words (certificates, RECs, a tariff, another market's residual mix, "not available") no longer names the residual mix, so **market-based figures that used it go back to what they are without it**. Saved sign-offs read as needing review (calculation rules version).
 
 ## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
 

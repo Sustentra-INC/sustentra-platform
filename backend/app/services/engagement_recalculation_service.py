@@ -2598,7 +2598,8 @@ class EngagementRecalculationService:
                 region, source = candidates[0], f"ZIP {zip_code} ({egrid_zip.DATASET})"
             no_row = scope2_source.no_region_message(factor_source, region) if region else None
             if (not region or no_row) and entry["mwh"] == 0 and self._beside_others(
-                    entry.get("ledger", []), [e.get("ledger", []) for e in facilities.values() if e["mwh"] > 0]):
+                    entry.get("ledger", []), [e.get("ledger", []) for e in facilities.values() if e["mwh"] > 0]) \
+                    and self._zero_as_decided(entry.get("ledger", [])):
                 # 0 MWh emits 0 in any region: it asks nothing and holds nothing back from the sites beside it
                 self._ledger.contributions.extend(_set_aside(entry))
                 self._ledger.boundary_only.add(key)
@@ -2680,6 +2681,32 @@ class EngagementRecalculationService:
 
         held = {line.key for contribs in others for line in lines_of(contribs) if line is not None}
         return all(line is not None and cl.spans_facilities(line) and line.key in held for line in lines_of(mine))
+
+    def _zero_as_decided(self, bills: list[Contribution]) -> bool:
+        """These electricity bills still net to 0 MWh with the reviewer's decisions on their lines read in. A decided
+        line total says nothing of one site's amount, so with one the site is never taken to be 0."""
+
+        filing = self._filing
+        if filing is None:
+            return False
+        amounts: list[float] = []
+        for c in bills:
+            line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            saved = self._line_decisions.get(line.key, {}) if line is not None else {}
+
+            def decided(input_id: str) -> Mapping[str, Any] | None:
+                decision = (saved.get(f"input|{input_id}|recomputed") or {}).get("decision") or {}
+                return decision if decision.get("status") in ("accepted", "edited") else None
+
+            if decided("activity.total") is not None:
+                return False
+            own = decided(f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
+            quantity, unit = (own.get("value"), own.get("unit") or "MWh") if own is not None else (c.counted, c.unit)
+            number = _number(quantity)
+            if number is None:
+                return False
+            amounts.append(number / 1000 if str(unit).strip().lower() == "kwh" else number)
+        return recalculation_lines.netted(sum(amounts), sum(map(abs, amounts))) == 0
 
     def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
         """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
