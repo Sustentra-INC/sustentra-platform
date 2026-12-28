@@ -5,6 +5,7 @@ back, and an Accept does not approve a colleague's newer save. The requests that
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from typing import Any
 
@@ -41,27 +42,29 @@ def accept_from(engagement_id: str, page: dict[str, Any]) -> Any:
 
 def together(first: tuple[str, str, Any], then: tuple[str, str, Any], monkeypatch: pytest.MonkeyPatch,
              holds: str) -> tuple[Any, Any]:
-    """Two requests at the same time: ``then`` arrives while ``first`` holds the engagement's lock (``holds``: the step of
-    ``first`` that is made slow)."""
+    """Two requests at the same time: ``then`` is sent once ``first`` is inside ``holds``, a step it takes with the
+    engagement's lock held, which is made slow."""
 
     real = getattr(document_record, holds)
-
-    def pause() -> None:
-        time.sleep(0.5)
+    entered = threading.Event()
 
     if holds == "_accept":
         def slow(*args: Any, **kwargs: Any) -> Any:
-            pause()
+            entered.set()
+            time.sleep(0.5)
             return real(*args, **kwargs)
     else:
         async def slow(*args: Any, **kwargs: Any) -> Any:
+            entered.set()
             await asyncio.sleep(0.5)
             return await real(*args, **kwargs)
     monkeypatch.setattr(document_record, holds, slow)
 
     async def run() -> tuple[Any, Any]:
         one = asyncio.create_task(_call(first[0], first[1], "a_member", first[2]))
-        await asyncio.sleep(0.2)
+        while not entered.is_set():
+            assert not one.done(), f"the first request ended before {holds}: {one.result().text}"
+            await asyncio.sleep(0.01)
         monkeypatch.setattr(document_record, holds, real)
         two = await _call(then[0], then[1], "a_member", then[2])
         return await one, two
