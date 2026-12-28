@@ -34,6 +34,34 @@ export const KEY_FIELDS = new Set([
   "service_date",
 ]);
 
+/** Fields whose value is a number in a unit: the backend's quantity fields that list units, and the second quantity of a
+ *  bill (a test keeps the two equal). */
+export const UNIT_FIELDS = new Set(
+  (
+    "activity_quantity alternate_quantity attributes_sold_quantity biogenic_co2 carbon_content_value " +
+    "co2_concentration conveyed_emission_rate disposed_equipment_capacity distance distance_traveled " +
+    "emission_factor_ch4 emission_factor_co2 emission_factor_n2o equipment_capacity flue_gas_flow_rate " +
+    "fuel_consumption_rate fuel_economy_value fugitive_total gas_pressure gas_temperature heat_content hhv_value " +
+    "horsepower_hours hourly_fuel_consumption_rate idling_duration idling_fuel_quantity idling_fuel_rate " +
+    "instrument_quantity measured_leak_rate mobile_combustion_total molar_conversion_factor molecular_weight " +
+    "nameplate_capacity new_equipment_capacity new_equipment_charge o2_concentration odometer_end odometer_start " +
+    "operating_hours operating_time process_total purchased_cooling_total purchased_electricity_total " +
+    "purchased_heating_total purchased_steam_total rated_capacity refrigerant_added refrigerant_recovered " +
+    "retiring_equipment_capacity retrofit_away_capacity retrofit_to_gas_capacity scope1_ch4 scope1_co2 scope1_hfcs " +
+    "scope1_n2o scope1_nf3 scope1_pfcs scope1_sf6 scope1_total scope2_ch4 scope2_co2 scope2_hfcs " +
+    "scope2_location_total scope2_market_ch4 scope2_market_co2 scope2_market_hfcs scope2_market_n2o " +
+    "scope2_market_nf3 scope2_market_pfcs scope2_market_sf6 scope2_market_total scope2_n2o scope2_nf3 scope2_pfcs " +
+    "scope2_sf6 scope3_ch4 scope3_co2 scope3_hfcs scope3_n2o scope3_total selfgen_consumed_quantity sf6_added " +
+    "sf6_nameplate_capacity sf6_recovered sf6_removed stationary_combustion_total time_in_service_years ton_miles " +
+    "total_charge_capacity"
+  ).split(" ")
+);
+
+/** Whether a value can't be saved without a unit: its field is one that has a unit, or it has one now. */
+export function hasUnit(field: string | undefined, unit: string): boolean {
+  return Boolean(unit.trim()) || UNIT_FIELDS.has(field ?? "");
+}
+
 /** What a rejection says on the value's record, here and when the card rejects it in the session. */
 export const REJECTED_ACTION = "rejected, not used in the calculation";
 

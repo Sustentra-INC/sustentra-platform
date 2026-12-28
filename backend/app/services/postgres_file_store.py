@@ -24,9 +24,10 @@ from sqlalchemy.engine import Engine
 from backend.app.core.db import get_sync_engine, tenant_transaction
 from backend.app.core.s1_scope import current_scope
 from backend.app.services import page_cache
-from backend.app.services.local_storage_service import LocalStorageService
+from backend.app.services.local_storage_service import LocalStorageService, disk_name
 
 DEFAULT_CACHE_DIR = Path(tempfile.gettempdir()) / "sustentra-s1-files"
+_CACHE_NAME_BYTES = 200  # shorter than a disk takes: a reader may add to it
 
 _sanitize_component = LocalStorageService._sanitize_component
 _sanitize_file_name = LocalStorageService._sanitize_file_name
@@ -140,7 +141,7 @@ class PostgresFileStore:
             ).first()
         if row is None:
             raise ValueError("storage_uri is not a stored file.")
-        target = self._cache_dir / row.sha256 / _sanitize_file_name(row.file_name)
+        target = self._cache_dir / row.sha256 / disk_name(_sanitize_file_name(row.file_name), _CACHE_NAME_BYTES)
         if target.is_file() and target.stat().st_size == row.size_bytes:
             return target
 
