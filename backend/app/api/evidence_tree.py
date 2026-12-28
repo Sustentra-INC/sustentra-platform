@@ -175,8 +175,12 @@ async def get_evidence_tree(
     stamp = await service.cache_stamp(db, engagement)  # before any read: a change in between is caught next time
     loaded, decisions = await loaded_for(db, engagement, user, service, stamp)
     names = await creator_names(db, engagement["org_id"])
-    return service.tree(engagement, lambda record: can_see(record, user), decisions, facility_id, names,
+    from backend.app.api.line_suggest import state_of  # imports this module
+
+    tree = service.tree(engagement, lambda record: can_see(record, user), decisions, facility_id, names,
                         loaded=loaded)
+    asks = state_of(engagement.get("settings"), loaded)
+    return {**tree, "line_suggestion": asks} if asks else tree
 
 
 @router.get("/engagements/{engagement_id}/calculation-lines/{line_key}/schedule")

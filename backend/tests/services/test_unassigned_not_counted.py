@@ -231,14 +231,15 @@ def _incomplete(result: dict, key: str) -> bool:
     return bool(next(c for c in result["comparisons"] if c["key"] == key)["inputs_incomplete"])
 
 
-def test_each_left_out_document_says_why_and_a_fleet_with_no_vehicle_group_is_named() -> None:
+def test_each_left_out_document_says_why_and_a_fleet_with_no_vehicle_group_is_counted() -> None:
     from backend.tests.services.test_recalculation_lines import GROUP_OFF, GROUP_ROAD, _mobile_store
 
     def reasons(result: dict) -> list[tuple[str, str]]:
         return [(d["document_id"], d["reason"]) for d in result["uncounted_values"]["documents"]]
 
+    # PRO-97: with no vehicle group the fleet is on the fuel's Company-wide line, so it is counted
     fleet = _service(_mobile_store()).recalculate(_engagement_with(), _own)
-    assert reasons(fleet) == [("FLEET", "no_vehicle_group")] and fleet["uncounted_values"]["accepted_records"] == 2
+    assert reasons(fleet) == [] and fleet["categories"]["mobile_combustion"]["total_co2e"] > 0
     shared = _service(_mobile_store()).recalculate(
         _engagement_with(recalculation={"vehicle_groups": [GROUP_ROAD, GROUP_OFF]}), _own)
     assert reasons(shared) == [("FLEET", "fuel_shared_by_vehicle_groups")]
@@ -289,7 +290,7 @@ def test_the_open_item_hint_matches_each_reason() -> None:
     from backend.tests.services.test_recalculation_lines import GROUP_OFF, GROUP_ROAD, _mobile_store
 
     # two records, so the hint is plural
-    assert _hint(_service(_mobile_store()).recalculate(_engagement_with(), _own)).endswith("Add them in Setup.")
+    assert _hint(_run(_store(("X", [NOWHERE, NOWHERE])))).endswith("Add them in Setup.")
     assert _hint(_run(_store(("X", [NOWHERE])))).endswith("Add it in Setup.")
     shared = _service(_mobile_store()).recalculate(
         _engagement_with(recalculation={"vehicle_groups": [GROUP_ROAD, GROUP_OFF]}), _own)

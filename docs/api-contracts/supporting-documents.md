@@ -66,6 +66,8 @@ Upload one file and register it as a document.
 | 422 | `client_upload_id must be a UUID.` | |
 | 400 | sentence | the upload service refused the input |
 
+`file_name` is the name the client gave: letters, digits and marks of any script, `.`, `_` and `-`; any other run of characters is one `_`, folders are removed and invisible formatting characters dropped (PRO-136).
+
 - Side effects: file stored, document row created, first read queued (when queued mode); audit `document_uploaded` and `document_read_requested` `[live on staging]` (until then none).
 - Idempotency: **idempotent with `client_upload_id`** (same id returns the same document with `200`, also while the first attempt is still storing). Without it every call is a new document. Never retry an upload without the id.
 - UI notes: Supporting documents upload area. For many files, make a batch first (below), upload each with the same `batch_id` and its own `client_upload_id`, then poll the batch.
@@ -687,7 +689,7 @@ scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
 
 `general` is the category's Unassigned folder (documents of this category that are on no line). It is always sent, empty or not, because it is a place to move to; the page shows it only while it holds documents. The page shows no Level 3 under `contractual`: a company-wide line's documents sit under its Level 2 (instrument type). The line and its key are unchanged.
 
-`line`: `{key, scope, category, level2, level2_label, anchor_kind, anchor_id, label, facility_id, created_by_user, created_by, created_at, family, read_as_id, read_as, created_by_name?}`. Line keys look like `s1:stationary:natural-gas:fac-kc01` (scope : category : fuel slug : anchor slug). `family` is `stationary`, `mobile`, `electricity`, `fugitive`, `steam` or null.
+`line`: `{key, scope, category, level2, level2_label, anchor_kind, anchor_id, label, facility_id, created_by_user, created_by, created_at, family, read_as_id, read_as, created_by_name?}`. Line keys look like `s1:stationary:natural-gas:fac-kc01` (scope : category : fuel slug : anchor slug). `family` is `stationary`, `mobile`, `electricity`, `fugitive`, `steam` or null. `anchor_kind` is `facility`, `company`, `vehicle_group`, `country`, `entity`, `grid_region` or `custom`; `facility_id` is null on every kind but `facility`, and on a facility line whose facility has left the list. In one facility's view a line of several facilities is listed when it holds that facility's documents. `settings.calculationLines` (PRO-97: the lines the company's documents show) is written only by the server; a settings save keeps it. `settings.linesBefore0062` (written by migration 0062, kept by saves) lists the `<category>:<level2>` of an existing engagement that keep their lines because they hold reviewer work; every other Level 2 the plan does not split has its Company-wide line.
 
 `row` (a document placed somewhere):
 
@@ -717,6 +719,16 @@ Tree additions from PR #397 (merged) are listed in [requests.md](requests.md#evi
 - Errors: `404 Engagement not found.`
 - UI notes: the whole Evidence screen. Re-fetch after every Evidence action, review or upload. Treat unknown fields as ignorable.
 
+### Calculation line suggestions (PRO-97)  `[merging: PRO-97]`
+
+Sustentra's AI suggests the calculation lines from the summary documents (Block 1). The first run starts by itself after the automatic read of those documents (not when the organization switched automatic reading off). Later runs happen only when asked. `GET .../evidence-tree` has `line_suggestion: {"state": "ask"}` only when a run has happened and a Block 1 document arrived that no run has read and nobody dismissed; otherwise the key is absent.
+
+`POST /api/v1/engagements/{engagement_id}/evidence-lines/suggest` (writer; open engagement): `{"state": "started"}`, or `{"state": "joined"}` when a run is under way. `409` with a sentence when it cannot be asked (switched off, not set up, monthly limit, no summary documents). The run is in the background; the tree shows its result.
+
+`POST /api/v1/engagements/{engagement_id}/evidence-lines/suggest/dismiss` ("Not now"; writer; open engagement): `{"line_suggestion": null}`.
+
+A run never changes the lines of a fuel or energy type that holds reviewer work (accepted values, a move, a facility choice, a sign-off, note, finding, request, company figure, line decision or a reviewer's line). A run that fails, is over the limit or finds nothing readable changes nothing. What the run read and checked is never in a response.
+
 ### Evidence actions
 
 Every action below locks the engagement, changes one thing, writes an audit event, and answers with the new state. Two people editing take turns. The answer carries the full changed collection (`evidenceLines`, `evidenceFolders` or `evidenceLevel2Names`): replace your local copy with it. A document's saved decision (`payload`) can hold: `documentId`, `placements` (`[{from, to}]`), `folderId`, `facilityId`, `rereadPending`, and the reviewers' other keys (disposition, relationships).
@@ -731,14 +743,14 @@ Add a calculation line. Body (unknown fields rejected):
 { "category": "stationary", "level2_label": "Natural gas", "level2": null, "anchor_kind": "facility", "anchor_id": "fac-kc01", "label": "Kent Cannery", "scope": null }
 ```
 
-`category` max 40; `level2_label` and `label` max 120; `level2` (optional fuel id, send it when the fuel already exists on the page); `anchor_kind`: `facility`, `vehicle_group` or `company`; `anchor_id`: the Setup `facilityId`, a `vehicle_groups[].anchor_id`, or omit for company. The server builds the key and records the author.
+`category` max 40; `level2_label` and `label` max 120; `level2` (optional fuel id, send it when the fuel already exists on the page); `anchor_kind`: `facility`, `vehicle_group`, `company` (not for biogenic, steam, heat or cooling) or `custom` (a name the user types; not under contractual instruments, steam, heat or cooling, or biogenic); `anchor_id`: the Setup `facilityId`, a `vehicle_groups[].anchor_id`, or omit for `company` and `custom`. `country`, `entity` and `grid_region` lines come only from the company's documents. The server builds the key and records the author. A `custom` line's key starts `own-` and may end `-2`, `-3` (a renamed or deleted line keeps its key); its label must differ from every line shown under its fuel (`409`). A company line is always named `Company-wide`.
 Response `201`: `{ "line": { … }, "evidenceLines": [ … ] }`.
 Errors: `422` sentences (invalid category/anchor/label; `An engagement can have at most 200 added lines.`; a line the system already makes; anchor not in Setup), `409 That line already exists. Use the existing line.`, `409 {"detail": {"code": "name_reserved", "message": "'Unassigned' is reserved for each category's Unassigned folder. Use another name for the fuel."}}` (object detail). "General" and "Unassigned" (any case) are reserved for both `level2_label` and `label`, on create and on every rename.
 Audit: `evidence_line_created`. Not idempotent (a repeat gets `409 That line already exists`, which is safe).
 
 **PATCH /api/v1/engagements/{engagement_id}/evidence-lines/{line_key}**
 
-Rename a line the reviewers added. Body: `{ "label": "Kent Cannery boiler" }` (max 120). Response `200`: `{ "line": {…}, "evidenceLines": [ … ] }`. Errors: `422 Give the line a name.`, `422 The system creates this line, so it can't be renamed or deleted.`, `404 This line was already deleted. Reload to see the current lines.`, `409 This line now holds documents the system filed, so it can't be renamed or deleted.`. Audit `evidence_line_renamed`. The same label again is a no-op `200`.
+Rename a line the reviewers added. Body: `{ "label": "Kent Cannery boiler" }` (max 120). Response `200`: `{ "line": {…}, "evidenceLines": [ … ] }`. Errors: `422 Give the line a name.`, `422 The system creates this line, so it can't be renamed or deleted.`, `404 This line was already deleted. Reload to see the current lines.`, `409 This line now holds documents the system filed, so it can't be renamed or deleted.`. Audit `evidence_line_renamed`. The same label again is a no-op `200`. A `custom` line renamed to a label shown under its fuel gets `409 That line already exists. Use the existing line.`; a company line cannot be renamed (`422`).
 
 **DELETE /api/v1/engagements/{engagement_id}/evidence-lines/{line_key}**
 

@@ -21,6 +21,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
 from backend.app.services.review_bulk_service import INVALID
+from backend.app.services.reviewed_evidence import items_with_added, resolve_decisions, reviews_for_latest_type
 
 logger = logging.getLogger("sustentra.review_audit")
 
@@ -39,6 +40,32 @@ ADDED_EVENT_TYPE = "review_value_added"
 # The keys a caller of ``submit_decision`` may add to the record (B-1); anything else is refused.
 EXTRA_KEYS = frozenset({"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id",
                         "added_record", "entered_group", "accept_id", "document_total", "accept", "left_out"})
+
+
+UNIT_LEFT_OUT = "This value was corrected with another unit. Reload the page, then enter it again with its unit."
+
+
+def unit_left_out(results: list[dict], decisions: list[dict], entries: list[dict[str, Any]]) -> bool:
+    """Whether an edit among ``entries`` (``submit_decision``'s keyword arguments) has no unit although the correction
+    standing on its value has another one than the read's. A unit left out means the read's, so "1,048" sent bare over
+    "1,047 therms" would count as 1,048 MMBtu; a page loaded before that correction may have meant the read's, so
+    neither is guessed. ``results``: the document's extraction results, oldest first; ``decisions``: the document's, as
+    read under its lock."""
+
+    bare = {str(e["candidate"].get("candidate_id")) for e in entries
+            if e["decision"] == "edited" and not str(e.get("reviewed_unit") or "").strip()}
+    if not bare or not results:
+        return False
+    applying = reviews_for_latest_type(results, decisions)
+    items = items_with_added([i for i in (results[-1].get("items") or []) if isinstance(i, dict)], applying)
+    for item, resolved in zip(items, resolve_decisions(items, applying)):
+        standing = resolved.decision
+        if str(item.get("candidate_id")) not in bare or not standing or standing.get("decision") != "edited":
+            continue
+        unit = str(standing.get("reviewed_unit") or "").strip()
+        if unit and unit.casefold() != str(item.get("unit") or "").strip().casefold():
+            return True
+    return False
 
 
 def _unit_to_read_by_name(field_name: str, unit: str | None) -> bool:

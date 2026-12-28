@@ -1,0 +1,1661 @@
+{
+ "approach": "Operational Control",
+ "categories": {
+  "fugitive_refrigerants": {
+   "biogenic_co2_t": 0.0,
+   "details": {
+    "inputs": {
+     "0": {
+      "documents": {
+       "0": {
+        "quantity": 40.0
+       }
+      },
+      "quantity": 40.0
+     }
+    }
+   },
+   "flags": {},
+   "gwp": {
+    "R-410A": {
+     "value": 1924.0
+    }
+   },
+   "lines": {
+    "R-410A": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "R-410A": 0.0181436948
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "P_S (added when servicing)": {
+         "value": 40.0
+        }
+       },
+       "result": 40.0
+      },
+      "1": {
+       "inputs": {
+        "mass": {
+         "source": null,
+         "value": 40.0
+        }
+       },
+       "result": 0.0181436948
+      },
+      "2": {
+       "inputs": {
+        "GWP": {
+         "value": 1924.0
+        },
+        "mass": {
+         "source": null,
+         "value": 0.0181436948
+        }
+       },
+       "result": 34.908468795199994
+      }
+     }
+    }
+   },
+   "steps": {
+    "0": {
+     "inputs": {
+      "R-410A": {
+       "source": null,
+       "value": 34.908468795199994
+      }
+     },
+     "result": 34.908468795199994
+    }
+   },
+   "total_co2e": 34.908468795199994,
+   "total_co2e_t": {
+    "R-410A": 34.908468795199994
+   },
+   "total_mass_t": {
+    "R-410A": 0.0181436948
+   }
+  },
+  "mobile_combustion": null,
+  "purchased_electricity_location_based": {
+   "biogenic_co2_t": 0.0,
+   "details": {
+    "inputs": {
+     "0": {
+      "documents": {
+       "0": {
+        "quantity": 1200.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 1200.0
+     },
+     "1": {
+      "documents": {
+       "0": {
+        "quantity": 800.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 800.0
+     }
+    }
+   },
+   "flags": {},
+   "gwp": {
+    "CH4": {
+     "value": 28.0
+    },
+    "CO2": {
+     "value": 1.0
+    },
+    "N2O": {
+     "value": 265.0
+    }
+   },
+   "lines": {
+    "Kansas City Plant": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.005987426404550444,
+      "CO2": 131.17362629387378,
+      "N2O": 0.0005443114913227676
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "EF (NYUP)": {
+         "value": 240.99
+        },
+        "electricity": {
+         "source": null,
+         "value": 1200.0
+        }
+       },
+       "result": 289188.0
+      },
+      "1": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 289188.0
+        }
+       },
+       "result": 131.17362629387378
+      },
+      "2": {
+       "inputs": {
+        "EF (NYUP)": {
+         "value": 0.011
+        },
+        "electricity": {
+         "source": null,
+         "value": 1200.0
+        }
+       },
+       "result": 13.2
+      },
+      "3": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 13.2
+        }
+       },
+       "result": 0.005987426404550444
+      },
+      "4": {
+       "inputs": {
+        "EF (NYUP)": {
+         "value": 0.001
+        },
+        "electricity": {
+         "source": null,
+         "value": 1200.0
+        }
+       },
+       "result": 1.2
+      },
+      "5": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 1.2
+        }
+       },
+       "result": 0.0005443114913227676
+      }
+     }
+    },
+    "St Louis Plant": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.013063475791746423,
+      "CO2": 215.8158775662019,
+      "N2O": 0.0018143716377425588
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "EF (RFCE)": {
+         "value": 594.74
+        },
+        "electricity": {
+         "source": null,
+         "value": 800.0
+        }
+       },
+       "result": 475792.0
+      },
+      "1": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 475792.0
+        }
+       },
+       "result": 215.8158775662019
+      },
+      "2": {
+       "inputs": {
+        "EF (RFCE)": {
+         "value": 0.036
+        },
+        "electricity": {
+         "source": null,
+         "value": 800.0
+        }
+       },
+       "result": 28.799999999999997
+      },
+      "3": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 28.799999999999997
+        }
+       },
+       "result": 0.013063475791746423
+      },
+      "4": {
+       "inputs": {
+        "EF (RFCE)": {
+         "value": 0.005
+        },
+        "electricity": {
+         "source": null,
+         "value": 800.0
+        }
+       },
+       "result": 4.0
+      },
+      "5": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 4.0
+        }
+       },
+       "result": 0.0018143716377425588
+      }
+     }
+    }
+   },
+   "steps": {
+    "0": {
+     "inputs": {
+      "Kansas City Plant": {
+       "source": null,
+       "value": 131.17362629387378
+      },
+      "St Louis Plant": {
+       "source": null,
+       "value": 215.8158775662019
+      }
+     },
+     "result": 346.9895038600757
+    },
+    "1": {
+     "inputs": {
+      "GWP": {
+       "value": 1.0
+      },
+      "mass": {
+       "source": null,
+       "value": 346.9895038600757
+      }
+     },
+     "result": 346.9895038600757
+    },
+    "2": {
+     "inputs": {
+      "Kansas City Plant": {
+       "source": null,
+       "value": 0.005987426404550444
+      },
+      "St Louis Plant": {
+       "source": null,
+       "value": 0.013063475791746423
+      }
+     },
+     "result": 0.01905090219629687
+    },
+    "3": {
+     "inputs": {
+      "GWP": {
+       "value": 28.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.01905090219629687
+      }
+     },
+     "result": 0.5334252614963123
+    },
+    "4": {
+     "inputs": {
+      "Kansas City Plant": {
+       "source": null,
+       "value": 0.0005443114913227676
+      },
+      "St Louis Plant": {
+       "source": null,
+       "value": 0.0018143716377425588
+      }
+     },
+     "result": 0.0023586831290653264
+    },
+    "5": {
+     "inputs": {
+      "GWP": {
+       "value": 265.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.0023586831290653264
+      }
+     },
+     "result": 0.6250510292023115
+    },
+    "6": {
+     "inputs": {
+      "CH4": {
+       "source": null,
+       "value": 0.5334252614963123
+      },
+      "CO2": {
+       "source": null,
+       "value": 346.9895038600757
+      },
+      "N2O": {
+       "source": null,
+       "value": 0.6250510292023115
+      }
+     },
+     "result": 348.1479801507743
+    }
+   },
+   "total_co2e": 348.1479801507743,
+   "total_co2e_t": {
+    "CH4": 0.5334252614963123,
+    "CO2": 346.9895038600757,
+    "N2O": 0.6250510292023115
+   },
+   "total_mass_t": {
+    "CH4": 0.01905090219629687,
+    "CO2": 346.9895038600757,
+    "N2O": 0.0023586831290653264
+   }
+  },
+  "purchased_electricity_market_based": {
+   "biogenic_co2_t": 0.0,
+   "details": {
+    "coverage": 0.0,
+    "coverage_steps": {
+     "0": {
+      "inputs": {},
+      "result": 0
+     },
+     "1": {
+      "inputs": {
+       "covered": {
+        "source": null,
+        "value": 0
+       },
+       "total consumption": {
+        "source": null,
+        "value": 2000.0
+       }
+      },
+      "result": 0.0
+     }
+    },
+    "covered_mwh": 0,
+    "inputs": {
+     "0": {
+      "documents": {
+       "0": {
+        "quantity": 1200.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 1200.0
+     },
+     "1": {
+      "documents": {
+       "0": {
+        "quantity": 800.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 800.0
+     }
+    },
+    "total_mwh": 2000.0
+   },
+   "flags": {},
+   "gwp": {
+    "CH4": {
+     "value": 28.0
+    },
+    "CO2": {
+     "value": 1.0
+    },
+    "N2O": {
+     "value": 265.0
+    }
+   },
+   "lines": {
+    "Kansas City Plant": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.005987426404550444,
+      "CO2": 131.17362629387378,
+      "N2O": 0.0005443114913227676
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "coverage": {
+         "source": null,
+         "value": 0.0
+        },
+        "electricity": {
+         "source": null,
+         "value": 1200.0
+        }
+       },
+       "result": 1200.0
+      },
+      "1": {
+       "inputs": {
+        "EF (NYUP)": {
+         "value": 240.99
+        },
+        "remainder": {
+         "source": null,
+         "value": 1200.0
+        }
+       },
+       "result": 289188.0
+      },
+      "2": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 289188.0
+        }
+       },
+       "result": 131.17362629387378
+      },
+      "3": {
+       "inputs": {
+        "EF (NYUP)": {
+         "value": 0.011
+        },
+        "remainder": {
+         "source": null,
+         "value": 1200.0
+        }
+       },
+       "result": 13.2
+      },
+      "4": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 13.2
+        }
+       },
+       "result": 0.005987426404550444
+      },
+      "5": {
+       "inputs": {
+        "EF (NYUP)": {
+         "value": 0.001
+        },
+        "remainder": {
+         "source": null,
+         "value": 1200.0
+        }
+       },
+       "result": 1.2
+      },
+      "6": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 1.2
+        }
+       },
+       "result": 0.0005443114913227676
+      }
+     }
+    },
+    "St Louis Plant": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.013063475791746423,
+      "CO2": 215.8158775662019,
+      "N2O": 0.0018143716377425588
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "coverage": {
+         "source": null,
+         "value": 0.0
+        },
+        "electricity": {
+         "source": null,
+         "value": 800.0
+        }
+       },
+       "result": 800.0
+      },
+      "1": {
+       "inputs": {
+        "EF (RFCE)": {
+         "value": 594.74
+        },
+        "remainder": {
+         "source": null,
+         "value": 800.0
+        }
+       },
+       "result": 475792.0
+      },
+      "2": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 475792.0
+        }
+       },
+       "result": 215.8158775662019
+      },
+      "3": {
+       "inputs": {
+        "EF (RFCE)": {
+         "value": 0.036
+        },
+        "remainder": {
+         "source": null,
+         "value": 800.0
+        }
+       },
+       "result": 28.799999999999997
+      },
+      "4": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 28.799999999999997
+        }
+       },
+       "result": 0.013063475791746423
+      },
+      "5": {
+       "inputs": {
+        "EF (RFCE)": {
+         "value": 0.005
+        },
+        "remainder": {
+         "source": null,
+         "value": 800.0
+        }
+       },
+       "result": 4.0
+      },
+      "6": {
+       "inputs": {
+        "emissions": {
+         "source": null,
+         "value": 4.0
+        }
+       },
+       "result": 0.0018143716377425588
+      }
+     }
+    }
+   },
+   "steps": {
+    "0": {
+     "inputs": {
+      "Kansas City Plant": {
+       "source": null,
+       "value": 131.17362629387378
+      },
+      "St Louis Plant": {
+       "source": null,
+       "value": 215.8158775662019
+      }
+     },
+     "result": 346.9895038600757
+    },
+    "1": {
+     "inputs": {
+      "GWP": {
+       "value": 1.0
+      },
+      "mass": {
+       "source": null,
+       "value": 346.9895038600757
+      }
+     },
+     "result": 346.9895038600757
+    },
+    "2": {
+     "inputs": {
+      "Kansas City Plant": {
+       "source": null,
+       "value": 0.005987426404550444
+      },
+      "St Louis Plant": {
+       "source": null,
+       "value": 0.013063475791746423
+      }
+     },
+     "result": 0.01905090219629687
+    },
+    "3": {
+     "inputs": {
+      "GWP": {
+       "value": 28.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.01905090219629687
+      }
+     },
+     "result": 0.5334252614963123
+    },
+    "4": {
+     "inputs": {
+      "Kansas City Plant": {
+       "source": null,
+       "value": 0.0005443114913227676
+      },
+      "St Louis Plant": {
+       "source": null,
+       "value": 0.0018143716377425588
+      }
+     },
+     "result": 0.0023586831290653264
+    },
+    "5": {
+     "inputs": {
+      "GWP": {
+       "value": 265.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.0023586831290653264
+      }
+     },
+     "result": 0.6250510292023115
+    },
+    "6": {
+     "inputs": {
+      "CH4": {
+       "source": null,
+       "value": 0.5334252614963123
+      },
+      "CO2": {
+       "source": null,
+       "value": 346.9895038600757
+      },
+      "N2O": {
+       "source": null,
+       "value": 0.6250510292023115
+      }
+     },
+     "result": 348.1479801507743
+    }
+   },
+   "total_co2e": 348.1479801507743,
+   "total_co2e_t": {
+    "CH4": 0.5334252614963123,
+    "CO2": 346.9895038600757,
+    "N2O": 0.6250510292023115
+   },
+   "total_mass_t": {
+    "CH4": 0.01905090219629687,
+    "CO2": 346.9895038600757,
+    "N2O": 0.0023586831290653264
+   }
+  },
+  "purchased_steam_location_based": {
+   "biogenic_co2_t": 0.0,
+   "details": {
+    "inputs": {
+     "0": {
+      "documents": {
+       "0": {
+        "quantity": 500.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 500.0
+     }
+    }
+   },
+   "flags": {},
+   "gwp": {
+    "CH4": {
+     "value": 28.0
+    },
+    "CO2": {
+     "value": 1.0
+    },
+    "N2O": {
+     "value": 265.0
+    }
+   },
+   "lines": {
+    "St Louis Plant": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.000625,
+      "CO2": 33.165,
+      "N2O": 6.25e-05
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "EF": {
+         "value": 66.33
+        },
+        "thermal energy": {
+         "value": 500.0
+        }
+       },
+       "result": 33.165
+      },
+      "1": {
+       "inputs": {
+        "EF": {
+         "value": 1.25
+        },
+        "thermal energy": {
+         "value": 500.0
+        }
+       },
+       "result": 0.000625
+      },
+      "2": {
+       "inputs": {
+        "EF": {
+         "value": 0.125
+        },
+        "thermal energy": {
+         "value": 500.0
+        }
+       },
+       "result": 6.25e-05
+      }
+     }
+    }
+   },
+   "steps": {
+    "0": {
+     "inputs": {
+      "St Louis Plant": {
+       "source": null,
+       "value": 33.165
+      }
+     },
+     "result": 33.165
+    },
+    "1": {
+     "inputs": {
+      "GWP": {
+       "value": 1.0
+      },
+      "mass": {
+       "source": null,
+       "value": 33.165
+      }
+     },
+     "result": 33.165
+    },
+    "2": {
+     "inputs": {
+      "St Louis Plant": {
+       "source": null,
+       "value": 0.000625
+      }
+     },
+     "result": 0.000625
+    },
+    "3": {
+     "inputs": {
+      "GWP": {
+       "value": 28.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.000625
+      }
+     },
+     "result": 0.0175
+    },
+    "4": {
+     "inputs": {
+      "St Louis Plant": {
+       "source": null,
+       "value": 6.25e-05
+      }
+     },
+     "result": 6.25e-05
+    },
+    "5": {
+     "inputs": {
+      "GWP": {
+       "value": 265.0
+      },
+      "mass": {
+       "source": null,
+       "value": 6.25e-05
+      }
+     },
+     "result": 0.0165625
+    },
+    "6": {
+     "inputs": {
+      "CH4": {
+       "source": null,
+       "value": 0.0175
+      },
+      "CO2": {
+       "source": null,
+       "value": 33.165
+      },
+      "N2O": {
+       "source": null,
+       "value": 0.0165625
+      }
+     },
+     "result": 33.1990625
+    }
+   },
+   "total_co2e": 33.1990625,
+   "total_co2e_t": {
+    "CH4": 0.0175,
+    "CO2": 33.165,
+    "N2O": 0.0165625
+   },
+   "total_mass_t": {
+    "CH4": 0.000625,
+    "CO2": 33.165,
+    "N2O": 6.25e-05
+   }
+  },
+  "purchased_steam_market_based": {
+   "biogenic_co2_t": 0.0,
+   "details": {
+    "inputs": {
+     "0": {
+      "documents": {
+       "0": {
+        "quantity": 500.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 500.0
+     }
+    }
+   },
+   "flags": {},
+   "gwp": {
+    "CH4": {
+     "value": 28.0
+    },
+    "CO2": {
+     "value": 1.0
+    },
+    "N2O": {
+     "value": 265.0
+    }
+   },
+   "lines": {
+    "St Louis Plant": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.000625,
+      "CO2": 33.165,
+      "N2O": 6.25e-05
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "EF": {
+         "value": 66.33
+        },
+        "thermal energy": {
+         "value": 500.0
+        }
+       },
+       "result": 33.165
+      },
+      "1": {
+       "inputs": {
+        "EF": {
+         "value": 1.25
+        },
+        "thermal energy": {
+         "value": 500.0
+        }
+       },
+       "result": 0.000625
+      },
+      "2": {
+       "inputs": {
+        "EF": {
+         "value": 0.125
+        },
+        "thermal energy": {
+         "value": 500.0
+        }
+       },
+       "result": 6.25e-05
+      }
+     }
+    }
+   },
+   "steps": {
+    "0": {
+     "inputs": {
+      "St Louis Plant": {
+       "source": null,
+       "value": 33.165
+      }
+     },
+     "result": 33.165
+    },
+    "1": {
+     "inputs": {
+      "GWP": {
+       "value": 1.0
+      },
+      "mass": {
+       "source": null,
+       "value": 33.165
+      }
+     },
+     "result": 33.165
+    },
+    "2": {
+     "inputs": {
+      "St Louis Plant": {
+       "source": null,
+       "value": 0.000625
+      }
+     },
+     "result": 0.000625
+    },
+    "3": {
+     "inputs": {
+      "GWP": {
+       "value": 28.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.000625
+      }
+     },
+     "result": 0.0175
+    },
+    "4": {
+     "inputs": {
+      "St Louis Plant": {
+       "source": null,
+       "value": 6.25e-05
+      }
+     },
+     "result": 6.25e-05
+    },
+    "5": {
+     "inputs": {
+      "GWP": {
+       "value": 265.0
+      },
+      "mass": {
+       "source": null,
+       "value": 6.25e-05
+      }
+     },
+     "result": 0.0165625
+    },
+    "6": {
+     "inputs": {
+      "CH4": {
+       "source": null,
+       "value": 0.0175
+      },
+      "CO2": {
+       "source": null,
+       "value": 33.165
+      },
+      "N2O": {
+       "source": null,
+       "value": 0.0165625
+      }
+     },
+     "result": 33.1990625
+    }
+   },
+   "total_co2e": 33.1990625,
+   "total_co2e_t": {
+    "CH4": 0.0175,
+    "CO2": 33.165,
+    "N2O": 0.0165625
+   },
+   "total_mass_t": {
+    "CH4": 0.000625,
+    "CO2": 33.165,
+    "N2O": 6.25e-05
+   }
+  },
+  "stationary_combustion": {
+   "biogenic_co2_t": 164.0,
+   "details": {
+    "consolidated_share": {
+     "0": {
+      "excluded_from_boundary": true,
+      "share_pct": 0.0,
+      "source": {}
+     }
+    },
+    "inputs": {
+     "0": {
+      "documents": {
+       "0": {
+        "quantity": 30000.0,
+        "share_in_period": 1.0
+       },
+       "1": {
+        "quantity": 35000.0,
+        "share_in_period": 1.0
+       },
+       "2": {
+        "quantity": 500.0,
+        "share_in_period": 1.0
+       },
+       "3": {
+        "quantity": 700.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 66200.0
+     },
+     "1": {
+      "documents": {
+       "0": {
+        "quantity": 100.0,
+        "share_in_period": 1.0
+       }
+      },
+      "quantity": 100.0
+     }
+    }
+   },
+   "flags": {},
+   "gwp": {
+    "CH4": {
+     "value": 28.0
+    },
+    "CO2": {
+     "value": 1.0
+    },
+    "N2O": {
+     "value": 265.0
+    }
+   },
+   "lines": {
+    "Natural Gas": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.0655,
+      "CO2": 3475.43,
+      "N2O": 0.00655
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "EF": {
+         "value": 53.06
+        },
+        "fuel energy": {
+         "source": null,
+         "value": 66200.0
+        }
+       },
+       "result": 3512.572
+      },
+      "1": {
+       "inputs": {
+        "EF": {
+         "value": 1.0
+        },
+        "fuel energy": {
+         "source": null,
+         "value": 66200.0
+        }
+       },
+       "result": 0.0662
+      },
+      "2": {
+       "inputs": {
+        "EF": {
+         "value": 0.1
+        },
+        "fuel energy": {
+         "source": null,
+         "value": 66200.0
+        }
+       },
+       "result": 0.00662
+      },
+      "3": {
+       "inputs": {
+        "Chicago Plant": {
+         "value": 0.0
+        },
+        "Kansas City Plant": {
+         "value": 3475.43
+        }
+       },
+       "result": 3475.43
+      },
+      "4": {
+       "inputs": {
+        "Chicago Plant": {
+         "value": 0.0
+        },
+        "Kansas City Plant": {
+         "value": 0.0655
+        }
+       },
+       "result": 0.0655
+      },
+      "5": {
+       "inputs": {
+        "Chicago Plant": {
+         "value": 0.0
+        },
+        "Kansas City Plant": {
+         "value": 0.00655
+        }
+       },
+       "result": 0.00655
+      }
+     }
+    },
+    "Wood and Wood Residuals": {
+     "biogenic_co2_t": 164.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 0.0126,
+      "CO2": 0.0,
+      "N2O": 0.0063
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "EF1": {
+         "value": 1640.0
+        },
+        "fuel": {
+         "value": 100.0
+        }
+       },
+       "result": 164.0
+      },
+      "1": {
+       "inputs": {
+        "EF1": {
+         "value": 126.0
+        },
+        "fuel": {
+         "value": 100.0
+        }
+       },
+       "result": 0.0126
+      },
+      "2": {
+       "inputs": {
+        "EF1": {
+         "value": 63.0
+        },
+        "fuel": {
+         "value": 100.0
+        }
+       },
+       "result": 0.0063
+      }
+     }
+    }
+   },
+   "steps": {
+    "0": {
+     "inputs": {
+      "Natural Gas": {
+       "source": null,
+       "value": 3475.43
+      },
+      "Wood and Wood Residuals": {
+       "source": null,
+       "value": 0.0
+      }
+     },
+     "result": 3475.43
+    },
+    "1": {
+     "inputs": {
+      "GWP": {
+       "value": 1.0
+      },
+      "mass": {
+       "source": null,
+       "value": 3475.43
+      }
+     },
+     "result": 3475.43
+    },
+    "2": {
+     "inputs": {
+      "Natural Gas": {
+       "source": null,
+       "value": 0.0655
+      },
+      "Wood and Wood Residuals": {
+       "source": null,
+       "value": 0.0126
+      }
+     },
+     "result": 0.0781
+    },
+    "3": {
+     "inputs": {
+      "GWP": {
+       "value": 28.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.0781
+      }
+     },
+     "result": 2.1868
+    },
+    "4": {
+     "inputs": {
+      "Natural Gas": {
+       "source": null,
+       "value": 0.00655
+      },
+      "Wood and Wood Residuals": {
+       "source": null,
+       "value": 0.0063
+      }
+     },
+     "result": 0.01285
+    },
+    "5": {
+     "inputs": {
+      "GWP": {
+       "value": 265.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.01285
+      }
+     },
+     "result": 3.40525
+    },
+    "6": {
+     "inputs": {
+      "CH4": {
+       "source": null,
+       "value": 2.1868
+      },
+      "CO2": {
+       "source": null,
+       "value": 3475.43
+      },
+      "N2O": {
+       "source": null,
+       "value": 3.40525
+      }
+     },
+     "result": 3481.02205
+    }
+   },
+   "total_co2e": 3481.02205,
+   "total_co2e_t": {
+    "CH4": 2.1868,
+    "CO2": 3475.43,
+    "N2O": 3.40525
+   },
+   "total_mass_t": {
+    "CH4": 0.0781,
+    "CO2": 3475.43,
+    "N2O": 0.01285
+   }
+  }
+ },
+ "lines": {
+  "biogenic:biogenic:wood-and-wood-residuals:fac-stl2": {
+   "activity": {
+    "quantity": 100.0,
+    "unit": "short_ton"
+   },
+   "biogenic_co2_t": 164.0,
+   "category": "biogenic",
+   "counts_toward": "stationary",
+   "facility_id": "fac-stl2",
+   "gas_co2e_t": {
+    "CH4": 0.3528,
+    "CO2": 0.0,
+    "N2O": 1.6695
+   },
+   "label": "St Louis Plant",
+   "level2": "Wood and Wood Residuals",
+   "mass_t": {
+    "CH4": 0.0126,
+    "CO2": 0.0,
+    "N2O": 0.0063
+   },
+   "share_adjusted": {
+    "biogenic_co2_t": 164.0,
+    "co2e_t": {
+     "CH4": 0.3528,
+     "CO2": 0.0,
+     "N2O": 1.6695
+    },
+    "mass_t": {
+     "CH4": 0.0126,
+     "CO2": 0.0,
+     "N2O": 0.0063
+    }
+   },
+   "share_pct": 100.0,
+   "sum_co2e_t": 2.0223,
+   "total_co2e_t": 2.0223
+  },
+  "s1:fugitive:r-410a:fac-stl2": {
+   "activity": {
+    "quantity": 40.0,
+    "unit": "lb"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "fugitive",
+   "counts_toward": "fugitive",
+   "facility_id": "fac-stl2",
+   "gas_co2e_t": {
+    "CH4": null,
+    "CO2": null,
+    "N2O": null
+   },
+   "label": "St Louis Plant",
+   "level2": "R-410A",
+   "mass_t": {
+    "CH4": null,
+    "CO2": null,
+    "N2O": null
+   },
+   "share_adjusted": null,
+   "share_pct": 100.0,
+   "sum_co2e_t": 34.908468795199994,
+   "total_co2e_t": 34.908468795199994
+  },
+  "s1:stationary:natural-gas:fac-chi3": {
+   "activity": {
+    "quantity": 700.0,
+    "unit": "MMBtu"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "stationary",
+   "counts_toward": "stationary",
+   "facility_id": "fac-chi3",
+   "gas_co2e_t": {
+    "CH4": 0.0196,
+    "CO2": 37.142,
+    "N2O": 0.018549999999999997
+   },
+   "label": "Chicago Plant",
+   "level2": "Natural gas",
+   "mass_t": {
+    "CH4": 0.0007,
+    "CO2": 37.142,
+    "N2O": 7e-05
+   },
+   "share_adjusted": {
+    "biogenic_co2_t": 0.0,
+    "co2e_t": {
+     "CH4": 0.0,
+     "CO2": 0.0,
+     "N2O": 0.0
+    },
+    "mass_t": {
+     "CH4": 0.0,
+     "CO2": 0.0,
+     "N2O": 0.0
+    }
+   },
+   "share_pct": 0.0,
+   "sum_co2e_t": 37.180150000000005,
+   "total_co2e_t": 0.0
+  },
+  "s1:stationary:natural-gas:fac-kc01": {
+   "activity": {
+    "quantity": 65500.0,
+    "unit": "MMBtu"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "stationary",
+   "counts_toward": "stationary",
+   "facility_id": "fac-kc01",
+   "gas_co2e_t": {
+    "CH4": 1.834,
+    "CO2": 3475.43,
+    "N2O": 1.7357500000000001
+   },
+   "label": "Kansas City Plant",
+   "level2": "Natural gas",
+   "mass_t": {
+    "CH4": 0.0655,
+    "CO2": 3475.43,
+    "N2O": 0.00655
+   },
+   "share_adjusted": {
+    "biogenic_co2_t": 0.0,
+    "co2e_t": {
+     "CH4": 1.834,
+     "CO2": 3475.43,
+     "N2O": 1.7357500000000001
+    },
+    "mass_t": {
+     "CH4": 0.0655,
+     "CO2": 3475.43,
+     "N2O": 0.00655
+    }
+   },
+   "share_pct": 100.0,
+   "sum_co2e_t": 3478.99975,
+   "total_co2e_t": 3478.99975
+  },
+  "s1:stationary:propane:fac-kc01": {
+   "activity": {
+    "quantity": 0,
+    "unit": "gal"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "stationary",
+   "counts_toward": "stationary",
+   "facility_id": "fac-kc01",
+   "gas_co2e_t": {
+    "CH4": null,
+    "CO2": null,
+    "N2O": null
+   },
+   "label": "Kansas City Plant",
+   "level2": "Propane",
+   "mass_t": {
+    "CH4": null,
+    "CO2": null,
+    "N2O": null
+   },
+   "share_adjusted": null,
+   "share_pct": 100.0,
+   "sum_co2e_t": null,
+   "total_co2e_t": null
+  },
+  "s2:purchased_energy:electricity:fac-kc01": {
+   "activity": {
+    "quantity": 1200.0,
+    "unit": "MWh"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "purchased_energy",
+   "counts_toward": "purchased_energy",
+   "facility_id": "fac-kc01",
+   "gas_co2e_t": {
+    "CH4": 0.16764793932741243,
+    "CO2": 131.17362629387378,
+    "N2O": 0.14424254520053342
+   },
+   "label": "Kansas City Plant",
+   "level2": "Electricity",
+   "mass_t": {
+    "CH4": 0.005987426404550444,
+    "CO2": 131.17362629387378,
+    "N2O": 0.0005443114913227676
+   },
+   "share_adjusted": null,
+   "share_pct": 100.0,
+   "sum_co2e_t": 131.48551677840172,
+   "total_co2e_t": 131.48551677840172
+  },
+  "s2:purchased_energy:electricity:fac-stl2": {
+   "activity": {
+    "quantity": 800.0,
+    "unit": "MWh"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "purchased_energy",
+   "counts_toward": "purchased_energy",
+   "facility_id": "fac-stl2",
+   "gas_co2e_t": {
+    "CH4": 0.36577732216889985,
+    "CO2": 215.8158775662019,
+    "N2O": 0.48080848400177806
+   },
+   "label": "St Louis Plant",
+   "level2": "Electricity",
+   "mass_t": {
+    "CH4": 0.013063475791746423,
+    "CO2": 215.8158775662019,
+    "N2O": 0.0018143716377425588
+   },
+   "share_adjusted": null,
+   "share_pct": 100.0,
+   "sum_co2e_t": 216.66246337237257,
+   "total_co2e_t": 216.6624633723726
+  },
+  "s2:purchased_energy:steam:fac-stl2": {
+   "activity": {
+    "quantity": 500.0,
+    "unit": "MMBtu"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "purchased_energy",
+   "counts_toward": "steam",
+   "facility_id": "fac-stl2",
+   "gas_co2e_t": {
+    "CH4": 0.0175,
+    "CO2": 33.165,
+    "N2O": 0.0165625
+   },
+   "label": "St Louis Plant",
+   "level2": "Steam",
+   "mass_t": {
+    "CH4": 0.000625,
+    "CO2": 33.165,
+    "N2O": 6.25e-05
+   },
+   "share_adjusted": null,
+   "share_pct": 100.0,
+   "sum_co2e_t": 33.1990625,
+   "total_co2e_t": 33.1990625
+  }
+ },
+ "scope_totals": {
+  "scope1": {
+   "biogenic_co2_t": 164.0,
+   "categories": {},
+   "co2e_t": {
+    "CH4": 2.1868,
+    "CO2": 3475.43,
+    "N2O": 3.40525
+   },
+   "counted_as_zero": {
+    "0": {},
+    "1": {},
+    "2": {},
+    "3": {}
+   },
+   "includes_counted_as_zero": true,
+   "mass_t": {
+    "CH4": 0.0781,
+    "CO2": 3475.43,
+    "N2O": 0.01285
+   },
+   "total_co2e": 3515.9305187952
+  },
+  "scope2_location": {
+   "biogenic_co2_t": 0.0,
+   "categories": {},
+   "co2e_t": {
+    "CH4": 0.5509252614963123,
+    "CO2": 380.1545038600757,
+    "N2O": 0.6416135292023115
+   },
+   "counted_as_zero": {
+    "0": {},
+    "1": {}
+   },
+   "includes_counted_as_zero": true,
+   "mass_t": {
+    "CH4": 0.01967590219629687,
+    "CO2": 380.1545038600757,
+    "N2O": 0.0024211831290653265
+   },
+   "total_co2e": 381.34704265077426
+  },
+  "scope2_market": {
+   "biogenic_co2_t": 0.0,
+   "categories": {},
+   "co2e_t": {
+    "CH4": 0.5509252614963123,
+    "CO2": 380.1545038600757,
+    "N2O": 0.6416135292023115
+   },
+   "counted_as_zero": {
+    "0": {},
+    "1": {}
+   },
+   "includes_counted_as_zero": true,
+   "mass_t": {
+    "CH4": 0.01967590219629687,
+    "CO2": 380.1545038600757,
+    "N2O": 0.0024211831290653265
+   },
+   "total_co2e": 381.34704265077426
+  }
+ },
+ "uncounted": [
+  "GAS-NOWHERE.pdf: facility_not_in_setup"
+ ],
+ "unplaced": {}
+}

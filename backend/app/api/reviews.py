@@ -29,7 +29,12 @@ from backend.app.services import document_total as dt
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.document_record import INCOMPLETE, unreadable_value
 from backend.app.services.note_text import NoteInvalid, clean_note
-from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
+from backend.app.services.review_decision_service import (
+    UNIT_LEFT_OUT,
+    AuditContext,
+    ReviewDecisionService,
+    unit_left_out,
+)
 from backend.app.services.reviewed_evidence import (
     DOCUMENT_TOTAL,
     added_candidates,
@@ -283,9 +288,12 @@ def review_field(
 
     def plan(stored: list[dict]) -> list[dict]:
         refuse_counted_in_total(placing, document, results, visible(stored, user), [candidate])
-        return [{"candidate": candidate, "decision": payload.decision, "reviewer_id": reviewer_id,
-                 "reviewed_value": reviewed_value, "reviewed_unit": reviewed_unit, "reviewer_note": note or None,
-                 "org_id": org_of(user)}]
+        entries = [{"candidate": candidate, "decision": payload.decision, "reviewer_id": reviewer_id,
+                    "reviewed_value": reviewed_value, "reviewed_unit": reviewed_unit, "reviewer_note": note or None,
+                    "org_id": org_of(user)}]
+        if unit_left_out(results, visible(stored, user), entries):
+            raise HTTPException(status_code=422, detail=UNIT_LEFT_OUT)
+        return entries
 
     try:
         return _service.submit_locked(

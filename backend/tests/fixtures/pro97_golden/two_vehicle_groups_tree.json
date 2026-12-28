@@ -1,0 +1,34 @@
+{
+ "general": {},
+ "lines": {
+  "s1:mobile:diesel-fuel:vg-forklifts": {
+   "anchor_id": "vg-forklifts",
+   "anchor_kind": "vehicle_group",
+   "category": "mobile",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": null,
+   "family": "mobile",
+   "label": "Forklifts",
+   "level2": "diesel-fuel",
+   "level2_label": "Diesel Fuel",
+   "scope": "s1"
+  },
+  "s1:mobile:diesel-fuel:vg-heavy-trucks": {
+   "anchor_id": "vg-heavy-trucks",
+   "anchor_kind": "vehicle_group",
+   "category": "mobile",
+   "created_by_user": false,
+   "documents": [
+    "FLEET.pdf"
+   ],
+   "facility_id": null,
+   "family": "mobile",
+   "label": "Heavy trucks",
+   "level2": "diesel-fuel",
+   "level2_label": "Diesel Fuel",
+   "scope": "s1"
+  }
+ },
+ "unassigned": []
+}

@@ -1871,6 +1871,23 @@ def test_a_fuel_the_reviewer_typed_is_kept_when_the_accepted_record_is_edited(st
     assert only.reviewed("fuel_type") == "Kerosene" and only.reviewed("activity_quantity") == [100, 150][meters - 1]
 
 
+def test_an_accepted_total_whose_fuel_the_reviewer_typed_keeps_its_level_2(store: FakeStore) -> None:
+    """PRO-97: the read found no fuel, so only the records that count (the accepted total) name the Level 2."""
+
+    from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+    from backend.app.services import lines_before_0062
+
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{k: v for k, v in meter(quantity, number).items() if k != "fuel_type"}
+                                   for quantity, number in ((100, "GM-1"), (50.3, "GM-2"))])
+    record = record_of(engagement_id)["record"]
+    assert put(engagement_id, {**record, "fuel": "Natural gas"}).status_code == 200
+    accept(engagement_id)
+    kept = lines_before_0062.levels_of_work(
+        {}, [], [(store.documents[0], store.results[DOC], decisions(), None)], default_emission_factor_reference())
+    assert kept == ["stationary:natural-gas"]
+
+
 def test_a_split_document_with_a_total_keeps_both_rules(store: FakeStore) -> None:
     """The second bill's first quantity is turned down, so its second waits beside the total; only Sustentra's AI read
     where it is, so it is filed under General, and that folder is moved to the Summary documents."""

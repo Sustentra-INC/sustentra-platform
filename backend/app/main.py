@@ -28,6 +28,7 @@ from .api import (
     evidence,
     evidence_actions,
     evidence_tree,
+    line_suggest,
     methodology,
     methodology_assistant,
     methodology_review,
@@ -86,6 +87,7 @@ S1_ROUTERS = (
     engagement_activity.router,
     evidence_tree.router,
     evidence_actions.router,
+    line_suggest.router,
     workpaper_items.router,
     requests.files_router,  # DA-2: multipart create (matches only multipart; the JSON route follows)
     requests.router,

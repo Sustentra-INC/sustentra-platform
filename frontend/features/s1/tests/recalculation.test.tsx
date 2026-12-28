@@ -198,7 +198,6 @@ describe("recalculation inputs panel", () => {
       certificates: [],
       refrigerant_gwps: {},
       steam_heat_content: {},
-      vehicle_groups: [],
     });
   });
 
@@ -470,83 +469,18 @@ describe("refrigerants (simplified material balance)", () => {
   });
 });
 
-describe("vehicle groups (mobile CH4 and N2O)", () => {
-  const mobileLine = { ...RESULT.categories.purchased_electricity_location_based!.lines[0], key: "Diesel Fuel" };
-  const withMobile: Recalculation = {
-    ...RESULT,
-    categories: {
-      ...RESULT.categories,
-      mobile_combustion: { ...RESULT.categories.purchased_electricity_location_based!, category: "mobile_combustion",
-        lines: [mobileLine], flags: ["ch4_n2o_need_vehicle_groups"] },
-    },
-  };
-  const reference: RecalculationReference = {
-    ...REFERENCE,
-    vehicle_types: [
-      { vehicle_type: "Medium- and Heavy-Duty Vehicles", fuel_type: "Diesel", on_road: true, by_model_year: true,
-        first_model_year: 1960, last_model_year: 2022 },
-      { vehicle_type: "Industrial/Commercial Equipment", fuel_type: "Diesel", on_road: false, by_model_year: false,
-        first_model_year: null, last_model_year: null },
-    ],
-  };
-
-  it("adds an on-road group with model year and distance, and saves it", () => {
+describe("vehicle groups (no longer set anywhere, PRO-113)", () => {
+  it("has no vehicle group editor and saves the groups already stored unchanged", () => {
     const onSave = vi.fn();
-    render(<RecalculationInputs result={withMobile} reference={reference} settings={{}} saving={false} error={null}
+    const stored = [{ fuel: "Diesel Fuel", vehicle_type: "Industrial/Commercial Equipment", factor_fuel_type: "Diesel", on_road: false }];
+    render(<RecalculationInputs result={RESULT} reference={REFERENCE} settings={{ vehicle_groups: stored }} saving={false} error={null}
       onSave={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
-    const group = screen.getByRole("group", { name: "Vehicle group 1" });
-    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Medium- and Heavy-Duty Vehicles");
-    expect(valueOf(within(group).getByLabelText("EPA fuel for CH₄ and N₂O"))).toBe("Diesel");
-    const save = screen.getByRole("button", { name: "Save and recalculate" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true); // no distance yet
-    fireEvent.change(within(group).getByLabelText("Model year"), { target: { value: "2018" } });
-    fireEvent.change(within(group).getByLabelText("Distance driven"), { target: { value: "10000" } });
-    fireEvent.change(within(group).getByLabelText("Group"), { target: { value: "4 heavy trucks" } });
-    expect(save.disabled).toBe(false);
-    fireEvent.click(save);
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      vehicle_groups: [{ fuel: "Diesel Fuel", vehicle_type: "Medium- and Heavy-Duty Vehicles",
-        factor_fuel_type: "Diesel", on_road: true, label: "4 heavy trucks", distance: 10000, distance_unit: "mi",
-        model_year: 2018 }],
-    }));
-  });
-
-  it("does not send a model year left behind when the vehicle type no longer uses one", () => {
-    const onSave = vi.fn();
-    const typesWithCng = { ...reference, vehicle_types: [...reference.vehicle_types!, { vehicle_type: "Buses",
-      fuel_type: "CNG", on_road: true, by_model_year: false, first_model_year: null, last_model_year: null }] };
-    render(<RecalculationInputs result={withMobile} reference={typesWithCng} settings={{}} saving={false} error={null}
-      onSave={onSave} />);
-    fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
-    const group = screen.getByRole("group", { name: "Vehicle group 1" });
-    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Medium- and Heavy-Duty Vehicles");
-    fireEvent.change(within(group).getByLabelText("Model year"), { target: { value: "201" } });
-    fireEvent.change(within(group).getByLabelText("Distance driven"), { target: { value: "100" } });
-    const save = screen.getByRole("button", { name: "Save and recalculate" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true); // "201" is not a year
-    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Buses");
-    expect(save.disabled).toBe(false);
-    fireEvent.click(save);
-    expect(onSave.mock.calls[0][0].vehicle_groups[0]).not.toHaveProperty("model_year");
-  });
-
-  it("lets a lone non-road group leave the fuel blank", () => {
-    const onSave = vi.fn();
-    render(<RecalculationInputs result={withMobile} reference={reference} settings={{ vehicle_groups: [
-      { fuel: "Diesel Fuel", vehicle_type: "Industrial/Commercial Equipment", factor_fuel_type: "Diesel",
-        on_road: false }] }} saving={false} error={null} onSave={onSave} />);
-    fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
+    expect(screen.queryByRole("button", { name: "Add vehicle group" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      vehicle_groups: [{ fuel: "Diesel Fuel", vehicle_type: "Industrial/Commercial Equipment",
-        factor_fuel_type: "Diesel", on_road: false }],
-    }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ vehicle_groups: stored }));
   });
 });
-
 
 describe("purchased steam billed by weight", () => {
   it("asks for the steam's heat content and saves it per facility", () => {

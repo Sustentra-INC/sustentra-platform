@@ -13,6 +13,7 @@ from backend.app.adapters.llm.base import StructuredReply, TokenUsage
 from backend.app.core.config import Settings
 from backend.app.reference.emission_factor_loader import load_emission_factor_reference
 from backend.app.services import document_parts as dp
+from backend.app.services import calculation_lines as cl
 from backend.app.services import line_suggest as ls
 from backend.app.services.ai_locator import document_lines
 from backend.app.services.methodology_prefill import PrefillDocument
@@ -656,8 +657,8 @@ def test_market_based_totals_under_a_column_header_are_not_used() -> None:
 
 
 def test_a_slug_that_drops_letters_gets_a_hash() -> None:
-    assert ls._anchor_id("custom", "North Region") == "custom-north-region"
-    first, second = ls._anchor_id("entity", "Zürich"), ls._anchor_id("entity", "Zárich")
+    assert cl.named_anchor_id("custom", "North Region") == "custom-north-region"
+    first, second = cl.named_anchor_id("entity", "Zürich"), cl.named_anchor_id("entity", "Zárich")
     assert first != second and first.endswith("-z-rich")
 
 
