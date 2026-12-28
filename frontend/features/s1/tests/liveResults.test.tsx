@@ -717,11 +717,11 @@ describe("a line in a scope reported as 0", () => {
 });
 
 describe("the live box head layout", () => {
-  it("wraps the live figures under the name from 64rem to 70rem, where the wider pill row does not fit", () => {
+  it("wraps the live figures under the name from 64rem to 79.5rem, where the wider pill row does not fit", () => {
     const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
     const wraps: Record<string, string> = {};
     postcss.parse(css).walkAtRules("media", (media) => {
-      if (media.params !== "(min-width: 64rem) and (max-width: 70rem)") return;
+      if (media.params !== "(min-width: 64rem) and (max-width: 79.5rem)") return;
       media.walkRules((rule) =>
         rule.walkDecls((d) => {
           wraps[`${rule.selector} ${d.prop}`] = d.value;
@@ -729,8 +729,8 @@ describe("the live box head layout", () => {
       );
     });
     expect(wraps).toMatchObject({
-      ".s1-vw-box__head.s1-vw-box__head--live grid-template-columns": "1rem auto minmax(0, 1fr)",
-      ".s1-vw-box__head--live .s1-vw-box__figures grid-column": "1 / -1",
+      ".s1-vw-box__head.s1-vw-box__head--live:has(> .s1-vw-box__figures--live) grid-template-columns": "1rem auto minmax(0, 1fr)",
+      ".s1-vw-box__head--live .s1-vw-box__figures--live grid-column": "1 / -1",
     });
     const store = renderHook(() => useVerificationStore()).result.current;
     render(<VerificationWorkspace lines={LIVE_LINES} store={store} boxTotals={LIVE_TOTALS} materiality={0.05} />);
