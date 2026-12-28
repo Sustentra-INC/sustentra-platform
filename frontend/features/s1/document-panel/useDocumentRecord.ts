@@ -6,7 +6,7 @@ import type { ReviewValue } from "../types/review";
 import { ACCEPT_AGAIN, CHANGED_ACCEPT_AGAIN, OPEN_TO_CHECK, noAnswerCame, type AfterLeaving } from "./afterLeaving";
 import { keepingCaret } from "./caret";
 import {
-  acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
+  acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord, undoValueAccepts,
   type RecordAnswer,
 } from "./recordClient";
 import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, turnedLike, withoutBox, type RecordForm } from "./recordForm";
@@ -507,7 +507,8 @@ export function useDocumentRecord({
     set({ acting: true, actProblem: null });
     try {
       await inTurn(async () => {
-        takeIn(await undoAcceptRecord(engagementId, documentId, model.current.answer!.version));
+        const { accepted_by_values: byValues, version } = model.current.answer!;
+        takeIn(await (byValues ? undoValueAccepts : undoAcceptRecord)(engagementId, documentId, version));
         outside.current.onChanged?.("accepted");
       });
     } catch (error) {

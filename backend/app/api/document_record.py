@@ -4,6 +4,8 @@
 * PUT  /v1/engagements/{id}/documents/{document_id}/record               save the record as the reviewer has it in the boxes
 * POST /v1/engagements/{id}/documents/{document_id}/record/accept        one Accept for the record and its Reference information
 * POST /v1/engagements/{id}/documents/{document_id}/record/undo-accept    take the Accept back
+* POST /v1/engagements/{id}/documents/{document_id}/record/undo-value-accepts
+                                                                          the same for ``accepted_by_values``
 
 The record is built on the document's read and review decisions (``services/document_record.py``). The PUT keeps the
 whole record as sent (the page's Undo and Redo send the earlier or later state); a PUT of an accepted record un-accepts
@@ -69,6 +71,7 @@ from backend.app.services.reviewed_evidence import (
     LEFT_OUT,
     REVIEWED,
     added_candidates,
+    group_reviewed_records,
     items_with_added,
     resolve_decisions,
     resolve_fuel_name,
@@ -631,6 +634,8 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "second_in_main": loaded.second_in_main,
         "accepted": {"by": signed.by, "at": signed.at, "initials": initials_of_signer(
             loaded.engagement.get("settings"), signed.by, signed.initials)} if signed else None,
+        # every value an Accept would write was already accepted as shown, one at a time: the panel reads as accepted
+        "accepted_by_values": _by_values_shown(state, loaded),
         # Undo accept has something to take back: an Accept that holds, or one that no longer holds (``accepted`` is
         # null) whose decisions are still kept
         "can_undo_accept": bool(_undoable(loaded, loaded.accepts)),
@@ -641,6 +646,56 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "quantity_gap": _quantity_gap(loaded),
         "fields": rec.fields_of(loaded.canonical),
     }
+
+
+def _by_values_shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any] | None:
+    found = _accepted_by_values(state, loaded)
+    if found is None:
+        return None
+    last = max(found[0], key=lambda d: str(d.get("reviewed_at") or ""))
+    return {"by": last.get("reviewer_id"), "at": last.get("reviewed_at"),
+            "initials": initials_of_signer(loaded.engagement.get("settings"), last.get("reviewer_id"), None)}
+
+
+def _accepted_by_values(state: dict[str, Any], loaded: Loaded) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """Whether a record with no Accept of its own has nothing left for one to do: each decision Accept would write is
+    already there, accepted or corrected to the same value and unit (values decided one at a time, or with Accept all),
+    and no value of the record is open or rejected. Then (the decisions that count, those and the ones under them, which
+    would otherwise stand again once these are taken back), else None. Not a total: its figure is nobody's decision."""
+
+    if loaded.counted.accept is not None or loaded.shape == dt.TOTAL:
+        return None
+    record, names = _current(state, loaded)
+    if (names or record != rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2)
+            or rec.missing_fields(loaded.as_shown(record), loaded.canonical)):
+        return None
+    mine = group_reviewed_records(loaded.document, loaded.canonical, loaded.record_items, loaded.decisions)
+    if any(v.status not in REVIEWED for r in mine for f in r.fields.values() for v in f.each() if v.counts_as_value):
+        return None
+    try:
+        entries = _accept_entries(loaded, record, loaded.user, "planned", loaded.decisions)
+        planned = reviews_api.current_service().preview_decisions(entries)
+    except (HTTPException, ValueError):
+        return None
+    merged = items_with_added(loaded.items, loaded.decisions)
+    before = resolve_decisions(merged, loaded.decisions)
+    after = resolve_decisions(merged, [*loaded.decisions, *planned])
+    new = {str(d["review_decision_id"]) for d in planned}
+    standing: list[dict[str, Any]] = []
+    under: dict[str, dict[str, Any]] = {}
+    for item, was, would in zip(merged, before, after):
+        if would.decision is None or str(would.decision["review_decision_id"]) not in new:
+            continue
+        had, plan = was.decision, would.decision
+        if (had is None or had.get("decision") not in REVIEWED or plan.get("decision") not in REVIEWED
+                or had.get("reviewed_value") != plan.get("reviewed_value")
+                or (had.get("reviewed_unit") or item.get("unit")) != (plan.get("reviewed_unit") or item.get("unit"))):
+            return None
+        standing.append(had)
+        under.update({str(d["review_decision_id"]): d for d in [*was.history, had]})
+    if not standing or len(standing) != len(planned):  # an entry on no value of the read is something still to write
+        return None
+    return standing, list(under.values())
 
 
 def _shown_record(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
@@ -1077,4 +1132,39 @@ async def undo_accept(
     if names and isinstance(state.get("draft"), dict):  # the document changed since: the record takes those values
         state = _new_draft(loaded, record)
         await _save(db, engagement, user, document_id, payload, state)
+    return _shown(state, loaded)
+
+
+@router.post("/engagements/{engagement_id}/documents/{document_id}/record/undo-value-accepts")
+async def undo_value_accepts(
+    engagement_id: str,
+    document_id: str,
+    request: Request,
+    body: AcceptIn | None = None,
+    user: CurrentUser = Depends(s1_writer),
+    _open: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Any:
+    """Undo for a record that reads as accepted through its values alone (``accepted_by_values``): each of those
+    decisions is taken back, as Undo accept takes back an Accept's."""
+
+    engagement = await _locked(db, engagement_id, document_id)
+    loaded, payload = await _load_with(db, engagement, document_id, user, lock=True)
+    state = _state(payload, loaded)
+    _orient(state, loaded)
+    found = _accepted_by_values(state, loaded)
+    if found is None:
+        raise _refuse(409, "not_accepted")
+    if body is not None and body.version is not None and body.version != _version(state, loaded):
+        return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})
+    await run_in_threadpool(_guard_writable, db, loaded, user)
+    taken = dt.Accept("", False, None, None, {}, None, found[1], [])
+
+    def plan(decisions: list[dict[str, Any]], _accepts: list[dt.Accept]) -> list[dict[str, Any]]:
+        if [d["review_decision_id"] for d in decisions] != [d["review_decision_id"] for d in loaded.decisions]:
+            raise _refuse(409, "busy_try_again")
+        return _take_back_entries([taken], user)
+
+    await run_in_threadpool(_write, loaded, request, user, UNDONE_EVENT, plan, state)
+    loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
     return _shown(state, loaded)

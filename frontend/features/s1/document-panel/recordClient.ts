@@ -84,6 +84,8 @@ export interface RecordAnswer {
   /** A bill with two quantities: the main box (`record.quantity`) holds the read's second one, the one that counts. */
   second_in_main?: boolean;
   accepted: { by: string; initials?: string; at: string } | null;
+  /** No Accept of the record, but each value one would write was already accepted as shown: the panel reads as accepted. */
+  accepted_by_values?: { by: string; initials?: string; at: string } | null;
   /** An Accept can be taken back: the record is accepted, or an earlier Accept that no longer holds is still kept. */
   can_undo_accept: boolean;
   /** The read's records counted inside the accepted total. */
@@ -100,20 +102,28 @@ export interface RecordAnswer {
 const base = (engagementId: string, documentId: string) =>
   `/engagements/${encodeURIComponent(engagementId)}/documents/${encodeURIComponent(documentId)}/record`;
 
+/** A record accepted through its values alone shows as any accepted record; `accepted_by_values` says how to undo it. */
+const read = (answer: Promise<RecordAnswer>): Promise<RecordAnswer> =>
+  answer.then((a) => (a?.accepted_by_values ? { ...a, accepted: a.accepted_by_values } : a));
+
 export function getRecord(engagementId: string, documentId: string): Promise<RecordAnswer> {
-  return api<RecordAnswer>(base(engagementId, documentId));
+  return read(api<RecordAnswer>(base(engagementId, documentId)));
 }
 
 export function putRecord(engagementId: string, documentId: string, record: DocumentRecord, version: string): Promise<RecordAnswer> {
-  return answered(api<RecordAnswer>(base(engagementId, documentId), { method: "PUT", body: { ...record, version } }));
+  return answered(read(api<RecordAnswer>(base(engagementId, documentId), { method: "PUT", body: { ...record, version } })));
 }
 
 export function acceptRecord(engagementId: string, documentId: string, version: string): Promise<RecordAnswer> {
-  return answered(api<RecordAnswer>(`${base(engagementId, documentId)}/accept`, { method: "POST", body: { version } }));
+  return answered(read(api<RecordAnswer>(`${base(engagementId, documentId)}/accept`, { method: "POST", body: { version } })));
 }
 
 export function undoAcceptRecord(engagementId: string, documentId: string, version: string): Promise<RecordAnswer> {
-  return answered(api<RecordAnswer>(`${base(engagementId, documentId)}/undo-accept`, { method: "POST", body: { version } }));
+  return answered(read(api<RecordAnswer>(`${base(engagementId, documentId)}/undo-accept`, { method: "POST", body: { version } })));
+}
+
+export function undoValueAccepts(engagementId: string, documentId: string, version: string): Promise<RecordAnswer> {
+  return answered(read(api<RecordAnswer>(`${base(engagementId, documentId)}/undo-value-accepts`, { method: "POST", body: { version } })));
 }
 
 /** The code of a refusal: `{"detail": "<code>"}` or `{"detail": {"code": "<code>", …}}`. */
