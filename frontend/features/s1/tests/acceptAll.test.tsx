@@ -4,8 +4,9 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 
+import * as lib from "../../../lib/api";
 import { ApiError } from "../../../lib/api";
-import type { AcceptAllPreview, AcceptAllResult } from "../api/acceptAll";
+import { postAcceptAll, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
 import { mapBackendCandidateToExtractedField, type BackendExtractionCandidateLike } from "../adapters/fieldAdapter";
 import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
 import { ExtractionReview } from "../components/ExtractionReview";
@@ -40,7 +41,7 @@ const valuesOf = (cs: BackendExtractionCandidateLike[]) =>
 
 type Api = {
   preview: ReturnType<typeof vi.fn<(documentId: string) => Promise<AcceptAllPreview>>>;
-  accept: ReturnType<typeof vi.fn<(documentId: string, expected: number) => Promise<AcceptAllResult>>>;
+  accept: ReturnType<typeof vi.fn<(documentId: string, expected: number, fieldKeys?: string[]) => Promise<AcceptAllResult>>>;
 };
 
 /** A preview naming candidate ids, as the server sends it. */
@@ -274,5 +275,74 @@ describe("Accept all on its own endpoints", () => {
     await act(async () => finishReject());
     await waitFor(() => expect(api.accept).toHaveBeenCalledTimes(1));
     expect(api.preview.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("Accept all on one calculation line's tab of a document", () => {
+  const all = () =>
+    valuesOf([
+      candidate("account_number", "5521-8890"),
+      candidate("supplier_name", "Meridian"),
+      candidate("rate_schedule", "E-19"),
+      candidate("meter_number", "MTR-1", ["some_warning"]),
+    ]);
+  const tabOf = (...names: string[]) => all().filter((v) => names.includes(v.whatItIs));
+  /** The server's preview is always of the whole document. */
+  const whole = previewOf(["account_number", "supplier_name", "rate_schedule"], [{ field: "meter_number", reason: "flagged" }]);
+
+  function Tab({ values, api }: { values: ReviewValue[]; api: Api }) {
+    return (
+      <ExtractionReview
+        engagement={engagementConfig}
+        values={values}
+        onValuesChange={() => {}}
+        initialDocumentId="DOC-1"
+        onSaveAsk={vi.fn()}
+        acceptAll={{ ...api, listedOnly: true }}
+        reviewerName="M. Osei"
+      />
+    );
+  }
+
+  it("counts, confirms and sends the tab's values alone, leaving the other tab's to its own button", async () => {
+    const api: Api = {
+      preview: vi.fn().mockResolvedValue(whole),
+      accept: vi.fn().mockResolvedValue({ accepted: 2, accepted_fields: ["account_number", "supplier_name"], skipped: [], document_id: "DOC-1" }),
+    };
+    const view = render(<Tab values={tabOf("account_number", "supplier_name")} api={api} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (2)" }));
+    expect(screen.queryByRole("button", { name: /need.? a look first/ })).toBeNull(); // the flagged one is the other tab's
+    const dialog = screen.getByRole("dialog", { name: "Accept 2 values?" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+    expect(dialog).toHaveTextContent("This accepts every remaining value listed here as read");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Accept 2 values" }));
+    await waitFor(() => expect(api.accept).toHaveBeenCalledWith("DOC-1", 2, ["account_number", "supplier_name"]));
+    expect(api.preview).toHaveBeenCalledWith("DOC-1");
+
+    // The other tab, in the same open panel.
+    view.rerender(<Tab values={tabOf("rate_schedule", "meter_number")} api={api} />);
+    expect(await screen.findByRole("button", { name: "Accept all (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 value needs a look first" })).toBeInTheDocument();
+    expect(api.accept).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again with the tab's new number when the document changed (count_changed)", async () => {
+    const api: Api = {
+      preview: vi.fn().mockResolvedValueOnce(whole).mockResolvedValue(previewOf(["supplier_name", "rate_schedule"])),
+      accept: vi.fn().mockRejectedValueOnce(refused("count_changed", { current_count: 1 })),
+    };
+    render(<Tab values={tabOf("account_number", "supplier_name")} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept 2 values" }));
+    const dialog = await screen.findByRole("dialog", { name: "Accept 1 value?" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("puts the tab's ids in the POST", async () => {
+    const sent = vi.spyOn(lib, "api").mockResolvedValue({} as never);
+    await postAcceptAll("ENG-1", "DOC-1", 2, ["a", "b"]);
+    expect(sent).toHaveBeenCalledWith("/engagements/ENG-1/documents/DOC-1/accept-all", { method: "POST", body: { include_flagged: false, field_keys: ["a", "b"], expected_count: 2 } });
+    sent.mockRestore();
   });
 });

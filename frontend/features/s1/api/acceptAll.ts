@@ -69,8 +69,9 @@ export function previewAcceptAll(engagementId: string, documentId: string): Prom
   return api<AcceptAllPreview>(`${base(engagementId, documentId)}/preview`);
 }
 
-export function postAcceptAll(engagementId: string, documentId: string, expectedCount: number): Promise<AcceptAllResult> {
-  return api<AcceptAllResult>(base(engagementId, documentId), { method: "POST", body: { include_flagged: false, field_keys: null, expected_count: expectedCount } });
+/** `fieldKeys`: only these candidate ids (null: the whole document). */
+export function postAcceptAll(engagementId: string, documentId: string, expectedCount: number, fieldKeys: string[] | null = null): Promise<AcceptAllResult> {
+  return api<AcceptAllResult>(base(engagementId, documentId), { method: "POST", body: { include_flagged: false, field_keys: fieldKeys, expected_count: expectedCount } });
 }
 
 /** The candidate id the accept-all routes name a value by (the demo's values are their own id). */
