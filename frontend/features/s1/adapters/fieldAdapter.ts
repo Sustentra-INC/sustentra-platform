@@ -10,6 +10,8 @@ export interface BackendExtractionCandidateLike {
   record_index?: number | null;
   display_label: string;
   raw_value?: string | number | boolean | null;
+  /** A converted second quantity: the unit word the bill prints for it. */
+  printed_unit?: string;
   normalized_value: string | number | boolean | null;
   unit: string | null;
   confidence?: number | null;
@@ -61,6 +63,7 @@ export function mapBackendCandidateToExtractedField(
     fieldLabel: candidate.display_label,
     value,
     unit: candidate.unit,
+    ...(candidate.printed_unit ? { printedUnit: candidate.printed_unit } : {}),
     valueProperties: mapValidationFlags(candidate.validation_flags),
     ...(candidate.validation_flags?.length ? { validationFlags: [...candidate.validation_flags] } : {}),
     aiAlternative: mapAiAlternative(candidate),

@@ -337,6 +337,27 @@ def is_turned_down(record: ReviewedRecord) -> bool:
     return quantity is not None and all(f.status == "rejected" for f in (quantity, *quantity.siblings))
 
 
+def turned_over(record: dict[str, Any]) -> dict[str, Any]:
+    """The record with its two quantities in each other's place (E7): the main one is the one that counts. Done twice
+    gives the record back. A draft, a sign-off and the decisions keep each quantity where the read has it."""
+
+    second = record.get("quantity_second") or {key: None for key in record["quantity"]}
+    first = record["quantity"]
+    return {**record, "quantity": second, "quantity_second": first if any(v is not None for v in first.values()) else None}
+
+
+def turned_names(names: list[str]) -> list[str]:
+    """The names of changed values (``overlay``, ``differences``) for a record shown ``turned_over``."""
+
+    out: list[str] = []
+    for name in names:
+        for found in (("quantity_second",) if name.startswith("quantity.") else
+                      ("quantity.number", "quantity.unit") if name == "quantity_second" else (name,)):
+            if found not in out:
+                out.append(found)
+    return out
+
+
 def has_another_figure(record: ReviewedRecord) -> bool:
     """Whether the record has a second quantity or a distance that nobody rejected."""
 
