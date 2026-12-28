@@ -1,5 +1,10 @@
 # Changelog
 
+## A document's records on different planned lines are not one total (PRO-124 with PRO-97, 28 Dec 2026)
+
+- When the line plan puts a document's records on different calculation lines (two meters, two named trucks), the record's shape is `separate`, as for records at several facilities: nothing is added up and each line gets its own records. No field changes.
+- A total accepted before such a split stops counting and its records wait for review again. A suggestion run cannot cause this: it leaves a fuel with accepted values as it is.
+
 ## A line of two parts counts each part at its own share (PRO-97 with PRO-132, 28 Dec 2026)
 
 - A Company-wide line whose heat content fills its second part multiplied both parts by one blended share, weighted with the figures before a change. Each part now takes the share of its own records, in the line's total, `results.share_adjusted`, the category's gases and totals, and what a GWP entered on the line changes. `consolidated_share_pct` is the two weighted by their CO2e.
