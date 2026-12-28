@@ -186,7 +186,8 @@ def _gather(family: str, members: list[dict[str, Any]], built: Built, applied: d
         if id(line) in applied and applied[id(line)].figures.runs:  # decided, run by run
             for (sub, *_), run in zip(applied[id(line)].runs, applied[id(line)].figures.runs, strict=True):
                 view = {**line, "consolidated_share_pct": run["share"], "line_share_pct": share_of(line)}
-                grouped.setdefault(_key_of(family, sub, source), []).append((view, run["mass_t"], 0.0))
+                grouped.setdefault(_key_of(family, sub, source), []).append(
+                    (view, run["mass_t"], run.get("biogenic_co2_t", 0.0)))
             continue
         parts = _parts(line, family, built, applied)
         if parts is None:

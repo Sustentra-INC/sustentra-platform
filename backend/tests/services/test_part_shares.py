@@ -83,6 +83,8 @@ class World:
 
         if self.company_wide:
             return [COMPANY]
+        if what == "gwp":  # PRO-128: a GWP is the whole line's, as its share is
+            return list(dict.fromkeys(self.on.values()))
         energy = list(dict.fromkeys(line for name, line in self.on.items() if name.startswith("E")))
         return {"hhv": [self.on.get("G", "")], "record": [self.on["E0"]], "operator": [self.on["E1"]],
                 "share": list(dict.fromkeys(self.on.values()))}.get(what, energy)
@@ -93,10 +95,15 @@ class World:
         input_id, side, value, unit = HHV if name == "hhv" else CHANGES[name]
         refused: list[str] = []
         for key in self.keys(name):
-            target_id = input_id
+            inputs = self.line(key)["trace"]["inputs"]
+            base = input_id.split("/")[0]
+            if base not in inputs:  # PRO-128: a line of two parts names each part's inputs
+                suffix = ".gal" if name == "hhv" else ".MMBtu"
+                base = next((i for i in inputs if i.startswith(f"{base}#") and i.endswith(suffix)), base)
+            target_id = base + input_id[len(input_id.split("/")[0]):]
             if "<row>" in input_id:
-                rows = self.line(key)["trace"]["inputs"]["activity.total"]["rows"]
-                target_id = input_id.replace("<row>", next(r["id"] for r in rows if r["id"].startswith("E1/" if name == "operator" else "E0/")))
+                rows = inputs[base]["rows"]
+                target_id = target_id.replace("<row>", next(r["id"] for r in rows if r["id"].startswith("E1/" if name == "operator" else "E0/")))
             stream = rules.stream_of(rules.INPUT, target_id, side)
             stored = next((e for e in self.events if e["line_key"] == key and e["stream"] == stream), None)
             self.clock += timedelta(minutes=1)
@@ -150,7 +157,7 @@ def both(shares: tuple[int, int], steps: tuple[str, ...], **kwargs: Any) -> None
     for step in steps:
         assert together.decide(step) == [], step
     # a facility line with no figure yet takes no share: there it is entered once every line has one
-    for step in sorted(steps, key=lambda step: step == "share"):
+    for step in sorted(steps, key=lambda step: step in ("share", "gwp")):
         assert apart.decide(step) == [], step
     want, got = apart.figures(), together.figures()
     assert got == pytest.approx(want, rel=1e-9, abs=1e-9)
@@ -241,6 +248,7 @@ def test_random_sequences_give_what_the_facility_lines_give(seed: int) -> None:
     heat = False
     done: list[tuple[str, str]] = []
     share: str | None = None
+    gwps: list[str] = []
     for _ in range(6):
         entered = [name for name, _ in done]
         name = pick.choice([*CHANGES, "hhv"])
@@ -256,11 +264,17 @@ def test_random_sequences_give_what_the_facility_lines_give(seed: int) -> None:
             share = action
             done.append((name, action))
             continue
+        if name == "gwp":
+            gwps.append(action)
+            done.append((name, action))
+            continue
         done.append((name, action))
         assert apart.decide(name, action) == [], (done, name, action)
     if not heat:  # end with it: before it, the Company-wide line is empty (see above)
         assert together.decide("hhv") == [] and apart.decide("hhv") == [], done
     if share == "edit":
         assert apart.decide("share") == [], done
+    for action in gwps:  # replayed: a revert goes back to the entry before it
+        assert apart.decide("gwp", action) == [], done
     if share != "edit" or 0 not in shares:
         assert together.figures() == pytest.approx(apart.figures(), rel=1e-9, abs=1e-9), done

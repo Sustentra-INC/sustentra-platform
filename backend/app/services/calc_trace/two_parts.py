@@ -8,7 +8,7 @@ A change is used for the calculated part only when it is known to be that part's
 * a record's value or operator (the record is in one part), the consolidated share and the emission factor source (they
   are the whole line's);
 * any other when it was stored with that part (``part`` in its basis), or was found to be that part's when the heat content
-  was saved (``kept`` in the heat content's, ``calc_line_review.kept_changes``).
+  was saved (``kept`` in the heat content's; only heat contents saved before parts were named hold it).
 
 Every other change stays not applied, as on any line of several parts, and so does a new one.
 """

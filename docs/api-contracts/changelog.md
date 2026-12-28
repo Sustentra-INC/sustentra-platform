@@ -15,6 +15,29 @@ No migration, no new route, field or flag. **This changes numbers on purpose** f
 - This applies to stored decisions as soon as it is deployed, on documents already read more than once.
 - Missing months: a month is covered only by a record with a quantity that counts, not by an empty, rejected or "needs more evidence" one. **This changes findings on stored engagements** at once: a month with only such a record is now reported missing.
 
+## Every number on a line that mixes units or fuels can be edited (PRO-128, 28 Dec 2026)
+
+No migration, no new route. **No figure moves on deploy.** Details in `verification.md`, "A line of several parts".
+
+- On a stationary or mobile line with two or more parts (a fuel in one unit), each part's input and choice ids end in its tag, the first part's too: `activity.total#natural-gas.scf`, `unit_conversion#…`, `ef.CO2#…`, `ef2.CO2#…`, `hhv#…`, `cc#…`, `equation:CO2#…`, `hhv_source#…`. The plain ids are no longer served on such a line (a `POST` to one is `404`). `share`, `gwp.<gas>` and `ef_source` are the whole line's and keep their names. A Step 1 record is `activity.total#<tag>/<row id>`. A request's `inputId` takes `#`. A one-part line is unchanged. `#` is sent percent-encoded (`%23`).
+- Those inputs read `decidable: true`, take `edit`, `accept`, `reject` and `revert`, and the preview route. Line, category and Scope 1 totals follow. While a part has no figure, the line and Scope 1 have none.
+- Each part has its own heat content. The messages no longer send a part's bills to their own calculation line, except where the part can take no heat content.
+- A decision stores its part and is never used for another one. Its part gone, it is in `decisions.not_applied`; back, it applies again.
+- The workpaper export says "CH4 and N2O are not calculated for some records" (was "vehicle data missing for CH4/N2O").
+- Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
+- A decision saved before gives the figure and the status it gave, before and after any change to another input. One exception in words only: where the line's working could not be built (an equation picked on a mobile line that then got a second fuel), it now is, so the pick reads applied; the figure is the same.
+- A company value saved under the plain id stays shown, on the first part's input.
+- The company's activity and total for a line of several parts are compared with the line only, never with one part. While one part is calculated, it is compared as before. A difference is shown only between figures of one unit and one column, on every line, as on a line of one part.
+- A mobile line of more than one fuel names the fuel in its Step 1, Step 2 and per-gas headings ("Activity data (Diesel Fuel, gal)", "CO₂ (Motor Gasoline)").
+- Category gas masses: a mobile part whose records count at different shares keeps each gas at its own records' shares.
+
+## A single date is the only date of a record (28 Dec 2026)
+
+- A date an Accept left out of a record (the end of a period turned into one date, or the transaction date turned into a period) is gone for every reader: the Evidence tree, the line schedules, the request files, the data checks and the mobile period use only the dates that are left.
+- Records where the read found no transaction date are now dated by the accepted period.
+- After a re-read gives a left-out date another value, the record shows the dates the read has now, never the edited date beside the read's other one, and never an end before its start (a read whose own end is before its start shows the start alone).
+- No stored value changes, no counted figure changes by itself, and which decision still holds after a re-read is as it was. One thing follows from the dates: "Accept all" now takes a mobile record whose accepted period dates it, where it was left out as having no date.
+
 ## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
 
 No migration, no new route or field. No stored figure changes, and no stored decision is rewritten.

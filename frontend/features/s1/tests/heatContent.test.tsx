@@ -103,6 +103,15 @@ describe("the heat content of a line its factor source needs one for (PRO-132)",
     expect(screen.getByLabelText<HTMLInputElement>("Reason: Site heat content (HHV)").placeholder).toBe("Its source");
   });
 
+  it("on a mixed line a part's value is saved on the input that names the part (PRO-128)", async () => {
+    const user = userEvent.setup();
+    await open("mixed_entered");
+    await enter(user, tables("CO₂")[1], "0.14");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    expect(server.posts[0].path).toContain("/inputs/hhv%23distillate-fuel-oil-no-2.gal/recomputed");
+  });
+
   it("on a mixed line only the part with no factor has the box, with its own Equation dropdown", async () => {
     for (const [name, hhv] of [["mixed_waiting", "—"], ["mixed_entered", "0.138"]] as const) {
       await open(name);

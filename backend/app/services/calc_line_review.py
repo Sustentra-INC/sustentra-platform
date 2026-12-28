@@ -132,6 +132,8 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
         found: dict[str, Any] = {"chosen": default_option(choice), **part}
         if str(choice.get("id", "")).startswith("equation:"):  # made once Eq. 2 could take the typical heat content
             found["eq2_typical_hhv"] = True
+        if trace.get("named"):  # PRO-128: it counts for this part and no other
+            found["named"] = True
         return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
     side = (holder or {}).get("recomputed") or {}
     source: Mapping[str, Any] = side["source"] if isinstance(side.get("source"), Mapping) else {}
@@ -144,7 +146,22 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
     found |= {"part": trace["heat_part"]} if (holder or {}).get("id") == "hhv" and trace.get("heat_part") else part
     if kept:
         found["kept"] = kept
+    if trace.get("named"):
+        found["named"] = True
+        if (holder or {}).get("id") == "share" and trace.get("shares") is not None:
+            found["shares"] = trace["shares"]  # PRO-128: the facility shares it replaced, whatever is calculated
     return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
+
+
+def named(record: dict[str, Any], trace: Mapping[str, Any]) -> dict[str, Any]:
+    """PRO-128: a decision with nothing else to store (a reject, a + or −, the company's side) says its part too."""
+
+    decision = record.get("decision")
+    if not trace.get("named") or not isinstance(decision, dict) or decision.get("basis"):
+        return record
+    part = {"part": trace["part"]} if trace.get("part") else {}
+    decision["basis"] = json.dumps({**part, "named": True}, separators=(",", ":"), ensure_ascii=False)
+    return record
 
 
 def kept_changes(record: Mapping[str, Any], saved: Mapping[str, str]) -> list[str]:

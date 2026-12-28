@@ -258,7 +258,7 @@ def test_invalid_proposals_answer_like_the_decision_routes_and_save_nothing(act_
         refused = preview(client, mixed, edit("ef.CO2", 50, "kg/MMBtu", reason="r"))
         real = client.post(f"{BASE}/{mixed}/inputs/ef.CO2/recomputed",
                            json={"action": "edit", "value": 50, "unit": "kg/MMBtu", "reason": "r"})
-        assert (refused.status_code, refused.json()) == (409, real.json()) and refused.json()["code"] == "mixed_line"
+        assert (refused.status_code, refused.json()) == (404, real.json())  # PRO-128: a factor names its part here
         key = next(ln["key"] for ln in lines if ln["counts_toward"] == "purchased_energy")
         # a value that does not fit the input, no unit, a reason missing, an input that is not on the line
         assert preview(client, key, edit("activity.total", -5, "kWh")).status_code == 422

@@ -140,7 +140,7 @@ _MISSING = {
     "awaiting_inputs": "waiting on inputs",
     "inputs_open": "questions open",
     "vehicle_groups_missing": "no vehicle groups for CH4/N2O",
-    "vehicle_data_missing": "vehicle data missing for CH4/N2O",
+    "vehicle_data_missing": "CH4 and N2O are not calculated for some records",
     "gas_split_unknown": "blend's gas split unknown",
     "factor_not_available": "factor not available",
 }
