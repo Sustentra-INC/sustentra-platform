@@ -5842,9 +5842,8 @@ class StationaryCombustionExtractor:
     def _resolve_empty_fuel(self, rows: Sequence[Row], records: Sequence[UsageRecord]) -> None:
         """A line whose fuel cell is empty takes a fuel only where the document itself says it for that line: its
         quantity column names one ("Diesel gallons"), a section heading above it, a "Fuel:" line outside the tables,
-        or one fuel named outside the tables that no line contradicts. A table whose filled fuel cells all name one
-        fuel, in a document that names no other, is a log of that fuel. Otherwise another line's cell is never used:
-        the line has no fuel and waits for the reviewer."""
+        or one fuel named outside the tables that no line contradicts. Never another line's cell, even when every
+        filled cell names the same fuel: with none of these the line has no fuel and waits for the reviewer."""
 
         empty = [r for r in records if r.fuel_empty]
         if not empty:
@@ -5859,11 +5858,6 @@ class StationaryCombustionExtractor:
             for cell in row.cells:
                 for fuel in self._fuels_named(cell.text):
                     named.setdefault(fuel, Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN))
-        if len(own) == 1 and set(named) <= own and all(
-                self._fuels_named(r.fuel.raw) for r in records if r.fuel is not None and r.fuel.raw.strip()):
-            for record in empty:  # a log of one fuel and no other anywhere: its empty cells keep that fuel
-                record.fuel_empty = False
-            return
         by_index = {r.index: r for r in rows}
         # looked up once each, however many lines leave the cell empty: the headings of each sheet, in row order, and
         # the last line that names each fuel

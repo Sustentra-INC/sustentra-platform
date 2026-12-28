@@ -254,12 +254,12 @@ def test_a_log_that_never_names_a_fuel_is_not_read_as_diesel(targets: list[dict]
     assert _halt(targets, "Driver odometer log\nDate  Vehicle  Odometer  Gallons\n03/04/2025  V-1  1000  12.0\n03/05/2025  V-2  2000  14.0\n") is not None
 
 
-def test_a_blank_fuel_cell_in_a_log_of_one_fuel_keeps_that_fuel(targets: list[dict], tmp_path: Path) -> None:
+def test_a_blank_fuel_cell_stays_empty_because_a_fuel_is_never_assumed_from_other_lines(targets: list[dict], tmp_path: Path) -> None:
     records = _sheet_read(targets, tmp_path, [
         ["Date", "Vehicle", "Odometer", "Fuel", "Gallons"],
         ["2025-03-04", "V-1", 1000, "Unleaded", 12.0], ["2025-03-05", "V-2", 2000, None, 14.0]])
 
-    assert _column(records, "fuel_type") == ["gasoline", "gasoline"]
+    assert _column(records, "fuel_type") == ["gasoline", None]
 
 
 def test_a_note_about_another_fuel_does_not_turn_a_gasoline_log_to_diesel(targets: list[dict]) -> None:
