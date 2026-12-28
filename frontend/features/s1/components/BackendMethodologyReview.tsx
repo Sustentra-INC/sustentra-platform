@@ -266,7 +266,8 @@ export function linkedValue(def: CatalogField, value: MethodologyValue | undefin
 }
 
 /** The label an allowed value shows as, where the catalog gives one. */
-const optionLabel = (def: CatalogField, key: string | null, value: string) => (key ? def.allowedLabels?.[key]?.[value] : undefined) ?? value;
+const optionLabel = (def: CatalogField, key: string | null, value: string) =>
+  (key ? def.parts?.find((p) => p.key === key)?.allowed_labels?.[value] ?? def.allowedLabels?.[key]?.[value] : undefined) ?? value;
 
 /** Editor for one field: an enum select, a text field, or one editor per part, as the catalog's parts say. */
 function ValueEditor({
