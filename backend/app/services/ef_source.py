@@ -22,9 +22,10 @@ The GWP set is engagement-wide (Methodology) and is not touched here.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -418,6 +419,12 @@ def hhv_range(fuel: str, unit: str) -> tuple[float, float, float] | None:
     return HHV_BAND[0] * value, HHV_BAND[1] * value, value
 
 
+def plain_unit(unit: str) -> str:
+    """A unit as a message says it: "short ton", never the stored "short_ton"."""
+
+    return unit.replace("_", " ")
+
+
 def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
     """None when a heat content (MMBtu per ``unit``) may drive a line's Eq. 2, else why not. The same check as a site HHV
     on the Hub path (``stationary.check_site``): within 0.5x to 2x of EPA's typical heat content for the fuel (a
@@ -425,24 +432,88 @@ def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
 
     found = hhv_range(fuel, unit)
     if found is None:
-        return f"No reference heat content for {fuel} per {unit} to check {value:g} against."
+        return f"No reference heat content for {fuel} per {plain_unit(unit)} to check {value:g} against."
     low, high, typical = found
     if not low <= value <= high:
-        return (f"A heat content of {value:g} MMBtu per {unit} is outside {low:g} to {high:g}, around the "
+        return (f"A heat content of {value:g} MMBtu per {plain_unit(unit)} is outside {low:g} to {high:g}, around the "
                 f"{typical:g} EPA gives for {fuel}. Check the unit (MMBtu, not Btu), then correct it on this line.")
     return None
 
 
+AS_ENERGY = "Enter the quantity as energy (MMBtu)"
 HHV_HINT = "enter the fuel's heat content (HHV) on this line to use Eq. 2, or choose another factor source for this line."
 
 
-def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:
-    """G2: on a line that mixes units the heat content cannot be entered (the line offers no HHV input), so the open item
-    for a per-MMBtu-only source says to move the bills in that unit to their own line first."""
+def no_unit_factor_why(source_id: str, fuel: str, unit: str) -> str | None:
+    """Why ``fuel`` measured in ``unit`` has no Eq. 1 in this source (it publishes per-MMBtu factors only), or None. A
+    heat content (HHV) is then what the line needs, for Eq. 2."""
 
+    if source_id == DEFAULT_SOURCE_ID or source_id not in SOURCE_IDS:
+        return None
+    why = str(availability(source_id, fuel, unit).why or "")
+    return why.split(f" {AS_ENERGY}", 1)[0] if AS_ENERGY in why else None
+
+
+HHV_STREAM = "input|hhv|recomputed"
+
+
+def basis_of_decision(record: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What was stored with a line's decision when it was made (``calc_line_review.basis_of``), {} for none."""
+
+    decision = record.get("decision") if isinstance(record, Mapping) else None
+    raw = decision.get("basis") if isinstance(decision, Mapping) else None
+    try:
+        found = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        found = None
+    return found if isinstance(found, dict) else {}
+
+
+def part_of(record: Mapping[str, Any] | None) -> tuple[str, ...] | None:
+    """The (fuel, unit) part of the line a decision was made for (PRO-132). None: not said, as on every decision saved
+    before parts were."""
+
+    part = basis_of_decision(record).get("part")
+    return tuple(str(p) for p in part) if isinstance(part, list) and len(part) == 2 else None
+
+
+def heat_run(source_id: str, runs: Iterable[tuple[str, ...]],
+             records: Mapping[str, Mapping[str, Any]] | None) -> tuple[str, ...] | None:
+    """The one (fuel, unit) part of a line whose heat content is entered on the line (PRO-132). A line has one heat
+    content: when several of its parts need one, it is the part of the value already entered, else none. A part in a unit EPA
+    gives no heat content for can take none (``hhv_problem``), so it is not offered one: only one already saved is shown,
+    for the reviewer to take back."""
+
+    needing = [r for r in dict.fromkeys(runs) if len(r) == 2 and no_unit_factor_why(source_id, r[0], r[1])]
+    if len(needing) > 1:
+        needing = [r for r in needing if hhv_available(records, r[1]) is not None]
+    if len(needing) > 1:
+        part = part_of((records or {}).get(HHV_STREAM))
+        needing = [r for r in needing if r == part]
+    needing = [r for r in needing if hhv_range(r[0], r[1]) is not None or hhv_available(records, r[1]) is not None] \
+        if len(needing) == 1 else []
+    return needing[0] if needing else None
+
+
+def hhv_is_anothers(run: tuple[str, ...], records: Mapping[str, Mapping[str, Any]] | None) -> bool:
+    """True when the heat content entered on the line was entered for another fuel in the same unit, on the line still or
+    not: ``run`` then waits for its own. One saved before that was stored says no fuel: it stays used for each of them, so no
+    figure it gives goes empty."""
+
+    part = part_of((records or {}).get(HHV_STREAM))
+    return part is not None and part != run and hhv_available(records, run[1]) is not None
+
+
+def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:
+    """G2: on a line several parts of which need a heat content none can be entered (the line has one, ``heat_run``), so the
+    open item for a per-MMBtu-only source says to move the bills in that unit to their own line first. Where no heat
+    content can be entered there either (``availability``), the move is for the rest of the line, which then calculates."""
+
+    units = plain_unit(printed) or "that unit"
+    if why.endswith(f"{AS_ENERGY}."):
+        return f"{why[:-1]}, or move the {units} bills of {fuel} to their own calculation line."
     if HHV_HINT not in why:
         return why
-    units = printed or "that unit"
     return why.replace(HHV_HINT, (f"move the {units} bills of {fuel} to their own calculation line and enter the fuel's "
                                   "heat content (HHV) there to use Eq. 2, or choose another factor source for this "
                                   "line."))
@@ -489,9 +560,11 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
                 return Availability(False, "hhv", wrong)
             return Availability(True, basis="per_energy_eq2")
         if not per_unit:
+            # with no EPA heat content in this unit none can be entered (``heat_run``), and no other source has a factor
+            # for it either: only what the reviewer can do is said
+            todo = f"{AS_ENERGY}, {HHV_HINT}" if hhv_range(fuel, unit) is not None else f"{AS_ENERGY}."
             return Availability(False, "unit", (
-                f"{name} has no per-{_unit_name(unit)} factor for {fuel}: it publishes per-MMBtu factors only. "
-                f"Enter the quantity as energy (MMBtu), {HHV_HINT}"))
+                f"{name} has no per-{_unit_name(unit)} factor for {fuel}: it publishes per-MMBtu factors only. {todo}"))
         epa_unit = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"}.get(str(per_unit.get("unit")))
         if epa_unit is None or fuel_units.dimension_of(epa_unit) != dimension:
             return Availability(False, "unit", (

@@ -81,6 +81,8 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
 # what a company's line plan gives; they run with that plan. The default itself: services/test_company_wide_default.py.
 _TESTS = Path(__file__).parent
 _ONE_LINE_PER_FACILITY = frozenset({
+    "api/test_heat_content_box.py",
+    "api/test_heat_content_keeps_changes.py",
     "db/test_document_record_db.py",
     "db/test_facility_list_db.py",
     "api/test_calculation_line_review.py",

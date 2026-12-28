@@ -1820,6 +1820,8 @@ html { font-size: 82%; }
 .s1-side__icon { display: inline-flex; flex: none; }
 .s1-side__icon svg { width: 1.125rem; height: 1.125rem; }
 .s1-side__label { flex: 1; }
+/* The longest name: a little tighter, so it ends inside its pill. */
+.s1-side__item[title="Findings and conclusions"] .s1-side__label { letter-spacing: -0.03em; }
 .s1-side--min .s1-side__item { justify-content: center; padding: var(--sp-2); width: auto; }
 .s1-side--min .s1-side__label { display: none; }
 
@@ -3820,7 +3822,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Block 1 rows: the status ("Not read yet · Read") stays on one line, so the column fits its text. */
 .s1-et-doc--aside { grid-template-columns: minmax(0, 1fr) var(--et-col-act); }
 /* The name and what is known about the file: one line while it fits. A long name ends in "…" (the full one on hover). */
-.s1-et-doc__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; }
+.s1-et-doc__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; padding-block: var(--sp-2); }
 .s1-et-doc .s1-et-doc__name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .s1-et-doc__date { font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .s1-et-docpanel { padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-3) + (var(--et-depth, 0) + 2) * var(--et-step)); border-top: var(--border-hairline); }
@@ -4188,6 +4190,7 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 .s1-cp-valuefield { display: inline-flex; align-items: center; gap: var(--sp-1); }
 /* A unit beside a typed value is one word: never broken ("MMB / tu"). */
 .s1-cp-valuefield .s1-muted { flex: none; white-space: nowrap; }
+.s1-cp-sourcehint { flex: 1 1 100%; min-width: 0; overflow-wrap: break-word; }
 .s1-cp-reason__error { flex: 1 1 100%; color: var(--state-blocking-fg); }
 .s1-cp-note { margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); overflow-wrap: anywhere; color: var(--state-open-fg); background: var(--state-open-bg); border-radius: var(--radius-input); }
 .s1-cp-error { margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); color: var(--state-blocking-fg); background: var(--state-blocking-bg); border-radius: var(--radius-input); }
@@ -4212,6 +4215,7 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 .s1-cp-ops .s1-cp-out-head { color: var(--accent); border: var(--border-hairline); border-bottom: 0; border-radius: var(--radius-input) var(--radius-input) 0 0; }
 .s1-cp-ops tbody tr:last-child .s1-cp-out { border-bottom: var(--border-hairline); border-radius: 0 0 var(--radius-input) var(--radius-input); }
 .s1-cp-unit { text-transform: none; letter-spacing: 0; }
+th .s1-cp-unit { white-space: nowrap; }
 .s1-cp-ops td:first-child { width: 6.5rem; white-space: nowrap; }
 .s1-cp-ops td.s1-vw-num { min-width: 9rem; }
 .s1-cp-ops td.s1-cp-out { min-width: 10rem; }

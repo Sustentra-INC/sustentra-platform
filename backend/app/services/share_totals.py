@@ -84,6 +84,12 @@ def _parts(line: dict[str, Any], family: str, built: Built, decided: dict[int, D
     results = line["results"]
     if id(line) in decided:  # the decided figures are the line's single run
         item = decided[id(line)]
+        own = item.figures.part
+        if own is not None:  # PRO-132: of two parts, the decided one and the other as calculated
+            held = built.parts.get(id(line))
+            return None if held is None else [
+                (item.sub, {g: float(v) for g, v in own.mass_t.items()}, own.biogenic_co2_t),
+                *(p for p in held if p[0] != item.sub)]
         mass = results["mass_t"]
         return [(item.sub, {g: float(v) for g, v in mass.items()}, float(results.get("biogenic_co2_t") or 0.0))]
     if family == "fugitive":

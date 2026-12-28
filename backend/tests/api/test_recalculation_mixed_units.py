@@ -78,7 +78,7 @@ def test_the_emissions_are_the_hand_worked_ones_in_either_order(act_as, wired: F
         assert line["results"]["total_co2e_t"] == pytest.approx(45.285409, rel=1e-12)
 
 
-def test_subpart_c_keeps_the_mixed_flag_blocks_in_the_trace_and_says_to_move_the_ccf_bills(
+def test_subpart_c_keeps_the_mixed_flag_blocks_in_the_trace_and_asks_for_the_heat_content_on_the_line(
         act_as, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001, F811
     async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
         return ef_accepted(s1=(CFR,))
@@ -92,8 +92,9 @@ def test_subpart_c_keeps_the_mixed_flag_blocks_in_the_trace_and_says_to_move_the
         assert sum(r["co2e_t"] for r in line["step3"]["gases"]) == pytest.approx(
             39.795 + 0.00075 * 28 + 0.000075 * 265, rel=1e-12)
         item = next(i for i in made["body"]["needs_input"] if i["kind"] == "ef_source_choice")
-        assert "move the ccf bills of Natural Gas to their own calculation line" in item["message"]
-        assert "on this line to use Eq. 2" not in item["message"]
+        # PRO-132: one part needs a heat content, and the line has a box for it
+        assert "enter the fuel's heat content (HHV) on this line to use Eq. 2" in item["message"]
+        assert "to their own calculation line" not in item["message"]
         assert made["trace"]["state"] == "partial"
         assert [b["message"] for b in made["trace"]["blocking"]] == ["Natural Gas in ccf: " + item["message"]]
 

@@ -131,6 +131,9 @@ PART_NAMES = {
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
 # input (a methodology decision), so sign-offs made under the old rules read "changed since signing". A sign-off
 # stored before this part existed has no "rules" and counts as the first version ("").
+# "heat-content-after-sf6": PRO-132, a heat content (HHV) entered on a line counts for the fuel it was entered for only, and
+# a change saved for one part of a line no longer counts for another that comes later. Values saved before keep their
+# figures. It comes after "sf6-after-carried-share".
 # "sf6-after-carried-share": PRO-133, "Sulfur hexafluoride" and "SF₆" count under every GWP set, "Nitrous oxide" under
 # AR4 and AR6, and methane named as a refrigerant counts. It comes after "carried-share".
 # "carried-share": PRO-4, two facilities of one name no longer take a carried share by name, and one with another bracket

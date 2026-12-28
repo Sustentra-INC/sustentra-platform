@@ -599,7 +599,7 @@ function Step3Block({
                   <th />
                   <th className="s1-vw-num">GWP</th>
                   <th />
-                  <th className="s1-vw-num">{GAS_LABEL[g.gas]} (t CO₂e)</th>
+                  <th className="s1-vw-num">{GAS_LABEL[g.gas]} <span className="s1-cp-unit">(t CO₂e)</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -1126,8 +1126,8 @@ export function CalculationPanels({
                     <th>{panel.firstColumn}</th>
                     <th>{panel.anchor} · unit</th>
                     {claire ? null : <th className="s1-vw-num">Consolidated share</th>}
-                    <th className="s1-vw-num">Reported ({claire ? "mtCO₂e" : "t CO₂e"})</th>
-                    <th className="s1-vw-num">Recomputed ({claire ? "mtCO₂e" : "t CO₂e"})</th>
+                    <th className="s1-vw-num">Reported <span className="s1-cp-unit">({claire ? "mtCO₂e" : "t CO₂e"})</span></th>
+                    <th className="s1-vw-num">Recomputed <span className="s1-cp-unit">({claire ? "mtCO₂e" : "t CO₂e"})</span></th>
                     <th className="s1-vw-num">Difference</th>
                     {claire ? null : <th>Examined</th>}
                     {claire ? null : <th className="s1-cp-notes-col" aria-label="Notes" />}

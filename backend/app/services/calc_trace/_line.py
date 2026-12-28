@@ -67,6 +67,12 @@ def _groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return out
 
 
+def run_tag(fuel: str, unit: str) -> str:
+    """What the boxes of one part of a mixed line are named with: ``#natural-gas.scf``."""
+
+    return f"#{re.sub(r'[^a-z0-9]+', '-', fuel.lower()).strip('-')}.{unit}"
+
+
 def _columns() -> dict[str, list[Column]]:
     return {
         "emissions": [Column("activity", "Activity"), Column("ef", "Emission factor"),
@@ -135,7 +141,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     # G2: on a line of several calculations a box is named by its calculation (fuel and base unit), not by its
     # position, so a note on the ccf calculation's box stays on it when another calculation is added or the order moves
     calculated = [r for r in (line["step1"].get("runs") or []) if r.get("calculated")]
-    tags = ([f"#{re.sub(r'[^a-z0-9]+', '-', str(r['fuel']).lower()).strip('-')}.{r['base_unit']}" for r in calculated]
+    tags = ([run_tag(str(r["fuel"]), str(r["base_unit"])) for r in calculated]
             if len(calculated) > 1 and len(calculated) == len(runs) else None)
 
     def suffix(i: int) -> str:

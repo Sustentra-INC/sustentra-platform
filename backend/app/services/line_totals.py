@@ -245,7 +245,7 @@ def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[
     for item in items:
         for gas, row in item.figures.rows.items():
             if "gwp" in row and gas in category.gwp and item.family == "stationary":
-                mass = item.figures.mass_t.get(gas, 0.0)
+                mass = (item.figures.part or item.figures).mass_t.get(gas, 0.0)  # PRO-132: of two parts, the decided one's
                 out.append({"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]),
                             "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))})
     return out
@@ -318,6 +318,8 @@ def _decided_inputs(item: DecidedLine) -> list[calc.Step]:
         if entry.get("target") != "input" or isinstance(entry.get("value"), bool) or not isinstance(
                 entry.get("value"), (int, float)):
             continue  # a chosen equation is a choice, not an input
+        if item.figures.part is not None and entry.get("id") == "hhv":  # PRO-132: the other part's, on its own category line
+            continue
         who = f"decided by {entry.get('decided_by') or 'a reviewer'}" + (
             f" on {entry['decided_at']}" if entry.get("decided_at") else "")
         why = f": {entry['reason_given']}" if entry.get("reason_given") else ""
