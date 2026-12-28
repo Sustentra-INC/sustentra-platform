@@ -471,6 +471,9 @@ class _Builder:
             return None
         options = []
         for source_id in ef_source.SOURCE_IDS:
+            if scope == "s1" and source_id not in accepted \
+                    and not any(source_supplies(source_id, t) for t in ef_source.SCOPE_TABLES[scope]):
+                continue  # a source of grid electricity only (eGRID2023) is no option for a fuel line
             why = (ef_source.not_accepted_why(source_id) if source_id not in accepted
                    else None if source_supplies(source_id, table)
                    else f"{ef_source.label_of(source_id)} has no factors for this line.")
@@ -535,6 +538,14 @@ class _Builder:
         table = {"electricity": scope2_source.ELECTRICITY, "steam": scope2_source.THERMAL}.get(family)
         return table is not None and isinstance(self.ref, scope2_source.SourceView) \
             and bool(self.ref.source_id) and scope2_source.lacks(self.ref.source_id, table)
+
+    def _no_region_row(self, bucket: _Bucket) -> bool:
+        """True when a facility of the line sits on a region the line's source has no row for (eGRID2023 has no "US
+        Average")."""
+
+        if not isinstance(self.ref, scope2_source.SourceView) or not self.ref.source_id:
+            return False
+        return any((c.sub[0] in self.ledger.no_region_row) for c in bucket.contribs)
 
     def _no_figure_line(self, bucket: _Bucket, share_pct: float, reason: str = "") -> dict[str, Any]:
         """A line whose accepted records net to 0 or below (BE-11k): its Step 1 rows stay, so the credit can be found,
@@ -685,7 +696,8 @@ class _Builder:
         """The line with its figures (``_assemble``, for a line that has them)."""
 
         family = bucket.family
-        if self._scope2_lacks(family):  # R-4: the Scope 2 source has no factor for it: shown, not worked, not counted
+        if self._scope2_lacks(family) or (family == "electricity" and self._no_region_row(bucket)):
+            # R-4: the Scope 2 source has no factor for it: shown, not worked, not counted
             return self._held(bucket, share_pct, ef_source.NO_FACTOR)
         if family == "fugitive":  # the simplified material balance of one refrigerant (``calc_trace/fugitive``)
             if self.shared(bucket) and bucket.contribs:

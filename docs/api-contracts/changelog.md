@@ -1,5 +1,16 @@
 # Changelog
 
+## eGRID2023 electricity factors are loaded (28 Dec 2026)
+
+No migration, no new route, field or flag. **No figure moves for an engagement that has not accepted eGRID2023.** One that already had it accepted for Scope 2 now gets figures where they were empty.
+
+- `ef_sources` (`GET /reference/recalculation`): `egrid_2023` is `available: true`, with `dataset` "eGRID2023", `source_file`, `source_sha256` and `stationary_fuel_count` 0. It supplies `electricity_location` only: the 27 subregions' total output rates (lb/MWh) of sheet SRL23.
+- A factor is cited "eGRID2023, sheet SRL23, row 21" (trace `SourceRef`: `dataset` "eGRID2023", `table` "sheet SRL23", `row` the Excel row, `edition` "2023").
+- eGRID2023 alone: electricity is worked location-based, and market-based for the part certificates do not cover. Steam and heat stay empty. With the Hub also accepted, the electricity line waits for a pick (`ef_source` choice); steam and heat use the Hub. An accepted Green-e residual mix still never falls back to eGRID.
+- A facility whose grid region is "US Average" has no eGRID2023 factor: its figure and the electricity totals are empty, with a `grid_region` item saying so.
+- Fuel lines do not list eGRID2023 among their source options unless it is accepted for their scope.
+- Free text naming eGRID and another loaded source that is not the Hub or Green-e (40 CFR Part 98) now reads as naming two sources, so it maps to neither; eGRID beside DESNZ, which is not loaded, reads as eGRID2023.
+
 ## Several reviewers sign one thing (PRO-79, 28 Dec 2026)
 
 No migration, no new route, no stored row changes. **No figure or count moves.** Details in `comments-and-signoff.md`.

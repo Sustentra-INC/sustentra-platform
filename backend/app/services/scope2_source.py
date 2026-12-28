@@ -26,6 +26,22 @@ def sources_with(table: str) -> list[str]:
     return [s for s in ef_source.OFFERED_IDS if not lacks(s, table)]  # offered sources only (not retired)
 
 
+def no_region_message(source_id: str, region: str) -> str | None:
+    """Why ``source_id`` has no factor for ``region``, or None when it has one (or no source is chosen)."""
+
+    if not source_id:
+        return None
+    try:
+        emission_factor_source(source_id).electricity(region)
+    except EmissionFactorNotFoundError as exc:
+        return str(exc)
+    return None
+
+
+def regions_of(source_id: str) -> list[str]:
+    return [r["egrid_subregion"] for r in emission_factor_source(source_id).egrid_subregions()]
+
+
 def missing_message(source_id: str, table: str) -> str:
     name = ef_source.label_of(source_id)
     options = " or ".join(ef_source.label_of(s) for s in sources_with(table))

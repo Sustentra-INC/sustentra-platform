@@ -143,7 +143,7 @@ def test_reference_lists_the_input_choices(act_as) -> None:
     assert not any("default" in s for s in body["ef_sources"])
     assert [(s["id"], s["available"]) for s in body["ef_sources"]] == [
         ("epa_ghg_hub_2025", True), ("green_e_residual_mix_2025", False),
-        ("egrid_2023", False), ("desnz_ghg_conversion_2026", False)]
+        ("egrid_2023", True), ("desnz_ghg_conversion_2026", False)]
     assert [s["edition"] for s in body["ef_sources"]] == ["2025", "2025", "2023", "2026"]  # deprecated, never empty
     hub = body["ef_sources"][0]
     assert hub["stationary_fuel_count"] == 63 and len(hub["source_sha256"]) == 64 and hub["source_file"]

@@ -33,10 +33,10 @@
     {
       "id": "egrid_2023",
       "name": "eGRID2023",
-      "available": false,
+      "available": true,
       "retired": false,
       "default": false,
-      "data_file": null,
+      "data_file": "egrid_2023_subregions.json",
       "citation": "eGRID2023",
       "short_citation": "2023",
       "files": [

@@ -81,7 +81,7 @@ _GREEN_E = re.compile(r"\bgreen[\s-]*e\b|\bresidual\s+mix\b", re.I)
 _UK = re.compile(r"\b(desnz|beis|defra)\b|\buk\s+gov(ernment)?\b|\bgovernment\s+(ghg\s+)?conversion\s+factors\b", re.I)
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
 
-# Sources with one loaded edition: the id and the years the free text may carry for it.
+# Sources with one edition: the id and the years the free text may carry for it.
 EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_conversion_2026"
 _ONE_EDITION = {EGRID: {"2023"}, GREEN_E: {"2025", "2023"}, UK_GOV: {"2026"}}
 
@@ -119,7 +119,7 @@ def names_several(database: Any, edition: Any = None) -> bool:
 
 def normalise(database: Any, edition: Any = None) -> str | None:
     """The source id a Methodology row's free text names, or None when it names none of the listed sources, or more than
-    one. The id may be one that is not loaded yet (eGRID2023, the Green-e residual mix, the DESNZ conversion factors):
+    one. The id may be one that is not loaded yet (the Green-e residual mix, the DESNZ conversion factors):
     ``scope_choice`` never uses such a source for a number.
 
     "40 CFR Part 98 Subpart C" is Subpart C whatever the year. The EPA Hub is read by its edition year: 2025 or 2024; any

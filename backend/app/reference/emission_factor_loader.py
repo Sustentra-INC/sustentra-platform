@@ -206,7 +206,7 @@ class EmissionFactorReference:
         self.data = data
         self.dataset: str = data["dataset"]
         self.gwp_set: str = data["gwp_set"]
-        # Subpart C holds stationary fuels only; the other sections are empty lists there.
+        # Subpart C holds stationary fuels only and eGRID2023 grid electricity only; the other sections are empty lists.
         self._stationary = {_norm(r["fuel_type"]): r for r in data["stationary_combustion"]}
         self._stationary_by_key = {fuel_key(r["fuel_type"]): r for r in data["stationary_combustion"]}
         self._mobile_co2 = {_norm(r["fuel_type"]): r for r in data["mobile_co2"]}
@@ -385,7 +385,8 @@ class EmissionFactorReference:
     def electricity(self, subregion: str) -> dict[str, Factor]:
         row = self._egrid.get(_norm(subregion))
         if row is None:
-            raise EmissionFactorNotFoundError(f"No eGRID subregion {subregion!r} in {self.dataset} (Table 6).")
+            raise EmissionFactorNotFoundError(f"No eGRID subregion {subregion!r} in {self.dataset} "
+                                            f"({self.data.get('electricity_table', 'Table 6')}).")
         cite = _cite(self.dataset, row["source"])
         rates = row["total_output"]
         return {

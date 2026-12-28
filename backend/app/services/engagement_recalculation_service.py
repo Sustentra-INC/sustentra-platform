@@ -2602,6 +2602,15 @@ class EngagementRecalculationService:
                         r["egrid_subregion"] for r in self.reference.egrid_subregions()],
                 })
                 continue
+            no_row = scope2_source.no_region_message(factor_source, region)
+            if no_row:  # the source has no row for this region (eGRID2023 has no "US Average"): never another's
+                self._ledger.contributions.extend(_set_aside(entry))
+                self._ledger.no_region_row.add(key)
+                if not self._share_of_nothing(entry.get("ledger", []), inputs):
+                    self._no_factor[("purchased_electricity", key)] = no_row
+                    needs_input.append({"kind": "grid_region", "key": self._saved_as(key), "facility": key,
+                                        "message": no_row, "options": scope2_source.regions_of(factor_source)})
+                continue
             self._ledger.regions[key] = region
             self._ledger.contributions.extend(entry.get("ledger", []))
             if region_sources is not None:
