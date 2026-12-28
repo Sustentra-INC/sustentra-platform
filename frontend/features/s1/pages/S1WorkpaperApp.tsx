@@ -105,6 +105,7 @@ import {
   createEngagement,
   engagementFromBackend,
   facilitiesEdited,
+  facilityListRev,
   getEngagement,
   setupSaveChangesNothing,
   setupSaveError,
@@ -1201,7 +1202,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const row = last && answer.updated_at < last.updated_at ? last : answer;
     lastAnswer.current.set(row.id, row);
     const taken = carried && !answer.facilities_not_saved;
-    const keep = !answer.facilities_not_saved && (taken || row.facilities_rev === last?.facilities_rev);
+    const keep = !answer.facilities_not_saved && (taken || facilityListRev(row) === facilityListRev(last));
     const before = taken && sent ? sent : boxOf(last?.settings ?? {});
     let lost = false;
     const rebase = (config: EngagementConfig) => {

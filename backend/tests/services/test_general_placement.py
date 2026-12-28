@@ -166,3 +166,20 @@ def test_a_general_placed_record_is_reported_beside_the_lines_with_the_reason_it
         {"from": "stationary:general", "to": "stationary:general"}, {"from": "stationary:general", "to": "mobile:general"}]}})
     assert [i["key"] for i in moved["needs_input"] if i["kind"] == "not_on_a_line"] == [
         "not_on_a_line:mobile_combustion:in_general"]
+
+
+@pytest.mark.parametrize(("plants", "says"), [
+    (["Reno Depot"] * 3, "3 accepted records not counted in this category: Reno Depot is not in Setup. Add them in Setup."),
+    (["Reno Depot"], "1 accepted record not counted in this category: Reno Depot is not in Setup. Add it in Setup."),
+    (["Reno Depot", "RENO  depot", "Troy"], "3 accepted records not counted in this category: Reno Depot and Troy are not in Setup. Add them in Setup."),
+    ([None, None], "2 accepted records not counted in this category: its facility is not in Setup. Add them in Setup."),
+    (["Reno Depot", None], "2 accepted records not counted in this category: its facility is not in Setup (Reno Depot). Add them in Setup."),
+    ([f"Site {n}" for n in "ABCDEFG"], "7 accepted records not counted in this category: Site A, Site B, Site C, Site D, Site E and 2 more are not in Setup. Add them in Setup."),
+])
+def test_the_open_item_names_the_facility_that_is_not_in_setup(plants: list[str | None], says: str) -> None:
+    store = FakeStore()
+    for i, plant in enumerate(plants):
+        bill = _gas(777 + i, plant=plant or "x")
+        store.add_document(f"D{i}", "CT-S1-FUELQTY", [bill if plant else {k: v for k, v in bill.items() if k not in ("facility_name", "service_address")}])
+    result = _service(store).recalculate(_engagement(), _own, None)
+    assert [i["message"] for i in result["needs_input"] if i["kind"] == "not_on_a_line"] == [says]

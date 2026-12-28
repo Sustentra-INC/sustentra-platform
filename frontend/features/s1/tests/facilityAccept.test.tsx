@@ -40,7 +40,9 @@ let holdRead: Promise<void> | null = null;
 let holdAccept: Promise<void> | null = null;
 let refuseAccept = false;
 
-const revOf = (settings: Settings) => JSON.stringify([settings.facilities, settings.facilityDraft, settings.facilityList]);
+const boxOfRow = (settings: Settings) => JSON.stringify([settings.facilities, settings.facilityDraft, settings.facilityList]);
+/** The list's version, then the inputs saved per facility (`facility_list.rev_of`). */
+const revOf = (settings: Settings) => `${boxOfRow(settings)}.${JSON.stringify(settings.recalculation ?? {})}`;
 let clock = 0;
 /** The engagement with these settings, as the server then answers it. */
 const stored = (settings: Settings): BackendEngagement => {
@@ -84,7 +86,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     // As the server does (facility_list.merge_save): the box stays when not sent, and is changed only from its own version.
     const sent = body.settings as Settings;
     const box = { facilities: row.settings.facilities, facilityList: row.settings.facilityList, facilityDraft: row.settings.facilityDraft };
-    const refused = ("facilities" in sent || "facilityDraft" in sent) && body.facilities_rev !== row.facilities_rev;
+    const refused = ("facilities" in sent || "facilityDraft" in sent) && String(body.facilities_rev).split(".")[0] !== boxOfRow(row.settings);
     row = stored({ ...sent, ...box, ...(refused ? {} : { facilities: sent.facilities ?? box.facilities, facilityDraft: sent.facilityDraft ?? box.facilityDraft }) } as Settings);
     if (refused) return json(200, { ...row, facilities_not_saved: LATER });
     return json(200, row);
