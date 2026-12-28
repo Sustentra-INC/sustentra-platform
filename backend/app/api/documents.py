@@ -568,7 +568,8 @@ def extraction_result_view(results: list[dict], reviews: list[dict]) -> dict:
 
     latest = results[-1]
     # A re-read can leave an earlier decision on a value it no longer fits: those items say so.
-    items = mark_reread_items(latest.get("items") or [], reviews_for_latest_type(results, reviews))
+    items = mark_reread_items(latest.get("items") or [], reviews_for_latest_type(results, reviews),
+                              str(latest.get("canonical_type_id") or ""))
     return {
         "evidence_id": latest.get("evidence_id"),
         "document_id": latest.get("document_id"),

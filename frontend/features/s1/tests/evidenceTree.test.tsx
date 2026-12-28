@@ -258,12 +258,12 @@ describe("the Evidence tree", () => {
     expect(energy.querySelector(".s1-et-bar-track .s1-ws-gr__seg--blocking")).toBeNull();
   });
 
-  it("opens a document in the extraction review", async () => {
+  it("opens a document from its row, for the line the row sits on", async () => {
     const onOpenExtraction = vi.fn();
     render(<Harness onOpenExtraction={onOpenExtraction} />);
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "scan-001.pdf" }));
-    expect(onOpenExtraction).toHaveBeenCalledWith("scan");
+    expect(onOpenExtraction).toHaveBeenCalledWith("scan", undefined);
   });
 
   it("opens a line's supporting schedule from its icon", async () => {
@@ -1302,7 +1302,8 @@ describe("the data point review", () => {
     expect(screen.queryByRole("group", { name: /Coverage by month/ })).toBeNull();
     // The heading names the fuel: the Level 2 label as it is.
     expect(screen.getByRole("heading", { name: "Accepted values: Natural gas" })).toBeInTheDocument();
-    expect(screen.getByText("Activity quantity: fuel quantity combusted")).toBeInTheDocument();
+    // The sheet's name for it, not the server's "fuel quantity combusted" (document review, C43).
+    expect(screen.getByText("Activity quantity: Fuel quantity")).toBeInTheDocument();
     const history = screen.getByRole("region", { name: "Line history" });
     const [event] = within(history).getAllByRole("listitem");
     expect(event).toHaveTextContent("M. Osei accepted Activity quantity 120 therm from jan.pdf, page 2");
@@ -1315,19 +1316,19 @@ describe("the data point review", () => {
     expect(await screen.findByRole("heading", { name: "Accepted values: Distillate Fuel Oil No. 2" })).toBeInTheDocument();
   });
 
-  it("shows accepted values only, with units, MM/DD/YY dates and server day counts; unreviewed and rejected values are absent", async () => {
+  it("shows accepted values only, in the sheet's columns, with units and MM/DD/YY dates; unreviewed and rejected values are absent", async () => {
     renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const table = screen.getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Service period", "Days", "Activity quantity", "Heat content (HHV)", "Saved by", "Document"]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Period / Date", "Activity quantity", "Source", "Accepted by"]);
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(2); // header + the one accepted value
     const jan = rows[1];
     expect(within(jan).getAllByRole("cell")[0]).toHaveTextContent("01/01/25 – 01/31/25");
-    expect(within(jan).getAllByRole("cell")[1]).toHaveTextContent("31 days");
-    expect(jan).toHaveTextContent("120 therm");
-    // Who reviewed it, labelled as the design standard says (section 7).
-    expect(jan).toHaveTextContent("Accepted by M. Osei · 03/02/25");
+    expect(within(jan).getAllByRole("cell")[1]).toHaveTextContent("120 therm");
+    expect(jan).not.toHaveTextContent("days");
+    // Who accepted it is behind the clock: initials, never a name or an email in the table.
+    expect(within(jan).getByRole("img", { name: /^Accepted by MO · 03\/02\/25, / })).toBeInTheDocument();
     // The unreviewed (Feb) and rejected (Mar) values are not on the page at all.
     expect(within(table).queryByText(/99 therm/)).toBeNull();
     expect(within(table).queryByText(/1\.03 MMBtu/)).toBeNull();
@@ -1363,14 +1364,13 @@ describe("the data point review", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("shows a corrected value with its corrected value and the Edited word", async () => {
+  it("shows a corrected value with its corrected value", async () => {
     const [a] = SCHEDULE.rows;
     mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, rows: [{ ...a, decision: "edited", activity_quantity: { value: 130, unit: "therm" } }] } };
     renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const [, row] = within(screen.getByRole("table")).getAllByRole("row");
     expect(row).toHaveTextContent("130 therm");
-    expect(row).toHaveTextContent("Edited");
   });
 
   it("shows the empty state when no document has an accepted value yet", async () => {
@@ -1380,7 +1380,7 @@ describe("the data point review", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("shows the server's numbers as given, marks edited rows, labels the date and aligns text left", async () => {
+  it("shows the server's numbers as given, and every other value in one column by its name", async () => {
     const one = SCHEDULE.rows[0];
     mocks.byPath = {
       [SCHEDULE_PATH]: {
@@ -1402,21 +1402,15 @@ describe("the data point review", () => {
     renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const table = screen.getByRole("table");
-    expect(within(table).getByRole("columnheader", { name: "Service period" })).toBeInTheDocument();
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Period / Date", "Activity quantity", "Other values", "Source", "Accepted by"]);
     const [, row] = within(table).getAllByRole("row");
-    expect(row).toHaveTextContent("2019");
+    expect(within(row).getAllByRole("cell")[2]).toHaveTextContent("Heat content (HHV): 1.0312345 MMBtu/McfModel year: 2019Vehicle type: Van");
     expect(row).not.toHaveTextContent("2,019");
-    expect(row).toHaveTextContent("1.0312345 MMBtu/Mcf");
-    expect(row).toHaveTextContent("Edited");
-    expect(row).toHaveTextContent("Corrected by M. Osei · 03/02/25");
-    expect(row).not.toHaveClass("s1-sch-row--pending");
-    expect(within(table).getByRole("columnheader", { name: "Vehicle type" })).not.toHaveClass("s1-num");
-    expect(within(table).getByRole("columnheader", { name: "Model year" })).toHaveClass("s1-num");
   });
 
-  it("opens the extraction review at the value from the document icon", async () => {
+  it("opens the document at the value from the Source icon", async () => {
     const props = renderSchedule();
-    fireEvent.click(await screen.findByRole("button", { name: "Open jan.pdf, page 2 at this value" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open jan.pdf" }));
     expect(props.onOpenDocument).toHaveBeenCalledWith("jan", "candidate:cand-1");
   });
 
@@ -1505,7 +1499,7 @@ describe("the data point review", () => {
     expect(screen.queryByText("No accepted values on this line yet.")).toBeNull();
     const row = within(screen.getByRole("table")).getAllByRole("row")[1];
     expect(row).toHaveTextContent("Not counted yet — waiting on Fuel type");
-    expect(row).toHaveTextContent(first.file_name);
+    expect(within(row).getByRole("button", { name: `Open ${first.file_name}` })).toBeInTheDocument();
   });
 
   it("still offers the calculation link, with a plain reason, on a line with 0 values", async () => {
@@ -1532,7 +1526,6 @@ describe("the data point review", () => {
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Supporting documents/Scope 1/Stationary combustion/Erdgas/Müller Fabrik");
     expect(screen.getByText("Reporting year 2024 to 2025")).toBeInTheDocument();
     expect(screen.getByRole("table")).toHaveTextContent("12/17/24 – 01/16/25");
-    expect(screen.getByRole("table")).toHaveTextContent("31 days");
   });
 
   it("writes history times as MM/DD/YY, HH:MM", async () => {
@@ -1543,14 +1536,13 @@ describe("the data point review", () => {
     expect(screen.getByText("not a date")).toBeInTheDocument();
   });
 
-  it("shows the same local day in Saved by and in the line history for a timestamp near midnight UTC", async () => {
+  it("shows the same local day in Accepted by and in the line history for a timestamp near midnight UTC", async () => {
     const at = "2025-03-02T23:30:00Z";
     mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, rows: [{ ...SCHEDULE.rows[0], saved_by: { name: "Zoë Ångström", at } }], history: [entry({ at, actor_name: "Zoë Ångström" })] } };
     renderSchedule();
     const d = new Date(at);
     const day = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}/25`;
-    const row = within(await screen.findByRole("table")).getAllByRole("row")[1];
-    expect(row).toHaveTextContent(`Accepted by Zoë Ångström · ${day}`);
+    expect(await screen.findByRole("img", { name: new RegExp(`^Accepted by ZÅ · ${day}, `) })).toBeInTheDocument();
     fireEvent.click(screen.getByText(/Line history/));
     expect(screen.getByText(new RegExp(`^${day}, \\d{2}:\\d{2}$`))).toBeInTheDocument();
   });
@@ -1612,12 +1604,6 @@ describe("the data point review", () => {
     expect(screen.queryByText("Loading row")).toBeNull();
   });
 
-  it("styles values at one size", () => {
-    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
-    // The restyle sets the quantity itself (its own span) at the body size, whatever the cell's class.
-    expect(css).toMatch(/\.s1-sch-values__qty\s*\{[^}]*font-size:\s*var\(--text-md\)/);
-  });
-
   it("opens each value at its own source: the quantity and every extra column carry their candidate and page", async () => {
     const [first] = SCHEDULE.rows;
     mocks.byPath = {
@@ -1637,15 +1623,15 @@ describe("the data point review", () => {
       },
     };
     const props = renderSchedule();
-    fireEvent.click(await screen.findByRole("button", { name: "Open jan.pdf, page 4 at Heat content (HHV) 1.03 MMBtu/Mcf" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Other values Heat content (HHV): 1.03 MMBtu/Mcf: open jan.pdf" }));
     expect(props.onOpenDocument).toHaveBeenLastCalledWith("jan", "candidate:cand-heat");
-    fireEvent.click(screen.getByRole("button", { name: "Open jan.pdf, page 1 at Meter number M-4471" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other values Meter number: M-4471: open jan.pdf" }));
     expect(props.onOpenDocument).toHaveBeenLastCalledWith("jan", "candidate:cand-meter");
-    fireEvent.click(screen.getByRole("button", { name: "Open jan.pdf, page 2 at Activity quantity 120 therm" }));
+    fireEvent.click(screen.getByRole("button", { name: "Activity quantity 120 therm: open jan.pdf" }));
     expect(props.onOpenDocument).toHaveBeenLastCalledWith("jan", "candidate:cand-qty");
   });
 
-  it("says so when a value has no page, and opens the document with no highlight when it has no candidate", async () => {
+  it("opens the document with no highlight when a value has no reading behind it", async () => {
     const [first] = SCHEDULE.rows;
     mocks.byPath = {
       [SCHEDULE_PATH]: {
@@ -1654,34 +1640,16 @@ describe("the data point review", () => {
       },
     };
     const props = renderSchedule();
-    const link = await screen.findByRole("button", { name: "Open jan.pdf, page 1, no page was recorded at Heat content (HHV) 1.03 MMBtu/Mcf" });
-    expect(link).toHaveAttribute("title", "No page was recorded for this value; the document opens at page 1.");
-    expect(screen.getAllByText("(no page recorded, opens at page 1)").length).toBeGreaterThan(0);
-    fireEvent.click(link);
+    fireEvent.click(await screen.findByRole("button", { name: "Other values Heat content (HHV): 1.03 MMBtu/Mcf: open jan.pdf" }));
     expect(props.onOpenDocument).toHaveBeenCalledWith("jan", undefined);
   });
 
-  it("names a workbook value by its sheet and cell, and keeps non-ASCII file and sheet names", async () => {
+  it("keeps non-ASCII file names on the Source icon", async () => {
     const [first] = SCHEDULE.rows;
-    mocks.byPath = {
-      [SCHEDULE_PATH]: {
-        ...SCHEDULE,
-        rows: [
-          {
-            ...first,
-            file_name: "Müller Käserei – Zürich 2025.xlsx",
-            page: null,
-            activity_quantity: { value: 120, unit: "therm", candidate_id: "c1", page: null, sheet: "Gas – 北京", cell: "C7" },
-            cells: {},
-          },
-        ],
-      },
-    };
-    const props = renderSchedule();
-    const link = await screen.findByRole("button", { name: "Open Müller Käserei – Zürich 2025.xlsx, sheet Gas – 北京, cell C7 at Activity quantity 120 therm" });
-    expect(screen.queryByText("(no page recorded, opens at page 1)")).toBeNull();
-    fireEvent.click(link);
-    expect(props.onOpenDocument).toHaveBeenCalledWith("jan", "candidate:c1");
+    const name = "Müller Käserei – Zürich 2025.xlsx";
+    mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, rows: [{ ...first, file_name: name }] } };
+    renderSchedule();
+    expect(await screen.findByRole("button", { name: `Open ${name}` })).toHaveAttribute("title", name);
   });
 
   it("round-trips a line key with : . - between results and the schedule", async () => {

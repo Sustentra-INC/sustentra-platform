@@ -105,10 +105,13 @@ export function BackendVerificationResults({
   saveProblem = null,
   onSaveAsk,
   serverRecordsActor = false,
+  revision = 0,
 }: {
   /** Saves a request; with it, a stationary line's panel offers Add to request. */
   onSaveAsk?: (draft: AskDraft) => MaybePromise<unknown>;
   serverRecordsActor?: boolean;
+  /** Goes up when a document open over this page saved something: the figures and the open line's working are read again. */
+  revision?: number;
   /** The last save that failed (an examination or a finding), shown at the top of the page. */
   saveProblem?: { title: string; message: string } | null;
   /** False for a role that cannot write (provider_admin): decision states show, no action does. */
@@ -169,7 +172,7 @@ export function BackendVerificationResults({
     return () => {
       live = false;
     };
-  }, [engagementId, attempt, decided]);
+  }, [engagementId, attempt, decided, revision]);
 
   /** Saves and refetches. Resolves to the error message, or null when saved (or the session ended). */
   async function save(next: RecalculationSettings, { quiet = false }: { quiet?: boolean } = {}): Promise<string | null> {
@@ -269,6 +272,7 @@ export function BackendVerificationResults({
     }
   }
   const calculationProps = {
+    revision,
     engagementId: result.engagement_id,
     lines: openLines,
     unplaced: result.calculation_unplaced,

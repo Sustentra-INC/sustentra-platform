@@ -17,8 +17,8 @@ When it ends it saves the admin's signed-in session (`e2e/.admin-session.json`, 
 upload the company's workbook (`fixtures/Harborview_GHG_inventory_2024.xlsx`, fictional), accept the consolidation
 approach and then the facility list read from the workbook on Methodology review (nothing is seeded), upload a fictional text-layer gas bill (`s1-test-suite/stationary_combustion/documents/SC-01`, read in
 full by the rule readers: no Textract, no Claude), wait for "1 of 1 file uploaded and read" (the upload list's batch status is
-polled by `expect`, never slept on), check the quantity card reads 1,284 therm = 128.4 MMBtu, **Accept** it, reload
-and check it still reads accepted, accept the rest of the bill's values, and check Verification results shows the
+polled by `expect`, never slept on), check the record in the panel reads 1,284 therm, **Accept** it, reload
+and check the stamp is still there, and check Verification results shows the
 natural gas line recomputed (about 6.8 tCO2e). It needs `smoke.spec.ts` to run first. Selectors are roles and
 labels. It runs in about 5 seconds against the default `S1_STORE=jsonl` and inline processing.
 

@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark } from "../types/review";
-import { markName, markState } from "../utils/markState";
+import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
-import { RenderedDocumentView, selectedLineHasBlock, type RenderedDocument } from "./RenderedDocumentView";
+import { RenderedDocumentView, selectedLineHasBlock, type LayoutSelection, type RenderedDocument } from "./RenderedDocumentView";
 import { columnLetter, findTokens, lineParts, sameText } from "../utils/sourceAnchor";
 
 /**
@@ -85,6 +85,8 @@ export function DocumentContentView({
   load,
   failure,
   layout = false,
+  selectedIds,
+  onLayoutSelect,
 }: {
   documentId: string;
   /** A Word or email file: its original layout is offered (B-9), with the lines as the other view. */
@@ -95,7 +97,11 @@ export function DocumentContentView({
   failure?: ReactNode;
   marks: PageMark[];
   selectedId: string | null;
+  /** Every highlight of the selected field (a number and its unit), in place of `selectedId`. */
+  selectedIds?: string[];
   onPickAmong?: (ids: string[]) => void;
+  /** The layout view: words were selected on a line (null: the selection is gone). */
+  onLayoutSelect?: (selection: LayoutSelection | null) => void;
 }) {
   const [content, setContent] = useState<DocumentContent | null>(null);
   const [failed, setFailed] = useState(false);
@@ -152,7 +158,7 @@ export function DocumentContentView({
   }, [spots, selectedId]);
   // A spot holding several values shows the most urgent state, and names each value with its own.
   const marksOf = (ids: string[]) => ids.flatMap((id) => marks.filter((m) => m.id === id));
-  const stateOf = (ids: string[]) => markState(marksOf(ids));
+  const stateOf = (ids: string[]) => (isReferenceMark(marksOf(ids)) ? "reference" : markState(marksOf(ids)));
   const labelOf = (ids: string[]) => markName(marksOf(ids));
 
   // The selected value's sheet opens unless the reviewer picked another tab for it.
@@ -172,7 +178,7 @@ export function DocumentContentView({
   }
   if (!content) return <p className="s1-muted">Opening the file…</p>;
 
-  const isSelected = (ids: string[]) => selectedId !== null && ids.includes(selectedId);
+  const isSelected = (ids: string[]) => (selectedIds ? ids.some((id) => selectedIds.includes(id)) : selectedId !== null && ids.includes(selectedId));
   const markRef = (ids: string[]) =>
     isSelected(ids)
       ? (node: HTMLElement | null) => {
@@ -205,7 +211,7 @@ export function DocumentContentView({
     return (
       <div className="s1-cv">
         {viewTabs}
-        <RenderedDocumentView rendered={rendered as RenderedDocument} marks={marks} selectedId={selectedId} onPickAmong={onPickAmong} />
+        <RenderedDocumentView rendered={rendered as RenderedDocument} marks={marks} selectedId={selectedId} selectedIds={selectedIds} onPickAmong={onPickAmong} onSelect={onLayoutSelect} />
       </div>
     );
   }
@@ -223,7 +229,7 @@ export function DocumentContentView({
             const whole = here.find((e) => e.spot.range === null);
             const ranged = here.filter((e) => e.spot.range !== null).sort((a, b) => a.spot.range![0] - b.spot.range![0]);
             return (
-              <li key={line} className="s1-cv__line">
+              <li key={line} className="s1-cv__line" data-line={line}>
                 {whole ? (
                   <button
                     type="button"
@@ -241,17 +247,16 @@ export function DocumentContentView({
                 <span className="s1-cv__text">
                   {segments(text, ranged).map((part, i) =>
                     part.entry ? (
-                      <button
+                      <TextMark
                         key={i}
-                        type="button"
-                        ref={markRef(part.entry.ids)}
+                        markRef={markRef(part.entry.ids)}
                         className={markClass(stateOf(part.entry.ids), isSelected(part.entry.ids))}
                         title={labelOf(part.entry.ids)}
                         aria-label={`Select ${labelOf(part.entry.ids)}`}
-                        onClick={() => onPickAmong?.(part.entry!.ids)}
+                        onPick={() => onPickAmong?.(part.entry!.ids)}
                       >
                         {part.text}
-                      </button>
+                      </TextMark>
                     ) : (
                       <span key={i}>{part.text}</span>
                     )
@@ -288,7 +293,7 @@ export function DocumentContentView({
         </div>
       ) : null}
       <div className="s1-cv__scroll">
-        <table className="s1-cv__grid">
+        <table className="s1-cv__grid" data-sheet={current.name ?? ""}>
           <thead>
             <tr>
               <th className="s1-cv__corner" />
@@ -324,18 +329,17 @@ export function DocumentContentView({
                     const text = row.cells[c] ?? "";
                     const entry = row.number !== null ? spots.get(`s${sheet}:r${row.number}:c${c}`) : undefined;
                     return (
-                      <td key={c} className={entry ? "s1-cv__cell--marked" : undefined}>
+                      <td key={c} className={entry ? "s1-cv__cell--marked" : undefined} data-cell={row.number !== null ? `${columnLetter(c)}${row.number}` : undefined}>
                         {entry ? (
-                          <button
-                            type="button"
-                            ref={markRef(entry.ids)}
+                          <TextMark
+                            markRef={markRef(entry.ids)}
                             className={markClass(stateOf(entry.ids), isSelected(entry.ids))}
                             title={labelOf(entry.ids)}
                             aria-label={`Select ${labelOf(entry.ids)}`}
-                            onClick={() => onPickAmong?.(entry.ids)}
+                            onPick={() => onPickAmong?.(entry.ids)}
                           >
                             {text}
-                          </button>
+                          </TextMark>
                         ) : (
                           text
                         )}
@@ -380,7 +384,39 @@ function findInLine(text: string, rawText: string | null | undefined, part?: num
   return found.find(([start]) => label >= 0 && start > label) ?? found[found.length - 1];
 }
 
-function markClass(state: PageMark["reviewState"], selected: boolean): string {
+/** A highlight on words of the file. Not a button element, whose text a browser will not let the reviewer select. */
+function TextMark({ markRef, className, title, onPick, children, ...rest }: { markRef?: (node: HTMLElement | null) => void; className: string; title: string; "aria-label": string; onPick: () => void; children: ReactNode }) {
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      ref={markRef}
+      className={className}
+      title={title}
+      aria-label={rest["aria-label"]}
+      onMouseDown={(e) => {
+        // The browser would move the focus here, and drop a selection that starts at the first letter. The keyboard still
+        // reaches it.
+        const mark = e.currentTarget;
+        mark.removeAttribute("tabindex");
+        setTimeout(() => mark.setAttribute("tabindex", "0"));
+      }}
+      onClick={() => {
+        // The end of a drag over the words is a selection, not a click on them.
+        if (!window.getSelection()?.toString().trim()) onPick();
+      }}
+      onKeyDown={(e: KeyboardEvent) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onPick();
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+function markClass(state: PageMark["reviewState"] | "reference", selected: boolean): string {
   return `s1-cv__mark s1-cv__mark--${state}${selected ? " s1-cv__mark--selected" : ""}`;
 }
 

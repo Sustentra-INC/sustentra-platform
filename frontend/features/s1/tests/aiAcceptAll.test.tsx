@@ -47,7 +47,6 @@ function review(candidates: BackendExtractionCandidateLike[]) {
       onValuesChange={onValuesChange}
       initialDocumentId="DOC-1"
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
     />
   );
   return { values, onValuesChange };

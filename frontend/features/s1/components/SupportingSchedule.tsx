@@ -1,13 +1,10 @@
 "use client";
 
 import { NoteButton } from "./Notes";
-import { DateMissingDot, RecordQualityFlags } from "./QualityChecksPanel";
-import { cloneElement, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, useEffect, useState } from "react";
 
-import { useWindowedRows } from "../hooks/useWindowedRows";
-
-import { getLineSchedule, type LineSchedule, type ScheduleCell, type ScheduleHistoryEntry, type ScheduleRow, type ValueSource } from "../api/evidenceTree";
-import { resolveFieldKey } from "../utils/resolveFieldKey";
+import { getLineSchedule, type LineSchedule, type ScheduleHistoryEntry, type ScheduleRow } from "../api/evidenceTree";
+import type { ReviewValue } from "../types/review";
 import { avatarTone, initials } from "../utils/personAvatar";
 import { ApiError } from "../../../lib/api";
 import { userFacingApiError } from "../api/s1Backend";
@@ -16,8 +13,9 @@ import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromi
 import type { AskDraft } from "../requests/requestsStore";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { useToast } from "./Toast";
+import { AcceptedValuesTable, acceptedRows, onlyDistances } from "./AcceptedValuesTable";
 import { ContainerStateSurface } from "./ContainerStateSurface";
-import { IconArrowRight, IconChevronDown, IconAiSparkle, IconDocument } from "./icons";
+import { IconArrowRight, IconChevronDown, IconAiSparkle } from "./icons";
 
 /**
  * One calculation line's data point review: the accepted values (read only) and the line's history. Everything is
@@ -38,7 +36,11 @@ export interface SupportingScheduleProps {
   onOpenEvidence?: () => void;
   /** The line isn't in this engagement (the API answered 404). */
   onMissing?: () => void;
-  /** Opens a document in the extraction review, at one value when given. */
+  /** The documents' readings, for how each prints its quantities ("1,284 therm" for 128.4 MMBtu). */
+  readings?: ReviewValue[];
+  /** Changes when a document's values were accepted or edited: the page is asked for again. */
+  revision?: number;
+  /** Opens a document in the document view, at one value when given. */
   onOpenDocument: (documentId: string, valueId?: string) => void;
   /** Goes to the line's calculation. Today that is Verification results; it will focus the line. */
   onOpenCalculationLine: (lineKey: string) => void;
@@ -57,7 +59,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   biogenic: "Biogenic CO₂",
 };
 
-export function SupportingSchedule({ engagementId, engagement, onSaveAsk, serverRecordsActor = false, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
+export function SupportingSchedule({ engagementId, engagement, onSaveAsk, serverRecordsActor = false, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, readings, revision, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
   const [asking, setAsking] = useState<AddToRequestsTarget | null>(null);
   const askingOpen = useStillOpen(asking);
   const { show: flash, toast } = useToast();
@@ -91,7 +93,7 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
     };
     // onError changes every render of the app; the schedule loads when the line changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engagementId, lineKey, attempt]);
+  }, [engagementId, lineKey, attempt, revision]);
 
   if (problem) {
     return (
@@ -119,26 +121,17 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
 
   const { line } = schedule;
   const year = reportingYear(schedule.reporting_period);
-  const { columns } = schedule;
   // Accepted values only (Claire, C-S1): unreviewed and rejected values do not appear. Documents with values
   // still waiting are noted below, so nothing disappears silently.
   const allRows = schedule.rows;
   // An accepted value whose record still waits on another field is listed too, marked as not counted yet,
   // so an accepted month never reads as missing.
-  const rows = allRows.filter((r) => isShown(r) || isWaitingOnOtherFields(r));
+  const shown = allRows.filter((r) => isShown(r) || isWaitingOnOtherFields(r));
+  const rows = acceptedRows(schedule, shown.map((row) => ({ row, notes: [rowFlag(row), ...fuelTypeNotes(row)].filter((n): n is string => Boolean(n)) })), readings);
   const waitingDocuments = countWaitingDocuments(allRows);
-  // Numbers are right-aligned; text (vehicle type, on/off road) and dates are left-aligned.
-  const isNumeric = (key: string) =>
-    key !== "date" && rows.every((r) => {
-      const v = key === "activity_quantity" ? r.activity_quantity.value : r.cells[key]?.value;
-      return v === null || v === undefined || typeof v === "number";
-    });
-  // The date header follows the documents: one label when they all agree, else the column's own.
-  const dateLabels = new Set(rows.map((r) => r.date.label).filter(Boolean));
-  const headerLabel = (c: { key: string; label: string }) => (c.key === "date" && dateLabels.size === 1 ? [...dateLabels][0] : c.label);
-  const showDays = columns.some((c) => c.key === "date") && rows.some((r) => formatDays(r.date));
   // The backend sends Level 2 names without a counter, so the label is shown as it is ("Distillate Fuel Oil No. 2").
   const fuelName = line.level2_label;
+  const quantityNote = activityQuantityNote(schedule);
   const crumbs = [SCOPE_LABELS[line.scope] ?? line.scope, CATEGORY_LABELS[line.category] ?? line.category, line.level2_label, line.label];
 
   return (
@@ -213,69 +206,10 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
       <section className="s1-sch-vals" aria-label="Accepted values">
         <div className="s1-sch-vals__head">
           <h2 id="s1-sch-vals-title">{`Accepted values: ${fuelName}`}</h2>
-          {schedule.activity_quantity_note ? <p className="s1-sch-vals__note">{schedule.activity_quantity_note}</p> : null}
+          {quantityNote ? <p className="s1-sch-vals__note">{quantityNote}</p> : null}
         </div>
         {rows.length ? (
-          <div className="s1-sch-values">
-            <table className="s1-table">
-              <thead>
-                <tr>
-                  {columns.map((c) => (
-                    <Fragment key={c.key}>
-                      <th className={c.key === "date" ? "s1-sch-values__period" : isNumeric(c.key) ? "s1-num" : ""}>{headerLabel(c)}</th>
-                      {c.key === "date" && showDays ? <th className="s1-sch-values__days">Days</th> : null}
-                    </Fragment>
-                  ))}
-                  <th>Saved by</th>
-                  <th className="s1-sch-values__doc">Document</th>
-                </tr>
-              </thead>
-              <WindowedBody rows={rows} columns={columns.length + 2 + (showDays ? 1 : 0)} render={(r) => {
-                const flag = rowFlag(r);
-                return (
-                  <tr key={r.record_key}>
-                    {columns.map((c) => (
-                      <Fragment key={c.key}>
-                        {c.key === "date" ? (
-                          <td className="s1-sch-values__period">
-                            <span>{formatPeriod(r.date)}</span>
-                            {flag ? <span className="s1-sch-row__flag">{flag}</span> : null}
-                            {fuelTypeNotes(r).map((note) => (
-                              <span key={note} className="s1-sch-row__flag">
-                                {note}
-                              </span>
-                            ))}
-                            <DateMissingDot missing={r.date_missing} />
-                            <RecordQualityFlags flags={r.quality} onOpenDocument={onOpenDocument} />
-                          </td>
-                        ) : (
-                          <td className={isNumeric(c.key) ? "s1-num" : ""}>
-                            <ValueLink column={headerLabel(c)} row={r} text={cellText(c.key, r)} source={sourceOf(c.key, r)} onOpenDocument={onOpenDocument}>
-                              <CellValue cell={c.key === "activity_quantity" ? r.activity_quantity : r.cells[c.key]} />
-                            </ValueLink>
-                          </td>
-                        )}
-                        {c.key === "date" && showDays ? <td className="s1-sch-values__days">{formatDays(r.date)}</td> : null}
-                      </Fragment>
-                    ))}
-                    <td>{r.saved_by ? <SavedBy row={r} saved={r.saved_by} /> : null}</td>
-                    <td className="s1-sch-values__doc">
-                      <button
-                        className="s1-doc-link s1-sch-doclink"
-                        type="button"
-                        aria-label={`Open ${r.file_name}${r.page ? `, page ${r.page}` : ""} at this value`}
-                        title={r.file_name}
-                        onClick={() => onOpenDocument(r.document_id, r.candidate_id ? resolveFieldKey({ candidateId: r.candidate_id, backendFieldId: "" }) : undefined)}
-                      >
-                        <IconDocument size={14} aria-hidden />
-                        <span>{r.file_name}</span>
-                      </button>
-                    </td>
-                  </tr>
-                );
-              }} />
-            </table>
-          </div>
+          <AcceptedValuesTable rows={rows} onOpenDocument={onOpenDocument} />
         ) : (
           <p className="s1-sch-vals__empty">No accepted values on this line yet.</p>
         )}
@@ -360,66 +294,18 @@ export function reportingYear(period: LineSchedule["reporting_period"]): string 
   return b && b !== a ? `${a} to ${b}` : a;
 }
 
-/** MM/DD/YY from an ISO date or timestamp, without a timezone shift. */
-function formatDate(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  return m ? `${m[2]}/${m[3]}/${m[1].slice(2)}` : iso;
-}
-
-/** "start – end", or one date when the record has no span. */
-function formatPeriod(d: ScheduleRow["date"]): string {
-  const from = d.start ?? d.end;
-  if (!from) return "";
-  return d.end && d.start && d.end !== d.start ? `${formatDate(d.start)} – ${formatDate(d.end)}` : formatDate(from);
-}
-
-/** "N days" from the server, only for a record with a span. */
-function formatDays(d: ScheduleRow["date"]): string {
-  const spans = Boolean(d.start && d.end && d.start !== d.end);
-  return d.days && spans ? `${d.days} ${d.days === 1 ? "day" : "days"}` : "";
-}
-
-/** A cell's value as the server sent it (the page never rounds or regroups a number), with its unit after. */
-function CellValue({ cell }: { cell: ScheduleCell | undefined }) {
-  if (!cell || cell.value === null || cell.value === undefined || cell.value === "") return null;
-  return (
-    <>
-      <span className="s1-sch-values__qty">{String(cell.value)}</span>
-      {cell.unit ? (
-        <>
-          {" "}
-          <span className="s1-sch-values__unit">{cell.unit}</span>
-        </>
-      ) : null}
-    </>
-  );
-}
-
-/** Who reviewed the value, labelled the way the design standard says (Accepted by / Corrected by) · date. */
-function SavedBy({ row, saved }: { row: ScheduleRow; saved: NonNullable<ScheduleRow["saved_by"]> }) {
-  return (
-    <span className="s1-sch-who">
-      <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(saved.name)}`} aria-hidden>
-        {initials(saved.name)}
-      </span>
-      <span>
-        {row.decision === "edited" ? "Corrected" : "Accepted"} by {saved.name}
-        {saved.at ? <span className="s1-sch-who__at"> · {formatLocal(saved.at, false)}</span> : null}
-      </span>
-    </span>
-  );
-}
-
-function formatValue(c: ScheduleCell): string {
-  if (c.value === null || c.value === undefined || c.value === "") return "";
-  // Shown as the server sent it: the page never rounds or regroups a number.
-  const v = String(c.value);
-  return c.unit ? `${v} ${c.unit}` : v;
-}
-
-function cellText(key: string, r: ScheduleRow): string {
-  const cell: ScheduleCell | undefined = key === "activity_quantity" ? r.activity_quantity : r.cells[key];
-  return cell ? formatValue(cell) : "";
+/** The line's activity quantity by the sheet's names ("Document review", rows 43 to 46); the server's own words for the categories it leaves out. */
+export function activityQuantityNote(schedule: Pick<LineSchedule, "line" | "activity_quantity_note" | "accepted_values">): string | null {
+  const { line, activity_quantity_note } = schedule;
+  const name =
+    line.category === "stationary" || line.category === "mobile"
+      ? line.category === "mobile" && onlyDistances(schedule) ? "Distance" : "Fuel quantity"
+      : line.category === "purchased_energy" && /electric/i.test(line.level2_label)
+        ? "Electricity quantity"
+        : line.category === "contractual"
+          ? "Certificates retired"
+          : null;
+  return name ? `Activity quantity: ${name}` : activity_quantity_note ?? null;
 }
 
 /** A value the reviewer accepted or corrected. An older server sends no decision; then `accepted` decides. */
@@ -453,10 +339,9 @@ export function countWaitingDocuments(rows: ScheduleRow[]): number {
   return new Set(rows.filter(isWaiting).map((r) => r.document_id)).size;
 }
 
-/** The word on a shown row: "Edited" for a corrected value, "Not counted" when a sibling field was rejected; null for plain accepted rows. */
+/** What a shown row needs said: the value moved since the review, or the record is not counted; null for a row that counts. */
 export function rowFlag(r: ScheduleRow): string | null {
   if (r.value_changed_since_review) return `${r.decision === "edited" ? "Edited" : "Accepted"} · Value changed since review`;
-  if (r.decision === "edited") return "Edited";
   if (isAcceptedWithRejectedSibling(r)) return `Not counted — ${r.rejected_fields?.join(", ")} rejected`;
   if (isWaitingOnOtherFields(r)) return `Not counted yet — waiting on ${r.waiting_on?.join(", ")}`;
   return null;
@@ -485,36 +370,6 @@ function formatLocal(iso: string, withTime: boolean): string {
   const two = (n: number) => String(n).padStart(2, "0");
   const day = `${two(d.getMonth() + 1)}/${two(d.getDate())}/${two(d.getFullYear() % 100)}`;
   return withTime ? `${day}, ${two(d.getHours())}:${two(d.getMinutes())}` : day;
-}
-
-/** Where one cell's value was read; the quantity falls back to the row's own candidate and page. */
-function sourceOf(key: string, r: ScheduleRow): ValueSource {
-  if (key === "activity_quantity") {
-    const q = r.activity_quantity;
-    return { candidate_id: q.candidate_id ?? r.candidate_id, page: q.page ?? r.page, sheet: q.sheet, cell: q.cell };
-  }
-  return r.cells[key] ?? {};
-}
-
-/** A value that opens its own source: the review opens at that value, or at the document when nothing says where. */
-function ValueLink({ column, row, text, source, onOpenDocument, children }: { column: string; row: ScheduleRow; text: string; source: ValueSource; onOpenDocument: (documentId: string, valueId?: string) => void; children?: ReactNode }) {
-  if (!text) return null;
-  const where = source.sheet ? `sheet ${source.sheet}${source.cell ? `, cell ${source.cell}` : ""}` : source.page ? `page ${source.page}` : null;
-  const label = `Open ${row.file_name}, ${where ?? "page 1, no page was recorded"} at ${column} ${text}`;
-  return (
-    <>
-      <button
-        className="s1-linklike"
-        type="button"
-        aria-label={label}
-        title={where ?? "No page was recorded for this value; the document opens at page 1."}
-        onClick={() => onOpenDocument(row.document_id, source.candidate_id ? resolveFieldKey({ candidateId: source.candidate_id, backendFieldId: "" }) : undefined)}
-      >
-        {children ?? text}
-      </button>
-      {where ? null : <span className="s1-muted s1-sch-nopage"> (no page recorded, opens at page 1)</span>}
-    </>
-  );
 }
 
 /** The line's history, folded by default; each event says who did it, then what, then when. The system's own
@@ -565,52 +420,4 @@ function LineHistory({ history, total }: { history: LineSchedule["history"]; tot
       </details>
     </section>
   );
-}
-
-/** The table body: every row when there are 100 or fewer, else a window of the rows near the screen (an empty row
- *  stands in for the rest). A windowed table keeps the column widths its first rows gave it (as shares of the table),
- *  so they do not shift as the window moves; below 100 rows the table lays itself out as it always did. */
-function WindowedBody({ rows, columns, render }: { rows: ScheduleRow[]; columns: number; render: (row: ScheduleRow) => ReactNode }) {
-  const { host, ...win } = useWindowedRows(rows.length);
-  const body = useRef<HTMLTableSectionElement | null>(null);
-  const frozen = useRef(false);
-  const hostRef = (el: HTMLTableSectionElement | null) => {
-    body.current = el;
-    host(el);
-  };
-  useLayoutEffect(() => {
-    const table = body.current?.closest("table");
-    if (!win.enabled || frozen.current || !table) return;
-    const heads = [...table.querySelectorAll<HTMLElement>("thead th")];
-    const whole = table.getBoundingClientRect().width;
-    if (!heads.length || whole <= 0) return;
-    heads.forEach((th) => (th.style.width = `${(th.getBoundingClientRect().width / whole) * 100}%`));
-    table.style.tableLayout = "fixed";
-    frozen.current = true;
-  });
-  const spacer = (key: string, height: number) => (
-    <tr aria-hidden key={`spacer-${key}`}>
-      <td colSpan={columns} style={{ height, padding: 0, border: 0 }} />
-    </tr>
-  );
-  return (
-    <tbody ref={hostRef} onKeyDown={win.onKeyDown}>
-      {win.enabled
-        ? win.parts.map((p) =>
-            p.type === "spacer" ? (
-              spacer(p.key, p.height)
-            ) : (
-              <WindowRow key={rows[p.index].record_key} props={win.rowProps(p.index)}>
-                {render(rows[p.index])}
-              </WindowRow>
-            ),
-          )
-        : rows.map((r) => <WindowRow key={r.record_key} props={{}}>{render(r)}</WindowRow>)}
-    </tbody>
-  );
-}
-
-/** The caller's `<tr>` given the window's marker, so the row can be measured and found. */
-function WindowRow({ children, props }: { children: ReactNode; props: { "data-win-index"?: number } }) {
-  return isValidElement(children) ? cloneElement(children as ReactElement<Record<string, unknown>>, props) : children;
 }

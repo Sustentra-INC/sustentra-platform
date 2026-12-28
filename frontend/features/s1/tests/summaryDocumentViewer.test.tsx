@@ -21,10 +21,8 @@ function open(over: Partial<EvidenceItem>, extra: Partial<React.ComponentProps<t
       values={[]}
       onValuesChange={vi.fn()}
       initialDocumentId="DOC-SUM"
-      initialDocumentName={item.filename}
       typeItem={item}
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
       onOpenMethodology={onOpenMethodology}
       renderPage={(id) => <div data-testid="viewer">file {id}</div>}
       {...extra}

@@ -45,11 +45,9 @@ function review(inSummaryBlock?: boolean) {
       values={values()}
       onValuesChange={vi.fn()}
       initialDocumentId="BILL-1"
-      initialDocumentName="gas_jan.pdf"
       typeItem={BILL}
       inSummaryBlock={inSummaryBlock}
       onSaveAsk={vi.fn()}
-      onBack={vi.fn()}
       onOpenMethodology={vi.fn()}
     />
   );

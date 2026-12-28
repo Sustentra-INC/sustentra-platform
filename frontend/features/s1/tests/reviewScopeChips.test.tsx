@@ -97,7 +97,6 @@ describe("a backend electricity card's chips", () => {
         initialDocumentId="DOC-1"
         initialValueId="candidate:activity_quantity"
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
       />
     );
     const chips = (card: Element) => Array.from(card.querySelectorAll(".s1-xr-scope")).map((c) => [c.textContent, c.className]);

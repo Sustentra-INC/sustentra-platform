@@ -31,6 +31,27 @@ No migration, no route or shape change. **A figure moves only for a facility who
 - `grid_region_source` is "set in Setup" when both are stored.
 - The calculation rules version is raised (`2026-12-27-facility-list-after-blends`, which replaces the value named in the entries below), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 
+## The document's record says which records it holds, and leaves Block 1 alone (27 Dec 2026, PRO-101)
+
+No migration, no new route. Two fields added to every answer of `GET`, `PUT`, `POST record/accept` and `POST record/undo-accept` under `/engagements/{id}/documents/{document_id}/record`:
+
+- `other_records` (`[record_index]`): the document's records the record does not hold. The page no longer works this out from the values.
+- `quantity_gap` (`"units_differ" | "unit_missing" | "number_missing" | null`): why the total of several records is empty.
+
+`409 reference_document` is now answered by the record's writes only when every place of the document is Block 1, or the record itself is there (the rule of the entry below, `added_values._guard_writable(per_record=True)`). For a split document the record is the first one outside Block 1, and Accept and Undo accept touch only that one. A draft saved for a record that was then moved to Block 1 is not used for another record.
+
+## A value the document's record leaves out is not counted (27 Dec 2026, PRO-101)
+
+No migration, no new route. **This changes counts on purpose**: after Accept, a bill whose statement date was read said "10 of 11 accepted" for good.
+
+- For a document type that has a record, two kinds of value are no value to review: one the record has no place for (`no_place`, such as `statement_date`), decided or not, and one the reviewer took out of the record they accepted (`taken_out`), while that Accept stands and the read still says the same. They stay stored. They are in no `counts` of the Evidence tree, not in accept-all's `values`, `fields` or `skipped`, and accept-all does not accept them. One rule: `reviewed_evidence.outside_record`.
+- New optional field on an item of `GET /documents/{id}/extraction-result/latest`: `outside_record` (`"no_place"` or `"taken_out"`). Absent on every counted item.
+- New field on a review decision: `left_out` (`{field name: [values as read]}` or `null`), on the first decision an Accept of a record writes (a mobile record can hold a distance and no quantity).
+
+## The document panel uses the record routes (27 Dec 2026, PRO-100 to PRO-103, PRO-105)
+
+Front end only; no migration, no route or response change. Opening a document calls `GET .../documents/{document_id}/record`; edits `PUT` it, Accept posts `record/accept` and Undo accept posts `record/undo-accept`. `409 no_record_for_type` shows the value by value review in the same panel. `409 record_out_of_date` reloads the record and keeps what the reviewer typed. The Accepted values table reads `accepted_values` of the schedule.
+
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
 
 No migration, no new route. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:

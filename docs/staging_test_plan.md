@@ -96,7 +96,17 @@ sips -s format heic backend/tests/services/data/textract_regression/electric_bil
 3. Add a note and reload: the note is kept.
 4. Open a document: the preview loads. Download: the file is identical to the one uploaded.
 
-## 5. Extraction review
+## 5. Document review
+
+A document opens in a panel over the tree. One with a record (fuel, mobile, electricity, contractual
+instruments):
+
+- Click a field: its source is circled on the document. Click a highlight: its field is selected.
+- Select words on the document: the menu fills the number, the unit, a date or a reference.
+- Accept: the stamp shows initials and the time, and the card turns green. Edit a field: the accept is gone.
+- Empty a required field and Accept: it turns red and nothing is accepted.
+
+A document without a record is reviewed value by value:
 
 1. Each value shows its source, and the figure is highlighted on the document.
 2. Accept a value: its state changes and the counts update.
@@ -211,16 +221,11 @@ Needs the evidence-tree API (feat/evidence-tree-api) deployed.
    to a document or the data point review and back.
 2. Choose a facility: only its documents remain, in every category. Switch to "By document
    type": today's table (set type, facility, notes) is still there.
-3. Open a line's data point review icon: coverage by month, source identifiers, accepted values and the
-   line history show. Click a month: its document opens. Click a value's document icon: the
-   review opens at that value. Back returns to the tree as you left it.
-   Schedule v2 (needs feat/schedule-v2-api): the values table has one row per record, with the
-   unit in each cell, dates as MM/DD/YY and spans as "start – end · N days". A value not yet
-   accepted is grey and says "Not reviewed" (or "Rejected" / "Needs more evidence"). "Saved by
-   <name> · <date>" is grey at the row end. A grey note names the activity quantity. Each
-   identifier says "n of N documents"; click it to group the documents by value, with a "Not
-   found" group, and open any of them. Facility says how it was matched. Nothing on the page
-   can be edited.
+3. Open a line's data point review icon: the accepted values and the line history show. The table has
+   Period / Date, Activity quantity, Other values and Description (when a row has one), Source and
+   Accepted by, earliest first. Click a value: its document opens in the panel at that value. Hover
+   the clock: initials and the time. A long table scrolls with the page. Close the panel, then Back
+   returns to the tree as you left it. Nothing on the page can be edited.
 4. Document menu, "Move to…": move one document to another line. A move that touches a line asks
    "This changes the calculation for …". Reload: the move is kept; the Activity log lists it.
 5. "+ New calculation line in <fuel>" and "+ New fuel": the line appears tagged "Added by a

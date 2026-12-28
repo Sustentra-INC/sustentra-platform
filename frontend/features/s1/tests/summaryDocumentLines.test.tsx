@@ -69,7 +69,7 @@ function viewer(props: SummaryViewerProps): ReactNode {
 
 
 function open() {
-  render(<SummaryDocumentReview engagementId="e1" documentId="d1" fileName="GHG statement.pdf" backLabel="methodology" onBack={vi.fn()} renderViewer={viewer} />);
+  render(<SummaryDocumentReview engagementId="e1" documentId="d1" renderViewer={viewer} />);
 }
 
 beforeEach(() => {

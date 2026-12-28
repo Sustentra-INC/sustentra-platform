@@ -8,8 +8,8 @@ import { ADMIN_STATE_FILE } from "./global-setup";
 /**
  * TEST-008 smoke: the core path of the product, end to end through the real UI, API and
  * database: create an engagement -> upload the company's workbook -> accept the facility list read from it
- * (PRO-121) -> upload a fixture bill -> the bill is read
- * -> accept a value -> the accepted value survives a reload -> the recalculation shows a figure for it.
+ * (PRO-121) -> upload a fixture bill -> the bill is read -> accept its record
+ * -> the sign-off survives a reload -> the recalculation shows a figure for it.
  *
  * It continues smoke.spec.ts (which runs first and saves the org admin's signed-in session), so
  * it needs no second email sign-in. The bill is a fictional text-layer PDF the rule readers read
@@ -73,7 +73,7 @@ async function uploadAndRead(page: Page, file: string, name: string): Promise<vo
 test.use({ storageState: ADMIN_STATE_FILE, actionTimeout: 15_000 });
 test.setTimeout(90_000);
 
-test("create an engagement -> accept the company's facility list -> upload a bill -> accept a value -> see the recalculation", async ({ page }) => {
+test("create an engagement -> accept the company's facility list -> upload a bill -> accept its record -> see the recalculation", async ({ page }) => {
   expect(existsSync(ADMIN_STATE_FILE), "smoke.spec.ts must run first: it saves the admin's session").toBe(true);
 
   let methodologyUrl = "";
@@ -144,28 +144,28 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     await page.getByRole("button", { name: BILL_NAME, exact: true }).click();
   });
 
-  await test.step("the quantity was read as the bill prints it, and Accept saves it", async () => {
-    await expect(page.getByText("= 128.4 MMBtu, used in the calculation")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Select Activity quantity: 1,284 therm, to review" })).toBeVisible();
-    await page.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Select Activity quantity: 1,284 therm, accepted" })).toBeVisible();
+  const panel = page.getByRole("dialog", { name: BILL_NAME });
+  const stamp = panel.getByText(/^Accepted by [A-Z0-9]{1,2} · \d\d\/\d\d\/\d\d, /);
+
+  await test.step("the bill opens in the panel, its record as the bill prints it", async () => {
+    await expect(panel.getByRole("textbox", { name: "Level 2" })).toHaveValue("Natural gas");
+    await expect(panel.getByRole("textbox", { name: "Start date" })).toHaveValue("01/03/24");
+    await expect(panel.getByRole("textbox", { name: "End date" })).toHaveValue("02/01/24");
+    await expect(panel.getByRole("textbox", { name: "Fuel quantity", exact: true })).toHaveValue("1,284");
+    await expect(panel.getByRole("textbox", { name: "Fuel quantity unit" })).toHaveValue("therm");
+    await expect(panel.getByRole("button", { name: "Select Fuel quantity: 1,284 therm, to review" }).first()).toBeVisible();
   });
 
-  await test.step("after a reload the quantity still reads accepted, by this reviewer", async () => {
+  await test.step("one Accept signs the record off, with initials and the time", async () => {
+    await panel.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(stamp).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Select Fuel quantity: 1,284 therm, accepted" }).first()).toBeVisible();
+  });
+
+  await test.step("after a reload the record still reads accepted", async () => {
     await page.reload();
-    await expect(page.getByRole("button", { name: "Select Activity quantity: 1,284 therm, accepted" })).toBeVisible();
-    await expect(page.getByText(/admin-.+@smoke\.test · accepted as read/)).toBeVisible();
-  });
-
-  await test.step("accept the rest of the bill's values: the calculation needs the fuel and the period", async () => {
-    // S-02: "Accept all (N)" counts from the accept-all preview, asks first ("Accept N values?"), then sends one POST
-    // with that count. Once saved, the preview says 0 and the button goes.
-    await page.getByRole("button", { name: /^Accept all \(\d+\)$/ }).click();
-    const confirm = page.getByRole("dialog", { name: /^Accept \d+ values?\?$/ });
-    await confirm.getByRole("button", { name: /^Accept \d+ values?$/ }).click();
-    await expect(confirm).toBeHidden();
-    await expect(page.getByRole("button", { name: /^Accept all/ })).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.getByRole("button", { name: /^Select Fuel type: natural_gas, accepted/ })).toBeVisible();
+    await expect(stamp).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Accept", exact: true })).toHaveCount(0);
   });
 
   await test.step("accept the GWP set and the Scope 1 emission factor source on Methodology review", async () => {

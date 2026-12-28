@@ -147,10 +147,7 @@ describe("Claude's readings on the demo documents", () => {
         values={manufacturerValues}
         onValuesChange={vi.fn()}
         initialDocumentId={doc.documentId}
-        initialDocumentName={doc.filename}
-        initialNodeKey={`F:${doc.facilityId}|T:${doc.detectedType}`}
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
       />
     );
     expect(screen.getAllByTestId("ai-value-note").length).toBeGreaterThan(0);
