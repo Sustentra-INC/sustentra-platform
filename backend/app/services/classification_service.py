@@ -143,6 +143,27 @@ def _holds_activity(rows: list[list[Any]]) -> bool:
                and any(DATE_CELL_RE.search(c.strip().lower()) for c in filled) for row in rows)
 
 
+# What a sheet of activity records, the first that its name or headings speak of.
+_SOURCES = tuple((name, re.compile(pattern)) for name, pattern in (
+    ("refrigerant", r"refrigerant|\br-\d{3}"), ("fleet", r"\bfleet\b|\bvehicles?\b|odometer|\btrucks?\b"),
+    ("steam", r"\bsteam\b"), ("electricity", r"\b[km]wh\b|electric"),
+    ("gas", r"natural gas|\btherms?\b|\b[cm]cf\b|\bmmbtu\b"),
+    ("fuel", r"\bdiesel\b|gasoline|propane|generator|fuel oil|\bgal(?:lon)?s?\b")))
+
+
+def _activity_sources(sheets: dict[str, list[list[Any]]], summary: str) -> set[str]:
+    """The different sources the sheets beside the summary hold rows for. Factor sheets and totals are not activity."""
+
+    found: set[str] = set()
+    for name, rows in sheets.items():
+        heading = " ".join([name, *(str(c) for row in rows[:4] for c in row if c is not None)]).lower()
+        if name == summary or "factor" in heading or "scope 1" in heading:
+            continue
+        if any(re.fullmatch(r"\$?\d[\d,]*(?:\.\d+)?", str(c).strip()) for row in rows for c in row if c is not None):
+            found.update([source for source, pattern in _SOURCES if pattern.search(heading)][:1])
+    return found
+
+
 class ClassificationService:
     """Deterministic S1 document classifier driven by the vocabulary library."""
 
@@ -504,6 +525,7 @@ class ClassificationService:
         states_factors = bool(EMISSION_FACTOR_RE.search(" ".join(" ".join(r) for r in sheets.values()).lower()))
         for position, (name, rows) in enumerate(sheets.items()):
             if position and not (states_factors and _holds_scope_totals(cells.get(name, []), name)
+                                 and len(_activity_sources(cells, name)) >= 2
                                  and not any(_holds_activity(cells.get(n, [])) for n in sheets if n != name)):
                 continue
             text = " ".join(" ".join(rows).lower().split())
