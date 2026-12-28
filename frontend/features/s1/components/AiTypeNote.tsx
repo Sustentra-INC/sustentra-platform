@@ -56,7 +56,7 @@ export function AiTypeNote({ item }: { item: Pick<EvidenceItem, "aiType" | "dete
     return (
       <div className="s1-muted" data-testid="ai-type-note">
         <div>
-          <AiExplainPopover label={AI_TYPE.suggested} explanation={explanationOfType(ai)} testId="ai-type-explain" />
+          <AiExplainPopover label={AI_TYPE.suggested} className="s1-linklike s1-linklike--quiet" explanation={explanationOfType(ai)} testId="ai-type-explain" />
         </div>
         <div>
           “{ai.quote}”{ai.page != null ? ` · page ${ai.page}` : ""}
