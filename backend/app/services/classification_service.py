@@ -69,6 +69,14 @@ GAS_WORD_RE = re.compile(r"\bgas\b")
 # Equipment a ticket log of gallons belongs to is the reviewer's call (diesel for an excavator is not stationary fuel).
 TICKET_EQUIPMENT_RE = re.compile(r"\bexcavators?\b|\bloaders?\b|\bequipment\b|\bdozers?\b|\bforklifts?\b")
 DELIVERY_TICKET_LOG_RE = re.compile(r"\bticket(?: (?:no|number|#))?[\s,|;]+(?:date[\s,|;]+)?gallons?\b")
+# An electricity bill or consolidated statement whose words match no variant ("kWh used" by location and meter): a
+# kWh quantity beside an amount due. Anything that names another kind of energy, a certificate or a vehicle is not it.
+KWH_QUANTITY_RE = re.compile(r"\d[\d,.]*\s*kwh\b|\bkwh used\b")
+# the words of electricity bought and used: a quote, a reminder, a solar export or a recharge line has none of them
+ELECTRICITY_USED_RE = re.compile(r"\bkwh used\b|\belectricity (?:used|this period|consumption|usage)\b")
+AMOUNT_DUE_RE = re.compile(r"\b(?:amount|total) due\b")
+NOT_AN_ELECTRICITY_BILL_RE = re.compile(
+    r"\bsteam\b|\bchilled water\b|\bhot water\b|\bmmbtu\b|\bcertificates?\b|\brecs?\b|\bpropane\b|\bdiesel\b|\bgasoline\b")
 # A run log that also names a craft, a trailer unit, a welder or a refrigerant is left for the reviewer.
 NOT_A_GENERATOR_LOG_RE = re.compile(r"\b(?:welders?|boats?|vessels?|ships?|tugs?|trailers?|reefers?|bus(?:es)?|refrigerants?)\b")
 CUE_BONUS = 0.3
@@ -447,6 +455,9 @@ class ClassificationService:
             target["reason"] = self._build_reason(target["matched_signals"])
             target["review_required"] = target["confidence"] < target["threshold"]
 
+        if not credits and self._reads_as_electricity_bill(search_text):
+            candidates = self._credit_electricity_bill(vocabulary_library, candidates)
+
         kept: list[dict[str, Any]] = []
         electricity_named = bool(ELECTRICITY_RE.search(search_text))
         for candidate in candidates:
@@ -464,6 +475,31 @@ class ClassificationService:
                 candidate["review_required"] = True
             kept.append(candidate)
         return kept
+
+    @staticmethod
+    def _reads_as_electricity_bill(search_text: str) -> bool:
+        return bool(KWH_QUANTITY_RE.search(search_text) and ELECTRICITY_USED_RE.search(search_text)
+                    and AMOUNT_DUE_RE.search(search_text)
+                    and "electric" in search_text and not NOT_AN_ELECTRICITY_BILL_RE.search(search_text)
+                    and not GAS_UNIT_RE.search(search_text) and not FUEL_VOLUME_RE.search(search_text)
+                    and not REFRIGERANT_RE.search(search_text) and not VEHICLE_RE.search(search_text)
+                    and not GHG_SUMMARY_TITLE_RE.search(search_text))
+
+    def _credit_electricity_bill(
+        self, vocabulary_library: VocabularyLibrary, candidates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Only when nothing else is more than ordinary column words ("Fuel", "Total", "Date"): a candidate that meets
+        its threshold with a file name or a key phrase of its own keeps the document."""
+
+        passing = [c for c in candidates if c["confidence"] >= c["threshold"]]
+        if any(c["canonical_type_id"] == ELECTRICITY_TYPE or c["matched_signals"]["filename_patterns"]
+               or c["matched_signals"]["key_phrases"] for c in passing):
+            return candidates
+        for candidate in passing:
+            candidate["confidence"] = round(candidate["threshold"] - 0.01, 4)
+            candidate["review_required"] = True
+        return self._raise_to(vocabulary_library, candidates, ELECTRICITY_TYPE,
+                              "cue: electricity in kWh with an amount due")
 
     @staticmethod
     def _reads_as_inventory_workbook(parser_output: dict[str, Any] | None) -> bool:
@@ -522,6 +558,13 @@ class ClassificationService:
                     candidate["reason"] = f"{candidate['reason']}; {MAY_ALSO_BE_FLEET_LOG}".strip("; ")
                 candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
                 candidate["review_required"] = True
+        return self._raise_to(vocabulary_library, candidates, type_id, label)
+
+    def _raise_to(
+        self, vocabulary_library: VocabularyLibrary, candidates: list[dict[str, Any]], type_id: str, label: str,
+    ) -> list[dict[str, Any]]:
+        """Put the type above its threshold, adding a candidate for it when the vocabulary gave none."""
+
         of_type = [c for c in candidates if c["canonical_type_id"] == type_id]
         if of_type:
             target = max(of_type, key=lambda c: c["confidence"])
