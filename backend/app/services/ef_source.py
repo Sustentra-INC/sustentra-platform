@@ -87,7 +87,9 @@ _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
 # (its rates, year, table, region) are taken out, nothing may be left. Certificates, tariffs, another market's residual
 # mix or "not available" name no source.
 _DASHES = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "®": " ", "™": " ", "©": " "})
-_RESIDUAL_MIX = re.compile(r"\bresidual[\s-]*mix", re.I)
+# What counts as mentioning one: also Green-e's own column heading ("Adjusted System Mix") and "residual" beside Green-e.
+_RESIDUAL_MIX = re.compile(r"\bresidual[\s-]*mix|\badjusted[\s-]+system[\s-]+mix"
+                           r"|\bgreen[\s-]*e\b.*\bresidual\b|\bresidual\b.*\bgreen[\s-]*e\b", re.I | re.S)
 _MIX_NAME = re.compile(r"\bgreen[\s-]*e(?:\s+energy(?=[\s-]+residual))?\b|\bresidual[\s-]*mix\b", re.I)
 _MIX_FILLER = re.compile(
     r"\b(?:the|u\.?s\.?|emissions?|rates?|factors?|table|data|edition|published|by|for|market[\s-]*based|"

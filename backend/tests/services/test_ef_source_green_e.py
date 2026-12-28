@@ -16,7 +16,8 @@ from backend.tests.services.test_recalculation_lines import _engagement, _servic
 GREEN_E, HUB25 = "green_e_residual_mix_2025", "epa_ghg_hub_2025"
 NOT_THE_MIX = ("Green-e renewable energy certificates", "RECs (Green-e)", "Green-e wind RECs", "Green-e verified RECs",
                "Green-e tariff", "Green-e certified RECs", "Green-e certified", "Green-e Energy", "Green-e 2022")
-UNREAD_MIX = ("European residual mix", "Residual mix not available", "Residual mix not used", "residual mix (aib)",
+UNREAD_MIX = ("Green-e residual emissions rates", "Green-e Adjusted System Mix",
+              "European residual mix", "Residual mix not available", "Residual mix not used", "residual mix (aib)",
               "AIB residual mix", "Green-e residual mix 2022", "2024 Green-e Residual Mix Emissions Rates",
               "eGRID2023 and Green-e residual mix", "EPA Hub 2025 and Green-e residual mix",
               "Green-e certified residual mix", "Green-e / AIB residual mix")
