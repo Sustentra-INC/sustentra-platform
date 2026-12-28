@@ -765,7 +765,10 @@ function lineCounts(result: Recalculation, row: string, facilities: FacilityResu
   const own = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l) && l.category !== "biogenic" && rowOfLine(l) === row);
   if (own.length) {
     const figured = own.filter((l) => !l.excluded_from_boundary && (l.results?.total_co2e_t ?? null) !== null);
-    return { calculatedLines: figured.length, differingLines: figured.filter((l) => differs(l.difference_t ?? null)).length };
+    // A company figure entered for the category only leaves its lines nothing to compare: the category still differs.
+    const compared = figured.filter((l) => (l.difference_t ?? null) !== null);
+    const differingLines = compared.length ? compared.filter((l) => differs(l.difference_t)).length : differs(difference) ? 1 : 0;
+    return { calculatedLines: figured.length, differingLines };
   }
   const figured = facilities.filter((f) => f.recomputed !== null);
   const compared = figured.filter((f) => f.reported !== null);

@@ -534,6 +534,20 @@ describe("the box header's count of recomputed lines", () => {
     ];
     expect(header(lines, /^Scope 1/)).toContain("5 recomputed lines · 2 differ");
   });
+
+});
+
+describe("a category compared on its own figure", () => {
+  it("is still said to differ where its calculation lines have no difference", () => {
+    const calculation_lines = [10, 2].map((total, i) => ({
+      key: `l${i}`, counts_toward: "stationary", level2: "Natural Gas", level2_key: "natural-gas", category: "stationary", scope: "s1", label: `Facility ${i}`,
+      results: { total_co2e_t: total }, difference_t: null,
+    }));
+    const { lines, boxTotals } = liveResultsFromRecalculation({ ...(probeExample as object), calculation_lines } as unknown as Recalculation);
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={boxTotals} materiality={0.05} />);
+    expect(screen.getByRole("button", { name: /^Scope 1/ }).textContent).toContain("1 differ");
+  });
 });
 
 describe("live % material colours", () => {

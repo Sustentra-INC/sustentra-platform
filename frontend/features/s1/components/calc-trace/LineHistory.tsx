@@ -33,11 +33,15 @@ const CHOICE_KIND: Record<string, string> = {
 const tagOf = (id: string) => /#[^/]*/.exec(id)?.[0] ?? "";
 const words = (slug: string) => slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
+/** About the whole line, not one of its parts (``is_parts_own`` in the backend's calc_trace/parts.py). */
+const isWhole = (id: string) => ["share", "grid_region", "ef_source"].includes(id.split("/")[0]) || (id.startsWith("gwp.") && !id.includes("#"));
+
 /**
  * " (ccf)" where the line has several parts: what the part's Step 1 and Step 2 headings add, else the unit (and the fuel,
  * where the parts differ in fuel) its boxes are named with. "" on a line of one part.
  */
 function partOf(id: string, trace: LineTrace): string {
+  if (isWhole(id)) return "";
   const tags = [...new Set([...Object.keys(trace.inputs ?? {}), ...(trace.choices ?? []).map((c) => c.id)].map(tagOf).filter(Boolean))];
   const tag = tagOf(id);
   const blocks = (trace.steps ?? []).flatMap((s) => s.blocks ?? []);
