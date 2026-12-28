@@ -1,5 +1,9 @@
 # Changelog
 
+## Green-e is read only from the residual mix's own name (28 Dec 2026)
+
+No migration, route or field. A Methodology row that mentions Green-e or a residual mix in other words (certificates, RECs, a tariff, another market's residual mix, "not available") no longer names the residual mix, so **market-based figures that used it go back to what they are without it**. Saved sign-offs read as needing review (calculation rules version).
+
 ## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
 
 The calculation rules version is now `2026-12-28-egrid-and-green-e`. Verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.

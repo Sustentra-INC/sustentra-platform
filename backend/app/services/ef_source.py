@@ -83,6 +83,11 @@ _EGRID = re.compile(r"\begrid", re.I)
 _GREEN_E = re.compile(r"\bgreen[\s-]*e\b|\bresidual\s+mix\b", re.I)
 _UK = re.compile(r"\b(desnz|beis|defra)\b|\buk\s+gov(ernment)?\b|\bgovernment\s+(ghg\s+)?conversion\s+factors\b", re.I)
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
+# Green-e is taken only from words that are the residual mix's own name, whole: certificates, tariffs, another market's
+# residual mix or "not available" name no source.
+_PLAIN_RESIDUAL = re.compile(
+    r"\W*(?:(?:the|20\d\d)\s+)*(?:green[\s-]*e®?(?:(?:\s+energy)?\s+residual\s+mix)?|residual\s+mix)"
+    r"(?:\s+emissions?)?(?:\s+(?:rates?|factors?))?(?:\W*(?:20\d\d|data|edition|egrid(?:\s*sub-?regions?)?))*\W*", re.I)
 
 # Sources with one edition: the id and the years the free text may carry for it.
 EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_conversion_2026"
@@ -139,6 +144,8 @@ def normalise(database: Any, edition: Any = None) -> str | None:
     if len(families) != 1:
         return None
     (family,) = families
+    if family == "green_e" and not _PLAIN_RESIDUAL.fullmatch(text):
+        return None
     if family == "cfr":
         return "epa_40cfr98_subpart_c"
     found = set(_YEAR.findall(text))
