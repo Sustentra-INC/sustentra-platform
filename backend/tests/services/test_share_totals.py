@@ -611,8 +611,8 @@ def test_facility_shares_read_the_boundary_list_and_ignore_hostile_rows() -> Non
 
 def test_zero_is_outside_the_boundary_under_every_approach() -> None:
     assert cb.resolve(basis("Equity Share", {"p": 0.0}), "P", "p").excluded is True
-    assert cb.resolve(basis("Operational Control", {"p": 0.0}), "P", "p").excluded is True
-    assert cb.resolve(basis("Financial Control", {"p": 0.0}), "P", "p").pct == 0.0
+    assert cb.resolve({**basis("Operational Control", {}), "control_shares": {"p": 0.0}}, "P", "p").excluded is True
+    assert cb.resolve({**basis("Financial Control", {}), "control_shares": {"p": 0.0}}, "P", "p").pct == 0.0
     assert cb.resolve(None, "P").excluded is False
 
 
@@ -724,18 +724,19 @@ def test_an_unmapped_facilitys_line_that_fails_to_build_does_not_say_it_counts_z
 
 # --- PRO-121: the accepted facility list, end to end -----------------------------------------------------------------
 def from_list(approach: str, facilities: list[dict[str, Any]], store: FakeStore) -> dict[str, Any]:
-    """The recalculation with the basis made from the settings' facility list, as ``load_basis`` makes it."""
+    """The recalculation with the basis made from the settings' accepted facility list, as ``load_basis`` makes it."""
 
-    settings = {"facilities": facilities}
+    settings: dict[str, Any] = {"facilities": [{"sharePct": 100, **f} for f in facilities]}
+    settings[cb.ACCEPTED_KEY] = cb.accept_record(approach, settings, "u1", "now")
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
                   "settings": {**settings, "recalculation": {"grid_regions": REGIONS}},
                   cb.ATTACHED: {"approach": approach, "entities": [], "facility_shares": cb.facility_shares(settings),
-                                "facility_jv": cb.joint_ventures(settings)}}
+                                "control_shares": cb.control_shares(approach, settings)}}
     return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
 
 
 def test_a_joint_venture_share_counts_under_financial_control() -> None:
-    venture = [KC, {**STL, "sharePct": 50.0, "jointVenturePct": 50.0}, CHI]
+    venture = [KC, {**STL, "controlShare": {"approach": "Financial Control", "pct": 50.0}, "jointVenturePct": 50.0}, CHI]
     full = from_list("Financial Control", [KC, STL, CHI], gas_store())
     half = from_list("Financial Control", venture, gas_store())
     assert line(half, B, "natural-gas")["consolidated_share_pct"] == 50.0

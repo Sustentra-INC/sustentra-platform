@@ -10,13 +10,22 @@ No migration, no new route.
 - The workpaper's outcome for a row that waits for an input reads "Waiting on inputs" (was "Could not check (no reviewed evidence)").
 - Wording only: messages and sources that named "Recalculation inputs" now name the input's place today (its row on Verification, the facility on Methodology review, or Engagement setup). A chosen grid region's source reads "chosen by a reviewer".
 
+## A share under a control approach counts once it is chosen and accepted (PRO-121, 27 Dec 2026)
+
+No migration, no new route. **No figure moves on its own:** under Operational or Financial Control every facility stays at 100%, as before.
+
+- New `settings.facilities[].controlShare` (`{approach, pct}`): the 0% or joint venture % a reviewer chose under that control approach. It counts after the list is accepted with it under that approach. An Accept under another approach drops it. `sharePct` is the Equity Share % and is read under Equity Share only.
+- `facility_shares.rows[]`: `share_pct` is what counts, `entered_pct` the chosen share, which may still wait for Accept.
+- `PATCH /engagements/{id}`: send `facilities_rev` with every save. When it is missing or not current, `recalculation.grid_regions` and `recalculation.steam_heat_content` stay as stored; the rest is saved.
+- `facility_list`: the entity rows are no longer read, and `names_only` is gone. While no document lists a facility nothing is suggested, so an Accept keeps every facility in `settings.facilities`.
+
 ## An input entered for a facility stays with that facility (PRO-121, 27 Dec 2026)
 
-No migration, no new route. **A figure moves only where two facilities share a name and one of them has a saved steam heat content or an older grid region.**
+No migration, no new route. **A figure moves only where two facilities share a name: each is on its own grid region, and a steam heat content or older grid region saved by that name no longer counts for them.**
 
 - `settings.recalculation.grid_regions` and `steam_heat_content` are keyed by `facilityId`. They were keyed by the name shown, whose "(1)" and "(2)" follow the order of the list, so a value could move to another site.
 - `needs_input` items `grid_region` and `steam_heat_content`: `key` is now that id (save under it), and new `facility` is the name to show. The recalculation has new `facility_labels` (`{facilityId: name shown}`).
-- A value saved by name still counts while one facility can be meant. Where several share the name it is asked again. A page opened before the list changed cannot save an old name, or a removed facility's id, back.
+- A value saved by name still counts while one facility can be meant. Where several share the name it does not: a steam heat content is asked again; for a grid region the ZIP code's is used when there is one, otherwise it is asked. A page opened before the list changed cannot save an old name, or a removed facility's id, back.
 - `POST .../facility-shares/accept` also returns `recalculation`. After it, and after a `PATCH` that changes `facilities`, take the server's `recalculation` over.
 - A resolved data quality finding stays resolved when its facility's shown name changes.
 - Reading a facility list: only the site's own address is used, never a mailing, billing, remittance, email, web or IP address. One name on two tabs or documents whose other columns differ is unread, as is a line dated before the inventory. A tab or hidden tab with a word for a site in its name ("Plants", "Our sites") is no longer skipped for a header like "Plant".
