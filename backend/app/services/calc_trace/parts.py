@@ -14,11 +14,12 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 from backend.app.services import ef_source as sources
 from backend.app.services.calc_trace import ops
-from backend.app.services.calc_trace._line import run_tag
+from backend.app.services.calc_trace._line import _annotate, run_tag
 
 Part = tuple[str, str]  # fuel, base unit
 STALE_SHARE = ("Not applied: the evidence or reference data changed after this decision, so the new automatic value is "
@@ -203,24 +204,64 @@ class Piece:
     first: bool
 
 
-def _against(node: dict[str, Any] | None, theirs: Mapping[str, Any] | None) -> None:
-    """``difference`` and ``differs`` on a figure beside the company's, as ``_line`` writes them."""
-
-    value, given = (node or {}).get("value"), (theirs or {}).get("value")
-    if node is not None and isinstance(value, (int, float)) and isinstance(given, (int, float)):
-        node["difference"] = value - given
-        node["differs"] = ops.differs(value - given, value)
-
-
 def _compared(mine: Mapping[str, Any] | None, theirs: Mapping[str, Any]) -> None:
-    """A part's equation beside the company's of the whole line: one part is calculated, and the company's is compared
-    with it as on a line of one part."""
+    """A part's equation beside the company's of the whole line, compared by the one rule every equation is
+    (``_line._annotate``): only figures of one unit and one column."""
 
     if mine is None:
         return
-    _against(mine.get("result"), theirs.get("result"))
-    for term, other in zip(mine.get("terms") or [], theirs.get("terms") or [], strict=False):
-        _against(term.get("operand"), other.get("operand"))
+    nodes, made = _operation(mine)
+    _annotate(made, _operation(theirs)[1])
+    for node, operand in nodes:
+        if operand.difference is not None:
+            node["difference"], node["differs"] = operand.difference, operand.differs
+
+
+def _compared_already(mine: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The company's figures the line's own equation is compared with where it shows no company row (a heat content's
+    line, PRO-132), read back from its differences. None where it is compared with nothing."""
+
+    if mine is None:
+        return None
+    nodes = [t["operand"] for t in mine.get("terms") or []] + [mine["result"]]
+    if all(n.get("difference") is None for n in nodes):
+        return None
+
+    def theirs(node: Mapping[str, Any]) -> dict[str, Any]:
+        difference = node.get("difference")
+        return {**node, "value": None if difference is None else node["value"] - difference}
+
+    return {"terms": [{"operand": theirs(t["operand"])} for t in mine.get("terms") or []], "result": theirs(mine["result"])}
+
+
+def _operation(written: Mapping[str, Any]) -> tuple[list[tuple[dict[str, Any], Any]], Any]:
+    """A written operation as ``_annotate`` reads one, with each operand beside what was written."""
+
+    nodes = [t["operand"] for t in written.get("terms") or []] + [written["result"]]
+    operands = [SimpleNamespace(column=n.get("column"), value=n.get("value"), unit=n.get("unit"),
+                                difference=None, differs=None) for n in nodes]
+    return (list(zip(nodes, operands, strict=True)),
+            SimpleNamespace(terms=[SimpleNamespace(operand=o) for o in operands[:-1]], result=operands[-1]))
+
+
+def _input_compared(item: dict[str, Any], theirs: Mapping[str, Any]) -> None:
+    """The company's figure and the difference beside a part's input, as the line's own input has them: only figures of
+    one unit. A heat content's line (PRO-132) keeps the difference where it shows no company figure."""
+
+    company, difference, mine = theirs.get("company"), theirs.get("difference"), item.get("recomputed") or {}
+    if company is not None:
+        item["company"] = company
+    value, unit = mine.get("value"), mine.get("unit")
+    if difference is None or not isinstance(value, (int, float)):
+        return
+    if company is not None:
+        given, given_unit = company.get("value"), company.get("unit")
+    else:
+        held = theirs.get("recomputed") or {}
+        given, given_unit = held["value"] - difference, held.get("unit")
+    if isinstance(given, (int, float)) and ops.same_unit(unit, given_unit):
+        item["difference"] = value - given
+        item["differs"] = ops.differs(value - given, value)
 
 
 def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
@@ -254,13 +295,8 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
                 continue
             item = {**item, "id": f"{input_id}{tag}"}
             theirs = given.get(input_id) if piece.first else None
-            if theirs is not None and theirs.get("company") is not None:
-                item["company"] = theirs["company"]
-                value = (item.get("recomputed") or {}).get("value")
-                given_value = theirs["company"].get("value")
-                if "difference" in theirs and isinstance(value, (int, float)) and isinstance(given_value, (int, float)):
-                    item["difference"] = value - given_value
-                    item["differs"] = ops.differs(value - given_value, value)
+            if theirs is not None:
+                _input_compared(item, theirs)
             inputs[f"{input_id}{tag}"] = item
         choices += [{**c, "id": f"{c['id']}{tag}"} for c in trace.get("choices") or [] if c["id"] != sources.CHOICE_ID]
         boxes = {b["id"]: (b["id"] if b["id"] == "conversion" and piece.first else f"{b['id']}{piece.box_tag}")
@@ -285,11 +321,12 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
                 own = held[at]
                 made["label"] = own["label"]
                 made["company"] = _renamed(own.get("company"), tag, {})
+                theirs = made["company"] or _compared_already(own.get("recomputed"))
+                if theirs is not None:
+                    made["recomputed"] = copy.deepcopy(made["recomputed"])
+                    _compared(made["recomputed"], theirs)
                 if made["company"] is None:
                     del made["company"]
-                else:
-                    made["recomputed"] = copy.deepcopy(made["recomputed"])
-                    _compared(made["recomputed"], made["company"])
                 held[at] = {k: v for k, v in made.items() if v is not None}
     whole["inputs"], whole["choices"], whole["blocking"] = inputs, choices, blocking
     whole["flags"] = sorted({*whole.get("flags", []), *(f for p in pieces for f in p.trace.get("flags", []))})

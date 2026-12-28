@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -321,3 +322,93 @@ def test_the_companys_figure_for_the_whole_line_is_compared_with_no_part(family:
         assert _compared_with(made) == []
         assert made["reported_total_co2e_t"] == 200.0
         assert made["difference_t"] == pytest.approx(made["results"]["total_co2e_t"] - 200.0)
+
+
+def _differences(store: FakeStore, key: str, quantity: float, unit: str, *, cfr: bool) -> dict[str, float]:
+    """Every difference the line shows against the company's activity, by where it is, the parts' names left out."""
+
+    settings: dict[str, Any] = {"facilities": world.FACILITIES, "recalculation": {
+        "reported_activity": {key: {"quantity": quantity, "unit": unit}}}}
+    engagement = world._engagement(settings, None)
+    if cfr:
+        engagement["methodology_ef_sources"] = ef_accepted(s1=("epa_40cfr98_subpart_c",))
+    moved = {"D": {"placements": [{"from": "s1:mobile:diesel-fuel:company", "to": key}]}} if "mobile" in key else {}
+    line = line_of(EngagementRecalculationService(store, store, store).recalculate(
+        engagement, _own, moved, with_traces=True), key)
+    found = {f"{i}": item["difference"] for i, item in line["trace"]["inputs"].items()
+             if item.get("difference") is not None}
+    for block in (b for s in line["trace"]["steps"] for b in s["blocks"]
+                  if b["id"].split("#")[0] in ("activity", "conversion", "emissions.CO2")):
+        operation = block.get("recomputed") or {}
+        for at, operand in enumerate([*(t["operand"] for t in operation.get("terms", [])), operation.get("result")]):
+            if operand and operand.get("difference") is not None:
+                found[f"{block['id']}[{at}]"] = operand["difference"]
+    return {re.sub(r"#[a-z0-9-]+\.[A-Za-z]+", "", k): round(v, 6) for k, v in found.items()}
+
+
+def _gas_bills(*bills: tuple[float, str]) -> FakeStore:
+    store = FakeStore()
+    for index, (quantity, unit) in enumerate(bills):
+        store.add_document(f"B{index}", "CT-S1-FUELQTY", [{**_gas(quantity, "2025-01-01", "2025-12-31"),
+                                                          "activity_quantity": (quantity, unit),
+                                                          "activity_unit": (unit, None)}])
+    return store
+
+
+COMPANY_CASES = {
+    "one calculated, therm against MMBtu": (((2500, "MMBtu"), (100000, "scf")), 25000, "therm", True),
+    "one calculated, kWh against MMBtu": (((2500, "MMBtu"), (100000, "scf")), 732678, "kWh", True),
+    "one calculated, MMBtu against MMBtu": (((2500, "MMBtu"), (100000, "scf")), 5000, "MMBtu", True),
+    "one calculated, one record of 300": (((300, "MMBtu"), (100000, "scf")), 5000, "MMBtu", True),
+    "one calculated, MMBtu against therm": (((25000, "therm"), (100000, "scf")), 2500, "MMBtu", True),
+    "one calculated, therm against therm": (((25000, "therm"), (100000, "scf")), 20000, "therm", True),
+    "two calculated, therm against MMBtu": (((2500, "MMBtu"), (100000, "scf")), 25000, "therm", False),
+    "two calculated, MMBtu against MMBtu": (((2500, "MMBtu"), (100000, "scf")), 5000, "MMBtu", False),
+    "mobile two calculated, gal": (None, 5000, "gal", False),
+    "mobile two calculated, L": (None, 5000, "L", False),
+}
+
+# staging's differences on these lines (Step 1, Step 2 and the first gas), read from it
+STAGING_DIFFERENCES: dict[str, dict[str, float]] = {
+    "one calculated, therm against MMBtu": {
+        "conversion[2]": 0.0, "emissions.CO2[0]": 0.0, "emissions.CO2[1]": 0.0, "emissions.CO2[2]": 0.0,
+        "emissions.CO2[3]": 0.0
+    },
+    "one calculated, kWh against MMBtu": {
+        "conversion[2]": -0.001107, "emissions.CO2[0]": -0.001107, "emissions.CO2[1]": 0.0, "emissions.CO2[2]": 0.0,
+        "emissions.CO2[3]": -5.9e-05
+    },
+    "one calculated, MMBtu against MMBtu": {
+        "activity.total": -2500.0, "activity[0]": -2500.0, "activity[1]": -2500.0, "conversion[0]": -2500.0,
+        "conversion[1]": 0.0, "conversion[2]": -2500.0, "emissions.CO2[0]": -2500.0, "emissions.CO2[1]": 0.0,
+        "emissions.CO2[2]": 0.0, "emissions.CO2[3]": -132.65
+    },
+    "one calculated, one record of 300": {
+        "activity.total": -4700.0, "activity[0]": -4700.0, "activity[1]": -4700.0, "conversion[0]": -4700.0,
+        "conversion[1]": 0.0, "conversion[2]": -4700.0, "emissions.CO2[0]": -4700.0, "emissions.CO2[1]": 0.0,
+        "emissions.CO2[2]": 0.0, "emissions.CO2[3]": -249.382
+    },
+    "one calculated, MMBtu against therm": {
+        "conversion[2]": 0.0, "emissions.CO2[0]": 0.0, "emissions.CO2[1]": 0.0, "emissions.CO2[2]": 0.0,
+        "emissions.CO2[3]": 0.0
+    },
+    "one calculated, therm against therm": {
+        "activity.total": 5000.0, "activity[0]": 5000.0, "activity[1]": 5000.0, "conversion[0]": 5000.0,
+        "conversion[1]": 0.0, "conversion[2]": 500.0, "emissions.CO2[0]": 500.0, "emissions.CO2[1]": 0.0,
+        "emissions.CO2[2]": 0.0, "emissions.CO2[3]": 26.53
+    },
+    "two calculated, therm against MMBtu": {},
+    "two calculated, MMBtu against MMBtu": {},
+    "mobile two calculated, gal": {},
+    "mobile two calculated, L": {},
+}
+
+
+@pytest.mark.parametrize("case", COMPANY_CASES)
+def test_the_companys_figure_is_compared_only_with_figures_of_its_unit(case: str) -> None:
+    """A line of several parts shows the differences staging does (read from it on these lines), none across units."""
+
+    bills, quantity, unit, cfr = COMPANY_CASES[case]
+    store = _gas_bills(*bills) if bills else _gasoline_and_diesel()
+    key = "s1:stationary:natural-gas:company" if bills else "s1:mobile:motor-gasoline:company"
+    assert _differences(store, key, quantity, unit, cfr=cfr) == STAGING_DIFFERENCES[case]
