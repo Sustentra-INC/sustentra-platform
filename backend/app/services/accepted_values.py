@@ -67,7 +67,7 @@ def row_of(document_id: str, file_name: str | None, source: Any, accept: Accept,
                             held(pair.get("unit_location")), "activity_unit" if name == "quantity" else None)
 
     quantities = [p for p in (quantity("quantity", "activity_quantity"), quantity("quantity_second", ALTERNATE_FIELD))
-                  if p is not None]
+                  if p is not None and p["number"] is not None]  # a rejected quantity leaves only its unit
     others = []
     for o in draft.get("other_values") or []:
         others.append({

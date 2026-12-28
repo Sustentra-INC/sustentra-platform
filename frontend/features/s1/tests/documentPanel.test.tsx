@@ -39,6 +39,7 @@ const server = {
   record: RECORD as DocumentRecord,
   accepted: null as RecordAnswer["accepted"],
   version: "1",
+  secondInMain: false,
   fields: FIELDS,
   others: [] as number[],
   gap: null as RecordAnswer["quantity_gap"],
@@ -52,7 +53,7 @@ const server = {
   most: 0,
 };
 const answer = (): RecordAnswer => ({
-  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields,
+  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields, second_in_main: server.secondInMain,
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -149,7 +150,7 @@ const ready = () => screen.findByRole("textbox", { name: "Fuel quantity" });
 const saved = (n = 1) => waitFor(() => expect(server.puts.length).toBeGreaterThanOrEqual(n), { timeout: 3000 });
 
 beforeEach(() => {
-  Object.assign(server, { record: RECORD, accepted: null, version: "1", fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
+  Object.assign(server, { record: RECORD, accepted: null, version: "1", secondInMain: false, fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
   guard.current = null;
   clearKeptEdits();
   vi.stubGlobal("fetch", vi.fn(serve));
@@ -580,6 +581,31 @@ describe("two people, one record", () => {
     expect(await screen.findByText("The document changed: Natural gas is now Propane.")).toBeInTheDocument();
   });
 
+  // PRO-134: the server refuses a save made on a version from before the Accept
+  it("a colleague's Accept lands between the page's last read and its save: refused, the text stays, and they choose", async () => {
+    await openPanel();
+    await ready();
+    let arrive = () => {};
+    server.hold = new Promise<void>((r) => (arrive = r));
+    type("Fuel quantity", "1,300");
+    await waitFor(() => expect(server.open).toBe(1), { timeout: 3000 });
+    await waitFor(() => expect(server.calls.filter((c) => c === "GET").length).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    await wait(20); // the save is on its way
+    server.accepted = { by: "Jordan Dale", at: "2026-12-28T09:00:00" };
+    server.version = "2";
+    arrive();
+    server.hold = null;
+    expect(await screen.findByRole("button", { name: "Keep my changes" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText(/^The record changed before your changes were saved: accepted by/)).toBeInTheDocument();
+    expect(box("Fuel quantity")).toHaveValue("1,300");
+    expect(server.puts).toHaveLength(0);
+    expect(server.accepted).not.toBeNull();
+    press("Keep my changes");
+    await saved();
+    expect(server.puts[0]).toMatchObject({ version: "2", quantity: { number: "1,300" } });
+    expect(server.accepted).toBeNull();
+  });
+
   it("a colleague accepted while the reviewer typed: they choose, and the Accept is not overwritten unasked", async () => {
     await openPanel();
     await ready();
@@ -910,6 +936,17 @@ describe("what the read says about a value, under its field", () => {
     expect(under.getByRole("button", { name: "1,284 therm" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(under.getByRole("button", { name: "128.4 MMBtu" }));
     await waitFor(() => expect(onChooseQuantity).toHaveBeenCalledWith(basis, "alternate", expect.any(Function)));
+  });
+
+  it("shows as chosen the quantity that counts, when the line's company unit decides it", async () => {
+    server.record = TWO;
+    server.secondInMain = true;
+    const basis = reading({ id: "candidate:b", methodologyFieldId: "quantity_basis", value: "primary", warnings: ["two_quantities"] });
+    await openPanel({ readings: [...READINGS, basis], notes: { onChooseQuantity: vi.fn(async () => undefined) } });
+    await ready();
+    const chosen = within(screen.getByRole("group", { name: "Quantity to count" })).getAllByRole("button");
+    expect(chosen.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+
   });
 
   it("says what the server holds back where no field says it, and why an archived engagement takes no Accept", async () => {

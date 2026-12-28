@@ -876,6 +876,8 @@ class ReviewedField:
     decision_id: str | None = None
     # The place a reviewer gave when saving this value (``reviewed_location`` of the decision that applies), else None.
     reviewed_location: dict[str, Any] | None = None
+    # Decided before a unit was read by its name (no ``unit_by_name``): which quantity counts stays as it was then.
+    unit_as_typed: bool = False
 
     @property
     def counts_as_value(self) -> bool:
@@ -969,8 +971,11 @@ class ReviewedRecord:
             return
 
         def of(item: ReviewedField) -> str | None:
+            if not item.unit:
+                return None
+            unit = str(item.unit)
             try:
-                return fuel_units.dimension_of(str(item.unit)) if item.unit else None
+                return fuel_units.dimension_of(unit if item.unit_as_typed else fuel_units.unit_named(unit) or unit)
             except fuel_units.UnitError:
                 return None
 
@@ -1804,6 +1809,7 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
         ai_pending=ai_pending, ai_value=ai_value,
         not_found_required="field_not_found" in (item.get("validation_flags") or []),
+        unit_as_typed=bool(review and status in REVIEWED and not review.get("unit_by_name")),
         ai_check=_ai_check_state(item),
         ai_alternative=dict(item["ai_alternative"]) if isinstance(item.get("ai_alternative"), dict) else None)
 

@@ -114,6 +114,10 @@
       ],
       "description": "B-1: on a 'retracted' decision, the decision it takes back (both then apply to nothing)."
     },
+    "unit_by_name": {
+      "type": ["boolean", "null"],
+      "description": "true: a quantity's unit spelled other than its canonical name (\"Therms\"), in a decision made since units are read by name. Absent on every other decision; one made before keeps choosing between a bill's two quantities as it did (PRO-131)."
+    },
     "added_record": {
       "type": [
         "string",

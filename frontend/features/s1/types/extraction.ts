@@ -28,6 +28,8 @@ export interface ExtractedField {
   fieldLabel: string;
   value: string | null;
   unit: string | null;
+  /** A converted second quantity: the unit word the bill prints for it. */
+  printedUnit?: string;
   valueProperties: ValueProperty[];
   /** Flag ai_disagrees: the other reader's value (the value above is unchanged). `readBy: "rules"`: AI-first mode,
    *  the value above is Sustentra's AI's and this one the existing reader's; null: this one is Sustentra's AI's. */
