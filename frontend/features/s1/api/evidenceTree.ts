@@ -117,6 +117,8 @@ export interface TreeFolder {
 }
 
 export interface TreeLineNode {
+  /** Values marked "needs more evidence": not reviewed yet, so the line can't be signed. Absent on an older server. */
+  needsEvidence?: number;
   line: CalculationLine;
   counts: TreeCounts;
   documents: TreeDocRow[];
@@ -131,7 +133,7 @@ export interface TreeGeneral {
   key: string;
   /** The server's name for it: show this, never a hard-coded one. */
   label: string;
-  kind: "general";
+  kind: "general" | "client_uploads";
   /** False: its documents are kept for the category but feed no calculation line. */
   feedsCalculation: boolean;
   counts: TreeCounts;
@@ -190,6 +192,8 @@ export interface EvidenceTree {
     supporting: {
       scopes: TreeScope[];
       unassigned: TreeDocRow[];
+      /** BE-8: "Uploaded by client", a fixed folder like General. Absent on an older server. */
+      client_uploads?: TreeGeneral;
       unassigned_counts?: TreeCounts;
       pendingFromRequests?: number;
       unassigned_pendingFromRequests?: number;
@@ -452,6 +456,8 @@ function treeRows(tree: EvidenceTree): { rows: TreeDocRow[]; superseded: TreeDoc
       rows.push(...(c.general?.documents ?? []));
       superseded.push(...(c.general?.supersededDocuments ?? []));
     }
+  rows.push(...(tree.blocks.supporting.client_uploads?.documents ?? []));
+  superseded.push(...(tree.blocks.supporting.client_uploads?.supersededDocuments ?? []));
   const once = (list: TreeDocRow[]) => [...new Map(list.map((d) => [d.document_id, d])).values()];
   return { rows: once(rows), superseded: once(superseded) };
 }

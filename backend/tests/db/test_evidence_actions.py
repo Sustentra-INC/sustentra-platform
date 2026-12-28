@@ -1220,3 +1220,31 @@ def test_a_lines_evidence_is_signed_once_reviewed_and_goes_stale_when_its_docume
     add_gas(store, "D2", engagement_id)
     state = evidence_signoff(engagement_id)
     assert state["stale"] is True and state["stale_reason"] == "values"
+
+
+def _decide_quantity(store: FakeStore, document_id: str, decision: str) -> None:
+    """The reviewer's decision on the document's quantity: its other values stay accepted."""
+
+    [review] = [r for r in store.reviews[document_id] if r["field_name"] == "activity_quantity"]
+    review.update(decision=decision, reviewed_value=None, reviewed_unit=None)
+
+
+def _kent_line(engagement_id: str) -> dict:
+    tree = call("GET", path(engagement_id, "evidence-tree"), "a_member").json()
+    [node] = [node for scope in tree["blocks"]["supporting"]["scopes"] for category in scope["categories"]
+              for level2 in category["level2s"] for node in level2["lines"] if node["line"]["key"] == GAS_KENT]
+    return node
+
+
+def test_a_value_that_needs_more_evidence_is_not_reviewed_and_a_rejected_one_is(store: FakeStore) -> None:
+    engagement_id = make_engagement(store)
+    add_gas(store, "D0", engagement_id)
+    add_gas(store, "D1", engagement_id)
+    _decide_quantity(store, "D1", "needs_more_evidence")
+    assert _kent_line(engagement_id)["needsEvidence"] == 1
+    assert sign_evidence(engagement_id).json() == {"detail": "line_not_reviewed"}
+
+    _decide_quantity(store, "D1", "rejected")
+    assert _kent_line(engagement_id)["needsEvidence"] == 0
+    signed = sign_evidence(engagement_id)
+    assert signed.status_code == 201, signed.text

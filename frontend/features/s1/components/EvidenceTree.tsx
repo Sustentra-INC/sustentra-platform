@@ -9,6 +9,7 @@ import { useWindowedRows } from "../hooks/useWindowedRows";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 
 import {
+  requestRowsOf,
   BLOCK_SUMMARY,
   BLOCK_UNASSIGNED,
   SUPPORTING_UNASSIGNED,
@@ -89,6 +90,8 @@ export interface EvidenceTreeProps {
   only?: ReadonlySet<string> | null;
   /** What `only` is filtering by, for when nothing matches. */
   onlyLabel?: string;
+  /** Told the documents the tree on screen lists, so the page's counts are of what their filter would show. */
+  onShownDocuments?: (ids: ReadonlySet<string>) => void;
   onClearOnly?: () => void;
   /** Choices of the facility filter that are not one facility. */
   facilityStates?: { value: string; label: string }[];
@@ -279,6 +282,30 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   }, [engagementId, facilityId, reloadKey, reload]);
 
   const onlyKey = props.only ? [...props.only].sort().join("|") : null;
+  // The folds as they were before a filter (the counts', or a facility) opened them; they go back when it is cleared.
+  const narrowed = props.only != null || facilityId !== null;
+  const folds = useRef<{ ids: string[] | null; byCount: boolean } | null>(null);
+  useEffect(() => {
+    if (narrowed) folds.current ??= { ids: openIds, byCount: facilityId === null };
+    else if (folds.current) {
+      onOpenIdsChange(folds.current.ids ?? (tree ? [...defaultOpen(tree)] : []));
+      folds.current = null;
+    }
+    // Only when a filter starts or ends: `openIds` is read as it is then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [narrowed]);
+  // Leaving the page ends a count's filter (a facility's stays chosen).
+  const leave = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    leave.current = () => {
+      if (props.only != null && folds.current?.byCount && folds.current.ids) onOpenIdsChange(folds.current.ids);
+    };
+  });
+  useEffect(() => () => leave.current(), []);
+  const { onShownDocuments } = props;
+  useEffect(() => {
+    if (tree) onShownDocuments?.(new Set(requestRowsOf(tree).rows.keys()));
+  }, [tree, onShownDocuments]);
   useEffect(() => {
     if (onlyKey !== null && tree) onOpenIdsChange(collectIds(tree));
     // The callbacks change every render of the app; the rows open when the filter changes.
@@ -329,10 +356,14 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
   const { summary, unassigned, supporting } = tree.blocks;
   const visibleScopes = supporting.scopes.filter((s) => !noneFor(s.counts));
-  const nothingShown = filtered && unassigned.length + supporting.unassigned.length + visibleScopes.length === 0;
+  // BE-8: what the client uploaded through the portal, in the server's own folder. It shows while it holds files.
+  const uploads = supporting.client_uploads?.documents.length ? supporting.client_uploads : null;
+  const uploaded = uploads?.documents ?? [];
+  const nothingShown = !only && filtered && unassigned.length + supporting.unassigned.length + uploaded.length + visibleScopes.length === 0;
   const lineDocs = (scopes: TreeScope[]) =>
     scopes.flatMap((s) => s.categories.flatMap((c) => [...c.level2s.flatMap((l) => l.lines.flatMap((n) => n.documents)), ...(c.general?.documents ?? [])]));
-  const noneMatch = noMatch(summary, unassigned, supporting.unassigned, lineDocs(visibleScopes));
+  const noneMatch = noMatch(summary, unassigned, supporting.unassigned, uploaded, lineDocs(visibleScopes));
+  const facilityName = filtered ? tree.facilities.find((f) => f.facility_id === facilityId)?.name : undefined;
   function changeFacility(next: string | null) {
     const state = props.facilityStates?.find((s) => s.value === next)?.value ?? null;
     props.onFacilityState?.(state);
@@ -352,6 +383,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     if (key === BLOCK_SUMMARY) return "Summary documents and workbook";
     if (key === BLOCK_UNASSIGNED) return "Unassigned documents";
     if (key === SUPPORTING_UNASSIGNED) return "Unassigned supporting evidence";
+    if (key === tree?.blocks.supporting.client_uploads?.key) return tree.blocks.supporting.client_uploads.label;
     const line = lineMap.get(key);
     return line ? treeLineTitle(line) : UNKNOWN_LINE_LABEL;
   }
@@ -641,7 +673,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const id = `line:${line.key}`;
     if (noneFor(node.counts) || noMatch(node.documents)) return null;
     // Under a facility filter the counts are that facility's only, so a line isn't signed from that view.
-    const reviewed = !filtered && node.counts.values > 0 && node.counts.to_review === 0;
+    const reviewed = !filtered && node.counts.values > 0 && node.counts.to_review === 0 && !node.needsEvidence;
     return (
       <Fold
         key={line.key}
@@ -923,8 +955,15 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
       {noneMatch ? (
         <div className="s1-ws-empty" role="status">
-          <p>No files match {props.onlyLabel}.</p>
-          <button className="s1-button" type="button" onClick={props.onClearOnly}>
+          <p>No files match {[facilityName, props.onlyLabel].filter(Boolean).join(" + ")}.</p>
+          <button
+            className="s1-button"
+            type="button"
+            onClick={() => {
+              props.onClearOnly?.();
+              if (filtered) changeFacility(null);
+            }}
+          >
             Clear filter
           </button>
         </div>
@@ -953,7 +992,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         </Fold>
       ) : null}
 
-      {(only ? !noMatch(supporting.unassigned, lineDocs(visibleScopes)) : tab === "supporting") ? (
+      {(only ? !noMatch(supporting.unassigned, uploaded, lineDocs(visibleScopes)) : tab === "supporting") ? (
         <>
         <section className="s1-et-supp" aria-labelledby="et-supp-title">
           {/* The demo's card frame (title, legend, column headers) around the same rows. W-08's dots stay on the scopes. */}
@@ -1002,6 +1041,19 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               counts={supporting.unassigned_counts}
             >
               {supporting.unassigned.length ? docList(supporting.unassigned, SUPPORTING_UNASSIGNED, supporting.unassigned_superseded) : <p className="s1-et-none">Nothing here.</p>}
+            </Fold>
+          ) : null}
+          {uploads && !noMatch(uploaded) ? (
+            <Fold
+              id="b:client-uploads"
+              depth={1}
+              open={isOpen("b:client-uploads")}
+              onToggle={toggle}
+              title={uploads.label}
+              dot={dotOf(uploads.pendingFromRequests)}
+              counts={uploads.counts}
+            >
+              {docList(uploaded, uploads.key, uploads.supersededDocuments)}
             </Fold>
           ) : null}
         </section>
@@ -1279,7 +1331,7 @@ function defaultOpen(tree: EvidenceTreeData): string[] {
 }
 
 function collectIds(tree: EvidenceTreeData): string[] {
-  const ids = ["b:summary", "b:unassigned", "b:supporting", "b:supporting-unassigned", "b:set-aside"];
+  const ids = ["b:summary", "b:unassigned", "b:supporting", "b:supporting-unassigned", "b:client-uploads", "b:set-aside"];
   for (const folder of tree.blocks.summary_folders ?? []) ids.push(`folder:${folder.folder_id}`);
   for (const scope of tree.blocks.supporting.scopes) {
     ids.push(`scope:${scope.scope}`);

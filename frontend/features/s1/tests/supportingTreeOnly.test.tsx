@@ -15,7 +15,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { signoffKey, type SignoffState } from "../api/signoffs";
-import type { CalculationLine, EvidenceTree, TreeDocRow } from "../api/evidenceTree";
+import { requestRowsOf, type CalculationLine, type EvidenceTree, type TreeDocRow } from "../api/evidenceTree";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import type { EvidenceItem } from "../types";
@@ -150,8 +150,10 @@ function signOffs(states: SignoffState[] = []): SignOffContextValue {
 }
 
 const changes = vi.fn();
-function Page({ items, states, facility = null }: { items: EvidenceItem[]; states?: SignoffState[]; facility?: string | null }) {
+const onFacility = vi.fn();
+function Page({ items, states, facility: chosen = null }: { items: EvidenceItem[]; states?: SignoffState[]; facility?: string | null }) {
   const [evidence, setEvidence] = useState(items);
+  const [facility, setFacility] = useState<string | null>(chosen);
   const [open, setOpen] = useState<string[] | null>(null);
   return (
     <SignOffContext.Provider value={signOffs(states)}>
@@ -173,7 +175,10 @@ function Page({ items, states, facility = null }: { items: EvidenceItem[]; state
           openIds: open,
           onOpenIdsChange: setOpen,
           facilityId: facility,
-          onFacilityChange: vi.fn(),
+          onFacilityChange: (next: string | null) => {
+            onFacility(next);
+            setFacility(next);
+          },
           onOpenSchedule: vi.fn(),
           onMovePlacement: vi.fn(),
           onCreateLine: vi.fn(),
@@ -189,6 +194,7 @@ beforeEach(() => {
   mocks.byPath = { [`/engagements/${ENG}/evidence-tree`]: TREE, [`/engagements/${ENG}/evidence-tree?facility_id=F1`]: TREE };
   changes.mockClear();
   post.mockReset();
+  onFacility.mockClear();
 });
 afterEach(cleanup);
 
@@ -262,7 +268,7 @@ describe("PRO-98: the tree only", () => {
 
   it("filters the tree by the page's counts, and back", async () => {
     render(<Page items={[item("jan"), item("feb", { arrivedSinceLastVisit: true })]} />);
-    await screen.findByRole("button", { name: "Expand all" });
+    await expandAll();
     const group = screen.getByRole("group", { name: "Show only" });
     const arrived = within(group).getByRole("button", { name: /New since last visit/ });
     fireEvent.click(arrived);
@@ -333,6 +339,117 @@ describe("PRO-77: sign-off on a calculation line's evidence", () => {
 
   it("offers no new sign-off under a facility filter, whose counts are part of the line's", async () => {
     render(<Page items={items()} facility="F1" />);
+    await expandAll();
+    expect(screen.queryByRole("button", { name: /sign off as reviewer/ })).toBeNull();
+  });
+});
+
+const inTree = (change: (tree: EvidenceTree) => void) => {
+  const tree = structuredClone(TREE);
+  change(tree);
+  return tree;
+};
+const serve = (tree: EvidenceTree, filtered: EvidenceTree = tree) => {
+  mocks.byPath = { [`/engagements/${ENG}/evidence-tree`]: tree, [`/engagements/${ENG}/evidence-tree?facility_id=F1`]: filtered };
+};
+const lineOf = (tree: EvidenceTree, index: number) => tree.blocks.supporting.scopes[1].categories[0].level2s[0].lines[index];
+const count = (name: RegExp) => within(screen.getByRole("group", { name: "Show only" })).getByRole("button", { name });
+
+describe("PRO-98 review: the list's counts, filters and folders", () => {
+  const uploads = (documents: TreeDocRow[]) =>
+    inTree((tree) => {
+      tree.blocks.supporting.client_uploads = {
+        key: "supporting:client_uploads", label: "Uploaded by client", kind: "client_uploads", feedsCalculation: false,
+        counts: counts(documents.length, 0, 0), documents, supersededDocuments: [],
+      };
+    });
+
+  it("lists what the client uploaded in the server's folder, only while it holds files", async () => {
+    serve(uploads([row("portal")]));
+    const view = render(<Page items={[item("portal", { processingState: "blocked" })]} />);
+    await expandAll();
+    expect(screen.getByRole("button", { name: /Uploaded by client/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "portal.pdf" })).toBeInTheDocument();
+    expect(requestRowsOf(uploads([row("portal")])).rows.has("portal")).toBe(true);
+    fireEvent.click(count(/Blocked/));
+    expect(screen.getByRole("button", { name: "portal.pdf" })).toBeInTheDocument();
+    view.unmount();
+    serve(uploads([]));
+    render(<Page items={items()} />);
+    await expandAll();
+    expect(screen.queryByText("Uploaded by client")).toBeNull();
+  });
+
+  it("leaves the Summary tab as it is under a facility state filter", async () => {
+    serve(inTree((tree) => void (tree.blocks.summary = [row("book")])));
+    render(<Page items={[item("book"), item("jan", { facilityState: "not_facility_scoped", facilityId: null })]} />);
+    await expandAll();
+    choose(screen.getByLabelText("Facility"), "multiple");
+    fireEvent.click(screen.getByRole("tab", { name: /Summary documents/ }));
+    expect(screen.getByRole("button", { name: "book.pdf" })).toBeInTheDocument();
+    expect(screen.queryByText(/No files match/)).toBeNull();
+  });
+
+  it("counts neither excluded documents nor another facility's", async () => {
+    const all = inTree((tree) => void (tree.set_aside = [{ document_id: "dup", file_name: "dup.pdf", reason: "duplicate" }]));
+    const one = inTree((tree) => {
+      tree.set_aside = [];
+      lineOf(tree, 1).documents = [];
+    });
+    serve(all, one);
+    const arrived = { arrivedSinceLastVisit: true };
+    const view = render(<Page items={[item("jan", arrived), item("feb", arrived), item("dup", arrived)]} />);
+    await screen.findByRole("button", { name: "Expand all" });
+    await vi.waitFor(() => expect(count(/New since last visit/)).toHaveTextContent(/^2/));
+    view.unmount();
+    render(<Page items={[item("jan", arrived), item("feb", { ...arrived, processingState: "blocked" })]} facility="F1" />);
+    await screen.findByRole("button", { name: "Expand all" });
+    await vi.waitFor(() => expect(count(/New since last visit/)).toHaveTextContent(/^1/));
+    expect(count(/Blocked/)).toHaveTextContent(/^0/);
+    fireEvent.click(count(/Blocked/));
+    expect(screen.getByText("No files match Kent + Blocked.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(onFacility).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByText(/No files match/)).toBeNull();
+  });
+
+  it("puts the folds back when a count's filter is cleared", async () => {
+    render(<Page items={[item("jan", { arrivedSinceLastVisit: true }), item("feb")]} />);
+    await screen.findByRole("button", { name: "Expand all" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    fireEvent.click(count(/New since last visit/));
+    expect(screen.getByRole("button", { name: "jan.pdf" })).toBeInTheDocument();
+    fireEvent.click(count(/New since last visit/));
+    expect(screen.queryByRole("button", { name: "jan.pdf" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done line" })).toBeNull();
+  });
+
+  it("opens History from the menu however often it is chosen", async () => {
+    render(<Page items={items()} />);
+    await expandAll();
+    for (let i = 0; i < 2; i += 1) {
+      openMenu("jan.pdf");
+      await pick("History");
+    }
+    expect(screen.getByText("History")).toBeInTheDocument();
+  });
+
+  it("keeps a half-typed note while History and Mark open on another row", async () => {
+    render(<Page items={items()} />);
+    await expandAll();
+    openMenu("jan.pdf");
+    await pick("Add note");
+    fireEvent.change(screen.getByLabelText("Note on jan.pdf"), { target: { value: "half" } });
+    openMenu("feb.pdf");
+    await pick("History");
+    openMenu("feb.pdf");
+    await pick("Mark duplicate of…");
+    expect(screen.getByLabelText("Note on jan.pdf")).toHaveValue("half");
+  });
+
+  it("offers no sign-off while a value needs more evidence", async () => {
+    serve(inTree((tree) => void (lineOf(tree, 0).needsEvidence = 1)));
+    render(<Page items={items()} />);
     await expandAll();
     expect(screen.queryByRole("button", { name: /sign off as reviewer/ })).toBeNull();
   });

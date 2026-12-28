@@ -994,6 +994,14 @@ def tally(records: Iterable[ReviewedRecord]) -> dict[str, int]:
     return counts
 
 
+def needs_evidence(records: Iterable[ReviewedRecord]) -> int:
+    """The values a reviewer asked for more evidence on: ``tally`` counts them as issues, beside the rejected ones,
+    but unlike those they are not reviewed yet."""
+
+    return sum(1 for record in records for field_ in record.fields.values() for item in field_.each()
+               if item.counts_as_value and item.status == "needs_more_evidence")
+
+
 def with_percentage(counts: dict[str, Any]) -> dict[str, Any]:
     values = counts["values"]
     return {**counts, "pct_accepted": round(100 * counts["accepted"] / values, 1) if values else 0.0}

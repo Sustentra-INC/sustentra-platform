@@ -223,7 +223,8 @@ async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: 
             for name, item in record.fields.items()
             for v in item.each()
             if v.counts_as_value)
-        out[key] = {"values": tally["values"], "to_review": tally["to_review"],
+        waiting = tally["to_review"] + cl.needs_evidence(record for _, record in found)
+        out[key] = {"values": tally["values"], "to_review": waiting,
                     "basis": {"values": evidence_cache.digest(values)}}
     return out
 

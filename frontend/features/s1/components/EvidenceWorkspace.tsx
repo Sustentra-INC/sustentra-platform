@@ -178,8 +178,15 @@ export function EvidenceWorkspace({
   const blockTab = tree?.tab ?? ownTab;
   const setBlockTab = tree?.onTabChange ?? setOwnTab;
   const showTree = Boolean(tree);
-  // The tree's row whose menu or chip opened a note, a relationship or a history: a document on two lines shows it once.
-  const [panelRow, setPanelRow] = useState<string | null>(null);
+  // The tree's row that opened the note, the relationship and each history: a document on two lines shows each once,
+  // and opening one leaves the others, and what is typed in them, where they are.
+  const [noteRow, setNoteRow] = useState<string | null>(null);
+  const [relateRow, setRelateRow] = useState<string | null>(null);
+  const [historyRows, setHistoryRows] = useState<Record<string, string>>({});
+  // The documents the tree on screen lists (excluded ones are not among them; a facility's tree has its own only).
+  const [treeIds, setTreeIds] = useState<ReadonlySet<string> | null>(null);
+  // "Multiple facilities", "No facility" and "Not yet known" sit in the facility choice, on Supporting evidence only.
+  const stateFilter = blockTab === "supporting" && (facilityFilter === "multiple" || facilityFilter === "none" || facilityFilter === "unknown");
   // Bird's-eye by default: every type starts folded to its summary bar.
   const [openTypes, setOpenTypes] = useState<Set<string>>(new Set());
   const toggleType = (t: string) =>
@@ -244,13 +251,18 @@ export function EvidenceWorkspace({
     return { map, multiple, none, unknown };
   }, [active, engagement.facilities]);
 
+  // In the tree a count is of what its filter shows: the tree's documents, under the facility state chosen.
+  const countable = useMemo(() => {
+    if (!showTree) return active;
+    return active.filter((i) => (!treeIds || treeIds.has(i.documentId)) && (!stateFilter || hasFacilityState(i, facilityFilter)));
+  }, [active, showTree, treeIds, stateFilter, facilityFilter]);
   const headerCounts = useMemo(
     () => ({
-      needs: active.filter(needsYou).length,
-      arrived: active.filter((i) => i.arrivedSinceLastVisit).length,
-      blocked: active.filter(isBlocked).length,
+      needs: countable.filter(needsYou).length,
+      arrived: countable.filter((i) => i.arrivedSinceLastVisit).length,
+      blocked: countable.filter(isBlocked).length,
     }),
-    [active]
+    [countable]
   );
 
   const filtered = useMemo(() => {
@@ -277,10 +289,15 @@ export function EvidenceWorkspace({
   const groups = useMemo(() => groupByType(filtered), [filtered]);
   // The documents the page's counts and the facility states pick out: the tree then shows only those.
   const only = useMemo(() => {
-    const stateFilter = facilityFilter === "multiple" || facilityFilter === "none" || facilityFilter === "unknown";
     if (!headerFilter && !stateFilter) return null;
-    return new Set(filtered.filter((i) => i.disposition === "active").map((i) => i.documentId));
-  }, [filtered, headerFilter, facilityFilter]);
+    const picked = countable.filter(
+      (i) =>
+        (headerFilter !== "needs" || needsYou(i)) &&
+        (headerFilter !== "arrived" || i.arrivedSinceLastVisit) &&
+        (headerFilter !== "blocked" || isBlocked(i))
+    );
+    return new Set(picked.map((i) => i.documentId));
+  }, [countable, headerFilter, stateFilter]);
   const hasFilter = facilityFilter !== null || headerFilter !== null;
   const treeReloadKey = useMemo(
     () => `${items.map((i) => `${i.documentId}:${i.processingState}:${i.disposition}`).join("|")}#${refreshKey}`,
@@ -454,6 +471,11 @@ export function EvidenceWorkspace({
   );
   const historyOf = (item: EvidenceItem) => <RowRecord item={item} intents={auditIntents.filter((a) => a.documentId === item.documentId)} />;
 
+  const openHistory = (documentId: string, rowId: string) => {
+    setHistoryRows((cur) => ({ ...cur, [documentId]: rowId }));
+    setExpandedIds((cur) => (cur.includes(documentId) ? cur : [...cur, documentId]));
+  };
+
   /** What the removed By document type view had on a document's row, for the tree's row. */
   const docDetails: TreeDocDetails = {
     meta: (documentId, rowId, { arrived, excluded }) => {
@@ -473,13 +495,7 @@ export function EvidenceWorkspace({
           excluded={excluded}
           onSetType={setType}
           onSetFacility={setFacility}
-          onToggleHistory={() => {
-            if (panelRow === rowId) toggleHistory(documentId);
-            else {
-              setPanelRow(rowId);
-              setExpandedIds((cur) => (cur.includes(documentId) ? cur : [...cur, documentId]));
-            }
-          }}
+          onToggleHistory={() => (historyRows[documentId] === rowId ? toggleHistory(documentId) : openHistory(documentId, rowId))}
           onOpenRequests={openRequests}
         />
       );
@@ -487,29 +503,29 @@ export function EvidenceWorkspace({
     menu: (documentId, rowId) => {
       const item = items.find((i) => i.documentId === documentId);
       if (!item) return [];
-      const at = (act: () => void) => () => {
-        setPanelRow(rowId);
+      const at = (setRow: (rowId: string) => void, act: () => void) => () => {
+        setRow(rowId);
         act();
       };
       return documentEntries(item, {
         writesEnabled,
         onSetType: () => setEditing({ id: documentId, field: "type" }),
         onSetFacility: () => setEditing({ id: documentId, field: "facility" }),
-        onAddNote: at(() => startNote(documentId)),
-        onMarkDuplicate: at(() => markRelationship(documentId, "duplicate")),
-        onMarkSupersedes: at(() => markRelationship(documentId, "supersedes")),
+        onAddNote: at(setNoteRow, () => startNote(documentId)),
+        onMarkDuplicate: at(setRelateRow, () => markRelationship(documentId, "duplicate")),
+        onMarkSupersedes: at(setRelateRow, () => markRelationship(documentId, "supersedes")),
         onAnswersRequest: () => answersRequest(documentId),
         onWithdraw: () => withdraw(documentId),
         onReinstate: () => reinstate(documentId),
-        onHistory: at(() => toggleHistory(documentId)),
+        onHistory: () => openHistory(documentId, rowId),
       });
     },
     panel: (documentId, rowId) => {
       const item = items.find((i) => i.documentId === documentId);
-      if (!item || panelRow !== rowId) return null;
-      const note = noteFor === documentId;
-      const relate = relateFor?.documentId === documentId ? relateFor.kind : null;
-      const history = expandedIds.includes(documentId);
+      if (!item) return null;
+      const note = noteFor === documentId && noteRow === rowId;
+      const relate = relateFor?.documentId === documentId && relateRow === rowId ? relateFor.kind : null;
+      const history = expandedIds.includes(documentId) && historyRows[documentId] === rowId;
       if (!note && !relate && !history) return null;
       return (
         <div className="s1-et-docpanel">
@@ -621,7 +637,8 @@ export function EvidenceWorkspace({
             <EvidenceTree
               docDetails={docDetails}
               only={only}
-              onlyLabel={only ? describeFilter(facilityFilter, headerFilter, engagement) : undefined}
+              onlyLabel={only ? describeFilter(stateFilter ? facilityFilter : null, headerFilter, engagement) : undefined}
+              onShownDocuments={setTreeIds}
               onClearOnly={() => {
                 setFacilityFilter(null);
                 setHeaderFilter(null);
@@ -1698,6 +1715,12 @@ function raisedByDefault(engagement: EngagementConfig) {
   const team = engagement.engagementTeam ?? [];
   const signed = team.find((m) => m.login === engagement.signedInLogin);
   return signed ?? team[0] ?? { name: "You", login: "you" };
+}
+
+function hasFacilityState(item: EvidenceItem, state: FacilityFilter): boolean {
+  if (state === "multiple") return item.facilityState === "multiple";
+  if (state === "none") return item.facilityState === "not_facility_scoped";
+  return item.facilityState === "unresolved";
 }
 
 function describeFilter(facility: FacilityFilter, header: HeaderFilter, engagement: EngagementConfig): string {

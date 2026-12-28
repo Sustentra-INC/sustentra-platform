@@ -3765,8 +3765,17 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer;
 }
 /* The title's cell: the fold button, and a line's sign-off beside it. */
-.s1-et-lead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; align-self: stretch; }
-.s1-et-lead > .s1-et-toggle { flex: 1 0 auto; max-width: 100%; }
+/* The cell is indented to the title (past the caret) and the button pulls back over it, so a sign-off that wraps
+   starts under the title, not at the card's edge. */
+.s1-et-lead {
+  --et-title-at: calc(var(--sp-3) + var(--et-depth, 0) * var(--et-step) + var(--et-step));
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; align-self: stretch;
+  padding-inline-start: var(--et-title-at);
+}
+.s1-et-lead > .s1-et-toggle { flex: 1 0 auto; max-width: calc(100% + var(--et-title-at)); margin-inline-start: calc(-1 * var(--et-title-at)); }
+/* Stale, it is two pills and two buttons: they wrap inside the cell rather than run into the count beside it. */
+.s1-et-lead > .s1-signoff { display: flex; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.s1-et-lead > .s1-signoff:last-child:not(:only-child) { padding-bottom: var(--sp-1); }
 .s1-et-toggle:hover { background: var(--accent-softer); }
 .s1-et-toggle:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
 .s1-et-node--d0 { --et-depth: 0; }
