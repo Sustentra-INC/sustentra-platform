@@ -86,6 +86,7 @@ import { SHOW_COVERAGE } from "../constants/features";
 import { CountBadge } from "./CountBadge";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
 import { Dialog } from "./Dialog";
+import { RequestPeopleBar, type RequestPeopleActions } from "./RequestPeople";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
 import { useToast } from "./Toast";
@@ -211,6 +212,7 @@ export function EvidenceRequests({
   treeApi,
   threadApi,
   onTreeChanged,
+  peopleActions,
   ...props
 }: Omit<ViewProps, TreeProps> & {
   treeApi: RequestTreeApi;
@@ -295,6 +297,18 @@ export function EvidenceRequests({
       ) : null}
       <RequestsView
         {...props}
+        peopleActions={
+          peopleActions && {
+            // The follow-up is a reply: the thread and the tree are read again. A failed read is not a failed send.
+            followUp: (askId) =>
+              after(async () => {
+                const sent = await peopleActions.followUp(askId);
+                await readThread(askId).catch(() => undefined);
+                return sent;
+              })(),
+            setPeople: (askId, people) => after(() => peopleActions.setPeople(askId, people))(),
+          }
+        }
         requestTree={view}
         treeFailed={loadProblem !== null}
         onOpenTab={(tab) => {
@@ -393,6 +407,7 @@ function RequestsView({
   onEdit,
   onReopen,
   onOpenSource,
+  peopleActions,
   serverRecordsActor = false,
 }: {
   engagement: EngagementConfig;
@@ -459,6 +474,8 @@ function RequestsView({
   /** Reopens a resolved request (POST .../reopen). Team only: the screen is the team's, and the route 404s for a client. */
   onReopen: (askId: string) => MaybePromise<void>;
   onOpenSource: (ask: Ask) => void;
+  /** Adding people and following up on a request; without them (the demo) neither is offered. */
+  peopleActions?: RequestPeopleActions;
   /** The server records who raised, sent, resolved or withdrew a request: the window does not ask,
    *  and each row says who took its latest step. */
   serverRecordsActor?: boolean;
@@ -1065,6 +1082,7 @@ function RequestsView({
               onClose={() => setResolveFor(ask.id)}
               onReopen={() => reopenRequest(ask)}
               reopenProblem={reopenProblem?.askId === ask.id ? reopenProblem.text : null}
+              peopleActions={peopleActions}
             />
           </td>
         </tr>
@@ -2412,7 +2430,9 @@ function RequestThreadPanel({
   onClose,
   onReopen,
   reopenProblem,
+  peopleActions,
 }: {
+  peopleActions?: RequestPeopleActions;
   ask: Ask;
   thread: RequestThread | undefined;
   status: AskStatus;
@@ -2476,6 +2496,7 @@ function RequestThreadPanel({
           <Message key={m.id} message={m} renderFile={renderFile} onDelete={m.mine && !m.deleted && !m.system ? () => onDeleteReply(m.id) : undefined} />
         ))}
       </ol>
+      {peopleActions && status !== "closed" ? <RequestPeopleBar ask={ask} engagement={engagement} actions={peopleActions} /> : null}
       {status === "closed" ? (
         // A resolved request reopens where Close request was; a withdrawn one stays closed.
         <div className="s1-reqthread__closed">

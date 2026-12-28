@@ -80,6 +80,9 @@ export interface Ask {
   } | null;
   withdrawReason?: string | null;
   history: AskEvent[];
+  /** Team user ids assigned to it, and Setup client contact ids it asks (the server's; absent: nobody). */
+  assignees?: string[];
+  client_contacts?: string[];
 }
 
 /** A sent request bundles asks into one email. Created at "mark as sent". */

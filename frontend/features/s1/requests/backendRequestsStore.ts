@@ -18,6 +18,9 @@ import {
   type SendMessage,
   withdrawRequest,
   type RequestAction,
+  followUpRequest,
+  setRequestPeople,
+  type RequestPeople,
 } from "../api/requests";
 import type { Ask, ClientRequest } from "../types/requests";
 import type { SendOutcome } from "./sendOutcome";
@@ -40,6 +43,9 @@ export interface BackendRequestsStore {
   resolveAsk(askId: string, resolution?: { link?: string | null; note?: string | null }): Promise<void>;
   reopenAsk(askId: string): Promise<void>;
   withdrawAsk(askId: string, reason: string): Promise<void>;
+  /** A follow-up to the request's client contacts; `notified` were emailed. */
+  followUpAsk(askId: string): Promise<{ notified: number }>;
+  setAskPeople(askId: string, people: RequestPeople): Promise<void>;
   /** Replace every ask with ones loaded from the backend (an engagement was opened). */
   replaceAsks(asks: Ask[]): void;
 }
@@ -219,5 +225,17 @@ export function useBackendRequestsStore({
     [perform]
   );
 
-  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, reopenAsk, withdrawAsk, replaceAsks };
+  const followUpAsk = useCallback(
+    (askId: string): Promise<{ notified: number }> => perform("follow_up", (id, signal) => followUpRequest(id, askId, signal), () => []),
+    [perform]
+  );
+
+  const setAskPeople = useCallback(
+    async (askId: string, people: RequestPeople): Promise<void> => {
+      await perform("people", (id, signal) => setRequestPeople(id, askId, people, signal), (ask) => [ask]);
+    },
+    [perform]
+  );
+
+  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, reopenAsk, withdrawAsk, followUpAsk, setAskPeople, replaceAsks };
 }

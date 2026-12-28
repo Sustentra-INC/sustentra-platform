@@ -69,11 +69,14 @@ function setup({
   onResolve = vi.fn(),
   onReopen = vi.fn(),
   threadApi,
+  people,
 }: {
   asks?: Ask[];
   onResolve?: (askId: string, resolution: { link?: string | null; note?: string | null }) => void;
   onReopen?: (askId: string) => void;
   threadApi?: RequestThreadApi;
+  /** Adding people and follow-ups, on an engagement whose contact has a server id. */
+  people?: Parameters<typeof EvidenceRequests>[0]["peopleActions"];
 } = {}) {
   const states: RequestThreads[] = [];
   const threads = demoThreadApi();
@@ -84,7 +87,8 @@ function setup({
         treeApi={demoTreeApi(() => ({ asks, threads: local })).api}
         threadApi={threadApi ?? threads.api}
         myUserId="demo-user-mosei"
-        engagement={engagementConfig}
+        engagement={people ? { ...engagementConfig, clientContacts: [{ id: "c1", name: "Dana Whitfield", email: "dana@client.test", company: "Client" }] } : engagementConfig}
+        peopleActions={people}
         asks={asks}
         coverage={{ rules: [] }}
         threads={local}
@@ -128,6 +132,20 @@ describe("Requests: the open request", () => {
     // Only my own replies can be deleted.
     expect(within(items[1]).queryByRole("button", { name: "Delete" })).toBeNull();
     expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
+  });
+
+  it("offers Follow up in the open request, and sends it from there only once confirmed", async () => {
+    const followUp = vi.fn(async () => ({ notified: 1 }));
+    setup({
+      asks: seedAsks.map((a) => (a.state === "requested" ? { ...a, client_contacts: ["c1"] } : a)),
+      people: { followUp, setPeople: vi.fn(async () => undefined) },
+    });
+    openThread("scan_0417.pdf");
+    fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Follow up" }));
+    expect(followUp).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send follow-up" }));
+    expect(await screen.findByText("Follow-up sent to Dana Whitfield (dana@client.test).")).toBeInTheDocument();
+    expect(followUp).toHaveBeenCalledTimes(1);
   });
 
   it("sends a reply with a file through the route: the tree waits on the client, Replies counts it, and I can delete it", async () => {

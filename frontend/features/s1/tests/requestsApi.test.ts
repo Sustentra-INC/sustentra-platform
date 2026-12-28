@@ -318,7 +318,7 @@ describe("requestActionMessage", () => {
   });
 
   it("uses no term the interface avoids", () => {
-    const actions: RequestAction[] = ["create", "edit", "send", "resolve", "reopen", "withdraw"];
+    const actions: RequestAction[] = ["create", "edit", "send", "resolve", "reopen", "withdraw", "follow_up", "people"];
     const messages = [
       ...rows.map(([, error, action]) => requestActionMessage(error, action)),
       ...actions.map((action) => requestActionMessage(failure(500, "x"), action)),

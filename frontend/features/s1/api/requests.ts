@@ -12,7 +12,7 @@ import type { WorkpaperItem } from "./workpaper";
  * carries a name, a login, a state, a number or a history.
  */
 
-export type RequestAction = "create" | "edit" | "send" | "resolve" | "reopen" | "withdraw";
+export type RequestAction = "create" | "edit" | "send" | "resolve" | "reopen" | "withdraw" | "follow_up" | "people";
 
 /** A failed request action. `status` is null when no answer came back. */
 export class RequestActionError extends Error {
@@ -229,6 +229,22 @@ export function withdrawRequest(
   return api<Ask>(`${one(engagementId, askId)}/withdraw`, { method: "POST", body: { reason }, signal });
 }
 
+/** Who is on a request: team user ids and Setup client contact ids. A list given replaces the request's; one left out stays. */
+export interface RequestPeople {
+  assignees?: string[];
+  client_contacts?: string[];
+}
+
+export function setRequestPeople(engagementId: string, askId: string, people: RequestPeople, signal?: AbortSignal): Promise<Ask> {
+  return api<Ask>(`${one(engagementId, askId)}/people`, { method: "PATCH", body: people, signal });
+}
+
+/** A team reply that emails the request's client contacts again (no body: the server's short default line). At most
+ *  one per request per hour. `notified`: the contacts with portal access, who were emailed. */
+export function followUpRequest(engagementId: string, askId: string, signal?: AbortSignal): Promise<{ reply: Reply; notified: number }> {
+  return api<{ reply: Reply; notified: number }>(`${one(engagementId, askId)}/follow-up`, { method: "POST", signal });
+}
+
 /** The engagement's requests, as the server stores them. */
 export async function loadAsks(engagementId: string, signal?: AbortSignal): Promise<Ask[]> {
   const { items } = await api<{ items: WorkpaperItem[] }>(`${base(engagementId)}/workpaper-items?kind=ask`, {
@@ -247,7 +263,26 @@ const NOUN: Record<RequestAction, string> = {
   resolve: "the request wasn't resolved",
   reopen: "the request wasn't reopened",
   withdraw: "the request wasn't withdrawn",
+  follow_up: "the follow-up wasn't sent",
+  people: "the people weren't added",
 };
+
+/** A follow-up or an add-people refused by its code (the server sends the bare code). */
+const PEOPLE_CODE_TEXT: Record<string, string> = {
+  no_client_contacts: "Add a client contact to this request first.",
+  request_not_open: "This request is no longer open, so no follow-up was sent.",
+  request_closed: "This request is closed, so nobody was added.",
+  unknown_contact: "A contact isn't one of this engagement's client contacts.",
+  not_a_member: "Someone chosen isn't on this engagement's team.",
+  too_many_people: "That is too many people for one request.",
+};
+
+function followUpTooSoon(retryAfter: number | null): string {
+  const lead = "A follow-up was already sent on this request in the last hour.";
+  if (!retryAfter) return `${lead} Try again later.`;
+  const minutes = Math.max(1, Math.ceil(retryAfter / 60));
+  return `${lead} Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+}
 
 const ARCHIVED_DETAIL = "Engagement is archived.";
 const DUPLICATE_DETAIL = "A request with this id already exists.";
@@ -355,6 +390,11 @@ export function requestActionMessage(error: unknown, action: RequestAction): str
   const fileCode = createFileCode(error);
   if (fileCode) return CREATE_FILE_TEXT[fileCode];
 
+  if (action === "follow_up" || action === "people") {
+    const code = bodyDetail(error);
+    if (status === 429 && code === "follow_up_too_soon") return followUpTooSoon(error.retryAfter);
+    if (typeof code === "string" && Object.hasOwn(PEOPLE_CODE_TEXT, code)) return PEOPLE_CODE_TEXT[code];
+  }
   if (action === "send") {
     const code = bodyDetail(error);
     if (status === 429 && code === "too_many_emails") return tooManyEmails(error.retryAfter);
