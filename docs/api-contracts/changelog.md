@@ -4,11 +4,13 @@
 
 No migration, no new route, field or screen text. One new flag code, `found_on_second_read`. A document already read keeps what is stored.
 
-- A file is read as before. Where that reading met a row with no figure, a repeated header after a Total, or left a quarter row out, it is read a second time. The second reading is used only when it holds every record of the first with the same values, units, dates and site, and those keep their flags.
+- A file is read as before. Where that reading met a row with no figure, a repeated header after a Total, or left a quarter row out, it is read a second time. The second reading is used only when it holds every record of the first with the same values, units, dates and site. The first reading's records keep their values, flags and candidate ids, and are numbered first. Where there was one record and more are added, it becomes `record_index` 1.
 - Every row the second reading adds is flagged `possible_double_count` and `found_on_second_read`, whatever it says: it can be last year's month, a repeated table, a payment or a total line.
+- Where Sustentra's AI reads the document, a row it read too, with the same quantity, unit and dates, is not an added row: it is as it was, with no new flag.
 - An added row is in no total until a person accepts that row itself. "Accept all" never takes it, with `include_flagged` or without. `GET`/`PUT .../documents/{document_id}/record` and its `accept` leave it out of the record and list its number in `other_records`.
 - Accepting an added row ends an accepted total of that document, as adding any record does: Accept the record again and the total holds it.
-- The second reading is not made when the first held the file or read no figure, or for a file of more than 10,000 rows (a note on the read says rows after a blank one may not have been read).
+- An accepted total also stays when a later read finds by its second reading some of the values the total was built from, all unchanged. With more than 8 such rows, only all of them, or all with a figure, are tried.
+- The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
 
 ## Initials from Setup on every stamp (PRO-76, 28 Dec 2026)

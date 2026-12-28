@@ -67,6 +67,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 from backend.app.core.config import Settings
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant, is_mixture
+from backend.app.services.reviewed_evidence import ADDED_ROW
 from backend.app.services import document_parts as dp
 from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import printed_numbers as pn
@@ -1590,6 +1591,10 @@ class AiFirstExtraction:
 
         spec = spec or read.spec or spec_for(canonical_type_id)  # the spec ``_read`` chose; never re-picked here
         assert spec is not None, canonical_type_id
+        second = {i.get("record_index") for i in rule_result.get("items") or []
+                  if ADDED_ROW in (i.get("validation_flags") or [])}
+        if second:
+            return self._beside(read, rule_result, second, targets, canonical_type_id, lines, spec)
         names = [str(t["field_id"]) for t in targets if t.get("field_id")]
         by_name = {str(t["field_id"]): t for t in targets if t.get("field_id")}
         indexed, others = rule_records(rule_result.get("items") or [], set(names))
@@ -1667,6 +1672,64 @@ class AiFirstExtraction:
         result.update(items=items, candidate_count=len(items), record_count=len(rows))
         matched = sum(1 for i, j in pairs if i is not None and j is not None)
         return result, counts, held, (len(read.records), len(rules), matched)
+
+    def _beside(self, read: Read, rule_result: Mapping[str, Any], second: set[Any],
+                targets: Sequence[Mapping[str, Any]], canonical_type_id: str, lines: Sequence[DocumentLine],
+                spec: TypeSpec) -> tuple[dict[str, Any], Counts, str | None, tuple[int, int, int]]:
+        """``combine`` when the rules' second reading added rows (PRO-137). The result is made without them, as if there
+        were one reading. A row the AI read too (same quantity and dates) is then already in it; only the others are
+        added, after every other record, with their flags, to wait for a person."""
+
+        items_in = rule_result.get("items") or []
+        first = {**rule_result, "items": [i for i in items_in if i.get("record_index") not in second]}
+        result, counts, held, records = self.combine(read, first, targets, canonical_type_id, lines, spec)
+        compared = [*spec.record_measures, *spec.period]
+
+        def grouped(items: Sequence[Mapping[str, Any]]) -> dict[Any, list[Any]]:
+            out: dict[Any, list[Any]] = {}
+            for item in items:
+                out.setdefault(item.get("record_index"), []).append(item)
+            return out
+
+        def said(group: list[Any]) -> list[tuple[str, str]]:
+            values = {i.get("field_name"): i for i in group if _has_value(i)}
+            return [(str(values.get(n, {}).get("normalized_value")),
+                     str(values.get(n, {}).get("unit")) if n in spec.record_measures else "") for n in compared]
+
+        only_ai = [said(g) for g in grouped(result["items"]).values()
+                   if any(i.get("field_name") in spec.record_measures and AI_SUGGESTED in i["validation_flags"] for i in g)]
+        extra = []
+        for index, group in grouped([i for i in items_in if i.get("record_index") in second]).items():
+            if said(group) in only_ai:
+                only_ai.remove(said(group))
+            else:
+                extra.append(group)
+        if not extra:
+            return result, counts, held, records
+        used = [i["record_index"] for i in result["items"] if isinstance(i.get("record_index"), int)]
+
+        if not used:  # one record so far: it takes a number, keeping its ids, or it would read as the whole document's
+            values = {i.get("field_name"): i.get("normalized_value") for i in result["items"]}
+            for item in result["items"]:
+                item.update(record_index=1, record_key=_key_text(1, values.get, spec.period, spec.key_fields))
+                _keyed(item, item["record_key"])
+            used = [1]
+        for index, group in enumerate(extra, start=max(used) + 1):
+            group = copy.deepcopy(group)
+            values = {i.get("field_name"): i.get("normalized_value") for i in group}
+            key = _key_text(index, values.get, spec.period, spec.key_fields)
+            for item in group:
+                base = re.sub(r"::r\d+$", "", str(item.get("candidate_id") or ""))
+                item.update(record_index=index, record_key=key, candidate_id=f"{base}::r{index}")
+                _keyed(item, key)
+            for item in group:
+                flags = list(item.get("validation_flags") or [])
+                if _has_value(item):
+                    flags += [AI_DID_NOT_READ, *([AI_RULES_CONTRADICT] if held else [])]
+                item["validation_flags"] = list(dict.fromkeys(flags))
+            result["items"].extend(group)
+        result.update(candidate_count=len(result["items"]), record_count=len(grouped(result["items"])))
+        return result, counts, held, records
 
     @staticmethod
     def _kind_value(read: Read, spec: TypeSpec, lines: Sequence[DocumentLine], document_id: str) -> Value | None:

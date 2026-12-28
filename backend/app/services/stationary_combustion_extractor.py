@@ -190,7 +190,7 @@ PLANNED_QUANTITY = "planned_quantity"  # a 3+ column table's quantity header say
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
-SECOND_READ_MAX_ROWS = 10_000  # two reads of more could run past the reader's time limit
+SECOND_READ_MAX_ROWS = 5_000  # two reads of more could run past the reader's time limit
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
 _IDENTIFYING_COLUMNS = frozenset({"date", "start", "end", "range", "label_period", "id", "meter"})
 # A line that prices a block of the usage (tiers, time-of-use periods): its quantity is a part of the usage, never a repeat.
@@ -1729,7 +1729,7 @@ class StationaryCombustionExtractor:
             outcome = self._extract_document(parser_output, targets, evidence_id)
             held = getattr(self, "_hold_note", None) or (outcome.halt_reason and not outcome.ai_may_read)
             first = self._by_record(outcome)
-            if held or not self._more_to_read or not any(figure for figure, _ in first):
+            if self.first_reading_only or held or not self._more_to_read or not any(figure for figure, _ in first):
                 return outcome
             if len(self._rows(parser_output)) > SECOND_READ_MAX_ROWS:
                 outcome.notes.append(f"This file has more than {SECOND_READ_MAX_ROWS:,} rows: rows after a blank one "
@@ -1744,6 +1744,7 @@ class StationaryCombustionExtractor:
             _DOC_NET_WORDING.reset(token)
 
     _reads_on = False  # the second reading (see ``extract``)
+    first_reading_only = False  # the split check asks for it (``ExtractionService``)
     _more_to_read = False  # the reading met something only the second one goes past
     _run: tuple | None = None  # the last look ahead of ``_passed_by_a_further_reading``
 
@@ -1771,25 +1772,38 @@ class StationaryCombustionExtractor:
 
     def _only_adding(self, first: list[tuple[tuple | None, list[dict]]], outcome: ExtractionOutcome,
                      longer: ExtractionOutcome) -> ExtractionOutcome:
-        """``longer`` when it holds every record of ``outcome``, those with their flags as the first reading gave them
-        and every other one flagged; else ``outcome``."""
+        """When ``longer`` holds every record of ``outcome``: those records exactly as the first reading gave them, then
+        every other one of ``longer``, flagged and numbered after them. Else ``outcome``."""
 
-        waiting: dict[tuple, list[list[dict]]] = {}
-        for key, values in first:
-            waiting.setdefault(key or (None, self._said(values)), []).append(values)
-        added: list[dict] = []
+        waiting = [key or (None, self._said(values)) for key, values in first]
+        added: list[list[dict]] = []
+        kept_keys: list[Any] = []  # the longer reading's key of each record the first one has too
         for key, values in self._by_record(longer):
-            same = waiting.get(key or (None, self._said(values)))
-            if not same:
-                added += values
-                continue
-            flags = {c["field_name"]: c["validation_flags"] for c in same.pop(0)}
-            for c in values:
-                c["validation_flags"] = list(flags.get(c["field_name"], c["validation_flags"]))
-        if any(waiting.values()) or not added:
+            mine = key or (None, self._said(values))
+            if mine in waiting:
+                waiting.remove(mine)
+                kept_keys.append(values[0].get("record_key"))
+            else:
+                added.append(values)
+        if waiting or not added:
             return outcome
-        for c in added:
-            c["validation_flags"] = list(dict.fromkeys([*c["validation_flags"], POSSIBLE_DOUBLE_COUNT, ADDED_ROW]))
+        # The first reading's records keep their ids, keys and numbers: decisions already taken on them stay theirs.
+        if len(first) == 1:  # one record had no number; beside others it would read as the whole document's fields
+            for c in outcome.candidates:  # its id stays, so a decision on it still applies
+                c.update(record_index=1, record_key=kept_keys[0])
+                if isinstance(c.get("source_reference"), dict):
+                    c["source_reference"] = {**c["source_reference"], "record_key": kept_keys[0]}
+        last = max((c["record_index"] for c in outcome.candidates if c.get("record_index")), default=0)
+        for index, values in enumerate(added, start=last + 1):
+            for c in values:
+                renamed = re.sub(r"^r\d+", f"r{index}", str(c.get("record_key") or f"r{index}"))
+                base = re.sub(r"::r\d+$", "", str(c["candidate_id"]))
+                c.update(record_index=index, record_key=renamed, candidate_id=f"{base}::r{index}")
+                if isinstance(c.get("source_reference"), dict):
+                    c["source_reference"] = {**c["source_reference"], "record_key": renamed}
+                c["validation_flags"] = list(dict.fromkeys([*c["validation_flags"], POSSIBLE_DOUBLE_COUNT, ADDED_ROW]))
+        longer.candidates = [*outcome.candidates, *(c for values in added for c in values)]
+        longer.records = len(first) + len(added)
         return longer
 
     def _passed_by_a_further_reading(self, rows: Sequence[Row], position: int, row: Row, assigned: dict[int, Cell],

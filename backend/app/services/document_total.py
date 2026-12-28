@@ -27,6 +27,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import combinations
 from typing import Any
 
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
@@ -35,6 +36,7 @@ from backend.app.services import document_record as rec
 from backend.app.services import line_plan
 from backend.app.services.bill_alternate import BASIS_FIELD
 from backend.app.services.reviewed_evidence import (
+    ADDED_ROW,
     AI_SUGGESTED,
     DOCUMENT_TOTAL,
     MOBILE,
@@ -280,6 +282,32 @@ def _plain(value: Any) -> str:
     return text.casefold() if number is None else repr(number)
 
 
+def with_released(canonical_type_id: str, items: list[dict[str, Any]], reviews: list[dict[str, Any]],
+                  state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """``items`` with the mark of a second reading taken off the rows an accepted total was built from, when the read
+    still has all of its values unchanged (PRO-137: a read without Sustentra's AI finds by its second reading what the
+    AI had read). Which rows those were is told by the total's digest alone."""
+
+    kept = rec.without_held(items, reviews)
+    if len(kept) == len(items) or canonical_type_id not in rec.TYPES:
+        return items
+    total = next((a for a in reversed(accepts_of(reviews, state, canonical_type_id)) if a.total and a.whole), None)
+    if total is None or total.built_from == built_from(canonical_type_id, items, reviews):
+        return items
+    held = {i.get("record_index") for i in items} - {i.get("record_index") for i in kept}
+    figures = [i.get("record_index") for i in items if i.get("record_index") in held
+               and i.get("field_name") == "activity_quantity" and i.get("normalized_value") is not None]
+    tries = [held, set(figures)]
+    if len(figures) <= 8:  # or only some of them: every choice, the most rows first
+        tries += [set(c) for n in range(len(figures) - 1, 0, -1) for c in combinations(figures, n)]
+    for release in tries:
+        out = [{**i, "validation_flags": [f for f in i.get("validation_flags") or [] if f != ADDED_ROW]}
+               if i.get("record_index") in release else i for i in items]
+        if built_from(canonical_type_id, out, reviews) == total.built_from:
+            return out
+    return items
+
+
 def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[str, Any]],
             reviews: Iterable[dict[str, Any]], placing: Placing, *, with_history: bool = False,
             state: dict[str, Any] | None = None) -> Counted:
@@ -289,7 +317,8 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
     (``reviews_for_latest_type``), oldest first; ``state``: see ``accepts_of``."""
 
     reviews = list(reviews)
-    every, items = items, rec.without_held(items, reviews)
+    every = with_released(canonical_type_id, items, reviews, state)
+    items = rec.without_held(every, reviews)
     records = group_reviewed_records(document, canonical_type_id, every, reviews, with_history)
     held = {i.get("record_index") for i in every} - {i.get("record_index") for i in items}
     accepts = accepts_of(reviews, state, canonical_type_id) if canonical_type_id in rec.TYPES else []

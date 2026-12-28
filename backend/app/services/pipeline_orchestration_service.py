@@ -1733,8 +1733,10 @@ class PipelineOrchestrationService:
         ``None`` when the read halts."""
 
         targets = self._get_target_service().get_targets_for_canonical_type(type_id, include_optional=True)
-        result = self._extraction_service.extract(
-            {"parser_output": output, "extraction_targets": targets, "evidence_id": "table-split-check"})
+        # The first reading alone, on the file and on each part: a part is cut from the table layout's records, so rows
+        # a second reading adds could only make a part fail to read back as cut (and it would double the time).
+        result = self._extraction_service.extract({"parser_output": output, "extraction_targets": targets,
+                                                   "evidence_id": "table-split-check", "first_reading_only": True})
         if result.get("halt_reason"):
             return None
         groups: dict[Any, dict[str, Any]] = {}

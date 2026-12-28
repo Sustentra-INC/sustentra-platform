@@ -158,7 +158,8 @@ class Loaded:
                  decisions: list[dict[str, Any]], reference: frozenset[Any] = frozenset()) -> None:
         # ``items``: the read's, without the records only its second reading found that nobody has accepted (PRO-137)
         self.every_record = {i.get("record_index") for i in items}
-        items = rec.without_held(items, decisions)
+        canonical = str(results[-1].get("canonical_type_id") or "")
+        items = rec.without_held(dt.with_released(canonical, items, decisions), decisions)
         self.document, self.results, self.latest, self.items, self.decisions = document, results, results[-1], items, decisions
         self.canonical = str(self.latest.get("canonical_type_id") or "")
         self.reference = reference  # the records (``record_index``) that sit in Block 1 of a document split between places
