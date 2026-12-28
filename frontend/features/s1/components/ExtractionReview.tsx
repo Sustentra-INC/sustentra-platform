@@ -86,7 +86,10 @@ interface ExtractionReviewProps {
    *  count. Live and demo answer the same routes. Without it a document offers no Accept all. */
   acceptAll?: {
     preview: (documentId: string) => Promise<AcceptAllPreview>;
-    accept: (documentId: string, expectedCount: number) => Promise<AcceptAllResult>;
+    /** `fieldKeys`: given only with `listedOnly`. */
+    accept: (documentId: string, expectedCount: number, fieldKeys?: string[]) => Promise<AcceptAllResult>;
+    /** `values` are one calculation line's part of the document: the button, its numbers and the POST are theirs only. */
+    listedOnly?: boolean;
   };
   /** Accept all saved on a document: the app refreshes the Supporting documents tree. */
   onAcceptedAll?: (documentId: string) => void;
@@ -546,6 +549,14 @@ export function ExtractionReview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownDocuments]);
 
+  /** The server's preview of the whole document, cut to the values listed here where they are one line's. */
+  function forListed(preview: AcceptAllPreview): AcceptAllPreview {
+    if (!acceptAllApi?.listedOnly) return preview;
+    const listedIds = new Set(items.map(candidateIdOf));
+    const fields = preview.fields.filter((id) => listedIds.has(id));
+    return { ...preview, fields, would_accept: fields.length, skipped: preview.skipped.filter((x) => listedIds.has(x.field)) };
+  }
+
   /** The values a preview's candidate ids name, on one document. */
   function valuesNamed(documentId: string, fields: string[]): ReviewValue[] {
     const named = new Set(fields);
@@ -557,7 +568,8 @@ export function ExtractionReview({
    * focus. The numbers are the server's, in values (the Evidence tree's unit): "Accept all (N)" is would_accept and
    * "M values need a look first" is the values it leaves, each with a reason, so they add up with the document's counts.
    */
-  function previewCards(documentId: string, preview: AcceptAllPreview) {
+  function previewCards(documentId: string, whole: AcceptAllPreview) {
+    const preview = forListed(whole);
     const take = valueCards(valuesNamed(documentId, preview.fields));
     const lookSkips = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
     const look = valueCards(valuesNamed(documentId, lookSkips.map((x) => x.field)));
@@ -579,7 +591,7 @@ export function ExtractionReview({
    * `count_changed`: the preview again, and the confirm again with the new number. `busy_try_again`: once more after
    * a short pause, then "Try again".
    */
-  async function runAcceptAll(documentId: string, expected: number, retried = false): Promise<void> {
+  async function runAcceptAll(documentId: string, shownPreview: AcceptAllPreview, retried = false): Promise<void> {
     if (!acceptAllApi) return;
     setRunning(documentId);
     setPreviews((cur) => {
@@ -588,7 +600,8 @@ export function ExtractionReview({
     });
     try {
       await whenSaved();
-      const result = await acceptAllApi.accept(documentId, expected);
+      const asked = forListed(shownPreview);
+      const result = await (acceptAllApi.listedOnly ? acceptAllApi.accept(documentId, asked.would_accept, asked.fields) : acceptAllApi.accept(documentId, asked.would_accept));
       const taken = valuesNamed(documentId, result.accepted_fields).filter((x) => x.reviewState === "to_review" && !x.withdrawn);
       if (taken.length) {
         const batchId = newBatchId();
@@ -603,13 +616,13 @@ export function ExtractionReview({
       const code = acceptAllCode(error);
       if (code === "count_changed") {
         const preview = await loadPreview(documentId);
-        if (preview && preview.would_accept > 0) {
+        if (preview && forListed(preview).would_accept > 0) {
           setChangedNote(ACCEPT_ALL.changed(valuesWord(previewCards(documentId, preview).count)));
           setConfirmAll(documentId);
         }
       } else if (code === "busy_try_again" && !retried) {
         await new Promise((resolve) => window.setTimeout(resolve, BUSY_PAUSE_MS));
-        return runAcceptAll(documentId, expected, true);
+        return runAcceptAll(documentId, shownPreview, true);
       } else if (code === "busy_try_again") {
         setPreviews((cur) => {
           const was = cur[documentId];
@@ -1028,7 +1041,7 @@ export function ExtractionReview({
                           {state.busy ? (
                             <span className="s1-muted s1-xr-skipnote">
                               {ACCEPT_ALL.busy}{" "}
-                              <button className="s1-linklike" type="button" onClick={() => void runAcceptAll(docId, preview.would_accept)}>
+                              <button className="s1-linklike" type="button" onClick={() => void runAcceptAll(docId, preview)}>
                                 Try again
                               </button>
                             </span>
@@ -1131,7 +1144,7 @@ export function ExtractionReview({
               const documentId = confirmAll;
               setConfirmAll(null);
               setChangedNote(null);
-              void runAcceptAll(documentId, preview.would_accept);
+              void runAcceptAll(documentId, preview);
             }}
           />
         );
