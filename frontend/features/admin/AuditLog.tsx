@@ -132,6 +132,16 @@ export function label(eventType: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : "Unknown event";
 }
 
+/** A summary document's Accept is stored as the preparer's sign-off (PRO-62): said as the Activity log says it. */
+function eventLabel(event: AuditEvent): string {
+  const meta = event.metadata;
+  if (meta?.target_type === "summary_document" && meta.role === "preparer") {
+    if (event.event_type === "signoff_signed") return "Document accepted";
+    if (event.event_type === "signoff_cancelled") return "Document Accept undone";
+  }
+  return label(event.event_type);
+}
+
 function when(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
@@ -235,7 +245,7 @@ export function AuditLog({ orgId }: { orgId: string }) {
               events.map((event) => (
                 <tr key={event.id}>
                   <td className={styles.muted}>{when(event.created_at)}</td>
-                  <td>{label(event.event_type)}</td>
+                  <td>{eventLabel(event)}</td>
                   <td>{event.actor ?? "—"}</td>
                   <td className={styles.muted}>{event.target ?? "—"}</td>
                 </tr>

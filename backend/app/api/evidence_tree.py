@@ -163,6 +163,18 @@ async def monthly_for_export(db: AsyncSession, engagement: dict[str, Any], user:
     return await run_in_threadpool(build)
 
 
+async def _add_document_accepts(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
+                                tree: dict[str, Any]) -> None:
+    """PRO-62: each "Summary documents and workbook" row says who accepted it (null: not accepted). Read here, not with
+    the cached documents: an Accept changes none of them."""
+
+    from backend.app.services import signoff_service  # imports this module
+
+    accepts = await signoff_service.document_accepts(db, engagement, user)
+    for row in tree["blocks"]["summary"]:
+        row["accepted_by_preparer"] = accepts.get(row["document_id"])
+
+
 @router.get("/engagements/{engagement_id}/evidence-tree")
 async def get_evidence_tree(
     engagement_id: str,
@@ -179,6 +191,7 @@ async def get_evidence_tree(
 
     tree = service.tree(engagement, lambda record: can_see(record, user), decisions, facility_id, names,
                         loaded=loaded)
+    await _add_document_accepts(db, engagement, user, tree)
     asks = state_of(engagement.get("settings"), loaded)
     return {**tree, "line_suggestion": asks} if asks else tree
 

@@ -47,6 +47,11 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
         return {}
 
     monkeypatch.setattr(tree_api, "creator_names", creators)
+
+    async def no_accepts(db, engagement, user, tree):
+        return None
+
+    monkeypatch.setattr(tree_api, "_add_document_accepts", no_accepts)
     monkeypatch.setattr(tree_api, "_service", lambda: EvidenceTreeService(store, store, store))
 
     async def default_choice(db, engagement_id):  # noqa: ANN001, ANN202 - stands in for the Postgres lookup

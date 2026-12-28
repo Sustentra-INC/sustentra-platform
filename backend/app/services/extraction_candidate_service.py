@@ -53,6 +53,20 @@ def _iso_date(text: str) -> str | None:
     return None
 
 
+# A certificate statement's facility and registry reference: what is left of a longer label ("Generator location"
+# read after "Generator") or of a registry's name ("(HATR)") is no value. Then the printed line under the exact label
+# is read, if there is one.
+_NAMED_FIELDS: dict[str, tuple[tuple[str, ...], re.Pattern[str]]] = {
+    "generating_facility": (("generator", "generating facility", "facility name", "plant name", "project name"),
+                            re.compile(r"[A-Z0-9][^:()]{2,79}[^.:()]")),
+    "instrument_registry_ref": (("registry account", "registry reference"),
+                                re.compile(r"(?=[A-Z0-9-]*\d)[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+")),
+}
+_LABEL_CONTINUATION = re.compile(
+    r"\([^()]*\)|(?:(?:generator|generating facility|facility|plant|project|registry)\s+)?"
+    r"(?:location|address|county|state|type|name|number|no\.?|id|account|reference|status|capacity)(?:\s+(?:number|no\.?|id))?",
+    re.IGNORECASE)
+
 _MISSING_CONFIDENCE = 0.20
 _UNSUPPORTED_CONFIDENCE = 0.10
 
@@ -204,12 +218,17 @@ class ExtractionCandidateService:
             key=lambda method: -self._method_priority(method, target),
         )
         hit: _MethodHit | None = None
+        continued = False  # a method read only the rest of a label
+        named = _NAMED_FIELDS.get(field_id) if str(target.get("canonical_type_id") or "") in _CERTIFICATE_TYPES else None
         for method in ordered:
             candidate_hit = self._dispatch(method, parser_output, target, document_id)
             if candidate_hit is not None and self._has_value(candidate_hit.raw_value):
+                if named and _LABEL_CONTINUATION.fullmatch(str(candidate_hit.raw_value).strip(" :")):
+                    continued = True
+                    continue
                 hit = candidate_hit
                 break
-        if hit is None:
+        if hit is None and (named is None or continued):
             hit = self._extract_label_line(parser_output, target, document_id)
 
         if hit is None:
@@ -449,7 +468,8 @@ class ExtractionCandidateService:
         """A certificate statement's value on the line under its label. Two such lines (two lots, equal or not) are
         read as neither."""
 
-        known = _LABEL_LINE_FIELDS.get(str(target.get("field_id") or ""))
+        field_id = str(target.get("field_id") or "")
+        known = _LABEL_LINE_FIELDS.get(field_id) or _NAMED_FIELDS.get(field_id)
         if known is None or str(target.get("canonical_type_id") or "") not in _CERTIFICATE_TYPES:
             return None
         labels, value_pattern = known
@@ -461,6 +481,8 @@ class ExtractionCandidateService:
             for label, value in zip(lines, lines[1:]):
                 if label.rstrip(":").casefold() not in labels or value_pattern.fullmatch(value) is None:
                     continue
+                if _LABEL_CONTINUATION.fullmatch(value.strip(" :")):
+                    continue  # the next label, not this one's value
                 iso = _iso_date(value) if target.get("value_type") == "date" else None
                 if target.get("value_type") == "date" and iso is None:
                     continue  # "Feb 30, 2025" or a word that is no month: not a date

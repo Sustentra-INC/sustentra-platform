@@ -13,7 +13,7 @@ import pytest
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api import review_bulk
 from backend.app.api import reviews as reviews_api
-from backend.app.services import engagement_service
+from backend.app.services import engagement_service, signoff_service
 from backend.app.services.calculation_lines import BLOCK_SUMMARY, BLOCK_UNASSIGNED, CLIENT_UPLOADS
 from backend.tests.api.conftest import ORG_A
 from backend.tests.api.test_review_bulk import ENG, WORKBOOK, _bill, env  # noqa: F401 - the fixture
@@ -29,6 +29,7 @@ def _engagement(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(tree_api, "_visible", visible)
     monkeypatch.setattr(tree_api, "creator_names", names)
+    monkeypatch.setattr(signoff_service, "document_accepts", names)  # no summary document accepted
 
 
 def _totals(env: dict[str, Any]) -> dict[str, int]:

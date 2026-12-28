@@ -48,7 +48,7 @@ function stateOf(engagementId: string, type: SignoffTargetType, key: string): Si
   if (!last) return null;
   const signed = last.event.action === "signed";
   const now = demoParts();
-  const stale_parts = signed && last.parts ? dependsOn(type, key).filter((p) => now[p] !== last.parts![p]) : [];
+  const stale_parts = signed && last.parts ? dependsOn(type, key).filter((p) => now[p as DemoPart] !== last.parts![p as DemoPart]) : [];
   return {
     target_type: type,
     target_key: key,

@@ -387,7 +387,7 @@ export function TracePanel({ trace, decisions, onOpenDocument }: { trace: LineTr
       {loose.length ? (
         <div className="s1-cp-pillrow">
           {loose.map((c) => (
-            <ChoicePills key={c.id} choice={c} onOpenDocument={onOpenDocument} />
+            <ChoicePills key={c.id} choice={c} as={c.id === "ef_source" ? "select" : "pills"} onOpenDocument={onOpenDocument} />
           ))}
         </div>
       ) : null}

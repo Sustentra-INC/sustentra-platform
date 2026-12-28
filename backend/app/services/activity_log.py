@@ -178,7 +178,8 @@ TARGET_KEYS: dict[str, str] = {
 _ONLY_FOR = {"category": "request\\_category\\_%", "user": "engagement\\_member\\_%"}
 _ONLY_PREFIX = {"category": "request_category", "user": "engagement_member"}
 # Things only a comment or a sign-off can be about (their metadata names the type and key).
-ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section", "calc_box", "evidence_line")
+ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section", "calc_box", "evidence_line",
+                    "summary_document")
 TARGET_TYPES = ("engagement", *TARGET_KEYS, *ABOUT_ONLY_TYPES)
 _COMMENT = re.compile(r"^(comment|signoff)_")  # events about a thing named by metadata target_type/target_key
 
@@ -508,7 +509,7 @@ def needs_documents(rows: Iterable[Mapping[str, Any]]) -> bool:
 
     for r in rows:
         m = _meta(r["metadata"])
-        if m.get("document_id") or m.get("target_type") == "document" or m.get("kind") == "document":
+        if m.get("document_id") or m.get("target_type") in ("document", "summary_document") or m.get("kind") == "document":
             return True
     return False
 
@@ -594,6 +595,16 @@ def _legacy_box_label(key: Any) -> str | None:
     return methodology_rules.LEGACY_BOX_LABEL if key == methodology_rules.LEGACY_BOX else None
 
 
+_PAGES = {"methodology_review": "Methodology review", "verification": "Data point review"}
+_ACCEPT_LABELS = {"signoff_signed": "Document accepted", "signoff_cancelled": "Document Accept undone"}
+
+
+def _is_accept(meta: Mapping[str, Any]) -> bool:
+    """A summary document's Accept is stored as a sign-off event of the preparer (PRO-62)."""
+
+    return meta.get("target_type") == "summary_document" and meta.get("role") == "preparer"
+
+
 def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
     kind, key = str(meta.get("target_type") or ""), meta.get("target_key")
     if kind in ("methodology_field", "methodology_section"):
@@ -604,8 +615,10 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return _line(ctx, key)
     if kind == "evidence_line":
         return f"the supporting documents of {_line(ctx, key)}"
-    if kind == "document":
+    if kind in ("document", "summary_document"):
         return ctx.documents.get(str(key)) or DELETED
+    if kind == "page" and str(key) in _PAGES:
+        return _PAGES[str(key)]
     if kind == "request":
         return _request(ctx, key)
     return {"verification_block": "a verification block", "calc_box": "a box of a calculation line"}.get(
@@ -732,8 +745,11 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                     "comment_deleted": "deleted a comment on"}[event]
             return f"{a} {verb} {_comment_target(ctx, meta)}"
         case "signoff_signed":
-            return f"{a} signed off {_comment_target(ctx, meta)}"
+            verb = "accepted" if _is_accept(meta) else "signed off"
+            return f"{a} {verb} {_comment_target(ctx, meta)}"
         case "signoff_cancelled":
+            if _is_accept(meta):
+                return f"{a} undid the accept of {_comment_target(ctx, meta)}"
             return f"{a} cancelled the sign-off of {_comment_target(ctx, meta)}"
         case "request_created":
             return f"{a} created {ask()}"
@@ -852,6 +868,7 @@ def _target(event: str, meta: Mapping[str, Any], ctx: Context, engagement_id: st
         name = {"document": ctx.documents.get(key) or DELETED, "calc_line": _line(ctx, key),
                 "evidence_line": _line(ctx, key),
                 "methodology_field": _field({"field_id": key}),
+                "summary_document": ctx.documents.get(key) or DELETED, "page": _PAGES.get(key),
                 "request": ctx.requests.get(key) or DELETED}.get(kind)
         return {"type": kind, "id": key, **({"name": name} if name else {})}
     for kind, key in TARGET_KEYS.items():
@@ -901,7 +918,7 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
             "at": r["created_at"].isoformat(),
             "actor": actor,
             "event_type": event,
-            "label": label_for(event),
+            "label": (_ACCEPT_LABELS.get(event) if _is_accept(meta) else None) or label_for(event),
             "target": _target(event, meta, ctx, engagement_id),
             "summary": _summary(event, who, meta, ctx, automatic=automatic),
         }

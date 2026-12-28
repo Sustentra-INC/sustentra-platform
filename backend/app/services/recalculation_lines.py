@@ -659,20 +659,34 @@ class _Builder:
     def _assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         family = bucket.family
         if bucket.line is not None and bucket.line.key in self.ledger.held_lines:  # PRO-97
-            held = self._no_figure_line(bucket, share_pct, "calculation_failed")
+            held = self._held(bucket, share_pct, "calculation_failed")
             held["consolidated_share_pct"] = None  # its records' shares were never worked into one
             return held
         if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
                 family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
-            return (self._no_figure_worked if family == "stationary" else self._no_figure_line)(bucket, share_pct)
+            return (self._no_figure_worked if family == "stationary" else self._held)(bucket, share_pct)
         return self._worked(bucket, share_pct)
+
+    def _held(self, bucket: _Bucket, share_pct: float, reason: str = "") -> dict[str, Any]:
+        """A line with no figure (``_no_figure_line``) that still asks for its emission factor source where several are
+        accepted, so the source can be chosen whatever else the line waits for."""
+
+        out = self._no_figure_line(bucket, share_pct, reason)
+        if bucket.line is None or bucket.family == "stationary" or bucket.family not in ef_source.FAMILY_TABLE \
+                or self._plain is not None or self._source_pick(bucket, self._source_shown(bucket)) is None:
+            return out
+        out["ef_source"] = self._source_shown(bucket)
+        kept, out["consolidated_share_pct"] = out["consolidated_share_pct"], share_pct
+        made = self._finish(out, bucket.family, bucket, None, None)
+        made["consolidated_share_pct"] = kept
+        return made
 
     def _worked(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         """The line with its figures (``_assemble``, for a line that has them)."""
 
         family = bucket.family
         if self._scope2_lacks(family):  # R-4: the Scope 2 source has no factor for it: shown, not worked, not counted
-            return self._no_figure_line(bucket, share_pct, ef_source.NO_FACTOR)
+            return self._held(bucket, share_pct, ef_source.NO_FACTOR)
         if family == "fugitive":  # the simplified material balance of one refrigerant (``calc_trace/fugitive``)
             if self.shared(bucket) and bucket.contribs:
                 share_pct = bucket.share = self.run_share(bucket, bucket.contribs[0].sub, bucket.contribs)
@@ -1562,7 +1576,7 @@ class _Builder:
             return {"ref": self.ref, "company_terms": fugitive.company_terms_of(records), "line": out, **context}
         if family == "electricity":
             if len({r for r, _ in (rows_of or {}).values()}) > 1:  # several regions: none stands for the line
-                return context
+                return context | picked
             name = primary.sub[0] if primary is not None else (bucket.anchor or bucket.level2)
             setup = bucket.facility or self.setup_facilities.get((bucket.line.facility_id if bucket.line else None) or "") or {}
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
