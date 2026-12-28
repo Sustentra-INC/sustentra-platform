@@ -4,12 +4,16 @@
 
 No migration, no new route. **No figure moves on deploy.** Details in `verification.md`, "A line of several parts".
 
-- On a stationary or mobile line with two or more parts (a fuel in one unit), each part's input and choice ids end in its tag, the first part's too: `activity.total#natural-gas.scf`, `unit_conversion#…`, `ef.CO2#…`, `ef2.CO2#…`, `hhv#…`, `cc#…`, `equation:CO2#…`, `hhv_source#…`. The plain ids are no longer served on such a line (a `POST` to one is `404`). `share`, `gwp.<gas>` and `ef_source` are the whole line's and keep their names, as does `activity.total/<row id>`. A one-part line is unchanged. `#` is sent percent-encoded (`%23`).
+- On a stationary or mobile line with two or more parts (a fuel in one unit), each part's input and choice ids end in its tag, the first part's too: `activity.total#natural-gas.scf`, `unit_conversion#…`, `ef.CO2#…`, `ef2.CO2#…`, `hhv#…`, `cc#…`, `equation:CO2#…`, `hhv_source#…`. The plain ids are no longer served on such a line (a `POST` to one is `404`). `share`, `gwp.<gas>` and `ef_source` are the whole line's and keep their names. A Step 1 record is `activity.total#<tag>/<row id>`. A request's `inputId` takes `#`. A one-part line is unchanged. `#` is sent percent-encoded (`%23`).
 - Those inputs read `decidable: true`, take `edit`, `accept`, `reject` and `revert`, and the preview route. Line, category and Scope 1 totals follow. While a part has no figure, the line and Scope 1 have none.
 - Each part has its own heat content. The messages no longer send a part's bills to their own calculation line, except where the part can take no heat content.
 - A decision stores its part and is never used for another one. Its part gone, it is in `decisions.not_applied`; back, it applies again.
 - The workpaper export says "CH4 and N2O are not calculated for some records" (was "vehicle data missing for CH4/N2O").
 - Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
+- A decision saved before gives the figure and the status it gave, before and after any change to another input. One exception in words only: where the line's working could not be built (an equation picked on a mobile line that then got a second fuel), it now is, so the pick reads applied; the figure is the same.
+- A company value saved under the plain id stays shown, on the first part's input.
+- A mobile line of more than one fuel names the fuel in its Step 1, Step 2 and per-gas headings ("Activity data (Diesel Fuel, gal)", "CO₂ (Motor Gasoline)").
+- Category gas masses: a mobile part whose records count at different shares keeps each gas at its own records' shares.
 
 ## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
 

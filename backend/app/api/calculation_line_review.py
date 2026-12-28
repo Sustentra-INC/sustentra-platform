@@ -151,16 +151,17 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
         stream = rules.stream_of(target, target_id, side)
         held = (trace.get("held") or {}).get(stream)
         if held is not None and calc_parts.newer(held, record):
-            record = {**held, "field_id": stream}
+            record = {**held, "field_id": stream, **({"from_plain": True} if tag else {})}
         if target == rules.CHOICE:
             choice = rules.find_choice(trace, target_id)
             if choice is None:
                 raise HTTPException(status_code=404, detail="That choice is not on this line. Reload the page.")
             if part is not None:
                 choice = {**choice, "id": name}
-            return rules.decide_choice(record, choice, action, option_id=inputs.get("option_id"),
+            made = rules.decide_choice(record, choice, action, option_id=inputs.get("option_id"),
                                        reason=inputs.get("reason"), actor=actor, now=now,
                                        basis=rules.basis_of(trace, choice=choice))
+            return made if action == "revert" else rules.named(made, trace)
         found = rules.find_input(trace, target_id)
         if found is None:
             raise HTTPException(status_code=404, detail="That input is not on this line. Reload the page.")
@@ -170,11 +171,12 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
             item = {**item, "id": name.split("/", 1)[0]}
         kept = (rules.kept_changes(record, trace.get("saved_changes") or {})
                 if name == "hhv" and side == "recomputed" and action in ("accept", "edit") else None)
-        return rules.decide_input(record, item, row, side, action, value=inputs.get("value"),
+        made = rules.decide_input(record, item, row, side, action, value=inputs.get("value"),
                                   unit=inputs.get("unit"), reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
                                   basis=rules.basis_of(trace, row if row is not None else item, kept=kept),
                                   panel=str(trace.get("panel") or "") or None, switched=switched)
+        return made if action == "revert" else rules.named(made, trace)
 
     return make
 

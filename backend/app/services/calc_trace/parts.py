@@ -36,9 +36,13 @@ def is_named(record: Mapping[str, Any] | None) -> bool:
 
 
 def is_new(stream: str, record: Mapping[str, Any] | None) -> bool:
-    """Saved since parts are edited on their own: it says its part."""
+    """Decided since parts are edited on their own. What was saved before, tagged ids of the heat content's part
+    included, is read as it was read then."""
 
-    return is_named(record) or tagged(split(stream)[1])
+    if is_named(record):
+        return True
+    decision = (record or {}).get("decision") or {}
+    return tagged(split(stream)[1]) and not decision.get("basis") and decision.get("status") not in (None, "pending")
 
 
 def tagged(target_id: str) -> bool:
@@ -214,7 +218,14 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
         for input_id, item in (trace.get("inputs") or {}).items():
             if not is_parts_own(input_id):
                 own_of_line = inputs.get(input_id)
-                if own_of_line is None or (item.get("recomputed") or {}).get("status") in ("accepted", "edited"):
+                side = item.get("recomputed") or {}
+                entered = side.get("status") in ("accepted", "edited") and (input_id != "share" or bool(side.get("decision")))
+                if input_id == "share" and own_of_line is not None and not entered \
+                        and (own_of_line.get("recomputed") or {}).get("value") is not None:
+                    # the line's own share (of its facilities' shares, by what each gave), not one part's
+                    inputs[input_id] = {**{k: v for k, v in own_of_line.items() if k != "why_not"},
+                                        **{k: item[k] for k in ("decidable", "why_not") if k in item and piece.first}}
+                elif own_of_line is None or entered:
                     inputs[input_id] = item
                 elif piece.first:  # the line's own figure, open to a change wherever a part's would be
                     inputs[input_id] = {**{k: v for k, v in own_of_line.items() if k != "why_not"},
@@ -314,26 +325,29 @@ def is_gwp(stream: str) -> bool:
     return split(stream)[1].startswith("gwp.")
 
 
-def kept_by_heat(records: Mapping[str, Mapping[str, Any]]) -> set[str]:
-    """PRO-132: the changes saved before parts were named that a heat content left counting on the calculated part."""
-
-    return {str(s) for stream, r in records.items() if is_heat_stream(stream)
-            for s in sources.basis_of_decision(r).get("kept") or []}
-
-
-def without_superseded(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    """A heat content saved under the plain name, once the same part has one under its own name, is its history."""
+def as_saved(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """A part's record made from one saved under the plain name (``from_plain``) stands in its place once that older
+    decision is back, or once it is taken back: a revert gives the line exactly as it was saved."""
 
     out = dict(records)
     for stream, record in records.items():
         target, target_id, side = split(stream)
         name, tag = plain(target_id)
-        if tag and is_heat_stream(stream):
-            held = out.get(f"{target}|{name}|{side}")
-            made_for = sources.part_of(held) if held is not None else None
-            if held is not None and (made_for is None or run_tag(*made_for) == tag) and _when(record) >= _when(held):
-                del out[f"{target}|{name}|{side}"]
+        if not tag or not record.get("from_plain") or is_named(record):
+            continue
+        out.pop(stream)
+        out[f"{target}|{name}|{side}"] = {**record, "field_id": f"{target}|{name}|{side}"}
     return out
+
+
+def settled(record: Mapping[str, Any], stream: str) -> Mapping[str, Any]:
+    """A decision saved before parts were named that counts now, on the part it counts on: it was judged on the whole
+    line, so it is not judged again against the part worked alone."""
+
+    decision = record.get("decision")
+    if split(stream)[0] != "input" or not isinstance(decision, Mapping) or "basis" not in decision:
+        return record
+    return {**record, "decision": {k: v for k, v in decision.items() if k != "basis"}}
 
 
 def is_heat_stream(stream: str) -> bool:
@@ -351,13 +365,23 @@ def assigned(records: Mapping[str, Mapping[str, Any]], applied: list[dict[str, A
     every = [(s[0], s[1]) for s in subs]
     working = next((p for p in every if p != heat), every[0])
     out: dict[Part, dict[str, Mapping[str, Any]]] = {p: {} for p in every}
+    for stream, shown in records.items():  # the company's side is shown, never counted: nothing says it was applied
+        target_id, side = split(stream)[1:]
+        if side != "company":
+            continue
+        named = sources.part_of(shown)
+        for part in [p for p in every if p == named] or (every if "/" in target_id else every[:1]):
+            if not tagged(target_id) or plain(target_id.split("/", 1)[0])[1] == run_tag(*part):
+                out[part][stream] = shown
     for entry in applied:
         target, target_id = str(entry["target"]), str(entry["id"])
         stream = f"{target}|{target_id}|{entry.get('side') or ''}"
         record = records.get(stream)
         if record is None:
             continue
-        if is_heat_stream(stream):
+        if tagged(target_id):  # the heat content's part's own choice
+            held = [p for p in every if run_tag(*p) == plain(target_id)[1]]
+        elif is_heat_stream(stream):
             held = [p for p in every if p == (sources.part_of(record) or heat)] or [working]
         elif target_id.startswith("activity.total/") or (is_whole(target, target_id) and not target_id.startswith("gwp.")):
             held = every
@@ -397,7 +421,20 @@ def outcomes(worked: list[tuple[Part, list[dict[str, Any]], list[dict[str, Any]]
                 key = (str(named["target"]), str(named["id"]), str(named.get("side") or ""))
                 if key not in found or found[key].get("reason") == "not_on_this_line":
                     found[key] = named
-    return list(applied.values()), [e for k, e in refused.items() if k not in applied]
+
+    def record(key: tuple[str, str, str]) -> tuple[str, str, str]:
+        head, slash, row = key[1].partition("/")
+        return (key[0], plain(head)[0] + slash + row, key[2]) if slash else key
+
+    # a record of Step 1 is in one part whatever its id is named with: one part's "it is not on this line" says nothing
+    counted = {record(k) for k in applied}
+    said = {record(k) for k, e in refused.items() if e.get("reason") != "not_on_this_line"}
+    kept: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for key, entry in refused.items():
+        of = record(key)
+        if key not in applied and of not in counted and (entry.get("reason") != "not_on_this_line" or of not in said):
+            kept.setdefault(of, entry)
+    return list(applied.values()), list(kept.values())
 
 
 def belongs(entry: Mapping[str, Any], part: Part) -> bool:

@@ -224,3 +224,31 @@ def test_the_results_boxes_follow_a_parts_decision(tag: str, value: float) -> No
     assert boxes["results.total"] == boxes["results.sum"] == pytest.approx(total, rel=1e-12)
     terms = next(b["recomputed"]["terms"] for s in line["trace"]["steps"] for b in s["blocks"] if b["id"] == "results.total")
     assert terms[0]["operand"]["value"] == pytest.approx(line["results"]["sum_co2e_t"], rel=1e-12)
+
+
+def test_a_change_on_one_part_leaves_the_gas_masses_of_a_part_of_mixed_shares() -> None:
+    """Gasoline of two facilities (100% and 40%) in two vehicle types, beside diesel: CO2 follows each record's fuel and
+    CH4 and N2O its distance, so each gas of each part keeps its own records' shares whatever is decided."""
+
+    gasoline, diesel = "s1:mobile:motor-gasoline:company", "s1:mobile:diesel-fuel:company"
+    store = FakeStore()
+    for name, fuel, facility, gallons, vehicle in (
+            ("G1", "Motor Gasoline", "kc", 1000, "Medium- and Heavy-Duty Vehicles"),
+            ("G2", "Motor Gasoline", "stl", 500, "Passenger Cars"),
+            ("D", "Diesel Fuel", "stl", 700, "Medium- and Heavy-Duty Vehicles")):
+        record = _record("d", facility, gallons, vehicle, 2018, gallons * 10, "mi")
+        store.add_document(name, "CT-S1-MOBFUEL", [{**record, "fuel_type": (fuel, None)}])
+
+    def run(*events: dict[str, Any]) -> dict[str, Any]:
+        return EngagementRecalculationService(store, store, store).recalculate(
+            world._engagement({"facilities": world.FACILITIES}, "Equity Share"), _own,
+            {"D": {"placements": [{"from": diesel, "to": gasoline}]}}, with_traces=True, line_decisions=list(events))
+
+    before = run()
+    tag = "#diesel-fuel.gal"  # the part of one share: the other's mixed shares take no change
+    side = line_of(before, gasoline)["trace"]["inputs"][f"ef.CO2{tag}"]["recomputed"]
+    after = run(event(gasoline, f"input|ef.CO2{tag}|recomputed", "edited", side["value"], side["unit"]))
+    assert line_of(after, gasoline)["decisions"]["applied"]
+    was, now = (r["categories"]["mobile_combustion"] for r in (before, after))
+    assert now["total_mass_t"] == pytest.approx(was["total_mass_t"], rel=1e-9)
+    assert now["total_co2e"] == pytest.approx(was["total_co2e"], rel=1e-9)

@@ -144,6 +144,13 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     tags = ([run_tag(str(r["fuel"]), str(r["base_unit"])) for r in calculated]
             if len(calculated) > 1 and len(calculated) == len(runs) else None)
 
+    # PRO-128: on a mobile line of more than one fuel, each calculation's headings name its fuel
+    fuels = [str(r["fuel"]) for r in calculated] \
+        if family == "mobile" and tags is not None and len({str(r["fuel"]) for r in calculated}) > 1 else None
+
+    def of(k: int, unit: str) -> str:
+        return unit if fuels is None else f"{fuels[k]}, {unit}"
+
     def suffix(i: int) -> str:
         if tags is not None:
             return tags[i]
@@ -181,7 +188,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     # G2: the other calculations of a mixed line, each with its own Step 1 total, so Step 1 adds up to the emissions
     run_blocks: list[TraceBlock] = []
     if tags is not None:
-        step1_block.label = f"Activity data ({calculated[0]['total']['unit']})"
+        step1_block.label = f"Activity data ({of(0, calculated[0]['total']['unit'])})"
         for k, run_info in enumerate(calculated):
             members = [r for r in step1["rows"] if r.get("run") == run_info["run"] and r.get("counted_in_run") is not None]
             unit = normalise_unit(run_info["total"]["unit"])
@@ -196,14 +203,14 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
             if k == 0:
                 continue
             inputs[f"activity.total{tags[k]}"] = TraceInput(
-                f"activity.total{tags[k]}", f"Activity data ({unit})", "evidence_sum",
+                f"activity.total{tags[k]}", f"Activity data ({of(k, unit)})", "evidence_sum",
                 recomputed=Side(run_total, unit, "accepted" if run_rows else "awaiting_review",
                                 SourceRef("derived", from_=[ir.id for ir in run_rows]) if run_rows else None),
                 rows=run_rows)
             op = signed_sum([float(r["counted_in_run"]) for r in members], unit) if members else None
             if op is not None:
                 ops.verify(op, run_total)
-            run_blocks.append(TraceBlock(f"activity{tags[k]}", f"Activity data ({unit})",
+            run_blocks.append(TraceBlock(f"activity{tags[k]}", f"Activity data ({of(k, unit)})",
                                          [Column("activity", "Activity", unit, True, {"dp": 2})], recomputed=op))
 
     # --- Step 2: conversion to the factor's unit -----------------------------------------------------
@@ -233,7 +240,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         Column("converted", "Converted", to_unit, True, {"dp": 2})], recomputed=conversion, company=company_conversion)
     run_conversions: list[TraceBlock] = []  # a mixed line's other calculations, each converted from its own Step 1 total
     if tags is not None and step2.get("runs"):
-        step2_block.label = f"Conversion ({calculated[0]['total']['unit']})"
+        step2_block.label = f"Conversion ({of(0, calculated[0]['total']['unit'])})"
         for k, own in enumerate(step2["runs"]):
             if k == 0:
                 continue
@@ -246,9 +253,9 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
             ], "converted", to)
             ops.verify(op, float(own["result"]["quantity"]))
             inputs[factor_id] = TraceInput(
-                factor_id, f"Unit conversion ({unit})", "constant",
+                factor_id, f"Unit conversion ({of(k, unit)})", "constant",
                 recomputed=Side(float(own["factor"]), f"{to}/{unit}", "reference", reference_source(own.get("source"))))
-            run_conversions.append(TraceBlock(f"conversion{tags[k]}", f"Conversion ({unit})", [
+            run_conversions.append(TraceBlock(f"conversion{tags[k]}", f"Conversion ({of(k, unit)})", [
                 Column("activity", "Activity", unit), Column("factor", "Factor", f"{to}/{unit}"),
                 Column("converted", "Converted", to, True, {"dp": 2})], recomputed=op))
     distance = step2.get("distance")
@@ -292,7 +299,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
             for a, b in zip(mine, theirs, strict=True):
                 if a and b:
                     _annotate(a, b)
-            label = GAS_LABEL[gas] + (f" ({i + 1})" if i else "")
+            label = GAS_LABEL[gas] + (f" ({fuels[i]})" if fuels else f" ({i + 1})" if i else "")
             equation = line["method"]["equations"].get(gas)
             cols = _columns()
             emission_blocks.append(TraceBlock(f"emissions.{gas}{sfx}", label, cols["emissions"], recomputed=mine[0],

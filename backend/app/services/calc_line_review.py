@@ -153,6 +153,17 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
     return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
 
 
+def named(record: dict[str, Any], trace: Mapping[str, Any]) -> dict[str, Any]:
+    """PRO-128: a decision with nothing else to store (a reject, a + or −, the company's side) says its part too."""
+
+    decision = record.get("decision")
+    if not trace.get("named") or not isinstance(decision, dict) or decision.get("basis"):
+        return record
+    part = {"part": trace["part"]} if trace.get("part") else {}
+    decision["basis"] = json.dumps({**part, "named": True}, separators=(",", ":"), ensure_ascii=False)
+    return record
+
+
 def kept_changes(record: Mapping[str, Any], saved: Mapping[str, str]) -> list[str]:
     """PRO-132: the changes a heat content saved now leaves counting on the calculated part of its line, of those that do
     not say which part they are for (``saved``: stream -> when saved; all were saved before parts were stored). One made

@@ -297,3 +297,18 @@ def test_the_heat_content_of_a_line_with_a_changed_factor_can_be_changed_and_pre
         assert shown.status_code == 200, shown.text
         assert shown.json()["after"]["line_total_co2e_t"] == pytest.approx(CHANGES["ef"][4] + ONE, rel=1e-12)
         assert len(rows.events) == saved and _served(client) == before
+
+
+@pytest.mark.parametrize("name", ["gwp", "share"])
+def test_a_heat_content_taken_back_is_entered_again_after_a_whole_line_change(subpart_c: FakeStore,  # noqa: F811
+                                                                              rows: Rows, name: str) -> None:  # noqa: F811
+    _mixed(subpart_c)
+    with TestClient(app) as client:
+        key = stationary(client, "distillate")["key"]
+        assert _enter(client, key, 0.138).status_code == 200 and _change(client, key, name).status_code == 200
+        first = _served(client)[2]
+        _undo(client, key)
+        assert _served(client)[2] is None
+        again = _enter(client, key, 0.138)
+        assert again.status_code == 200, again.text
+        assert _served(client)[2] == pytest.approx(first, rel=1e-12)
