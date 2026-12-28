@@ -86,6 +86,8 @@ GHG_BILL_LABEL_RE = re.compile(
 # A workbook's column headers put the unit after the gas: "CO2e (MT)", "CO2 (tonnes)".
 GHG_TONNES_COLUMN_RE = re.compile(r"\bco[2\u2082]\s?-?\s?e(?:q)?\s*\(\s*(?:m?t|tonnes?|(?:metric\s+)?tons?)\s*\)")
 WORKBOOK_MIN_SHEETS = 3
+EMISSION_FACTOR_RE = re.compile(r"\b(?:co2e?|ch4|n2o|emissions?)\s+factors?\b")
+SUMMARY_TITLE_ROWS = 3  # where a later sheet names itself as the inventory summary
 # A fuel bill, delivery ticket or fuel log that happens to carry emissions columns is still activity data: bill
 # rows, or a quantity of fuel with its unit, keep the summary cue from outranking the fuel type.
 GHG_ACTIVITY_RE = re.compile(
@@ -413,8 +415,10 @@ class ClassificationService:
 
     @staticmethod
     def _reads_as_inventory_workbook(parser_output: dict[str, Any] | None) -> bool:
-        """A company's own GHG calculation workbook: three or more visible sheets, the first of which is the
-        inventory summary (title naming it, Scope 1 and 2, tonnes CO2e, a year) with no bill labels. Its other
+        """A company's own GHG calculation workbook: three or more visible sheets, one of which is the inventory
+        summary (title naming it, Scope 1 and 2, tonnes CO2e, a year) with no bill labels. A summary that is not
+        the first sheet (after a facility list and a sheet per source) has its title in its top rows, and counts only
+        in a workbook that also states emission factors: a fuel log with a summary tab is not one. The other
         tabs hold fuel, vehicle and refrigerant rows that are the company's calculation, not evidence."""
 
         if not isinstance(parser_output, dict):
@@ -430,11 +434,17 @@ class ClassificationService:
                     parts.append(" ".join(str(cell) for cell in row if cell is not None))
         if len(sheets) < WORKBOOK_MIN_SHEETS:
             return False
-        first = " ".join(" ".join(next(iter(sheets.values()))).lower().split())
-        return bool(
-            GHG_SUMMARY_TITLE_RE.search(first) and GHG_SCOPE_1_RE.search(first) and GHG_SCOPE_2_RE.search(first)
-            and (GHG_TONNES_RE.search(first) or GHG_TONNES_COLUMN_RE.search(first))
-            and GHG_YEAR_RE.search(first) and not GHG_BILL_LABEL_RE.search(first))
+        states_factors = bool(EMISSION_FACTOR_RE.search(" ".join(" ".join(r) for r in sheets.values()).lower()))
+        for position, rows in enumerate(sheets.values()):
+            if position and not states_factors:
+                break
+            text = " ".join(" ".join(rows).lower().split())
+            title_at = text if position == 0 else " ".join(" ".join(rows[:SUMMARY_TITLE_ROWS]).lower().split())
+            if (GHG_SUMMARY_TITLE_RE.search(title_at) and GHG_SCOPE_1_RE.search(text) and GHG_SCOPE_2_RE.search(text)
+                    and (GHG_TONNES_RE.search(text) or GHG_TONNES_COLUMN_RE.search(text))
+                    and GHG_YEAR_RE.search(text) and not GHG_BILL_LABEL_RE.search(text)):
+                return True
+        return False
 
     @staticmethod
     def _reads_as_facility_list(parser_output: dict[str, Any] | None, file_name: str = "") -> bool:

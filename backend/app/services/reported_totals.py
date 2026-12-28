@@ -947,6 +947,76 @@ def _read_facility_rows_block(table: _Table) -> TableRead | None:
     return TableRead(cells, unit, unit_text, problem, year, list(dict.fromkeys(notes)), at, year_at if cells else None, texts)
 
 
+# A summary that lists its sources beside a "Scope" column and prints "Total Scope 1" rows under them, with a gas and
+# its unit at the head of each column ("CO2 (t)", "CO2e (t)").
+_GAS_HEADER = re.compile(r"(?:total\s+)?(co2e|co2|ch4|n2o|hfcs?|pfcs?|sf6|nf3)\s*\(\s*([a-z ]+?)\s*\)", re.I)
+_TONNES_WORDS = re.compile(r"t|tonnes?|metric\s+tons?|metric\s+tonnes?", re.I)
+
+
+def _column_unit(text: str) -> tuple[str, str | None] | None:
+    """(column, unit) of a header that is a gas with its unit in brackets; None for any other header."""
+
+    match = _GAS_HEADER.fullmatch(_text(text))
+    if match is None:
+        return None
+    gas, unit = match.group(1).casefold(), match.group(2)
+    tonnes = _TONNES_WORDS.fullmatch(unit) is not None or unit == "MT"
+    if gas == "co2e":
+        return "total", "tCO2e" if tonnes else "kgCO2e" if unit.casefold() == "kg" else None
+    return gas + "s" if gas in ("hfc", "pfc") else gas, "t" if tonnes else None
+
+
+def _read_total_scope_rows_block(table: _Table) -> list[TableRead]:
+    """Only the printed "Total Scope N" rows are read, one column at a time, each with that column's unit. A total
+    that the printed rows of its scope do not add up to is not read. Empty: not that layout."""
+
+    grid, body = table.grid, table.block.body
+    scope_at = next((j for i in table.header_rows for j, c in enumerate(grid[i]) if c.casefold() == "scope"), None)
+    if scope_at is None:
+        return []
+    totals: list[tuple[int, str]] = []
+    for i in body:
+        labels, _first = _row_label(grid[i])
+        label = " ".join(c for _, c in labels)
+        if label.casefold().startswith("total "):
+            key = scope_row(label[len("total "):])
+            if key is not None:
+                totals.append((i, key))
+    if not totals:
+        return []
+    year, year_at, several = table.year()
+    if several:
+        return [_refuse(NO_YEAR_NOTE)]
+    reads: list[TableRead] = []
+    refused = False
+    for j in range(scope_at + 1, table.width):
+        header = table.column_texts(j)
+        found = _column_unit(header[0]) if header else None
+        if found is None:
+            continue
+        column, unit = found
+        cells: list[tuple[str, str, str]] = []
+        at: list[tuple[int, int]] = []
+        for i, key in totals:
+            cell = table.cell(i, j)
+            if not _figure_cell(cell):
+                continue
+            number = key[1]  # "s1", "s2_location": the scope the rows above name
+            # a part we cannot read as a number (a tiny one printed as 2.3e-05) leaves the total unchecked, not refused
+            parts = [table.cell(r, j) for r in body if r < i and table.cell(r, scope_at).casefold() == f"scope {number}"
+                     and table.cell(r, j)]
+            if parts and sum(1 for _, k in totals if k[1] == number) == 1 and not _adds_up(parts, cell):
+                refused = True
+                continue
+            cells.append((key, column, cell))
+            at.append((i, j))
+        if cells:
+            reads.append(TableRead(cells, unit, header[0] if unit else None, None, year, [], at, year_at))
+    if refused:
+        reads.append(_refuse("A Total here does not add up to its rows, so it was not read."))
+    return reads
+
+
 def read_tables(rows: Sequence[Sequence[Any]], sheet_name: str | None = None) -> list[TableRead]:
     """The tables in a grid of rows (a workbook sheet, a Textract table): each is read through its own header, and the
     columns are the same position in every row. A company workbook's layouts (scope rows by facility columns with one
@@ -968,7 +1038,10 @@ def read_tables(rows: Sequence[Sequence[Any]], sheet_name: str | None = None) ->
             reads.append(read)
             continue
         start = min([*block.captions, *block.header, *block.body])
-        reads.extend(_read_scope_rows_tables(rows[start:block.body[-1] + 1]))
+        older = _read_scope_rows_tables(rows[start:block.body[-1] + 1])
+        if not any(r.cells for r in older):
+            older = _read_total_scope_rows_block(table) or older
+        reads.extend(older)
     return reads
 
 
