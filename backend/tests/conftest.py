@@ -82,6 +82,25 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
 _TESTS = Path(__file__).parent
 _ONE_LINE_PER_FACILITY = frozenset({
     "db/test_calc_line_preview_db.py",
+    "db/test_ai_agreement_ask_db.py",
+    "db/test_ask_sustentra_db.py",
+    "db/test_consolidation_mapping_db.py",
+    "db/test_document_total_sequences_db.py",
+    "db/test_evidence_actions.py",
+    "db/test_evidence_fuels.py",
+    "db/test_evidence_general.py",
+    "db/test_evidence_scale_db.py",
+    "db/test_exact_duplicate_totals_db.py",
+    "db/test_golden_pro97_db.py",
+    "db/test_halvorsen_e2e.py",
+    "db/test_hand_supersede.py",
+    "db/test_methodology_box_actions_db.py",
+    "db/test_methodology_issues_db.py",
+    "db/test_multisite_placement_db.py",
+    "db/test_request_categories.py",
+    "db/test_request_file_placement.py",
+    "db/test_vehicle_group_ids.py",
+    "db/test_workpaper_copies.py",
     "db/test_category_lock_db.py",
     "db/test_ef_source_line_pick_db.py",
     "api/test_category_lock_api.py",
@@ -150,11 +169,10 @@ _ONE_LINE_PER_FACILITY = frozenset({
 })
 
 
-@pytest.fixture(autouse=True)
-def _one_line_per_facility(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    if (request.node.get_closest_marker("company_wide_default") or not request.path.is_relative_to(_TESTS)
-            or request.path.relative_to(_TESTS).as_posix() not in _ONE_LINE_PER_FACILITY):
-        return
+def one_line_per_facility(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every split Level 2 with no plan of its own gets one line per facility. A module-scoped world fixture calls
+    this itself: it is built before the per-test fixture below."""
+
     from backend.app.services import calculation_lines as cl
     from backend.app.services import line_plan
 
@@ -168,6 +186,14 @@ def _one_line_per_facility(request: pytest.FixtureRequest, monkeypatch: pytest.M
                  cl.facility_line(category, level2, label, f)) for f in facilities]
 
     monkeypatch.setattr(cl, "planned_lines", facility_plan)
+
+
+@pytest.fixture(autouse=True)
+def _one_line_per_facility(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if (request.node.get_closest_marker("company_wide_default") or not request.path.is_relative_to(_TESTS)
+            or request.path.relative_to(_TESTS).as_posix() not in _ONE_LINE_PER_FACILITY):
+        return
+    one_line_per_facility(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

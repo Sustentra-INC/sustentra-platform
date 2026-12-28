@@ -1226,9 +1226,7 @@ def test_a_bill_for_two_facilities_is_never_added_up(store: FakeStore) -> None:
     assert not [d for d in decisions() if d["document_total"]]
     assert co2(store, engagement_id) == total_co2(100)
     accept_values(store, 1)
-    changed = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": [
-        KENT, {"facilityId": "F2", "name": "Boise Depot"}]}})
-    assert changed.status_code == 200, changed.text
+    save_facilities(engagement_id, [KENT, {"facilityId": "F2", "name": "Boise Depot"}])
     assert co2(store, engagement_id) == total_co2(150)  # each site's own figure
     assert record_of(engagement_id)["accepted"] is not None
 
@@ -1399,12 +1397,20 @@ def two_accounts(store: FakeStore) -> str:
     return engagement_id
 
 
+def save_facilities(engagement_id: str, facilities: list[dict[str, Any]]) -> None:
+    """Setup saved with these facilities, naming the version of the list it was made from when the engagement has one."""
+
+    rev = call("GET", f"{BASE}/{engagement_id}", "a_member").json().get("facilities_rev")
+    changed = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {
+        "settings": {"facilities": facilities}, **({} if rev is None else {"facilities_rev": rev})})
+    assert changed.status_code == 200, changed.text
+
+
 def set_facilities(engagement_id: str, *accounts: list[str]) -> None:
     facilities = [{**KENT, "accountNumbers": accounts[0]}]
     if len(accounts) > 1:
         facilities.append({"facilityId": "F2", "name": "Boise Depot", "accountNumbers": accounts[1]})
-    changed = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": facilities}})
-    assert changed.status_code == 200, changed.text
+    save_facilities(engagement_id, facilities)
 
 
 def test_an_accepted_total_stops_counting_when_setup_parts_its_records(store: FakeStore) -> None:
@@ -1744,3 +1750,20 @@ def test_a_fuel_the_reviewer_typed_is_kept_when_the_accepted_record_is_edited(st
     with scoped(S1Scope.tenant(ORG_A)):
         (only,) = _service(store).reviewed_records(engagement_id, lambda record: True)
     assert only.reviewed("fuel_type") == "Kerosene" and only.reviewed("activity_quantity") == [100, 150][meters - 1]
+
+
+def test_an_accepted_total_whose_fuel_the_reviewer_typed_keeps_its_level_2(store: FakeStore) -> None:
+    """PRO-97: the read found no fuel, so only the records that count (the accepted total) name the Level 2."""
+
+    from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+    from backend.app.services import lines_before_0062
+
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{k: v for k, v in meter(quantity, number).items() if k != "fuel_type"}
+                                   for quantity, number in ((100, "GM-1"), (50.3, "GM-2"))])
+    record = record_of(engagement_id)["record"]
+    assert put(engagement_id, {**record, "fuel": "Natural gas"}).status_code == 200
+    accept(engagement_id)
+    kept = lines_before_0062.levels_of_work(
+        {}, [], [(store.documents[0], store.results[DOC], decisions(), None)], default_emission_factor_reference())
+    assert kept == ["stationary:natural-gas"]

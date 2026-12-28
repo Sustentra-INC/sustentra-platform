@@ -901,7 +901,7 @@ def _company_wide(category: str, level2: str, anchor_kind: str, plan: LinePlan |
     """Whether a Level 2 the plan does not split has one Company-wide line: all but those listed per facility
     (``split_by_documents``), plus vehicle biofuel, and never one that keeps the lines it had (``LinePlan.kept``)."""
 
-    if plan is not None and level2_id(category, level2) in plan.kept:
+    if plan is not None and plan.keeps(level2_id(category, level2)):
         return False
     return split_by_documents(category, level2) or (
         category == "biogenic" and anchor_kind in ("vehicle_group", "company"))

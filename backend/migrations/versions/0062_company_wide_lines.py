@@ -1,13 +1,16 @@
 """PRO-97: the default calculation line of a fuel or energy type becomes one Company-wide line.
 
-1. ``workpaper_items`` takes a new kind, ``line_plan`` (what Sustentra's AI read about the company's split: locations,
-   stated totals and the check; settings are returned by GET engagement, so they cannot hold it).
-2. An existing engagement keeps the lines of every Level 2 that holds reviewer work: its Level 2s are written to
-   ``settings.linesBefore0062`` (``services/lines_before_0062`` says what counts as work). Nothing a reviewer saved is
-   rewritten, so no key, figure or sign-off moves. Level 2s with no work have the Company-wide line.
+1. An existing engagement keeps the lines of every Level 2 that holds reviewer work: its Level 2s are written to the new
+   column ``engagements.lines_before_0062`` (``services/lines_before_0062`` says what counts as work). Nothing a
+   reviewer saved is rewritten, so no key, figure or sign-off moves. Level 2s with no work have the Company-wide line.
+   A column, not a setting: code from before this migration (during the deploy, or after a rollback) neither refuses
+   nor drops it. An engagement that cannot be read keeps all its lines and is named in the log.
+2. ``workpaper_items`` takes a new kind, ``line_plan`` (what Sustentra's AI read about the company's split: locations,
+   stated totals and the check; settings are returned by GET engagement, so they cannot hold it). Last, so its table is
+   locked for the shortest time.
 
-The downgrade removes the setting and the kind, and is refused while any ``line_plan`` row exists. Running the upgrade
-again writes nothing where the setting is already there. Deploy order is migrate, then swap containers.
+The downgrade drops the column and the kind, and is refused while any ``line_plan`` row exists. Running the upgrade
+again writes nothing where the list is already there. Deploy order is migrate, then swap containers.
 
 Revision ID: 0062_company_wide_lines
 Revises: 0061_ai_read_progress_ai_first
@@ -17,6 +20,7 @@ Create Date: 2026-12-27
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
@@ -25,6 +29,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "0062_company_wide_lines"
 # Re-point when another PR lands first: the head of staging when this was written.
@@ -35,7 +40,8 @@ depends_on: str | Sequence[str] | None = None
 OLD_KINDS = ("ask", "finding", "examination", "document", "methodology", "calc_line", "consolidation_map",
              "quality_resolution")
 NEW_KINDS = (*OLD_KINDS, "line_plan")
-SETTING = "linesBefore0062"
+COLUMN = "lines_before_0062"
+logger = logging.getLogger("alembic.runtime.migration")
 
 
 def _check(kinds: Sequence[str]) -> str:
@@ -64,6 +70,8 @@ def _kept(engagement_id: Any, settings: dict[str, Any], company: str | None, ref
                        if lines_before_0062.counts_as_work(kind, payload)]
     for table in ("engagement_comments", "engagement_signoffs"):
         work += [row[0] for row in _query(f"SELECT target_key FROM {table} WHERE engagement_id = CAST(:e AS uuid)", e=eid)]
+    work += lines_before_0062.task_links(
+        row[0] for row in _query("SELECT link FROM tasks WHERE engagement_id = CAST(:e AS uuid)", e=eid))
     decisions = {key: payload for kind, key, payload in items if kind == "document"}
     documents = [(row[0], row[1]) for row in _query(
         "SELECT document_id, record FROM s1_documents WHERE engagement_id = :e ORDER BY seq", e=eid)]
@@ -73,29 +81,44 @@ def _kept(engagement_id: Any, settings: dict[str, Any], company: str | None, ref
         settings, work, [(record, results[i], reviews[i], decisions.get(i)) for i, record in documents], ref, company)
 
 
+def _has_column() -> bool:
+    return bool(_query("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+                       "AND table_name = 'engagements' AND column_name = :c", c=COLUMN))
+
+
 def upgrade() -> None:
-    op.drop_constraint("ck_workpaper_items_kind", "workpaper_items", type_="check")
-    op.create_check_constraint("ck_workpaper_items_kind", "workpaper_items", _check(NEW_KINDS))
     # FORCE ROW LEVEL SECURITY applies to the owner too: without the provider flag no row would be seen.
     op.execute("SELECT set_config('app.is_provider', 'true', true)")
-    engagements = _query("SELECT id, settings, client_name FROM engagements "
-                         f"WHERE NOT jsonb_exists(coalesce(settings, '{{}}'::jsonb), '{SETTING}')")
+    there = _has_column()
+    engagements = _query("SELECT id, settings, client_name FROM engagements"
+                         + (f" WHERE {COLUMN} IS NULL" if there else ""))
+    found: list[dict[str, Any]] = []
     if engagements:
         # the deploy runs alembic from backend/, so the directory holding the ``backend`` package is not on the path
         root = str(Path(__file__).resolve().parents[3])
         if root not in sys.path:
             sys.path.append(root)
         from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+        from backend.app.services.lines_before_0062 import ALL
 
         ref = default_emission_factor_reference()
         for engagement_id, settings, company in engagements:
-            kept = _kept(engagement_id, settings or {}, company, ref)
+            try:
+                with op.get_bind().begin_nested():  # a failed statement must not end the whole migration
+                    kept = _kept(engagement_id, settings or {}, company, ref)
+            except Exception:  # one engagement must not stop the deploy; its id only, never what it holds
+                logger.error("0062: engagement %s could not be read, so it keeps all its lines", engagement_id)
+                kept = [ALL]
             if kept:
-                op.get_bind().execute(sa.text(
-                    f"UPDATE engagements SET settings = coalesce(settings, '{{}}'::jsonb) || "
-                    f"jsonb_build_object('{SETTING}', CAST(:kept AS jsonb)) WHERE id = :id"),
-                    {"kept": json.dumps(kept), "id": engagement_id})
+                found.append({"kept": json.dumps(kept), "id": engagement_id})
+    if not there:
+        op.add_column("engagements", sa.Column(COLUMN, JSONB(), nullable=True))
+    for row in found:
+        op.get_bind().execute(sa.text(
+            f"UPDATE engagements SET {COLUMN} = CAST(:kept AS jsonb) WHERE id = :id"), row)
     op.execute("SELECT set_config('app.is_provider', '', true)")
+    op.drop_constraint("ck_workpaper_items_kind", "workpaper_items", type_="check")
+    op.create_check_constraint("ck_workpaper_items_kind", "workpaper_items", _check(NEW_KINDS))
 
 
 def downgrade() -> None:
@@ -105,7 +128,7 @@ def downgrade() -> None:
         raise RuntimeError(
             f"Refusing to downgrade 0062_company_wide_lines: {found} line_plan row(s) exist in workpaper_items and the "
             "older schema cannot hold them. Export or remove them deliberately first.")
-    op.execute(f"UPDATE engagements SET settings = settings - '{SETTING}' WHERE jsonb_exists(settings, '{SETTING}')")
     op.execute("SELECT set_config('app.is_provider', '', true)")
+    op.drop_column("engagements", COLUMN)
     op.drop_constraint("ck_workpaper_items_kind", "workpaper_items", type_="check")
     op.create_check_constraint("ck_workpaper_items_kind", "workpaper_items", _check(OLD_KINDS))

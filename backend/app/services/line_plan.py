@@ -59,6 +59,9 @@ class LinePlan:
     # Level 2s that keep the lines they had before the Company-wide default (``services/lines_before_0062``)
     kept: frozenset[str] = frozenset()
 
+    def keeps(self, level2_id: str) -> bool:
+        return level2_id in self.kept or "*" in self.kept
+
     def lines_for(self, category: str, level2: str) -> tuple[PlannedLine, ...]:
         return self.levels.get(cl.level2_id(category, level2), ())
 

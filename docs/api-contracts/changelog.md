@@ -8,7 +8,8 @@
 
 ## Existing engagements keep the lines that hold reviewer work (PRO-97, 27 Dec 2026)
 
-- Migration 0062 writes `settings.linesBefore0062` (a list of `<category>:<level2>`) on each existing engagement that has reviewer work: a company figure, a factor-source pick, a line decision, a sign-off, note, finding or request naming a line, a line a reviewer made or deleted, a chosen placement or facility, or an accepted or edited value (the fuel of that document). Server-owned: a settings save keeps it and cannot write it.
+- Migration 0062 adds the column `engagements.lines_before_0062` and writes to it, for each existing engagement with reviewer work, a list of `<category>:<level2>`: a company figure, a factor-source pick, a line decision, a sign-off, note (on a line or one of its calculation boxes), finding, request or task naming a line, a line a reviewer made or deleted, a chosen placement or facility, or an accepted or edited value (the fuel of that document). The list is not part of `settings` in any request or response, so a settings save from before or after the upgrade neither drops it nor is refused for it. An engagement the migration cannot read keeps all its lines, and only its id is logged.
+- The calculation-rules version changes, so existing sign-offs read "changed since signing": two totals can differ from before: CH4 and N2O of a company-wide vehicle fuel come from each record's own vehicle data (for example one truck fuel line from 10.21 to 10.315 t CO2e), and the facility shares of PRO-121 apply record by record.
 - A Level 2 listed there keeps its lines (per facility or per vehicle group), so its keys, figures, counts and sign-offs do not change. A later line suggestion splits it like any other. Every other Level 2 has its Company-wide line.
 - Nothing saved is rewritten (this replaces the earlier plan to move saved document placements onto the company line).
 

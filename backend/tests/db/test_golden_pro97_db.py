@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from backend.app.core.config import get_settings
+from backend.tests.conftest import one_line_per_facility
 from backend.tests import pro97_golden_support as golden
 from backend.tests.db import _halvorsen_world as halvorsen
 
@@ -44,6 +45,7 @@ def world() -> Iterator[dict[str, Any]]:
     patch = pytest.MonkeyPatch()
     for name in ("ANTHROPIC_API_KEY", "AI_API_KEY"):
         patch.delenv(name, raising=False)
+    one_line_per_facility(patch)  # the expectations here are of one line per facility
     patch.setenv("AI_SUGGESTIONS_ENABLED", "false")
     patch.setenv("TEXTRACT_ENABLED", "false")
     get_settings.cache_clear()

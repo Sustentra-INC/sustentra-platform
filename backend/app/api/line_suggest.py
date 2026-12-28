@@ -161,6 +161,8 @@ async def _protected(db: AsyncSession, engagement: Mapping[str, Any],
     for table in ("engagement_comments", "engagement_signoffs"):
         work += (await db.execute(text(f"SELECT target_key FROM {table} WHERE engagement_id = :eid"),
                                   {"eid": eid})).scalars().all()
+    work += work_rules.task_links((await db.execute(
+        text("SELECT link FROM tasks WHERE engagement_id = :eid"), {"eid": eid})).scalars().all())
     decisions = {key: payload for kind, key, payload in items if kind == "document"}
     documents = await run_in_threadpool(_documents, str(eid), sees, decisions)
     return set(await run_in_threadpool(
@@ -221,7 +223,8 @@ async def run_suggestion(sessions: async_sessionmaker[AsyncSession], org_id: Any
                     stored = locked.get("settings") or {}
                     protected = await _protected(db, locked, caller.can_see)
                     if automatic:
-                        protected |= line_plan.read_plan(stored).kept
+                        kept = line_plan.read_plan(stored)
+                        protected |= {key for key in result.levels if kept.keeps(key)}
                     kept_lines = len(protected & set(result.levels))
                     plan = merged_plan(stored, result, read, protected, run_id, review.stamp(review._now()))
                     await engagement_service.update_engagement(

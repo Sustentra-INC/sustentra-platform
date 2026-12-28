@@ -91,13 +91,11 @@ SETTINGS_KEYS = frozenset(
         # PRO-97: the keys of deleted lines a reviewer had named, so none is given out again. Written only by the
         # Evidence actions.
         "retiredLineKeys",
-        # PRO-97: the Level 2s of an existing engagement that keep their lines. Written only by migration 0062.
-        "linesBefore0062",
     }
 )
 # Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories",
-                         "facilityShares", "facilityList", "calculationLines", "retiredLineKeys", "linesBefore0062")
+                         "facilityShares", "facilityList", "calculationLines", "retiredLineKeys")
 MAX_SETTINGS_BYTES = 64 * 1024
 # PRO-121: the facility list and the reviewer's edits of the suggested one each have their own cap, apart from the 64 KB.
 FACILITY_SETTINGS = ("facilities", facility_list.DRAFT_KEY)
@@ -207,6 +205,8 @@ def _out(row: dict[str, Any]) -> "EngagementResponse":
     """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
 
     settings = present_settings(row.get("settings"), row["id"])
+    if settings:
+        settings = {k: v for k, v in settings.items() if k != engagement_service.LINES_BEFORE}
     missing = row.get("reporting_period_start") is None or row.get("reporting_period_end") is None
     open_items = [{"code": "reporting_period_missing", "message": PERIOD_REQUIRED_MESSAGE}] if missing else []
     return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items,

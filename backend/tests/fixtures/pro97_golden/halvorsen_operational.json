@@ -669,9 +669,9 @@
      "equations": {},
      "flags": {},
      "mass_t": {
-      "CH4": 0.0,
+      "CH4": null,
       "CO2": 96.57246936,
-      "N2O": 0.0
+      "N2O": null
      },
      "steps": {
       "0": {
@@ -692,9 +692,9 @@
      "equations": {},
      "flags": {},
      "mass_t": {
-      "CH4": 0.0,
+      "CH4": null,
       "CO2": 6.612788700000001,
-      "N2O": 0.0
+      "N2O": null
      },
      "steps": {
       "0": {
@@ -738,68 +738,26 @@
      "result": 103.18525806
     },
     "2": {
-     "inputs": {
-      "Diesel Fuel": {
-       "source": null,
-       "value": 0.0
-      },
-      "Motor Gasoline": {
-       "source": null,
-       "value": 0.0
-      }
-     },
-     "result": 0.0
+     "inputs": {},
+     "result": null
     },
     "3": {
-     "inputs": {
-      "GWP": {
-       "value": 28.0
-      },
-      "mass": {
-       "source": null,
-       "value": 0.0
-      }
-     },
-     "result": 0.0
+     "inputs": {},
+     "result": null
     },
     "4": {
-     "inputs": {
-      "Diesel Fuel": {
-       "source": null,
-       "value": 0.0
-      },
-      "Motor Gasoline": {
-       "source": null,
-       "value": 0.0
-      }
-     },
-     "result": 0.0
+     "inputs": {},
+     "result": null
     },
     "5": {
-     "inputs": {
-      "GWP": {
-       "value": 265.0
-      },
-      "mass": {
-       "source": null,
-       "value": 0.0
-      }
-     },
-     "result": 0.0
+     "inputs": {},
+     "result": null
     },
     "6": {
      "inputs": {
-      "CH4": {
-       "source": null,
-       "value": 0.0
-      },
       "CO2": {
        "source": null,
        "value": 103.18525806
-      },
-      "N2O": {
-       "source": null,
-       "value": 0.0
       }
      },
      "result": 103.18525806
@@ -807,14 +765,14 @@
    },
    "total_co2e": 103.18525806,
    "total_co2e_t": {
-    "CH4": 0.0,
+    "CH4": null,
     "CO2": 103.18525806,
-    "N2O": 0.0
+    "N2O": null
    },
    "total_mass_t": {
-    "CH4": 0.0,
+    "CH4": null,
     "CO2": 103.18525806,
-    "N2O": 0.0
+    "N2O": null
    }
   },
   "purchased_electricity_location_based": {
@@ -2319,16 +2277,16 @@
    "counts_toward": "mobile",
    "facility_id": null,
    "gas_co2e_t": {
-    "CH4": 0.0,
+    "CH4": null,
     "CO2": 96.57246936,
-    "N2O": 0.0
+    "N2O": null
    },
    "label": "Diesel trucks",
    "level2": "Diesel Fuel",
    "mass_t": {
-    "CH4": 0.0,
+    "CH4": null,
     "CO2": 96.57246936,
-    "N2O": 0.0
+    "N2O": null
    },
    "share_adjusted": null,
    "share_pct": 100.0,
@@ -2345,16 +2303,16 @@
    "counts_toward": "mobile",
    "facility_id": null,
    "gas_co2e_t": {
-    "CH4": 0.0,
+    "CH4": null,
     "CO2": 6.612788699999999,
-    "N2O": 0.0
+    "N2O": null
    },
    "label": "Gasoline trucks",
    "level2": "Motor Gasoline",
    "mass_t": {
-    "CH4": 0.0,
+    "CH4": null,
     "CO2": 6.612788699999999,
-    "N2O": 0.0
+    "N2O": null
    },
    "share_adjusted": null,
    "share_pct": 100.0,

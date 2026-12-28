@@ -180,11 +180,10 @@ def test_a_level_2_with_reviewer_work_keeps_its_lines_on_a_later_run(ai: FakeCli
 def test_an_automatic_run_never_moves_a_level_2_an_existing_engagement_keeps(ai: FakeClient) -> None:
     eid = new_engagement()
     put_document(eid, "DOC-1")
-    asyncio.run(_admin("UPDATE engagements SET settings = settings || jsonb_build_object('linesBefore0062', "
-                       "jsonb_build_array($2::text)) WHERE id = $1", eid, GAS))
+    asyncio.run(_admin("UPDATE engagements SET lines_before_0062 = jsonb_build_array($2::text) WHERE id = $1", eid, GAS))
     assert automatic(eid) == "ok"
     assert GAS not in stored(eid)["calculationLines"]["levels"]
-    assert stored(eid)["linesBefore0062"] == [GAS]
+    assert "linesBefore0062" not in stored(eid)  # its own column: saving the plan neither copies nor drops it
 
 
 def test_the_switch_off_a_foreign_document_and_a_failed_read_write_no_plan(ai: FakeClient) -> None:

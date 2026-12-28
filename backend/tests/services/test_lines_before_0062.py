@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services import calculation_lines as cl
 from backend.app.services import lines_before_0062 as before
+from backend.app.services.comment_service import box_prefix
 from backend.app.services.line_plan import read_plan
 from backend.tests import pro97_before_0062 as scenes
 
@@ -103,3 +105,14 @@ def test_a_retracted_accept_and_a_suggestion_are_no_work() -> None:
     assert not before.chosen_by_a_person({"documentId": "D", "placements": []}, reviews)
     assert before.chosen_by_a_person(None, reviews[:1])
     assert before.chosen_by_a_person({"placedOn": {GAS: "x"}}, [])
+
+
+@pytest.mark.parametrize("work", ["note_on_a_box", "task"])
+def test_a_note_on_a_calculation_box_and_a_task_about_a_line_are_work(work: str) -> None:
+    scenario = SCENARIOS["no_work"]
+    store = scenario["store"]
+    documents = [(d, store.results[d["document_id"]], store.reviews[d["document_id"]], None) for d in store.documents]
+    named = {"note_on_a_box": [f"{box_prefix(scenes.ELEC_KC)}:total.CO2"],
+             "task": before.task_links([f"/?view=schedule&e=ENG-1&line={quote(scenes.ELEC_KC, safe='')}", None])}[work]
+    assert before.levels_of_work(scenario["settings"], named, documents,
+                                 default_emission_factor_reference()) == [ELEC]
