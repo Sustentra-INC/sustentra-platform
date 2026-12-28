@@ -977,6 +977,11 @@ class _Builder:
         assert bucket.line is not None
         held = (self.line_decisions, self.proposal, self._forced_records, self._plain)
         counted, asked = len(self.decided), len(self.needs_input)
+        inputs, key = self.inputs, bucket.line.key
+        # the company's activity and total are the whole line's: no part is compared with them
+        self.inputs = replace(inputs,
+                              reported_lines={k: v for k, v in inputs.reported_lines.items() if k != key},
+                              reported_activity={k: v for k, v in inputs.reported_activity.items() if k != key})
         alone = replace(bucket, contribs=[c for c in bucket.contribs if c.sub == sub],
                         groups={k: v for k, v in bucket.groups.items() if k == sub})
         self.line_decisions = {**held[0], bucket.line.key: cast("dict[str, dict[str, Any]]", dict(records))}
@@ -986,6 +991,7 @@ class _Builder:
             made = self._plain[0] if self._plain else None
         finally:
             self.line_decisions, self.proposal, self._forced_records, self._plain = held
+            self.inputs = inputs
             del self.decided[counted:], self.needs_input[asked:]
         if made is not None:  # a mobile part's records at each share, for its gas masses (CH4 and N2O follow distance)
             self._by_share[sub] = list(self.run_shares.get(id(made[0]), ()))

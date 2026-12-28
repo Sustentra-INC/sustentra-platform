@@ -12,6 +12,7 @@ No migration, no new route. **No figure moves on deploy.** Details in `verificat
 - Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
 - A decision saved before gives the figure and the status it gave, before and after any change to another input. One exception in words only: where the line's working could not be built (an equation picked on a mobile line that then got a second fuel), it now is, so the pick reads applied; the figure is the same.
 - A company value saved under the plain id stays shown, on the first part's input.
+- The company's activity and total for a line of several parts are compared with the line only, never with one part. While one part is calculated, it is compared as before.
 - A mobile line of more than one fuel names the fuel in its Step 1, Step 2 and per-gas headings ("Activity data (Diesel Fuel, gal)", "CO₂ (Motor Gasoline)").
 - Category gas masses: a mobile part whose records count at different shares keeps each gas at its own records' shares.
 

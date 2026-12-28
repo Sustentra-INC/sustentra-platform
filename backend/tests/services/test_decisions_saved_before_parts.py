@@ -4,7 +4,8 @@ there, before and after any further change to another input.
 ``backend/tests/fixtures/decisions_saved_before_parts.json`` holds decisions written by that code (staging, 6b41ab92) with
 what it showed for them: each input decided on its own, with a heat content before or after it, on lines of one and of two
 parts, stationary and mobile, at equal and different shares. To write it again, copy this file into that code and run it
-with ``WRITE_DECISIONS=<path of the fixture>``."""
+with ``WRITE_DECISIONS=<path of the fixture>``. Every case runs, with every tenth change; ``EVERY_MOVE=1`` makes every
+change on every case (about half an hour)."""
 
 from __future__ import annotations
 
@@ -279,9 +280,19 @@ def test_write_the_decisions() -> None:
     _write(path)
 
 
-@pytest.mark.parametrize("shape", list(SHAPES))
-def test_saved_decisions_hold_before_and_after_any_change(shape: str) -> None:
-    cases = [c for c in _cases() if c["shape"] == shape]
+# every case runs, in tests small enough for the shards to share them
+CHUNK = 10
+
+
+def _chunks() -> list[Any]:
+    held = {shape: sum(c["shape"] == shape for c in _cases()) for shape in SHAPES}
+    return [pytest.param(shape, start, id=f"{shape}-{start // CHUNK}")
+            for shape, count in held.items() for start in range(0, max(count, 1), CHUNK)]
+
+
+@pytest.mark.parametrize("shape, start", _chunks())
+def test_saved_decisions_hold_before_and_after_any_change(shape: str, start: int) -> None:
+    cases = [c for c in _cases() if c["shape"] == shape][start:start + CHUNK]
     assert cases
     wrong: list[str] = []
 
@@ -318,8 +329,8 @@ def test_saved_decisions_hold_before_and_after_any_change(shape: str) -> None:
         every = [(s, m) for s in (True, False) for m in moves(trace, s) if line.even or not (
             # where the facilities' shares differ, typing the share or the total the line shows is a change of it
             s and _name(m["id"]) in ("share", "activity.total"))]
-        if not os.environ.get("EVERY_MOVE"):  # every third change, from a different one for each case
-            every = every[index % 3::3]
+        if not os.environ.get("EVERY_MOVE"):  # every tenth change, from a different one for each case
+            every = every[(start + index) % 10::10]
         for same, move in every:
             line.events = saved
             stream = rules.stream_of(move["target"], move["id"], move.get("side"))

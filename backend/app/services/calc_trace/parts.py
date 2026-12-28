@@ -9,6 +9,7 @@ before is read as before. The consolidated share, a GWP and the emission factor 
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from collections.abc import Mapping
@@ -202,6 +203,26 @@ class Piece:
     first: bool
 
 
+def _against(node: dict[str, Any] | None, theirs: Mapping[str, Any] | None) -> None:
+    """``difference`` and ``differs`` on a figure beside the company's, as ``_line`` writes them."""
+
+    value, given = (node or {}).get("value"), (theirs or {}).get("value")
+    if node is not None and isinstance(value, (int, float)) and isinstance(given, (int, float)):
+        node["difference"] = value - given
+        node["differs"] = ops.differs(value - given, value)
+
+
+def _compared(mine: Mapping[str, Any] | None, theirs: Mapping[str, Any]) -> None:
+    """A part's equation beside the company's of the whole line: one part is calculated, and the company's is compared
+    with it as on a line of one part."""
+
+    if mine is None:
+        return
+    _against(mine.get("result"), theirs.get("result"))
+    for term, other in zip(mine.get("terms") or [], theirs.get("terms") or [], strict=False):
+        _against(term.get("operand"), other.get("operand"))
+
+
 def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
     """The whole line's trace with each part's inputs, choices and boxes in place, each named with its part. The
     Results boxes stay the whole line's (``total_up``)."""
@@ -234,7 +255,12 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
             item = {**item, "id": f"{input_id}{tag}"}
             theirs = given.get(input_id) if piece.first else None
             if theirs is not None and theirs.get("company") is not None:
-                item.update({k: theirs[k] for k in ("company", "difference", "differs") if k in theirs})
+                item["company"] = theirs["company"]
+                value = (item.get("recomputed") or {}).get("value")
+                given_value = theirs["company"].get("value")
+                if "difference" in theirs and isinstance(value, (int, float)) and isinstance(given_value, (int, float)):
+                    item["difference"] = value - given_value
+                    item["differs"] = ops.differs(value - given_value, value)
             inputs[f"{input_id}{tag}"] = item
         choices += [{**c, "id": f"{c['id']}{tag}"} for c in trace.get("choices") or [] if c["id"] != sources.CHOICE_ID]
         boxes = {b["id"]: (b["id"] if b["id"] == "conversion" and piece.first else f"{b['id']}{piece.box_tag}")
@@ -261,6 +287,9 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
                 made["company"] = _renamed(own.get("company"), tag, {})
                 if made["company"] is None:
                     del made["company"]
+                else:
+                    made["recomputed"] = copy.deepcopy(made["recomputed"])
+                    _compared(made["recomputed"], made["company"])
                 held[at] = {k: v for k, v in made.items() if v is not None}
     whole["inputs"], whole["choices"], whole["blocking"] = inputs, choices, blocking
     whole["flags"] = sorted({*whole.get("flags", []), *(f for p in pieces for f in p.trace.get("flags", []))})

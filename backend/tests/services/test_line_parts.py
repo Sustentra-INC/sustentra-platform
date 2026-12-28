@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from backend.app.services.calc_trace import parts
+from backend.app.services.company_column import company_side
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.methodology_gate_support import ef_accepted
 from backend.tests.services import test_golden_pro97 as world
@@ -252,3 +253,71 @@ def test_a_change_on_one_part_leaves_the_gas_masses_of_a_part_of_mixed_shares() 
     was, now = (r["categories"]["mobile_combustion"] for r in (before, after))
     assert now["total_mass_t"] == pytest.approx(was["total_mass_t"], rel=1e-9)
     assert now["total_co2e"] == pytest.approx(was["total_co2e"], rel=1e-9)
+
+
+def _compared_with(value: Any, path: str = "") -> list[str]:
+    """Every company figure and difference under a line, by where it is."""
+
+    if isinstance(value, dict):
+        return [p for k, v in value.items() for p in (
+            [f"{path}.{k}={v}"] if k in ("company", "difference", "differs") and v is not None
+            else _compared_with(v, f"{path}.{v.get('id') if isinstance(v, dict) and v.get('id') else k}"))]
+    if isinstance(value, list):
+        return [p for i, v in enumerate(value)
+                for p in _compared_with(v, f"{path}[{v.get('id', i) if isinstance(v, dict) else i}]")]
+    return []
+
+
+def _two_gases() -> FakeStore:
+    store = FakeStore()
+    for name, quantity, unit in (("H", 2500, "MMBtu"), ("S", 100000, "scf")):
+        store.add_document(name, "CT-S1-FUELQTY", [{**_gas(quantity, "2025-01-01", "2025-12-31"),
+                                                    "activity_quantity": (quantity, unit),
+                                                    "activity_unit": (unit, None)}])
+    return store
+
+
+def _gasoline_and_diesel() -> FakeStore:
+    store = FakeStore()
+    for name, fuel, gallons in (("G", "Motor Gasoline", 1000), ("D", "Diesel Fuel", 500)):
+        record = _record("d", "kc", gallons, "Passenger Cars", 2018, gallons * 10, "mi")
+        store.add_document(name, "CT-S1-MOBFUEL", [{**record, "fuel_type": (fuel, None)}])
+    return store
+
+
+@pytest.mark.parametrize("how", ["workbook", "setup"])
+@pytest.mark.parametrize("family, key, unit, company", [
+    ("gas", "s1:stationary:natural-gas:company", "MMBtu", 2602.6),
+    ("mobile", "s1:mobile:motor-gasoline:company", "gal", 5000),
+])
+def test_the_companys_figure_for_the_whole_line_is_compared_with_no_part(family: str, key: str, unit: str,
+                                                                         company: float, how: str) -> None:
+    """A line of two calculated parts: the company's activity and total are the line's, so no part says it differs from
+    them, in the response or its panel, before or after a part is changed."""
+
+    store = _two_gases() if family == "gas" else _gasoline_and_diesel()
+
+    def run(*events: dict[str, Any]) -> dict[str, Any]:
+        settings: dict[str, Any] = {"facilities": world.FACILITIES}
+        if how == "setup":
+            settings["recalculation"] = {"reported_activity": {key: {"quantity": company, "unit": unit}},
+                                         "reported_lines": {key: 200.0}}
+        engagement = world._engagement(settings, None)
+        if how == "workbook":
+            engagement[company_side.ATTACHED] = [
+                {"target": "company", "line_key": key, "target_id": target,
+                 "record": {"decision": {"status": "edited", "value": value, "unit": of}}}
+                for target, value, of in (("activity.total", company, unit), ("total", 200.0, "t CO2e"))]
+        moved = {"D": {"placements": [{"from": "s1:mobile:diesel-fuel:company", "to": key}]}} if family == "mobile" else {}
+        return EngagementRecalculationService(store, store, store).recalculate(
+            engagement, _own, moved, with_traces=True, line_decisions=list(events))
+
+    line = line_of(run(), key)
+    named = sorted(i for i in line["trace"]["inputs"] if i.startswith("ef.CO2#"))
+    assert len(named) == 2 and line["reported_total_co2e_t"] == 200.0
+    side = line["trace"]["inputs"][named[0]]["recomputed"]
+    changed = line_of(run(event(key, f"input|{named[0]}|recomputed", "edited", side["value"] * 1.1, side["unit"])), key)
+    for made in (line, changed):
+        assert _compared_with(made) == []
+        assert made["reported_total_co2e_t"] == 200.0
+        assert made["difference_t"] == pytest.approx(made["results"]["total_co2e_t"] - 200.0)
