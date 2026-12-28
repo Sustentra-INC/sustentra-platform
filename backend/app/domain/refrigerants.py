@@ -69,7 +69,7 @@ _SHORTHAND = re.compile(r"(?<![a-z0-9])(?:r|hfc|hcfc|cfc|hfo)[- ]?\d{2,4}[a-z]{0
 # A gas named only as the one being replaced ("R-404A replaces R-22") is not part of the record.
 _OLD_GAS = r"(?:(?:r|refrigerant|freon|hfc|hcfc|cfc|halon)[- ]?\d{2,4}[a-z]{0,3}|sf6|nf3|co2)(?![a-z0-9])"
 _REPLACED = re.compile(rf"(?<![a-z0-9])(?:(?:replaces|replacement for|retrofit from|formerly)\s+{_OLD_GAS}"
-                       rf"|{_OLD_GAS}\s+replacement(?![a-z]))")
+                       rf"|{_OLD_GAS}\s+replacement(?=\s*[:)]))")
 
 
 @dataclass(frozen=True)

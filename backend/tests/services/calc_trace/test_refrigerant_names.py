@@ -27,8 +27,17 @@ ONE_GAS = [
     ("R-404A replaces R-22", "R-404A", "blend"), ("R-404A (replacement for R-22)", "R-404A", "blend"),
     ("R-407C (R-22 replacement)", "R-407C", "blend"), ("R-134a (retrofit from R-12)", "HFC-134a", "hfc"),
     ("R-404A, formerly R-22", "R-404A", "blend"),
+    # "replacement" followed by "for" names the old gas after it, not before it
+    ("R-404A replacement for R-22", "R-404A", "blend"), ("R-407C replacement for R-22", "R-407C", "blend"),
+    ("R-410A replacement for R-22 system", "R-410A", "blend"),
+    ("HFC-134a replacement for R-12", "HFC-134a", "hfc"), ("SF6 replacement for R-22", "SF6", "sf6"),
+    ("R-22 replacement: R-407C", "R-407C", "blend"),
+    ("R-508B (HFC-23/PFC-116)", "R-508B", "blend"), ("R-407C (R-32/125/134a)", "R-407C", "blend"),
+    ("R-402A (R-125/R-290/R-22)", "R-402A", "blend"), ("R-417A (R-125/R-134a/butane)", "R-417A", "blend"),
+    ("R-466A (R-32/R-125/R-13I1)", "R-466A", "blend"), ("FM-200 (HFC-227ea)", "HFC-227ea", "hfc"),
+    ("HCFC-22 (R-22)", "HCFC-22", "hcfc"),
 ]
-OUTSIDE = ["R-22/CFC-12", "R-290/R-600a"]
+OUTSIDE = ["R-22/CFC-12", "R-290/R-600a", "CFC-12 / HCFC-22"]
 # (the name written, the parts that rule out one entered GWP)
 MIXTURES = [
     ("R-22/R-410A", ("HCFC-22",)), ("HCFC-22/HFC-134a", ("HCFC-22",)), ("R-290/HFC-134a", ("R-290 (propane)",)),
@@ -38,6 +47,11 @@ MIXTURES = [
     # a part outside the seven rules out one entered GWP whatever stands beside it
     ("R-22/CO2", ("HCFC-22",)), ("SF6 / R-22", ("HCFC-22",)), ("R-12 / SF6", ("CFC-12",)),
     ("CO2/propane", ("R-290 (propane)",)), ("R-22 replaced with R-407C", ("HCFC-22",)),
+    ("R-22 system, R-407C replacement refrigerant added", ("HCFC-22",)), ("R-22 / R-410A replacement", ("HCFC-22",)),
+    ("R-22 recovered; R-410A replacement charge", ("HCFC-22",)),
+    ("R-407C system, R-22 replacement charge added", ("HCFC-22",)),
+    ("Halon 1301 / FM-200", ("Halon 1301",)), ("R-502/R-404A", ("R-502",)), ("R-407A/R-407F", ()),
+    ("HFC-134a and HFO-1234yf", ()),
 ]
 # (name, staging's AR5 t CO2e for 1,000 lb, staging's line key): every name in the repo's fixtures and the review's
 # examples that staging read as one HFC, PFC, SF6, NF3 or listed blend and had a figure for.
@@ -88,6 +102,14 @@ AS_ON_STAGING = [
     ('R-404A, formerly R-22', 1788.51471491, 's1:fugitive:r-404a:fac-kc01'),
     ('R-407C (R-22 replacement)', 736.63400888, 's1:fugitive:r-407c:fac-kc01'),
     ('R-134a (retrofit from R-12)', 589.670081, 's1:fugitive:hfc-134a:fac-kc01'),
+    ('R-404A replacement for R-22', 1788.51471491, 's1:fugitive:r-404a:fac-kc01'),
+    ('R-407C replacement for R-22', 736.63400888, 's1:fugitive:r-407c:fac-kc01'),
+    ('R-410A replacement for R-22 system', 872.71171988, 's1:fugitive:r-410a:fac-kc01'),
+    ('HFC-134a replacement for R-12', 589.670081, 's1:fugitive:hfc-134a:fac-kc01'),
+    ('SF6 replacement for R-22', 10659.420695, 's1:fugitive:sf6:fac-kc01'),
+    ('R-407C (R-32/125/134a)', 736.63400888, 's1:fugitive:r-407c:fac-kc01'),
+    ('R-402A (R-125/R-290/R-22)', 862.7326877400001, 's1:fugitive:r-402a:fac-kc01'),
+    ('FM-200 (HFC-227ea)', 1519.5344395, 's1:fugitive:hfc-227ea:fac-kc01'),
     ('R-424A', 1407.95071648, 's1:fugitive:r-424a:fac-kc01'),
     ('R-508A', 5264.84663859, 's1:fugitive:r-508a:fac-kc01'),
     ('SF6', 10659.420695, 's1:fugitive:sf6:fac-kc01'),
@@ -124,7 +146,11 @@ def test_the_ar5_figure_and_line_key_are_stagings(written: str, total: float, ke
 @pytest.mark.parametrize("written,part", [("R-22/R-410A", "HCFC-22"), ("HCFC-22/HFC-134a", "HCFC-22"),
                                           ("R-22/CO2", "HCFC-22"), ("SF6 / R-22", "HCFC-22"),
                                           ("R-12 / SF6", "CFC-12"), ("CO2/propane", "R-290 (propane)"),
-                                          ("R-22 replaced with R-407C", "HCFC-22")])
+                                          ("R-22 replaced with R-407C", "HCFC-22"),
+                                          ("R-22 system, R-407C replacement refrigerant added", "HCFC-22"),
+                                          ("R-22 / R-410A replacement", "HCFC-22"),
+                                          ("R-22 recovered; R-410A replacement charge", "HCFC-22"),
+                                          ("R-407C system, R-22 replacement charge added", "HCFC-22")])
 def test_an_entered_gwp_is_not_counted_where_a_part_is_outside_scope(written: str, part: str) -> None:
     asked = run((written, KC_PLANT))
     [item] = [n for n in asked["needs_input"] if n["key"] == written.upper()]
