@@ -711,6 +711,19 @@ def test_a_save_from_a_page_opened_before_a_re_read_stays_with_its_row_at_the_ne
     assert _quantities(_latest(before, after), named) == _quantities(_latest(before, after), old_page)
 
 
+def test_a_header_value_saved_from_an_old_page_stays_with_its_record_at_the_next_read() -> None:
+    before, after = _headed([NORTH[0], *SOUTH]), _headed([*NORTH, *SOUTH])
+    for read, months in ((before, "AEF"), (after, "ABEF")):  # each record's own key; South's fuel cell is B1 for both
+        for item in read:
+            item["record_key"] = item["source_reference"]["record_key"] = f"r{item['record_index']}:{months[item['record_index'] - 1]}"
+    reviews = _decide(before, "edited", record=3, fields=("fuel_type",), value="diesel")  # South's second month
+    for decision in reviews:
+        decision["reviewed_at"] = "2025-06-02T00:00:00+00:00"  # after the second read was stored, with no read_at
+    for reads in ((before, after), (before, after, after)):
+        fuels = {i: f["fuel_type"].value for i, f in _fields(_latest(*reads), reviews).items()}
+        assert fuels == {1: None, 2: None, 3: None, 4: "diesel"}, len(reads)
+
+
 def test_on_one_stored_read_an_older_decision_was_made_on_it() -> None:
     items = _sheets([*NORTH, *SOUTH], period=True)
     reviews = _edit(items, 2, 99.0)
