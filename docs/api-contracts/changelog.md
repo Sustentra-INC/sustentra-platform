@@ -1,12 +1,10 @@
 # Changelog
 
-## Accepted sources that cannot be read, initials on notes, and screen wording (flags 41 to 43, 65 and 67, 28 Dec 2026)
+## Accepted sources that cannot be read (flag 65, 28 Dec 2026)
 
 No migration or new route. **No figure or count moves.**
 
 - An accepted emission factor source that is not read stays held as before. `methodology_gate` gains `unread` (`{"ef_source_s1": "…"}`, only when there is one), and that sentence replaces "Awaiting Accept …" in `messages`, each category, the lines and the workpaper: the source is not one Sustentra has, its year is unclear, or it is not clear which source is meant.
-- Comments gain `author_initials` (see `comments-and-signoff.md`).
-- Screen wording: "Organizational boundary approach"; the Evidence tree names each category's own Level 2; messages about facilities point to Methodology review, not Setup.
 
 ## Green-e is read only from the residual mix's own name (28 Dec 2026)
 
