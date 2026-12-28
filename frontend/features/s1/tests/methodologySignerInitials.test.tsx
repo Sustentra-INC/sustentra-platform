@@ -1,0 +1,43 @@
+/* @vitest-environment jsdom */
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Flag 98: "Accepted by" on Methodology facts shows the person's initials, as records and value cards do.
+
+import { FieldRow, SignerTeamContext } from "../components/BackendMethodologyReview";
+import type { CatalogField, MethodologyRecord } from "../api/methodologyReview";
+
+afterEach(cleanup);
+
+const TEAM = [
+  { name: "Tara Hill", login: "tara@acme.test", initials: "TXH" },
+  { name: "Sam Park", login: "sam@acme.test" },
+] as never;
+
+const def = { fieldId: "consolidation_approach", group: "boundary", label: "Consolidation approach", kind: "enum", allowed: ["Operational Control"] } as unknown as CatalogField;
+
+function show(by: { name: string; login: string }, layout: "list" | "table" = "list", status = "accepted") {
+  const record = { fieldId: def.fieldId, suggestion: null, decision: { status, value: "Operational Control", by, at: "2026-11-02T10:00:00Z" }, history: [] } as unknown as MethodologyRecord;
+  const row = (r: MethodologyRecord, at: "list" | "table") => <FieldRow layout={at} engagementId="e1" def={def} record={r} busy={false} entitiesNamed={false} onAct={vi.fn()} onOpenDocument={vi.fn()} />;
+  render(
+    <SignerTeamContext.Provider value={TEAM}>
+      {layout === "list" ? <ul>{row(record, layout)}</ul> : <table>{row(record, layout)}</table>}
+    </SignerTeamContext.Provider>
+  );
+}
+
+describe("who accepted a Methodology fact", () => {
+  it.each([
+    ["a member with initials in Setup", { name: "Tara Hill", login: "tara@acme.test" }, "TXH"],
+    ["a member without them", { name: "Sam Park", login: "sam@acme.test" }, "SP"],
+    ["a removed member", { name: "Gone Person", login: "gone.person@acme.test" }, "GP"],
+  ])("shows initials for %s", (_case, by, initials) => {
+    show(by);
+    expect(screen.getByText(new RegExp(`Accepted by ${initials}\\b`))).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(by.name))).toBeNull();
+    cleanup();
+    show(by, "table", "edited"); // the Methodology review page: who is in the "Edited" mark's tooltip
+    expect(screen.getByText("Edited")).toHaveAttribute("title", expect.stringContaining(`Edited by ${initials} ·`));
+  });
+});

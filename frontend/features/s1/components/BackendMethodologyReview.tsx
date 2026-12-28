@@ -2,7 +2,8 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { signerInitials } from "../document-panel/stamp";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
 
@@ -613,6 +614,18 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
   return hit ? { documentId: hit.documentId, fileName: hit.fileName, place: sourceLocation(hit.ref), at: { fieldId, entry: hit.entry, page: pageOf(hit.ref) } } : null;
 }
 
+/** Engagement setup's team, for the initials beside a decision. */
+export const SignerTeamContext = createContext<NonNullable<EngagementConfig["engagementTeam"]>>([]);
+
+/** Who decided, as initials: Setup's for that member, else worked from their name (a removed member too). */
+function useSignedBy() {
+  const team = useContext(SignerTeamContext);
+  return (by: { name: string; login: string }) => {
+    const known = team.some((m) => m.login === by.login || m.email === by.login);
+    return signerInitials(known ? by.login : by.name, undefined, team);
+  };
+}
+
 export function FieldRow({
   engagementId,
   groupLabel,
@@ -664,6 +677,7 @@ export function FieldRow({
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
   const [reason, setReason] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
+  const signedBy = useSignedBy();
   useTyped(`${def.fieldId}:reason`, mode === "reject" && Boolean(reason.trim()), onTyped);
   const { suggestion, decision } = record;
   const status = decision?.status ?? "pending";
@@ -690,7 +704,7 @@ export function FieldRow({
       setReason("");
     }
   };
-  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by?.name ?? "a reviewer"} · ${when(decision.at)}` : undefined;
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? signedBy(decision.by) : "a reviewer"} · ${when(decision.at)}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
@@ -807,7 +821,7 @@ export function FieldRow({
         <ProvenanceLabel
           source="human"
           action={status === "edited" ? "corrected" : status === "rejected" ? "rejected" : "accepted"}
-          by={decision.by?.name}
+          by={decision.by ? signedBy(decision.by) : undefined}
           at={decision.at}
         />
       )

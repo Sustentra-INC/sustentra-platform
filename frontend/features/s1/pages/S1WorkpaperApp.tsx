@@ -209,7 +209,7 @@ import { demoActivityCsv, setDemoActivitySources } from "../demo-backend/activit
 import { setDemoWorkspace } from "../demo-backend/workspaceReads";
 import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
-import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
+import { BackendMethodologyReview, SignerTeamContext } from "../components/BackendMethodologyReview";
 import { AssignTaskProvider } from "../../tasks/AssignTaskContext";
 import { emptyMethodologyReview } from "../fixtures/methodology/methodologyReview";
 import type { MethodologyState } from "../types/methodology";
@@ -260,6 +260,8 @@ const DEMO_ACTOR = engagementConfig.engagementTeam?.find((m) => m.login === enga
 
 /** Says what became of something a document sent, once it has left the screen. */
 type Left = (what: AfterLeaving, why?: string) => void;
+
+const NO_TEAM: NonNullable<EngagementConfig["engagementTeam"]> = [];
 
 export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const dataMode = process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? "fixture" : "backend";
@@ -2747,6 +2749,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   return (
     <NotesContext.Provider value={notesContext}>
     <SignOffContext.Provider value={signOffContext}>
+    <SignerTeamContext.Provider value={engagement.engagementTeam ?? NO_TEAM}>
     <main className="s1-app">
       <AssignTaskProvider
         orgId={dataMode === "backend" ? (user?.orgId ?? null) : null}
@@ -3117,6 +3120,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       {toast}
       </AssignTaskProvider>
     </main>
+    </SignerTeamContext.Provider>
     </SignOffContext.Provider>
     </NotesContext.Provider>
   );
