@@ -206,11 +206,13 @@ class EmissionFactorReference:
         self.data = data
         self.dataset: str = data["dataset"]
         self.gwp_set: str = data["gwp_set"]
-        # Subpart C holds stationary fuels only; the other sections are empty lists there.
+        # Subpart C holds stationary fuels only, eGRID2023 grid electricity only and Green-e residual mix rates only; the
+        # other sections are empty lists (or absent).
         self._stationary = {_norm(r["fuel_type"]): r for r in data["stationary_combustion"]}
         self._stationary_by_key = {fuel_key(r["fuel_type"]): r for r in data["stationary_combustion"]}
         self._mobile_co2 = {_norm(r["fuel_type"]): r for r in data["mobile_co2"]}
         self._egrid = {_norm(r["egrid_subregion"]): r for r in data["electricity"]}
+        self._residual = {_norm(r["egrid_subregion"]): r for r in data.get("electricity_residual") or []}
         self._gwp: dict[str, dict[str, Any]] = {}
         for row in data["gwp"]:
             self._gwp[_norm(row["formula"])] = row
@@ -385,7 +387,8 @@ class EmissionFactorReference:
     def electricity(self, subregion: str) -> dict[str, Factor]:
         row = self._egrid.get(_norm(subregion))
         if row is None:
-            raise EmissionFactorNotFoundError(f"No eGRID subregion {subregion!r} in {self.dataset} (Table 6).")
+            raise EmissionFactorNotFoundError(f"No eGRID subregion {subregion!r} in {self.dataset} "
+                                            f"({self.data.get('electricity_table', 'Table 6')}).")
         cite = _cite(self.dataset, row["source"])
         rates = row["total_output"]
         return {
@@ -393,6 +396,15 @@ class EmissionFactorReference:
             "CH4": Factor(float(rates["ch4_lb_per_mwh"]), "lb per MWh", cite),
             "N2O": Factor(float(rates["n2o_lb_per_mwh"]), "lb per MWh", cite),
         }
+
+    def electricity_residual(self, subregion: str) -> dict[str, Factor]:
+        """The residual mix rates of a subregion (market-based only): the gases the source gives, so CO2 alone for
+        Green-e. A gas that is not in the result has no factor."""
+
+        row = self._residual.get(_norm(subregion))
+        if row is None:
+            raise EmissionFactorNotFoundError(f"No residual mix rate for {subregion!r} in {self.dataset}.")
+        return {"CO2": Factor(float(row["co2_lb_per_mwh"]), "lb per MWh", _cite(self.dataset, row["source"]))}
 
     # --- Scope 1 stationary combustion ------------------------------------------------
     def stationary_fuel(self, fuel_type: str) -> dict[str, Any]:

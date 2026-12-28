@@ -43,7 +43,6 @@ from backend.app.reference.emission_factor_loader import (
     default_emission_factor_reference,
     emission_factor_source,
     outside_scope,
-    source_supplies,
 )
 from backend.app.services import calculation_lines as cl
 from backend.app.services import line_fuel
@@ -742,7 +741,7 @@ class EngagementRecalculationService:
         """The sources a line can be moved to: those a scope accepted whose values are loaded."""
 
         accepted = {str(s) for c in ef_choice.values() for s in c.get("accepted_source_ids") or []}
-        return [s for s in ef_source.SOURCE_IDS if s in accepted]
+        return [s for s in ef_source.LINE_SOURCE_IDS if s in accepted]
 
     def _base_reference(self) -> EmissionFactorReference:
         if self._reference is None:
@@ -2602,6 +2601,15 @@ class EngagementRecalculationService:
                         r["egrid_subregion"] for r in self.reference.egrid_subregions()],
                 })
                 continue
+            no_row = scope2_source.no_region_message(factor_source, region)
+            if no_row:  # the source has no row for this region (eGRID2023 has no "US Average"): never another's
+                self._ledger.contributions.extend(_set_aside(entry))
+                self._ledger.no_region_row.add(key)
+                if not self._share_of_nothing(entry.get("ledger", []), inputs):
+                    self._no_factor[("purchased_electricity", key)] = no_row
+                    needs_input.append({"kind": "grid_region", "key": self._saved_as(key), "facility": key,
+                                        "message": no_row, "options": scope2_source.regions_of(factor_source)})
+                continue
             self._ledger.regions[key] = region
             self._ledger.contributions.extend(entry.get("ledger", []))
             if region_sources is not None:
@@ -2612,9 +2620,12 @@ class EngagementRecalculationService:
             if factor_source != DEFAULT_SOURCE_ID:
                 factors = scope2_source.view(self.reference, factor_source).electricity(region)
             self._ef_used.setdefault("purchased_electricity_location_based", set()).add(factor_source)
-            residual = self._residual_factors(inputs)
+            residual = self._residual_factors(inputs, region)
             if residual is None:
                 self._ef_used.setdefault("purchased_electricity_market_based", set()).add(factor_source)
+            elif residual:
+                self._ef_used.setdefault("purchased_electricity_market_based", set()).update(
+                    scope2_source.residual_sources(inputs.ef_choice["s2"]["accepted_source_ids"]))
             out.append(calc.FacilityElectricity(key, calc.Measure(entry["mwh"], "MWh",
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
                                                 region, factors, residual))
@@ -2652,13 +2663,15 @@ class EngagementRecalculationService:
                 self._no_factor[("purchased_electricity", facility)] = why
 
     @staticmethod
-    def _residual_factors(inputs: RecalculationInputs) -> dict[str, Factor] | None:
+    def _residual_factors(inputs: RecalculationInputs, region: str) -> dict[str, Factor] | None:
         """None when no residual mix source is accepted for Scope 2 (market-based then reads the accepted source, as
-        location-based does). Accepted: its factors, and nothing else. No residual source's values are loaded, so
-        there are none yet."""
+        location-based does). Accepted: its factors for ``region``, and nothing else. A gas it does not give (Green-e
+        gives CO2 only), or a region it has no rate for, stays unknown."""
 
         accepted = (inputs.ef_choice.get("s2") or {}).get("accepted_source_ids") or []
-        return {} if any(source_supplies(s, "electricity_residual") for s in accepted) else None
+        if not scope2_source.residual_sources(accepted):
+            return None
+        return scope2_source.residual_factors(accepted, region)
 
     def _scope2_item(self, category: str, table: str, found: str) -> dict[str, Any]:
         """R-4: the open item for Scope 2 on a source that has no factor table for it (no other source is used)."""

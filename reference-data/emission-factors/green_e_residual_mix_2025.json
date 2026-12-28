@@ -1,0 +1,237 @@
+{
+  "dataset": "2025 Green-e Residual Mix Emissions Rates (2023 Data)",
+  "source_file": "2025 Green-e Residual Mix Emissions Rates (2023 Data).pdf",
+  "source_sha256": "109d233e8b5232f76226761d66b7cda7f822689a6cf57fe95ac0178d839c22e1",
+  "sheet": "2025 Green-e Residual Mix Emission Rates (2023 Data), pages 2 and 3",
+  "gwp_set": null,
+  "units": {
+    "electricity_residual": "lb CO2 per MWh (Adjusted System Mix, 12-month vintage); CH4 and N2O not given"
+  },
+  "stationary_combustion": [],
+  "mobile_co2": [],
+  "mobile_on_road_gasoline": [],
+  "mobile_on_road_other": [],
+  "mobile_non_road": [],
+  "electricity": [],
+  "electricity_residual": [
+    {
+      "egrid_subregion": "AKGD",
+      "co2_lb_per_mwh": 909.11,
+      "source": {
+        "table": "page 2",
+        "row": 1
+      }
+    },
+    {
+      "egrid_subregion": "AKMS",
+      "co2_lb_per_mwh": 530.77,
+      "source": {
+        "table": "page 2",
+        "row": 2
+      }
+    },
+    {
+      "egrid_subregion": "AZNM",
+      "co2_lb_per_mwh": 705.24,
+      "source": {
+        "table": "page 2",
+        "row": 3
+      }
+    },
+    {
+      "egrid_subregion": "CAMX",
+      "co2_lb_per_mwh": 432.68,
+      "source": {
+        "table": "page 2",
+        "row": 4
+      }
+    },
+    {
+      "egrid_subregion": "ERCT",
+      "co2_lb_per_mwh": 820.72,
+      "source": {
+        "table": "page 2",
+        "row": 5
+      }
+    },
+    {
+      "egrid_subregion": "FRCC",
+      "co2_lb_per_mwh": 798.66,
+      "source": {
+        "table": "page 2",
+        "row": 6
+      }
+    },
+    {
+      "egrid_subregion": "HIMS",
+      "co2_lb_per_mwh": 1123.37,
+      "source": {
+        "table": "page 2",
+        "row": 7
+      }
+    },
+    {
+      "egrid_subregion": "HIOA",
+      "co2_lb_per_mwh": 1489.55,
+      "source": {
+        "table": "page 2",
+        "row": 8
+      }
+    },
+    {
+      "egrid_subregion": "MROE",
+      "co2_lb_per_mwh": 1397.78,
+      "source": {
+        "table": "page 2",
+        "row": 9
+      }
+    },
+    {
+      "egrid_subregion": "MROW",
+      "co2_lb_per_mwh": 971.1,
+      "source": {
+        "table": "page 2",
+        "row": 10
+      }
+    },
+    {
+      "egrid_subregion": "NEWE",
+      "co2_lb_per_mwh": 539.33,
+      "source": {
+        "table": "page 2",
+        "row": 11
+      }
+    },
+    {
+      "egrid_subregion": "NWPP",
+      "co2_lb_per_mwh": 652.88,
+      "source": {
+        "table": "page 2",
+        "row": 12
+      }
+    },
+    {
+      "egrid_subregion": "NYCW",
+      "co2_lb_per_mwh": 864.47,
+      "source": {
+        "table": "page 2",
+        "row": 13
+      }
+    },
+    {
+      "egrid_subregion": "NYLI",
+      "co2_lb_per_mwh": 1180.67,
+      "source": {
+        "table": "page 2",
+        "row": 14
+      }
+    },
+    {
+      "egrid_subregion": "NYUP",
+      "co2_lb_per_mwh": 242.11,
+      "source": {
+        "table": "page 2",
+        "row": 15
+      }
+    },
+    {
+      "egrid_subregion": "PRMS",
+      "co2_lb_per_mwh": 1543.07,
+      "source": {
+        "table": "page 2",
+        "row": 16
+      }
+    },
+    {
+      "egrid_subregion": "RFCE",
+      "co2_lb_per_mwh": 596.97,
+      "source": {
+        "table": "page 2",
+        "row": 17
+      }
+    },
+    {
+      "egrid_subregion": "RFCM",
+      "co2_lb_per_mwh": 983.23,
+      "source": {
+        "table": "page 2",
+        "row": 18
+      }
+    },
+    {
+      "egrid_subregion": "RFCW",
+      "co2_lb_per_mwh": 913.15,
+      "source": {
+        "table": "page 2",
+        "row": 19
+      }
+    },
+    {
+      "egrid_subregion": "RMPA",
+      "co2_lb_per_mwh": 1059.79,
+      "source": {
+        "table": "page 3",
+        "row": 1
+      }
+    },
+    {
+      "egrid_subregion": "SPNO",
+      "co2_lb_per_mwh": 1010.09,
+      "source": {
+        "table": "page 3",
+        "row": 2
+      }
+    },
+    {
+      "egrid_subregion": "SPSO",
+      "co2_lb_per_mwh": 1016.66,
+      "source": {
+        "table": "page 3",
+        "row": 3
+      }
+    },
+    {
+      "egrid_subregion": "SRMV",
+      "co2_lb_per_mwh": 742.93,
+      "source": {
+        "table": "page 3",
+        "row": 4
+      }
+    },
+    {
+      "egrid_subregion": "SRMW",
+      "co2_lb_per_mwh": 1278.85,
+      "source": {
+        "table": "page 3",
+        "row": 5
+      }
+    },
+    {
+      "egrid_subregion": "SRSO",
+      "co2_lb_per_mwh": 851.39,
+      "source": {
+        "table": "page 3",
+        "row": 6
+      }
+    },
+    {
+      "egrid_subregion": "SRTV",
+      "co2_lb_per_mwh": 898.49,
+      "source": {
+        "table": "page 3",
+        "row": 7
+      }
+    },
+    {
+      "egrid_subregion": "SRVC",
+      "co2_lb_per_mwh": 598.95,
+      "source": {
+        "table": "page 3",
+        "row": 8
+      }
+    }
+  ],
+  "steam_heat": [],
+  "gwp": [],
+  "gwp_refrigerant_blends": []
+}

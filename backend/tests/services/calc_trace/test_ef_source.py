@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 
 from backend.tests.methodology_gate_support import ef_accepted
-from backend.app.reference.emission_factor_loader import SOURCE_PATHS
+from backend.app.reference.emission_factor_loader import SOURCE_PATHS, source_supplies
 from backend.app.services import calc_line_review as review
 from backend.app.services import ef_source
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
@@ -221,7 +221,7 @@ def row(value: dict[str, Any], status: str = "accepted") -> dict[str, Any]:
 def test_a_structured_source_id_wins_over_the_free_text_and_which_scope_a_row_is_in_decides_where() -> None:
     records = {
         "factor:scope1:aaa111": row({"database": "EPA GHG Emission Factors Hub", "edition": "2025", "source_id": CFR}),
-        "factor:scope2:bbb222": row({"database": "eGRID", "edition": "2023"}),
+        "factor:scope2:bbb222": row({"database": "DESNZ", "edition": "2026"}),
         "factor:scope1:ccc333": row({"database": "EPA GHG Emission Factors Hub", "edition": "2024"}, "accepted"),
     }
     chosen = ef_source.choice_from_records(records)
@@ -230,8 +230,8 @@ def test_a_structured_source_id_wins_over_the_free_text_and_which_scope_a_row_is
     assert chosen["s1"]["accepted_source_ids"] == [CFR, HUB24]
     assert chosen["s1"]["tables"]["mobile"]["source_id"] == HUB24  # only one of them supplies mobile combustion
     assert chosen["s2"]["source_id"] is None and chosen["s2"]["flag"] == ef_source.NOT_LOADED
-    assert chosen["s2"]["not_loaded"] == ["egrid_2023"] and chosen["s2"]["text"] == "eGRID 2023"
-    assert chosen["s2"]["tables"]["electricity_location"]["message"] == "eGRID2023 isn't available in Sustentra yet."
+    assert chosen["s2"]["not_loaded"] == ["desnz_ghg_conversion_2026"] and chosen["s2"]["text"] == "DESNZ 2026"
+    assert chosen["s2"]["tables"]["electricity_location"]["message"] == "2026 Government GHG Conversion Factors for Company Reporting isn't available in Sustentra yet."
 
 
 def test_unmapped_ambiguous_or_missing_methodology_text_is_flagged_on_the_line_and_trace() -> None:
@@ -311,7 +311,8 @@ def test_availability_is_category_then_fuel_then_gas_then_unit() -> None:
     assert ef_source.availability(CFR, "Natural Gas", "scf").missing == "unit"
     assert ef_source.availability(HUB25, "Natural Gas", "gal").missing == "unit"  # a gas fuel in gallons: no factor
     assert ef_source.availability(HUB25, "Distillate Fuel Oil No. 2", "gal").available
-    for source_id in SOURCE_PATHS:  # every gas of an available row is there: a row with no CH4 is unavailable
+    for source_id in (s for s in SOURCE_PATHS if source_supplies(s, "stationary")):
+        # every gas of an available row is there: a row with no CH4 is unavailable
         assert all(ef_source.availability(source_id, "Natural Gas", "MMBtu").available for _ in range(1))
 
 

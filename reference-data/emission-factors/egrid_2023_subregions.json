@@ -1,0 +1,372 @@
+{
+  "dataset": "eGRID2023",
+  "source_file": "eGRID2023.xlsx",
+  "source_sha256": "895cd81dd8662406189ad8adf5a2578dcb362cdb5cff7cca81b10ee6bd2447c6",
+  "sheet": "SRL23",
+  "electricity_table": "sheet SRL23",
+  "gwp_set": null,
+  "units": {
+    "electricity": "lb per MWh (eGRID2023 subregion annual total output emission rates)"
+  },
+  "stationary_combustion": [],
+  "mobile_co2": [],
+  "mobile_on_road_gasoline": [],
+  "mobile_on_road_other": [],
+  "mobile_non_road": [],
+  "electricity": [
+    {
+      "egrid_subregion": "AKGD",
+      "name": "ASCC Alaska Grid",
+      "total_output": {
+        "co2_lb_per_mwh": 899.633,
+        "ch4_lb_per_mwh": 0.086,
+        "n2o_lb_per_mwh": 0.012
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 3
+      }
+    },
+    {
+      "egrid_subregion": "AKMS",
+      "name": "ASCC Miscellaneous",
+      "total_output": {
+        "co2_lb_per_mwh": 520.483,
+        "ch4_lb_per_mwh": 0.026,
+        "n2o_lb_per_mwh": 0.004
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 4
+      }
+    },
+    {
+      "egrid_subregion": "AZNM",
+      "name": "WECC Southwest",
+      "total_output": {
+        "co2_lb_per_mwh": 703.703,
+        "ch4_lb_per_mwh": 0.039,
+        "n2o_lb_per_mwh": 0.005
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 5
+      }
+    },
+    {
+      "egrid_subregion": "CAMX",
+      "name": "WECC California",
+      "total_output": {
+        "co2_lb_per_mwh": 428.464,
+        "ch4_lb_per_mwh": 0.025,
+        "n2o_lb_per_mwh": 0.003
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 6
+      }
+    },
+    {
+      "egrid_subregion": "ERCT",
+      "name": "ERCOT All",
+      "total_output": {
+        "co2_lb_per_mwh": 733.862,
+        "ch4_lb_per_mwh": 0.043,
+        "n2o_lb_per_mwh": 0.006
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 7
+      }
+    },
+    {
+      "egrid_subregion": "FRCC",
+      "name": "FRCC All",
+      "total_output": {
+        "co2_lb_per_mwh": 782.262,
+        "ch4_lb_per_mwh": 0.041,
+        "n2o_lb_per_mwh": 0.005
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 8
+      }
+    },
+    {
+      "egrid_subregion": "HIMS",
+      "name": "HICC Miscellaneous",
+      "total_output": {
+        "co2_lb_per_mwh": 1123.371,
+        "ch4_lb_per_mwh": 0.146,
+        "n2o_lb_per_mwh": 0.022
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 9
+      }
+    },
+    {
+      "egrid_subregion": "HIOA",
+      "name": "HICC Oahu",
+      "total_output": {
+        "co2_lb_per_mwh": 1489.548,
+        "ch4_lb_per_mwh": 0.134,
+        "n2o_lb_per_mwh": 0.021
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 10
+      }
+    },
+    {
+      "egrid_subregion": "MROE",
+      "name": "MRO East",
+      "total_output": {
+        "co2_lb_per_mwh": 1397.313,
+        "ch4_lb_per_mwh": 0.116,
+        "n2o_lb_per_mwh": 0.017
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 11
+      }
+    },
+    {
+      "egrid_subregion": "MROW",
+      "name": "MRO West",
+      "total_output": {
+        "co2_lb_per_mwh": 920.13,
+        "ch4_lb_per_mwh": 0.097,
+        "n2o_lb_per_mwh": 0.014
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 12
+      }
+    },
+    {
+      "egrid_subregion": "NEWE",
+      "name": "NPCC New England",
+      "total_output": {
+        "co2_lb_per_mwh": 539.275,
+        "ch4_lb_per_mwh": 0.063,
+        "n2o_lb_per_mwh": 0.008
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 13
+      }
+    },
+    {
+      "egrid_subregion": "NWPP",
+      "name": "WECC Northwest",
+      "total_output": {
+        "co2_lb_per_mwh": 631.735,
+        "ch4_lb_per_mwh": 0.054,
+        "n2o_lb_per_mwh": 0.008
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 14
+      }
+    },
+    {
+      "egrid_subregion": "NYCW",
+      "name": "NPCC NYC/Westchester",
+      "total_output": {
+        "co2_lb_per_mwh": 864.469,
+        "ch4_lb_per_mwh": 0.022,
+        "n2o_lb_per_mwh": 0.002
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 15
+      }
+    },
+    {
+      "egrid_subregion": "NYLI",
+      "name": "NPCC Long Island",
+      "total_output": {
+        "co2_lb_per_mwh": 1180.672,
+        "ch4_lb_per_mwh": 0.14,
+        "n2o_lb_per_mwh": 0.018
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 16
+      }
+    },
+    {
+      "egrid_subregion": "NYUP",
+      "name": "NPCC Upstate NY",
+      "total_output": {
+        "co2_lb_per_mwh": 242.089,
+        "ch4_lb_per_mwh": 0.011,
+        "n2o_lb_per_mwh": 0.001
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 17
+      }
+    },
+    {
+      "egrid_subregion": "PRMS",
+      "name": "Puerto Rico Miscellaneous",
+      "total_output": {
+        "co2_lb_per_mwh": 1543.073,
+        "ch4_lb_per_mwh": 0.077,
+        "n2o_lb_per_mwh": 0.012
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 18
+      }
+    },
+    {
+      "egrid_subregion": "RFCE",
+      "name": "RFC East",
+      "total_output": {
+        "co2_lb_per_mwh": 596.904,
+        "ch4_lb_per_mwh": 0.036,
+        "n2o_lb_per_mwh": 0.005
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 19
+      }
+    },
+    {
+      "egrid_subregion": "RFCM",
+      "name": "RFC Michigan",
+      "total_output": {
+        "co2_lb_per_mwh": 970.617,
+        "ch4_lb_per_mwh": 0.082,
+        "n2o_lb_per_mwh": 0.012
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 20
+      }
+    },
+    {
+      "egrid_subregion": "RFCW",
+      "name": "RFC West",
+      "total_output": {
+        "co2_lb_per_mwh": 911.424,
+        "ch4_lb_per_mwh": 0.071,
+        "n2o_lb_per_mwh": 0.01
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 21
+      }
+    },
+    {
+      "egrid_subregion": "RMPA",
+      "name": "WECC Rockies",
+      "total_output": {
+        "co2_lb_per_mwh": 1036.601,
+        "ch4_lb_per_mwh": 0.09,
+        "n2o_lb_per_mwh": 0.013
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 22
+      }
+    },
+    {
+      "egrid_subregion": "SPNO",
+      "name": "SPP North",
+      "total_output": {
+        "co2_lb_per_mwh": 861.999,
+        "ch4_lb_per_mwh": 0.087,
+        "n2o_lb_per_mwh": 0.012
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 23
+      }
+    },
+    {
+      "egrid_subregion": "SPSO",
+      "name": "SPP South",
+      "total_output": {
+        "co2_lb_per_mwh": 872.042,
+        "ch4_lb_per_mwh": 0.054,
+        "n2o_lb_per_mwh": 0.008
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 24
+      }
+    },
+    {
+      "egrid_subregion": "SRMV",
+      "name": "SERC Mississippi Valley",
+      "total_output": {
+        "co2_lb_per_mwh": 739.72,
+        "ch4_lb_per_mwh": 0.032,
+        "n2o_lb_per_mwh": 0.004
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 25
+      }
+    },
+    {
+      "egrid_subregion": "SRMW",
+      "name": "SERC Midwest",
+      "total_output": {
+        "co2_lb_per_mwh": 1239.839,
+        "ch4_lb_per_mwh": 0.132,
+        "n2o_lb_per_mwh": 0.019
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 26
+      }
+    },
+    {
+      "egrid_subregion": "SRSO",
+      "name": "SERC South",
+      "total_output": {
+        "co2_lb_per_mwh": 842.329,
+        "ch4_lb_per_mwh": 0.056,
+        "n2o_lb_per_mwh": 0.008
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 27
+      }
+    },
+    {
+      "egrid_subregion": "SRTV",
+      "name": "SERC Tennessee Valley",
+      "total_output": {
+        "co2_lb_per_mwh": 898.079,
+        "ch4_lb_per_mwh": 0.079,
+        "n2o_lb_per_mwh": 0.011
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 28
+      }
+    },
+    {
+      "egrid_subregion": "SRVC",
+      "name": "SERC Virginia/Carolina",
+      "total_output": {
+        "co2_lb_per_mwh": 593.419,
+        "ch4_lb_per_mwh": 0.045,
+        "n2o_lb_per_mwh": 0.006
+      },
+      "source": {
+        "table": "sheet SRL23",
+        "row": 29
+      }
+    }
+  ],
+  "steam_heat": [],
+  "gwp": [],
+  "gwp_refrigerant_blends": []
+}

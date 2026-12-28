@@ -40,6 +40,7 @@ from backend.app.reference.emission_factor_loader import (
     DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference,
 )
 from backend.app.services.calc_trace.parts import plain
+from backend.app.services import ef_source, scope2_source
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.recalculation_lines import DecidedLine
 from backend.app.services.share_totals import scaled
@@ -366,10 +367,16 @@ def _market(market: calc.CategoryResult | None, location_lines: list[calc.LineRe
     if set(mwh) != {line.key for line in location.lines}:
         return False, None
     changed: set[str] = set()
+    picked: dict[str, str] = {}  # facility -> the subregion a reviewer chose on its line
     for item, position in usable:
         facility = location.lines[position].key
         mwh[facility] += item.figures.activity - item.activity
         changed.add(facility)
+        picked.update({facility: str(e.get("value")) for e in item.decided.applied if e.get("target") == "choice"
+                       and e.get("moves_totals") and e.get("id") == "grid_region"})
+    # a residual mix goes by the subregion the electricity is consumed in, so it follows the one chosen
+    facilities = [replace(f, residual=scope2_source.residual_factors(ef_source.SOURCE_IDS, picked[f.facility]))
+                  if f.residual is not None and f.facility in picked else f for f in facilities]
     try:
         rerun = calc.electricity_market_based(
             [replace(f, consumption=calc.Measure(mwh[f.facility], "MWh", f.consumption.source)) for f in facilities],
