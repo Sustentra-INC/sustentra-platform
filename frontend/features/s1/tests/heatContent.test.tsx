@@ -3,7 +3,7 @@ import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-l
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ now: null as unknown as { trace: unknown; decisions?: unknown }, after: null as unknown, posts: [] as { path: string; body: unknown }[] }));
+const server = vi.hoisted(() => ({ now: null as unknown as { trace: unknown; decisions?: unknown }, after: null as unknown, posts: [] as { path: string; body: unknown }[], history: [] as unknown[] }));
 vi.mock("../../../lib/api", async (importActual) => ({
   ...(await importActual<typeof import("../../../lib/api")>()),
   api: vi.fn(async (path: string, options?: { method?: string; body?: unknown }) => {
@@ -12,6 +12,7 @@ vi.mock("../../../lib/api", async (importActual) => ({
       if (server.after) server.now = server.after as typeof server.now;
       return {};
     }
+    if (path.endsWith("/history")) return { line_key: "k", history: server.history };
     return path.endsWith("/trace") ? { line_key: "k", ...server.now } : { items: [] };
   }),
 }));
@@ -41,7 +42,7 @@ const row = (table: HTMLElement, i: number) => Array.from(within(table).getAllBy
 const equations = () => step3().getAllByRole("button", { name: /^CO2 equation/ });
 const HEADS = ["Activity data (unit converted)", "Heat content (HHV)", "Emission factor", "Unit conversion", "Mass (mt)", "GWP", "CO₂ (mtCO₂e)"];
 
-beforeEach(() => Object.assign(server, { after: null, posts: [] }));
+beforeEach(() => Object.assign(server, { after: null, posts: [], history: [] }));
 afterEach(cleanup);
 
 async function enter(user: ReturnType<typeof userEvent.setup>, table: HTMLElement, value: string) {
@@ -110,6 +111,18 @@ describe("the heat content of a line its factor source needs one for (PRO-132)",
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(server.posts).toHaveLength(1));
     expect(server.posts[0].path).toContain("/inputs/hhv%23distillate-fuel-oil-no-2.gal/recomputed");
+  });
+
+  it("History names a part on the part's inputs and no part on the whole line's", async () => {
+    const user = userEvent.setup();
+    server.history = ([["input", "share"], ["input", "gwp.CO2"], ["choice", "ef_source"], ["input", "grid_region"], ["input", "ef.CO2#distillate-fuel-oil-no-2.gal"]] as const).map(([target, id], seq) => ({
+      at: "2026-12-28T15:49:05.956Z", by: "Dana", target, id, side: target === "input" ? "recomputed" : null, seq, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 1, new_unit: null, reason: null,
+    }));
+    await open("mixed_entered");
+    await user.click(screen.getByRole("button", { name: "History" }));
+    const list = await screen.findByRole("list", { name: "History" });
+    const names = within(list).getAllByRole("listitem").map((li) => li.textContent!.split("Edited · ")[1].split(":")[0]);
+    expect(names).toEqual(["Consolidated share", "CO₂ global warming potential", "Emission factor source", "Input", "CO₂ emission factor (gal)"]);
   });
 
   it("on a mixed line only the part with no factor has the box, with its own Equation dropdown", async () => {

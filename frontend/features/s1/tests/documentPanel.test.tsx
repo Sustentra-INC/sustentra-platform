@@ -920,6 +920,25 @@ describe("what the read says about a value, under its field", () => {
     expect(within(field("quantity")).queryAllByText("Suggested by Sustentra's AI")).toHaveLength(0);
   });
 
+  it("says a warning both the quantity and its unit carry once, under Fuel quantity, with no label for the unit", async () => {
+    const both = { ai: { suggested: true }, snippet: "Usage 1,284 therms", warnings: ["unit_ambiguous"] };
+    await openPanel({ readings: [reading({ id: "candidate:u", whatItIs: "Activity unit", methodologyFieldId: "activity_unit", value: "therm", ...both, snippet: "Billed in therms" }), quantity(both)] });
+    await ready();
+    expect(within(recordBox()).getAllByText("unit unclear")).toHaveLength(1);
+    expect(within(field("quantity")).getByText("unit unclear")).toBeInTheDocument();
+    expect(within(field("quantity")).getAllByText("Suggested by Sustentra's AI")).toHaveLength(1);
+    expect(within(recordBox()).queryByText("Activity unit")).toBeNull();
+  });
+
+  it("still says a warning that only the unit carries", async () => {
+    await openPanel({
+      readings: [quantity({ warnings: ["format_mismatch"] }), reading({ id: "candidate:u", whatItIs: "Activity unit", methodologyFieldId: "activity_unit", value: "therm", warnings: ["unit_ambiguous"] })],
+    });
+    await ready();
+    expect(within(field("quantity")).getByText("unit unclear")).toBeInTheDocument();
+    expect(within(field("quantity")).getByText("unexpected format")).toBeInTheDocument();
+  });
+
   it("says a value was not found only while its box is empty, and what a re-read changed", async () => {
     server.record = { ...RECORD, period_end: null };
     await openPanel({
@@ -947,8 +966,11 @@ describe("what the read says about a value, under its field", () => {
     });
     await ready();
     const top = recordBox();
-    expect(within(top).getByText("Statement date: 2024-02-03")).toBeInTheDocument();
-    expect(within(top).getAllByText("unexpected format")).toHaveLength(1);
+    const reference = screen.getByRole("region", { name: "Reference information" });
+    expect(within(reference).getByText("Statement date: 2024-02-03")).toBeInTheDocument();
+    expect(within(top).queryByText(/Statement date/)).toBeNull();
+    expect(within(reference).getAllByText("unexpected format")).toHaveLength(1);
+    expect(within(top).queryByText("unexpected format")).toBeNull();
     expect(within(top).queryByText(/Meter number/)).toBeNull();
     expect(within(top).queryByText("Fueling location")).toBeNull(); // the record has no place for it: nothing is missing
     expect(within(top).getByText(/The rules chose Natural gas bill, but Sustentra's AI read the document as Fuel oil invoice/)).toBeInTheDocument();
