@@ -263,6 +263,36 @@ async def all_events(db: AsyncSession, engagement_id: uuid.UUID, line_key: str) 
     return [_row(r)["payload"] for r in rows.mappings()]
 
 
+async def company_events(db: AsyncSession, engagement_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Every event of the company column ever stored, oldest first per stream (the rows are add-only). For
+    ``company_column.method``: what a line's company values were when it was decided on."""
+
+    rows = await db.execute(
+        text(
+            """
+            SELECT kind, item_key, payload, created_by, created_at, updated_by, updated_at
+              FROM workpaper_items
+             WHERE engagement_id = :engagement_id AND kind = :kind AND payload ->> 'target' = 'company'
+             ORDER BY payload ->> 'line_key', payload ->> 'stream', (payload ->> 'seq')::int
+            """
+        ),
+        {"engagement_id": engagement_id, "kind": KIND},
+    )
+    return [_row(r)["payload"] for r in rows.mappings()]
+
+
+async def first_signed(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, str]:
+    """When each calculation line was first signed, as ``{line key: stamp}``."""
+
+    from backend.app.services.request_service import stamp
+
+    rows = await db.execute(
+        text("SELECT target_key, min(at) AS at FROM engagement_signoffs "
+             "WHERE engagement_id = :engagement_id AND target_type = 'calc_line' AND action = 'signed' GROUP BY target_key"),
+        {"engagement_id": engagement_id})
+    return {str(r["target_key"]): stamp(r["at"]) for r in rows.mappings()}
+
+
 def _name_of(by: Any) -> str:
     return str(by.get("name")) if isinstance(by, Mapping) else str(by or "")
 

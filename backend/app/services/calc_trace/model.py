@@ -157,6 +157,7 @@ class Choice:
     chosen: str | None  # None: nothing is chosen (a unit conversion no option of which can be used: BE-11g)
     chosen_by: str = "default"  # default | reviewer; an AI suggestion never sets it
     company: str | None = None
+    company_awaits: str | None = None  # the company value ("hhv.1") a reviewer has to accept before ``company`` is the default
     suggestion: Suggestion | None = None
     decision: Decision | None = None
     depends_on: list[str] | None = None  # as TraceInput.depends_on

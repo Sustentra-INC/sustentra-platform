@@ -27,22 +27,46 @@ T0, T1, T2, T3 = (f"2026-12-28T1{n}:00:00.000Z" for n in range(4))
 EQ1, EQ2 = dict.fromkeys(cv.GASES, "eq_1"), dict.fromkeys(cv.GASES, "eq_2")
 
 
-def record(line: LineLocated, at: str = T0, before: dict[str, Any] | None = None, document: str = "WB-1") -> dict[str, Any]:
-    return method.carry(before, column.located_record(
+def record(line: LineLocated, at: str = T0, document: str = "WB-1") -> dict[str, Any]:
+    return column.located_record(
         line, document_id=document, file_name="a.xlsx", at=at, by={"name": "Sustentra", "login": ""}, ai="off",
-        read_in_part=False, level=cv.LINE))
+        read_in_part=False, level=cv.LINE)
 
 
 def cells(hhv: Any = 0.091, total_unit: str = "gal", ef_unit: str = "kg/MMBtu", origin: str = "rules",
-          **more: tuple[float, str]) -> LineLocated:
+          hhv_unit: str | None = "MMBtu/gal", **more: tuple[float, str]) -> LineLocated:
     given = {"activity.total": (385.0, total_unit), "ef.CO2": (62.87, ef_unit), "ef.CH4": (0.003, ef_unit),
-             "ef.N2O": (0.0006, ef_unit), **({"hhv.1": (hhv, "MMBtu/gal")} if hhv is not None else {}), **more}
+             "ef.N2O": (0.0006, ef_unit), **({"hhv.1": (hhv, hhv_unit)} if hhv is not None else {}), **more}
     return LineLocated({k: Found(k, v, u, "Calc", f"C{i}", str(v), origin if k.startswith("hhv") else "rules", "x")
                         for i, (k, (v, u)) in enumerate(given.items(), 1)})
 
 
 def seen(line: LineLocated) -> CompanyMethod:
     return method.identify({"located": record(line), "decisions": {}})
+
+
+def value_event(value_id: str, status: str, at: str, seq: int = 1, value: Any = None, unit: str = "MMBtu/gal",
+                line: LineLocated | None = None, before: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One reviewer's move on a company value, as the decide route stores it."""
+
+    found = (line or cells()).found.get(value_id)
+    link = {"kind": "entered"} if value is not None or found is None else {
+        "kind": "workbook_cell", "document_id": "WB-1", "sheet": found.sheet, "cell": found.cell}
+    decision = {"status": status, "value": value if value is not None else found.value if found else None,
+                "unit": unit if value is not None or found is None else found.unit, "at": at, "by": {"name": "Rita", "login": "r"}, **link}
+    if status == "pending":
+        decision = {"status": "pending", "at": at}
+    action = {"accepted": "accept", "edited": "edit", "rejected": "reject", "pending": "revert"}[status]
+    move = {"at": at, "action": action, **({"restored": "detected"} if status == "pending" else {})}
+    return {"target": "company", "line_key": PROPANE, "target_id": value_id, "seq": seq, "record": {
+        "decision": decision, "history": [*((before or {}).get("record", {}).get("history", [])), move]}}
+
+
+def ok(line: LineLocated) -> CompanyMethod:
+    """The method once a reviewer has accepted the workbook's heat content."""
+
+    return method.identify({"located": record(line), "decisions": {
+        "hhv.1": value_event("hhv.1", "accepted", T1, line=line)["record"]}})
 
 
 # --- what the workbook shows ----------------------------------------------------------------------------------------
@@ -62,7 +86,16 @@ def test_only_what_leaves_no_doubt() -> None:
     assert dict(seen(cells(hhv=None, ef_unit="kg/gal")).equations) == EQ1  # Claire, 30 Nov: no HHV is Eq. 1
     assert seen(cells(hhv=None)) == UNKNOWN  # gallons on a per-MMBtu factor with no heat content found: something is missed
     assert seen(cells(total_unit="MMBtu")) == UNKNOWN  # energy beside a heat content
-    assert seen(cells(origin="ai")) == UNKNOWN  # placed by Sustentra's AI, accepted by nobody
+    by_ai = seen(cells(origin="ai"))  # placed by Sustentra's AI: there to accept, like the rules'
+    assert by_ai.heat is not None and not by_ai.heat.accepted
+    factor = cells()
+    factor.found["ef.CO2"] = Found("ef.CO2", 62.87, "kg/MMBtu", "Calc", "C2", "62.87", "ai", "x")
+    assert seen(factor) == UNKNOWN  # any other value it placed has to be accepted first
+    for unit in (None, "MBtu/gal", "MJ/gal", "Btu/lb", "Btu/gal (LHV)"):
+        assert seen(cells(hhv=91000, hhv_unit=unit)) == UNKNOWN, unit
+    assert seen(cells(hhv=20, hhv_unit="MMBtu/ton", total_unit="short ton")) == UNKNOWN  # short or metric: not said
+    assert seen(cells(ef_unit="kg/MMBtu (LHV)")) == UNKNOWN  # a net-basis factor is never used with a gross heat content
+    assert seen(cells(**{"lhv.1": (0.0843, "MMBtu/gal")})) == UNKNOWN
     assert seen(cells(**{"hhv.2": (0.092, "MMBtu/gal")})) == UNKNOWN
     assert seen(cells(**{"carbon_content": (0.8, "%")})) == UNKNOWN  # and a CO2 factor too
     missing = cells()
@@ -100,7 +133,7 @@ def equations(line: dict[str, Any]) -> dict[str, tuple[Any, Any, Any]]:
 
 
 def test_a_company_on_eq2_puts_the_line_on_eq2_with_its_own_heat_content() -> None:
-    before, after = line_of(run(propane_store()), PROPANE), line_of(run(propane_store(), seen(cells(hhv=0.092))), PROPANE)
+    before, after = line_of(run(propane_store()), PROPANE), line_of(run(propane_store(), ok(cells(hhv=0.092))), PROPANE)
     assert before["results"]["mass_t"]["CO2"] == pytest.approx(385 * 5.72 / 1e3, rel=1e-12)  # 2.2022 t, Eq. 1
     assert after["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.092 * 62.87 / 1e3, rel=1e-12)  # 2.2268554 t, Eq. 2
     assert equations(before)["CO2"] == ("eq_1", "default", None)
@@ -113,7 +146,7 @@ def test_a_company_on_eq2_puts_the_line_on_eq2_with_its_own_heat_content() -> No
 
 
 def test_the_category_and_the_line_agree() -> None:
-    after = run(propane_store(), seen(cells(hhv=0.092)))
+    after = run(propane_store(), ok(cells(hhv=0.092)))
     assert after["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == pytest.approx(
         line_of(after, PROPANE)["results"]["mass_t"]["CO2"], rel=1e-12)
 
@@ -121,13 +154,13 @@ def test_the_category_and_the_line_agree() -> None:
 def test_never_the_companys_equation_on_somebody_elses_heat_content() -> None:
     plain = line_of(run(propane_store()), PROPANE)["results"]
     for hhv in (91.0, 0.0091):  # Btu for MMBtu, a slip: outside the check every heat content passes
-        slipped = line_of(run(propane_store(), seen(cells(hhv=hhv))), PROPANE)
+        slipped = line_of(run(propane_store(), ok(cells(hhv=hhv))), PROPANE)
         assert slipped["results"] == plain and equations(slipped)["CO2"] == ("eq_1", "default", "eq_2")
     # bills with an accepted heat content that is not the company's: which one is not specified, so nothing changes
     bill = (0.0905, "MMBtu/gal")
-    differs = line_of(run(propane_store(bill), seen(cells())), PROPANE)
+    differs = line_of(run(propane_store(bill), ok(cells())), PROPANE)
     assert differs["results"] == line_of(run(propane_store(bill)), PROPANE)["results"]
-    same = line_of(run(propane_store((0.091, "MMBtu/gal")), seen(cells())), PROPANE)
+    same = line_of(run(propane_store((0.091, "MMBtu/gal")), ok(cells())), PROPANE)
     assert equations(same)["CO2"] == ("eq_2", "company", "eq_2")
     assert same["trace"]["inputs"]["hhv"]["recomputed"]["source"]["kind"] == "document"  # the bill's, which says the same
 
@@ -137,13 +170,13 @@ def test_nothing_is_calculated_before_the_source_and_the_gwp_are_accepted() -> N
     from backend.app.services.methodology_gwp import no_choice
 
     for waiting in ({"methodology_ef_sources": ef_source.no_choice()}, {"methodology_gwp": no_choice()}):
-        line = line_of(run(propane_store(), seen(cells()), engagement=waiting), PROPANE)
+        line = line_of(run(propane_store(), ok(cells()), engagement=waiting), PROPANE)
         assert (line["results"] or {}).get("total_co2e_t") is None
 
 
 def test_a_reviewers_equation_wins() -> None:
     chosen = event(PROPANE, "choice|equation:CO2|", "edited", "eq_1")
-    line = line_of(run(propane_store(), seen(cells(hhv=0.092)), line_decisions=[chosen]), PROPANE)
+    line = line_of(run(propane_store(), ok(cells(hhv=0.092)), line_decisions=[chosen]), PROPANE)
     assert line["results"]["mass_t"]["CO2"] == pytest.approx(385 * 5.72 / 1e3, rel=1e-12)
 
 
@@ -159,43 +192,122 @@ def test_an_eq1_company_moves_nothing() -> None:
     assert (unit["chosen"], unit["chosen_by"], unit["company"]) == ("therm_to_mmbtu", "company", "therm_to_mmbtu")
 
 
-# --- a line already decided on ----------------------------------------------------------------------------------------
-def company_events(rec: dict[str, Any], **decided: Any) -> list[dict[str, Any]]:
-    return [{"target": "company", "line_key": PROPANE, "target_id": "located", "record": rec},
-            *({"target": "company", "line_key": PROPANE, "target_id": k, "record": v} for k, v in decided.items())]
+# --- the heat content moves a figure only once it is accepted (3B) ---------------------------------------------------------
+def awaits(line: dict[str, Any]) -> set[Any]:
+    return {c.get("company_awaits") for c in line["trace"]["choices"] if c["id"].startswith("equation:")}
 
 
-def decided(at: str, status: str = "accepted", first: str | None = None) -> list[dict[str, Any]]:
+@pytest.mark.parametrize("hhv", [0.18, 0.091])  # 0.18: a typo, inside the 0.5x to 2x check; it gave 4.3737 t
+def test_an_unaccepted_heat_content_is_offered_and_moves_nothing(hhv: float) -> None:
+    plain, line = line_of(run(propane_store()), PROPANE), line_of(run(propane_store(), seen(cells(hhv=hhv))), PROPANE)
+    assert line["results"] == plain["results"]
+    assert line["results"]["total_co2e_t"] == pytest.approx(2.2102, abs=5e-5)
+    assert equations(line) == dict.fromkeys(cv.GASES, ("eq_1", "default", "eq_2")) and awaits(line) == {"hhv.1"}
+    jsonschema.validate(line["trace"], SCHEMA)
+    after = line_of(run(propane_store(), ok(cells(hhv=hhv))), PROPANE)
+    assert after["results"]["mass_t"]["CO2"] == pytest.approx(385 * hhv * 62.87 / 1e3, rel=1e-12) and awaits(after) == {None}
+    assert after["trace"]["inputs"]["hhv"]["assumption"].endswith("accepted by a reviewer.")
+
+
+def test_a_btu_workbook_reaches_the_same_figure() -> None:
+    line = cells(hhv=91000, hhv_unit="Btu/gal")
+    assert awaits(line_of(run(propane_store(), seen(line)), PROPANE)) == {"hhv.1"}
+    after = line_of(run(propane_store(), ok(line)), PROPANE)
+    assert after["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.091 * 62.87 / 1e3, rel=1e-12)
+    assert after["trace"]["inputs"]["hhv"]["recomputed"]["value"] == pytest.approx(0.091)
+    assert "91000 Btu/gal" in after["trace"]["inputs"]["hhv"]["assumption"]
+    thousand = ok(cells(hhv=91, hhv_unit="kBtu/gal"))
+    assert line_of(run(propane_store(), thousand), PROPANE)["results"] == after["results"]
+
+
+def test_nothing_waits_where_accepting_would_change_nothing() -> None:
+    held = seen(cells())
+    for found, store in ((seen(cells(hhv=91.0)), propane_store()), (seen(cells()), propane_store((0.0905, "MMBtu/gal"))),
+                         (method.replace(held, held=True), propane_store())):
+        assert awaits(line_of(run(store, found), PROPANE)) == {None}
+    # with bills that say the same, accepting the company's names its method; the figure is the bills' either way
+    assert awaits(line_of(run(propane_store((0.091, "MMBtu/gal")), seen(cells())), PROPANE)) == {"hhv.1"}
+
+
+def test_a_rejected_heat_content_goes_from_every_record_of_the_line() -> None:
+    line = cells(**{"hhv.2": (0.091, "MMBtu/gal")})
+    rejected = {"hhv.1": value_event("hhv.1", "rejected", T1, line=line)["record"]}
+    assert method.identify({"located": record(line), "decisions": rejected}) == UNKNOWN
+    accepted = {"hhv.1": value_event("hhv.1", "accepted", T1, line=line)["record"]}
+    found = method.identify({"located": record(line), "decisions": accepted})
+    assert found.heat is not None and found.heat.accepted
+    typed = {"hhv.1": value_event("hhv.1", "edited", T1, value=0.092)["record"]}
+    assert method.identify({"located": record(line), "decisions": typed}) == UNKNOWN  # 0.092 and 0.091: no one value
+
+
+# --- a line already decided on (3A) ------------------------------------------------------------------------------------
+def read_at(at: str, line: LineLocated | None = None, seq: int = 1, document: str = "WB-1") -> dict[str, Any]:
+    return {"target": "company", "line_key": PROPANE, "target_id": "located", "seq": seq,
+            "record": record(line or cells(), at=at, document=document)}
+
+
+def decided(at: str, *moves: tuple[str, str], status: str = "accepted") -> list[dict[str, Any]]:
+    history = [{"at": t, "action": a, **({"restored": "empty"} if a == "revert" else {})} for t, a in moves or ((at, "accept"),)]
     return [{"line_key": PROPANE, "stream": "input|share|recomputed", "record": {
-        "decision": {"status": status, "at": at}, "history": [{"at": first or at, "action": status}]}}]
+        "decision": {"status": status, "at": at}, "history": history}}]
+
+
+def heat_of(events: list[dict[str, Any]], line_events: list[dict[str, Any]], signed: dict[str, str]) -> Any:
+    found = method.in_force(events, line_events, signed).get(PROPANE)
+    return None if found is None or found.heat is None else (found.heat.value, found.heat.accepted, found.held)
 
 
 def test_a_line_decided_on_or_signed_before_the_workbook_was_read_does_not_move() -> None:
-    events = company_events(record(cells(), at=T1))
-    assert PROPANE in method.in_force(events, [], {})
-    assert method.in_force(events, decided(T0), {}) == {}
-    assert method.in_force(events, [], {PROPANE: T0}) == {}
-    assert method.in_force(events, decided(T3, first=T0), {}) == {}  # decided again since: still the reviewer's line
-    assert PROPANE in method.in_force(events, decided(T0, status="pending"), {})  # reverted: no decision stands
-    assert PROPANE in method.in_force(events, decided(T2), {PROPANE: T2})  # decided with the company's method on it
+    events = [read_at(T1), value_event("hhv.1", "accepted", T2)]
+    assert heat_of(events, [], {}) == (0.091, True, False)
+    assert method.in_force(events, decided(T0), {}) == {} and method.in_force(events, [], {PROPANE: T0}) == {}
+    assert method.in_force(events, decided(T3, (T0, "accept"), (T3, "edit")), {}) == {}  # decided again since
+    assert heat_of(events, decided(T0, status="pending"), {}) == (0.091, True, False)  # reverted: no decision stands
+    # taken back in full, then decided again with the company's method on the line: it counts from then
+    assert heat_of(events, decided(T3, (T0, "accept"), (T1, "revert"), (T3, "accept")), {}) == (0.091, True, True)
 
 
-def test_a_line_decided_on_keeps_the_method_it_had_when_the_workbook_is_replaced() -> None:
-    first = record(cells(hhv=0.091), at=T0)
-    second = record(cells(hhv=None, ef_unit="kg/gal"), at=T2, before=first, document="WB-2")
-    events = company_events(second)
-    assert dict(method.in_force(events, [], {})[PROPANE].equations) == EQ1
-    kept = method.in_force(events, decided(T1), {})[PROPANE]
-    assert dict(kept.equations) == EQ2 and kept.heat is not None and dict(kept.heat.source)["document_id"] == "WB-1"
-    again = record(cells(hhv=0.091), at=T3, before=first)  # the same method read again: since when it was first read
-    assert again[method.SINCE] == T0 and method.EARLIER not in again
+def test_a_later_unrelated_accept_changes_nothing_on_a_signed_line() -> None:
+    typed = value_event("hhv.1", "edited", T1, value=0.095)
+    events = [read_at(T0), typed]
+    assert heat_of(events, [], {PROPANE: T2}) == (0.095, True, True)
+    events.append(value_event("ef.CO2", "accepted", T3))
+    assert heat_of(events, [], {PROPANE: T2}) == (0.095, True, True)  # it went back to the workbook's 0.091
+    shown = line_of(run(propane_store(), method.in_force(events, [], {PROPANE: T2})[PROPANE]), PROPANE)
+    assert shown["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.095 * 62.87 / 1e3, rel=1e-12)
+    assert shown["trace"]["inputs"]["hhv"]["assumption"].endswith("company's heat content, entered by a reviewer.")
 
 
-def test_a_reviewers_own_company_value_after_the_line_was_decided_leaves_the_line() -> None:
-    edited = {"hhv.1": {"decision": {"status": "edited", "value": 0.093, "unit": "MMBtu/gal", "at": T2, "kind": "entered",
-                                     "by": {"name": "Rita"}}}}
-    events = company_events(record(cells(), at=T0), **edited)
-    now, before = method.in_force(events, [], {})[PROPANE], method.in_force(events, decided(T1), {})[PROPANE]
-    assert now.heat is not None and now.heat.value == 0.093 and before.heat is not None and before.heat.value == 0.091
+def test_a_rejected_heat_content_does_not_come_back_into_force() -> None:
+    events = [read_at(T0), value_event("hhv.1", "rejected", T1)]
+    assert method.in_force(events, [], {PROPANE: T2}) == {}
+    events.append(value_event("ef.CO2", "accepted", T3))
+    assert method.in_force(events, [], {PROPANE: T2}) == {} and method.in_force(events, [], {}) == {}
 
 
+def test_what_is_decided_or_read_after_the_signature_does_not_reach_the_line() -> None:
+    first = value_event("hhv.1", "accepted", T1)
+    later = [value_event("hhv.1", "edited", T3, seq=2, value=0.093, before=first),
+             read_at(T3, cells(hhv=None, ef_unit="kg/gal"), seq=2, document="WB-2")]
+    assert heat_of([read_at(T0), first, *later], [], {PROPANE: T2}) == (0.091, True, True)
+    # accepted only after the signature: the line stays as it was signed, on Eq. 1, and nothing waits
+    late = method.in_force([read_at(T0), value_event("hhv.1", "accepted", T3)], [], {PROPANE: T2})[PROPANE]
+    shown = line_of(run(propane_store(), late), PROPANE)
+    assert shown["results"] == line_of(run(propane_store()), PROPANE)["results"] and awaits(shown) == {None}
+
+
+# --- a workbook that no longer counts (3C) ------------------------------------------------------------------------------
+@pytest.mark.parametrize("why", ["withdrawn", "duplicate", "superseded"])
+def test_a_workbook_set_aside_shows_no_method_even_on_a_signed_line(why: str) -> None:
+    every = [value_event(v, "accepted", T1) for v in ("hhv.1", "activity.total", "ef.CO2", "ef.CH4", "ef.N2O")]
+    events = [read_at(T0), *every]
+    assert PROPANE in method.moving(method.in_force(events, [], {PROPANE: T2}))
+    gone = column.counted(events, {"WB-1": why})
+    assert method.in_force(gone, [], {}) == {} and method.in_force(gone, [], {PROPANE: T2}) == {}
+    # the workbook that replaced it is read: its own values count, to be accepted
+    new = [*events, read_at(T3, cells(hhv=0.092), seq=2, document="WB-2")]
+    assert heat_of(column.counted(new, {"WB-1": why}), [], {}) == (0.092, False, False)
+
+
+def test_only_an_accepted_heat_content_or_eq3_can_move_a_figure() -> None:
+    assert method.moving({PROPANE: seen(cells())}) == {} and PROPANE in method.moving({PROPANE: ok(cells())})

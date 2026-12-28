@@ -149,18 +149,25 @@ Read from the units of the workbook's own cells: a factor per the unit the activ
 activity is energy) is Eq. 1; a factor per energy beside one heat content, on a fuel in gallons, cubic feet or tons, is
 Eq. 2 with **that** heat content; a carbon content in place of the CO₂ factor is Eq. 3. All three gases must be clear,
 else the method is unknown and the line is worked as before. Also unknown: two different heat contents, two cells that
-could both be the value, and a value only Sustentra's AI placed that no reviewer accepted.
+could both be the value, a heat content with no unit printed (or one that is not converted), any lower heating value or
+factor on that basis, and another value than the heat content that only Sustentra's AI placed and nobody accepted.
 
-* A gas's default equation and the heat content follow it: `choices[].chosen_by: "company"` ("From the workbook" on the
-  panel) and `inputs.hhv.recomputed.source` is the workbook cell. Never the source's typical heat content in its place:
-  a heat content that fails the usual check (0.5x to 2x of EPA's) leaves the line on Eq. 1.
+* **The heat content moves a figure only once a reviewer has accepted it.** Until then the line stays on Eq. 1, its
+  equations carry the company's as `choices[].company` with `company_awaits: "hhv.1"`, and Step 3 offers the workbook's
+  heat content to accept. Accepted: `chosen_by: "company"` ("From the workbook" on the panel) and
+  `inputs.hhv.recomputed.source` is the workbook cell. Never the source's typical heat content in its place: one that
+  fails the usual check (0.5x to 2x of EPA's) leaves the line on Eq. 1.
 * Bills with accepted heat contents that differ from the company's leave the line as it was: which one counts is not
   specified. Eq. 3 still needs a carbon content a reviewer accepted. A line whose accepted source has no factor for it
   still waits for a heat content entered on the line.
 * Step 2's conversion is the one from the evidence's unit to the unit the company's equation uses. Each unit has one
   conversion, so this names where the default comes from and moves nothing.
 * **A line already decided on does not move.** With a standing decision on the line, or once it was signed, the method is
-  the one known when the first of them was made (`method_since`, `method_earlier` on the located record).
+  the one its company values showed at the first of those, rebuilt from the add-only history. Accepting the heat content
+  afterwards does not move it either; a reviewer can still choose the equation and enter the heat content.
+* **A workbook that is withdrawn, a duplicate or replaced** (`column.counted`) shows no method, on a signed line either,
+  as withdrawn evidence stops counting on one. What a reviewer typed or accepted stays on the company side, its source
+  marked `set_aside`.
 * The fingerprint of a verification sign-off includes a method that can move a figure, so a page signed before it was
   known reads "needs review again".
 

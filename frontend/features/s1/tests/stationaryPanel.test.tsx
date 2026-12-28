@@ -487,6 +487,40 @@ describe("what the review of 27 December found", () => {
     expect(cells.filter((c) => c[1].startsWith("200"))).toHaveLength(1);
   });
 
+  it("says beside a value accepted from a withdrawn workbook that the workbook is withdrawn", async () => {
+    const trace = traceOf("added");
+    const source = { kind: "workbook_cell" as const, document_id: "WB", file_name: "a.xlsx", sheet: "Fuel", cell: "C9", set_aside: "withdrawn" as const };
+    trace.company_values = [{ id: "activity.total", level: "line", step: "activity", label: "Total", status: "accepted", value: 7, unit: "therm", source }];
+    for (const step of trace.steps) for (const b of step.blocks) if (b.id === "activity") delete b.company;
+    await open(trace);
+    expect(within(screen.getByRole("table", { name: "Step 1 · Activity data" })).getByText("Workbook withdrawn")).toBeTruthy();
+  });
+
+  it("offers the workbook's heat content to accept while the line stays on Eq. 1, and shows a lower one as that only", async () => {
+    const trace = traceOf("added");
+    const cell = { kind: "workbook_cell" as const, document_id: "WB", file_name: "a.xlsx", sheet: "Calc", cell: "E2" };
+    const heat = (id: string, status: string, value: number) => ({
+      id, level: "line", step: "emissions", label: id, status, value: null, unit: null, suggestion: { value, unit: "Btu/scf", source: cell },
+    }) as unknown as NonNullable<LineTrace["company_values"]>[number];
+    const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+    trace.company_values = [heat("hhv.1", "suggested", 1030)];
+    await open(structuredClone(trace));
+    expect(step3().queryByText("Workbook heat content")).toBeNull(); // nothing waits for it
+    cleanup();
+    trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits = "hhv.1";
+    await open(structuredClone(trace));
+    expect(step3().getByText("Workbook heat content")).toBeTruthy();
+    expect(step3().getByRole("button", { name: "1030 Btu/scf" })).toBeTruthy();
+    expect(step3().getByText("Eq. 2 once accepted")).toBeTruthy();
+    cleanup();
+    delete trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits;
+    trace.company_values = [heat("lhv.1", "suggested", 930), heat("lhv.2", "suggested", 930)];
+    await open(trace);
+    expect(step3().getAllByText("Workbook heat content (LHV)")).toHaveLength(1);
+    expect(step3().queryByText("Workbook heat content")).toBeNull();
+    expect(step3().queryByText("Suggested")).toBeNull();
+  });
+
   it("says a default the company's workbook gave is from the workbook, and no other default is", async () => {
     const trace = traceOf("added");
     const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));

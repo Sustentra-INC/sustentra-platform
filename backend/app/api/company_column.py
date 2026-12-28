@@ -44,7 +44,6 @@ from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services.company_column import column, locate as locator, panel, periods, values as cv
 from backend.app.services.company_column.ai import AiLocator
-from backend.app.services.company_column import method as company_method
 from backend.app.services.company_column.rules import LineRef
 from backend.app.services.document_content_service import (
     FocusError,
@@ -133,6 +132,9 @@ async def locate_company_values(
 
     category_lock.require_unlocked(engagement.get("settings"), STATIONARY_CATEGORY)  # BE-14: a locked category
     document, path = _workbook(body.document_id, user, engagement)
+    if str(document["document_id"]) in await set_aside(db, engagement):
+        raise HTTPException(status_code=409, detail="This workbook was withdrawn or replaced. Restore it or choose "
+                                                    "another one.")
     result = await recalculation_api.run_recalculation(db, engagement, user)
     lines = locator.line_refs(result.get("calculation_lines") or [], setup_facilities(engagement.get("settings")))
     if not lines:
@@ -180,7 +182,6 @@ async def save_located(db: AsyncSession, engagement: dict[str, Any], document: d
         stored = next((e for e in await line_store.current(db, engagement["id"], line_key, company=True)
                        if e.get("stream") == column.LOCATED_STREAM), None)
         before = (stored or {}).get("record")
-        record = company_method.carry(before, record) if level == cv.LINE else record
         same_file = only is not None and (before or {}).get("document_id") == document_id
         read_since = same_file and (before or {}).get("reader") == column.READER
         if same_file and before and not read_since:
@@ -199,6 +200,22 @@ async def save_located(db: AsyncSession, engagement: dict[str, Any], document: d
         else:
             summary["engagement"] = part
     return summary, written
+
+
+async def set_aside(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, str]:
+    """document id -> why it is left out (withdrawn, duplicate, superseded), by the rule the Evidence tree uses."""
+
+    from backend.app.api import evidence_tree  # imports this module's neighbours, so not at the top
+
+    return documents_api.set_aside_states(await evidence_tree.document_decisions(db, engagement))
+
+
+async def current_events(db: AsyncSession, engagement: dict[str, Any]) -> list[dict[str, Any]]:
+    """The company column's current events, without what a workbook that is set aside gave (``column.counted``). Every
+    reader of company values reads them here."""
+
+    events = await line_store.current(db, engagement["id"], company=True)
+    return column.counted(events, await set_aside(db, engagement)) if events else events
 
 
 def _states(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -225,7 +242,7 @@ async def get_company_values(
     engagement = await _visible(db, engagement_id, user)
     result = await recalculation_api.traced_recalculation(db, engagement, user)
     tolerance = float(result.get("tolerance_pct") or materiality_tolerance(engagement.get("settings")))
-    states = _states(await line_store.current(db, engagement["id"], company=True))
+    states = _states(await current_events(db, engagement))
     shared = states.get(cv.ENGAGEMENT_KEY)
     lines: dict[str, list[dict[str, Any]]] = {}
     for line in result.get("calculation_lines") or []:
@@ -245,7 +262,7 @@ async def with_company_values(db: AsyncSession, engagement: dict[str, Any], line
     """The trace with ``company_values`` (the line's, then the engagement-wide ones) and the company side of its boxes
     filled from them (``panel.fill``). Display only."""
 
-    states = _states(await line_store.current(db, engagement["id"], company=True))
+    states = _states(await current_events(db, engagement))
     values = column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace, tolerance_pct)
     panel.pair_records(trace, values)
     return {**panel.fill(trace, values), "company_values": values}
@@ -310,6 +327,7 @@ async def decide_company_value(
         category_lock.require_unlocked(engagement.get("settings"), STATIONARY_CATEGORY)
     reader = _cell_reader(user, engagement)
     await line_store.lock(db, engagement["id"], line_key)
+    aside = await set_aside(db, engagement)
     events = await line_store.current(db, engagement["id"], line_key, company=True)
     located = next((e for e in events if e.get("stream") == column.LOCATED_STREAM), None)
     if located is None:
@@ -317,7 +335,11 @@ async def decide_company_value(
                                                     "Locate first.")
     stream = column.stream(value_id)
     stored = next((e for e in events if e.get("stream") == stream), None)
-    record = column.seeded((stored or {}).get("record"), value_id, located.get("record"))
+    read_in = column.counted([located], aside)[0]["record"]
+    record = column.seeded((stored or {}).get("record"), value_id, read_in)
+    if body.document_id in aside:
+        raise HTTPException(status_code=409, detail="This workbook was withdrawn or replaced. Restore it or choose "
+                                                    "another one.")
     now, actor = datetime.now(UTC), actor_of(user)
     with _refusals():
         updated = await run_in_threadpool(partial(

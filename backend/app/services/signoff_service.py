@@ -233,11 +233,15 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
 async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, Any]:
     """The company's methods that move a line's default (``company_column.method``), as the recalculation has them."""
 
+    from backend.app.api.company_column import set_aside  # lazy: the api package imports services
     from backend.app.services import calc_line_review  # lazy: it reads the same table
     from backend.app.services.company_column import method
 
     stored = await calc_line_review.current(db, engagement["id"], company=True)
-    found = method.moving(await method.methods_of(db, engagement["id"], stored))
+    if not stored:
+        return {}
+    found = method.moving(await method.methods_of(
+        db, engagement["id"], stored, None, await set_aside(db, dict(engagement))))
     return {key: [dict(m.equations), m.heat.value if m.heat else None, m.heat.unit if m.heat else None]
             for key, m in sorted(found.items())}
 

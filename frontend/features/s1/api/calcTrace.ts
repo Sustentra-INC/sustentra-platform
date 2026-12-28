@@ -82,6 +82,8 @@ export interface TraceSourceRef {
   at?: string;
   reason?: string;
   from?: string[];
+  /** The workbook this value was accepted from was withdrawn, marked a duplicate or replaced since. */
+  set_aside?: "withdrawn" | "duplicate" | "superseded";
 }
 
 export interface TraceSuggestion {
@@ -201,6 +203,8 @@ export interface TraceChoice {
   /** The choice follows a Methodology review decision (E9): its chosen option is drawn in the Methodology purple. */
   depends_on?: MethodologyDependency[];
   company?: string;
+  /** The company value ("hhv.1") to accept before `company` becomes the default. Absent: nothing waits. */
+  company_awaits?: string;
   suggestion?: TraceSuggestion;
   decision?: TraceDecision;
 }

@@ -433,6 +433,10 @@
                 "not_comparable"
               ]
             },
+            "converted_from": {
+              "type": "object",
+              "description": "The company's value as stated, {value, unit}, where it was converted to be compared."
+            },
             "tolerance_pct": {
               "type": "number"
             }
@@ -532,6 +536,10 @@
             "company",
             "reviewer"
           ]
+        },
+        "company_awaits": {
+          "type": "string",
+          "description": "Stationary equations: the company value (hhv.<n>) a reviewer has to accept before the company's equation is the line's default. Absent when nothing waits."
         },
         "company": {
           "type": [
@@ -944,6 +952,10 @@
             "entered",
             "derived"
           ]
+        },
+        "set_aside": {
+          "enum": ["withdrawn", "duplicate", "superseded"],
+          "description": "A company value a reviewer accepted from a workbook that was withdrawn, marked a duplicate or replaced since. The value stays; nothing else is read from that workbook."
         },
         "document_id": {
           "type": "string"

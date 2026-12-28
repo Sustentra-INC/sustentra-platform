@@ -11,6 +11,7 @@ import asyncio
 import copy
 import json
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -136,8 +137,10 @@ def test_the_workbook_is_read_by_itself_and_its_method_counts_for_lines_not_yet_
     from backend.app.api import company_column_auto as auto
     from backend.app.api import methodology_review as review
     from backend.app.services import calc_line_review
-    from backend.app.services.company_column import method
+    from backend.app.services.company_column import column, method
+    from backend.app.services.company_column import values as cv
     from backend.app.services.company_column.rules import LineRef
+    from backend.app.services.review_field import Actor
 
     book = Workbook()
     sheet = book.active
@@ -165,14 +168,41 @@ def test_the_workbook_is_read_by_itself_and_its_method_counts_for_lines_not_yet_
     async def methods(sessions: Any) -> dict[str, Any]:
         async with review._short_transaction(sessions, ORG_A) as db:
             stored = await calc_line_review.current(db, uuid.UUID(eid), company=True)
-            return await method.methods_of(db, uuid.UUID(eid), stored)
+            return await method.methods_of(db, uuid.UUID(eid), stored, None, aside)
 
+    async def accept(sessions: Any) -> None:
+        async with review._short_transaction(sessions, ORG_A) as db:
+            stored = await calc_line_review.current(db, uuid.UUID(eid), PROPANE, company=True)
+            found = next(e["record"] for e in stored if e["target_id"] == "located")
+            now = datetime.now(timezone.utc)
+            value = column.decide(column.seeded(None, "hhv.1", found), cv.spec("hhv.1", cv.LINE), "accept", now=now,
+                                  read_cell=lambda *cell: "0.092",
+                                  actor=Actor(user_id="U-1", name="Rita Reviewer", login="rita@example.test"))
+            await calc_line_review.append(
+                db, org_id=ORG_A, engagement_id=uuid.UUID(eid), line_key=PROPANE, stream=column.stream("hhv.1"),
+                target=column.TARGET, target_id="hhv.1", side=None, previous_seq=0, record=value, user_id=None)
+
+    aside: dict[str, str] = {}
     found = as_app(methods)[PROPANE]
     assert dict(found.equations) == dict.fromkeys(("CO2", "CH4", "N2O"), "eq_2") and found.heat.value == 0.092
-    assert basis_lines(eid) != before  # a figure can move: a sign-off given before needs review again
-    asyncio.run(_admin(
-        "INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, seq_no, user_id, name, "
-        "initials, basis, at) VALUES ($1, $2, 'calc_line', $3, 'signed', 1, $4, 'Rita Reviewer', 'RR', '{}'::jsonb, "
-        "now() - interval '1 day')", ORG_A, uuid.UUID(eid), PROPANE, A_MEMBER))
+    assert not found.heat.accepted and basis_lines(eid) == before  # offered only: no figure moves, no sign-off is stale
+    as_app(accept)
+    found = as_app(methods)[PROPANE]
+    assert found.heat.accepted and not found.held
+    assert ":" in basis_lines(eid) and basis_lines(eid) != before  # a figure moves: a sign-off needs review again
+    aside["WB-1"] = "withdrawn"
+    assert as_app(methods) == {}
+    aside.clear()
+
+    def sign(ago: str) -> None:
+        asyncio.run(_admin(
+            "INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, seq_no, user_id, name, "
+            "initials, basis, at) VALUES ($1, $2, 'calc_line', $3, 'signed', (SELECT count(*) + 1 FROM engagement_signoffs "
+            f"WHERE engagement_id = $2), $4, 'Rita Reviewer', 'RR', '{{}}'::jsonb, now() - interval '{ago}')",
+            ORG_A, uuid.UUID(eid), PROPANE, A_MEMBER))
+
+    sign("0 seconds")
+    held = as_app(methods)[PROPANE]
+    assert held.held and held.heat.accepted  # signed with the accepted heat content on it
+    sign("1 day")
     assert as_app(methods) == {}  # signed before the workbook was read: the line stays as it was signed
-    assert basis_lines(eid) == before

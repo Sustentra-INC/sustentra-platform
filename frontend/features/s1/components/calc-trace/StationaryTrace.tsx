@@ -601,6 +601,36 @@ function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined
 
 const conversionsOf = (blocks: TraceBlock[]) => blocks.filter((b) => b.id.split("#")[0] === "conversion");
 
+/** The heat content of the company's workbook: accepting it puts the gases that wait for it on the company's Eq. 2. A lower
+ *  heating value is shown as that, with nothing to accept. */
+function WorkbookHeat({ trace, ctx }: { trace: LineTrace; ctx: Ctx }) {
+  const values = trace.company_values ?? [];
+  const awaited = (trace.choices ?? []).map((c) => c.company_awaits).find(Boolean);
+  const heat = values.filter((v) => v.id.startsWith("hhv.") && (v.id === awaited || v.status === "accepted" || v.status === "edited" || v.status === "rejected"));
+  const lower = values.filter((v) => v.id.startsWith("lhv.") && statedOf(v));
+  // Records that print one and the same lower heating value say it once.
+  const once = lower.filter((v, i) => lower.findIndex((o) => statedOf(o)!.value === statedOf(v)!.value && statedOf(o)!.unit === statedOf(v)!.unit) === i);
+  const note = (v: CompanyValue) => {
+    const said = statedOf(v);
+    return said ? <TraceSourceNote label={`${said.value}${said.unit ? ` ${said.unit}` : ""}`} side="company" source={said.source} onOpenDocument={ctx.onOpenDocument} /> : null;
+  };
+  return (
+    <>
+      {heat.map((v) => (
+        <span key={v.id} className="s1-sp-pick">
+          <span className="s1-sp-pick__label">Workbook heat content</span> {note(v)} <CompanyValueControls value={v} inCell={Boolean(statedOf(v))} />
+          {v.id === awaited ? <span className="s1-muted"> Eq. 2 once accepted</span> : null}
+        </span>
+      ))}
+      {once.map((v) => (
+        <span key={v.id} className="s1-sp-pick">
+          <span className="s1-sp-pick__label">Workbook heat content (LHV)</span> {note(v)}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: LineTrace; blocks: TraceBlock[]; gwpSet: string | null; efSource: string | null; ctx: Ctx; noFactor?: boolean }) {
   // One per gas, or one per unit or fuel of the gas on a line that mixes them.
   const emissions = (gas: string) => blocks.filter((b) => b.id.split("#")[0] === `emissions.${gas}`);
@@ -636,6 +666,7 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
               <ChoicePills choice={hhvChoice} compact as="select" onOpenDocument={ctx.onOpenDocument} />
             </span>
           ) : null}
+          <WorkbookHeat trace={trace} ctx={ctx} />
           <span className="s1-sp-pick">
             <span className="s1-sp-pick__label">GWP set</span> {gwpSet ?? DASH}
           </span>

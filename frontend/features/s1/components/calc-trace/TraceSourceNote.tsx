@@ -20,6 +20,9 @@ const REFERENCE_KIND = (citation: string): string => {
   return "Reference entry";
 };
 
+/** A value accepted from a workbook that no longer counts says so beside it. */
+const SET_ASIDE = { withdrawn: "Workbook withdrawn", duplicate: "Workbook marked duplicate", superseded: "Workbook replaced" } as const;
+
 function openable(source: TraceSourceRef | undefined): source is TraceSourceRef & { document_id: string } {
   return Boolean(source && (source.kind === "document" || source.kind === "workbook_cell") && source.document_id);
 }
@@ -138,6 +141,7 @@ export function TraceSourceNote({
       <button ref={button} className="s1-cp-src" type="button" aria-expanded={Boolean(at)} onClick={toggle}>
         {label}
       </button>
+      {source?.set_aside ? <span className="s1-muted"> {SET_ASIDE[source.set_aside]}</span> : null}
       {at
         ? createPortal(
             <div ref={pop} className="s1-cp-pop" role="dialog" aria-label={`Source of ${label}`} style={{ top: at.top, left: at.left }}>

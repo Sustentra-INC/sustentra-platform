@@ -70,9 +70,14 @@ class Offer:
         value outside the check every heat content passes (Btu for MMBtu)."""
 
         to_unit = self.unit.split("/", 1)[1]
+        parts = _parts(heat.unit)  # as printed; kBtu is read here, while on a bill "MBtu" and "kBtu" are not
+        energy = fuel_units.canonical_unit(parts[0], thermal=True) if parts else None
+        per = fuel_units.canonical_unit(parts[1]) if parts else None
+        if energy is None or per is None:
+            return None
         try:
-            value = to_mmbtu_per(heat.value, heat.unit, to_unit)
-        except ValueError:
+            value = fuel_units.heat_content_mmbtu_per(heat.value, energy, per, to_unit)
+        except fuel_units.UnitError:
             return None
         if not (math.isfinite(value) and value > 0) or ef_source.hhv_problem(fuel, to_unit, value) is not None:
             return None

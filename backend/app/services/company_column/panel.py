@@ -40,7 +40,9 @@ def stated(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if value.get("status") in _DECIDED:
         number, unit, source = value.get("value"), value.get("unit"), value.get("source")
         if source is None:
-            source = {"kind": "entered", "by": (value.get("decision") or {}).get("by")}
+            decision = value.get("decision") or {}
+            source = {"kind": "entered", "by": str(decision.get("by") or ""), "at": str(decision.get("at") or ""),
+                      "reason": str(decision.get("reason") or "")}
     elif value.get("status") == "suggested":
         suggestion = value.get("suggestion") or {}
         number, unit, source = suggestion.get("value"), suggestion.get("unit"), suggestion.get("source")

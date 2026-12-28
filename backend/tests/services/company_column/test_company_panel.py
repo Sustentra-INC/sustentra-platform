@@ -139,7 +139,7 @@ def test_a_rejected_value_is_gone_and_a_typed_one_is_the_reviewers() -> None:
     after = panel.fill(trace_of(), values)
     assert "company" not in block(after, "results.gas_total") and after["result"]["company"] is None
     assert shown(after, "results.sum")["sum"]["value"] == 200.0
-    assert shown(after, "results.sum")["sum"]["source"] == {"kind": "entered", "by": "Rita"}
+    assert shown(after, "results.sum")["sum"]["source"] == {"kind": "entered", "by": "Rita", "at": "x", "reason": ""}
 
 
 def test_the_activity_typed_in_setup_stays_in_step_1_and_feeds_nothing_else() -> None:

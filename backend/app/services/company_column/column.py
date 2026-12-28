@@ -310,11 +310,17 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
             source: dict[str, Any] = {"kind": WORKBOOK_CELL, "document_id": decision.get("document_id"),
                                       "sheet": decision.get("sheet"), "cell": decision.get("cell"),
                                       "quote": str(value)}
-            offered = (suggestion.get("source") or {}) if isinstance(suggestion, Mapping) else {}
-            if all(offered.get(k) == decision.get(k) for k in ("document_id", "sheet", "cell")):
-                source = dict(offered)
-            elif (located or {}).get("file_name"):
-                source["file_name"] = located["file_name"]  # type: ignore[index]
+            read_as = (record or {}).get("suggestion")
+            for one in (suggestion, read_as):  # now, else when it was decided
+                offered = (one.get("source") or {}) if isinstance(one, Mapping) else {}
+                if all(offered.get(k) == decision.get(k) for k in ("document_id", "sheet", "cell")):
+                    source = dict(offered)
+                    break
+            if not source.get("file_name") and located and located.get("document_id") == decision.get("document_id") \
+                    and located.get("file_name"):
+                source["file_name"] = located["file_name"]
+            if decision.get("set_aside"):
+                source["set_aside"] = decision["set_aside"]
             out["source"] = source
         else:
             out["entered_by_reviewer"] = True
@@ -322,7 +328,7 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
         status = "rejected"
     elif suggestion:
         status = "suggested"
-    elif located is None:
+    elif located is None or located.get("set_aside"):
         status = "not_searched"
     else:
         status = "not_found"
@@ -374,6 +380,33 @@ def company_values(line: Mapping[str, Any] | None, engagement: Mapping[str, Any]
                 continue
             recomputed = (totals or {}).get(value_id) or recomputed_of(trace, value_id)
             out.append(company_value(spec, located, records.get(value_id), recomputed, tolerance_pct))
+    return out
+
+
+def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -> list[dict[str, Any]]:
+    """The company events with what a workbook that is set aside (withdrawn, a duplicate, replaced: the rule every document
+    follows) no longer gives. ``set_aside``: document id -> why.
+
+    * what was only read in it is gone: suggestions and ambiguous cells, as if it had not been read;
+    * what a reviewer accepted or edited stays, its decision marked ``set_aside`` with why, so its source says so. It is
+      the reviewer's, but no longer a workbook's word: no method is read from it (``method.identify``).
+
+    Restoring the document brings everything back: nothing stored is changed."""
+
+    out: list[dict[str, Any]] = []
+    for event in events:
+        record = event.get("record")
+        if set_aside and event.get("target") == TARGET and isinstance(record, Mapping):
+            if event.get("target_id") == LOCATED:
+                why = set_aside.get(str(record.get("document_id")))
+                if why:
+                    record = {**record, "found": {}, "ambiguous": {}, "not_found": [], "set_aside": why}
+            else:
+                decision = record.get("decision")
+                why = set_aside.get(str(decision.get("document_id"))) if isinstance(decision, Mapping) else None
+                if why and isinstance(decision, Mapping):
+                    record = {**record, "decision": {**decision, "set_aside": why}}
+        out.append({**event, "record": record})
     return out
 
 

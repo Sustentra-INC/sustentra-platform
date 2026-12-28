@@ -1,5 +1,13 @@
 # Changelog
 
+## The company's heat content counts once accepted; a workbook set aside stops counting (28 Dec 2026)
+
+No migration, no new route.
+
+- `trace.choices[]`, stationary equations: new `company_awaits` (`"hhv.1"`). The company's equation is offered (`company`) while the line stays on Eq. 1; it becomes the default once a reviewer accepts that value (`POST .../company-workbook/values/{value_id}`). Absent when nothing waits.
+- A workbook that is withdrawn, marked a duplicate or replaced gives no value, no method and no figure to compare with. A value a reviewer accepted from it stays on the company side, with `source.set_aside` (`"withdrawn"`, `"duplicate"`, `"superseded"`). `409` on `locate`, and on accepting or linking a cell of it. Restoring it brings all of it back.
+- `source` of a typed company value: `{"kind": "entered", "by", "at", "reason"}`, as the schema asks. The schema also lists `comparison.converted_from`, which was already sent.
+
 ## Company records by period, heat contents as printed (28 Dec 2026)
 
 No migration, no new route. **No recomputed figure moves.**
@@ -11,10 +19,10 @@ No migration, no new route. **No recomputed figure moves.**
 
 ## A stationary line starts from the company's method (28 Dec 2026)
 
-No migration, no new route or field. **Recomputed figures can move**, on one kind of line only: its fuel is measured by volume or mass, its workbook has a per-energy factor and one heat content (Eq. 2), and no reviewer has decided on or signed the line. It goes from Eq. 1 to Eq. 2 with the workbook's heat content. Example (sample workbook A, propane, 385 gal at 0.091 MMBtu/gal, 2025 Hub, AR6): 2.21021185 to 2.211163955 t CO2e. Its category, scope and `difference_t` follow. A company on Eq. 1 moves nothing.
+No migration, no new route or field. **Recomputed figures can move**, on one kind of line only: its fuel is measured by volume or mass, its workbook has a per-energy factor and one heat content (Eq. 2), a reviewer has accepted that heat content, and nobody had decided on or signed the line before. It goes from Eq. 1 to Eq. 2 with the workbook's heat content. Example (sample workbook A, propane, 385 gal at 0.091 MMBtu/gal, 2025 Hub, AR6): 2.21021185 to 2.211163955 t CO2e. Its category, scope and `difference_t` follow. A company on Eq. 1 moves nothing.
 
 - `trace.choices[]` of a stationary line: `company` is the company's equation per gas, and `chosen_by: "company"` marks a default taken from the workbook (equations, `hhv_source`, `unit_conversion`). `inputs.hhv.recomputed.source` is then the workbook cell.
-- A line with a standing decision, or ever signed, keeps the method known when that was made. Unknown or doubtful: as before. Nothing is calculated before the emission factor source and GWP are accepted. Details in `docs/company-column.md` 6a.
+- A line with a standing decision, or ever signed, keeps the method its company values showed when that was made; no later read, accept, edit or reject reaches it. Unknown or doubtful: as before. Nothing is calculated before the emission factor source and GWP are accepted. Details in `docs/company-column.md` 6a.
 - A verification sign-off given before such a method was known reads as needing review again (`stale_parts`: `lines`).
 
 ## The company workbook is read by itself (28 Dec 2026)
@@ -30,7 +38,7 @@ No migration, no new route. **No recomputed figure, line total, category or roll
 
 - `GET .../recalculation/lines/{line_key}/trace`, stationary lines: the `company` side of Steps 1 to 3, Results and Total is what the company's workbook states (`trace.company_values`: accepted or edited, else as read), not the company's activity on Sustentra's factors. `value: null` where the workbook has none; a block with nothing from the workbook has no `company`.
 - **`result.company` and `result.difference` move**: from that our-factor working to the workbook's own total, or `null`.
-- New on a company operand: `source` (the workbook cell, or `{"kind": "entered", "by"}`).
+- New on a company operand: `source` (the workbook cell, or `kind: "entered"`).
 - `difference` / `differs` are on a block's result only, in the recomputed unit; a term no longer carries one on a stationary line.
 - The activity typed in Setup shows in Step 1, as before, and in no other box unless the workbook states values too.
 

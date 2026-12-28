@@ -11,34 +11,36 @@ value"; the Step 2 conversion from the unit the company's equation uses).
 * a carbon content in place of the CO2 factor: **Eq. 3** for CO2.
 
 Anything else is unknown, and the line is worked as it always was: a gas with no factor found, units that do not fit
-together, two different heat contents, two cells that could both be the value, or a value only Sustentra's AI placed that
-no reviewer has accepted (its cell holds the number, but what the number is has not been checked).
+together, two different heat contents, two cells that could both be the value, a lower heating value anywhere on the line,
+or another value than the heat content that only Sustentra's AI placed and no reviewer has accepted.
 
-**A line a reviewer has already decided on does not move.** Each read says since when it says what it does
-(``EARLIER``, ``since``); a line with a standing decision, or that was ever signed, keeps the method that was known when the
-first of them was made (none: as it was). Pure: no I/O; ``api``-side ``attach`` reads the stored rows.
+**The heat content moves a figure only once a reviewer has accepted it** (``CompanyHeat.accepted``). Until then the
+company's Eq. 2 is offered beside a line that stays on Eq. 1 (``stationary.begin``).
+
+**A line a reviewer has already decided on does not move.** With a standing decision, or once signed, it has the method its
+company values showed when the first of them was made (``in_force``), rebuilt from the add-only history. ``identify`` and
+``in_force`` are pure; ``methods_of`` reads the stored rows.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import Any
-
-from sqlalchemy import text
 
 from backend.app.domain import fuel_units
 from backend.app.services.calc_trace.company_method import EQ1, EQ2, EQ3, UNKNOWN, CompanyHeat, CompanyMethod
 from backend.app.services.company_column import column, panel
 from backend.app.services.company_column import values as cv
+from backend.app.services.company_column.rules import is_lower_heating
 
 ATTACHED = "company_methods"  # the engagement key ``attach`` puts ``{line key: CompanyMethod}`` under
-SINCE, EARLIER = "method_since", "method_earlier"  # on a located record
-MAX_EARLIER = 10
+LATEST = "9999"  # after every stamp
 
 
 def _relevant(value_id: str) -> bool:
-    return value_id.startswith(("ef.", "hhv.")) or value_id in (
+    return value_id.startswith(("ef.", "hhv.", "lhv.")) or value_id in (
         "carbon_content", "unit_conversion", "activity.total", "activity.converted")
 
 
@@ -61,20 +63,34 @@ def identify(state: Mapping[str, Any]) -> CompanyMethod:
 
     if not state.get("located"):
         return UNKNOWN
-    decisions = state.get("decisions") or {}
-    if any(_relevant(k) and _decided_at(decisions.get(k) or {}) is None for k in state["located"].get("ambiguous") or {}):
+    # what was accepted from a workbook that is set aside is still the reviewer's value, but no workbook shows it now
+    decisions = {k: r for k, r in (state.get("decisions") or {}).items() if not ((r or {}).get("decision") or {}).get("set_aside")}
+    state = {**state, "decisions": decisions}
+    if any(_relevant(k) and not _stands(decisions.get(k) or {}) for k in state["located"].get("ambiguous") or {}):
         return UNKNOWN
     found: dict[str, dict[str, Any]] = {}
+    accepted: list[str] = []
+    refused: list[tuple[Any, Any]] = []
     for value in column.company_values(state, None, None, 0.0, levels=(cv.LINE,)):
-        value_id = str(value["id"])
+        value_id, suggestion = str(value["id"]), value.get("suggestion") or {}
         if not _relevant(value_id):
             continue
-        unchecked = value["status"] == "suggested" and (value.get("suggestion") or {}).get("origin") != "rules"
-        if unchecked:
+        heat_content = value_id.startswith("hhv.")
+        if value["status"] == "suggested" and suggestion.get("origin") != "rules" and not heat_content:
             return UNKNOWN
+        if heat_content and value["status"] == "rejected":
+            refused.append((suggestion.get("value"), suggestion.get("unit")))
         said = panel.stated(value)
-        if said is not None:
-            found[value_id] = said
+        if said is None:
+            continue
+        if value_id.startswith("lhv.") or is_lower_heating(said["unit"]):
+            return UNKNOWN  # a lower heating value is not used, nor a factor or an energy on that basis
+        found[value_id] = said
+        if heat_content and value["status"] != "suggested":
+            accepted.append(value_id)
+    for value_id in [k for k, v in found.items() if k.startswith("hhv.") and k not in accepted
+                     and (v["value"], v["unit"]) in refused]:
+        del found[value_id]  # the same heat content on another record of the line: rejected with it
     total = found.get("activity.total")
     unit = fuel_units.canonical_unit(str(total["unit"] or "")) if total else None
     measured = _dimension(unit)
@@ -103,114 +119,105 @@ def identify(state: Mapping[str, Any]) -> CompanyMethod:
     heat = None
     if EQ2 in equations.values():
         said = heats[0]
-        if said["value"] <= 0 or not said["unit"] or _dimension(_per(said["unit"])) != measured:
-            return UNKNOWN
-        heat = CompanyHeat(said["value"], str(said["unit"]), tuple(sorted((said["source"] or {}).items())))
+        if said["value"] <= 0 or not said["unit"] or _dimension(_per(said["unit"])) != measured \
+                or column.heat_mmbtu(said["value"], str(said["unit"]), str(unit)) is None:
+            return UNKNOWN  # no unit printed, one that is not converted ("MBtu"), or a ton that could be two
+        value_id = next(iter(accepted or sorted((k for k in found if k.startswith("hhv.")), key=cv.order_key)))
+        heat = CompanyHeat(said["value"], str(said["unit"]), tuple(sorted((found[value_id]["source"] or {}).items())),
+                           value_id, bool(accepted))
     used = panel.used_activity(found)
     used_unit = fuel_units.canonical_unit(str(used["unit"] or "")) if used else None
     return CompanyMethod(known=True, equations=equations, heat=heat, activity_unit=used_unit)
 
 
-def _said(record: Mapping[str, Any]) -> dict[str, Any]:
-    """The part of a located record the method is read from, as stored on a later one."""
+def _moved_at(record: Mapping[str, Any]) -> str:
+    """When this state of a stream was written: a workbook read, or a reviewer's move."""
 
-    return {"document_id": record.get("document_id"), "file_name": record.get("file_name"),
-            "found": {k: v for k, v in (record.get("found") or {}).items() if _relevant(k)},
-            "ambiguous": {k: v for k, v in (record.get("ambiguous") or {}).items() if _relevant(k)}}
-
-
-def carry(before: Mapping[str, Any] | None, record: dict[str, Any]) -> dict[str, Any]:
-    """The located record with since when the workbook has shown its method, and the ones an earlier read showed."""
-
-    record[SINCE] = record.get("located_at")
-    if not before:
-        return record
-    since = before.get(SINCE) or before.get("located_at")
-    earlier = list(before.get(EARLIER) or [])
-    if identify({"located": before}) == identify({"located": record}):
-        record[SINCE] = since
-    else:
-        earlier = [*earlier, {**_said(before), SINCE: since}][-MAX_EARLIER:]
-    if earlier:
-        record[EARLIER] = earlier
-    return record
+    moves = record.get("history") or []
+    last = moves[-1].get("at") if moves and isinstance(moves[-1], Mapping) else None
+    return str(record.get("located_at") or last or (record.get("decision") or {}).get("at") or "")
 
 
-def _decided_at(record: Mapping[str, Any]) -> str | None:
-    """When a standing decision was first made; None when none stands."""
-
+def _stands(record: Mapping[str, Any]) -> bool:
     decision = record.get("decision")
-    if not isinstance(decision, Mapping) or decision.get("status") in (None, "pending"):
+    return isinstance(decision, Mapping) and decision.get("status") not in (None, "pending")
+
+
+def _decided_since(record: Mapping[str, Any]) -> str | None:
+    """Since when a decision has stood on a field without a break; None when none stands. A decision taken back in full
+    is not one: what was decided after it counts from then."""
+
+    if not _stands(record):
         return None
-    moves = [str(m["at"]) for m in record.get("history") or [] if isinstance(m, Mapping) and m.get("at")]
-    return min([*moves, *([str(decision["at"])] if decision.get("at") else [])], default="")
+    since: str | None = None
+    for move in record.get("history") or []:
+        if not isinstance(move, Mapping) or not move.get("at"):
+            continue
+        if move.get("action") == "revert" and move.get("restored") != "previous":
+            since = None  # back to what was detected, or to nothing
+        elif since is None:
+            since = str(move["at"])
+    return since or str((record.get("decision") or {}).get("at") or "")
 
 
-def _in_force(state: Mapping[str, Any], first: str | None) -> CompanyMethod:
-    """The method on the line: today's, or the one known when the line was first decided on (``first``)."""
+def _as_of(events: Iterable[Mapping[str, Any]], until: str) -> list[Mapping[str, Any]]:
+    """The state each stream of the add-only history was in at ``until`` (UTC stamps of one format)."""
 
-    now = identify(state)
-    if first is None:
-        return now
-    located = state.get("located") or {}
-    reads = [*(located.get(EARLIER) or []), {**located, SINCE: located.get(SINCE) or located.get("located_at")}]
-    timeline = [(str(read.get(SINCE) or ""), identify({"located": read})) for read in reads]
-    moved = [at for value_id, record in (state.get("decisions") or {}).items() if _relevant(value_id)
-             if (at := str(((record or {}).get("decision") or {}).get("at") or ""))]
-    if moved:  # a reviewer decided on the company's own values since
-        timeline.append((max([timeline[-1][0], *moved]), now))
-    known = UNKNOWN
-    for since, found in timeline:
-        if since and since <= first:  # both are UTC stamps of one format
-            known = found
-    return known
+    out: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for event in sorted(events, key=lambda e: int(e.get("seq") or 0)):
+        at = _moved_at(event.get("record") or {})
+        if at and at <= until:
+            out[(str(event.get("line_key")), str(event.get("target_id")))] = event
+    return list(out.values())
 
 
 def in_force(company_events: Iterable[Mapping[str, Any]], line_events: Iterable[Mapping[str, Any]],
              signed: Mapping[str, str]) -> dict[str, CompanyMethod]:
-    """``{line key: its method}`` for the lines whose company method is known. ``signed``: line key -> when it was first
-    signed."""
+    """``{line key: its method}`` for the lines whose company method is known. ``company_events``: every one ever stored,
+    not only the current ones. ``signed``: line key -> when it was first signed.
+
+    A line that was decided on or signed has the method its company values showed at the first of those: the workbook as
+    it was read then and the company values as they were decided then, each by its own time. Nothing later reaches it."""
 
     first = dict(signed)
     for event in line_events:
-        key, at = str(event.get("line_key")), _decided_at(event.get("record") or {})
+        key, at = str(event.get("line_key")), _decided_since(event.get("record") or {})
         if at is not None:
             first[key] = min(first.get(key, at), at)
+    by_key: dict[str, list[Mapping[str, Any]]] = {}
+    for event in company_events:
+        by_key.setdefault(str(event.get("line_key")), []).append(event)
     out: dict[str, CompanyMethod] = {}
-    for key, state in column.by_line(company_events).items():
+    for key, events in by_key.items():
         if key == cv.ENGAGEMENT_KEY:
             continue
-        method = _in_force(state, first.get(key))
+        held = key in first
+        state = column.by_line(_as_of(events, first[key] if held else LATEST)).get(key)
+        method = identify(state) if state else UNKNOWN
         if method.known:
-            out[key] = method
+            out[key] = replace(method, held=held)
     return out
 
 
 def moving(methods: Mapping[str, CompanyMethod]) -> dict[str, CompanyMethod]:
-    """Those that can move a recomputed figure: a gas on another equation than the Eq. 1 every line starts from."""
+    """Those that can move a recomputed figure: a gas on Eq. 2 with a heat content a reviewer accepted, or on Eq. 3."""
 
-    return {key: m for key, m in methods.items() if any(m.equation(gas) != EQ1 for gas in cv.GASES)}
+    return {key: m for key, m in methods.items() if any(
+        m.equation(gas) == EQ3 or (m.equation(gas) == EQ2 and m.heat is not None and m.heat.accepted) for gas in cv.GASES)}
 
 
 async def methods_of(db: Any, engagement_id: uuid.UUID, company_events: list[dict[str, Any]],
-                     line_events: list[dict[str, Any]] | None = None) -> dict[str, CompanyMethod]:
-    """``in_force`` from the stored rows. Nothing more is read while no workbook shows a method that moves a figure."""
+                     line_events: list[dict[str, Any]] | None, set_aside: Mapping[str, str]) -> dict[str, CompanyMethod]:
+    """``in_force`` from the stored rows. ``company_events``: the current ones; without any, nothing more is read.
+    ``set_aside``: the documents that no longer count; a workbook among them shows no method, on a signed line either, as
+    withdrawn evidence no longer counts on one."""
 
     from backend.app.services import calc_line_review
 
-    if not moving({k: identify(read) for k, state in column.by_line(company_events).items()
-                   for read in _reads(state)}):
-        return in_force(company_events, line_events or [], {})
+    if not company_events:
+        return {}
+    history = await calc_line_review.company_events(db, engagement_id)
     if line_events is None:
         line_events = await calc_line_review.current(db, engagement_id)
-    rows = await db.execute(text(
-        "SELECT target_key, min(at) AS at FROM engagement_signoffs "
-        "WHERE engagement_id = :eid AND target_type = 'calc_line' AND action = 'signed' GROUP BY target_key"),
-        {"eid": engagement_id})
-    from backend.app.services.request_service import stamp
-
-    return in_force(company_events, line_events, {str(r["target_key"]): stamp(r["at"]) for r in rows.mappings()})
-
-
-def _reads(state: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    return [state, *({"located": read} for read in (state.get("located") or {}).get(EARLIER) or [])]
+    signed = await calc_line_review.first_signed(db, engagement_id)
+    return in_force(column.counted(history, set_aside), line_events, signed)

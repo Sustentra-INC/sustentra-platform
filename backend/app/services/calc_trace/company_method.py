@@ -26,6 +26,8 @@ class CompanyHeat:
     value: float
     unit: str  # "MMBtu/gal", as read
     source: tuple[tuple[str, Any], ...] = ()
+    value_id: str = ""  # its id on the company side ("hhv.1"): the value to accept
+    accepted: bool = False  # by a reviewer (or entered by one); until then it moves no figure
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,8 @@ class CompanyMethod:
     heat: CompanyHeat | None = None  # what an Eq. 2 of the company's was worked with; never a typical one in its place
     # the unit of the activity data the company's equation uses: Step 2 converts the evidence to it (spec B39)
     activity_unit: str | None = None
+    held: bool = False  # the line was decided on or signed: the method is the one of then, and a later Accept moves nothing
+    awaiting: tuple[float, frozenset[str]] | None = None  # (heat content in the line's unit, gases): Eq. 2 once accepted
 
     def conversion(self) -> str | None:
         """The company's Step 2 conversion; None when the method is unknown or names none."""
