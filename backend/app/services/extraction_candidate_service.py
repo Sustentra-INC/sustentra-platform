@@ -20,7 +20,7 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import datetime, date
 from typing import Any, Sequence
 
 SUPPORTED_METHODS = ("key_value_pair", "regex", "anchor_text", "table_lookup", "excel_cell")
@@ -32,6 +32,26 @@ _METHOD_BASE_CONFIDENCE = {
     "table_lookup": 0.75,
     "excel_cell": 0.70,
 }
+
+# Certificate statements print a label on one line and its value alone on the next ("Quantity retired" / "600 MWh").
+# Per field: the labels (the whole line) and the value (the whole line). Read only when no other method found one.
+_CERTIFICATE_TYPES = ("CT-S2-EAC", "CT-S2-COC")
+_LABEL_LINE_FIELDS: dict[str, tuple[tuple[str, ...], re.Pattern[str]]] = {
+    "instrument_quantity": (("quantity retired", "certificates retired", "mwh retired", "volume retired"),
+                            re.compile(r"\d{1,3}(?:,\d{3})*(?:\.\d+)? ?(?:MWh|kWh|GWh)|\d+(?:\.\d+)? ?(?:MWh|kWh|GWh)")),
+    "instrument_vintage": (("vintage", "vintage year", "generation year"), re.compile(r"(?:19|20)\d\d")),
+    "retirement_date": (("retirement date", "date retired", "date of retirement"),
+                        re.compile(r"(?:\d{4}-\d\d-\d\d|[A-Z][a-z]+ \d{1,2}, \d{4}|\d{1,2} [A-Z][a-z]+ \d{4})")),
+}
+
+def _iso_date(text: str) -> str | None:
+    for form in ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y", "%d %B %Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(text, form).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
 
 _MISSING_CONFIDENCE = 0.20
 _UNSUPPORTED_CONFIDENCE = 0.10
@@ -189,6 +209,8 @@ class ExtractionCandidateService:
             if candidate_hit is not None and self._has_value(candidate_hit.raw_value):
                 hit = candidate_hit
                 break
+        if hit is None:
+            hit = self._extract_label_line(parser_output, target, document_id)
 
         if hit is None:
             flags = []
@@ -208,6 +230,8 @@ class ExtractionCandidateService:
             )
 
         normalized_value, unit, flags = self._normalize(hit.raw_value, target)
+        if iso := (hit.context or {}).get("iso_date"):
+            normalized_value, flags = iso, []
         inferred_unit = self._infer_unit_from_context(
             parser_output=parser_output,
             target=target,
@@ -420,6 +444,33 @@ class ExtractionCandidateService:
                         },
                     )
         return None
+
+    def _extract_label_line(self, parser_output: dict, target: dict, document_id: str) -> _MethodHit | None:
+        """A certificate statement's value on the line under its label. Two different values under such labels are
+        read as neither."""
+
+        known = _LABEL_LINE_FIELDS.get(str(target.get("field_id") or ""))
+        if known is None or str(target.get("canonical_type_id") or "") not in _CERTIFICATE_TYPES:
+            return None
+        labels, value_pattern = known
+        found: dict[str, _MethodHit] = {}
+        for page in parser_output.get("pages", []) or []:
+            if not isinstance(page, dict):
+                continue
+            lines = [line.strip() for line in str(page.get("text") or "").splitlines() if line.strip()]
+            for label, value in zip(lines, lines[1:]):
+                if label.rstrip(":").casefold() not in labels or value_pattern.fullmatch(value) is None:
+                    continue
+                iso = _iso_date(value) if target.get("value_type") == "date" else None
+                if target.get("value_type") == "date" and iso is None:
+                    continue  # "Feb 30, 2025" or a word that is no month: not a date
+                found[value] = _MethodHit(
+                    method="anchor_text", raw_value=value,
+                    method_confidence=_METHOD_BASE_CONFIDENCE["anchor_text"], parser_confidence=None,
+                    source_reference=self._inline_from_page(page, document_id),
+                    context={"page_number": page.get("page_number"), "sheet_name": None,
+                             "surrounding_text": f"{label} {value}", "iso_date": iso})
+        return next(iter(found.values())) if len(found) == 1 else None
 
     def _extract_table_lookup(
         self, parser_output: dict, target: dict, document_id: str
