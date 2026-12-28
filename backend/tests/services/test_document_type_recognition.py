@@ -1,0 +1,110 @@
+"""PRO-142: documents that got the wrong type or no values. Every document here is invented."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from openpyxl import Workbook
+
+from backend.app.services import facility_tables
+from backend.app.services.classification_service import ClassificationService
+from backend.app.services.extraction_service import ExtractionService
+from backend.app.services.parser_service import ParserService
+
+
+def _workbook(path: Path, sheets: dict[str, list[list[Any]]]) -> Path:
+    book = Workbook()
+    book.remove(book.active)
+    for name, rows in sheets.items():
+        sheet = book.create_sheet(name)
+        for row in rows:
+            sheet.append(row)
+    book.save(path)
+    return path
+
+
+def _lines(path: Path, lines: list[str]) -> Path:
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def _read(path: Path) -> tuple[dict, dict, dict]:
+    parsed = ParserService().parse_document(path, "DOC-1", "RUN-1")
+    typed = ClassificationService().classify({"file_name": path.name, "parser_output": parsed})
+    read = ExtractionService().extract_for_classification_result(parsed, typed, "EV-1")
+    return parsed, typed, read
+
+
+def _inventory_sheets(scope_1_total: float = 61.5) -> dict[str, list[list[Any]]]:
+    gas_header = ["Source", "Scope", "CO2 (t)", "CH4 (t)", "CO2e (t)"]
+    return {
+        "Sites": [
+            ["Facility name", "Address", "Status"],
+            ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+            ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "In scope"],
+        ],
+        "Boilers": [["Fuel", "Therms", "CO2e (t)"], ["Natural gas", 7000, 37.1]],
+        "Cooling": [["Refrigerant", "Pounds added", "CO2e (t)"], ["R-410A", 28, 24.4]],
+        "Factors": [["Source", "CO2 factor", "CO2 unit"], ["Natural gas", 53.06, "kg CO2 per MMBtu"]],
+        "Totals": [
+            ["Example Foundry GHG inventory summary, 2025"],
+            ["Metric tons. Scope 2 is location-based."],
+            [],
+            gas_header,
+            ["Natural gas", "Scope 1", 37.0, 0.0007, 37.1],
+            ["Refrigerants", "Scope 1", 0, 0, 24.4],
+            ["Total Scope 1", None, 37.0, 0.0007, scope_1_total],
+            ["Purchased electricity", "Scope 2", 80.2, 0.006, 80.6],
+            ["Total Scope 2, location-based", None, 80.2, 0.006, 80.6],
+            ["Total Scope 1 and Scope 2", None, 117.2, 0.0067, 142.1],
+        ],
+    }
+
+
+def _values(read: dict) -> dict[str, tuple[Any, Any]]:
+    return {c["field_name"]: (c["normalized_value"], c.get("unit")) for c in read["items"]
+            if c["normalized_value"] is not None}
+
+
+def test_an_inventory_workbook_with_its_summary_last_is_the_workbook_type_with_its_totals(tmp_path: Path) -> None:
+    parsed, typed, read = _read(_workbook(tmp_path / "example_inventory.xlsx", _inventory_sheets()))
+
+    assert (typed["status"], typed["primary_canonical_type_id"]) == ("classified", "CT-GHG-WORKBOOK")
+    values = _values(read)
+    assert values["scope1_total"] == (61.5, "tCO2e")
+    assert values["scope2_location_total"] == (80.6, "tCO2e")
+    assert values["scope1_co2"] == (37.0, "t")
+    names = [row["name"] for row in facility_tables.from_grid(facility_tables.grid_of(parsed), "DOC-1", "x.xlsx")
+             if not row.get("unread")]
+    assert names == ["Elm Works", "Birch Yard"]
+
+
+def test_a_printed_total_that_its_rows_do_not_add_up_to_is_not_read(tmp_path: Path) -> None:
+    _, _, read = _read(_workbook(tmp_path / "example_inventory.xlsx", _inventory_sheets(scope_1_total=99.0)))
+
+    values = _values(read)
+    assert "scope1_total" not in values and values["scope2_location_total"] == (80.6, "tCO2e")
+
+
+def test_a_later_summary_sheet_counts_only_in_a_workbook_that_states_factors(tmp_path: Path) -> None:
+    sheets = _inventory_sheets()
+    del sheets["Factors"]
+
+    _, typed, _ = _read(_workbook(tmp_path / "example_inventory.xlsx", sheets))
+
+    assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
+
+
+def test_a_refrigerant_log_workbook_with_a_summary_sheet_stays_a_refrigerant_log(tmp_path: Path) -> None:
+    header = ["Service date", "Unit ID", "Refrigerant", "Charge (lb)", "Added (lb)", "Recovered (lb)"]
+    path = _workbook(tmp_path / "cooling_log.xlsx", {
+        "Log": [header, [datetime(2025, 3, 4), "AC-9", "R-410A", 20, 3, 0]],
+        "Units": [["Unit ID", "Refrigerant", "Charge (lb)"], ["AC-9", "R-410A", 20]],
+        "Summary": [["Refrigerant summary 2025"], ["Refrigerant", "Added (lb)"], ["R-410A", 3]],
+    })
+
+    _, typed, _ = _read(path)
+
+    assert typed["primary_canonical_type_id"] == "CT-S1-REFRSVC"
