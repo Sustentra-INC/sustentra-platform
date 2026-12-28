@@ -87,7 +87,10 @@ def test_subpart_c_keeps_the_mixed_flag_blocks_in_the_trace_and_says_to_move_the
     for docs in (GAS, list(reversed(GAS))):
         line, made = _lines(wired, act_as, docs)
         assert "mixed_units_or_fuels" in line["flags"] and "calculation_failed" in line["flags"]
-        assert line["results"]["total_co2e_t"] == pytest.approx(39.795 + 0.00075 * 28 + 0.000075 * 265, rel=1e-12)
+        # the ccf run has no Subpart C factor: no line total, the therm run keeps its own gas rows
+        assert line["results"]["total_co2e_t"] is None
+        assert sum(r["co2e_t"] for r in line["step3"]["gases"]) == pytest.approx(
+            39.795 + 0.00075 * 28 + 0.000075 * 265, rel=1e-12)
         item = next(i for i in made["body"]["needs_input"] if i["kind"] == "ef_source_choice")
         assert "move the ccf bills of Natural Gas to their own calculation line" in item["message"]
         assert "on this line to use Eq. 2" not in item["message"]

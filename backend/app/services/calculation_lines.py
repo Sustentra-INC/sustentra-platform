@@ -950,11 +950,25 @@ def file_documents(documents: Iterable[tuple[str, str | None, list[RecordPlaceme
 
 
 def in_summary_block(slots: Iterable[Slot]) -> bool:
-    """Whether a document's slots put it in Block 1 (Summary documents and workbook). Block 1 is decided by where
-    the document sits, not by its type: those documents are reference only, so their values are never accepted,
-    counted or reviewed."""
+    """Whether any of a document's rows is in Block 1 (Summary documents and workbook). Block 1 is decided by where
+    a record sits, not by the document's type, and only the records there are reference only (``reference_records``):
+    a split document's records on the other side are accepted, counted and reviewed as any other."""
 
     return any(s.target == BLOCK_SUMMARY for s in slots)
+
+
+def wholly_in_summary_block(slots: Iterable[Slot]) -> bool:
+    """Whether every place of a document is in Block 1: the document itself is then reference only."""
+
+    targets = {s.target for s in slots}
+    return targets == {BLOCK_SUMMARY}
+
+
+def reference_records(slots: Iterable[Slot], records: list[ReviewedRecord]) -> list[ReviewedRecord]:
+    """The records that sit in Block 1: reference only, their values are never accepted, counted or reviewed."""
+
+    positions = {p for s in slots if s.target == BLOCK_SUMMARY for p in s.records}
+    return [record for position, record in enumerate(records) if position in positions]
 
 
 # --- numbers of a set of records ------------------------------------------------------------

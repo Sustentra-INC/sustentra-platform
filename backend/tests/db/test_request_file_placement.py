@@ -604,6 +604,25 @@ def test_replace_refuses_a_second_replace_another_engagement_a_kind_mismatch_and
     assert len(created(engagement)) == 1  # only the first replace stored one
 
 
+def test_a_split_document_is_not_replaced_by_a_supporting_file_nor_suggested(world: FakeStore, monkeypatch) -> None:
+    ai(monkeypatch, False)
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    reply, file_id = reply_file(engagement)
+    world.add_document("D1", "CT-S1-FUELQTY", [_gas(plant="Kent Cannery"), _gas(plant="Nowhere")],
+                       engagement_id=engagement, org_id=str(ORG_A))
+    register(world, "D1", engagement, "d1.pdf")
+    moved = call("POST", f"{BASE}/{engagement}/documents/D1/placements", "a_member",
+                 {"from": "stationary:general", "to": "block:summary"})  # the record that names no known facility
+    assert moved.status_code == 200, moved.text
+    assert [r["document_id"] for r in tree(engagement)["blocks"]["summary"]] == ["D1"]
+    assert "D1" in [d["document_id"] for d in kent_line(tree(engagement))["documents"]]
+    assert "D1" not in [d["document_id"] for d in suggestions(engagement, reply, file_id).json()["documents"]]
+    refused = replace(engagement, reply, file_id, "D1")
+    assert refused.status_code == 409 and refused.json()["detail"] == "kind_mismatch", refused.text
+    assert created(engagement) == []
+
+
 # --- arrivals and the red dots -----------------------------------------------------------------------
 def test_arrivals_dots_dismissal_per_user_and_clearing_after_accept(world: FakeStore) -> None:
     engagement = engagement_with_gas(world)

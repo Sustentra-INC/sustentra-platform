@@ -58,6 +58,7 @@ AI_DISAGREES_REASON = "ai_disagrees"
 DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
+REFERENCE_DOCUMENT = "reference_document"  # a value of a record in Block 1
 PARTLY_READ = "partly_read"  # C-1: the document's latest read stopped in it and nobody resolved that; never lifted by include_flagged
 CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
 # ``COUNTED_IN_TOTAL`` (PRO-124): a value of a record counted in its document's accepted total
@@ -163,6 +164,7 @@ def plan_accept_all(
     partly_read: bool = False,
     fuel_differs: Callable[[dict[str, Any]], bool] | None = None,
     placing: Placing | None = None,
+    reference: frozenset[Any] = frozenset(),
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
@@ -178,7 +180,9 @@ def plan_accept_all(
     single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. A value of a record
     counted in its document's accepted total (PRO-124) is not a value here, the total's own values are; named in
     ``field_keys``, it is left as ``counted_in_total``. ``placing``: the engagement's Setup and document decisions. ``field_keys`` name values by
-    candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
+    candidate id (the review screen's ``candidate:<id>`` key is accepted too). ``reference``: the record indexes that sit
+    in Block 1: their values are no part of the plan (neither counted, accepted nor held), except one that
+    ``field_keys`` names, which is left as ``reference_document``."""
 
     plan = Plan()
     if not results:
@@ -199,7 +203,8 @@ def plan_accept_all(
     pairs = [*zip(items, resolve_decisions(items, applying)), *found.total_items]
     for number, (item, resolved) in enumerate(pairs):
         key = str(item.get("candidate_id") or "")
-        if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
+        summary = item.get("record_index") in reference  # Block 1: only a value asked for by name is answered
+        if key in seen or (summary and (wanted is None or key not in wanted)):  # a repeated id: one value per id
             continue
         if number < len(items) and item.get("record_index") in found.in_total:
             if wanted is not None and key in wanted:  # named, so said why it is left; not one of ``values``
@@ -216,7 +221,9 @@ def plan_accept_all(
         plan.values += 1
         if AI_DISAGREES in flags and alternative_agrees(item, items):  # equal once units and format are normalised
             flags = [f for f in flags if f != AI_DISAGREES]
-        if wanted is not None and key not in wanted:
+        if summary:
+            plan.skipped.append({"field": key, "reason": REFERENCE_DOCUMENT})
+        elif wanted is not None and key not in wanted:
             plan.skipped.append({"field": key, "reason": NOT_SELECTED})
         elif resolved.decision is not None:
             awaiting = resolved.decision.get("decision") == "needs_more_evidence"

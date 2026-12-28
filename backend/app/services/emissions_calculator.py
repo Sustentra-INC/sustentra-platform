@@ -12,7 +12,9 @@ Mobile combustion
                                 Eq 5 non-road Fuel x EF5 (g per gallon, Table 5)
 Purchased electricity (once per facility, per gas)
     location-based  Emissions = MWh x EF (lb/MWh, eGRID Table 6), then lb / 2,204.62 = metric tons
-    market-based    the same on the remainder: MWh x (1 - certificate coverage %)
+    market-based    the same on the remainder: MWh x (1 - certificate coverage %). With a residual mix source
+                    accepted, the remainder reads its factors only: a gas it does not give is unknown (NaN, served
+                    as null), and so is every total that includes it
 Purchased industrial gases
     emissions = amount purchased; CO2e = mass x GWP
 Fugitive refrigerants and fire suppression (Simplified Material Balance, once per refrigerant)
@@ -26,6 +28,7 @@ via ``EmissionFactorReference``; nothing is assumed: a missing factor raises.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -40,6 +43,7 @@ from backend.app.reference.emission_factor_loader import (
 )
 
 GASES = ("CO2", "CH4", "N2O")
+NO_RESIDUAL_FLAG = "no_residual_mix_factor"
 LB_PER_METRIC_TON = 2204.62  # workbook: "metric tons = lb / 2,204.62"
 KG_PER_METRIC_TON = 1000.0
 G_PER_METRIC_TON = 1_000_000.0
@@ -115,6 +119,8 @@ class FacilityElectricity:
     consumption: Measure  # kWh or MWh
     egrid_subregion: str
     factors: dict[str, Factor] | None = None  # override (e.g. to reproduce a worked example)
+    # Market-based only. None: no residual mix source is accepted. Else the gases that source gives (empty: none).
+    residual: dict[str, Factor] | None = None
 
 
 @dataclass
@@ -500,12 +506,16 @@ def _facility_mwh(facility: FacilityElectricity) -> tuple[float, Step | None]:
     raise CalculationError(f"Electricity for {facility.facility} must be in kWh or MWh, not {facility.consumption.unit!r}.")
 
 
-def _electricity_line(facility: FacilityElectricity, mwh: float, ref: EmissionFactorReference,
+def _electricity_line(facility: FacilityElectricity, mwh: float, factors: dict[str, Factor],
                       label: str, pre_steps: list[Step]) -> LineResult:
-    factors = facility.factors or ref.electricity(facility.egrid_subregion)
+    """A gas with no factor is unknown (NaN) and has no step; 0 MWh emits 0 whatever the factor."""
+
     line = LineResult(facility.facility, {gas: "Emissions = MWh x EF" for gas in GASES}, {}, steps=list(pre_steps))
     for gas in GASES:
-        factor = factors[gas]
+        factor = factors.get(gas)
+        if factor is None:
+            line.mass_t[gas] = 0.0 if mwh == 0 else math.nan
+            continue
         lb = mwh * factor.value
         line.steps.append(Step(f"{gas} ({label})", "MWh x EF",
                                {label: _inp(mwh, "MWh"),
@@ -524,7 +534,8 @@ def electricity_location_based(facilities: list[FacilityElectricity],
     lines = []
     for facility in facilities:
         mwh, step = _facility_mwh(facility)
-        lines.append(_electricity_line(facility, mwh, ref, "electricity", [step] if step else []))
+        factors = facility.factors or ref.electricity(facility.egrid_subregion)
+        lines.append(_electricity_line(facility, mwh, factors, "electricity", [step] if step else []))
     return _category("purchased_electricity_location_based", lines, ref, gwp_set=gwp_set)
 
 
@@ -533,8 +544,9 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
                              gwp_set: str | None = DEFAULT_GWP_SET) -> CategoryResult:
     """Certificates (1 certificate = 1 MWh) are spread across facilities pro rata to consumption.
 
-    No certificates: coverage 0%, market-based equals location-based. Certificates above
-    total consumption: coverage capped at 100% and the excess is flagged.
+    No certificates and no residual mix source: coverage 0%, market-based equals location-based. A facility with
+    ``residual`` set reads those factors only. Certificates above total consumption: coverage capped at 100% and the
+    excess is flagged.
     """
 
     ref = ref or default_emission_factor_reference()
@@ -548,7 +560,7 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
     if coverage > 1:
         flags.append("certificates_exceed_consumption")
         coverage = 1.0
-    if not certificates:
+    if not certificates and all(f.residual is None for f in facilities):
         flags.append("no_certificates_market_equals_location")
     coverage_steps = [
         Step("Total electricity covered by certificates", "sum of certificate MWh",
@@ -563,9 +575,16 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
                               {"electricity": _inp(mwh, "MWh"), "coverage": _inp(coverage, "fraction")},
                               remainder, "MWh")
         pre = ([unit_step] if unit_step else []) + [remainder_step]
-        lines.append(_electricity_line(facility, remainder, ref, "remainder", pre))
+        factors = facility.residual
+        if factors is None:
+            factors = facility.factors or ref.electricity(facility.egrid_subregion)
+        line = _electricity_line(facility, remainder, factors, "remainder", pre)
+        if any(math.isnan(mass) for mass in line.mass_t.values()):
+            line.flags.append(NO_RESIDUAL_FLAG)
+        lines.append(line)
+    residual_mix = {"residual_mix": True} if any(f.residual is not None for f in facilities) else {}
     return _category("purchased_electricity_market_based", lines, ref, flags=flags, gwp_set=gwp_set,
-                     details={"covered_mwh": covered, "total_mwh": total_mwh, "coverage": coverage,
+                     details={**residual_mix, "covered_mwh": covered, "total_mwh": total_mwh, "coverage": coverage,
                               "coverage_steps": [asdict(s) for s in coverage_steps]})
 
 

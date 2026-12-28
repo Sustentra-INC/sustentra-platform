@@ -45,8 +45,9 @@ from backend.app.services.reviewed_evidence import add_exact_copies, exact_copie
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _LINK_FONT = Font(color="0563C1", underline="single")
+_STILL_COUNTS = " It still counts in the totals."  # left off where that total is empty
 _REASON_NO_SPLIT = ("Sustentra's reference data has no {set} GWP for a component of this blend, so CO₂e is not split "
-                    "by gas. It still counts in the totals.")
+                    "by gas." + _STILL_COUNTS)
 _STATUS = {
     "within_tolerance": "Held",
     "exceeds_tolerance": "Exception",
@@ -63,6 +64,9 @@ _ROLLUP_FLAGS = {
     "kyoto_share_uses_ar5_blend_gwp": ("A blend with an HCFC or hydrocarbon share is counted at the 2025 GHG Emission "
                                        "Factors Hub's AR5 blend GWP, not the entered one."),
 }
+# The per-gas data points, in the words the screen uses for them.
+_PER_GAS_NOT_COMPARED = ("Not compared: per-gas HFC, PFC and SF6 totals are not compared yet. Refrigerant emissions are "
+                         "recalculated under Direct emissions from fugitive sources.")
 _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds (Claire's Q2 note)
     "scope1": ("stationary_combustion", "mobile_combustion", "fugitive_refrigerants"),
     "scope2_location": ("purchased_electricity_location", "purchased_steam_location", "purchased_heating_location"),
@@ -70,6 +74,32 @@ _GATE_PREFIXES: dict[str, tuple[str, ...]] = {  # the categories each total adds
 }
 _GATE_PREFIXES["inventory_location"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES["scope2_location"]
 _GATE_PREFIXES["inventory_market"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES["scope2_market"]
+
+
+def _comparison_outcome(item: dict[str, Any]) -> Any:
+    """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status."""
+
+    reason = str(item.get("reason"))
+    if reason in ("factor_not_available", "methodology_not_accepted"):
+        return _REASON[reason]
+    if item.get("status") == "not_recalculated" and str(item.get("key")).endswith(("_hfcs", "_pfcs", "_sf6", "_nf3")):
+        return _PER_GAS_NOT_COMPARED
+    return _STATUS.get(str(item.get("status")), item.get("status"))
+
+
+def _source_status(category: dict[str, Any]) -> Any:
+    if category.get("status") == "awaiting_methodology" and category.get("reason") == "factor_not_available":
+        return "Not available"
+    return _SOURCE_STATUS.get(str(category.get("status")), category.get("status"))
+
+
+def _working_input(name: str, item: dict[str, Any]) -> str:
+    """One input of a Working sheet step. A figure that is not there says so: never "None" or "nan"."""
+
+    value = item.get("value")
+    if value is None or value != value:
+        return f"{name} = not available"
+    return f"{name} = {value} {item.get('unit') or ''}".strip()
 
 
 def _category_words(key: str) -> str:
@@ -88,6 +118,7 @@ _REASON = {
     "methodology_not_accepted": "Awaiting Accept on Methodology review (GWP set or emission factor source)",
     "awaiting_inputs": "Evidence waiting on reviewer inputs",
     "set_out_of_scope": "Set out of scope in Setup",
+    "factor_not_available": "Not available (a factor is missing)",
 }
 _MISSING = {
     "not_built": "not built yet",
@@ -96,6 +127,7 @@ _MISSING = {
     "inputs_open": "questions open",
     "vehicle_groups_missing": "no vehicle groups for CH4/N2O",
     "gas_split_unknown": "blend's gas split unknown",
+    "factor_not_available": "factor not available",
 }
 _SOURCE_STATUS = {
     "calculated": "Calculated",
@@ -331,6 +363,12 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     categories = rollup.get("categories") or {}
     labels = {key: str(c.get("label") or key) for key, c in categories.items()}
     gwp_set = str(rollup.get("gwp_set"))
+    scope1 = (rollup.get("nodes") or {}).get("scope1_total")
+    scope1_empty = scope1 is not None and scope1.get("co2e_t") is None
+
+    def words(text: str) -> str:
+        text = text.replace("{set}", gwp_set)
+        return text.replace(_STILL_COUNTS, "") if scope1_empty else text
 
     def outcome(o: dict[str, Any]) -> Any:
         if o.get("status") == "incomplete" and o.get("reason") == "gas_split_no_component_gwp":
@@ -339,10 +377,10 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
 
     def why(o: dict[str, Any]) -> Any:
         text = _REASON.get(str(o.get("reason")), o.get("reason"))
-        return text.replace("{set}", gwp_set) if isinstance(text, str) else text
+        return words(text) if isinstance(text, str) else text
 
     def flag_words(flags: list[str] | None) -> str:
-        return ", ".join(_ROLLUP_FLAGS.get(f, f).replace("{set}", gwp_set) for f in flags or [])
+        return ", ".join(words(_ROLLUP_FLAGS.get(f, f)) for f in flags or [])
 
     _sheet(
         book, "Final outputs",
@@ -378,7 +416,7 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     _sheet(
         book, "Categories",
         ["Category", "Scope", "Workbook row", "Status", "Open questions", "Reviewer's reason it is absent", "Notes"],
-        [[c.get("label"), c.get("scope"), c.get("workbook_row"), _SOURCE_STATUS.get(str(c.get("status")), c.get("status")),
+        [[c.get("label"), c.get("scope"), c.get("workbook_row"), _source_status(c),
           c.get("open_items"), c.get("absent_reason"), flag_words(c.get("flags"))]
          for c in categories.values()],
         [48, 10, 12, 26, 14, 44, 40],
@@ -1246,11 +1284,13 @@ def build_workbook_with_fingerprint(
         rows = [[f"  Note on {label}", "Includes categories counted as 0, not calculated: "
                                        + _missing(listed, zero_labels)]] if listed else []
         # Claire's Q2: a total that waits for Methodology review says so, in words
-        waiting = [k for k in ((recalculation.get("methodology_gate") or {}).get("categories") or {})
-                   if any(k.startswith(p) for p in _GATE_PREFIXES.get(name, ()))]
-        if waiting:
-            rows.append([f"  Note on {label}", "Awaiting Accept on Methodology review: "
-                         + ", ".join(_category_words(k) for k in waiting)])
+        held = {k: v for k, v in ((recalculation.get("methodology_gate") or {}).get("categories") or {}).items()
+                if any(k.startswith(p) for p in _GATE_PREFIXES.get(name, ()))}
+        for words, missing_factor in (("Awaiting Accept on Methodology review", False), ("Not available", True)):
+            named = [_category_words(k) for k, v in held.items()
+                     if (v.get("reason") == "factor_not_available") is missing_factor]
+            if named:
+                rows.append([f"  Note on {label}", f"{words}: " + ", ".join(named)])
         return rows
 
     summary: list[list[Any]] = [
@@ -1302,7 +1342,7 @@ def build_workbook_with_fingerprint(
         ["Workbook row", "Data point", "Unit", "Reported", "Recalculated", "Difference", "Difference %",
          "Outcome", "Inputs incomplete"],
         [[c.get("workbook_row"), c.get("data_point"), c.get("unit"), c.get("reported"), c.get("recalculated"),
-          c.get("difference"), c.get("difference_pct"), _STATUS.get(str(c.get("status")), c.get("status")),
+          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c),
           "yes" if c.get("inputs_incomplete") else ""]
          for c in recalculation.get("comparisons") or []],
         [12, 52, 10, 14, 14, 14, 13, 44, 16],
@@ -1330,14 +1370,14 @@ def build_workbook_with_fingerprint(
         for line in category.get("lines") or []:
             for step in line.get("steps") or []:
                 inputs = "; ".join(
-                    f"{name} = {i.get('value')} {i.get('unit') or ''}".strip()
+                    _working_input(name, i)
                     + (f" [{i.get('source')}]" if i.get("source") else "")
                     for name, i in (step.get("inputs") or {}).items()
                 )
                 working.append([key, line.get("key"), step.get("label"), step.get("formula"), inputs,
                                 step.get("result"), step.get("result_unit")])
         for step in category.get("steps") or []:
-            inputs = "; ".join(f"{name} = {i.get('value')} {i.get('unit') or ''}".strip()
+            inputs = "; ".join(_working_input(name, i)
                                for name, i in (step.get("inputs") or {}).items())
             working.append([key, "(category total)", step.get("label"), step.get("formula"), inputs,
                             step.get("result"), step.get("result_unit")])
