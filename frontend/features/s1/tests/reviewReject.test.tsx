@@ -5,7 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { mapBackendCandidateToExtractedField, type BackendExtractionCandidateLike } from "../adapters/fieldAdapter";
-import { correctionUnit, reviewValuesFromFields } from "../adapters/reviewValueAdapter";
+import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
 import { fieldsFromExtraction, type BackendReviewDecision } from "../api/s1Backend";
 import { ExtractionReview } from "../components/ExtractionReview";
 import { demoAcceptAllServer } from "./demoAcceptAllServer";
@@ -379,32 +379,5 @@ describe("a value the document's record leaves out (PRO-101)", () => {
     render(<Harness initial={values} />);
     expect(screen.getByRole("button", { name: /^1\s*To review/ })).toBeInTheDocument();
     expect(screen.getAllByText(/2024/).length).toBeGreaterThan(0);
-  });
-});
-
-describe("the unit sent with a correction", () => {
-  // The read stores 103.7 MMBtu for a bill of 1,037 therms.
-  const read = { ...candidate("fuel_consumption_quantity", "103.7"), unit: "MMBtu" };
-  const values = (reviews: BackendReviewDecision[], from = read) =>
-    reviewValuesFromFields(
-      fieldsFromExtraction({ items: [from] } as unknown as Parameters<typeof fieldsFromExtraction>[0], reviews, "CT-S1-STAT"), [DOC]);
-  const edited = { candidate_id: read.candidate_id, decision: "edited", reviewed_value: 1047, reviewed_unit: "therms" } as unknown as BackendReviewDecision;
-
-  it("sends the corrected unit again when only the number changes the second time", () => {
-    const [value] = values([edited]);
-    expect(value).toMatchObject({ value: "1047", unit: "therms" });
-    expect(correctionUnit(value, "therms")).toBe("therms");
-  });
-
-  it("does so for a value the read left empty and a reviewer typed", () => {
-    const [value] = values([edited], { ...read, normalized_value: null });
-    expect(correctionUnit(value, "therms")).toBe("therms");
-  });
-
-  it("leaves the unit out on a first correction of the number alone, and sends a changed one", () => {
-    const [value] = values([]);
-    expect(correctionUnit(value, "MMBtu")).toBeNull();
-    expect(correctionUnit(value, "therms")).toBe("therms");
-    expect(correctionUnit(value, "")).toBeNull();
   });
 });

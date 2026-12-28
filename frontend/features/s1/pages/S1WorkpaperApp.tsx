@@ -23,7 +23,7 @@ import { demoBatchAiTypeDocument, registerDemoBatch } from "../demo-backend/batc
 import { BATCH_NOT_CREATED, useBatchProgress } from "../hooks/useBatchProgress";
 import { readAfterUpload, withAutoRead, withReadingState } from "../utils/readingState";
 import { useAutoRead } from "../hooks/useAutoRead";
-import { correctionUnit, reviewValuesFromFields, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
+import { reviewValuesFromFields, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
 import {
   getRecalculation,
   getRecalculationReference,
@@ -2450,7 +2450,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         field: { reviewToken: value.reviewToken },
         decision: "edited",
         reviewedValue: next.value,
-        reviewedUnit: correctionUnit(value, next.unit),
+        reviewedUnit: next.unit || null,
         reviewerNote: reason,
       }, { isOpen, left });
 

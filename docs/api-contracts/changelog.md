@@ -1,5 +1,13 @@
 # Changelog
 
+## A value is never saved without its unit (28 Dec 2026, PRO-138)
+
+No migration, no new route or field. No stored figure changes.
+
+- `PUT /evidence/{evidence_id}/fields/{field_name}/review` (`edited`) and `POST /documents/{id}/added-values` answer `422 {"detail": "This value was corrected with another unit. Reload the page, then enter it again with its unit."}` and store nothing when the value is sent with no unit (missing, empty or blank) and the correction standing on it has another unit than the read's. A unit left out means the read's, so 1,048 sent bare over "1,047 therms" counted as 1,048 MMBtu.
+- A first correction with no unit is still taken (pages opened before this release send that), as is one after a correction in the read's unit or after a rejection.
+- The page now sends the unit on screen with every correction, so `reviewed_unit` is stored where it was `null` before for a correction of the number alone. A later read in another unit can't change what the number means.
+
 ## The heat content (HHV) is entered in Step 3 of a line that can't be calculated without it (27 Dec 2026, PRO-132)
 
 No migration, no new route. Details in `verification.md`, "A source with per-MMBtu factors only".
