@@ -504,8 +504,13 @@ NOT_SAVED = "The facility list changed after you opened it, so your facility cha
 
 
 def rev_of(settings: Mapping[str, Any] | None) -> str:
-    """The version of the facility box: the facility list, the edits of a waiting one and which one was accepted."""
+    """The version of the facility box: the facility list, the edits of a waiting one and which one was accepted. After it,
+    a mark for each input saved per facility (``facility_choices.marks_of``)."""
 
+    return ".".join([_box_rev(settings), *facility_choices.marks_of(settings or {})])
+
+
+def _box_rev(settings: Mapping[str, Any] | None) -> str:
     held = [(settings or {}).get(k) for k in ("facilities", DRAFT_KEY, ACCEPTED_KEY)]
     return hashlib.sha256(json.dumps(held, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -516,8 +521,8 @@ def merge_save(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
 
     out, refused = _merged_box(sent, stored, made_from)
     before = stored or {}
-    if made_from != rev_of(before):  # an older page: what it holds for each facility may be of another list
-        out = facility_choices.with_stored(out, before)
+    box, *shown = (made_from or "").split(".")
+    out = facility_choices.merged(out, before, frozenset(shown), older=box != _box_rev(before))
     if "recalculation" in out:
         out["recalculation"] = facility_choices.as_saved(
             out["recalculation"], before.get("recalculation"), before.get("facilities") or [], out.get("facilities") or [])
@@ -538,7 +543,7 @@ def _merged_box(sent: Mapping[str, Any], stored: Mapping[str, Any] | None,
     changed = {k: sent[k] for k in ("facilities", DRAFT_KEY) if k in sent and (sent[k] or None) != (before.get(k) or None)}
     if not changed:
         return out, False
-    if made_from != rev_of(before):
+    if (made_from or "").split(".")[0] != _box_rev(before):
         return out, True
     if "facilities" in changed:
         current = [f for f in before.get("facilities") or [] if isinstance(f, dict)]

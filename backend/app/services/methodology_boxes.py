@@ -147,7 +147,7 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
     skipped: list[dict[str, str]] = []
     for field_id in sorted(field_ids_of(box, stored)):
         field = _definition(field_id)
-        if field is None:
+        if field is None or rules.is_entity_row(field_id):  # PRO-4: not on the page, so neither accepted nor listed
             continue
         record = stored.get(field_id) or rules.new_record(field_id)
         label = field["label"]

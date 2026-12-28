@@ -70,9 +70,28 @@ describe("the inputs with no other screen", () => {
     fireEvent.change(screen.getByLabelText("Steam heat content: Kent"), { target: { value: "1,194" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved[0]?.steam_heat_content).toEqual({ Kent: 1194 }));
-    expect((screen.getByLabelText("Steam heat content: Kent") as HTMLInputElement).value).toBe("1,194");
+    await waitFor(() => expect((screen.getByLabelText("Steam heat content: Kent") as HTMLInputElement).value).toBe("1194"));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(saved[1]?.steam_heat_content).toEqual({}));
+  });
+
+  it("a field shows the value that counts after a save, and keeps what is typed and not saved", async () => {
+    const field = (site: string) => screen.getByLabelText(`Steam heat content: ${site}`) as HTMLInputElement;
+    // The server's answer to any save: a colleague's newer value for Boise, and Reno's stays.
+    function Page() {
+      const [settings, setSettings] = useState<RecalculationSettings>({ steam_heat_content: { Reno: 1150, Boise: 1000, Kent: 1100 } });
+      const save = async () => {
+        setSettings({ steam_heat_content: { Reno: 1160, Boise: 1050, Kent: 1100 } });
+        return null;
+      };
+      return <div>{neededInputRows({ result: { needs_input: [], gwp_set: "AR5" } as unknown as Recalculation, reference: REFERENCE, settings, lines: [], save })["s2l-steam"]}</div>;
+    }
+    render(<Page />);
+    fireEvent.change(field("Kent"), { target: { value: "1300" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]);
+    await waitFor(() => expect(field("Reno").value).toBe("1160"));
+    expect(field("Boise").value).toBe("1050");
+    expect(field("Kent").value).toBe("1300");
   });
 
   it("steam heat content of two sites with one name is saved under each site's id", async () => {
@@ -94,7 +113,7 @@ describe("the inputs with no other screen", () => {
     const page = (steam: Record<string, number>) => at(steam) as unknown as EngagementConfig;
     const [last, now] = [at({ Warehouse: 1100 }), at({ A: 1100 })];
     expect(followInputs(page({ Warehouse: 1100 }), last, now).recalculation?.steam_heat_content).toEqual({ A: 1100 });
-    expect(followInputs(page({ Warehouse: 1200 }), last, now).recalculation?.steam_heat_content).toEqual({ Warehouse: 1200 });
+    expect(followInputs(page({ Warehouse: 1200 }), last, now).recalculation?.steam_heat_content).toEqual({ A: 1100, Warehouse: 1200 });
   });
 
   it("certificates are listed once added, can be added again and removed", async () => {

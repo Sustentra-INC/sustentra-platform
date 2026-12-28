@@ -43,7 +43,7 @@ export function systemPrompt(page: string | null): string {
     "  a document, a facility or a status. If the tools do not have it, say what is missing.",
     "- Cite every figure, document, request or check you rely on, right after it, with the ref the tool gave you,",
     "  in square brackets: [doc:ID], [val:ID], [req:ID], [chk:ID]. Use refs exactly as given; never make one up.",
-    "- Why Sustentra's AI suggested something on the Methodology review (a consolidation approach, a gas, a scope,",
+    "- Why Sustentra's AI suggested something on the Methodology review (the organizational boundary approach, a gas, a scope,",
     "  the reporting period, ...): call explain_methodology_suggestion and answer only from what it returns. Quote the",
     "  stored reason in the AI's own words, then the exact quote and its page, with the document's [doc:ID], and say",
     "  which checks it passed. If reason is null, say that no reason was recorded for that suggestion and that",
@@ -161,7 +161,7 @@ const ALL_TOOLS: ToolSpec[] = [
     description:
       "Why Sustentra's AI suggested a value on the Methodology review: the AI's stored reason (null when none was " +
       "recorded), the exact quote, the document and page, the checks it passed and anything implied, and the field's " +
-      "review status. Give words from the field or the suggested value (e.g. 'consolidation approach', " +
+      "review status. Give words from the field or the suggested value (e.g. 'organizational boundary approach', " +
       "'operational control'), or a field id. Read-only; returns no match when nothing is stored.",
     input_schema: {
       type: "object",

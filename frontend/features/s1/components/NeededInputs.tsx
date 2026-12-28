@@ -105,7 +105,9 @@ function NumberLine({
   readOnly: boolean;
 }) {
   const saved = current === undefined ? "" : String(current);
-  const [text, setText] = useState(saved);
+  // What is typed and not saved yet; without it the field shows the value that counts, whoever saved it.
+  const [typed, setTyped] = useState<string | null>(null);
+  const text = typed ?? saved;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const n = steamNumber(text);
@@ -113,13 +115,14 @@ function NumberLine({
     setBusy(true);
     const failure = await store(value);
     setError(failure);
-    if (!failure && value === null) setText("");
+    // Anything typed while the save ran is kept.
+    if (!failure) setTyped((now) => (now === typed ? null : now));
     setBusy(false);
   };
   return (
     <Line error={error}>
       <span>{label}</span>
-      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} disabled={readOnly} onChange={(e) => setText(e.target.value)} />
+      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} disabled={readOnly} onChange={(e) => setTyped(e.target.value)} />
       <button className="s1-button s1-button--compact" type="button" disabled={readOnly || busy || !text.trim() || text.trim() === saved || !valid(n)} onClick={() => void run(n)}>
         Save
       </button>

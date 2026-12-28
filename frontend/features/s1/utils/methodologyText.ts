@@ -74,9 +74,10 @@ export function chemical(text: string): string {
 }
 
 
-/** The row's name as the table shows it: sentence case, a gas without its "Gas:" prefix and with subscripts. */
+/** The row's name as the table shows it: sentence case, a gas without its "Gas:" prefix and with subscripts, and a
+ * category without the scope its box is already named for (sheet D13, D14: "Purchased Electricity"). */
 export function itemLabel(def: CatalogField): string {
-  const bare = def.group === "gases" ? def.label.replace(/^Gas:\s*/i, "") : def.group === "scope1" ? def.label.replace(/^Scope 1\s+/i, "") : def.label;
+  const bare = def.group === "gases" ? def.label.replace(/^Gas:\s*/i, "") : def.group === "scope1" ? def.label.replace(/^Scope 1\s+/i, "") : def.group === "scope2" ? def.label.replace(/^(Location|Market)-based\s+/i, "") : def.label;
   return chemical(bare);
 }
 

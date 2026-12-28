@@ -238,7 +238,8 @@ def test_an_accepted_suggestion_is_a_normal_decision(claude: FakeClaude) -> None
     accepted = act(eid, "consolidation_approach", "accept")
     assert accepted.status_code == 200 and accepted.json()["decision"]["value"] == "Operational Control"
     row = next(f for f in review(eid).json()["fields"] if f["field_id"].startswith("entity:"))
-    assert act(eid, row["field_id"], "accept").json()["decision"]["value"]["equity_share_pct"] == 51
+    assert act(eid, row["field_id"], "accept").status_code == 409  # PRO-4: no route accepts an entity row
+    assert record(eid, row["field_id"])["decision"] is None
 
 
 def test_an_injected_instruction_changes_nothing_without_a_matching_quote(claude: FakeClaude) -> None:

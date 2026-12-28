@@ -101,14 +101,14 @@ const isKnownOrigin = (origin: string | undefined) => origin === "setup" || orig
 export const GWP_ASSUMED = "100-year (assumed — not stated)";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
-const ADD_ROW_TEXT: Record<string, string> = { entities: "Add entity", "factor:scope1": "Add source", "factor:scope2": "Add source" };
+const ADD_ROW_TEXT: Record<string, string> = { "factor:scope1": "Add source", "factor:scope2": "Add source" };
 /** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
 const SECTION_OF: Record<string, string> = {
   boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
   scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
   factors_scope1: "Methods", factors_scope2: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
 };
-/** In the boundary box the entity rows come before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
+/** In the boundary box the facility list comes before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
 const BOUNDARY_TAIL_START = "exclusion:boundary";
 /** The one-sentence stand-in the server keeps where the facility list now sits. */
 const BOUNDARY_SENTENCE = "boundary:entities";
@@ -117,7 +117,6 @@ const YEAR_MIN = 1990;
 
 /** Button words for the row groups the API lists (it gives codes only); any other code gets a general label. */
 const ADD_ROW_LABEL: Record<string, string> = {
-  entities: "Add entity",
   "factor:scope1": "Add Scope 1 factor row",
   "factor:scope2": "Add Scope 2 factor row",
 };
@@ -239,8 +238,19 @@ const ENTRY_METHOD_MAX = 300;
 
 /** A weblink is drawn as a link only when it is an http or https address (the server refuses any other). */
 const SAFE_LINK = /^https?:\/\//i;
-/** A link field's value: the text, then its link (opens in a new tab); anything else is the plain text it was. */
+/** The one option whose own words are typed beside it (sheet D24: "Other (Text)"). */
+const OTHER_OPTION = "Other";
+
+/** A link field's value: the text, then its link (opens in a new tab); a multiselect's options a line each; anything else is the plain text it was. */
 export function linkedValue(def: CatalogField, value: MethodologyValue | undefined, plain: string): ReactNode {
+  if (def.kind === "multiselect" && Array.isArray(value) && value.length) {
+    // One chosen option per line, each with the company's wording where it was saved.
+    return value.map((option, index) => (
+      <span key={index} className="s1-mb-line">
+        {valueText([option] as MethodologyValue)}
+      </span>
+    ));
+  }
   if (!def.link || value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return plain;
   const url = typeof value.url === "string" ? value.url : "";
   if (!url || !SAFE_LINK.test(url)) return plain;
@@ -307,11 +317,17 @@ function ValueEditor({
       : []
   );
   const [ownOption, setOwnOption] = useState("");
+  // Wording saved with an option comes back if the option is unticked and ticked again: only "Other" has a box to retype it in.
+  const savedWording = (option: string) => {
+    const hit = Array.isArray(start) ? start.find((e) => e !== null && typeof e === "object" && !Array.isArray(e) && e.option === option) : undefined;
+    return hit !== null && typeof hit === "object" && !Array.isArray(hit) ? valueText(hit.wording as MethodologyValue) : "";
+  };
   const toggle = (option: string) =>
     setPicks((all) => {
       if (all.some((p) => p.option === option)) return all.filter((p) => p.option !== option);
       // "None" and "Not stated" stand alone: choosing one clears the others, and choosing another clears it.
-      return isStandalone(option) ? [{ option, wording: "" }] : [...all.filter((p) => !isStandalone(p.option)), { option, wording: "" }];
+      const pick = { option, wording: savedWording(option) };
+      return isStandalone(option) ? [pick] : [...all.filter((p) => !isStandalone(p.option)), pick];
     });
   const addOwn = () => {
     const text = ownOption.trim();
@@ -416,7 +432,7 @@ function ValueEditor({
                     <input className="s1-checkbox" type="checkbox" aria-label={`${option}: ${def.label}`} checked={Boolean(pick)} onChange={() => toggle(option)} /> {option}
                   </span>
                 </label>
-                {pick && !isStandalone(option) ? (
+                {pick && option === OTHER_OPTION ? (
                   <input
                     className="s1-input"
                     aria-label={`Company's wording for ${option}: ${def.label}`}
@@ -615,8 +631,8 @@ export function FieldRow({
   skipReason,
   onTyped,
 }: {
-  /** How the row is drawn: a list item (the document page's side panel), or a table body, or an entity, factor or GWP table. */
-  layout?: "list" | "table" | "entity" | "factor" | "gwp";
+  /** How the row is drawn: a list item (the document page's side panel), or a table body, or a factor or GWP table. */
+  layout?: "list" | "table" | "factor" | "gwp";
   /** The year a `year` field can go up to: the year the reporting period ends. */
   maxYear?: number;
   /** The server's sentence for why the last whole-box Accept left this row alone. */
@@ -805,14 +821,10 @@ export function FieldRow({
       <span className="s1-mr-actions s1-mb-actions">
         {editedLabel}
         {issue ? (
-          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} title={issue.message} aria-describedby={layout === "factor" ? `${def.fieldId}-issue` : undefined} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
+          <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Resolve: ${def.label}`} title={issue.message} aria-describedby={layout !== "list" ? `${def.fieldId}-issue` : undefined} onClick={() => finish(() => resolveField(engagementId, def.fieldId))}>
             Resolve
           </button>
         ) : null}
-        {/* Revert shows on every line; it has nothing to return to until the line is decided or edited. */}
-        <button type="button" className="s1-button s1-button--icon" disabled={busy || pendingStatus} aria-label={`Revert: ${def.label}`} title="Revert" onClick={() => finish(() => revertField(engagementId, def.fieldId))}>
-          <IconRetry size={16} aria-hidden />
-        </button>
         {record.userAdded ? (
           <button type="button" className="s1-button s1-button--compact" disabled={busy} aria-label={`Remove row: ${def.label}`} onClick={() => finish(() => removeRow(engagementId, def.fieldId))}>
             Remove row
@@ -822,6 +834,10 @@ export function FieldRow({
         <span className="s1-mb-notes">
           <NoteButton target={{ type: "methodology_field", key: def.fieldId }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} onlyWithNotes />
         </span>
+        {/* Last, so the icons line up down the table (PRO-82). Revert shows on every line; it has nothing to return to until the line is decided or edited. */}
+        <button type="button" className="s1-button s1-button--icon" disabled={busy || pendingStatus} aria-label={`Revert: ${def.label}`} title="Revert" onClick={() => finish(() => revertField(engagementId, def.fieldId))}>
+          <IconRetry size={16} aria-hidden />
+        </button>
       </span>
     ) : null;
   const issueCell = (
@@ -829,7 +845,11 @@ export function FieldRow({
       {issue ? (
         <span className="s1-mb-issue" role="alert">
           <span className="s1-mb-issue__word">{ISSUE_WORD[issue.code] ?? "Issue"}</span>
-          <span className="s1-mb-issue__text">{issue.message}</span>
+        </span>
+      ) : null}
+      {issue ? (
+        <span id={`${def.fieldId}-issue`} className="s1-sr-only">
+          {issue.message}
         </span>
       ) : null}
     </td>
@@ -976,96 +996,6 @@ export function FieldRow({
   const bodyProps = { className: "s1-mb-tbody", "data-issue": issue ? issue.code : undefined, "data-status": status, "data-field-id": def.fieldId, "data-selected": selected || undefined, onClick: onSelect };
   const editRow = (cols: number) => (mode !== "view" ? <tr className="s1-mr-editrow"><td colSpan={cols}>{editor}</td></tr> : null);
 
-  if (layout === "entity") {
-    const name = str(parts.name);
-    // The whole entity goes back as the editor sends it, with one part changed; control as quoted only when it was quoted.
-    const saveEntity = (change: { [key: string]: MethodologyValue }) =>
-      finish(() =>
-        editField(engagementId, def.fieldId, {
-          name,
-          facilities: Array.isArray(parts.facilities) ? parts.facilities : [],
-          equity_share_pct: typeof parts.equity_share_pct === "number" ? parts.equity_share_pct : null,
-          financial_control: typeof parts.financial_control === "number" ? parts.financial_control : null,
-          included: typeof parts.included === "string" && parts.included ? parts.included : null,
-          ...(parts.control_quoted !== undefined && parts.control_quoted !== null ? { control_quoted: parts.control_quoted } : {}),
-          ...change,
-        })
-      );
-    const saveName = (typed: string) => {
-      const next = typed.trim();
-      if (next && next !== name) saveEntity({ name: next });
-    };
-    const facilityNames = Array.isArray(parts.facilities) ? parts.facilities.filter((f): f is string => typeof f === "string") : [];
-    const equity = typeof parts.equity_share_pct === "number" ? `${parts.equity_share_pct}%` : "";
-    return (
-      <tbody {...bodyProps}>
-        <tr>
-          <th scope="row" className="s1-mb-item">
-            <span className="s1-sr-only">{def.label}</span>
-            <input
-              key={name}
-              className="s1-input s1-mb-nameinput"
-              aria-label={`Name: ${def.label}`}
-              placeholder={oldText ? `Recorded as: ${oldText}` : "New entity"}
-              maxLength={200}
-              disabled={busy}
-              defaultValue={name}
-              onBlur={(e) => saveName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                if (e.key === "Escape") {
-                  e.currentTarget.value = name;
-                  e.currentTarget.blur();
-                }
-              }}
-            />
-            {skipNote}
-          </th>
-          <td className="s1-mb-valuecell">
-            <span className="s1-mb-select">
-              <Dropdown
-                ariaLabel={`Included: ${def.label}`}
-                disabled={busy || !name}
-                value={str(parts.included)}
-                onChange={(next) => saveEntity({ included: next === "" ? null : next })}
-                placeholder=""
-                options={[
-                  ...(str(parts.included) ? [{ value: "", label: "Not stated" }] : []),
-                  { value: "Yes", label: "Yes" },
-                  { value: "No", label: "No" },
-                ]}
-              />
-            </span>
-          </td>
-          <td className="s1-mb-valuecell">
-            <input
-              key={facilityNames.join(",")}
-              className="s1-input"
-              aria-label={`Facilities: ${def.label}`}
-              placeholder="Facilities"
-              maxLength={LIST_MAX_ITEMS * LIST_ITEM_MAX}
-              disabled={busy || !name}
-              defaultValue={facilityNames.join(", ")}
-              onBlur={(e) => {
-                const names = e.target.value.split(",").map((x) => x.trim()).filter(Boolean);
-                if (names.join(",") !== facilityNames.join(",") && names.length <= LIST_MAX_ITEMS && names.every((n) => n.length <= LIST_ITEM_MAX)) saveEntity({ facilities: names });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-          </td>
-          <td className="s1-mb-valuecell">{editable(equity || <span className="s1-mr-none">Share</span>)}</td>
-          <td className="s1-mb-actionscell">
-            {editedMark}
-            {actions}
-          </td>
-        </tr>
-        {editRow(5)}
-      </tbody>
-    );
-  }
-
   if (layout === "factor") {
     // The listed source's full name when the company's words name one, else the company's own words.
     const database = record.databaseName || str(parts.database);
@@ -1134,7 +1064,7 @@ export function FieldRow({
             {itemLabel(def)}
           </th>
           <td className="s1-mb-valuecell">
-            {selectNode ? valueCell : editable(<ClampText>{valueCell}</ClampText>)}
+            {selectNode ? valueCell : editable(def.kind === "multiselect" ? <span className="s1-mr-value">{valueCell}</span> : <ClampText>{valueCell}</ClampText>)}
             {skipNote}
           </td>
           <td className="s1-mb-actionscell">
@@ -1424,7 +1354,7 @@ export function BackendMethodologyReview({
     return Number.isInteger(year) && year >= 1990 ? year : new Date().getFullYear();
   })();
 
-  const rowFor = (def: CatalogField, layout: "table" | "entity" | "factor" | "gwp", skipped: Map<string, string>) => (
+  const rowFor = (def: CatalogField, layout: "table" | "factor" | "gwp", skipped: Map<string, string>) => (
     <FieldRow
       layout={layout}
       key={def.fieldId}
@@ -1485,19 +1415,16 @@ export function BackendMethodologyReview({
       {body}
     </div>
   );
-  /** One box's body: its rows as tables, with the entities, factor sources and GWP sets as tables of their own. */
+  /** One box's body: its rows as tables, with the factor sources and GWP sets as tables of their own. */
   function renderBody(box: string, defs: CatalogField[], skipped: Map<string, string>): ReactNode {
     const kind = (k: string) => defs.filter((d) => d.kind === k);
     const plain = defs.filter((d) => !["entity", "factor", "gwp"].includes(d.kind));
-    const review = false;
     if (box === "boundary") {
-      // The sheet's order: period, approach, the facility list, then the rest. The old entity rows and the one-sentence
-      // stand-in for the facility list are not drawn: the facility list replaces them.
+      // The sheet's order: period, approach, the facility list, then the rest. The old entity rows (PRO-4: stored and still
+      // read by the server, never drawn) and the one-sentence stand-in for the facility list are replaced by that list.
       const split = plain.findIndex((d) => d.fieldId === BOUNDARY_TAIL_START);
       const head = (split < 0 ? plain : plain.slice(0, split)).filter((d) => d.fieldId !== BOUNDARY_SENTENCE);
       const tail = split < 0 ? [] : plain.slice(split);
-      const entities = kind("entity");
-      const addEntity = addButton("entities");
       return (
         <>
           {genericTable(box, head, skipped)}
@@ -1530,17 +1457,6 @@ export function BackendMethodologyReview({
                 />
               )
             : null}
-          {entities.length || (addEntity && !review)
-            ? block(
-                "Entities",
-                addEntity,
-                tableOf(
-                  ["Name", "Included", "Facilities", "Equity %", "Actions"],
-                  entities.map((d) => rowFor(d, "entity", skipped)),
-                  ["s1-mb-col-name", "s1-mb-col-value", "s1-mb-col-value", "s1-mb-col-pct", "s1-mb-col-actions"]
-                )
-              )
-            : null}
           {genericTable(box, tail, skipped)}
         </>
       );
@@ -1565,7 +1481,7 @@ export function BackendMethodologyReview({
     if (box === "gwp") {
       return (
         <>
-          {tableOf(["GWP set", "Time horizon", "Issue", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-fname", "s1-mb-col-horizon", "s1-mb-col-issue", "s1-mb-col-actions-sm"])}
+          {tableOf(["Assessment report", "Time horizon", "Issue", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-fname", "s1-mb-col-horizon", "s1-mb-col-issue", "s1-mb-col-actions-sm"])}
           {genericTable(box, plain, skipped)}
         </>
       );
@@ -1632,7 +1548,7 @@ export function BackendMethodologyReview({
         // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
         const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
-        const sources = defs.flatMap((d) => {
+        const sources = defs.filter((d) => d.kind !== "entity").flatMap((d) => {
           const r = records.get(d.fieldId);
           const t = r?.suggestion ? sourceTarget(r.suggestion, d.fieldId) : null;
           return t ? [{ def: d, ...t }] : [];
@@ -1731,7 +1647,7 @@ export function BackendMethodologyReview({
           </div>
           <ul className="s1-mb-unplaced__list">
             {data.unplacedNotes.map((n) => {
-              const name = data.groups.find((g) => g.group === n.notesKey)?.label ?? n.notesKey;
+              const name = n.label ?? data.groups.find((g) => g.group === n.notesKey)?.label ?? n.notesKey;
               return (
                 <li key={n.notesKey} className="s1-mb-unplaced__row">
                   <span className="s1-mr-label">{name}</span>
@@ -1739,7 +1655,7 @@ export function BackendMethodologyReview({
                     {n.notesCount} {n.notesCount === 1 ? "note" : "notes"}
                     {n.latestNoteAt ? ` · ${when(n.latestNoteAt)}` : ""}
                   </span>
-                  <NoteButton target={{ type: "methodology_section", key: n.notesKey }} name={name} />
+                  <NoteButton target={{ type: n.targetType ?? "methodology_section", key: n.notesKey }} name={name} />
                 </li>
               );
             })}
