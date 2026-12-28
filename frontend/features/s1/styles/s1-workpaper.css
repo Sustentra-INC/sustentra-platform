@@ -4800,10 +4800,16 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 /* Supporting evidence card: scopes are sunken group rows in sentence case, categories and fuels plain, like the demo. */
 .s1-et-supp { display: flex; flex-direction: column; }
 .s1-et-supp .s1-et-node { border-width: var(--hairline-width) 0 0 0; box-shadow: none; }
+/* The hierarchy, each level its own size or weight (PRO-74): Scope, Category, Level 2, Level 3. */
 .s1-et-supp .s1-et-node--d1 > .s1-et-head .s1-et-title,
-.s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title {
+.s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title,
+.s1-et-supp .s1-et-node--d3 > .s1-et-head .s1-et-title,
+.s1-et-supp .s1-et-node--d4 > .s1-et-head .s1-et-title {
   font-size: var(--text-md); font-weight: var(--weight-regular); color: var(--ink); text-transform: none; letter-spacing: 0;
 }
+.s1-et-supp .s1-et-node--d1 > .s1-et-head .s1-et-title { font-size: var(--text-title); font-weight: var(--weight-strong); }
+.s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title { font-weight: var(--weight-strong); }
+.s1-et-supp .s1-et-node--d3 > .s1-et-head .s1-et-title { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-n { font-size: var(--text-sm); color: var(--ink-2); }
 .s1-et-supp > .s1-et-nofac { padding-inline-start: var(--sp-4); }
 @media (max-width: 64rem) {
