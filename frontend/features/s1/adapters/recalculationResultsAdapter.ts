@@ -254,6 +254,11 @@ function noEvidenceDetail(result: Recalculation, sources: RollupSourceKey[], box
 
 const AWAITING_METHODOLOGY_DETAIL = "Awaiting Accept on Methodology review: accept the GWP set and the emission factor source there to calculate CO₂e.";
 
+/** A figure the gate still holds with nothing left to accept waits for an input (the source to choose among several). */
+function heldLabel(result: Recalculation): string {
+  return result.methodology_gate?.awaiting.length === 0 ? "Awaiting review" : "Awaiting Methodology accept";
+}
+
 /**
  * The gate's message when these sources have evidence worked whose CO₂e waits for Accept on Methodology review
  * (the rollup says so with `awaiting_methodology`); null otherwise. Said once, by the category or scope it covers.
@@ -264,7 +269,7 @@ function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]):
   const detail = Array.from(new Set(waiting.map((c) => c.message).filter(Boolean))).join(" ") || AWAITING_METHODOLOGY_DETAIL;
   // The source is accepted and has no factor: nothing on Methodology review is waiting for an accept.
   const lacking = waiting.every((c) => c.reason === FACTOR_NOT_AVAILABLE);
-  return { tone: "open", label: lacking ? "Not available" : "Awaiting Methodology accept", detail };
+  return { tone: "open", label: lacking ? "Not available" : heldLabel(result), detail };
 }
 
 /** The gate's sentences for these categories only, so a figure never gives another total's reason. */
@@ -293,7 +298,7 @@ function hasEvidence(result: Recalculation, sources: RollupSourceKey[]): boolean
 function heldForMethodology(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[], categories: CategoryKey[]): ResultState | null {
   if (node.co2e !== null || (out?.reason ?? node.reason) !== METHODOLOGY_NOT_ACCEPTED || !hasEvidence(result, sources)) return null;
   const detail = gateMessages(result, categories, METHODOLOGY_NOT_ACCEPTED).join(" ") || AWAITING_METHODOLOGY_DETAIL;
-  return { tone: "open", label: "Awaiting Methodology accept", detail };
+  return { tone: "open", label: heldLabel(result), detail };
 }
 
 /** A line's state from its node and sources; none when its numbers say it all. */
