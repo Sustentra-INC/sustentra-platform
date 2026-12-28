@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pymupdf
+import pytest
 
 from backend.app.services import electricity_extractor as elec
 from backend.app.services.extraction_target_service import ExtractionTargetService
@@ -84,3 +85,34 @@ def test_a_side_column_and_a_history_table_give_one_record_per_meter(tmp_path: P
     assert _found(records, "meter_number") == ["LP-1001", "LP-1002"]
     for field in ("facility_name", "supplier_name"):  # no charge or payment line is a name
         assert not any("service" in str(v) or "Payment" in str(v) for v in _found(records, field)), field
+
+
+TWO_SITES = HEAD + SITE_A + SITE_B
+
+
+def _steps_in(text: str) -> bool:
+    extractor = elec.ElectricityExtractor()
+    extractor.extract({"document_id": "D", "pages": [{"page_number": 1, "text": text}], "tables": [],
+                       "text_blocks": [{"block_id": "b1", "page_number": 1, "text": text}]},
+                      ExtractionTargetService().get_targets_for_canonical_type(elec.CANONICAL_TYPE_ID), "EV-1")
+    return extractor._metered
+
+
+@pytest.mark.parametrize("old,new", [
+    ("Statement date", "All usage in thousands of kWh\nStatement date"),
+    ("10,000\nLP-1002", "10 000\nLP-1002"),
+    ("Meter\tPrevious", "Facility\tMeter\tPrevious"),
+    ("Meter\tPrevious", "From\tTo\tMeter\tPrevious"),
+    ("Statement date", "Unmetered usage\t4,321 kWh\nStatement date"),
+], ids=["in thousands", "spaced thousands", "facility column", "date columns", "unmetered usage"])
+def test_the_usual_read_stays_where_the_meter_table_does_not_say_everything(old: str, new: str) -> None:
+    assert _steps_in(TWO_SITES)
+    assert not _steps_in(TWO_SITES.replace(old, new))
+
+
+def test_a_bill_nothing_else_can_read_stays_held() -> None:
+    extractor = elec.ElectricityExtractor()
+    extractor._usual_part_records = lambda rows, hint: ([], [])  # type: ignore[method-assign]
+    rows = extractor._rows({"pages": [{"page_number": 1, "text": TWO_SITES}], "tables": [], "text_blocks": [
+        {"block_id": "b1", "page_number": 1, "text": TWO_SITES}]})
+    assert extractor._meter_records(rows) and extractor._part_records(rows, None)[0] == []
