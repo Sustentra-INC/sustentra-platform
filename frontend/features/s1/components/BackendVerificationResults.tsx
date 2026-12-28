@@ -345,8 +345,8 @@ export function BackendVerificationResults({
       under={<LockedLines lines={lockedLines} />}
       rowExtras={rowExtras}
       inputs={
-        SHOW_RECALCULATION_INPUTS_BOX ? (
         <>
+          {/* Shown though the box below is hidden: the reviewer has to know the totals leave accepted values out. */}
           {uncountedMessage(result.uncounted_values) ? (
             <div className="s1-vr-status s1-vr-uncounted" role="status">
               <p>
@@ -379,6 +379,8 @@ export function BackendVerificationResults({
               </details>
             </div>
           ) : null}
+          {SHOW_RECALCULATION_INPUTS_BOX ? (
+          <>
           {/* Folded, its count in the header: the boxes lead the page, as in the demo. */}
           {result.quality_checks ? (
             <QualityChecksPanel
@@ -404,8 +406,9 @@ export function BackendVerificationResults({
             onSave={(next) => void save(next)}
             onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
           />
+          </>
+          ) : null}
         </>
-        ) : undefined
       }
     />
     </>

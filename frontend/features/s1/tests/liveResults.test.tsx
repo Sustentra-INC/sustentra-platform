@@ -829,6 +829,19 @@ function renderScreen(engagement: EngagementConfig = ENGAGEMENT) {
 }
 
 describe("Verification results in backend mode", () => {
+  it("says accepted values are left out of the totals, with the inputs box still hidden (flag 66)", async () => {
+    responses.byPath["/engagements/ENG-1/recalculation"] = {
+      ...LIVE,
+      uncounted_values: { accepted_records: 2, documents: [{ document_id: "d1", file_name: "Reno gas.pdf", reason: "facility_not_in_setup", accepted_records: 2 }] },
+    };
+    responses.byPath["/reference/recalculation"] = REFERENCE;
+    const store = renderHook(() => useVerificationStore()).result;
+    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
+    expect(await screen.findByText("2 accepted records in 1 document not counted in the totals.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
+  });
+
   it("renders the demo's boxes from the live recalculation, with no inputs box or data quality list above them", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
