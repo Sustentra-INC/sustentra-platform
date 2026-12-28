@@ -823,7 +823,7 @@ function RequestsView({
               <>
                 <button className="s1-reqtree-toggle" type="button" aria-expanded={open} onClick={() => toggle(n)}>
                   <IconChevronRight size={14} className="s1-et-caret" aria-hidden />
-                  <span className={n.kind === "fuel" || n.kind === "general" || n.kind === "line" ? "s1-reqtree-name" : "s1-reqtree-name s1-reqtree-name--strong"}>
+                  <span className={n.kind === "line" ? "s1-reqtree-name s1-reqtree-name--line" : n.kind === "fuel" || n.kind === "general" ? "s1-reqtree-name" : "s1-reqtree-name s1-reqtree-name--strong"}>
                     {n.label}
                   </span>
                 </button>
