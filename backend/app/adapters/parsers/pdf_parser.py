@@ -32,6 +32,7 @@ PARSER_NAME_FALLBACK = "pdf_parser"
 # (line text, parser_output bounding box {left, top, width, height} normalized 0-1)
 PageLine = tuple[str, dict[str, float]]
 CELL_LENGTH = 25  # a piece of text this short is taken for a table cell
+MIN_CELLS = 6  # fewer short pieces than this say nothing about a table
 
 
 class PdfParser:
@@ -283,7 +284,8 @@ class PdfParser:
     @staticmethod
     def shows_upright(page: Any, lines: list[dict]) -> bool:
         """Whether a page's table reads left to right on the page as shown: at least half of its short pieces of text
-        (table cells, not notes or footers) do. A page with no short piece goes by its characters."""
+        (table cells, not notes or footers) do. A page with fewer than ``MIN_CELLS`` of them has no table to go by (a
+        lone "Page 1 of 1" must not decide it): it goes by its characters."""
 
         pieces = [
             (text, PdfParser._reads_left_to_right(page, line))
@@ -291,7 +293,7 @@ class PdfParser:
             for text, _ in PdfParser._shown_segments(page, line)
         ]
         cells = [upright for text, upright in pieces if len(text) <= CELL_LENGTH]
-        if cells:
+        if len(cells) >= MIN_CELLS:
             return 2 * sum(cells) >= len(cells)
         return 2 * sum(len(text) for text, upright in pieces if upright) >= sum(len(text) for text, _ in pieces)
 

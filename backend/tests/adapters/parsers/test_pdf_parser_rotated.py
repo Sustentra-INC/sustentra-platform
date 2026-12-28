@@ -223,7 +223,7 @@ def _stored_boxes(path: Path, output: dict) -> None:
         words = page.get_text("words")
         width, height = page.rect.width, page.rect.height
     for text, (left, top, _, _) in _lines(output):
-        if text.startswith("Terms"):  # a note, drawn upright as shown: the table's boxes are the question
+        if text.startswith(("Terms", "Page")):  # a note, drawn upright as shown: the table's boxes are the question
             continue
         first = text.split()[0]
         assert any(w[4] == first and w[0] / width == pytest.approx(left, abs=0.002)
@@ -355,3 +355,34 @@ def test_a_page_with_no_short_piece_goes_by_its_characters(tmp_path: Path) -> No
     document.save(path)
     document.close()
     _assert_boxes_are_on_the_ink(path, _read(path))
+
+
+SENTENCES = {
+    "labelled fuel purchase": ("CT-S1-MOBFUEL", [
+        ("Fictional Fleet statement of fuel purchases", 50, 40), ("Transaction date of this purchase: 03/01/2025", 50, 80),
+        ("Vehicle identifier on the card: TRK-1", 50, 94), ("Fuel type bought on this card: Diesel", 50, 108),
+        ("Quantity of fuel bought: 40.5 gallons", 50, 122), ("Total amount paid for this: $91.10", 50, 136)]),
+    "electricity bill in sentences": ("CT-S2-ELEC", [
+        ("Fictional Energy Company of Sampletown", 50, 40), ("Account number: 0000000077-000001", 50, 60),
+        ("Service address: 9 Sample Road, Sampletown", 50, 76), ("Service period: 01/01/2025 to 01/31/2025", 50, 92),
+        ("Total electricity used this period: 4,200 kWh", 50, 130),
+        ("Total amount due this period: $612.40", 50, 150)]),
+}
+
+
+@pytest.mark.parametrize("name,flag", [("labelled fuel purchase", 180), ("electricity bill in sentences", 90)])
+def test_one_short_label_does_not_decide_a_page_written_in_full_lines(name: str, flag: int, tmp_path: Path) -> None:
+    kind, rows = SENTENCES[name]
+    document = fitz.open()
+    page = document.new_page(width=612, height=792)
+    page.set_rotation(flag)
+    for text, x, y in rows:
+        page.insert_text(fitz.Point(x, y), text, fontsize=9)
+    start = {90: (60, 770), 180: (560, 440)}[flag]
+    page.insert_text(fitz.Point(*start), "Page 1 of 1", fontsize=9, rotate=flag)
+    document.save(tmp_path / "labelled.pdf")
+    document.close()
+    output = _read(tmp_path / "labelled.pdf")
+    upright = _read(_saved(tmp_path / "upright.pdf", (rows, 0, 0)))
+    assert _values(kind, output) == _values(kind, upright)
+    _stored_boxes(tmp_path / "labelled.pdf", output)

@@ -14,7 +14,7 @@ No migration, no new route or field. **This changes numbers on purpose** (AR4 an
 
 ## Pages stored rotated are boxed and read as shown (27 Dec 2026, PRO-129)
 
-No migration, no new route or field. A PDF page can be stored rotated (90, 180 or 270 degrees). Where at least half of such a page's short pieces of text (25 characters or fewer: its table cells; all its characters when it has none) read left to right once shown, the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before.
+No migration, no new route or field. A PDF page can be stored rotated (90, 180 or 270 degrees). Where at least half of such a page's short pieces of text (25 characters or fewer: its table cells; all its characters when it has fewer than 6) read left to right once shown, the `bounding_box` of each line is now on the page as shown, and columns are split across the shown page. Pages with no rotation give the same lines and boxes as before. **Known limit:** a page with a wrong rotation, whose table shows sideways, beside about as many short upright labels as the table has cells (14 for a one-meter gas bill) can lose values that are read today. Seen on built test pages only.
 
 A rotated page that does not show upright (the rotate flag is wrong, so the writing shows sideways or upside down) is read as before: same lines, same boxes, same values. Its highlight stays where it was, which is not on the text.
 
