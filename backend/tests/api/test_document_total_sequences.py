@@ -123,7 +123,7 @@ class MemoryDriver:
         return self.run(record_api.accept_record, ENGAGEMENT, DOC, self.request, None, self.user, {}, None)
 
     def undo(self) -> tuple[int, Any]:
-        return self.run(record_api.undo_accept, ENGAGEMENT, DOC, self.request, self.user, {}, None)
+        return self.run(record_api.undo_accept, ENGAGEMENT, DOC, self.request, None, self.user, {}, None)
 
     def placing(self) -> dt.Placing:
         return dt.Placing.of(self.engagement, {DOC: self.payload}, lambda: tree_api._service().reference)

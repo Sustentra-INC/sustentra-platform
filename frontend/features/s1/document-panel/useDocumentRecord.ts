@@ -500,11 +500,19 @@ export function useDocumentRecord({
     set({ acting: true, actProblem: null });
     try {
       await inTurn(async () => {
-        takeIn(await undoAcceptRecord(engagementId, documentId));
+        takeIn(await undoAcceptRecord(engagementId, documentId, model.current.answer!.version));
         outside.current.onChanged?.("accepted");
       });
     } catch (error) {
       if (outside.current.onError?.(error)) return;
+      // A newer Accept than the one on the screen: it shows first, and Undo is the reviewer's to press again.
+      if (isOutOfDate(error)) {
+        const fresh = await getRecord(engagementId, documentId).catch(() => null);
+        if (fresh) takeIn(fresh);
+        if (!model.current.notice) set({ notice: { kind: "changed", changes: [] } });
+        refuse("notSaved", recordMessage(error));
+        return;
+      }
       set({ actProblem: recordMessage(error) });
       if (noAnswerCame(error)) refuse("unsure");
       else refuse("notSaved", recordMessage(error));

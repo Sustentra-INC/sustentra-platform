@@ -172,3 +172,27 @@ def test_every_answer_carries_the_version_the_next_read_gives(store: Any, engage
     page = same(accept_from(engagement_id, page))
     page = same(call("POST", url(engagement_id, "/undo-accept"), "a_member"))
     same(accept_from(engagement_id, page))
+
+
+def undo_from(engagement_id: str, page: dict[str, Any] | None) -> Any:
+    body = None if page is None else {"version": page["version"]}
+    return call("POST", url(engagement_id, "/undo-accept"), "a_member", body)
+
+
+def test_undo_from_a_page_that_has_not_seen_a_newer_accept_takes_nothing_back(store: Any, engagement_id: str) -> None:
+    seen = accept_from(engagement_id, opened(engagement_id)).json()
+    newer = put(engagement_id, edit(opened(engagement_id)))  # a colleague changes it and accepts again
+    assert newer.status_code == 200, newer.text
+    assert accept_from(engagement_id, opened(engagement_id)).status_code == 200
+    refused(undo_from(engagement_id, seen))
+    assert opened(engagement_id)["accepted"] and co2(store, engagement_id) == total_co2(160)
+    assert undo_from(engagement_id, opened(engagement_id)).status_code == 200
+    assert opened(engagement_id)["accepted"] is None
+
+
+@pytest.mark.parametrize("sends", [True, False])
+def test_undo_right_after_accept_and_from_a_page_that_sends_no_version(store: Any, engagement_id: str,
+                                                                        sends: bool) -> None:
+    seen = accept_from(engagement_id, opened(engagement_id)).json()
+    undone = undo_from(engagement_id, seen if sends else None)
+    assert undone.status_code == 200 and undone.json()["accepted"] is None, undone.text

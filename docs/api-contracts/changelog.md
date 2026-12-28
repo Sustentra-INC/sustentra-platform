@@ -1,5 +1,11 @@
 # Changelog
 
+## Undo accept does not take back an Accept the person has not seen (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../record/undo-accept` takes an optional body `{ "version" }`. With an older version it answers 409 `record_out_of_date` and takes nothing back; the page reads the record again and says the document changed. A page that sends none works as before.
+
 ## An accepted single date is counted (28 Dec 2026)
 
 No migration, no new field. **A counted figure changes by itself on deploy.**

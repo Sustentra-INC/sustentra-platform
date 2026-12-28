@@ -625,9 +625,9 @@ Saves the whole record as sent (the page's Undo and Redo send the earlier or lat
 
 ### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/record/undo-accept  `[merging: PRO-101]`
 
-- Who: writers; no body.
+- Who: writers. Body, optional: `{ "version" }`, of the answer the page showed.
 - Response `200`: as the GET, `accepted: null`; the record keeps its values.
-- Errors: as the PUT, plus `409 not_accepted`.
+- Errors: as the PUT, plus `409 not_accepted`, and `409 record_out_of_date` (`fields: []`) when there is an Accept to take back and `version` is not the record's now: a newer Accept than the person saw is left. Without a version nothing is checked.
 - Side effects: every decision with the Accept's `accept_id` is taken back, in one transaction (`retracted`; the history keeps all of it) and the values count again only once the record is accepted again; the retractions Accept wrote because a value was removed from the record are themselves taken back (`retracted`, by the reviewer who undid), so those decisions stand again as they were made (a decision made on that value since still wins, being the latest); audit event `document_record_accept_undone`.
 
 ### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/type-confirmation  `[merging: PR #506]`

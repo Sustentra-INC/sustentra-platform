@@ -1051,15 +1051,19 @@ async def undo_accept(
     engagement_id: str,
     document_id: str,
     request: Request,
+    body: AcceptIn | None = None,
     user: CurrentUser = Depends(s1_writer),
     _open: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
-) -> dict[str, Any]:
+) -> Any:
     engagement = await _locked(db, engagement_id, document_id)
     loaded, payload = await _load_with(db, engagement, document_id, user, lock=True)
     state = _state(payload, loaded)
     if not _undoable(loaded, loaded.accepts):
         raise _refuse(409, "not_accepted")
+    _orient(state, loaded)  # the version the page was given was worked out on the boxes it shows
+    if body is not None and body.version is not None and body.version != _version(state, loaded):
+        return JSONResponse(status_code=409, content={"detail": "record_out_of_date", "fields": []})
     await run_in_threadpool(_guard_writable, db, loaded, user)
     await run_in_threadpool(_take_back, loaded, lambda accepts: _undoable(loaded, accepts), state, request, user)
     loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
