@@ -39,3 +39,23 @@ def test_the_work_site_and_the_work_date(tmp_path: Path, heading: str, date_line
 def test_a_sentence_about_the_service_date_is_not_a_date(tmp_path: Path) -> None:
     values = _read(tmp_path, _invoice(heading="Job site", date_line="Service date to be confirmed by 12 June 2024"))
     assert values["service_date"] != "2024-06-12"
+
+
+def _site(tmp_path: Path, *block: str) -> str:
+    lines = ["Northwind Cooling Co", "Bill to: Orrery Foundry Ltd", "9 Mint Street", "", *block, "",
+             "Refrigerant: R-134a", "Refrigerant added: 3.5 kg"]
+    return _read(tmp_path, lines)["facility_name"]
+
+
+@pytest.mark.parametrize("block", [
+    ["Work performed at customer request"],
+    ["Job site", "Same as above"],
+    ["Job site", "Contact: Jo Reyes", "Jo Reyes"],
+    ["Job site: same as above"],
+])
+def test_a_sentence_a_contact_or_a_pointer_is_not_a_site(tmp_path: Path, block: list[str]) -> None:
+    assert _site(tmp_path, *block) in ("Orrery Foundry Ltd", None)  # the billed company, as before, or nothing
+
+
+def test_a_site_on_the_labels_line_after_a_colon(tmp_path: Path) -> None:
+    assert _site(tmp_path, "Job site: Cedar Cold Store") == "Cedar Cold Store"

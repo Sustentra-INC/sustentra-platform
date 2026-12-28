@@ -117,6 +117,8 @@ WORK_SITE_LABELS: tuple[tuple[str, ...], ...] = (
     ("work performed at", "work carried out at", "work done at", "work site", "work location", "job site",
      "job location"),
 )
+_SITE_ELSEWHERE = re.compile(r"\b(?:same as|as above|see above|see below)\b", re.IGNORECASE)
+_CONTACT_LINE = re.compile(r"\s*(?:(?:site|on[- ]site)\s+)?contact\b", re.IGNORECASE)
 SERVICE_TYPE_LABELS: tuple[tuple[str, ...], ...] = (
     ("service type", "type of service", "work type", "work performed", "reason for service", "reason for visit",
      "service performed", "description of work", "work description", "reason", "activity"),
@@ -876,11 +878,20 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
         the customer billed for it."""
 
         facility, address = super()._facility(rows)
+        if facility is not None and _SITE_ELSEWHERE.search(facility.raw):
+            facility, address = None, None  # "same as above" names no site
         if facility is not None and not facility.last_resort:
             return facility, address
         bill_to = self._party_key(rows, BILL_TO_LABELS, beside=True)
         for label_cell, row, lines in self._label_blocks(rows, WORK_SITE_LABELS, beside=True):
-            name, street = self._site_in_block(lines, bill_to)
+            if lines and lines[0][0] is label_cell:  # text on the label's own line: the site only after a colon
+                before, colon, _ = label_cell.text.partition(":")
+                if not colon or _norm(before).strip() not in WORK_SITE_LABELS[0]:
+                    continue  # "Work performed at customer request" is a sentence
+            if any(_SITE_ELSEWHERE.search(text) for _, text in lines[:1]):
+                continue  # "Same as above": the site is named somewhere else
+            contact = next((i for i, (_, text) in enumerate(lines) if _CONTACT_LINE.match(text)), len(lines))
+            name, street = self._site_in_block(lines[:contact], bill_to)
             if name is None:
                 continue
             cell, text = name
