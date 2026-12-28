@@ -16,3 +16,16 @@ describe("PRO-61: a document's ... button looks different from a folder's", () =
     expect(rule('.s1-et-doc .s1-menu .s1-button--icon:hover, .s1-et-doc .s1-menu .s1-button--icon[aria-expanded="true"]')).toContain("background: var(--sf-inset)");
   });
 });
+
+describe("PRO-68: the category's name stays in view while its documents scroll", () => {
+  it("pins an open category's row, under menus and the document panel, without hiding a focused row", () => {
+    const head = rule(".s1-et-supp .s1-et-node--d2.is-open > .s1-et-head");
+    expect(head).toContain("position: sticky");
+    expect(head).toContain("top: 0");
+    expect(head).toContain("z-index: 1;");
+    expect(head).toContain("background: var(--sf-card)");
+    expect(rule(".s1-et-supp .s1-et-node--d2 > .s1-et-body :is(button, a, [tabindex])")).toContain("scroll-margin-top: var(--et-node-min-h)");
+    // overflow: hidden on the card would make it the scroll container, and nothing inside could stick to the window.
+    expect(css).not.toMatch(/\.s1-et-supp \{[^}]*overflow: hidden/);
+  });
+});

@@ -3848,7 +3848,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Supporting-evidence card: redesigned layout with header, legend, column headers, brighter bar. */
 .s1-et-supp {
   background: var(--sf-card); border-radius: var(--r-pop);
-  box-shadow: var(--shadow-card-soft); overflow: hidden;
+  box-shadow: var(--shadow-card-soft); overflow: clip;
 }
 .s1-et-supp .s1-et-node { background: var(--sf-card); border-radius: 0; border-left: 0; border-right: 0; }
 .s1-et-supp .s1-et-node--d1 { background: var(--sf-sunken); }
@@ -4829,6 +4829,10 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title { font-weight: var(--weight-strong); }
 .s1-et-supp .s1-et-node--d3 > .s1-et-head .s1-et-title { font-weight: var(--weight-medium); }
 .s1-et-supp .s1-et-n { font-size: var(--text-sm); color: var(--ink-2); }
+/* PRO-68: an open category's row stays at the top of the window while its documents scroll, and goes with its end.
+   Menus and the document panel are drawn over it; a row reached by keyboard scrolls clear of it. */
+.s1-et-supp .s1-et-node--d2.is-open > .s1-et-head { position: sticky; top: 0; z-index: 1; background: var(--sf-card); box-shadow: 0 var(--hairline-width) 0 var(--line); }
+.s1-et-supp .s1-et-node--d2 > .s1-et-body :is(button, a, [tabindex]) { scroll-margin-top: var(--et-node-min-h); }
 .s1-et-supp > .s1-et-nofac { padding-inline-start: var(--sp-4); }
 @media (max-width: 64rem) {
   .s1-et-supp .s1-et-head { grid-template-columns: 1fr auto auto; }
