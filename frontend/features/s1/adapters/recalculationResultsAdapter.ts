@@ -34,7 +34,7 @@ import type {
 } from "../types/verificationResults";
 import { formatQuantity } from "../utils/calculationChains";
 import type { InventoryTotal } from "../utils/outputStatement";
-import { formatGasTonnes, formatInputQuantity, formatPercent, formatTonnes } from "../utils/verificationTable";
+import { differs, formatGasTonnes, formatInputQuantity, formatPercent, formatTonnes } from "../utils/verificationTable";
 
 /**
  * The engagement's live recalculation (GET /engagements/{id}/recalculation) as the demo's
@@ -754,16 +754,26 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
     ...(locked || out?.status === "incomplete" || out?.status === "not_in_scope" ? { inconclusive: true } : {}),
     // The backend applies no boundary share: no consolidation is shown, not an assumed 100%.
     noBoundaryShare: true,
-    calculatedLines: locked ? 0 : calculatedLines(result, spec.id, facilities),
+    ...(locked ? { calculatedLines: 0, differingLines: 0 } : lineCounts(result, spec.id, facilities, out?.status !== "incomplete" && out?.status !== "not_in_scope" && reported !== null && node.co2e !== null ? node.co2e - reported : null)),
   };
 }
 
-/** The calculation lines with a figure behind a row: the row's own calculation lines (a stationary row holds one per
- *  facility and fuel); where the server lists none for it (market-based, an older answer), its figures by fuel or facility. */
-function calculatedLines(result: Recalculation, row: string, facilities: FacilityResult[]): number {
+/** The calculation lines with a figure behind a row, and how many of them differ. A row holds its own calculation lines
+ *  (a stationary row one per facility and fuel); where the server lists none for it (market-based, an older answer), its
+ *  figures by fuel or facility stand for them, or the row's own difference where none of those has a reported figure. */
+function lineCounts(result: Recalculation, row: string, facilities: FacilityResult[], difference: number | null) {
   const own = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l) && l.category !== "biogenic" && rowOfLine(l) === row);
-  if (!own.length) return facilities.filter((f) => f.recomputed !== null).length;
-  return own.filter((l) => !l.excluded_from_boundary && (l.results?.total_co2e_t ?? null) !== null).length;
+  if (own.length) {
+    const figured = own.filter((l) => !l.excluded_from_boundary && (l.results?.total_co2e_t ?? null) !== null);
+    return { calculatedLines: figured.length, differingLines: figured.filter((l) => differs(l.difference_t ?? null)).length };
+  }
+  const figured = facilities.filter((f) => f.recomputed !== null);
+  const compared = figured.filter((f) => f.reported !== null);
+  // A row that is not compared (waiting, partial) has no difference, so nothing of it differs.
+  const differing = difference === null ? 0
+    : compared.length ? compared.filter((f) => differs(f.recomputed! - f.reported!)).length
+    : figured.length && differs(difference) ? 1 : 0;
+  return { calculatedLines: figured.length, differingLines: differing };
 }
 
 /** The Results row whose total counts a calculation line. An electricity bill on a Heating or Cooling line counts in

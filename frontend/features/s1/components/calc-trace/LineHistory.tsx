@@ -22,10 +22,46 @@ const KIND: Record<string, string> = {
   unit_conversion: "Unit conversion",
 };
 
+/** A choice the line no longer has is called by what its id decides. */
+const CHOICE_KIND: Record<string, string> = {
+  method: "Calculation method",
+  equation: "Equation",
+  ef_source: "Emission factor source",
+  hhv_source: "Heat content source",
+  unit_conversion: "Unit conversion",
+};
+const tagOf = (id: string) => /#[^/]*/.exec(id)?.[0] ?? "";
+const words = (slug: string) => slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+
+/**
+ * " (ccf)" where the line has several parts: what the part's Step 1 and Step 2 headings add, else the unit (and the fuel,
+ * where the parts differ in fuel) its boxes are named with. "" on a line of one part.
+ */
+function partOf(id: string, trace: LineTrace): string {
+  const tags = [...new Set([...Object.keys(trace.inputs ?? {}), ...(trace.choices ?? []).map((c) => c.id)].map(tagOf).filter(Boolean))];
+  const tag = tagOf(id);
+  const blocks = (trace.steps ?? []).flatMap((s) => s.blocks ?? []);
+  const headed = (t: string) =>
+    [trace.inputs?.[`activity.total${t}`]?.label, blocks.find((b) => b.id === `activity${t}`)?.label, blocks.find((b) => b.id === `conversion${t}`)?.label]
+      .map((label) => /\(([^()]*)\)$/.exec(label ?? "")?.[1])
+      .find(Boolean);
+  if (!tag) {
+    // The first part of a line of several is the one whose names carry no tag.
+    const first = headed("");
+    return tags.length && first ? ` (${first})` : "";
+  }
+  const [fuel, unit] = [tag.slice(1, tag.lastIndexOf(".")), tag.slice(tag.lastIndexOf(".") + 1)];
+  const fuels = new Set([...tags, tag].map((t) => t.slice(1, t.lastIndexOf("."))));
+  return ` (${headed(tag) ?? (fuels.size > 1 ? `${words(fuel)}, ${unit}` : unit)})`;
+}
+
 /** What the panel calls what was decided. */
 function nameOf(e: LineHistoryEntry, trace: LineTrace): string {
   const company = e.target === "company" || e.side === "company" ? " (company)" : "";
-  if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.label ?? "Calculation choice";
+  if (e.target === "choice") {
+    const label = trace.choices?.find((c) => c.id === e.id)?.label ?? CHOICE_KIND[e.id.split(/[#:]/)[0]] ?? "Calculation choice";
+    return `${label}${partOf(e.id, trace)}`;
+  }
   if (e.target === "company") return `${trace.company_values?.find((v) => v.id === e.id)?.label ?? "Company figure"}${company}`;
   const [head, ...rest] = e.id.split("/");
   const rowId = rest.join("/");
@@ -33,15 +69,18 @@ function nameOf(e: LineHistoryEntry, trace: LineTrace): string {
   const inputs = Object.values(trace.inputs ?? {});
   const holder = rowId ? inputs.find((i) => i.id.split("#")[0] === base && i.rows?.some((r) => r.id === rowId)) : undefined;
   const row = holder?.rows?.find((r) => r.id === rowId);
-  const label = (holder ?? trace.inputs?.[head] ?? trace.inputs?.[base])?.label ?? KIND[base] ?? KIND[base.split(".")[0]] ?? "Input";
-  if (e.side === "operator") return row ? `Operator of ${[row.period, row.label].filter(Boolean).join(" · ")}` : `Operator of ${label}`;
+  const found = (holder ?? trace.inputs?.[head] ?? trace.inputs?.[base])?.label ?? KIND[base] ?? KIND[base.split(".")[0]] ?? "Input";
+  const part = partOf(holder?.id ?? head, trace);
+  // "Activity data (ccf)" already says its part.
+  const label = found.endsWith(part) ? found : `${found}${part}`;
+  if (e.side === "operator") return row ? `Operator of ${[row.period, row.label].filter(Boolean).join(" · ")}${part}` : `Operator of ${label}`;
   return row ? `${label} · ${row.label}` : `${label}${company}`;
 }
 
 /** A value as the panel prints it: a chosen option by its name, a GWP with no unit. */
 function shown(e: LineHistoryEntry, value: number | string | null, unit: string | null, trace: LineTrace): string {
   if (value === null || value === undefined) return "none";
-  if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? "—";
+  if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? String(value);
   return `${value}${unit && !e.id.startsWith("gwp.") ? ` ${prettyUnit(unit)}` : ""}`;
 }
 

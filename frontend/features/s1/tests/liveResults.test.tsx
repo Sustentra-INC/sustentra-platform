@@ -525,6 +525,15 @@ describe("the box header's count of recomputed lines", () => {
     const lines = [calc("a", "purchased_energy", "Electricity", 5), calc("b", "purchased_energy", "Electricity", 6), calc("s", "steam", "Steam", 1)];
     expect(header(lines, /^Scope 2, location-based/)).toContain("3 recomputed lines");
   });
+
+  it("counts the lines that differ, not the categories", () => {
+    const lines = [
+      calc("gas", "stationary", "Natural Gas", 10, { difference_t: 3 }),
+      calc("gas-b", "stationary", "Natural Gas", 4, { difference_t: -2 }),
+      calc("propane", "stationary", "Propane", 2, { difference_t: 0.2 }),
+    ];
+    expect(header(lines, /^Scope 1/)).toContain("5 recomputed lines · 2 differ");
+  });
 });
 
 describe("live % material colours", () => {

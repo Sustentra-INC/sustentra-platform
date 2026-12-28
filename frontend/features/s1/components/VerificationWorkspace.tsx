@@ -472,6 +472,7 @@ function BoxPanel({
   // Live results: the box compares only when both totals are there and nothing holds it open.
   const compared = !live || (live.reported !== null && live.recomputed !== null && !live.state);
   const recomputedLines = reportedRows.reduce((n, r) => n + (r.line?.calculatedLines ?? (r.notTested ? 0 : 1)), 0);
+  const differingLines = reportedRows.reduce((n, r) => n + (r.line?.differingLines ?? (differs(r.difference) ? 1 : 0)), 0);
   // Live: red only where the backend finds the total beyond tolerance; a reported 0 has no %.
   const boxMaterial = live ? Boolean(live.material) : undefined;
   const pctShown = !live || totals.pctDifference !== null;
@@ -500,7 +501,7 @@ function BoxPanel({
               {box.key === "biogenic"
                 ? "Outside scopes · not added to any total"
                 : live
-                  ? `${recomputedLines} recomputed ${recomputedLines === 1 ? "line" : "lines"}${differing ? ` · ${differing} differ` : ""}`
+                  ? `${recomputedLines} recomputed ${recomputedLines === 1 ? "line" : "lines"}${differingLines ? ` · ${differingLines} differ` : ""}`
                   : `${reportedRows.length} reported ${reportedRows.length === 1 ? "line" : "lines"} · ${
                       differing ? `${differing} differ` : "all agree"
                     }`}

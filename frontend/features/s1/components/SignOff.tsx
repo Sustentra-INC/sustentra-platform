@@ -43,6 +43,14 @@ function staleText(state: SignoffState): string {
   return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
 }
 
+/** What a refused write changes beyond its message: the archive banner, the engagement list, read-only. */
+export function followSignoffRefusal(ctx: { onArchived: () => void; onEngagementGone: () => void; onForbidden: () => void }, error: unknown): void {
+  const code = signoffCode(error);
+  if (code === "engagement_archived") ctx.onArchived();
+  else if (code === "engagement_not_found") ctx.onEngagementGone();
+  else if ((error as { status?: number } | null)?.status === 403) ctx.onForbidden();
+}
+
 export function SignOffControl({
   target,
   name,
@@ -91,9 +99,7 @@ export function SignOffControl({
       setProblem("This sign-off was already cancelled.");
       return;
     }
-    if (code === "engagement_archived") ctx.onArchived();
-    else if (code === "engagement_not_found") ctx.onEngagementGone();
-    else if ((error as { status?: number } | null)?.status === 403) ctx.onForbidden();
+    followSignoffRefusal(ctx, error);
     setProblem(signoffMessage(error));
   };
   const run = async (steps: ("sign" | "cancel")[], focus: string) => {
