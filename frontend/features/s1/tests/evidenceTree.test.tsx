@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SignOffContext } from "../components/SignOff";
 
 const mocks = vi.hoisted(() => ({ byPath: {} as Record<string, unknown>, calls: [] as { path: string; options?: { method?: string; body?: unknown } }[] }));
 vi.mock("../../../lib/api", async (importOriginal) => ({
@@ -372,6 +373,26 @@ describe("the Evidence tree", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     const dialog = screen.getByRole("dialog", { name: "Move to…" });
     expect(optionsOf(within(dialog).getByLabelText("Move to"))).toContainEqual(expect.objectContaining({ value: PPA.key, label: "PPAs" }));
+  });
+
+  it("offers the reviewer sign-off on a company-wide contractual line once its values are accepted (PRO-77)", async () => {
+    const PPA = line("s2:contractual:ppas:company", "Company-wide", { scope: "s2", category: "contractual", level2: "ppas", level2_label: "PPAs", anchor_kind: "company", anchor_id: "company", created_by_user: true });
+    const tree = structuredClone(TREE);
+    tree.lines.push(PPA);
+    tree.blocks.supporting.scopes[1].categories.push({
+      category: "contractual", label: "Contractual instruments", counts: counts(1, 2, 2),
+      level2s: [{ level2: "ppas", label: "PPAs", counts: counts(1, 2, 2), lines: [{ line: PPA, counts: counts(1, 2, 2), documents: [doc("ppa", { values: 2, accepted: 2 })] }] }],
+    });
+    mocks.byPath = { [TREE_PATH]: tree };
+    const post = vi.fn().mockResolvedValue({ target_type: "evidence_line", target_key: PPA.key, signed: true });
+    render(
+      <SignOffContext.Provider value={{ states: new Map(), readOnly: null, post, onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() }}>
+        <Harness />
+      </SignOffContext.Provider>
+    );
+    await expandAll();
+    fireEvent.click(screen.getByRole("button", { name: "Review PPAs: sign off as reviewer" }));
+    expect(post).toHaveBeenCalledWith({ type: "evidence_line", key: PPA.key }, "sign");
   });
 
   it("keeps the Level 3 row of a contractual line that sits on a facility (PRO-122)", async () => {

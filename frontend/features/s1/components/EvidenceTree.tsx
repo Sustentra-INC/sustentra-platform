@@ -675,8 +675,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const { line } = node;
     const id = `line:${line.key}`;
     if (noneFor(node.counts) || noMatch(node.documents)) return null;
-    // Under a facility filter the counts are that facility's only, so a line isn't signed from that view.
-    const reviewed = !filtered && node.counts.values > 0 && node.counts.to_review === 0 && !node.needsEvidence;
     return (
       <Fold
         key={line.key}
@@ -689,7 +687,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
         // Under a locked category the category's own row says it: no count, bar or % here.
         counts={locked ? undefined : node.counts}
-        signOff={locked ? null : <SignOffControl target={{ type: "evidence_line", key: line.key }} name={lineTitle(line)} canSign={reviewed} compact />}
+        signOff={locked ? null : <SignOffControl target={{ type: "evidence_line", key: line.key }} name={lineTitle(line)} canSign={canSignLine(node)} compact />}
         actions={
           <>
             {/* A category not in scope has no calculation to review. */}
@@ -712,6 +710,9 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       </Fold>
     );
   }
+
+  /** Under a facility filter the counts are that facility's only, so a line isn't signed from that view. */
+  const canSignLine = (node: TreeLineNode) => !filtered && node.counts.values > 0 && node.counts.to_review === 0 && !node.needsEvidence;
 
   function level2Node(scope: string, category: TreeCategory, l2: TreeLevel2) {
     const id = `l2:${category.category}:${l2.level2}`;
@@ -736,6 +737,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         dot={dotOf(l2.pendingFromRequests)}
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
         counts={category.locked ? undefined : l2.counts}
+        // A company-wide line has no row of its own, so its sign-off sits here (PRO-77).
+        signOff={category.locked || !companyWide.length ? undefined : companyWide.map((n) => <SignOffControl key={n.line.key} target={{ type: "evidence_line", key: n.line.key }} name={l2.label} canSign={canSignLine(n)} compact />)}
         actions={
           <>
           {category.locked ? null : companyWide.map((n) => reviewButton(n.line))}
