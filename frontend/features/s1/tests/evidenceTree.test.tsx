@@ -448,7 +448,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
+    pickOption(within(dialog).getByLabelText("Calculation line"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     await waitFor(() =>
       expect(onCreateLine).toHaveBeenCalledWith({
@@ -463,7 +463,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
+    pickOption(within(dialog).getByLabelText("Calculation line"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The system already creates this line.");
   });
@@ -580,12 +580,11 @@ describe("the Evidence tree", () => {
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("orph", { from: DEAD, to: KENT.key }));
   });
 
-  it("offers a new mobile line only on the vehicle groups the server lists", async () => {
-    const MOBILE = line("s1:mobile:diesel:vg-fleet-a", "Fleet A (diesel)", { category: "mobile", level2: "diesel", level2_label: "Diesel", anchor_kind: "vehicle_group", anchor_id: "vg-fleet-a" });
+  it("offers Company-wide, the facilities and a typed name for a new mobile line, never vehicle groups", async () => {
     const tree: TreeData = {
       ...TREE,
       blocks: { ...TREE.blocks, supporting: { ...TREE.blocks.supporting, scopes: [{ scope: "s1", label: "Scope 1", counts: counts(0, 0, 0), categories: [{ category: "mobile", label: "Mobile combustion", counts: counts(0, 0, 0), level2s: [] }] }] } },
-      lines: [MOBILE],
+      lines: [],
     };
     mocks.byPath = { [TREE_PATH]: tree };
     const onCreateLine = vi.fn().mockResolvedValue(undefined);
@@ -594,13 +593,24 @@ describe("the Evidence tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "New fuel" }));
     const dialog = screen.getByRole("dialog", { name: "New fuel" });
     fireEvent.change(within(dialog).getByLabelText("Fuel name"), { target: { value: "Biodiesel" } });
-    pickOption(within(dialog).getByLabelText("Vehicle group"), "vg-fleet-a");
+    pickOption(within(dialog).getByLabelText("Calculation line"), "custom");
+    expect(within(dialog).getByRole("button", { name: "Add fuel" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Line name"), { target: { value: "Delivery trucks" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add fuel" }));
     await waitFor(() =>
       expect(onCreateLine).toHaveBeenCalledWith({
-        scope: "s1", category: "mobile", level2_label: "Biodiesel", anchor_kind: "vehicle_group", anchor_id: "vg-fleet-a", label: "Fleet A (diesel)",
+        scope: "s1", category: "mobile", level2_label: "Biodiesel", anchor_kind: "custom", anchor_id: "", label: "Delivery trucks",
       })
     );
+  });
+
+  it("asks before suggesting the calculation lines again, and can be told not now", async () => {
+    mocks.byPath = { [TREE_PATH]: { ...TREE, line_suggestion: { state: "ask" } } as TreeData };
+    render(<Harness />);
+    const dialog = await screen.findByRole("dialog", { name: "Suggest calculation lines" });
+    expect(dialog).toHaveTextContent("New summary documents were added. Do you want Sustentra's AI to suggest the calculation lines again?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("closes a window on Escape and puts the cursor in its first field", async () => {

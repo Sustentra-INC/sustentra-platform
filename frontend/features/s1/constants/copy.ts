@@ -71,6 +71,7 @@ export const ACCEPT_ALL = {
     category_locked: "in a locked category",
     partly_read: "from a read that stopped partway",
     awaiting_evidence: "waiting for the client's evidence",
+    edit_not_accepted: "with a saved edit that isn't accepted",
   } as Record<string, string>,
   /** A held value Sustentra's AI read differently: what it read, or null when the server sent none. */
   aiDisagrees: (read: string | null) => `Sustentra's AI read ${read ?? "a different value"} here: check it`,

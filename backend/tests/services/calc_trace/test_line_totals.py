@@ -67,6 +67,9 @@ def test_every_recorded_fixture_adds_up_line_by_line_and_matches_its_recorded_to
             continue
         assert math.isclose(got["total_co2e"], want["total_co2e"], rel_tol=TOL), category
         for gas in calc.GASES:
+            if got["total_mass_t"][gas] is None:  # PRO-97: a gas no record gives is empty; the recording holds 0
+                assert want["total_mass_t"][gas] == 0.0, (category, gas)
+                continue
             assert math.isclose(got["total_mass_t"][gas], want["total_mass_t"][gas], rel_tol=TOL, abs_tol=1e-12)
     _assert_lines_add_up(response)
     store, engagement = fixture_replay.rebuild(recorded)

@@ -27,6 +27,7 @@ from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import category_lock, engagement_service, workpaper_item_service
 from backend.app.services import document_total as dt
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
+from backend.app.services.document_record import UNREADABLE_UNIT, unreadable_value
 from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import (
     HAND_ADDED_MARKERS,
@@ -276,6 +277,14 @@ def review_field(
         raise HTTPException(status_code=422, detail="reason_required")
 
     results = visible(current_pipeline_service().list_extraction_results_by_document(document_id), user)
+
+    if payload.decision in ("accepted", "edited") and results:
+        latest = results[-1]
+        item = next((i for i in latest.get("items") or [] if i.get("candidate_id") == candidate_id), candidate)
+        value = reviewed_value if reviewed_value is not None else item.get("normalized_value")
+        if unreadable_value(str(latest.get("canonical_type_id") or ""), field_name, value,
+                            reviewed_unit or item.get("unit")):
+            raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
 
     placing = placing_of(db, document)
 

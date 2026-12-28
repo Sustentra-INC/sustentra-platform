@@ -133,6 +133,17 @@ async def _accept_methodology(eng: str) -> None:
                 "at": "2026-12-16T10:00:00.000Z"}}))
 
 
+async def _accept_approach(eng: str, approach: str) -> None:
+    key = "consolidation_approach"
+    await _admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+        "SELECT org_id, id, 'methodology', $2, $3::jsonb FROM engagements WHERE id = $1::uuid "
+        "ON CONFLICT (engagement_id, kind, item_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()",
+        eng, key, json.dumps({"field_id": key, "suggestion": None, "history": [], "decision": {
+            "status": "accepted", "value": approach, "by": {"name": "Reviewer", "login": "member@halvorsen.test"},
+            "at": "2026-12-16T10:00:00.000Z"}}))
+
+
 async def _snapshot(api: Api, eng: str) -> dict[str, Any]:
     return {"tree": await api.ok("GET", f"{BASE}/{eng}/evidence-tree"),
             "recalculation": await api.ok("GET", f"{BASE}/{eng}/recalculation")}
@@ -158,7 +169,8 @@ async def _accept_all(api: Api, eng: str, document_id: str) -> dict[str, Any]:
     return done
 
 
-async def _build(hand_placement: dict[str, str] | None) -> dict[str, Any]:
+async def _build(hand_placement: dict[str, str] | None, approaches: tuple[str, ...], setup: dict[str, Any]
+                 ) -> dict[str, Any]:
     engine = db.create_engine(APP_URL or "", pool_size=2, max_overflow=0)
     app = create_app(Settings(environment="test", git_sha="t", ALLOWED_ORIGINS=ORIGIN))  # type: ignore[call-arg]
     sessionmaker = db.build_sessionmaker(engine)
@@ -176,7 +188,7 @@ async def _build(hand_placement: dict[str, str] | None) -> dict[str, Any]:
             api = Api(client)
             created = await api.call("POST", BASE, json={
                 "name": "Halvorsen FY2025 GHG inventory", "client_name": COMPANY,
-                "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": SETUP})
+                "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": setup})
             assert created.status_code == 201, created.text
             eng = created.json()["id"]
             await _accept_methodology(eng)
@@ -217,12 +229,17 @@ async def _build(hand_placement: dict[str, str] | None) -> dict[str, Any]:
                                           json={"facility_id": facility_id})
                     placed[name] = done.status_code
                 world["hand_placed"] = {"http": placed, **await _snapshot(api, eng)}
+            # A snapshot under each consolidation approach, accepted on Methodology review one after another.
+            for approach in approaches:
+                await _accept_approach(eng, approach)
+                world.setdefault("approaches", {})[approach] = await _snapshot(api, eng)
             return world
     finally:
         await engine.dispose()
 
 
-def build_world(hand_placement: dict[str, str] | None = None) -> dict[str, Any]:
+def build_world(hand_placement: dict[str, str] | None = None, approaches: tuple[str, ...] = (),
+                setup: dict[str, Any] | None = None) -> dict[str, Any]:
     limiter.reset()
     asyncio.run(_seed())
     sync_engine = create_engine(to_sync_url(APP_URL or ""), pool_size=4, max_overflow=0)
@@ -236,7 +253,7 @@ def build_world(hand_placement: dict[str, str] | None = None) -> dict[str, Any]:
     documents_api.configure_services(upload_service=uploads, pipeline_service=pipeline, storage_service=files,
                                      run_repository=ProcessingRunRepository(sync_engine))
     try:
-        return asyncio.run(_build(hand_placement))
+        return asyncio.run(_build(hand_placement, approaches, setup or SETUP))
     finally:
         documents_api.configure_services(upload_service=original[0], pipeline_service=original[1],
                                          storage_service=original[2], run_repository=original[3])

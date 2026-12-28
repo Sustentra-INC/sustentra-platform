@@ -65,7 +65,7 @@ interface PanelDef {
 
 const FIXED_PANELS: PanelDef[] = [
   { id: "stationary", noteKey: "stationary", title: "Scope 1 › Stationary combustion", comparisonKey: "stationary_combustion_total", category: "stationary", anchor: "Facility", firstColumn: "Fuel" },
-  { id: "mobile", noteKey: "mobile", title: "Scope 1 › Mobile combustion", comparisonKey: "mobile_combustion_total", category: "mobile", anchor: "Vehicle group", firstColumn: "Fuel" },
+  { id: "mobile", noteKey: "mobile", title: "Scope 1 › Mobile combustion", comparisonKey: "mobile_combustion_total", category: "mobile", anchor: "Facility", firstColumn: "Fuel" },
   { id: "fugitive", noteKey: "fugitive", title: "Scope 1 › Fugitive › Refrigerants", comparisonKey: "fugitive_total", category: "fugitive", anchor: "Facility", firstColumn: "Refrigerant" },
 ];
 
@@ -117,6 +117,7 @@ const FLAG_TEXT: Record<string, string> = {
   unit_converted: "The quantity was converted to the factor's unit (Step 2).",
   biogenic_co2_reported_separately: "Biomass fuel: its CO₂ is biogenic and is reported separately, not in this line's CO₂e.",
   ch4_n2o_need_vehicle_groups: "No usable vehicle group, so CH₄ and N₂O are not calculated.",
+  ch4_n2o_need_vehicle_data: "CH₄ and N₂O are not calculated for some records.",
   mixed_units_or_fuels: "This line mixes units or fuels: Step 2 shows the first, Step 3 lists every run.",
   company_ch4_n2o_use_vehicle_group: "On the company side, CH₄ and N₂O still come from the vehicle group.",
   no_evidence: "The company gave figures for this line, but no reviewed record is on it.",
@@ -133,7 +134,7 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   unknown_line: "Filed on a line that no longer exists.",
   moved_to_another_place: "A reviewer filed it somewhere else.",
   fuel_shared_by_vehicle_groups: "Two or more vehicle groups use this fuel, so it can't go on one.",
-  no_vehicle_group: "No vehicle group uses this fuel. Add one in Engagement setup.",
+  no_vehicle_group: "No vehicle group uses this fuel.",
   no_facility_match: "No facility in Methodology review matches it.",
   identifier_on_two_facilities: "Its account or meter number points at more than one facility in Methodology review, so it is not placed.",
   row_names_other_facility: "The whole document was placed on one facility, but this row names another.",

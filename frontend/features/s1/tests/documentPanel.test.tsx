@@ -44,7 +44,7 @@ const server = {
   others: [] as number[],
   gap: null as RecordAnswer["quantity_gap"],
   /** Answers the next call of a kind with this instead. */
-  refuse: {} as Partial<Record<"GET" | "PUT" | "accept", { status: number; body: unknown } | "offline">>,
+  refuse: {} as Partial<Record<"GET" | "PUT" | "accept" | "undo", { status: number; body: unknown } | "offline">>,
   calls: [] as string[],
   puts: [] as (DocumentRecord & { version: string })[],
   /** Holds each save until it is let go. */
@@ -76,8 +76,8 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   if (!/\/record(\/|$)/.test(path)) return json(404, { detail: "Not found." });
   const kind = path.endsWith("/undo-accept") ? "undo" : path.endsWith("/accept") ? "accept" : ((init?.method ?? "GET") as "GET" | "PUT");
   server.calls.push(kind);
-  const refuse = kind === "undo" ? undefined : server.refuse[kind];
-  if (refuse && kind !== "undo") delete server.refuse[kind];
+  const refuse = server.refuse[kind];
+  if (refuse) delete server.refuse[kind];
   if (refuse === "offline") throw new TypeError("Failed to fetch");
   if (refuse) return json(refuse.status, refuse.body);
   const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -236,6 +236,37 @@ describe("the record card (PRO-101, PRO-103)", () => {
     press("Undo accept");
     expect(await screen.findByRole("button", { name: "Accept" })).toBeEnabled();
     expect(screen.queryByText(/^Accepted by/)).toBeNull();
+  });
+
+  it("Undo accept leaves a newer Accept the page has not seen, and says the document changed", async () => {
+    await openPanel();
+    await ready();
+    press("Accept");
+    await screen.findByText(/^Accepted by CQ/);
+    server.version = "2"; // a colleague changed the record and accepted it again
+    server.accepted = { by: "Jordan Dale", at: "2026-12-27T15:00:00" };
+    press("Undo accept");
+    expect(await screen.findByText("The document changed. Check the record, then accept it again.")).toBeInTheDocument();
+    expect(screen.getByText(/^Accepted by JD/)).toBeInTheDocument();
+    press("Undo accept");
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeEnabled();
+  });
+
+  it("says a unit that is there can't be read, not that it is empty", async () => {
+    server.refuse.accept = { status: 422, body: { detail: "record_incomplete", missing: ["quantity.unit"] } };
+    await openPanel();
+    await ready();
+    press("Accept");
+    expect(await screen.findByText("The calculation can't read this unit. Correct the unit first.")).toBeInTheDocument();
+    expect(screen.queryByText(/A required field is empty/)).toBeNull();
+  });
+
+  it("names what is empty, then the unit that can't be read", async () => {
+    server.refuse.accept = { status: 422, body: { detail: "record_incomplete", missing: ["other_values.gone.value", "quantity.unit"] } };
+    await openPanel();
+    await ready();
+    press("Accept");
+    expect(await screen.findByText("A required field is empty: Other. The calculation can't read this unit. Correct the unit first.")).toBeInTheDocument();
   });
 
   it("never shows an email in the stamp", async () => {

@@ -107,7 +107,7 @@ def _key_of(family: str, sub: tuple[str, ...], source: str) -> tuple[str, ...]:
     """The category line a run sits in: its fuel, base unit and source (stationary), else its facility or
     refrigerant."""
 
-    return (*sub, source) if family == "stationary" else (sub[0],)
+    return (*sub, source) if family in ("stationary", "mobile") else (sub[0],)
 
 
 def _line_label(line: Mapping[str, Any]) -> str:
@@ -119,6 +119,8 @@ def _source_text(line: Mapping[str, Any]) -> str:
     if source.get("kind") == "methodology":
         return (f"Methodology review, {source.get('approach')}: "
                 + ("every facility counts in full" if source.get("basis") == "control" else "the facility's entered share"))
+    if source.get("kind") == "per_bill":
+        return f"Methodology review, {source.get('approach')}: each record at its own facility's share"
     if source.get("kind") == "entered":
         return "entered by a reviewer for this line"
     if source.get("kind") == "none":
@@ -134,22 +136,27 @@ def apply(categories: dict[str, calc.CategoryResult | None], built: Built, *, re
     be applied (empty when every share is 100, or all were applied)."""
 
     lines = [*built.lines, *built.unplaced]
-    if not any(share_of(line) != 100.0 for line in lines if line.get("counts_toward")):
+
+    def below(line: Mapping[str, Any]) -> bool:  # PRO-97: a shared line's runs each have their own share
+        return share_of(line) != 100.0 or any(pct != 100.0 for *_, pct in built.run_shares.get(id(line), ()))
+
+    if not any(below(line) for line in lines if line.get("counts_toward")):
         return []
     applied = {id(d.line): d for d in built.decided if "reviewer_decisions_applied" in d.line.get("flags", [])}
     by_family: dict[str, list[dict[str, Any]]] = {}
     for line in lines:
         family = FAMILY_OF.get(str(line.get("counts_toward")))
-        if family is not None and line.get("results") is not None:  # a line with no figure is in no total
+        if family is not None and line.get("results") is not None and id(line) not in built.unfigured:  # in no total
             by_family.setdefault(family, []).append(line)
     open_items: list[dict[str, Any]] = []
     for family, members in by_family.items():
-        if not any(share_of(line) != 100.0 for line in members):
+        if not any(below(line) for line in members):
             continue
         if all(line.get("status") == "no_factor_in_source" for line in members):
             continue  # R-4: the Scope 2 source has no factor for the family: nothing to adjust, its own open item says so
         done = False
-        if family in ("stationary", "electricity", "steam"):
+        if family in ("stationary", "electricity", "steam") or (
+                family == "mobile" and any(id(line) in built.per_record for line in members)):  # PRO-97
             done = _apply_gases(categories, family, members, built, applied, ref)
         elif family == "fugitive":
             done = _apply_fugitive(categories, members, built, applied)
@@ -169,17 +176,35 @@ def _gather(family: str, members: list[dict[str, Any]], built: Built, applied: d
 
     grouped: dict[tuple[str, ...], list[tuple[dict[str, Any], dict[str, float], float]]] = {}
     for line in members:
+        source = built.sources.get(id(line), DEFAULT_SOURCE_ID)
+        runs = built.run_shares.get(id(line))
+        if runs and id(line) not in applied:  # PRO-97: each run at its own share
+            for sub, mass, biogenic, pct in runs:
+                view = {**line, "consolidated_share_pct": pct, "line_share_pct": share_of(line)}
+                grouped.setdefault(_key_of(family, sub, source), []).append((view, mass, biogenic))
+            continue
+        if id(line) in applied and applied[id(line)].figures.runs:  # decided, run by run
+            for (sub, *_), run in zip(applied[id(line)].runs, applied[id(line)].figures.runs, strict=True):
+                view = {**line, "consolidated_share_pct": run["share"], "line_share_pct": share_of(line)}
+                grouped.setdefault(_key_of(family, sub, source), []).append((view, run["mass_t"], 0.0))
+            continue
         parts = _parts(line, family, built, applied)
         if parts is None:
             return None
+        figures = applied[id(line)].figures if id(line) in applied else None
+        if figures is not None and figures.part is not None:  # PRO-97: of two parts, each at its own share
+            for index, (sub, mass, biogenic) in enumerate(parts):
+                held = figures.part.row_share_pct if index == 0 else figures.other_share_pct  # both set by two_parts
+                view = {**line, "consolidated_share_pct": held, "line_share_pct": share_of(line)}
+                grouped.setdefault(_key_of(family, sub, source), []).append((view, mass, biogenic))
+            continue
         for sub, mass, biogenic in parts:
-            source = built.sources.get(id(line), DEFAULT_SOURCE_ID)
             grouped.setdefault(_key_of(family, sub, source), []).append((line, mass, biogenic))
     return grouped
 
 
 def _category_line(category: calc.CategoryResult, family: str, key: tuple[str, ...]) -> int | None:
-    if family == "stationary":
+    if family in ("stationary", "mobile"):
         inputs = category.details.get("inputs") or []
         if len(inputs) != len(category.lines):
             return None
@@ -192,7 +217,7 @@ def _category_line(category: calc.CategoryResult, family: str, key: tuple[str, .
 
 def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str, members: list[dict[str, Any]],
                  built: Built, applied: dict[int, DecidedLine], ref: EmissionFactorReference) -> bool:
-    name = STATIONARY if family == "stationary" else LOCATION[family]
+    name = {"stationary": STATIONARY, "mobile": "mobile_combustion"}.get(family) or LOCATION[family]
     category = categories.get(name)
     grouped = _gather(family, members, built, applied)
     if grouped is None:
@@ -244,7 +269,8 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
     if category.details.get(calc.LINE_GWP):  # PRO-114: what a GWP entered on a line changes follows the line's share
         by_key = {str(line.get("key")): line for line in members}
         category = replace(category, details={**category.details, calc.LINE_GWP: [
-            {**e, "co2e_t": scaled(float(e["co2e_t"]), by_key[e["line_key"]])}
+            {**e, "co2e_t": scaled(float(e["co2e_t"]), {"consolidated_share_pct": e["share_pct"]} if "share_pct" in e
+                                   else by_key[e["line_key"]])}
             for e in category.details[calc.LINE_GWP]]})
     result = calc.retotal(category, new_lines, ref, [FLAG])
     result.details = {**result.details, "consolidated_share": _lines_note(touched)}
@@ -283,7 +309,8 @@ def _lines_note(touched: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if key in seen:
             continue
         seen.add(key)
-        out.append({"line_key": line.get("key"), "label": line.get("label"), "share_pct": share_of(line),
+        out.append({"line_key": line.get("key"), "label": line.get("label"),
+                    "share_pct": line.get("line_share_pct", share_of(line)),
                     "source": line.get("consolidated_share_source"),
                     "excluded_from_boundary": bool(line.get("excluded_from_boundary"))})
     return out

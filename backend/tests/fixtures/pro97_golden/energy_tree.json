@@ -1,0 +1,222 @@
+{
+ "general": {
+  "stationary:general": [
+   "GAS-NOWHERE.pdf"
+  ]
+ },
+ "lines": {
+  "biogenic:biogenic:wood-and-wood-residuals:fac-chi3": {
+   "anchor_id": "fac-chi3",
+   "anchor_kind": "facility",
+   "category": "biogenic",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "fac-chi3",
+   "family": "stationary",
+   "label": "Chicago Plant",
+   "level2": "wood-and-wood-residuals",
+   "level2_label": "Wood and Wood Residuals",
+   "scope": "biogenic"
+  },
+  "biogenic:biogenic:wood-and-wood-residuals:fac-kc01": {
+   "anchor_id": "fac-kc01",
+   "anchor_kind": "facility",
+   "category": "biogenic",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "fac-kc01",
+   "family": "stationary",
+   "label": "Kansas City Plant",
+   "level2": "wood-and-wood-residuals",
+   "level2_label": "Wood and Wood Residuals",
+   "scope": "biogenic"
+  },
+  "biogenic:biogenic:wood-and-wood-residuals:fac-stl2": {
+   "anchor_id": "fac-stl2",
+   "anchor_kind": "facility",
+   "category": "biogenic",
+   "created_by_user": false,
+   "documents": [
+    "WOOD-STL.pdf"
+   ],
+   "facility_id": "fac-stl2",
+   "family": "stationary",
+   "label": "St Louis Plant",
+   "level2": "wood-and-wood-residuals",
+   "level2_label": "Wood and Wood Residuals",
+   "scope": "biogenic"
+  },
+  "s1:fugitive:r-410a:fac-chi3": {
+   "anchor_id": "fac-chi3",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "fac-chi3",
+   "family": "fugitive",
+   "label": "Chicago Plant",
+   "level2": "r-410a",
+   "level2_label": "R-410A",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-410a:fac-kc01": {
+   "anchor_id": "fac-kc01",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "fac-kc01",
+   "family": "fugitive",
+   "label": "Kansas City Plant",
+   "level2": "r-410a",
+   "level2_label": "R-410A",
+   "scope": "s1"
+  },
+  "s1:fugitive:r-410a:fac-stl2": {
+   "anchor_id": "fac-stl2",
+   "anchor_kind": "facility",
+   "category": "fugitive",
+   "created_by_user": false,
+   "documents": [
+    "REF-STL.pdf"
+   ],
+   "facility_id": "fac-stl2",
+   "family": "fugitive",
+   "label": "St Louis Plant",
+   "level2": "r-410a",
+   "level2_label": "R-410A",
+   "scope": "s1"
+  },
+  "s1:stationary:natural-gas:fac-chi3": {
+   "anchor_id": "fac-chi3",
+   "anchor_kind": "facility",
+   "category": "stationary",
+   "created_by_user": false,
+   "documents": [
+    "GAS-CHI.pdf"
+   ],
+   "facility_id": "fac-chi3",
+   "family": "stationary",
+   "label": "Chicago Plant",
+   "level2": "natural-gas",
+   "level2_label": "Natural gas",
+   "scope": "s1"
+  },
+  "s1:stationary:natural-gas:fac-kc01": {
+   "anchor_id": "fac-kc01",
+   "anchor_kind": "facility",
+   "category": "stationary",
+   "created_by_user": false,
+   "documents": [
+    "GAS-KC-1.pdf",
+    "GAS-KC-2.pdf"
+   ],
+   "facility_id": "fac-kc01",
+   "family": "stationary",
+   "label": "Kansas City Plant",
+   "level2": "natural-gas",
+   "level2_label": "Natural gas",
+   "scope": "s1"
+  },
+  "s1:stationary:natural-gas:fac-stl2": {
+   "anchor_id": "fac-stl2",
+   "anchor_kind": "facility",
+   "category": "stationary",
+   "created_by_user": false,
+   "documents": [
+    "GAS-STL.pdf"
+   ],
+   "facility_id": "fac-stl2",
+   "family": "stationary",
+   "label": "St Louis Plant",
+   "level2": "natural-gas",
+   "level2_label": "Natural gas",
+   "scope": "s1"
+  },
+  "s2:purchased_energy:electricity:fac-chi3": {
+   "anchor_id": "fac-chi3",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "fac-chi3",
+   "family": "electricity",
+   "label": "Chicago Plant",
+   "level2": "electricity",
+   "level2_label": "Electricity",
+   "scope": "s2"
+  },
+  "s2:purchased_energy:electricity:fac-kc01": {
+   "anchor_id": "fac-kc01",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [
+    "E-KC.pdf"
+   ],
+   "facility_id": "fac-kc01",
+   "family": "electricity",
+   "label": "Kansas City Plant",
+   "level2": "electricity",
+   "level2_label": "Electricity",
+   "scope": "s2"
+  },
+  "s2:purchased_energy:electricity:fac-stl2": {
+   "anchor_id": "fac-stl2",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [
+    "E-STL.pdf"
+   ],
+   "facility_id": "fac-stl2",
+   "family": "electricity",
+   "label": "St Louis Plant",
+   "level2": "electricity",
+   "level2_label": "Electricity",
+   "scope": "s2"
+  },
+  "s2:purchased_energy:steam:fac-chi3": {
+   "anchor_id": "fac-chi3",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "fac-chi3",
+   "family": "steam",
+   "label": "Chicago Plant",
+   "level2": "steam",
+   "level2_label": "Steam",
+   "scope": "s2"
+  },
+  "s2:purchased_energy:steam:fac-kc01": {
+   "anchor_id": "fac-kc01",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [],
+   "facility_id": "fac-kc01",
+   "family": "steam",
+   "label": "Kansas City Plant",
+   "level2": "steam",
+   "level2_label": "Steam",
+   "scope": "s2"
+  },
+  "s2:purchased_energy:steam:fac-stl2": {
+   "anchor_id": "fac-stl2",
+   "anchor_kind": "facility",
+   "category": "purchased_energy",
+   "created_by_user": false,
+   "documents": [
+    "STEAM-STL.pdf"
+   ],
+   "facility_id": "fac-stl2",
+   "family": "steam",
+   "label": "St Louis Plant",
+   "level2": "steam",
+   "level2_label": "Steam",
+   "scope": "s2"
+  }
+ },
+ "unassigned": []
+}

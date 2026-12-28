@@ -71,7 +71,7 @@ def line_sums(lines: Iterable[Mapping[str, Any]], counts_toward: str,
             continue
         results = (results_of or {}).get(id(line)) or line["results"]
         for gas in calc.GASES:
-            mass = float(results["mass_t"].get(gas, 0.0))
+            mass = float(results["mass_t"].get(gas) or 0.0)  # PRO-97: an empty gas adds nothing
             out[gas] += scaled(mass, line) if after_share else mass
         biogenic = float(results.get("biogenic_co2_t") or 0.0)
         out["biogenic"] += scaled(biogenic, line) if after_share else biogenic
@@ -85,7 +85,7 @@ def adds_up(sums: Mapping[str, float], category: calc.CategoryResult | Mapping[s
         return all(_close(v, 0.0) for v in sums.values())
     mass = category.total_mass_t if isinstance(category, calc.CategoryResult) else category["total_mass_t"]
     biogenic = category.biogenic_co2_t if isinstance(category, calc.CategoryResult) else category["biogenic_co2_t"]
-    return all(_close(sums[g], float(mass.get(g, 0.0))) for g in calc.GASES) and _close(sums["biogenic"],
+    return all(_close(sums[g], float(mass.get(g) or 0.0)) for g in calc.GASES) and _close(sums["biogenic"],
                                                                                          float(biogenic or 0.0))
 
 
@@ -189,13 +189,15 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
                 _refuse(item, "category_does_not_add_up", "Not applied: this category's lines do not add up to its "
                         "total, so a change on one line cannot be counted. Check the lines marked as not calculated.")
             continue
-        placed = [(item, _position(category, family, item.sub, item.source))
+        placed = [(item, [(part, _position(category, family, part.sub, part.source)) for part in _per_run(item)])
                   for item in mine]
-        for item, position in placed:
-            if position is None:
+        for item, parts in placed:
+            if any(position is None for _, position in parts):
                 _refuse(item, "no_category_line", "Not applied: the category has no single entry for this line's "
                         "fuel or facility.")
-        usable = [(item, position) for item, position in placed if position is not None]
+        whole = [item for item, parts in placed if all(position is not None for _, position in parts)]
+        usable = [(part, position) for item, parts in placed if item in whole
+                  for part, position in parts if position is not None]
         if not usable:
             continue
         new_lines = [copy.deepcopy(line) for line in category.lines]
@@ -205,7 +207,7 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
             ok, market = _market(categories.get(MARKET), new_lines, category, usable, electricity or [],
                                  certificates or [], ref)
             if not ok:
-                for item, _ in usable:
+                for item in whole:
                     _refuse(item, "market_based_not_recalculated", "Not applied: the market-based electricity could "
                             "not be calculated again with this value.")
                 continue
@@ -217,10 +219,22 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
         result = calc.retotal(category, new_lines, ref, [FLAG])
         result.flags = sorted(set(result.flags))
         categories[name] = result
-        for item, _ in usable:
+        for item in whole:
             item.write(tolerance)
             applied.append(item)
     return applied
+
+
+def _per_run(item: DecidedLine) -> list[DecidedLine]:
+    """A decided line as its category holds it: itself, or (PRO-97, electricity at several facilities) one part for
+    each facility's run."""
+
+    if not item.figures.runs:
+        return [item]
+    return [replace(item, sub=sub, activity=mwh, line={"key": item.line["key"],
+                                                       "results": {"mass_t": mass, "biogenic_co2_t": 0.0}},
+                    figures=replace(item.figures, mass_t=run["mass_t"], activity=run["mwh"], biogenic_co2_t=0.0))
+            for (sub, mass, mwh), run in zip(item.runs, item.figures.runs, strict=True)]
 
 
 def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[dict[str, Any]]:
@@ -232,8 +246,11 @@ def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[
         for gas, row in item.figures.rows.items():
             if "gwp" in row and gas in category.gwp and item.family == "stationary":
                 mass = (item.figures.part or item.figures).mass_t.get(gas, 0.0)  # PRO-132: of two parts, the decided one's
-                out.append({"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]),
-                            "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))})
+                entry = {"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]),
+                         "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))}
+                if item.figures.part is not None:  # PRO-97: of two parts, at the decided one's share
+                    entry["share_pct"] = item.figures.part.row_share_pct
+                out.append(entry)
     return out
 
 
@@ -347,7 +364,8 @@ def _market(market: calc.CategoryResult | None, location_lines: list[calc.LineRe
     try:
         rerun = calc.electricity_market_based(
             [replace(f, consumption=calc.Measure(mwh[f.facility], "MWh", f.consumption.source)) for f in facilities],
-            certificates, ref, gwp_set=market.gwp_set)
+            certificates, ref, gwp_set=market.gwp_set,
+            uncounted_mwh=float(market.details.get("uncounted_mwh", 0.0)))
     except (calc.CalculationError, EmissionFactorNotFoundError):
         return False, None
     coverage = float(rerun.details["coverage"])

@@ -7,7 +7,6 @@ import type { RecalculationCertificate, RecalculationSettings } from "../types";
 import { facilitySavedAs, facilityShown } from "../utils/facilityInputs";
 import { Dropdown } from "./Dropdown";
 import { FindingLine, FoldedList } from "./FindingLine";
-import { draftProblem, draftsFrom, settingsFrom, VehicleGroupsFieldset, withSavedIds, type VehicleGroupDraft } from "./VehicleGroupsFieldset";
 import { savedGwpKey } from "./NeededInputs";
 
 /** Btu per lb as typed: suppliers write "1,194". */
@@ -44,16 +43,6 @@ export function RecalculationInputs({
   const [certificateText, setCertificateText] = useState<{ label: string; mwh: string }[]>(() =>
     (settings.certificates ?? []).map((c) => ({ label: c.label, mwh: String(c.mwh) }))
   );
-  const [typedVehicles, setVehicleDrafts] = useState<VehicleGroupDraft[]>(() => draftsFrom(settings.vehicle_groups));
-  // Groups added here have no id until the save answers: show them with the id the server gave.
-  const [removedVehicles, setRemovedVehicles] = useState<string[]>([]);
-  const vehicleDrafts = withSavedIds(typedVehicles, settings.vehicle_groups, removedVehicles);
-  function changeVehicles(next: VehicleGroupDraft[]) {
-    const kept = new Set(next.map((d) => d.groupId));
-    const gone = vehicleDrafts.map((d) => d.groupId).filter((id): id is string => Boolean(id) && !kept.has(id));
-    if (gone.length) setRemovedVehicles((current) => [...current, ...gone]);
-    setVehicleDrafts(next);
-  }
   // A refrigerant GWP belongs to the set it was entered under; a plain number (saved without a set) belongs to
   // none and is asked about again. Only entries of the set the refrigerants use show here, and any saved value that
   // is not counted, so it can be cleared; the others stay as entered.
@@ -88,13 +77,10 @@ export function RecalculationInputs({
   const fuelAsks = asks.filter((a) => a.kind === "fuel_choice");
   const gwpAsks = asks.filter((a) => a.kind === "refrigerant_gwp");
   const steamAsks = asks.filter((a) => a.kind === "steam_heat_content");
-  const vehicleAsks = asks.filter((a) => a.kind === "vehicle_group");
   const findingAsks = asks.filter((a) => a.kind === "possible_double_count");
   const otherAsks = asks.filter(
-    (a) => !["grid_region", "fuel_choice", "refrigerant_gwp", "vehicle_group", "steam_heat_content", "possible_double_count"].includes(a.kind)
+    (a) => !["grid_region", "fuel_choice", "refrigerant_gwp", "steam_heat_content", "possible_double_count"].includes(a.kind)
   );
-  const vehicleTypes = reference.vehicle_types ?? [];
-  const mobileFuels = result.categories.mobile_combustion?.lines.map((l) => l.key) ?? [];
   const gases = Array.from(new Set([...gwpAsks.map((a) => a.key), ...Object.keys(gwpText)]));
   const steamSites = Array.from(new Set([...steamAsks.map((a) => a.key), ...Object.keys(steamText)]));
 
@@ -105,9 +91,8 @@ export function RecalculationInputs({
   const badSteam = Object.entries(steamText).filter(
     ([, text]) => text.trim() && !(steamNumber(text) >= 500 && steamNumber(text) <= 1600)
   );
-  const badVehicles = vehicleDrafts.filter((d) => draftProblem(d, vehicleTypes) !== null);
   const invalid =
-    badReported.length > 0 || badCertificates.length > 0 || badGwps.length > 0 || badVehicles.length > 0 ||
+    badReported.length > 0 || badCertificates.length > 0 || badGwps.length > 0 ||
     badSteam.length > 0;
 
   function save() {
@@ -137,7 +122,6 @@ export function RecalculationInputs({
       certificates,
       refrigerant_gwps,
       steam_heat_content,
-      vehicle_groups: settingsFrom(vehicleDrafts, vehicleTypes),
     });
   }
 
@@ -367,16 +351,6 @@ export function RecalculationInputs({
               </button>
             </fieldset>
 
-            {mobileFuels.length || vehicleDrafts.length || vehicleAsks.length ? (
-              <VehicleGroupsFieldset
-                drafts={vehicleDrafts}
-                fuels={mobileFuels}
-                types={vehicleTypes}
-                asks={vehicleAsks}
-                onChange={changeVehicles}
-              />
-            ) : null}
-
             <fieldset className="s1-rc__group s1-rc__group--wide">
               <legend>Reported values (from the client&rsquo;s summary documents)</legend>
               <div className="s1-rc__reported">
@@ -424,7 +398,6 @@ export function RecalculationInputs({
                 {badReported.length ? "Reported values must be numbers. " : ""}
                 {badCertificates.length ? "Each certificate needs a name and a positive MWh. " : ""}
                 {badGwps.length ? "A GWP must be a number of 0 or more. " : ""}
-                {badVehicles.length ? "Finish or remove the vehicle groups marked below." : ""}
               </span>
             ) : error ? (
               <span className="s1-rc__error">{error}</span>

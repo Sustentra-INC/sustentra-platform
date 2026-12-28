@@ -56,6 +56,7 @@ const EVENT_LABELS: Record<string, string> = {
   methodology_box_accepted: "Methodology box accepted",
   methodology_prefill: "Methodology suggestions",
   methodology_prefill_reused: "Methodology suggestions reused",
+  line_suggestion: "Calculation line suggestions",
   calc_line_decision: "Calculation line decision",
   company_workbook_located: "Company workbook read",
   company_value_decision: "Company value decision",

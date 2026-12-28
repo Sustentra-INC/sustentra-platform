@@ -1,0 +1,236 @@
+{
+ "approach": "Financial Control",
+ "categories": {
+  "fugitive_refrigerants": null,
+  "mobile_combustion": {
+   "biogenic_co2_t": 0.0,
+   "details": {
+    "inputs": {
+     "0": {
+      "documents": {
+       "0": {
+        "quantity": 600.0
+       },
+       "1": {
+        "quantity": 400.0
+       }
+      },
+      "quantity": 1000.0
+     }
+    }
+   },
+   "flags": {},
+   "gwp": {
+    "CH4": {
+     "value": 28.0
+    },
+    "CO2": {
+     "value": 1.0
+    },
+    "N2O": {
+     "value": 265.0
+    }
+   },
+   "lines": {
+    "Diesel Fuel": {
+     "biogenic_co2_t": 0.0,
+     "equations": {},
+     "flags": {},
+     "mass_t": {
+      "CH4": 9.5e-05,
+      "CO2": 10.21,
+      "N2O": 0.000431
+     },
+     "steps": {
+      "0": {
+       "inputs": {
+        "EF1": {
+         "value": 10.21
+        },
+        "fuel": {
+         "value": 1000.0
+        }
+       },
+       "result": 10.21
+      },
+      "1": {
+       "inputs": {
+        "EF4": {
+         "value": 0.0095
+        },
+        "distance": {
+         "value": 10000.0
+        }
+       },
+       "result": 9.5e-05
+      },
+      "2": {
+       "inputs": {
+        "EF4": {
+         "value": 0.0431
+        },
+        "distance": {
+         "value": 10000.0
+        }
+       },
+       "result": 0.000431
+      }
+     }
+    }
+   },
+   "steps": {
+    "0": {
+     "inputs": {
+      "Diesel Fuel": {
+       "source": null,
+       "value": 10.21
+      }
+     },
+     "result": 10.21
+    },
+    "1": {
+     "inputs": {
+      "GWP": {
+       "value": 1.0
+      },
+      "mass": {
+       "source": null,
+       "value": 10.21
+      }
+     },
+     "result": 10.21
+    },
+    "2": {
+     "inputs": {
+      "Diesel Fuel": {
+       "source": null,
+       "value": 9.5e-05
+      }
+     },
+     "result": 9.5e-05
+    },
+    "3": {
+     "inputs": {
+      "GWP": {
+       "value": 28.0
+      },
+      "mass": {
+       "source": null,
+       "value": 9.5e-05
+      }
+     },
+     "result": 0.00266
+    },
+    "4": {
+     "inputs": {
+      "Diesel Fuel": {
+       "source": null,
+       "value": 0.000431
+      }
+     },
+     "result": 0.000431
+    },
+    "5": {
+     "inputs": {
+      "GWP": {
+       "value": 265.0
+      },
+      "mass": {
+       "source": null,
+       "value": 0.000431
+      }
+     },
+     "result": 0.114215
+    },
+    "6": {
+     "inputs": {
+      "CH4": {
+       "source": null,
+       "value": 0.00266
+      },
+      "CO2": {
+       "source": null,
+       "value": 10.21
+      },
+      "N2O": {
+       "source": null,
+       "value": 0.114215
+      }
+     },
+     "result": 10.326875000000001
+    }
+   },
+   "total_co2e": 10.326875000000001,
+   "total_co2e_t": {
+    "CH4": 0.00266,
+    "CO2": 10.21,
+    "N2O": 0.114215
+   },
+   "total_mass_t": {
+    "CH4": 9.5e-05,
+    "CO2": 10.21,
+    "N2O": 0.000431
+   }
+  },
+  "purchased_electricity_location_based": null,
+  "purchased_electricity_market_based": null,
+  "stationary_combustion": null
+ },
+ "lines": {
+  "s1:mobile:diesel-fuel:vg-heavy-trucks": {
+   "activity": {
+    "quantity": 1000.0,
+    "unit": "gal"
+   },
+   "biogenic_co2_t": 0.0,
+   "category": "mobile",
+   "counts_toward": "mobile",
+   "facility_id": null,
+   "gas_co2e_t": {
+    "CH4": 0.00266,
+    "CO2": 10.21,
+    "N2O": 0.114215
+   },
+   "label": "Heavy trucks",
+   "level2": "Diesel Fuel",
+   "mass_t": {
+    "CH4": 9.5e-05,
+    "CO2": 10.21,
+    "N2O": 0.000431
+   },
+   "share_adjusted": null,
+   "share_pct": 100.0,
+   "sum_co2e_t": 10.326875000000001,
+   "total_co2e_t": 10.326875
+  }
+ },
+ "scope_totals": {
+  "scope1": {
+   "biogenic_co2_t": 0.0,
+   "categories": {},
+   "co2e_t": {
+    "CH4": 0.00266,
+    "CO2": 10.21,
+    "N2O": 0.114215
+   },
+   "counted_as_zero": {
+    "0": {},
+    "1": {},
+    "2": {},
+    "3": {},
+    "4": {}
+   },
+   "includes_counted_as_zero": true,
+   "mass_t": {
+    "CH4": 9.5e-05,
+    "CO2": 10.21,
+    "N2O": 0.000431
+   },
+   "total_co2e": 10.326875000000001
+  },
+  "scope2_location": null,
+  "scope2_market": null
+ },
+ "uncounted": [],
+ "unplaced": {}
+}

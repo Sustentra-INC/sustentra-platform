@@ -10,7 +10,7 @@ import type { RecordQualityFlag } from "./recalculation";
  * GET /engagements/{id}/calculation-lines/{line_key}/schedule.
  */
 
-export type AnchorKind = "facility" | "vehicle_group" | "company";
+export type AnchorKind = "facility" | "vehicle_group" | "company" | "custom";
 
 export interface CalculationLine {
   key: string;
@@ -209,6 +209,8 @@ export interface EvidenceTree {
   vehicle_groups?: { anchor_id: string; label: string; fuel: string }[];
   /** The anchor id a contractual line uses (its anchor_kind is "company"). */
   anchors_for_contractual?: string;
+  /** Set when new summary documents arrived after a line suggestion ran (PRO-97). */
+  line_suggestion?: { state: "ask" } | null;
   facilities: { facility_id: string; name: string; address?: string; pendingFromRequests?: number }[];
   lines: CalculationLine[];
   /** Withdrawn, duplicate or superseded documents: filed nowhere. */
@@ -505,9 +507,10 @@ export function lineTitle(line: CalculationLine): string {
   return line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.level2_label} · ${line.label}`;
 }
 
-/** The line's name on Supporting documents: a company-wide (contractual instrument) line has no Level 3 there, so it is
- *  its instrument type alone. */
-export const treeLineTitle = (line: CalculationLine): string => (line.anchor_kind === "company" ? line.level2_label : lineTitle(line));
+/** The line's name on Supporting documents: a contractual instrument's line has no Level 3 there, so it is its
+ *  instrument type alone. */
+export const treeLineTitle = (line: CalculationLine): string =>
+  line.category === "contractual" && line.anchor_kind === "company" ? line.level2_label : lineTitle(line);
 
 /** What a line action answers: the engagement's reviewer lines as they now stand (the client keeps
  *  them, so a later Setup save sends the same list), plus the line or the count the action concerns. */
@@ -525,7 +528,19 @@ const lines = (engagementId: string) => `/engagements/${encodeURIComponent(engag
 export function createEvidenceLine(engagementId: string, entry: EvidenceLineSetting): Promise<LineAnswer> {
   const { key: _key, scope: _scope, level2: _level2, created_by: _by, created_at: _at, ...fields } = entry;
   void [_key, _scope, _level2, _by, _at];
-  return api<LineAnswer>(lines(engagementId), { method: "POST", body: fields });
+  // The server makes the id of a line the reviewer names, and refuses one sent with it.
+  const body = fields.anchor_kind === "custom" ? { ...fields, anchor_id: undefined } : fields;
+  return api<LineAnswer>(lines(engagementId), { method: "POST", body });
+}
+
+/** Asks Sustentra's AI to suggest the calculation lines again (PRO-97). The run is in the background. */
+export function suggestEvidenceLines(engagementId: string): Promise<{ state: "started" | "joined" }> {
+  return api(`${lines(engagementId)}/suggest`, { method: "POST" });
+}
+
+/** "Not now": the question is not asked again until another summary document arrives. */
+export function dismissLineSuggestion(engagementId: string): Promise<{ line_suggestion: null }> {
+  return api(`${lines(engagementId)}/suggest/dismiss`, { method: "POST" });
 }
 
 export function renameEvidenceLine(engagementId: string, lineKey: string, label: string): Promise<LineAnswer> {

@@ -64,6 +64,10 @@ interface Model {
 }
 
 const emptyField = (names: string[]) => (names.length ? `A required field is empty: ${names.join(", ")}.` : "A required field is empty.");
+const UNREADABLE_UNIT = "The calculation can't read this unit. Correct the unit first.";
+/** Whether a field the server refused is a unit box that holds text: not empty, but a unit nobody can read. */
+const unreadUnit = (form: RecordForm, key: string) =>
+  Boolean((key === "quantity.unit" ? form.quantity.unit : key === "quantity_second.unit" ? form.second?.unit : "")?.trim());
 
 const START: Model = {
   status: "loading", message: null, answer: null, base: null, form: null, past: [], future: [], lastEdit: null, showMissing: false, refused: [],
@@ -475,9 +479,12 @@ export function useDocumentRecord({
       if (outside.current.onError?.(error)) return;
       const refused = missingFields(error);
       if (refused) {
-        const unseen = withoutBox(refused, form, answer.fields);
-        set({ showMissing: true, refused, actProblem: unseen.length || !refused.length ? emptyField(unseen) : null });
-        refuse("notAccepted", emptyField([]));
+        const empty = refused.filter((key) => !unreadUnit(form, key));
+        const unseen = withoutBox(empty, form, answer.fields);
+        const why = empty.length === refused.length ? null
+          : [...(empty.length ? [emptyField(unseen)] : []), UNREADABLE_UNIT].join(" ");
+        set({ showMissing: true, refused, actProblem: why ?? (unseen.length || !refused.length ? emptyField(unseen) : null) });
+        refuse("notAccepted", why ?? emptyField([]));
       }
       else if (isOutOfDate(error)) {
         const fresh = await getRecord(engagementId, documentId).catch(() => null);
@@ -500,11 +507,19 @@ export function useDocumentRecord({
     set({ acting: true, actProblem: null });
     try {
       await inTurn(async () => {
-        takeIn(await undoAcceptRecord(engagementId, documentId));
+        takeIn(await undoAcceptRecord(engagementId, documentId, model.current.answer!.version));
         outside.current.onChanged?.("accepted");
       });
     } catch (error) {
       if (outside.current.onError?.(error)) return;
+      // A newer Accept than the one on the screen: it shows first, and Undo is the reviewer's to press again.
+      if (isOutOfDate(error)) {
+        const fresh = await getRecord(engagementId, documentId).catch(() => null);
+        if (fresh) takeIn(fresh);
+        if (!model.current.notice) set({ notice: { kind: "changed", changes: [] } });
+        refuse("notSaved", recordMessage(error));
+        return;
+      }
       set({ actProblem: recordMessage(error) });
       if (noAnswerCame(error)) refuse("unsure");
       else refuse("notSaved", recordMessage(error));
