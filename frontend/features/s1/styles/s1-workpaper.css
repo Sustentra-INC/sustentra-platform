@@ -1820,6 +1820,8 @@ html { font-size: 82%; }
 .s1-side__icon { display: inline-flex; flex: none; }
 .s1-side__icon svg { width: 1.125rem; height: 1.125rem; }
 .s1-side__label { flex: 1; }
+/* The longest name: a little tighter, so it ends inside its pill. */
+.s1-side__item[title="Findings and conclusions"] .s1-side__label { letter-spacing: -0.03em; }
 .s1-side--min .s1-side__item { justify-content: center; padding: var(--sp-2); width: auto; }
 .s1-side--min .s1-side__label { display: none; }
 

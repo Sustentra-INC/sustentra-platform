@@ -100,7 +100,7 @@ describe("the heat content of a line its factor source needs one for (PRO-132)",
     await user.click(within(tables("CO₂")[0]).getByRole("button", { name: "Actions for Site heat content (HHV)" }));
     await user.click(screen.getByRole("menuitem", { name: "Edit" }));
     expect(screen.getByText("Expected 0.069 to 0.276 MMBtu per gal.")).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Reason: Site heat content (HHV)").placeholder).toBe("Its source (document, page or record)");
+    expect(screen.getByLabelText<HTMLInputElement>("Reason: Site heat content (HHV)").placeholder).toBe("Its source");
   });
 
   it("on a mixed line only the part with no factor has the box, with its own Equation dropdown", async () => {

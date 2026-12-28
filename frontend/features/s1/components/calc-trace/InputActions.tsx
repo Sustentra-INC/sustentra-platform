@@ -134,7 +134,7 @@ export function InputActions({
       {mode === "edit" ? (
         <ReasonRow
           label={`Reason: ${label}`}
-          placeholder={company ? "Where does the company state this?" : input.source_hint && !hint ? `Its source (${input.source_hint})` : input.kind === "reviewer_entered" ? "Its source (document, page or record)" : "Why is this value changed?"}
+          placeholder={company ? "Where does the company state this?" : hint ? "Its source" : input.source_hint ? `Its source (${input.source_hint})` : input.kind === "reviewer_entered" ? "Its source (document, page or record)" : "Why is this value changed?"}
           submitLabel="Save"
           validate={() => valueOk}
           onCancel={close}

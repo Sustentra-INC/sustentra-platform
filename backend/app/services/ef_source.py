@@ -419,6 +419,12 @@ def hhv_range(fuel: str, unit: str) -> tuple[float, float, float] | None:
     return HHV_BAND[0] * value, HHV_BAND[1] * value, value
 
 
+def plain_unit(unit: str) -> str:
+    """A unit as a message says it: "short ton", never the stored "short_ton"."""
+
+    return unit.replace("_", " ")
+
+
 def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
     """None when a heat content (MMBtu per ``unit``) may drive a line's Eq. 2, else why not. The same check as a site HHV
     on the Hub path (``stationary.check_site``): within 0.5x to 2x of EPA's typical heat content for the fuel (a
@@ -426,10 +432,10 @@ def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
 
     found = hhv_range(fuel, unit)
     if found is None:
-        return f"No reference heat content for {fuel} per {unit} to check {value:g} against."
+        return f"No reference heat content for {fuel} per {plain_unit(unit)} to check {value:g} against."
     low, high, typical = found
     if not low <= value <= high:
-        return (f"A heat content of {value:g} MMBtu per {unit} is outside {low:g} to {high:g}, around the "
+        return (f"A heat content of {value:g} MMBtu per {plain_unit(unit)} is outside {low:g} to {high:g}, around the "
                 f"{typical:g} EPA gives for {fuel}. Check the unit (MMBtu, not Btu), then correct it on this line.")
     return None
 
@@ -473,7 +479,9 @@ def part_of(record: Mapping[str, Any] | None) -> tuple[str, ...] | None:
 def heat_run(source_id: str, runs: Iterable[tuple[str, ...]],
              records: Mapping[str, Mapping[str, Any]] | None) -> tuple[str, ...] | None:
     """The one (fuel, unit) part of a line whose heat content is entered on the line (PRO-132). A line has one heat
-    content: when several of its parts need one, it is the part of the value already entered, else none."""
+    content: when several of its parts need one, it is the part of the value already entered, else none. A part in a unit EPA
+    gives no heat content for can take none (``hhv_problem``), so it is not offered one: only one already saved is shown,
+    for the reviewer to take back."""
 
     needing = [r for r in dict.fromkeys(runs) if len(r) == 2 and no_unit_factor_why(source_id, r[0], r[1])]
     if len(needing) > 1:
@@ -481,7 +489,9 @@ def heat_run(source_id: str, runs: Iterable[tuple[str, ...]],
     if len(needing) > 1:
         part = part_of((records or {}).get(HHV_STREAM))
         needing = [r for r in needing if r == part]
-    return needing[0] if len(needing) == 1 else None
+    needing = [r for r in needing if hhv_range(r[0], r[1]) is not None or hhv_available(records, r[1]) is not None] \
+        if len(needing) == 1 else []
+    return needing[0] if needing else None
 
 
 def hhv_is_anothers(run: tuple[str, ...], records: Mapping[str, Mapping[str, Any]] | None) -> bool:

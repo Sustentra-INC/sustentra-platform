@@ -87,6 +87,7 @@ def test_a_heat_content_is_never_used_for_the_fuel_that_replaces_its_own(line: F
         terms, mass = _box(shown["trace"], f"emissions.CO2{tag}")
         assert terms[:3] == [("activity", 700.0), ("hhv", None), ("ef", 75.2)] and mass is None
         assert _not_applied(shown) == [("hhv", "stale")] and (shown["decisions"]["applied"] == [])
+        assert shown["decisions"]["not_applied"][0]["message"] == "This input is no longer part of the line's working."
         box = shown["trace"]["inputs"]["hhv"]
         assert box["recomputed"]["value"] is None and box["decidable"]
 

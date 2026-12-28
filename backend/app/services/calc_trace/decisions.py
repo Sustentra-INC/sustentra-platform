@@ -64,8 +64,7 @@ APPLIED_FLAG = "reviewer_decisions_applied"
 REJECTED_FLAG = "reviewer_rejected_input"
 GROUP_FUEL_FLAG = "decided_ch4_n2o_use_vehicle_group"
 DECIDED = ("accepted", "edited")
-STALE = ("Not applied: the evidence or reference data changed after this decision, so the new automatic value is used. "
-         "Decide again.")
+NO_LONGER = "This input is no longer part of the line's working."
 OPERATOR_SIDE = "operator"  # PRO-112: the stream side of a Step 1 record's + / − (stationary panel)
 PLUS, MINUS = "+", "−"
 
@@ -313,7 +312,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="not_on_this_line",
                                               message=(mobile.NOT_OFFERED if panel == "mobile" else mobile.NOT_VEHICLE_LINE)
                                               if target_id == mobile.FUEL_ECONOMY
-                                              else "This input is no longer part of the line's working."))
+                                              else NO_LONGER))
             continue
         if why is None and panel == "stationary":
             why = _stationary_refusal(out, target_id, context)
@@ -334,7 +333,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
                                                       "records to their own line first."))
             continue
         if panel == "stationary" and target_id == "hhv" and _anothers_heat_content(record, heat, context):
-            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="stale", message=STALE))
+            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="stale", message=NO_LONGER))
             continue
         if _set_not_known(found, decision):
             outcome.not_applied.append(_entry(
@@ -353,7 +352,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
                          "source's own factor is used. The entry is kept: enter it again to use it, or switch the "
                          "source back." if moved_source else
                          _gwp_moved(stale[0], stale[1]) if panel == "stationary" and target_id.startswith("gwp.") else
-                         STALE)))
+                         "Not applied: the evidence or reference data changed after this decision, so the new "
+                         "automatic value is used. Decide again.")))
             continue
         number = _record_number(decision.get("value")) if is_record_input(target_id) else _number(decision.get("value"))
         if number is None and panel == "fugitive" and fugitive.zero_allowed(target_id) and _is_zero(decision.get("value")):

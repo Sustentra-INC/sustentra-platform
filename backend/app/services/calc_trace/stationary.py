@@ -318,9 +318,9 @@ def _waiting_heat_content(issue: dict[str, Any], unit: str) -> TraceInput:
     reviewer can enter, correct or clear it on the line (the existing decision route). The entered value is not
     shown as the automatic one: the hint says what was entered and what is expected."""
 
-    expected = issue.get("expected_range")
-    hint = (f"Expected {expected[0]:g} to {expected[1]:g} MMBtu per {unit}." if expected else
-            f"Enter it in MMBtu per {unit}.")
+    expected, per = issue.get("expected_range"), sources.plain_unit(unit)
+    hint = (f"Expected {expected[0]:g} to {expected[1]:g} MMBtu per {per}." if expected else
+            f"Enter it in MMBtu per {per}.")
     if issue.get("reason") == "hhv_implausible" and issue.get("entered") is not None:
         hint = f"The heat content entered ({issue['entered']:g}) is implausible. {hint}"
     return TraceInput(
@@ -410,7 +410,8 @@ def check_site(input_id: str, number: float, trace: LineTrace, context: dict[str
     figures: an HHV within 0.5x to 2x of the Hub's typical one, a carbon content (at most 100%) within 0.5x to 1.5x of
     what the Hub's CO2 factor implies. A slip of units (Btu for MMBtu, 0.75 for 75%) is the usual mistake and must not
     move a total. A value there is nothing to check against (no Hub figure, or in a unit the Hub's is not) is taken
-    only with a reason, the source note."""
+    only with a reason, the source note; on a source other than the default a heat content is not taken at all, since no
+    figure can be worked with it."""
 
     fuel = (context or {}).get("fuel")
     item = trace.inputs.get(input_id)
@@ -438,11 +439,15 @@ def check_site(input_id: str, number: float, trace: LineTrace, context: dict[str
     per = str(typical.get("unit", "")).split(" per ", 1)[-1]
     canonical = EPA_UNIT_TO_CANONICAL.get(per) or fuel_units.canonical_unit(per)
     if not (typical.get("value") and unit == f"MMBtu/{canonical}"):
+        source = str(((context or {}).get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+        if source != DEFAULT_SOURCE_ID:  # a source's Eq. 2 takes none it can't check (``ef_source.hhv_problem``)
+            return (f"Not applied: no reference heat content for {fuel} per {sources.plain_unit(unit.split('/', 1)[-1])} "
+                    f"to check {number:g} against.")
         return None if has_reason else unchecked
     low, high = (f * float(typical["value"]) for f in HHV_BAND)
     if not low <= number <= high:
-        return (f"Not applied: an HHV of {number:g} MMBtu per {canonical} is outside {low:g} to {high:g}, around the "
-                f"{typical['value']:g} EPA gives for {fuel}. Check the unit (MMBtu, not Btu).")
+        return (f"Not applied: an HHV of {number:g} MMBtu per {sources.plain_unit(str(canonical))} is outside {low:g} to "
+                f"{high:g}, around the {typical['value']:g} EPA gives for {fuel}. Check the unit (MMBtu, not Btu).")
     return None
 
 
