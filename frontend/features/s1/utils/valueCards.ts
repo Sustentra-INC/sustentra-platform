@@ -3,10 +3,13 @@ import type { ReviewValue } from "../types/review";
 /**
  * One reading of a document can feed several data points: an electricity bill's kWh is
  * both Scope 2 location-based and market-based. Values with the same figure, from the same
- * spot, in the same review state are one card, reviewed together.
+ * spot, in the same review state are one card, reviewed together. So is one printed value read
+ * for several records. With no spot on the document to show they are the same printed value,
+ * values of different records stay apart.
  */
 function cardKey(v: ReviewValue): string {
-  const at = v.span ? `${v.span.page}:${v.span.x.toFixed(3)},${v.span.y.toFixed(3)}` : (v.docAnchor ?? "");
+  const spot = v.span ? `${v.span.page}:${v.span.x.toFixed(3)},${v.span.y.toFixed(3)}` : v.docAnchor ?? (v.anchor ? JSON.stringify(v.anchor) : null);
+  const at = spot ?? `record ${v.recordIndex ?? ""}`;
   return [v.documentId, v.whatItIs, v.value, v.unit, v.page, v.period, at, v.reviewState, v.missing ? "missing" : "", v.withdrawn ? "withdrawn" : ""].join("|");
 }
 
