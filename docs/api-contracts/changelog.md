@@ -11,6 +11,21 @@ No migration, no new route. **No figure moves on deploy.** Details in `verificat
 - The workpaper export says "CH4 and N2O are not calculated for some records" (was "vehicle data missing for CH4/N2O").
 - Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
 
+## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
+
+No migration, no new route or field. No stored figure changes, and no stored decision is rewritten.
+
+- `PUT /evidence/{evidence_id}/fields/{field_name}/review` on a value a reviewer added (`...::added-...`) now stores `reviewer_entered`, `added_by_reviewer`, `added_record`, `entered_group` and `reviewed_location` from the decision it replaces. The request cannot set them. Its audit event stays the edit, acceptance or rejection it is.
+- A decision stored without them gets them when read, from the earlier decisions on the same candidate (`GET` reviews by document, engagement, evidence and latest; `POST` and `DELETE` added-values).
+- So `DELETE /documents/{id}/added-values/{review_decision_id}` also takes back the corrections made to a value together with the value. A review of a value removed in the meantime answers `404 {"detail": "Added value not found."}`; before, it was saved and counted again.
+
+## A unit typed on a field that has none can be cleared (28 Dec 2026, PRO-138 follow-up)
+
+No migration, no new route or field. No figure changes.
+
+- The `422` for a value sent with no unit now applies only to a field that has a unit: a quantity field that lists units, or one the read gave a unit. On any other field, sending none clears a unit stored there by mistake.
+- A value added by hand on a field that has no unit no longer falls back to the unit it was first added with once that is cleared.
+
 ## A quantity in a unit the calculation cannot read is not accepted (28 Dec 2026)
 
 No migration, no new field. No counted figure changes; values accepted earlier are left as they are.
