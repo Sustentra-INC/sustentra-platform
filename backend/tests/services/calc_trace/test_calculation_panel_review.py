@@ -166,7 +166,7 @@ def test_a_mixed_line_has_one_conversion_per_unit_and_each_leads_to_its_own_emis
     for block_id, converted in (("emissions.CO2#natural-gas.MMBtu", 750), ("emissions.CO2#natural-gas.scf", 100000)):
         assert block(trace, block_id)["recomputed"]["terms"][0]["operand"]["value"] == converted
     own = trace["inputs"]["unit_conversion#natural-gas.scf"]
-    assert own["decidable"] is False and own["why_not"] == decisions.MIXED_RUNS  # editing one is a ticket of its own
+    assert own["decidable"] is True  # PRO-128: each part's own
     assert [b["id"] for s in line_of(run(store()), GAS_KC)["trace"]["steps"] for b in s["blocks"]
             if b["id"].startswith("conversion")] == ["conversion"]
 

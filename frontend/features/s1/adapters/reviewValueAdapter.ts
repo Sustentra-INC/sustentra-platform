@@ -5,6 +5,7 @@ import type { Ask } from "../types/requests";
 import { resolveCanonicalTypeDisplayName } from "./evidenceAdapter";
 import { periodAsData } from "../utils/formatPeriod";
 import { anchorOf } from "../utils/sourceAnchor";
+import { withRecordPeriods } from "../utils/recordPeriods";
 import { decodeReviewCandidateToken } from "./fieldAdapter";
 import { asPrinted, printedUnitsByRecord } from "./printedValue";
 import { warningFlags } from "../utils/valueWarnings";
@@ -75,7 +76,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
   const printedUnits = printedUnitsByRecord(fields);
   const seen = new Map<string, number>();
 
-  return fields
+  const values = fields
     .filter(
       // The same rule as the backend's `value_counts`: a value that was read, one with a decision, a field the read
       // missed that the reviewer must enter, or one the read flagged `field_not_found`. Any other empty field is no card.
@@ -182,6 +183,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         ...(field.valueChangedSinceReview ? { valueChangedSinceReview: true } : {}),
       } satisfies ReviewValue;
     });
+  return withRecordPeriods(values);
 }
 
 /** Where a reviewer put a value, as the content views mark it. */

@@ -66,6 +66,8 @@ export interface ReviewValue {
 
   // card content
   period: string;
+  /** This value's own record's period, on a document with several records: shown on its card instead of `period`. */
+  recordPeriod?: string;
   whatItIs: string;
   scope: ScopePlacement;
   value: string;

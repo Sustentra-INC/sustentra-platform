@@ -93,7 +93,7 @@ describe("Extraction review value cards", () => {
     expect(screen.getByText(/^Accepted by M\. Osei/)).toBeInTheDocument();
     rerender(<div>{cardProvenance(value({ reviewState: "corrected", originalValue: "42.31", record: [human("corrected")] }), null)}</div>);
     expect(screen.getByText(/^Corrected by M\. Osei .*was 42\.31/)).toBeInTheDocument();
-    rerender(<div>{cardProvenance(value({ reviewState: "corrected", originalValue: null, record: [human("added")] }), null)}</div>);
+    rerender(<div>{cardProvenance(value({ reviewState: "corrected", originalValue: null, record: [human("added")], span: { page: 3, x: 0.1, y: 0.1, w: 0.1, h: 0.02 } }), null)}</div>);
     expect(screen.getByText(/^Keyed by M\. Osei .*highlighted on page 3/)).toBeInTheDocument();
   });
 

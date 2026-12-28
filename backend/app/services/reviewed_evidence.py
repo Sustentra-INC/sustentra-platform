@@ -801,6 +801,8 @@ def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = Fa
 # On the first decision an Accept writes on a record: the values the read has for the record that the accepted record
 # does not hold, {field name: [each value as read]}.
 LEFT_OUT = "left_out"
+# A date an Accept left out of the record is gone for every reader of it
+DATE_FIELDS = (*PERIOD_FIELDS, "transaction_date")
 
 
 NO_PLACE, TAKEN_OUT = "no_place", "taken_out"
@@ -920,6 +922,8 @@ class ReviewedRecord:
     # two or more Setup facilities, a facility chosen for the whole document never moves a record whose own row names
     # another one.
     document_places: DocumentPlaces | None = None
+    # An Accept left a date out of this record and the read now gives that date otherwise (``shown_date``)
+    date_returned: bool = False
     # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
     # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
@@ -929,9 +933,12 @@ class ReviewedRecord:
     @property
     def period_dated(self) -> bool:
         """A mobile record holding a total over several purchases is dated by its service period, not by one
-        purchase's transaction date."""
+        purchase's transaction date; so is one whose transaction date an Accept left out."""
 
-        return self.holds_total and self.canonical_type_id == MOBILE and "transaction_date" not in self.fields
+        transaction = self.fields.get("transaction_date")
+        if self.canonical_type_id != MOBILE:
+            return False
+        return (self.holds_total and transaction is None) or (transaction is not None and transaction.outside_record)
 
     @property
     def has_alternate(self) -> bool:
@@ -997,9 +1004,23 @@ class ReviewedRecord:
         """Reviewed value when there is one, else the extracted value (descriptive fields)."""
 
         item = self.fields.get(name)
-        if item is None:
+        if item is None or (item.outside_record and name in DATE_FIELDS):
             return None
         return item.value if item.status in REVIEWED else item.extracted
+
+    def shown_date(self, name: str) -> Any:
+        """A date as the tree, the schedules, request files and data checks show it: ``best``, except where a later read
+        put a date back beside the one an Accept had left alone. The two were never one period, so both are the read's
+        as they are now; a read whose end is before its start gives the start alone."""
+
+        if not self.date_returned or name not in PERIOD_FIELDS:
+            return self.best(name)
+        start, end = (None if (f := self.fields.get(n)) is None or f.outside_record else f.extracted
+                      for n in PERIOD_FIELDS)
+        first, last = to_date(start), to_date(end)
+        if name == PERIOD_FIELDS[0]:
+            return start
+        return None if first and last and last < first else end
 
     def date_present(self, name: str) -> bool:
         """Whether this date field has an accepted date: an accepted or edited one, or one the rules read that
@@ -1139,6 +1160,7 @@ class Resolution:
 # The key under which the latest read's items say which record of each earlier read they were (``read_trail``). Never
 # stored with a decision and never sent to a client.
 READ_TRAIL = "read_trail"
+READ_AT = "read_at"  # on a served item and a decision's snapshot: when the read it came from was stored
 
 
 def record_key_of(container: Any) -> str | None:
@@ -1443,7 +1465,7 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
             placed.append(item)
             continue
         document = _doc_of(item)
-        read_then = _read_of(made[str(item.get("candidate_id"))], trails.get(document), items)
+        read_then = _read_of(made[str(item.get("candidate_id"))], trails.get(document))
         if read_then is not None:
             # added to a record of an earlier read: it goes on the record that one is now, or on none
             now = _records_now(trails[document], read_then)
@@ -1503,29 +1525,41 @@ def _when(value: Any) -> datetime | None:
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
-def _read_of(decision: dict[str, Any], trail: dict[str, Any] | None,
-             items: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The earlier read a decision was made on: the last one stored before it was saved. None when that is the latest
-    read; ``{}`` when the decision is older than every stored read, so its records cannot be told."""
+def _read_of(decision: dict[str, Any], trail: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The earlier read a decision was made on. None when that is the latest read; ``{}`` when it cannot be told.
 
+    The decision names the read its page showed (``READ_AT``, taken only when it is a read of this document). One
+    saved without it was made on the last read stored before it, if that read has its value where the page showed it,
+    and else on the newest read that does."""
+
+    if trail is None:
+        return None
+    reads = [*trail["earlier"], {"at": trail["at"], "items": trail["now"]}]
+    snapshot = decision.get("candidate_snapshot")
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    named = _when(snapshot.get(READ_AT))
+    found = next((r for r in reversed(reads) if _when(r["at"]) == named), None) if named is not None else None
     made = _when(decision.get("reviewed_at"))
-    if trail is None or made is None:
-        return None
-    before = [read for read in trail["earlier"] if (at := _when(read["at"])) is not None and at <= made]
-    latest = _when(trail["at"])
-    if latest is None or latest > made:
-        if before:
-            return before[-1]
-        return {}
-    # saved after the latest read, but from a page opened before it: the cell it shows is an earlier read's
-    place = place_of_value(decision.get("candidate_snapshot"))
-    if place is None or any(str(i.get("candidate_id")) == str(decision.get("candidate_id"))
-                            and place_of_value(i) == place for i in items):
-        return None
-    from backend.app.services.read_trail import shown_in
+    if found is None:
+        if not trail["earlier"] or made is None:
+            return None  # one stored read: the decision was made on it, also if it is older
+        timed = next((r for r in reversed(reads) if (at := _when(r["at"])) is not None and at <= made), None)
+        place = place_of_value(snapshot)
 
-    field, index = str(decision.get("field_name")), _index_of(decision)
-    return next((read for read in reversed(trail["earlier"]) if shown_in(read, field, index) == place), None)
+        def shows(read: dict[str, Any]) -> bool:
+            return any(isinstance(i, dict) and str(i.get("candidate_id")) == str(decision.get("candidate_id"))
+                       and place_of_value(i) == place for i in read["items"])
+
+        # nothing to look for: no place, or one the reviewer marked for a value the read did not find
+        if place is None or ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or []):
+            found = timed
+        elif timed is not None and shows(timed):
+            found = timed
+        else:
+            found = next((r for r in reversed(reads) if shows(r)), None)
+    if found is None:
+        return {}
+    return None if found is reads[-1] else found
 
 
 def _records_now(trail: dict[str, Any], read: dict[str, Any]) -> dict[Any, Any]:
@@ -1568,7 +1602,7 @@ def _placed_by_read(items: list[dict[str, Any]], decisions: list[dict]) -> dict[
         # a value added to a record keeps the record number of the read it was added on, however often it is edited
         added = ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or [])
         basis = made.get(str(decision.get("candidate_id")), decision) if added else decision
-        read = _read_of(basis, trails.get(document), items)
+        read = _read_of(basis, trails.get(document))
         pool = of_field.get((document, name), [])
         if read is None or not pool:
             continue
@@ -1865,7 +1899,14 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
                for record, fields in candidates.items()}
     records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
                for record_index, fields in grouped.items()]
+    left = [(d, set(d[LEFT_OUT]) & set(DATE_FIELDS)) for d in without_retracted(reviews) if d.get(LEFT_OUT)]
     for record in records:
+        record.date_returned = any(
+            _index_of(d) == record.record_index
+            and any((f := record.fields.get(n)) is not None and not f.outside_record and f.status == "unreviewed"
+                    and to_date(f.extracted) is not None  # a date the read no longer gives has not come back
+                    for n in names)
+            for d, names in left)
         if record.has_alternate:
             _apply_basis(record)
     pairs: dict[tuple[str, str], tuple[Any, Any]] = {}  # each distinct place once (a 5,000-row log names a few)

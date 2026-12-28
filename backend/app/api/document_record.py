@@ -73,6 +73,7 @@ from backend.app.services.reviewed_evidence import (
     resolve_fuel_name,
     retracted_ids,
     reviews_for_latest_type,
+    READ_AT,
 )
 
 register_coded_errors(__name__)
@@ -743,6 +744,7 @@ def _own_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser,
                  "added_record": target.identity, "entered_group": uuid4().hex[:12]}
         candidate = target.candidate or added._new_candidate(
             document, latest, items, target, field_name, stored_value, unit, place, numbers.get(target.identity or "", None))
+        candidate = {**candidate, READ_AT: latest.get("created_at")}
         entries.append({"candidate": candidate, "decision": "edited", "reviewer_id": user.email, "org_id": org_of(user),
                         "reviewed_value": stored_value, "reviewed_unit": unit or None, "extra": built})
     return entries
@@ -774,6 +776,7 @@ def _total_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser, ac
             "display_label": added._label_of(loaded.items, loaded.canonical, name), "raw_value": None,
             "normalized_value": stored if same else read, "unit": unit if same else read_unit, "confidence": None,
             "source_reference": _source_of_total(loaded, name, stored, place), "validation_flags": [],
+            READ_AT: loaded.latest.get("created_at"),
         }
         entry: dict[str, Any] = {"candidate": candidate, "reviewer_id": user.email, "org_id": org_of(user),
                                  "extra": {"reviewed_location": place, dt.DOCUMENT_TOTAL: True}}
