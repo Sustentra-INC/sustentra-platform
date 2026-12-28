@@ -762,6 +762,8 @@ export interface AcceptProps {
   key: string;
   rollup?: { key: string; siblings: string[] };
   store: VerificationStore;
+  /** A role that cannot write: no Accept and no Undo. A signed line still says so. */
+  readOnly?: boolean;
 }
 
 /** What a stationary panel gets from the page besides the trace: its Accept, the company-figures entry, Register finding. */
@@ -813,12 +815,12 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
   return (
     <>
       {signed ? <SignOffControl target={target} name={name} /> : null}
-      {examined && signed ? null : (
+      {accept.readOnly || (examined && signed) ? null : (
         <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} onClick={() => void run()}>
           Accept
         </button>
       )}
-      {examined ? (
+      {examined && !accept.readOnly ? (
         <button
           className="s1-linklike"
           type="button"

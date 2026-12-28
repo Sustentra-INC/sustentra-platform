@@ -839,6 +839,7 @@ function LineDetail({
 }) {
   const [box, setBox] = useState<"examination" | "company" | null>(null);
   const stationary = line.counts_toward === "stationary";
+  const readOnly = canDecide === false;
   const key = examinationKey("calc", line.key);
   const examination = store.examinations[key];
   const examined = isExamined(examination);
@@ -868,16 +869,19 @@ function LineDetail({
       key,
       rollup: { key: examinationKey("s1-stationary", fuelSlug(line.level2)), siblings: siblings.filter((l) => l.level2 === line.level2 && l.category !== "biogenic").map((l) => examinationKey("calc", l.key)) },
       store,
+      readOnly,
     },
     // Edit company figures stays until the "+" can enter a company value per record.
-    companyFigures: {
-      button: (
-        <button className="s1-button s1-button--compact" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
-          Edit company figures
-        </button>
-      ),
-      form: companyForm,
-    },
+    companyFigures: readOnly
+      ? undefined
+      : {
+          button: (
+            <button className="s1-button s1-button--compact" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
+              Edit company figures
+            </button>
+          ),
+          form: companyForm,
+        },
     companySource: line.company_source,
     registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
     addToRequest: onAddToRequest ? () => onAddToRequest(line) : undefined,
@@ -934,10 +938,12 @@ function LineDetail({
               Record examination
             </button>
           )}
-          <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
-            <Pencil className="s1-vw-ico" aria-hidden />
-            Edit company figures
-          </button>
+          {readOnly ? null : (
+            <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
+              <Pencil className="s1-vw-ico" aria-hidden />
+              Edit company figures
+            </button>
+          )}
           {onOpenEvidence ? (
             <button className="s1-button s1-vw-action" type="button" onClick={() => onOpenEvidence(line.key)}>
               <ExternalLink className="s1-vw-ico" aria-hidden />

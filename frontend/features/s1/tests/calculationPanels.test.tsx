@@ -291,6 +291,25 @@ describe("calculation panels in Verification results", () => {
     expect(screen.queryByRole("button", { name: "Add to request" })).toBeNull();
   });
 
+  it("gives a role that can only read no Accept and no Edit company figures, on every kind of line", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    const buttons = () => screen.queryAllByRole("button", { name: /^(Accept|Edit company figures)/ }).length;
+    const openBoth = async (canDecide: boolean) => {
+      const { view } = renderScreen({ canDecide });
+      await panel(/Scope 1 › Stationary combustion/);
+      fireEvent.click(lineButton());
+      await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
+      const stationary = buttons();
+      fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
+      fireEvent.click(within(screen.getByRole("region", { name: "Calculation by line" })).getByRole("button", { name: /MWh|kWh/ }));
+      const other = buttons();
+      view.unmount();
+      return { stationary, other };
+    };
+    expect(await openBoth(true)).toEqual({ stationary: 2, other: 1 });
+    expect(await openBoth(false)).toEqual({ stationary: 0, other: 0 });
+  });
+
   it("opens the line's data point review from the source of a Step 1 record", async () => {
     const opened: string[] = [];
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
