@@ -100,3 +100,11 @@ def test_a_second_table_whose_quantity_header_names_the_fuel_keeps_the_whole_log
     records = _records(tmp_path, rows, fmt)
     assert _values(records) == ["diesel"] * 3 + ["gasoline"] * 4
     assert _values(records, "activity_quantity") == [11, 12, 13, 14, 15, 16, 17]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_two_tables_of_different_fuels_are_held_not_read_halfway(tmp_path: Path, fmt: str) -> None:
+    rows = [["Date", "Vehicle", "Diesel gallons", "Fuel"], ["2025-01-05", "V00", 11, ""],
+            ["2025-02-05", "V01", 12, "Diesel"], [], ["Date", "Vehicle", "Gasoline gallons", "Fuel"],
+            ["2025-05-05", "V10", 13, "Gasoline"], ["2025-06-05", "V11", 14, "Gasoline"]]
+    assert _records(tmp_path, rows, fmt) == []

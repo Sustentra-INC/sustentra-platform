@@ -790,7 +790,7 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
                 # the fuel column is empty on this line: the line has no fuel unless its own quantity column names one
                 record.fuel_empty = True
                 record.table_header = table.header_rows[0].index if table.header_rows else row.index
-                if detect_fuel(column.header) and column.header_cells:
+                if (_ENERGY_WORD.search(column.header) or detect_fuel(column.header)) and column.header_cells:
                     record.fuel_stated = _located(column.header_cells[-1], table.header_rows[-1] if table.header_rows else row,
                                                   column.header, CONF_TABLE, context)
             elif _ENERGY_WORD.search(column.header) or detect_fuel(column.header):

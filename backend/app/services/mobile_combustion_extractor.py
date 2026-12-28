@@ -1415,7 +1415,6 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             })
         doc_fuel = self._document_fuel(rows)
         records, subtotal_notes = self._quantity_records_and_notes(rows)
-        self._resolve_empty_fuel(rows, records)
         records, skipped_cards, checked_cards = self._read_card_sections(rows, records)
         # On a statement whose lines carry dates, a line with none is never counted as a purchase (it is a total or a
         # stray line, not a fuelling): it is held with a note, as before the cycle dating.
@@ -1450,6 +1449,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 "reviewer.",
             })
 
+        self._resolve_empty_fuel(rows, records)
         issuer = self._issuer(rows)
         # a single pump receipt's own address; never a statement's (a card or location column, or the word
         # "statement" / "account summary", means a statement: its letterhead is the issuer's)
