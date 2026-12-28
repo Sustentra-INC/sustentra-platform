@@ -252,7 +252,7 @@ export function SignOffControl({
   };
 
   return (
-    <span ref={box} className={`s1-signoff${signatures.length + (review ? 1 : 0) > 1 ? " s1-signoff--many" : ""}`}>
+    <span ref={box} className={`s1-signoff${signatures.length ? " s1-signoff--signed" : ""}${signatures.length + (review ? 1 : 0) > 1 ? " s1-signoff--many" : ""}`}>
       {review}
       {signatures.map(row)}
       {note}
