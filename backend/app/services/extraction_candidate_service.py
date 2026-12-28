@@ -446,14 +446,14 @@ class ExtractionCandidateService:
         return None
 
     def _extract_label_line(self, parser_output: dict, target: dict, document_id: str) -> _MethodHit | None:
-        """A certificate statement's value on the line under its label. Two different values under such labels are
+        """A certificate statement's value on the line under its label. Two such lines (two lots, equal or not) are
         read as neither."""
 
         known = _LABEL_LINE_FIELDS.get(str(target.get("field_id") or ""))
         if known is None or str(target.get("canonical_type_id") or "") not in _CERTIFICATE_TYPES:
             return None
         labels, value_pattern = known
-        found: dict[str, _MethodHit] = {}
+        found: list[_MethodHit] = []
         for page in parser_output.get("pages", []) or []:
             if not isinstance(page, dict):
                 continue
@@ -464,13 +464,13 @@ class ExtractionCandidateService:
                 iso = _iso_date(value) if target.get("value_type") == "date" else None
                 if target.get("value_type") == "date" and iso is None:
                     continue  # "Feb 30, 2025" or a word that is no month: not a date
-                found[value] = _MethodHit(
+                found.append(_MethodHit(
                     method="anchor_text", raw_value=value,
                     method_confidence=_METHOD_BASE_CONFIDENCE["anchor_text"], parser_confidence=None,
                     source_reference=self._inline_from_page(page, document_id),
                     context={"page_number": page.get("page_number"), "sheet_name": None,
-                             "surrounding_text": f"{label} {value}", "iso_date": iso})
-        return next(iter(found.values())) if len(found) == 1 else None
+                             "surrounding_text": f"{label} {value}", "iso_date": iso}))
+        return found[0] if len(found) == 1 else None
 
     def _extract_table_lookup(
         self, parser_output: dict, target: dict, document_id: str

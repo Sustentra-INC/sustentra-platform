@@ -37,6 +37,7 @@ def test_the_retirement_date(printed: str) -> None:
     ["Quantity retired", "about 600 MWh"],
     ["Quantity retired", "600"],                                  # no unit printed
     ["Quantity retired", "600 MWh", "Quantity retired", "40 MWh"],  # two figures: neither
+    ["Quantity retired", "300 MWh", "Quantity retired", "300 MWh"],  # two equal lots are not one of 300
     ["Quantity retired to date and certificate count", "600 MWh"],
 ])
 def test_when_in_doubt_nothing_is_read(lines: list[str]) -> None:
