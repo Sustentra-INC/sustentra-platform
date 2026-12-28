@@ -30,6 +30,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -253,6 +254,11 @@ _ROW = re.compile(r"scope\s*([123])\s*(?:[-:,]\s*)?(?:\(?\s*(location|market)[\s
                   r"(?P<direct>\s*\(?\s*direct(?:\s+(?:ghg\s+)?emissions?)?\s*\)?)?(?:\s+(?:total|emissions?))?")
 
 
+# "Scope 1, direct emissions" may be a part of Scope 1 (beside fugitive or mobile lines) or one plant's own figure, so
+# such a row is read only when the document prints no other Scope 1 figure (see ``ReportedTotalsExtractor._hits``).
+_DIRECT_ROWS: ContextVar[bool] = ContextVar("direct_scope1_rows", default=False)
+
+
 def scope_row(label: str) -> str | None:
     """The row a label names ("Scope 2 (location-based)" -> "s2_location"); None for anything else, and for a
     "Scope 2" that does not say its basis (it could be either)."""
@@ -263,7 +269,7 @@ def scope_row(label: str) -> str | None:
         return None
     scope, basis = match.group(1), match.group(2)
     if scope == "1":
-        return "s1" if basis is None else None
+        return "s1" if basis is None and (not match.group("direct") or _DIRECT_ROWS.get()) else None
     if match.group("direct"):
         return None  # "direct" is Scope 1's word: on another scope the label is not one we know
     if scope == "2":
@@ -1047,6 +1053,21 @@ class ReportedTotalsExtractor:
 
     # --- finding the figures -------------------------------------------------------------------
     def _hits(self, parser_output: dict, document_id: str) -> tuple[list[Hit], list[str]]:
+        hits, notes = self._hits_of(parser_output, document_id)
+        scope1 = SCOPE_ROWS["s1"][0]
+        if any(h.field_id.startswith(scope1) for h in hits):
+            return hits, notes
+        token = _DIRECT_ROWS.set(True)
+        try:
+            direct, _ = self._hits_of(parser_output, document_id)
+        finally:
+            _DIRECT_ROWS.reset(token)
+        more = [h for h in direct if h.field_id.startswith(scope1)]
+        if more and not any(h.field_id == "reporting_year" for h in hits):
+            more += [h for h in direct if h.field_id == "reporting_year"]
+        return hits + more, notes
+
+    def _hits_of(self, parser_output: dict, document_id: str) -> tuple[list[Hit], list[str]]:
         hits: list[Hit] = []
         notes: list[str] = []
         for _page, cells in _cells(parser_output).items():

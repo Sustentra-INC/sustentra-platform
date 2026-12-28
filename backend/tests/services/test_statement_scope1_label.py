@@ -7,14 +7,20 @@ from pathlib import Path
 import pymupdf
 import pytest
 
+from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.parser_service import ParserService
-from backend.app.services.reported_totals import _cells, read_page_cells, scope_row
+from backend.app.services.reported_totals import _DIRECT_ROWS, ReportedTotalsExtractor, scope_row
 
 
 @pytest.mark.parametrize("label", ["Scope 1, direct emissions", "Scope 1 direct emissions", "Scope 1 (direct)",
                                    "Scope 1 - Direct GHG emissions", "SCOPE 1: DIRECT EMISSIONS TOTAL"])
-def test_the_word_direct_still_names_scope_1(label: str) -> None:
-    assert scope_row(label) == "s1"
+def test_the_word_direct_names_scope_1_only_as_the_fallback(label: str) -> None:
+    assert scope_row(label) is None
+    token = _DIRECT_ROWS.set(True)
+    try:
+        assert scope_row(label) == "s1"
+    finally:
+        _DIRECT_ROWS.reset(token)
 
 
 @pytest.mark.parametrize("label", ["Scope 2, direct emissions", "Scope 3 direct", "Scope 1 direct reductions",
@@ -34,6 +40,8 @@ def test_both_totals_of_a_statement_table(tmp_path: Path) -> None:
     path = tmp_path / "statement.pdf"
     pdf.save(path)
     parsed = ParserService().parse_document(path, document_id="DOC-1", processing_run_id="RUN-1")
-    hits = [hit for cells in _cells(parsed).values() for hit in read_page_cells(cells)[0]]
-    assert {h.field_id: h.number for h in hits if h.field_id != "reporting_year"} == {
-        "scope1_total": 1204.5, "scope2_market_total": 88.1}
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-GHG-WORKBOOK")
+    items = ReportedTotalsExtractor().extract(parsed, targets, "EV-1").candidates
+    read = {c["field_name"]: c["normalized_value"] for c in items
+            if c["normalized_value"] is not None and c["field_name"] != "reporting_year"}
+    assert read == {"scope1_total": 1204.5, "scope2_market_total": 88.1}
