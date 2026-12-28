@@ -366,3 +366,9 @@ function inTimeOrder(record: ValueRecordEntry[]): ValueRecordEntry[] {
     ...record.filter((entry) => entry.kind !== "machine").sort((a, b) => time(a) - time(b)),
   ];
 }
+
+/** The unit to send with a correction. One left out means the unit the read found, so a value corrected before sends its
+ *  own again: "1,048" typed over a corrected "1,047 therms" stays therms. */
+export function correctionUnit(value: Pick<ReviewValue, "unit" | "reviewState">, unit: string): string | null {
+  return unit && (unit !== value.unit || value.reviewState === "corrected") ? unit : null;
+}
