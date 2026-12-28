@@ -54,26 +54,22 @@ def test_with_no_residual_source_accepted_market_based_reads_the_accepted_source
 
 
 @pytest.mark.parametrize("certificates", CERTS, ids=["none", "part"])
-def test_with_green_e_accepted_and_not_loaded_market_based_is_empty_and_location_based_is_not(
-        certificates: list[dict]) -> None:
+def test_with_green_e_accepted_market_based_has_co2_only_and_location_based_is_whole(certificates: list[dict]) -> None:
     response = run(mixed_store(), s2=(HUB, GREEN_E), certificates=certificates,
                    reported={"scope2_market_total": 100.0})
-    assert response["categories"][LOCATION]["total_co2e"] == pytest.approx(348.14798, abs=1e-5)
-    market = response["categories"][MARKET]
-    assert market["total_co2e"] is None
-    assert market["total_mass_t"] == {"CO2": None, "CH4": None, "N2O": None}
-    assert all(set(line["mass_t"].values()) == {None} for line in market["lines"])
-    assert "no_residual_mix_factor" in market["flags"]
-    assert response["scope_totals"]["scope2_market"]["total_co2e"] is None
+    left = 1 - (500 / 2000 if certificates else 0.0)
+    mass = response["categories"][MARKET]["total_mass_t"]
+    # 1,200 MWh on NYUP (242.11 lb/MWh) and 800 MWh on RFCE (596.97)
+    assert mass["CO2"] == pytest.approx(left * (1200 * 242.11 + 800 * 596.97) / 2204.62)
+    assert mass["CH4"] is None and mass["N2O"] is None and response["categories"][MARKET]["total_co2e"] is None
     row = comparison(response, "scope2_market_total")
     assert (row["status"], row["reason"], row["recalculated"]) == ("not_recalculated", "factor_not_available", None)
     for node in ("scope2_market_total", "inventory_market_total", "purchased_electricity_market_total"):
         found = response["rollup"]["nodes"][node]
         assert (found["co2e_t"], found["status"]) == (None, "incomplete"), node
     assert response["rollup"]["nodes"]["scope2_location_total"]["co2e_t"] is not None
-    assert response["ef_sources_used"]["categories"][MARKET] == []
+    assert [s["id"] for s in response["ef_sources_used"]["categories"][MARKET]] == [GREEN_E]
     assert all(check["ok"] is not False for check in response["rollup"]["checks"])
-    assert any("isn't available in Sustentra yet" in i["message"] for i in response["ef_sources"]["open_items"])
 
 
 def test_certificates_covering_everything_leave_nothing_to_look_up() -> None:
@@ -83,9 +79,9 @@ def test_certificates_covering_everything_leave_nothing_to_look_up() -> None:
 
 
 def _fixture_residual(monkeypatch: pytest.MonkeyPatch, factors: dict[str, Factor]) -> None:
-    """A stand-in for the residual source's values (none are loaded): the test's own figures, not published ones."""
+    """A stand-in for the residual source's values: the test's own figures, not published ones."""
 
-    monkeypatch.setattr(EngagementRecalculationService, "_residual_factors", staticmethod(lambda inputs: factors))
+    monkeypatch.setattr(EngagementRecalculationService, "_residual_factors", staticmethod(lambda inputs, region: factors))
 
 
 def test_a_residual_source_with_co2_only_gives_co2_and_no_total(monkeypatch: pytest.MonkeyPatch) -> None:

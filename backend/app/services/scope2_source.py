@@ -5,15 +5,36 @@ the lookup raises, and the recalculation reports it for the reviewer (``lacks``,
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from backend.app.reference.emission_factor_loader import (
     DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, Factor, emission_factor_source,
+    is_available, source_supplies,
 )
 from backend.app.services import ef_source
 
 ELECTRICITY, THERMAL = "electricity", "steam_heat"  # the two tables of a source Scope 2 reads
 WHAT = {ELECTRICITY: "electricity (eGRID subregion) factors", THERMAL: "steam and heat factors"}
+
+
+def residual_sources(source_ids: Iterable[str]) -> list[str]:
+    """Those of ``source_ids`` that are a residual mix (market-based electricity reads them and nothing else)."""
+
+    return [s for s in source_ids if source_supplies(s, "electricity_residual")]
+
+
+def residual_factors(source_ids: Iterable[str], region: str) -> dict[str, Factor]:
+    """The residual mix factors of ``region`` among ``source_ids``: the gases given, empty when there are none."""
+
+    for source_id in residual_sources(source_ids):
+        if not is_available(source_id):
+            continue
+        try:
+            return emission_factor_source(source_id).electricity_residual(region)
+        except EmissionFactorNotFoundError:
+            continue
+    return {}
 
 
 def lacks(source_id: str, table: str) -> bool:
@@ -24,6 +45,22 @@ def lacks(source_id: str, table: str) -> bool:
 
 def sources_with(table: str) -> list[str]:
     return [s for s in ef_source.OFFERED_IDS if not lacks(s, table)]  # offered sources only (not retired)
+
+
+def no_region_message(source_id: str, region: str) -> str | None:
+    """Why ``source_id`` has no factor for ``region``, or None when it has one (or no source is chosen)."""
+
+    if not source_id:
+        return None
+    try:
+        emission_factor_source(source_id).electricity(region)
+    except EmissionFactorNotFoundError as exc:
+        return str(exc)
+    return None
+
+
+def regions_of(source_id: str) -> list[str]:
+    return [r["egrid_subregion"] for r in emission_factor_source(source_id).egrid_subregions()]
 
 
 def missing_message(source_id: str, table: str) -> str:

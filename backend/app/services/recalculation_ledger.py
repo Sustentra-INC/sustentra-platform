@@ -62,6 +62,7 @@ class Ledger:
     # (fuel, base unit) -> [(index into settings vehicle_groups, the group the category used)]
     mobile_groups: dict[tuple[str, str], list[tuple[int, calc.VehicleGroup]]] = field(default_factory=dict)
     regions: dict[str, str] = field(default_factory=dict)  # electricity facility -> eGRID subregion
+    no_region_row: set[str] = field(default_factory=set)  # electricity facility whose region its source has no row for
     # BE-11k: calculation lines whose accepted records net to 0 or below (credits beyond the bills). Their records are
     # here (the Step 1 rows stay visible) but counted in no category, and the line shows no figure. ``steam_no_figure``
     # holds the facilities of steam lines in that state.
