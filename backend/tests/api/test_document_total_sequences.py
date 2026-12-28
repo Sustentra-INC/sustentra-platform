@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import Counter
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -47,6 +48,8 @@ class MemoryStore(FakeStore):
 
 
 class MemoryDriver:
+    dated = False  # whether each read has its own time, as on the server, or all of them one from before every decision
+
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.fault: str | None = None
         self.payload: dict[str, Any] = {}
@@ -154,7 +157,10 @@ class MemoryDriver:
             self.service.submit_decision(candidate_of(one), "accepted", "member@acme.test", org_id=str(ORG))
 
     def read_again(self, items: list[dict[str, Any]]) -> None:
-        self.store.results.setdefault(DOC, []).append(extraction_result(items, str(ORG), document_id=DOC))
+        result = extraction_result(items, str(ORG), document_id=DOC)
+        if self.dated:
+            result["created_at"] = datetime.now(timezone.utc).isoformat()
+        self.store.results.setdefault(DOC, []).append(result)
 
     def add(self, values: list[dict[str, Any]]) -> tuple[int, Any]:
         body = added_values.AddedValueRequest(record_index="new", more=values[1:], **values[0])
@@ -205,9 +211,11 @@ class MemoryDriver:
         return service.evidence_register(ENGAGEMENT, lambda record: True, self.placing())["values"]
 
 
+@pytest.mark.parametrize("dated", [False, True])
 @pytest.mark.parametrize("batch", range(10))
 def test_each_figure_counts_once_or_waits_whatever_is_done_to_the_document(
-        batch: int, monkeypatch: pytest.MonkeyPatch) -> None:
+        batch: int, dated: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MemoryDriver, "dated", dated)
     covered: Counter[str] = Counter()
     for seed in range(batch, SEQUENCES, 10):
         with monkeypatch.context() as patched:

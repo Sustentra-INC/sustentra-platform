@@ -1441,7 +1441,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 "jet fuel) is named in the document, so it is not mobile-combustion evidence.",
             })
 
-        if (any(r.fuel is None for r in records) or not records) and self._fuel_in_conflict(rows):
+        if (any(r.fuel is None and r.fuel_stated is None for r in records) or not records) and self._fuel_in_conflict(rows):
             return ExtractionOutcome(candidates=[], halt_reason={
                 "code": HALT_UNSUPPORTED,
                 "message": "The document names different fuels (a table header and its text disagree, or a header names "
@@ -1449,6 +1449,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 "reviewer.",
             })
 
+        self._resolve_empty_fuel(rows, records)
         issuer = self._issuer(rows)
         # a single pump receipt's own address; never a statement's (a card or location column, or the word
         # "statement" / "account summary", means a statement: its letterhead is the issuer's)
@@ -1495,6 +1496,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             period = (cycle[0], cycle[1]) if from_cycle and cycle is not None else (doc_date, doc_date)
             values = self._record_values(record, period, doc_fuel, unit_hint, rows)
             fuel_loc = record.fuel if record and record.fuel else doc_fuel
+            if record is not None and record.fuel_empty:
+                fuel_loc = record.fuel_stated or Located("", [], None, 0.0)
             normalized_fuel = normalize_mobile_fuel(fuel_loc.raw)
             type_fuel = self._blend_named_fuel(normalized_fuel, fuel_loc, record, document)
             record_index = index if multi else None
@@ -1563,6 +1566,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------
+    def _fuels_named(self, text: str) -> set[str]:
+        return set() if re.fullmatch(r"[be]\d{1,2}", _norm(text)) else self._cell_fuels(text)
+
     def _mobile_candidate(self, target: dict, field_id: str, record: UsageRecord | None, values: dict[str, Any],
                           document: dict[str, Located | None], normalized_fuel: tuple[str, int | float | None, str] | None,
                           fuel_loc: Located, document_id: str, evidence_id: str, record_key: str | None,

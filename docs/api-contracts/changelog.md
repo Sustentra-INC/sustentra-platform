@@ -12,6 +12,15 @@ No migration, no new route, field or flag. **This changes numbers on purpose** f
 - Tables with no dates ("Meter, Usage", "Site, kWh") read past a blank when a row of the same shape follows; that row is a record with an empty quantity.
 - A blank quarter in a table of quarters no longer ends it, and a blank month in a "Month, Usage" table is a record with an empty quantity.
 - A document already read keeps what is stored. It changes only when someone reads it again.
+## A gas table in CCF and therms is one quantity a row (PRO-144, 28 Dec 2026)
+
+No migration, no new route, field or flag. A document already read keeps what is stored.
+
+- A table giving each row's usage in a volume (CCF, Mcf) and in energy (therms, Dth) is one record a row: the energy figure is the quantity and the volume is the existing `alternate_quantity`. Only where the table proves they are one usage: the printed factor holds on every row, or one heat content does.
+- Only two unit columns are handled, one volume and one energy. A table with more of either is read as before.
+- Before, each row could be read twice, once from each column, and the document's total added both.
+- On such a table the site is the name printed at the start of the service address, where the only other name is the customer's.
+- A table that does not prove it is read as before.
 
 ## A usage row with no quantity no longer ends the table (28 Dec 2026)
 

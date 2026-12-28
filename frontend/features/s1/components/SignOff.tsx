@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
+import { formatStampTime } from "../document-panel/stamp";
 import { currentOf, signoffCode, signoffKey, signoffMessage, type SignoffState, type SignoffTarget } from "../api/signoffs";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import { IconCheck, IconClose } from "./icons";
@@ -42,11 +43,20 @@ function staleText(state: SignoffState): string {
   return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
 }
 
+/** What a refused write changes beyond its message: the archive banner, the engagement list, read-only. */
+export function followSignoffRefusal(ctx: { onArchived: () => void; onEngagementGone: () => void; onForbidden: () => void }, error: unknown): void {
+  const code = signoffCode(error);
+  if (code === "engagement_archived") ctx.onArchived();
+  else if (code === "engagement_not_found") ctx.onEngagementGone();
+  else if ((error as { status?: number } | null)?.status === 403) ctx.onForbidden();
+}
+
 export function SignOffControl({
   target,
   name,
   compact = false,
   canSign = true,
+  statusOnly = false,
 }: {
   target: SignoffTarget;
   name: string;
@@ -54,7 +64,11 @@ export function SignOffControl({
   compact?: boolean;
   /** False while what would be signed still has values to review: an existing sign-off still shows. */
   canSign?: boolean;
+  /** The pill and "Needs review again" alone: the Accept and Undo accept beside it act for it (a calculation line's foot). */
+  statusOnly?: boolean;
 }) {
+  // A calculation line is accepted, like a record: its sign-off says so. A page, box or category keeps "Reviewed".
+  const line = target.type === "calc_line";
   const ctx = useContext(SignOffContext);
   const [confirming, setConfirming] = useState<"cancel" | "again" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,9 +99,7 @@ export function SignOffControl({
       setProblem("This sign-off was already cancelled.");
       return;
     }
-    if (code === "engagement_archived") ctx.onArchived();
-    else if (code === "engagement_not_found") ctx.onEngagementGone();
-    else if ((error as { status?: number } | null)?.status === 403) ctx.onForbidden();
+    followSignoffRefusal(ctx, error);
     setProblem(signoffMessage(error));
   };
   const run = async (steps: ("sign" | "cancel")[], focus: string) => {
@@ -142,11 +154,13 @@ export function SignOffControl({
   const by = state.by;
   const who = by.initials || by.name;
   const at = state.at ?? "";
-  const when = formatSavedAt(at);
+  const when = line ? formatStampTime(at) : formatSavedAt(at);
   const day = new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const stale = state.stale;
-  const explain = `Signed off as reviewer by ${by.name} · ${when}${stale ? `. ${staleText(state)}` : ""}`;
-  const canWrite = !ctx.readOnly;
+  const said = line ? "Accepted by" : "Reviewed by";
+  const explain = `${line ? "Accepted by" : "Signed off as reviewer by"} ${by.name} · ${when}${stale ? `. ${staleText(state)}` : ""}`;
+  const canWrite = !ctx.readOnly && !statusOnly;
+  const undo = line ? "Undo accept" : "Cancel sign-off";
   return (
     <span ref={box} className="s1-signoff">
       {/* While confirming, the question takes the pill's place, so the header keeps its size. */}
@@ -157,11 +171,11 @@ export function SignOffControl({
           label={
             compact ? (
               <>
-                Reviewed by {who}
+                {said} {who}
                 <span className="s1-signoff__date"> · {day}</span>
               </>
             ) : (
-              `Reviewed by ${who} · ${when}`
+              `${said} ${who} · ${when}`
             )
           }
           explain={explain}
@@ -176,17 +190,17 @@ export function SignOffControl({
         <span
           className="s1-signoff__confirm"
           role="group"
-          aria-label={confirming === "cancel" ? `Cancel this sign-off on ${name}?` : `Sign ${name} off again?`}
+          aria-label={confirming === "cancel" ? (line ? `Undo accept on ${name}?` : `Cancel this sign-off on ${name}?`) : `Sign ${name} off again?`}
         >
           {/* A tight header shows the two buttons only; the group's label asks the question. */}
-          {compact ? null : <span>{confirming === "cancel" ? "Cancel this sign-off?" : "Sign this off again?"}</span>}
+          {compact ? null : <span>{confirming === "cancel" ? (line ? "Undo accept?" : "Cancel this sign-off?") : "Sign this off again?"}</span>}
           <button
             type="button"
             className={`s1-button${compact ? " s1-button--compact" : ""}`}
             disabled={busy}
             onClick={() => void (confirming === "cancel" ? run(["cancel"], ".s1-signoff__review") : run(["cancel", "sign"], ".s1-state"))}
           >
-            {confirming === "cancel" ? "Cancel sign-off" : "Sign again"}
+            {confirming === "cancel" ? undo : "Sign again"}
           </button>
           <button
             type="button"
@@ -206,18 +220,18 @@ export function SignOffControl({
             <button
               type="button"
               className={`s1-button s1-signoff__again${compact ? " s1-button--compact" : ""}`}
-              aria-label={`Sign ${name} off again`}
+              aria-label={line ? `Accept ${name}` : `Sign ${name} off again`}
               disabled={busy}
-              onClick={() => setConfirming("again")}
+              onClick={() => (line ? void run(["cancel", "sign"], ".s1-state") : setConfirming("again"))}
             >
-              Sign again
+              {line ? "Accept" : "Sign again"}
             </button>
           ) : null}
           <button
             type="button"
             className="s1-button s1-button--icon s1-signoff__cancel"
-            title="Cancel sign-off"
-            aria-label={`Cancel sign-off on ${name}`}
+            title={undo}
+            aria-label={`${undo} on ${name}`}
             disabled={busy}
             onClick={() => setConfirming("cancel")}
           >

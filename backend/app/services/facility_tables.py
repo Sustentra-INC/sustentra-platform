@@ -125,8 +125,10 @@ _DAY = (rf"(?:(?:{_MONTH} (?:\d{{1,2}},? )?|\d{{1,2}} {_MONTH} )?(?:19|20)\d{{2}
         r"\d{1,2}/\d{1,2}/(?:\d{2}){1,2})")
 _DATED_NOTE = re.compile(rf"^(?:(?:as of|last updated|updated|date|revised)\s*:? {_DAY}|(?:version|page)\s*:? \d+(?:\.\d+)*|"
                          r"page \d+ of \d+)\.?$")
+# ... which may go on to name the boundary approach, and nothing else ("Reporting year 2025. Operational Control approach.").
+_APPROACH = r"(?:\s*[.;,|]\s*(?:operational control|financial control|equity share)(?: approach)?)?"
 _PERIOD_NOTE = re.compile(rf"^reporting (?:year|period)\s*:? (?:fy ?)?(?:(?:{_DAY}|{_MONTH}(?: \d{{1,2}})?)\s*(?:-|–|—|to|through)\s*)?"
-                          rf"{_DAY}\.?$")
+                          rf"{_DAY}{_APPROACH}\.?$")
 _BY_NOTE = re.compile(r"^(?i:prepared|reviewed|approved) (?i:by)\s*:? ((?:[^\W\d_a-z][^\W\d_]*(?:[.'’-][^\W\d_]+)*\.?)"
                       r"(?: [^\W\d_a-z][^\W\d_]*(?:[.'’-][^\W\d_]+)*\.?){0,2})$")
 _ABOUT_STATUS = re.compile(r"\bstatus|\bscope\b|\bboundary\b|\bexclu|\binclu|\blegend\b|=")

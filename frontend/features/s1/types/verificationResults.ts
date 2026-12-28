@@ -250,4 +250,8 @@ export interface ResultLine {
    * panel shows no Consolidated share column or Consolidated step rather than an assumed 100%.
    */
   noBoundaryShare?: boolean;
+  /** Live results: how many calculation lines behind this row have a figure. */
+  calculatedLines?: number;
+  /** Live results: how many of those differ, by the rule of the line table (``differs``). */
+  differingLines?: number;
 }
