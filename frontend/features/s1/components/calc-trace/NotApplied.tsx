@@ -32,8 +32,11 @@ function figure(value: AutomaticFigure | undefined, choice?: TraceChoice): strin
 
 /** "Your edit was not applied: <why>", or for a stale one what the automatic value was and is. */
 export function notAppliedText(entry: DecisionEntry, choice?: TraceChoice): string {
-  if (entry.reason === "stale") {
-    return `Your edit was made when the automatic value was ${figure(entry.automatic_then, choice)}; it's now ${figure(entry.automatic_now, choice)}, so it wasn't applied.`;
+  const [then, now] = [figure(entry.automatic_then, choice), figure(entry.automatic_now, choice)];
+  // A GWP says which set changed, and a number that is the same did not change: both are in the server's own sentence.
+  const worded = Boolean(entry.message) && (entry.id.startsWith("gwp.") || then === now);
+  if (entry.reason === "stale" && !worded) {
+    return `Your edit was made when the automatic value was ${then}; it's now ${now}, so it wasn't applied.`;
   }
   const why = (entry.message ?? entry.reason ?? "").replace(/^Not applied:\s*/i, "").trim();
   return `Your edit was not applied${why ? `: ${why}` : "."}`;

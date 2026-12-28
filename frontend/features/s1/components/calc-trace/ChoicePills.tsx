@@ -64,6 +64,7 @@ export function ChoicePills({
           ariaLabel={choice.label}
           value={shown}
           disabled={!editable || Boolean(actions?.busy)}
+          descriptionInTrigger={choice.id !== "ef_source"} // why the source has no factor is said in the panel's note, and in the list
           onChange={(id) => {
             const option = choice.options.find((o) => o.id === id);
             if (option) pick(option);

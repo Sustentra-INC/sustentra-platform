@@ -153,6 +153,7 @@ export interface RecalcNeedsInput {
     | "fuel_line"
     | "mobile"
     | "refrigerant_gwp"
+    | "refrigerant_gwp_not_used"
     | "vehicle_group"
     | "refrigerant_record"
     | "steam_heat_content"
@@ -167,6 +168,10 @@ export interface RecalcNeedsInput {
   /** grid_region and steam_heat_content: what the facility is shown as. `key` is what the answer is saved under. */
   facility?: string;
   message?: string;
+  /** A refrigerant_gwp item: the GWP is asked because the reference data has none. */
+  not_in_reference?: boolean;
+  /** The record's document, on an item about one record. */
+  document_id?: string;
   /** possible_double_count: the finding's short label, id, trigger and documents (absent from an older backend). */
   title?: string;
   finding_id?: string;
@@ -192,6 +197,7 @@ export type ExcludedReason =
   | "duplicate"
   | "superseded"
   | "montreal_protocol_gas"
+  | "outside_seven_gases"
   | "purchased_cooling_not_calculated"
   | "not_on_a_calculation_line";
 
@@ -200,6 +206,7 @@ const EXCLUDED_LABEL: Record<ExcludedReason, string> = {
   duplicate: "marked as a duplicate",
   superseded: "superseded by a newer document",
   montreal_protocol_gas: "a CFC or HCFC, which Scope 1 leaves out",
+  outside_seven_gases: "not one of the seven gases",
   purchased_cooling_not_calculated: "purchased cooling, which is not calculated yet",
   not_on_a_calculation_line: "not on a calculation line",
 };
@@ -210,7 +217,7 @@ export interface ExcludedRecord {
   canonical_type_id: string;
   period: string;
   reason: ExcludedReason;
-  /** Refrigerant left out as a Montreal Protocol gas. */
+  /** The refrigerant left out as a Montreal Protocol gas, or as none of the seven gases. */
   gas?: string;
 }
 
@@ -226,6 +233,9 @@ export function leftOutMessage(item: { record: string; period: string; reason: E
   if (reason === "montreal_protocol_gas") {
     return `${item.record}: ${item.gas ?? "the refrigerant"} is a CFC or HCFC (a Montreal Protocol gas). The GHG ` +
       "Protocol reports these outside Scope 1, so it is not counted.";
+  }
+  if (reason === "outside_seven_gases") {
+    return `${item.record}: ${item.gas ?? "the refrigerant"} is not one of the seven gases, so it is not counted.`;
   }
   if (reason === "purchased_cooling_not_calculated") {
     return `${item.record}: purchased cooling (chilled water) is not calculated yet. The 2025 GHG Emission Factors Hub has no ` +
@@ -265,6 +275,8 @@ export interface CalcQuantity {
 }
 
 export interface CalcLineStep2 {
+  /** A stationary line that mixes units or fuels: one conversion each, the first being this one. */
+  runs?: { activity: { quantity: number; unit: string }; from_unit: string; to_unit: string; factor: number; result: { quantity: number; unit: string } }[];
   from_unit: string;
   to_unit: string;
   /** 1 when the unit needs no conversion. */
@@ -280,7 +292,7 @@ export interface CalcLineStep2 {
 
 /** The backend's verdict on a line's difference against the tolerance. */
 /** `awaiting_review`: no recomputed total yet (nothing accepted on the line, or a Methodology choice awaits Accept). */
-export type CalcLineStatus = "within" | "above" | "not_reported" | "awaiting_review";
+export type CalcLineStatus = "within" | "above" | "not_reported" | "awaiting_review" | "negative_activity_total" | "no_factor_in_source";
 
 export interface CalcLineGas {
   gas: CalcGas;
@@ -306,6 +318,8 @@ export interface CalcLineResults {
   /** Sum times the consolidated share. Null as `sum_co2e_t`. */
   total_co2e_t: number | null;
   biogenic_co2_t: number;
+  /** A stationary line only: each gas after the consolidated share. Null while the figures wait. */
+  share_adjusted?: { mass_t: Record<CalcGas, number | null>; co2e_t: Record<CalcGas, number | null>; biogenic_co2_t: number | null } | null;
   company_total_co2e_t?: number | null;
   company_gas_co2e_t?: Record<CalcGas, number | null> | null;
   difference_to_company_t?: number | null;
@@ -331,6 +345,10 @@ export interface CalcLineStep1Row {
   quality?: RecordQualityFlag[];
   /** True when the record has no accepted service period. The server decides; the page never works it out. */
   date_missing?: boolean;
+  /** Whether the record is added or subtracted at its size. */
+  operator?: "+" | "−";
+  /** The calculation of the line the record is in (`step1.runs[].run`); null when it is in none. */
+  run?: number | null;
 }
 
 /** The company's side of a line: its annual activity run through the same steps and factors. */
@@ -355,9 +373,15 @@ export interface CalculationLine {
   /** The facility or vehicle group. */
   label: string;
   facility_id: string | null;
-  consolidated_share_pct: number;
+  /** Null for a facility with no share entered yet: its share-adjusted figures are null too. */
+  consolidated_share_pct: number | null;
+  /** Where the share comes from; "entered" when a reviewer typed it on this line (it is then not the company's share). */
+  consolidated_share_source?: { kind: string };
+  /** A line whose records add up to 0 or less is served without `method`, `step2` and `step3`, with `results` null and a
+   *  Step 1 total that can have no quantity: check them before reading a line that may be one. */
   method: { route: string; equations: Partial<Record<CalcGas, string>> };
-  step1: { rows: CalcLineStep1Row[]; total: CalcQuantity };
+  /** `runs`: the line's calculations, one per fuel or unit; `calculated` is false for one that could not be worked. */
+  step1: { rows: CalcLineStep1Row[]; total: CalcQuantity; runs?: { run: number; calculated: boolean }[] };
   step2: CalcLineStep2;
   step3: { gases: CalcLineGas[] };
   results: CalcLineResults;
@@ -377,6 +401,8 @@ export interface CalculationLine {
   share_unmapped?: boolean;
   recomputed_awaiting?: { reason: string; awaiting: string[]; message: string };
   flags: string[];
+  /** The parts of the line that could not be calculated. `no_factor`: the accepted source has no factor for it. */
+  failed_runs?: CalcLineFailedRun[];
   /** Reviewer decisions on this line's working that were applied or not (only when it has decisions). */
   decisions?: LineDecisions;
   /**
@@ -390,6 +416,13 @@ export interface CalculationLine {
    *  steps, and `records` (how many records it holds). Use `isLockedLine` before reading anything else. */
   locked?: boolean;
   records?: number;
+}
+
+export interface CalcLineFailedRun {
+  /** The reason alone, and the reason with the fuel and unit it is about in front. */
+  why: string;
+  message: string;
+  no_factor?: boolean;
 }
 
 /** A calculation line whose category is not in scope for this engagement: a stub with no numbers to read. */
@@ -751,7 +784,8 @@ export interface RollupCategory {
     string,
     {
       /** `co2e_t` is null when the accepted GWP set cannot split the blend; `unsplit_co2e_t` then counts it. */
-      groups: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+      /** Both are null for a refrigerant whose make-up is unknown (HFCs and PFCs). */
+      groups: Partial<Record<GasGroup, { mass_t: number | null; co2e_t: number | null }>>;
       flags: string[];
       excluded: GasAmount;
       unsplit_co2e_t?: number;
@@ -798,7 +832,7 @@ export interface RollupNode {
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
   /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
-  gases?: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+  gases?: Partial<Record<GasGroup, { mass_t: number | null; co2e_t: number | null }>>;
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];
@@ -870,6 +904,11 @@ export function efSourceRows(result: Pick<Recalculation, "ef_sources_used">): { 
     label: `Emission factors, ${names[key]}`,
     value: (scopes[key] ?? []).map((s) => s.label).join("; ") || "Not calculated",
   }));
+}
+
+/** The GWP set in Claire's words ("IPCC AR6"); null while none is accepted. */
+export function gwpSetName(result: Pick<Recalculation, "gwp_set">): string | null {
+  return result.gwp_set ? `IPCC ${result.gwp_set}` : null;
 }
 
 export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): string {
@@ -1671,12 +1710,19 @@ function refrigerantRule(result: Recalculation): CoverageRule {
   const category = result.categories.fugitive_refrigerants ?? null;
   const waiting = awaitingFor(result, "CT-S1-REFRSVC");
   const gwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp");
+  const unusedGwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp_not_used");
   const amounts = result.needs_input.filter((n) => n.kind === "quantity" && /refrigerant|equipment_capacity/.test(n.key ?? ""));
+  const unlisted = gwps.filter((g) => g.not_in_reference);
+  const otherGwps = gwps.filter((g) => !g.not_in_reference);
   const hcfcs = (result.excluded ?? []).filter((e) => e.reason === "montreal_protocol_gas");
-  const hcfcNote = hcfcs.length
+  const others = (result.excluded ?? []).filter((e) => e.reason === "outside_seven_gases");
+  const mixed = result.needs_input.filter((n) => n.kind === "refrigerant_record" && !n.document_id);
+  const hcfcNote = (hcfcs.length
     ? ` ${hcfcs.length} record(s) of CFCs or HCFCs (${listed(hcfcs.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
-    : "";
-  if (waiting.length || gwps.length || amounts.length) {
+    : "") + (others.length
+    ? ` ${others.length} record(s) of gases outside the seven (${listed(others.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
+    : "");
+  if (waiting.length || gwps.length || amounts.length || unusedGwps.length || mixed.length) {
     return {
       ...base,
       status: "inputs_missing",
@@ -1685,9 +1731,10 @@ function refrigerantRule(result: Recalculation): CoverageRule {
       reason: [
         category ? `Recalculated so far: ${category.lines.map((l) => l.key).join(", ")}` : "",
         waiting.length ? `${count(waiting.length, "record")} awaiting review (${listed(waiting)})` : "",
-        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
+        unlisted.length ? `GWP needed for ${listed(unlisted.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
+        otherGwps.length ? `GWP needed for ${listed(otherGwps.map((g) => g.key ?? ""))}` : "",
         amounts.length ? amounts.map((a) => a.message).join(" ") : "",
-      ].filter(Boolean).join(". ") + "." + hcfcNote,
+      ].filter(Boolean).join(". ") + "." + [...mixed, ...unusedGwps].map((n) => ` ${n.message}`).join("") + hcfcNote,
     };
   }
   if (category) {
@@ -1699,7 +1746,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
     };
   }
   const leftOut = (result.excluded ?? []).filter(
-    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && e.reason !== "montreal_protocol_gas"
+    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && e.reason !== "montreal_protocol_gas" && e.reason !== "outside_seven_gases"
   );
   const nothing = nothingCounted(result, REFRIGERANT_SCOPE, "refrigerant", leftOut);
   return { ...base, ...nothing, reason: `${nothing.reason}${hcfcNote}` };

@@ -3,8 +3,8 @@
 Claire's list, exactly (the labels are hers; the factors are the conversion table's exact ones, so metric tons to short
 tons is 1000 / 907.18474 = 1.1023113..., which her label rounds to 1.10231):
 
-    No conversion × 1 | therms → mmBtu × 0.1 | dekatherms → mmBtu × 1 | CCF → scf × 100 | Mcf → scf × 1,000
-    pounds → short tons × 0.0005 | metric tons → short tons × 1.10231
+    No conversion · × 1 | therms → mmBtu · × 0.1 | dekatherms → mmBtu · × 1 | CCF → scf · × 100 | Mcf → scf · × 1,000
+    pounds → short tons · × 0.0005 | metric tons → short tons · × 1.10231
 
 A line offers only the conversions valid for its activity data unit, plus "No conversion" when the unit is already one the
 emission factors come in. Each option says whether its result unit has a factor in the line's emission factor source
@@ -27,15 +27,15 @@ from backend.app.services.calc_trace.model import Choice, ChoiceOption
 
 CHOICE_ID = "unit_conversion"
 NONE = "none"
-NONE_LABEL = "No conversion × 1"
+NONE_LABEL = "No conversion · × 1"
 # (id, label, from unit, to unit)
 CONVERSIONS = (
-    ("therm_to_mmbtu", "therms → mmBtu × 0.1", "therm", "MMBtu"),
-    ("dth_to_mmbtu", "dekatherms → mmBtu × 1", "Dth", "MMBtu"),
-    ("ccf_to_scf", "CCF → scf × 100", "ccf", "scf"),
-    ("mcf_to_scf", "Mcf → scf × 1,000", "Mcf", "scf"),
-    ("lb_to_short_ton", "pounds → short tons × 0.0005", "lb", "short_ton"),
-    ("metric_ton_to_short_ton", "metric tons → short tons × 1.10231", "metric_ton", "short_ton"),
+    ("therm_to_mmbtu", "therms → mmBtu · × 0.1", "therm", "MMBtu"),
+    ("dth_to_mmbtu", "dekatherms → mmBtu · × 1", "Dth", "MMBtu"),
+    ("ccf_to_scf", "CCF → scf · × 100", "ccf", "scf"),
+    ("mcf_to_scf", "Mcf → scf · × 1,000", "Mcf", "scf"),
+    ("lb_to_short_ton", "pounds → short tons · × 0.0005", "lb", "short_ton"),
+    ("metric_ton_to_short_ton", "metric tons → short tons · × 1.10231", "metric_ton", "short_ton"),
 )
 IDS = frozenset({NONE, *(c[0] for c in CONVERSIONS)})
 LABELS = {NONE: NONE_LABEL, **{c[0]: c[1] for c in CONVERSIONS}}

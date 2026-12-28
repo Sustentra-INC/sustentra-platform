@@ -19,7 +19,7 @@ from backend.app.services.request_service import Actor
 from backend.app.services.review_field import ReviewInvalid
 from backend.tests.services.calc_trace.recalc_scenarios import run
 from backend.tests.services.calc_trace.test_calc_trace_decisions import block, event, line_of
-from backend.tests.services.test_calculation_lines import GAS_KC
+from backend.tests.services.test_calculation_lines import GAS_KC, GAS_STL
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
@@ -119,14 +119,62 @@ def test_the_first_record_can_be_subtracted_too() -> None:
     assert rows_of(trace)[JAN]["operator"] == "−"
 
 
-def test_a_minus_that_takes_the_line_to_zero_or_below_shows_no_figure_and_the_records_stay() -> None:
+def test_a_minus_that_takes_the_line_to_zero_or_below_shows_its_working_and_counts_nowhere() -> None:
     for jan, feb in ((5000, 5000), (5000, 9000)):  # 0 and −4,000
         line = line_of(run(store(jan=jan, feb=feb), line_decisions=[switch(FEB, "−")]), GAS_KC)
         assert line["results"] is None and "negative_activity_total" in line["flags"]
         assert [r["quantity"] for r in line["step1"]["rows"]] == [jan, feb]  # the records can still be found
+        trace = line["trace"]
+        jsonschema.validate(trace, SCHEMA)
+        assert block(trace, "activity")["recomputed"]["result"]["value"] == jan - feb
+        per_unit = total_of(run(store(jan=jan, feb=feb))) / (jan + feb)
+        assert trace["result"]["recomputed"] == pytest.approx((jan - feb) * per_unit, abs=1e-9)
+        assert rows_of(trace)[FEB]["operator"] == "−"
     after = run(store(jan=5000, feb=5000), line_decisions=[switch(FEB, "−")])
     assert after["categories"]["stationary_combustion"] is None or not after["categories"]["stationary_combustion"].get(
         "total_co2e")
+
+
+def test_a_line_with_one_record_can_be_marked_a_credit_and_set_back() -> None:
+    one = FakeStore()
+    one.add_document("FEB", "CT-S1-FUELQTY", [_gas_record(5000, "2025-02-01", "2025-02-28")])
+    default = run(one)
+    credit = run(one, line_decisions=[switch(FEB, "−")])
+    trace = line_of(credit, GAS_KC)["trace"]
+    assert trace["result"]["recomputed"] == pytest.approx(-total_of(default), rel=1e-12)
+    # the working is what the undo works on: the record and its switch are there, and no scope figure moved below 0
+    assert rows_of(trace)[FEB]["operator"] == "−"
+    assert not credit["categories"]["stationary_combustion"]
+    undone = run(one, line_decisions=[event(GAS_KC, operator_stream(FEB), "pending", None)])
+    assert total_of(undone) == total_of(default) and undone["categories"] == default["categories"]
+
+
+def test_a_record_that_is_a_credit_on_its_own_opens_with_its_working() -> None:
+    one = FakeStore()
+    one.add_document("FEB", "CT-S1-FUELQTY", [_gas_record(-5000, "2025-02-01", "2025-02-28")])
+    line = line_of(run(one), GAS_KC)
+    assert line["results"] is None and line["trace"]["result"]["recomputed"] < 0
+    assert rows_of(line["trace"])[FEB]["operator"] == "−"
+    assert total_of(run(one, line_decisions=[switch(FEB, "+")])) > 0
+
+
+def test_a_net_credit_line_leaves_the_other_lines_shares_and_decisions_working() -> None:
+    """It used to stop the category's consolidated share, and every other line's decision, from being counted."""
+
+    both = store()
+    both.add_document("STL", "CT-S1-FUELQTY", [_gas_record(200, "2025-01-01", "2025-01-31", plant="St Louis Plant")])
+    credit = [switch(JAN, "−")]  # Kansas City nets to −35,000
+    shares = {"fac-kc01": 100.0, GAS_STL.rsplit(":", 1)[1]: 50.0}
+    result = run(both, line_decisions=credit, consolidated_shares=shares)
+    stl = line_of(result, GAS_STL)
+    assert stl["consolidated_share_pct"] == 50.0
+    assert result["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
+        stl["results"]["sum_co2e_t"] / 2, rel=1e-12)
+    edited = run(both, line_decisions=[*credit, event(GAS_STL, "input|activity.total|recomputed", "edited", 400, "MMBtu")],
+                 consolidated_shares=shares)
+    assert line_of(edited, GAS_STL)["decisions"]["not_applied"] == []
+    assert edited["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
+        stl["results"]["sum_co2e_t"], rel=1e-12)
 
 
 def test_the_ascii_hyphen_is_read_as_minus_and_a_plus_switches_a_negative_record_back_to_its_size() -> None:

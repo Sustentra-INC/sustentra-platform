@@ -1103,3 +1103,24 @@ def test_refrigerant_amounts_in_kilograms_and_pounds_add_up_exactly() -> None:
                   _refrigerant("R-410A", "2025-05-09", added=10, unit="kg")])
     assert mixed == pytest.approx(all_lb, rel=1e-12)
     assert mixed == pytest.approx((12.5 * LB + 10 / 1000) * 1924)
+
+
+def test_the_records_of_a_total_put_on_another_facility_carry_that_facilitys_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A finding about them is signed with the id: with the first facility's, a resolution would hold for the wrong site."""
+
+    from types import SimpleNamespace
+
+    from backend.app.services import calculation_lines
+    from backend.app.services.data_quality_checks import EvidenceRecord
+
+    def seen(site: str, facility: str) -> EvidenceRecord:
+        return EvidenceRecord(category="stationary_combustion", document_id="D", file_name="D.pdf", label="D.pdf", facility=facility, site=site,
+                              item=None, account=None, start=None, end=None, amounts=(1.0,), unit="MMBtu", periodic=True)
+
+    service = _service(FakeStore())
+    monkeypatch.setattr(service, "_evidence_record", lambda part: part)
+    monkeypatch.setattr(calculation_lines, "corrected_dates", lambda total: None)
+    for status, expected in (("edited", ("B", "Reno")), ("accepted", ("A", "Kent"))):
+        total = SimpleNamespace(parts=[seen("A", "Kent")], fields={"facility_name": SimpleNamespace(status=status)})
+        [one] = service._counted_through(total, seen("B", "Reno"))  # type: ignore[arg-type]
+        assert (one.site, one.facility) == expected

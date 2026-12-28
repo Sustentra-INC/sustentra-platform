@@ -467,7 +467,8 @@ STAGING = json.loads((Path(__file__).parent / "fixtures" / "fugitive_no_decision
 @pytest.mark.parametrize("name", sorted(STAGING["stores"]))
 def test_with_no_decision_every_total_is_what_staging_recorded(name: str) -> None:
     """``fixtures/fugitive_no_decision_staging.json`` was recorded by running these stores on origin/staging's code
-    (before C5): with no decision, every category and every fugitive line's results are the same, bit for bit."""
+    (before C5): with no decision, every category and every fugitive line's results are the same, bit for bit.
+    ``r448a`` was recorded again under PRO-126, which counts its HFCs without waiting for the HFO GWPs."""
 
     from backend.tests.services.calc_trace.test_calc_trace_fugitive import r404a_store, r448a_store
 

@@ -574,6 +574,22 @@ describe("purchased steam billed by weight", () => {
 });
 
 describe("the GWP set is Methodology review's", () => {
+  it("shows a saved GWP that is not counted whatever its set, keeps it on an unchanged save, and clears it", () => {
+    const onSave = vi.fn();
+    const result: Recalculation = { ...RESULT, gwp_set: "AR6",
+      needs_input: [{ kind: "refrigerant_gwp_not_used", key: "R-402A", message: "The R-402A GWP you entered is not counted." }] };
+    const settings = { refrigerant_gwps: { "R-402A": { value: 2989, gwp_set: "AR4" } } };
+    render(<RecalculationInputs result={result} reference={REFERENCE} settings={settings} saving={false} error={null} onSave={onSave} />);
+    const input = within(screen.getByText("R-402A").closest("label")!).getByRole("textbox") as HTMLInputElement;
+    expect(input.value).toBe("2989");
+    expect(screen.queryByText(/not in the reference data/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining(settings));
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ refrigerant_gwps: {} }));
+  });
+
   it("keeps a GWP entered under another set, or without one, as it was, and shows only the active set's", () => {
     const onSave = vi.fn();
     const result: Recalculation = { ...RESULT, gwp_set: "AR6", gwp_label: "AR6 · 100-year (Methodology review)",

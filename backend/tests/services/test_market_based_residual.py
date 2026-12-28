@@ -367,18 +367,18 @@ def test_an_unsplit_blend_says_it_counts_only_where_the_total_has_a_figure(s1: t
                                                                            counts: bool) -> None:
     store = mixed_store()
     store.add_document("REF", "CT-S1-REFRSVC", [
-        {**_refrigerant("R-508A", "2025-01-22", added=45), "facility_name": (KC["name"], None)}])
+        {**_refrigerant("R-454B", "2025-01-22", added=45), "facility_name": (KC["name"], None)}])
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
                   "methodology_gwp": gwp_accepted("AR4"), "methodology_ef_sources": ef_accepted(s1=s1),
                   "settings": {"facilities": [KC, STL], "recalculation": {
                       "grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD],
-                      "refrigerant_gwps": {"R-508A": {"value": 13000, "gwp_set": "AR4"}}}}}
+                      "refrigerant_gwps": {"R-454B": {"value": 500, "gwp_set": "AR4"}}}}}
     response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
     book = load_workbook(BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=response,
                                                 register={}, items=[], exported_by="x")))
     text = " ".join(str(cell) for name in ("Roll-up", "Categories")
                     for row in book[name].iter_rows(values_only=True) for cell in row if cell)
-    assert "so CO₂e is not split by gas." in text
+    assert "so its split into the seven gases is open." in text
     assert ("It still counts in the totals." in text) is counts
 
 

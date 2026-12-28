@@ -37,7 +37,7 @@ def test_ar4_data_file_holds_only_those_gases_with_a_citation() -> None:
 
 def test_a_gas_ar4_does_not_cover_is_still_refused() -> None:
     with pytest.raises(EmissionFactorNotFoundError):
-        default_emission_factor_reference().gwp("SF6", "AR4")
+        default_emission_factor_reference().gwp("HFC-245cb", "AR4")  # blank in the document
 
 
 def test_there_is_one_list_of_gwp_sets() -> None:

@@ -43,7 +43,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from backend.app.services.facility_identifiers import same_number
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -90,6 +90,16 @@ class EvidenceRecord:
     count_state: str = "in_full"
     site: str = ""  # the facility's id when it is in the list: a resolution holds whatever the facility is called later
     not_counted_reason: str | None = None  # "off_line" | "held" | "no_figure" | "other"
+    # The record is counted in its document's accepted total and the reviewer corrected the total's dates: the dates this
+    # record then has. What the period checks (missing months, outside or across the period, no period) read; the
+    # duplicate and overlap checks compare what the documents say.
+    corrected: tuple[date | None, date | None] | None = None
+
+
+def _as_corrected(record: EvidenceRecord) -> EvidenceRecord:
+    if record.corrected is None:
+        return record
+    return replace(record, start=record.corrected[0], end=record.corrected[1], date_missing=False)
 
 
 def _key(record: EvidenceRecord) -> str:
@@ -199,7 +209,7 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
     out: list[dict[str, Any]] = []
     total_days = (period[1] - period[0]).days + 1
     for records in groups.values():
-        spans = sorted(s for s in (_span(r) for r in records) if s is not None)
+        spans = sorted(s for s in (_span(_as_corrected(r)) for r in records) if s is not None)
         clipped = [(max(a, period[0]), min(b, period[1])) for a, b in spans if b >= period[0] and a <= period[1]]
         if not clipped:
             continue  # nothing inside the period: listed as outside the reporting period instead
@@ -723,6 +733,19 @@ def flags_by_record(findings: list[dict[str, Any]]) -> dict[str, list[dict[str, 
     return dict(out)
 
 
+def flags_of(flags: dict[str, list[dict[str, Any]]], keys: list[str]) -> list[dict[str, Any]]:
+    """The flags of one row: a record's own (one key), or for a document's accepted total those of every record it
+    counts, each finding once."""
+
+    if len(keys) == 1:
+        return flags.get(keys[0], [])
+    out: dict[str, dict[str, Any]] = {}
+    for key in keys:
+        for flag in flags.get(key, []):
+            out.setdefault(flag["finding_id"], flag)
+    return list(out.values())
+
+
 def open_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One ``needs_input`` entry per unresolved possible duplicate: its category is never shown as complete."""
 
@@ -739,6 +762,7 @@ _NOT_COUNTED_WHY = {
     "held": "it is held until a reviewer decides",
     "no_figure": "its calculation line has no figure",
     "montreal_gas": "it is a CFC or HCFC (Montreal Protocol gas), reported outside Scope 1",
+    "outside_seven_gas": "it is not one of the seven gases, so it is not counted in Scope 1",
 }
 
 
@@ -771,7 +795,7 @@ LEGACY_OUTSIDE_PERIOD = "outside_period_counted"  # its id before 4 Dec 2026: re
 def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     dated: dict[tuple[str, str, str | None], list[tuple[EvidenceRecord, tuple[date, date]]]] = {}
-    for record in records:
+    for record in map(_as_corrected, records):
         counting = _counting(record)
         detail = _counted_detail(record)
         if not record.periodic:

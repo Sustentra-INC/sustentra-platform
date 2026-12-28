@@ -671,7 +671,7 @@ def test_a_lock_timeout_is_a_409_busy_try_again_on_both_paths(env: dict[str, Any
     monkeypatch.setattr(service, "accept_document", timed_out)
     response = _post(env, "D")
     assert response.status_code == 409 and response.json() == {"detail": "busy_try_again"}
-    monkeypatch.setattr(service, "submit_decision", timed_out)
+    monkeypatch.setattr(service, "submit_locked", timed_out)
     item = _bill("D")[0]
     keys = ("candidate_id", "evidence_id", "document_id", "field_name", "display_label", "normalized_value", "unit",
             "confidence", "source_reference", "validation_flags")

@@ -153,3 +153,15 @@ describe("the inputs with no other screen", () => {
     expect((screen.getByLabelText("Steam heat content: Kent") as HTMLInputElement).disabled).toBe(true);
   });
 });
+
+describe("a refrigerant GWP that was entered and is not counted", () => {
+  it("is shown whatever set it was saved under, matched ignoring case, and can be cleared", async () => {
+    const saved: RecalculationSettings[] = [];
+    const needs = [{ kind: "refrigerant_gwp_not_used", key: "R-402A", message: "not counted" } as RecalcNeedsInput];
+    render(<Harness needs={needs} start={{ refrigerant_gwps: { "r-402a": { value: 2989, gwp_set: "AR4" } } }} saved={saved} />);
+    expect((screen.getByLabelText("GWP of r-402a") as HTMLInputElement).value).toBe("2989");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].refrigerant_gwps).toEqual({});
+  });
+});
