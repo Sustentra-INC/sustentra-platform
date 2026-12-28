@@ -456,6 +456,9 @@ export function ExtractionReview({
               // The machine's original stays visible beside the change.
               originalValue: x.originalValue ?? x.value,
               originalAs: x.originalAs ?? (x.originalValue ? undefined : shown(x)),
+              // A Correct over a highlight leaves nothing to take back: the highlight is no longer the last word. A value
+              // added by hand is taken back whole, its corrections with it.
+              addedDecisionId: x.addedByHand ? x.addedDecisionId : undefined,
               value: next.value,
               unit: next.unit,
               asPrinted: undefined,
@@ -1450,7 +1453,8 @@ function ValueCard({
     >
       <div className="s1-xr-card__top">
         <span className="s1-xr-what">{v.whatItIs}</span>
-        <span className="s1-xr-period">{readablePeriod(v.period)}</span>
+        {/* The record's own period; a card read for records of different periods keeps the document's. */}
+        <span className="s1-xr-period">{readablePeriod((vs.every((x) => x.recordPeriod === v.recordPeriod) ? v.recordPeriod : undefined) ?? v.period)}</span>
         {done ? <span className={`s1-xr-badge s1-xr-badge--${v.reviewState}`}>{stateLabel}</span> : null}
       </div>
       <div className="s1-xr-card__value">
@@ -1520,10 +1524,16 @@ function ValueCard({
                   </span>
                 )}
                 <span className="s1-xr-rec__act">
-                  {r.kind === "machine" ? `${v.ai?.suggested ? AI_VALUE.readBy : "System read"} · ${v.documentType}, page ${v.page}` : `${r.actor} · ${recordAction(r, askById)}`}
+                  {r.kind !== "machine"
+                    ? `${r.actor} · ${recordAction(r, askById)}`
+                    : v.addedByHand
+                      ? // Nothing read it: a page only where the reviewer placed it.
+                        `Entered by the reviewer · ${v.documentType}${v.span || v.anchor ? `, page ${v.page}` : ""}`
+                      : `${v.ai?.suggested ? AI_VALUE.readBy : "System read"} · ${v.documentType}, page ${v.page}`}
                 </span>
                 {r.reason ? <span className="s1-muted"> · {r.reason}</span> : null}
-                <span className="s1-muted s1-xr-rec__at">{formatTime(r.at)}</span>
+                {/* A hand-added value's first line has no time of its own: the one it carries is the document's. */}
+                {r.kind === "machine" && v.addedByHand ? null : <span className="s1-muted s1-xr-rec__at">{formatTime(r.at)}</span>}
               </div>
             ))}
           </div>
@@ -2068,7 +2078,7 @@ export function cardProvenance(v: ReviewValue, ask: Ask | null) {
     return v.originalValue ? (
       <ProvenanceLabel source="human" action="corrected" by={by} at={at} detail={wasText(v)} />
     ) : (
-      <ProvenanceLabel source="human" action="keyed" by={by} at={at} detail={`highlighted on page ${v.page}`} />
+      <ProvenanceLabel source="human" action="keyed" by={by} at={at} detail={v.span || v.anchor || v.docAnchor ? `highlighted on page ${v.page}` : undefined} />
     );
   }
   if (v.reviewState === "rejected") return <ProvenanceLabel source="human" action="rejected" by={by} at={at} />;
