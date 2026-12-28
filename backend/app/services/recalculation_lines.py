@@ -876,6 +876,8 @@ class _Builder:
             self._decide(family, out, bucket, primary, sub, {**before, **shared})
             if self.with_traces or new:
                 self._by_part(family, out, bucket, subs, before, new)
+            elif said := out.get("decisions"):
+                out["decisions"] = {**said, "not_applied": parts.enter_again(said["not_applied"])}
             return out
         others: dict[str, Any] = {}
         if new and bucket.contribs:  # one part: its own records only, under the line's plain names
@@ -1082,6 +1084,7 @@ class _Builder:
         before: list[tuple[tuple[str, ...], dict[str, float], float]] = []
         for index, (sub, line, decided) in enumerate(worked):
             figures = decided.figures
+            automatic = float(line["step2"]["result"]["quantity"])  # before the part's decisions are written
             if figures is not None:
                 DecidedLine(line, family, sub, float(line["step2"]["result"]["quantity"]), decided, figures,
                             source=self.line_source(bucket)[0]).write(self.tolerance)
@@ -1098,7 +1101,7 @@ class _Builder:
                           "share": float(line["consolidated_share_pct"]),
                           "biogenic_co2_t": float(results.get("biogenic_co2_t") or 0.0),
                           "biogenic_before": held[sub][1], "rows": rows, "applied": mine})
-            before.append((sub, held[sub][0], float(out["step2"]["runs"][index]["result"]["quantity"])))
+            before.append((sub, held[sub][0], automatic))
             lines.append(line)
         results = [ln["results"] for ln in lines]
 
@@ -1126,14 +1129,14 @@ class _Builder:
         def finish(whole: dict[str, Any]) -> None:
             gases: list[dict[str, Any]] = []
             for index, line in enumerate(lines):
-                for step, key in (("step1", "total"), ("step2", "result")):
-                    own = whole[step]["runs"][index]
-                    own[key] = {**own[key], "quantity": line[step][key]["quantity"]}
-                first = whole["step1"]["runs"][index]
-                if "activity" in whole["step2"]["runs"][index]:
-                    whole["step2"]["runs"][index]["activity"] = {
-                        **whole["step2"]["runs"][index]["activity"], "quantity": first["total"]["quantity"]}
-                whole["step2"]["runs"][index]["factor"] = line["step2"]["factor"]
+                own = whole["step1"]["runs"][index]
+                own["total"] = {**own["total"], "quantity": line["step1"]["total"]["quantity"]}
+                if "runs" in whole["step2"]:  # a mobile line of two fuels in one unit has one conversion
+                    own = whole["step2"]["runs"][index]
+                    own["result"] = {**own["result"], "quantity": line["step2"]["result"]["quantity"]}
+                    own["activity"] = {**own["activity"],
+                                       "quantity": whole["step1"]["runs"][index]["total"]["quantity"]}
+                    own["factor"] = line["step2"]["factor"]
                 gases.extend(line["step3"]["gases"])
                 if any(str(e.get("id", "")).startswith("equation:") for e in given[index]["applied"]):  # a chosen one
                     whole["method"]["equations"].update(line["method"]["equations"])

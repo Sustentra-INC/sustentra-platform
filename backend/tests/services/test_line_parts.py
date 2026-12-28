@@ -9,9 +9,11 @@ import pytest
 from backend.app.services.calc_trace import parts
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.methodology_gate_support import ef_accepted
+from backend.tests.services import test_golden_pro97 as world
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event, line_of
 from backend.tests.services.test_calculation_lines import KC, STL, _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+from backend.tests.services.test_vehicle_data import _record
 
 CFR = "epa_40cfr98_subpart_c"
 OIL = "Distillate Fuel Oil No. 2"
@@ -84,3 +86,33 @@ def test_the_newer_of_the_plain_and_the_parts_own_entry_counts() -> None:
     records = {"input|hhv|recomputed": plain, f"input|hhv{DIST}|recomputed": undone}
     assert parts.records_of(records, (OIL, "gal"))["input|hhv|recomputed"] is undone
     assert parts.records_of(records, ("Kerosene", "gal")) == {}
+
+
+def test_a_mobile_line_of_two_fuels_in_one_unit_takes_each_fuels_factor() -> None:
+    def store(names: str) -> FakeStore:
+        s = FakeStore()
+        for name, fuel, gallons in (("G", "Motor Gasoline", 1000), ("D", "Diesel Fuel", 500)):
+            if name in names:
+                record = _record("d", "kc", gallons, "Medium- and Heavy-Duty Vehicles", 2018, gallons * 10, "mi")
+                s.add_document(name, "CT-S1-MOBFUEL", [{**record, "fuel_type": (fuel, None)}])
+        return s
+
+    def run(names: str, moved: dict | None = None, events: tuple = ()) -> dict:
+        return EngagementRecalculationService(*[store(names)] * 3).recalculate(
+            world._engagement({"facilities": world.FACILITIES}, None), _own, moved or {}, with_traces=True,
+            line_decisions=list(events))
+
+    gasoline, diesel = "s1:mobile:motor-gasoline:company", "s1:mobile:diesel-fuel:company"
+    moved = {"D": {"placements": [{"from": diesel, "to": gasoline}]}}
+    mixed = line_of(run("GD", moved), gasoline)
+    factors = [event(gasoline, f"input|{i}|recomputed", "edited", 9.0, "kg/gal")
+               for i in mixed["trace"]["inputs"] if i.startswith("ef.CO2#")]
+    assert len(factors) == 2
+
+    worked = run("GD", moved, factors)
+    alone = [line_of(run(name, events=[event(key, "input|ef.CO2|recomputed", "edited", 9.0, "kg/gal")]), key)
+             ["results"]["total_co2e_t"] for name, key in (("G", gasoline), ("D", diesel))]
+    line = line_of(worked, gasoline)
+    assert line["results"]["total_co2e_t"] == pytest.approx(sum(alone), rel=1e-12)
+    assert worked["rollup"]["nodes"]["scope1_total"]["co2e_t"] == pytest.approx(sum(alone), rel=1e-12)
+    assert len(line["decisions"]["applied"]) == 2 and line["decisions"]["not_applied"] == []
