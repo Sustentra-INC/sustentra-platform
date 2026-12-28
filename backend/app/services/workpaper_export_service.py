@@ -39,6 +39,7 @@ from openpyxl.utils import get_column_letter
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
 from backend.app.services import ef_source, methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
+from backend.app.services.document_total import COUNTED_IN_TOTAL_LABEL
 from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
 from backend.app.services.reviewed_evidence import add_exact_copies, exact_copies, inherit_for_parts, set_aside_reason, superseded_ids
 
@@ -793,7 +794,8 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
         ["Values rejected by a reviewer", sum(1 for d in decided if d == "rejected")],
         ["Values marked as needing more evidence", sum(1 for d in decided if d == "needs_more_evidence")],
         ["Values not reviewed yet", sum(1 for d in decided if d not in ("accepted", "edited", "rejected",
-                                                                         "needs_more_evidence")
+                                                                         "needs_more_evidence",
+                                                                         COUNTED_IN_TOTAL_LABEL)
                                          and not d.startswith("Suggested by"))],
     ]
 

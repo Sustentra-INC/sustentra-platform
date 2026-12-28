@@ -72,6 +72,7 @@ EVENT_LABELS: dict[str, str] = {
     "review_value_accepted": "Value accepted",
     "review_value_edited": "Value edited",
     "review_value_rejected": "Value rejected",
+    "review_values_counted_in_total": "Counted in the document's total",  # PRO-124
     "review_value_added": "Value added by a reviewer",  # B-1
     "review_value_removed": "Added value removed",  # B-1
     "review_value_more_evidence_requested": "More evidence requested",
@@ -676,6 +677,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                     "review_value_more_evidence_requested": "asked for more evidence for"}[event]
             field = humanize(meta.get("field_name")) or "a value"
             return f"{a} {verb} {field} on {doc()}"
+        case "review_values_counted_in_total":
+            return f"{a} counted {_count(meta.get('count'), 'record')} on {doc()} in the document's total"
         case "review_value_added":
             field = humanize(meta.get("field_name")) or "a value"
             page = meta.get("page")

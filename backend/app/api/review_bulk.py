@@ -27,6 +27,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import DBAPIError
@@ -43,6 +44,7 @@ from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere, is_lock_timeout
 from backend.app.services import calculation_lines as cl
 from backend.app.services import ai_value_check, category_lock, engagement_service, line_fuel, partly_read
+from backend.app.services.document_total import Placing
 from backend.app.services.engagement_recalculation_service import parse_inputs
 from backend.app.services.reviewed_evidence import MOBILE, STATIONARY
 from backend.app.services.review_bulk_service import AI_DISAGREES_REASON, Plan, plan_accept_all
@@ -116,7 +118,7 @@ async def _lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, An
 
 
 async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
-                            document_id: str) -> tuple[Any, list[dict[str, Any]], bool, Any]:
+                            document_id: str) -> tuple[Any, list[dict[str, Any]], bool, Any, Placing]:
     """The document where it stands on the Evidence page (the one definition of set aside and of Block 1), refused
     when accept-all may not touch it, and its extraction results."""
 
@@ -139,7 +141,8 @@ async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: 
         require_evidence(evidence_id, user)
     results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
     return (state, results, _partly_read(state.document, decisions.get(document_id)),
-            _fuel_differs(loaded, state, engagement, service.reference))
+            _fuel_differs(loaded, state, engagement, service.reference),
+            Placing.of(engagement, decisions, lambda: service.reference))
 
 
 def _fuel_differs(loaded: Any, state: Any, engagement: dict[str, Any], ref: Any) -> Any:
@@ -176,13 +179,13 @@ def _fuel_differs(loaded: Any, state: Any, engagement: dict[str, Any], ref: Any)
 
 def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, Any]], user: CurrentUser,
           include_flagged: bool, field_keys: list[str] | None, engagement: dict[str, Any],
-          partly_read_now: bool = False, fuel_differs: Any = None) -> Plan:
+          partly_read_now: bool = False, fuel_differs: Any = None, placing: Placing | None = None) -> Plan:
     # BE-14: a document placed in a locked emission category has nothing accepted in bulk (each value is skipped)
     locked = category_lock.locked_in_slots(engagement.get("settings"), [s.target for s in state.slots]) is not None
     return plan_accept_all(
         results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
         document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None,
-        locked=locked, partly_read=partly_read_now, fuel_differs=fuel_differs,
+        locked=locked, partly_read=partly_read_now, fuel_differs=fuel_differs, placing=placing,
         reference=frozenset(r.record_index for r in cl.reference_records(state.slots, state.records)))
 
 
@@ -229,9 +232,9 @@ async def accept_all_preview(
     the POST's ``expected_count``. Same refusals as the POST. ``field_keys`` is repeated (``?field_keys=a&field_keys=b``)."""
 
     engagement = await _visible_engagement(db, engagement_id, user, writing=False)
-    state, results, partly, fuel_differs = await _checked_document(db, engagement, user, document_id)
+    state, results, partly, fuel_differs, placing = await _checked_document(db, engagement, user, document_id)
     plan = _plan(state, results, reviews_api.current_service().list_by_document(document_id), user,
-                 include_flagged, field_keys, engagement, partly, fuel_differs)
+                 include_flagged, field_keys, engagement, partly, fuel_differs, placing)
     # a value whose record cannot be built is left by the POST as ``invalid``: the preview says so too
     service = reviews_api.current_service()
     records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
@@ -252,7 +255,7 @@ async def accept_all(
 ) -> Any:
     await _visible_engagement(db, engagement_id, user, writing=True)
     engagement = await _lock_engagement(db, engagement_id)
-    state, results, partly, fuel_differs = await _checked_document(db, engagement, user, document_id)
+    state, results, partly, fuel_differs, placing = await _checked_document(db, engagement, user, document_id)
 
     context = AuditContext(
         org_id=org_of(user),
@@ -288,15 +291,17 @@ async def accept_all(
     def plan(decisions: list[dict[str, Any]]) -> Plan:
         # called with the decisions as read under the document's lock
         nonlocal held_ai_disagrees, document_values
-        planned = _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly, fuel_differs)
+        planned = _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly,
+                        fuel_differs, placing)
         held_ai_disagrees = _held(planned.skipped).get(AI_DISAGREES_REASON, 0)
         document_values = planned.values
         return planned
 
     try:
-        records, skipped = reviews_api.current_service().accept_document(
-            document_id, reviewer_id=user.email, org_id=org_of(user), audit=context, plan=plan,
-            summary_for=summary_for, expected_count=body.expected_count)
+        # off the event loop: it waits for the document's lock, and the request that holds it may need the loop to finish
+        records, skipped = await run_in_threadpool(
+            reviews_api.current_service().accept_document, document_id, reviewer_id=user.email, org_id=org_of(user),
+            audit=context, plan=plan, summary_for=summary_for, expected_count=body.expected_count)
     except CountChanged as changed:
         return JSONResponse(status_code=409, content={"detail": "count_changed", "current_count": changed.current})
     except EvidenceOwnedElsewhere:

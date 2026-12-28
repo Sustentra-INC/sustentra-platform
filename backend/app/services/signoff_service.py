@@ -128,7 +128,8 @@ PART_NAMES = {
 # stored before this part existed has no "rules" and counts as the first version ("").
 # "blends-after-pro-112": PRO-117, a missing factor leaves the figure and its totals empty; PRO-112, a stationary line
 # whose accepted records net to 0 or less counts in no total, and a line takes its own GWP, share and conversion; and
-# PRO-126, PRO-127, blends count in the accepted GWP set and Scope 1 has one total. Neither side's own version, so
+# PRO-126, PRO-127, blends count in the accepted GWP set and Scope 1 has one total; with PRO-124, a document's figures counted as one total.
+# Neither side's own version, so
 # sign-offs made between the two read as changed as well. Before all of these, 2026-12-24-full-quantity: every record
 # counts in full, whatever the reporting period.
 CALCULATION_RULES_VERSION = "2026-12-27-blends-after-pro-112"

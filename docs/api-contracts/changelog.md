@@ -30,7 +30,7 @@ No migration, no new route. **This changes numbers on purpose.**
 No migration, no new route or field. **This changes numbers on purpose**: a gas outside the 7 with an entered GWP (ammonia, a hydrocarbon, a single HFO) is no longer counted or given a line, so it is out of `categories.fugitive_refrigerants.total_co2e`, `scope_totals`, `comparisons` and the workpaper's Summary. It is listed in `excluded_records`.
 - A refrigerant whose make-up is unknown, with an entered GWP, now counts in the roll-up too (`gas_split.<gas>.unsplit_co2e_t`). Its HFCs and PFCs are `null` in both `mass_t` and `co2e_t` (gas split, gas nodes, category `gases`, final outputs), and the gas rows carry `reason: "gas_split_unknown"`. The `gas_split_unknown` gap is gone: the totals are no longer open because of it.
 - A blend's component GWPs decided on one line now apply only when every line of that refrigerant gives the same component GWPs, the ones outside the total included; otherwise each is returned in `decisions.not_applied` (`gwp_differs_between_lines`).
-- `CALCULATION_RULES_VERSION` is raised to `2026-12-27-blends-after-pro-112` (it replaces the values named in the PRO-112 and PRO-117 entries): every verification sign-off reads "changed since signing" once (PRO-117, PRO-126, PRO-127).
+- `CALCULATION_RULES_VERSION` is raised to `2026-12-27-blends-after-pro-112` (it replaces the values named in the PRO-112 and PRO-117 entries): every verification sign-off reads "changed since signing" once (PRO-117, PRO-124, PRO-126, PRO-127).
 
 ## A blend counts its HFCs and PFCs in the accepted GWP set (PRO-126, 27 Dec 2026)
 
@@ -126,6 +126,23 @@ No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `docu
 ## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
 
 Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header only; document menus keep it. The tree's "Set aside" fold is called "Excluded documents".
+
+## One record per document: the document's total (27 Dec 2026, PRO-124)
+
+No migration, no AI call. **This changes numbers on purpose**: a document with several usage figures for one facility and one fuel is one record holding their total, once its record is accepted.
+
+- `GET`, `PUT .../record` and `POST .../record/accept`, `/undo-accept`: the record of such a document holds the total and the whole period; records on several facilities or fuels are never added up. New in the answer: `can_undo_accept`, `counted_in_total` (the read's records counted in the accepted total), `version`; `fields.level2`. The `PUT` takes an optional `version`, and Accept an optional body `{ "version" }`: `409 record_out_of_date` with `fields: []` when the document's values changed since.
+- `fuel` is the document's Level 2 (Scope 1 only, `null` for electricity); one shared Reference information list; `distance` is read; a model year is four digits (`422 value_invalid`).
+- Accept is one transaction. The total is saved as decisions of its own (`document_total`), never on a read value, so Undo accept leaves the read's values as they were. A re-read, an added record or a Setup change that alters what was added up ends the accepted total at once; Accept answers `409 record_out_of_date` once with the figures refreshed.
+- A decision on a value counted in an accepted total: `409 {"detail": {"code": "counted_in_total", "message"}}` from the review `PUT` and added values `POST` and `DELETE`; accept-all lists it as `counted_in_total` when `field_keys` names it.
+- Every decision carries `accept_id` and `document_total` (`contracts/review_decision.schema.json`, which also has `accept`, never served). New activity event `review_values_counted_in_total`.
+- The data quality checks and the schedule's months read the records a total counts: no warning goes away because of an Accept. A record on no facility or with no fuel is not added to one that has one.
+- With records on several calculation lines, an Accept replaces only an Accept of the same record, and each line's `accepted_values` holds only the values accepted on it (one row per Accept that holds).
+- A record whose quantity was rejected is in no total. While its second quantity is not rejected too it stays a record of its own beside the total, waiting for review, and the workpaper never calls its values counted in the total.
+- A fuel typed on the record is dropped when a re-read makes it another record's; the refused Accept names `fuel` in `fields`.
+- `rows[].record_key` of an accepted total in a line's schedule is `<document id>:total`.
+- The workpaper keeps "rejected" and "needs more evidence" for the values of a total's records. The `PUT` takes a negative number for a value that is one already (a credit).
+- Records accepted before this release stay accepted while the document has one read record; with several, the accepted first record keeps counting on its own until the total is accepted.
 
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 

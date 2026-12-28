@@ -41,6 +41,7 @@ from backend.app.services.company_column import company_side
 from backend.app.services import workpaper_item_service
 from backend.app.services import workpaper_copy_service
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.document_total import Placing
 from backend.app.services.engagement_recalculation_service import (
     DATA_POINT_CATALOGUE,
     DATA_POINTS,
@@ -286,7 +287,11 @@ async def export_workpaper(
     if recalculation.get("period_blocked"):  # BE-15a
         raise HTTPException(status_code=409, detail={"code": "reporting_period_required",
                                                      "message": recalculation["period_blocked"]})
-    register = service.evidence_register(str(engagement["id"]), visible)
+    from backend.app.api import evidence_tree  # imports this module's neighbours, so not at the top
+
+    register = service.evidence_register(
+        str(engagement["id"]), visible,
+        Placing.of(engagement, await evidence_tree.stored_document_decisions(db, engagement), lambda: service.reference))
     settings = get_settings()
     request_id = getattr(request.state, "request_id", None)
     monthly = await _monthly_for_export(db, engagement, user, recalculation)
