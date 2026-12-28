@@ -285,7 +285,9 @@ class Model:
 
         out: dict[tuple[str, str], list[float]] = defaultdict(list)
         held = [(self.meters[0], self.total["value"])] if self.total_stands() and self.total is not None else [
-            (m, self.value_of(m, "quantity")[0]) for m in self.meters if self.own_holds(m)]  # type: ignore[index]
+            # (the first quantity turned down and the second counting: the row has the second alone)
+            (m, (self.value_of(m, "quantity") or self.value_of(m, "second"))[0]) for m in self.meters  # type: ignore[index]
+            if self.own_holds(m) and self.figure(m) is not None]  # nothing counting, no row
         for m, value in held:
             if site := self.site(m):
                 out[(site, FUEL_LEVEL2[m.fuel])].append(value)
@@ -427,7 +429,8 @@ class Model:
         by, first = self.serial, self.meters[0]
         self.owns[first.key] = by
         same = (value, unit) == self.read(first, "quantity")
-        self.note(first, "quantity", "accepted" if same else "edited", value, unit, by)
+        if value is not None:  # turned down, with the second quantity counting: the rejection stands
+            self.note(first, "quantity", "accepted" if same else "edited", value, unit, by)
         self.note(first, "unit", "accepted" if unit == first.unit else "edited", unit, by=by)
         self.note(first, "fuel", "accepted", by=by)
         self.note(first, "rest", "accepted", by=by)
@@ -616,8 +619,10 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
         # with every meter turned down there is no period to fill in either, unless the saved record has one
         no_period = model.is_total() and not any(model.figure(m) for m in model.meters) and status == 422
         no_fuel = not model.meters[0].fuel
-        if value is None or no_period or no_fuel:
-            missing = "fuel" if no_fuel else "quantity.number" if value is None else "period_start"
+        # the main box is the counting quantity's (PRO-131): with the second one counting, the first is not required
+        empty = value is None and not model.turned()
+        if empty or no_period or no_fuel:
+            missing = "fuel" if no_fuel else "quantity.number" if empty else "period_start"
             assert status == 422 and missing in body["missing"], (where, body)
             done[-1] += ":422"
             return

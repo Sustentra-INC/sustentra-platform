@@ -164,11 +164,18 @@ class Loaded:
         # E7, a bill with two quantities: the answer's main box holds the read's second one (``second_in_main``), and
         # for that the record as it is kept is shown ``rec.turned_over`` (``turned``; a total is kept counting first)
         self.turned = self.second_in_main = False
+        self.other_turned_down = False  # a person rejected the quantity that changed places: it has no box
 
     def as_shown(self, record: dict[str, Any]) -> dict[str, Any]:
         """A record as it is kept, as the answer shows it; and back (the turn is its own inverse)."""
 
-        return rec.turned_over(record) if self.turned else record
+        if not self.turned:
+            return record
+        shown = rec.turned_over(record)
+        other = shown["quantity_second"]
+        if self.other_turned_down and other is not None and other["number"] is None:
+            return {**shown, "quantity_second": None}
+        return shown
 
     def holds(self, item: dict[str, Any]) -> bool:
         return item.get("record_index") == self.index or (self.index is None and item.get("record_index") is None)
@@ -317,6 +324,9 @@ def _which_quantity_is_main(engagement: dict[str, Any], loaded: Loaded, payload:
     if len(rec.records_of(loaded.shown_items)[0]) <= 1:  # one record's own values, kept as the read has them
         mine = total or next((r for r in counted if r.record_index == loaded.index), None)
         swapped = mine is not None and mine.swapped
+        if mine is not None and swapped:
+            first = mine.fields["alternate_quantity"]  # the read's first one, swapped out
+            loaded.other_turned_down = all(f.status == "rejected" for f in (first, *first.siblings))
         return swapped, swapped
     # several: already added up with the counting quantity first (``rec.derived``); a company unit can turn the total
     by_choice = rec.counting_quantities(loaded.canonical, loaded.shown_items, loaded.decisions)[0]
