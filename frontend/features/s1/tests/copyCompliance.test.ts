@@ -124,6 +124,16 @@ describe("copy compliance", () => {
     expect(resolveCanonicalTypeDisplayName({ canonical_type_id: "CT-S2-ELEC" })).toBe("Purchased electricity record");
   });
 
+  it("names the documents a company prepares for its own inventory", () => {
+    const named = {
+      "CT-GHG-WORKBOOK": "Inventory workbook",
+      "CT-GHG-ORGBOUND": "Organizational boundary statement",
+      "CT-S1-METHODDOC": "Inventory methodology statement",
+      "CT-GHG-BASEYEAR": "Prior-year inventory or report",
+    };
+    for (const [id, name] of Object.entries(named)) expect(resolveCanonicalTypeDisplayName({ canonical_type_id: id })).toBe(name);
+  });
+
   it("names every document type the contract names, and prefers the server's name", () => {
     const named: Record<string, string> = {
       "CT-S2-EAC": "Energy attribute certificate",

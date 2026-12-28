@@ -159,6 +159,11 @@ const CANONICAL_TYPE_DISPLAY_NAMES: Record<string, string> = {
   "CT-S1-ONSGEN": "On-site generation operations record",
   "CT-S1-MEASCAL": "Measurement calibration record",
   "CT-S1-PROCACT": "Process production or activity record",
+  // The documents a company prepares for its own inventory, named as the server names them (calculation_lines.py SUMMARY_TYPES).
+  "CT-GHG-WORKBOOK": "Inventory workbook",
+  "CT-GHG-ORGBOUND": "Organizational boundary statement",
+  "CT-S1-METHODDOC": "Inventory methodology statement",
+  "CT-GHG-BASEYEAR": "Prior-year inventory or report",
 };
 
 export function resolveCanonicalTypeDisplayName(
