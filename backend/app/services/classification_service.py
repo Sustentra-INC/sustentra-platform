@@ -190,7 +190,8 @@ class ClassificationService:
             scored_candidates = self._score_candidates(
                 vocabulary_library, search_text, file_name, narrative_type, rows,
                 inventory_workbook=self._reads_as_inventory_workbook(parsed_output),
-                facility_list=self._reads_as_facility_list(parsed_output, file_name))
+                facility_list=self._reads_as_facility_list(parsed_output, file_name),
+                parser_output=parsed_output)
 
             if not scored_candidates:
                 base_result["status"] = "unclassified"
@@ -293,6 +294,7 @@ class ClassificationService:
         narrative_usage_rows: int = 0,
         inventory_workbook: bool = False,
         facility_list: bool = False,
+        parser_output: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
 
@@ -327,7 +329,7 @@ class ClassificationService:
             }
             candidates.append(candidate)
 
-        candidates = self._apply_content_cues(vocabulary_library, search_text, candidates)
+        candidates = self._apply_content_cues(vocabulary_library, search_text, candidates, parser_output)
         if inventory_workbook:
             candidates = self._credit_only(vocabulary_library, candidates, WORKBOOK_TYPE,
                                            "cue: company GHG workbook (inventory summary sheet and calculation tabs)")
@@ -350,13 +352,14 @@ class ClassificationService:
         vocabulary_library: VocabularyLibrary,
         search_text: str,
         candidates: list[dict[str, Any]],
+        parser_output: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Credit the type a unit or product name belongs to; drop types the text contradicts."""
 
         credits: dict[str, str] = {}
         fuel_log_label = (
             None if any(c["confidence"] >= (c["threshold"] or 0) > 0 for c in candidates)
-            else self._reads_as_fuel_log(search_text))
+            else self._reads_as_fuel_log(search_text) or self._reads_as_run_log(parser_output, search_text))
         has_gas_quantity = bool(GAS_QUANTITY_RE.search(search_text)) or (
             bool(GAS_UNIT_RE.search(search_text)) and "natural gas" in search_text
         )
@@ -542,6 +545,18 @@ class ClassificationService:
         if DELIVERY_TICKET_LOG_RE.search(search_text) and not TICKET_EQUIPMENT_RE.search(search_text):
             return "cue: fuel delivery ticket log (tickets with gallons, no vehicle)"
         return None
+
+    @staticmethod
+    def _reads_as_run_log(parser_output: dict[str, Any] | None, search_text: str) -> str | None:
+        """A generator run log with its hours and the fuel of each run: the reader's own test of one."""
+
+        if parser_output is None or "run" not in search_text:
+            return None
+        from .stationary_combustion_extractor import StationaryCombustionExtractor
+
+        if not StationaryCombustionExtractor().reads_as_generator_log(parser_output):
+            return None
+        return "cue: generator run log (run hours and fuel for each run)"
 
     @staticmethod
     def _reads_as_site_fuel(search_text: str) -> bool:

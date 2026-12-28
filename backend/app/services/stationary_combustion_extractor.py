@@ -572,6 +572,9 @@ _FUEL_ADDED_RE = re.compile(
     r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|fuel)\s*(?:added|refilled|filled|put in)\b"
     r"|\b(?:added|refill(?:ed)?)\s*\(?(?:gal(?:lon)?s?|lit(?:re|er)s?)\b"
 )
+_FUEL_USED_RE = re.compile(
+    r"\b(?:gal(?:lon)?s?|lit(?:re|er)s?|fuel|diesel|propane)\s*(?:used|consumed|burned)\b"
+    r"|\b(?:used|consumed|burned)\s*\(?(?:gal(?:lon)?s?|lit(?:re|er)s?)\b")
 # A level, a before/after reading or a stock figure is not fuel added.
 _NOT_ADDED_RE = re.compile(r"\b(?:level|before|after|on hand|remaining|balance|capacity|start|end|opening|closing)\b")
 # What a run log is about, and what rules it out: a vehicle, a machine or a fleet is not a standby generator.
@@ -1633,7 +1636,8 @@ class StationaryCombustionExtractor:
             plain = re.sub(r"\b(?:added|refill(?:ed)?|filled)\s+(?:after|following|at the end of|at end of)\b", " ", text)
             if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(plain):
                 return index
-        return None
+        # no column of fuel added: the fuel each run used is the log's quantity
+        return next((i for i, t in enumerate(keyed) if _FUEL_USED_RE.search(t) and not _NOT_ADDED_RE.search(t)), None)
 
     def _is_run_log(self, rows: Sequence[Row]) -> bool:
         """A header row with a run-hours column and a fuel-added column: a generator (or pump, or boiler)
@@ -1660,6 +1664,11 @@ class StationaryCombustionExtractor:
             for c in r.cells).lower().replace("_", " ")
         return (bool(_RUN_LOG_STATIONARY_RE.search(text)) and not _RUN_LOG_MOBILE_RE.search(text)
                 and not re.search(r"\bdrivers?\b", headings))
+
+    def reads_as_generator_log(self, parser_output: dict) -> bool:
+        """True for a run log of stationary equipment (run hours and fuel per run), whether or not it names the fuel."""
+
+        return self._is_fuelless_run_log(self._rows(parser_output))
 
     def reads_as_fuelless_run_log(self, parser_output: dict) -> bool:
         """True when the document is a run log that names no fuel (so the reviewer must pick it)."""
