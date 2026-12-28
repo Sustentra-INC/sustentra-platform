@@ -1129,7 +1129,7 @@ export function ExtractionReview({
         const cards = previewCards(confirmAll, preview);
         return (
           <AcceptAllDialog
-            lineLabel={acceptAllApi?.listedOnly ? lineLabel : undefined}
+            listedOnly={acceptAllApi?.listedOnly}
             fileName={items.find((x) => x.documentId === confirmAll)?.filename ?? "this document"}
             count={cards.count}
             listed={cards.take}
@@ -1779,7 +1779,7 @@ export function leftFor(reasons: string[], values: ReviewValue[], aiReads: (stri
 /** "Accept N values?": what Accept all takes and what it leaves, from the server's preview. */
 function AcceptAllDialog({
   fileName,
-  lineLabel,
+  listedOnly,
   count,
   listed: cards,
   needLook,
@@ -1789,8 +1789,8 @@ function AcceptAllDialog({
   onConfirm,
 }: {
   fileName: string;
-  /** Set where only one calculation line's values are taken. */
-  lineLabel?: string;
+  /** Only the values listed are taken, not the whole file's. */
+  listedOnly?: boolean;
   /** The value cards Accept all takes (the preview's fields, as the list shows them). */
   count: number;
   /** The values the preview's fields name, as cards. */
@@ -1814,7 +1814,7 @@ function AcceptAllDialog({
     <Dialog title={`Accept ${values}?`} onClose={onCancel} returnFocusTo={returnFocusTo}>
       {changed ? <p className="s1-modal__note" role="status">{changed}</p> : null}
       <p className="s1-modal__note">
-        This accepts every remaining value {lineLabel ? `of ${lineLabel} ` : ""}in {fileName} as read and signs them off as preparer.
+        This accepts every remaining value {listedOnly ? "listed here" : `in ${fileName}`} as read and signs them off as preparer.
         {needLook ? ` Values that need a look first (${needLook}) are left for you.` : ""}
       </p>
       <ul className="s1-xr-acceptall__list">

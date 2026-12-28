@@ -299,7 +299,6 @@ describe("Accept all on one calculation line's tab of a document", () => {
         initialDocumentId="DOC-1"
         onSaveAsk={vi.fn()}
         acceptAll={{ ...api, listedOnly: true }}
-        lineLabel="Diesel Fuel · Company-wide"
         reviewerName="M. Osei"
       />
     );
@@ -316,7 +315,7 @@ describe("Accept all on one calculation line's tab of a document", () => {
     expect(screen.queryByRole("button", { name: /need.? a look first/ })).toBeNull(); // the flagged one is the other tab's
     const dialog = screen.getByRole("dialog", { name: "Accept 2 values?" });
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
-    expect(dialog).toHaveTextContent("This accepts every remaining value of Diesel Fuel · Company-wide in ");
+    expect(dialog).toHaveTextContent("This accepts every remaining value listed here as read");
     fireEvent.click(within(dialog).getByRole("button", { name: "Accept 2 values" }));
     await waitFor(() => expect(api.accept).toHaveBeenCalledWith("DOC-1", 2, ["account_number", "supplier_name"]));
     expect(api.preview).toHaveBeenCalledWith("DOC-1");
