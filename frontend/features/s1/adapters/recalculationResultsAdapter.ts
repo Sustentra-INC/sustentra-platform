@@ -767,6 +767,8 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
  *  figures by fuel or facility stand for them, or the row's own difference where none of those has a reported figure. */
 function lineCounts(result: Recalculation, row: string, facilities: FacilityResult[], difference: number | null) {
   const own = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l) && l.category !== "biogenic" && rowOfLine(l) === row);
+  // A site excluded from the boundary or at 0% is not a recomputed line, whichever Scope 2 basis lists it.
+  const counted = row.startsWith("s2") ? facilities.filter((f) => !countsNothing(result, row.slice(4), f.facility)) : facilities;
   if (own.length) {
     const figured = own.filter((l) => !l.excluded_from_boundary && (l.results?.total_co2e_t ?? null) !== null);
     // A company figure entered for the category only leaves its lines nothing to compare: the category still differs.
@@ -774,16 +776,24 @@ function lineCounts(result: Recalculation, row: string, facilities: FacilityResu
     const differingLines = compared.length ? compared.filter((l) => differs(l.difference_t)).length : differs(difference) ? 1 : 0;
     // One purchased-energy line can hold several sites' bills (the company's, or a named group's). The market-based box
     // has no lines of its own and counts the sites; the location-based box then counts the same sites.
-    const sites = row.startsWith("s2l-") && figured.some((l) => !l.facility_id) ? facilities.filter((f) => f.recomputed !== null).length : 0;
-    return { calculatedLines: Math.max(figured.length, sites), differingLines };
+    const sites = row.startsWith("s2l-") && figured.some((l) => !l.facility_id) ? counted.filter((f) => f.recomputed !== null).length : 0;
+    // Counting sites, "N differ" (a count of calculation lines) is left out: the row shows its own difference.
+    if (sites > figured.length) return { calculatedLines: sites, differingLines: 0, countsSites: true };
+    return { calculatedLines: figured.length, differingLines };
   }
-  const figured = facilities.filter((f) => f.recomputed !== null);
+  const figured = counted.filter((f) => f.recomputed !== null);
   const compared = figured.filter((f) => f.reported !== null);
   // A row that is not compared (waiting, partial) has no difference, so nothing of it differs.
   const differing = difference === null ? 0
     : compared.length ? compared.filter((f) => differs(f.recomputed! - f.reported!)).length
     : figured.length && differs(difference) ? 1 : 0;
   return { calculatedLines: figured.length, differingLines: differing };
+}
+
+/** A site whose Scope 2 figure was taken to nothing by its share (backend share_totals: excluded, 0% or no share). */
+function countsNothing(result: Recalculation, energy: string, site: string): boolean {
+  const line = categoryOf(result, `purchased_${energy}_location_based` as CategoryKey)?.lines.find((l) => l.key === site);
+  return Boolean(line?.flags.includes("consolidated_share_applied") && Object.values(line.mass_t).every((mass) => mass === 0));
 }
 
 /** The Results row whose total counts a calculation line. An electricity bill on a Heating or Cooling line counts in

@@ -527,21 +527,35 @@ describe("the box header's count of recomputed lines", () => {
     expect(header(lines, /^Scope 2, location-based/)).toContain("3 recomputed lines");
   });
 
-  it("counts the sites of one company-wide electricity line, as the market-based box does", () => {
-    const sites = ["Kent", "Modesto", "Tualatin"];
-    const category = { lines: sites.map((key) => ({ key, mass_t: { CO2: 10 }, flags: [], steps: [] })), gwp: { CO2: { value: 1 } }, details: {} };
+  const boxes = (excluded?: string) => {
+    const lines = ["Kent", "Modesto", "Tualatin"].map((key) =>
+      key === excluded
+        ? { key, mass_t: { CO2: 0 }, flags: ["consolidated_share_applied"], steps: [] }
+        : { key, mass_t: { CO2: 10 }, flags: [], steps: [] });
+    const category = { lines, gwp: { CO2: { value: 1 } }, details: {} };
     // As backend/app sends a line holding every site's bills: no facility of its own.
     const one = { ...calc("company-electricity", "purchased_energy", "Electricity", 30), category: "purchased_energy", facility_id: null, label: "Company", difference_t: 5 };
-    const { lines, boxTotals } = liveResultsFromRecalculation({
+    const live = liveResultsFromRecalculation({
       ...LIVE,
       categories: { purchased_electricity_location_based: category, purchased_electricity_market_based: category },
       calculation_lines: [one],
     } as unknown as Recalculation);
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={lines} store={store} boxTotals={boxTotals} materiality={0.05} />);
-    const location = screen.getByRole("button", { name: /^Scope 2, location-based/ }).textContent;
-    expect(location).toContain("3 recomputed lines · 1 differ");
-    expect(screen.getByRole("button", { name: /^Scope 2, market-based/ }).textContent).toContain("3 recomputed lines");
+    render(<VerificationWorkspace lines={live.lines} store={store} boxTotals={live.boxTotals} materiality={0.05} />);
+    return ["location", "market"].map((basis) => screen.getByRole("button", { name: new RegExp(`^Scope 2, ${basis}-based`) }).textContent);
+  };
+
+  it("counts the sites of one company-wide electricity line, with no count of differing lines", () => {
+    const [location, market] = boxes();
+    expect(location).toContain("3 recomputed lines");
+    expect(location).not.toContain("differ");
+    expect(market).toContain("3 recomputed lines");
+  });
+
+  it("does not count an excluded site in either Scope 2 box", () => {
+    const [location, market] = boxes("Modesto");
+    expect(location).toContain("2 recomputed lines");
+    expect(market).toContain("2 recomputed lines");
   });
 
   it("counts the lines that differ, not the categories", () => {
