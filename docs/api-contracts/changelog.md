@@ -1,5 +1,14 @@
 # Changelog
 
+## A scope with nothing calculated has no figure; messages name where an input is (27 Dec 2026, PRO-130, V2)
+
+No migration, no new route.
+
+- `rollup.nodes`: when no category of a scope is calculated or confirmed absent, `<scope>_total` and its gas rows are `co2e_t: null`, `mass_t: null`, `status: "not_available"`, with `counted_as_zero: []` and `includes_counted_as_zero: false` (they were 0, `complete` or `partial`). `missing` still says what the scope waits for. A real 0 (a 0% share, a category confirmed absent) stays 0.
+- `inventory_*_total` is null only when neither of its scopes has a figure. With one, it still names the other's categories in `counted_as_zero`.
+- `rollup.final_outputs` for those rows: `recalculated` is null, `status` is `no_evidence`, so a reported value is no longer compared with 0.
+- Wording only: messages and sources that named "Recalculation inputs" now name the input's place today (its row on Verification, the facility on Methodology review, or Engagement setup). A chosen grid region's source reads "chosen by a reviewer".
+
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
 
 No migration, no new route. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:

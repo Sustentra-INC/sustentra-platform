@@ -794,7 +794,11 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   else if (waiting) state = waiting;
   else if (noFactor(node) || out?.reason === FACTOR_NOT_AVAILABLE) state = missingFactorState(result, spec.categories);
   else if ((held = heldForMethodology(result, out, node, spec.sources, spec.categories))) state = held;
-  else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
+  else if (node.co2e === null && node.missing.some((m) => m.reason === "awaiting_inputs")) {
+    // Nothing calculated yet because an input or a review is open: the state its categories show (PRO-130).
+    const items = openItems(result, open);
+    state = { tone: "open", label: "Awaiting review", ...(items.length ? { detail: `${sentence(items.join("; "))}.` } : {}) };
+  } else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
     state = { tone: "unverifiable", label: "No reviewed evidence", detail: "Nothing in this box is recalculated from reviewed evidence yet." };
   } else if (out?.status === "incomplete") {
     const items = openItems(result, open);

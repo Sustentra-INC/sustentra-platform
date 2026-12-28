@@ -26,7 +26,8 @@ Claire's rules (22 October 2026):
   category and every total.
 - A category not built yet, or built but without evidence, is "not_available" and counts as 0:
   the roll-up always runs and produces every total. Totals list such categories under
-  ``counted_as_zero``. A total is "partial" only while a category with evidence is still being
+  ``counted_as_zero``. A scope of which nothing is calculated has no figure: its total and its gases are
+  "not_available" too, never 0 (PRO-130), and so is an inventory total with no scope that has one. A total is "partial" only while a category with evidence is still being
   worked on (open questions, missing vehicle groups, an unidentified refrigerant).
 - Only the reviewer's confirmation that the company has no such source (with a reason,
   ``settings.recalculation.absent_sources``) makes a category itself a true 0.
@@ -483,6 +484,7 @@ class _NodeValue:
     flags: list[str]
     gases: dict[str, dict[str, Any]] | None = None  # a gas's co2e_t is None when a blend cannot be split
     counted_as_zero: list[dict[str, str]] = field(default_factory=list)
+    left_out: list[dict[str, str]] = field(default_factory=list)  # for a total with no figure: what its parent counts as 0
 
 
 def _missing_for(state: _SourceState, node: Node) -> list[dict[str, str]]:
@@ -611,8 +613,10 @@ class _Evaluator:
 
     def _evaluate(self, node: Node) -> _NodeValue:
         if node.structural_zero:
-            # A placeholder row: 0 whenever its scope's total exists, which is always.
+            # A placeholder row: 0 whenever its scope's total exists.
             parent = self.node(f"{node.scope}_total")
+            if parent.co2e_t is None:
+                return _NodeValue(None, None, "not_available", False, [], [], True, [])
             return _NodeValue(0.0, 0.0, "complete", parent.backed, [], [], True, [])
         if node.kind == "memo" and not BIOGENIC_BUILT:
             return _NodeValue(None, None, "not_available", False, [],
@@ -631,13 +635,16 @@ class _Evaluator:
                 child = self.node(ref.split(":", 1)[1])
                 terms.append({"ref": ref, "co2e_t": child.co2e_t, "status": child.status})
                 missing.extend(child.missing)
-                zeroed.extend(child.counted_as_zero)
+                zeroed.extend(child.counted_as_zero or child.left_out)
                 flags.extend(f for f in child.flags if f not in flags)
                 lower_bound = lower_bound and child.lower_bound
                 backed = backed or child.backed
                 # A category that is not available counts as 0; only open work keeps a total partial.
                 complete = complete and (child.status == "complete" or not child.missing)
                 co2e_values.append(child.co2e_t if child.co2e_t is not None else 0.0)
+            if all(term["co2e_t"] is None for term in terms):  # nothing calculated: no figure, never a 0 (PRO-130)
+                return _NodeValue(None, None, "not_available", False, terms, _dedupe(missing), lower_bound, flags,
+                                  left_out=_dedupe(zeroed))
             total_status = "complete" if complete else "partial"
             if _unknown(co2e_values):
                 total_status, lower_bound = "incomplete", False
@@ -664,8 +671,10 @@ class _Evaluator:
             status, lower_bound = "incomplete", False
             missing.extend({"source": s.source.key, "reason": NO_FACTOR} for s in states
                            if _unknown(self._source_term(node, s)[1:]))
+        if node.kind == "gas" and self.node(f"{node.scope}_total").co2e_t is None:
+            return _NodeValue(None, None, "not_available", False, terms, _dedupe(missing), lower_bound, flags)
         if node.kind == "gas":
-            # One total per gas per scope, always: sources without a value add 0. Its CO2e is empty when a source
+            # One total per gas per scope with a figure: sources without a value add 0. Its CO2e is empty when a source
             # holds some of this gas in a blend the accepted set cannot split.
             split_missing = any(node.gas in state.unsplit_gases for state in states)
             return _NodeValue(None if split_missing else sum(co2e_values), sum(mass_values), status, backed, terms, _dedupe(missing),
