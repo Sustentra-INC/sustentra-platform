@@ -1375,7 +1375,8 @@ class EngagementRecalculationService:
                 {"id": s, "label": ef_source.label_of(s), "edition": ef_source.SHORT_EDITION.get(s, "")}  # edition: deprecated
                 for s in self._ef_source_options(ef_choice)],
                 # an accepted source that is listed but not loaded yet, in plain words (never used for a number)
-                "open_items": ef_source.not_loaded_items(ef_choice)},
+                "open_items": ef_source.not_loaded_items(ef_choice)
+                + ef_source.not_taken_items(ef_choice)},
             # R-3: the sources the numbers were actually calculated on, per scope and per category
             "ef_sources_used": ef_sources_used.build(categories, {
                 **ef_used, "stationary_combustion": stationary_source_ids}),

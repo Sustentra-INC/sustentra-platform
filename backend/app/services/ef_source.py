@@ -83,6 +83,30 @@ _EGRID = re.compile(r"\begrid", re.I)
 _GREEN_E = re.compile(r"\bgreen[\s-]*e\b|\bresidual\s+mix\b", re.I)
 _UK = re.compile(r"\b(desnz|beis|defra)\b|\buk\s+gov(ernment)?\b|\bgovernment\s+(ghg\s+)?conversion\s+factors\b", re.I)
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
+_EGRID_YEAR = re.compile(r"\begrid\s*20\d\d", re.I)
+_MONTH = r"(?:jan|feb|mar|apr|may|june?|july?|aug|sep|oct|nov|dec)[a-z]*\.?"
+_RELEASED = r"(?:released|published|issued|updated)\s+(?:in\s+)?"
+# the release date written after "eGRID2023" (kept: the name and edition, group 1)
+_EGRID_RELEASE = re.compile(
+    rf"(\begrid\s*2023(?:\s*rev\.?\s*\d+)?)(?:\s*\(\s*(?:{_RELEASED})?(?:{_MONTH}\s+)?(?:\d{{1,2}},?\s+)?20\d\d(?:\s+release)?\s*\)"
+    rf"|\s*,?\s*(?:{_RELEASED}(?:{_MONTH}\s+)?|{_MONTH}\s+)20\d\d(?:\s+release)?)", re.I)
+_PATTERNS = {"cfr": _CFR, "hub": _HUB, "egrid": _EGRID, "green_e": _GREEN_E, "uk": _UK}
+_FAMILY_NAME = {"cfr": "40 CFR Part 98", "hub": "EPA GHG Emission Factors Hub", "egrid": "eGRID",
+                "green_e": "Green-e residual mix", "uk": "UK Government conversion factors"}
+_LIST_MARK = re.compile(r"\s+and\s+|\s*[&+;/,]\s*|\s+plus\s+|\s+as\s+well\s+as\s+"
+                        r"|\s+with\s+(?=(?:the\s+)?(?:20\d\d\s+)?(?:green|residual))", re.I)
+# how a clause that lists a source starts: its name, after at most what it is for, "the", a country or a year
+_LEAD = r"^\s*(?:[\w -]{0,40}:\s*)?(?:(?:and|also|the|u\.?s\.?|uk|epa(?:['’]s)?|20\d\d|annual|latest)\s+)*"
+_HEADS = {family: re.compile(f"{_LEAD}(?:{name})", re.I) for family, name in {
+    "cfr": r"40\s*cfr|cfr|part\s*98|subpart\s*c|c-[12]\b",
+    "hub": r"(?:ghg\s+)?(?:emission\s+factors?\s+)?hub|ghg\s+emission\s+factors", "egrid": r"egrid",
+    "green_e": r"green[\s-]*e\b|residual\s+mix",
+    "uk": r"desnz|beis|defra|gov(?:ernment)?\b"}.items()}
+_DESCRIBES_BEFORE = re.compile(r"\b(using|uses|used\s+by|based\s+on|from)\s+(the\s+)?((u\.?s\.?\s+)?epa\s+)?$", re.I)
+_STARTS_LIST = re.compile(r"\s*(and\b|plus\b|also\b|&|\+)", re.I)
+_SUBREGIONS = re.compile(r"egrid\s*(20\d\d\s+)?sub-?regions?\b", re.I)
+_TABLE_OF = re.compile(r"\s*table\s*\d", re.I)
+_NOT_USED = re.compile(r"\b(not|no\s+longer)\s+(used|applied|applicable|adopted)\b", re.I)
 
 # Sources with one edition: the id and the years the free text may carry for it.
 EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_conversion_2026"
@@ -117,37 +141,147 @@ def _families(text: str) -> set[str]:
 
 
 def names_several(database: Any, edition: Any = None) -> bool:
-    """True when the free text names more than one of the sources (the Hub and 40 CFR 98, Green-e and DESNZ...): it is
-    ambiguous."""
+    """True when the free text names more than one of the sources (the Hub and 40 CFR 98, Green-e and DESNZ...) that
+    compete with each other."""
 
     return len(_families(f"{database or ''} {edition or ''}")) > 1
 
 
-def normalise(database: Any, edition: Any = None) -> str | None:
-    """The source id a Methodology row's free text names, or None when it names none of the listed sources, or more than
-    one. The id may be one that is not loaded yet (the DESNZ conversion factors):
-    ``scope_choice`` never uses such a source for a number.
+def _one_source(families: set[str], years_of: str) -> str | None:
+    """The source of text that reads as one family: the family's edition by the years in ``years_of``, or None."""
 
-    "40 CFR Part 98 Subpart C" is Subpart C whatever the year. The EPA Hub is read by its edition year: 2025 or 2024; any
-    other year anywhere in the text, or none, is None. eGRID, Green-e / "residual mix" and DESNZ / BEIS / DEFRA / "UK
-    Government conversion factors" have one edition each: no year, or that edition's year, maps; another year is None.
-    Text that names more than one source is ambiguous and maps to nothing (``names_several``). It never guesses: the
-    scope keeps the default and says so. ``edition`` is only read from a row stored before the Year column was dropped."""
-
-    text = f"{database or ''} {edition or ''}"
-    families = _families(text)
     if len(families) != 1:
         return None
     (family,) = families
     if family == "cfr":
         return "epa_40cfr98_subpart_c"
-    found = set(_YEAR.findall(text))
+    found = set(_YEAR.findall(years_of))
     if family == "hub":
         if len(found) == 1 and found <= {"2024", "2025"}:
             return "epa_ghg_hub_2025" if "2025" in found else "epa_ghg_hub_2024"
         return None
-    source_id = {"egrid": EGRID, "green_e": GREEN_E, "uk": UK_GOV}[family]
+    source_id = _FAMILY_SOURCE[family]
     return source_id if found <= _ONE_EDITION[source_id] else None
+
+
+def _hub_years(text: str) -> str:
+    """``text`` without the year that belongs to "eGRID2023", unless the Hub would then have none."""
+
+    rest = _EGRID_YEAR.sub(" ", text)
+    return rest if _YEAR.search(rest) else text
+
+
+def _clauses(text: str) -> list[str]:
+    """``text`` cut at the words and marks that list sources, outside parentheses."""
+
+    out, start, depth = [], 0, 0
+    marks = {m.start(): m.end() for m in _LIST_MARK.finditer(text)}
+    for i, char in enumerate(text):
+        depth += 1 if char == "(" else -1 if char == ")" and depth else 0
+        if not depth and i in marks and i >= start:
+            out.append(text[start:i])
+            start = marks[i]
+    out.append(text[start:])
+    return [c for c in out if c.strip()]
+
+
+def _described(text: str) -> bool:
+    """True when every eGRID mention describes another source: in parentheses, after "using" or "based on", or naming
+    its subregions."""
+
+    for match in _EGRID.finditer(text):
+        before, after = text[:match.start()], text[match.start():]
+        opened = before.rfind("(")
+        inside = opened > before.rfind(")") and not _STARTS_LIST.match(before[opened + 1:])
+        if not (inside or _DESCRIBES_BEFORE.search(before) or _SUBREGIONS.match(after)):
+            return False
+    return True
+
+
+@dataclass(frozen=True)
+class Named:
+    """What a row's free text names: the sources taken as accepted, and those it mentions that were not taken (the
+    source's id, None when its edition can't be told, and the name to say it by)."""
+
+    taken: tuple[str, ...] = ()
+    not_taken: tuple[tuple[str | None, str], ...] = ()
+
+
+def sources_named(database: Any, edition: Any = None) -> Named:
+    """Every source a Methodology row's free text names. There is no default, and no source is taken that the text does
+    not name.
+
+    Text that names one source reads as that source (``_one_source``). Several are each taken when each is listed in its
+    own right ("A and B", "A; B") and its edition can be told. Anything less clear keeps the one source the text reads
+    as and reports the rest as not taken. An eGRID mention that only describes the Hub or Green-e is no source. A source
+    that has a table of one the text already read as is not added to it: that would empty a figure."""
+
+    raw = f"{database or ''} {edition or ''}"
+    text = _EGRID_RELEASE.sub(r"\1", raw)
+    mentioned = [family for family, pattern in _PATTERNS.items() if pattern.search(text)]
+    if "egrid" in mentioned and {"hub", "green_e"} & set(mentioned) and _described(text):
+        mentioned.remove("egrid")
+    families = _families(text) & set(mentioned)
+    single = _one_source(families, _hub_years(text) if families == {"hub"} else text)
+    if len(mentioned) < 2:
+        return Named((single,) if single else ())
+
+    listed: dict[str, list[str]] = {}
+    clear, family = True, None
+    for clause in _clauses(text):
+        head = next((f for f, pattern in _HEADS.items() if f in mentioned and pattern.match(clause)), None)
+        here = {f for f in mentioned if _PATTERNS[f].search(clause)}
+        family = head or family
+        # a second name inside a clause, one a clause does not start with, one said not to be used, or a table of one
+        clear = clear and not (here - {head}) and not _NOT_USED.search(clause) and not _TABLE_OF.match(clause)
+        if family is not None:
+            listed.setdefault(family, []).append(clause)
+    ids: dict[str, str | None] = {}
+    for found in mentioned:
+        own = " ".join(listed[found]) if found in listed else text
+        if found == "egrid" and found not in listed:
+            own = " ".join(_EGRID_YEAR.findall(text)) or text  # only the year written on eGRID is eGRID's
+        years_of = _hub_years(own) if found == "hub" else own if found == "egrid" else _EGRID_YEAR.sub(" ", own)
+        ids[found] = _one_source({found}, years_of)
+    if single and len(families) == 1:
+        ids[next(iter(families))] = single
+
+    before = _one_source(_families(raw), raw)
+    if clear and set(listed) == set(mentioned) and all(ids.values()):
+        taken = [s for s in ids.values() if s]
+        if before is not None and before != GREEN_E:
+            taken = [s for s in taken if s == before or not _share_a_table(s, before)]
+    else:
+        taken = [single] if single else []
+    left = tuple((ids[f], label_of(str(ids[f])) if ids[f] else _FAMILY_NAME[f])
+                 for f in mentioned if ids[f] is None or ids[f] not in taken)
+    return Named(tuple(taken), left)
+
+
+def _share_a_table(a: str, b: str) -> bool:
+    return bool(set(source_catalog()[a]["supplies"]) & set(source_catalog()[b]["supplies"]))
+
+
+def normalise(database: Any, edition: Any = None) -> str | None:
+    """The one source id a Methodology row's free text reads as, or None when it names none of the listed sources, or
+    several with none to put first (``sources_named`` gives them all). The id may be one that is not loaded yet (the
+    DESNZ conversion factors): ``scope_choice`` never uses such a source for a number.
+
+    "40 CFR Part 98 Subpart C" is Subpart C whatever the year. The EPA Hub is read by its edition year: 2025 or 2024; any
+    other year, or none, is None; the year in "eGRID2023" is eGRID's, not the Hub's. eGRID, Green-e / "residual mix" and
+    DESNZ / BEIS / DEFRA / "UK Government conversion factors" have one edition each: no year, or that edition's year,
+    maps; another year is None, and a release date after "eGRID2023" is not an edition. ``edition`` is only read from a
+    row stored before the Year column was dropped."""
+
+    taken = sources_named(database, edition).taken
+    if len(taken) < 2:
+        return taken[0] if taken else None
+    raw = f"{database or ''} {edition or ''}"
+    before = _one_source(_families(raw), raw)
+    if before is not None and before != GREEN_E:
+        return before
+    others = [s for s in taken if s != GREEN_E]
+    return others[0] if len(others) == 1 and not names_several(database, edition) else None
 
 
 def states_a_source(value: Any) -> bool:
@@ -165,6 +299,21 @@ def source_of_row(value: Any) -> str | None:
         return None
     explicit = value.get("source_id")
     return explicit if explicit in KNOWN_SOURCE_IDS else normalise(value.get("database"), value.get("edition"))
+
+
+def sources_of_row(value: Any) -> Named:
+    """Every source a factor row's value names: its ``source_id`` when set, with what its words name when they name
+    more than one; else what its words name (``sources_named``)."""
+
+    if not isinstance(value, Mapping):
+        return Named()
+    named = sources_named(value.get("database"), value.get("edition"))
+    explicit = value.get("source_id")
+    if explicit not in KNOWN_SOURCE_IDS:
+        return named
+    if len(named.taken) < 2:
+        return Named((str(explicit),))
+    return Named(tuple(dict.fromkeys((str(explicit), *named.taken))), named.not_taken)
 
 
 def label_of(source_id: str) -> str:
@@ -240,6 +389,7 @@ def no_scope(scope: str, flag: str = NO_DECISION) -> dict[str, Any]:
 
     return {"scope": scope, "source_id": None, "origin": "none", "flag": flag, "row": None, "label": None,
             "text": None, "accepted_source_ids": [], "other_source_ids": [], "unmapped_text": [], "not_loaded": [],
+            "not_taken": [],
             "tables": {t: {"source_id": None, "origin": "none", "flag": flag, "message": None}
                        for t in SCOPE_TABLES[scope]}}
 
@@ -266,7 +416,8 @@ def _table_source(accepted: list[str], table: str, scope: str) -> dict[str, Any]
 def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[str, Any]:
     """One scope's source from the stored Methodology records (rows in stored order, oldest first).
 
-    ``accepted_source_ids``: every source an accepted row names. ``tables``: the source each table of the scope is
+    ``accepted_source_ids``: every source an accepted row names (``sources_of_row``). ``not_taken``: what a row mentions
+    beside them without clearly naming it as a source. ``tables``: the source each table of the scope is
     calculated on, None with a ``flag`` and ``message`` when the system would have to choose or cannot read it.
     ``source_id`` is the lead table's."""
 
@@ -277,19 +428,22 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
     mapped: list[tuple[str, str, str]] = []  # (row id, source id, the row's own words)
     unmapped: list[str] = []
     ambiguous = False
+    left: list[tuple[str | None, str]] = []
     for row_id, value in rows:
         words = " ".join(str(value.get(k) or "").strip() for k in ("database", "edition")).strip()
-        explicit = value.get("source_id")
-        found = explicit if explicit in KNOWN_SOURCE_IDS else normalise(value.get("database"), value.get("edition"))
-        if found is None:
+        named = sources_of_row(value)
+        left.extend(named.not_taken)
+        if not named.taken:
             unmapped.append(words)
-            ambiguous = ambiguous or (explicit not in KNOWN_SOURCE_IDS and names_several(value.get("database"),
-                                                                                         value.get("edition")))
-        else:
-            mapped.append((row_id, found, words))
+            ambiguous = ambiguous or names_several(value.get("database"), value.get("edition"))
+        mapped.extend((row_id, found, words) for found in named.taken)
+    taken = {m[1] for m in mapped}
+    not_taken = [{"source_id": source_id, "name": name} for source_id, name in dict.fromkeys(left)
+                 if source_id not in taken]
     if not mapped:
         out = no_scope(scope, AMBIGUOUS if ambiguous else UNMAPPED)
-        out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped)
+        out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped,
+                   not_taken=not_taken)
         return out
     accepted = list(dict.fromkeys(m[1] for m in mapped))
     tables = {t: _table_source(accepted, t, scope) for t in SCOPE_TABLES[scope]}
@@ -299,7 +453,8 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
     return {"scope": scope, "source_id": source_id, "origin": "methodology", "flag": lead["flag"], "row": row,
             "label": label_of(source_id) if source_id else None, "text": words or None,
             "accepted_source_ids": accepted, "other_source_ids": [s for s in accepted if s != source_id],
-            "unmapped_text": unmapped, "not_loaded": [s for s in accepted if not is_available(s)], "tables": tables}
+            "unmapped_text": unmapped, "not_loaded": [s for s in accepted if not is_available(s)],
+            "not_taken": not_taken, "tables": tables}
 
 
 def table_source(choice: Mapping[str, Any], table: str, pin: str | None = None) -> tuple[str, str | None, str | None]:
@@ -326,6 +481,16 @@ def not_loaded_items(choice: Mapping[str, Mapping[str, Any]]) -> list[dict[str, 
     return [{"kind": "ef_source_not_loaded", "key": f"ef_source_not_loaded:{scope}:{source_id}", "scope": scope,
              "ef_source": source_id, "message": not_available(source_id)}
             for scope, found in choice.items() for source_id in found.get("not_loaded") or []]
+
+
+def not_taken_items(choice: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The open items for names an accepted row mentions that were not taken as a source: one per scope and name."""
+
+    return [{"kind": "ef_source_not_taken", "key": f"ef_source_not_taken:{scope}:{item['source_id'] or item['name']}",
+             "scope": scope, "ef_source": item["source_id"],
+             "message": (f"Methodology review mentions {item['name']} with another source, and it wasn't taken as one. "
+                         "If it is a source, enter it on its own row and accept it.")}
+            for scope, found in choice.items() for item in found.get("not_taken") or []]
 
 
 def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
