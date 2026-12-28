@@ -1174,7 +1174,8 @@ function AddValueForm({
   const [page, setPage] = useState(base.page);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  useTyped("add", Boolean(whatItIs.trim() || value.trim() || note.trim()) || unit !== base.unit, onTyped);
+  // Once sent it is not only typed: whether it was saved is for its answer to say. Refused, it is typed text again.
+  useTyped("add", !busy && (Boolean(whatItIs.trim() || value.trim() || note.trim()) || unit !== base.unit), onTyped);
   // A highlight that replaces a value the field already has needs a reason (the server refuses without one).
   const replaces = Boolean(fields && !newRecord && fields.find((f) => f.fieldName === fieldName)?.hasValue);
   const ready = fields

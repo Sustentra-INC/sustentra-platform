@@ -39,6 +39,8 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - A session that ends says the last change wasn't saved — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "says the last change wasn't saved, and keeps nothing of it"
 - A correction that fails after its document was left is said, with the document's name — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "a correction is said to be lost, by its document's name"
 - An Undo accept that fails after its document was left is said — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "an Undo accept is said"
+- A save that got no answer is never said to have failed — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "with no answer, nothing is said to have failed: a correction, an Accept and the last save"
+- A session that ends before a save is answered says it may not have been saved — `frontend/features/s1/tests/documentPanelApp.test.tsx` › "a session that ends before a save is answered says it may not have been saved"
 - A field that blocks the save is named — `frontend/features/s1/tests/documentPanel.test.tsx` › "a credit read from the document saves, and a field that blocks the save is named"
 - Why the quantity of several records is empty — `frontend/features/s1/tests/documentPanel.test.tsx` › "says why the quantity of several records is empty, until it is filled in"
 - The selection menu stays on the screen — `frontend/features/s1/tests/documentRecordForm.test.ts` › "stays on the screen: it flips, and scrolls when it is taller than the room"

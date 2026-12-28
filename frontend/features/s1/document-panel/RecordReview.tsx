@@ -103,8 +103,8 @@ export function RecordReview({
         check={notes?.check}
         onChooseQuantity={
           notes?.onChooseQuantity && !readOnly
-            ? async (value, basis) => {
-                await notes.onChooseQuantity!(value, basis);
+            ? async (value, basis, isOpen) => {
+                await notes.onChooseQuantity!(value, basis, isOpen);
                 state.reload();
               }
             : undefined

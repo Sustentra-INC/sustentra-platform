@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { acceptAllCode, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview } from "../api/acceptAll";
 import { AiTypeNote } from "../components/AiTypeNote";
@@ -159,7 +159,7 @@ export interface NoteSources {
   /** What the server holds back on this document, and why (the accept-all preview). */
   check?: () => Promise<AcceptAllPreview>;
   /** A bill with two quantities: the one that counts. Absent: it can only be looked at. */
-  onChooseQuantity?: (value: ReviewValue, basis: "primary" | "alternate") => Promise<void>;
+  onChooseQuantity?: ChooseQuantity;
 }
 
 export function RecordNotes({
@@ -222,21 +222,31 @@ export function TopNotes() {
   return <FieldNotes field={TOP} />;
 }
 
+/** `isOpen`: whether the buttons it was chosen with are still on the screen, to say there that it failed. */
+export type ChooseQuantity = (value: ReviewValue, basis: "primary" | "alternate", isOpen: () => boolean) => Promise<void>;
+
 /** E7: a bill that prints one usage in two quantities, and which of them counts. */
 function QuantityToCount({ basis, texts, open, onChoose }: {
   basis: ReviewValue;
   texts: Record<"primary" | "alternate", string>;
   open: boolean;
-  onChoose?: (value: ReviewValue, basis: "primary" | "alternate") => Promise<void>;
+  onChoose?: ChooseQuantity;
 }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const choose = async (next: "primary" | "alternate") => {
     if (!onChoose) return;
     setBusy(true);
     setProblem(null);
     try {
-      await onChoose(basis, next);
+      await onChoose(basis, next, () => shown.current);
     } catch (error) {
       setProblem(`Not saved: ${error instanceof Error ? error.message : "Try again."}`);
     } finally {

@@ -392,13 +392,13 @@ describe("nothing typed is lost", () => {
   });
 
   it("edits a failed save left when the screen went away are back when the document opens again", async () => {
-    const onLost = vi.fn();
-    const first = await openPanel({ onLost });
+    const onLeft = vi.fn();
+    const first = await openPanel({ onLeft });
     await ready();
     server.refuse.GET = "offline";
     type("Fuel quantity", "1,300");
     first.unmount();
-    await waitFor(() => expect(onLost).toHaveBeenCalled());
+    await waitFor(() => expect(onLeft).toHaveBeenCalled());
     await openPanel();
     await waitFor(() => expect(box("Fuel quantity")).toHaveValue("1,300"));
     await saved();
@@ -613,13 +613,13 @@ describe("two people, one record", () => {
   });
 
   it("edits left behind come back only on their own document, in their own engagement", async () => {
-    const onLost = vi.fn();
-    const first = await openPanel({ onLost });
+    const onLeft = vi.fn();
+    const first = await openPanel({ onLeft });
     await ready();
     server.refuse.GET = "offline";
     type("Fuel quantity", "1,300");
     first.unmount();
-    await waitFor(() => expect(onLost).toHaveBeenCalled());
+    await waitFor(() => expect(onLeft).toHaveBeenCalled());
     for (const over of [{ engagementId: "e2" }, { file: { documentId: "d2", filename: "feb.pdf", format: "pdf" } as ReviewProps["file"] }]) {
       const other = await openPanel(over);
       await ready();
@@ -909,7 +909,7 @@ describe("what the read says about a value, under its field", () => {
     expect(under.getByText("This bill prints two quantities: choose the one to count")).toBeInTheDocument();
     expect(under.getByRole("button", { name: "1,284 therm" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(under.getByRole("button", { name: "128.4 MMBtu" }));
-    await waitFor(() => expect(onChooseQuantity).toHaveBeenCalledWith(basis, "alternate"));
+    await waitFor(() => expect(onChooseQuantity).toHaveBeenCalledWith(basis, "alternate", expect.any(Function)));
   });
 
   it("says what the server holds back where no field says it, and why an archived engagement takes no Accept", async () => {

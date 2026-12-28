@@ -72,6 +72,7 @@ import { AddToRequestsModal } from "../components/AddToRequestsModal";
 import { useToast } from "../components/Toast";
 import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
+import { AFTER_LEAVING, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
 import { TypedGuard } from "../document-panel/leave";
 import { recordMessage } from "../document-panel/recordClient";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
@@ -253,6 +254,9 @@ const CITATION_PAGE: Record<Citation["kind"], NavKey> = {
 
 const DEMO_ACTOR = engagementConfig.engagementTeam?.find((m) => m.login === engagementConfig.signedInLogin)?.name;
 
+/** Says what became of something a document sent, once it has left the screen. */
+type Left = (what: AfterLeaving, why?: string) => void;
+
 export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const dataMode = process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? "fixture" : "backend";
   // The demo site runs the same screens as staging; in fixture mode `lib/api.ts` answers their
@@ -392,7 +396,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // Backend mode: a 401 from the API means the session ended (FE-007).
   const [sessionEnded, setSessionEnded] = useState(false);
   // What was typed when the session ended is not saved: the page that says so waits for the reader, then signs in here.
-  const [endedUnsaved, setEndedUnsaved] = useState<{ signIn: string | null } | null>(null);
+  const [endedUnsaved, setEndedUnsaved] = useState<{ signIn: string | null; what: keyof typeof SESSION_ENDED } | null>(null);
   const ended = useRef(false);
   // Edits a document could not save when it went away. Said on every screen, as the reviewer may be on any.
   const [lostEdits, setLostEdits] = useState<WorkspaceProblem[]>([]);
@@ -426,11 +430,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // `goBack` returns to the screen the user came from, and `backLabel` names it.
   const history = useViewHistory(engagement.engagementId);
   const { view: activeView, previous: previousView } = history;
-  // The document on the screen, for the answer to a call made from it.
-  const openDocumentId = useRef<string | null>(null);
-  useEffect(() => {
-    openDocumentId.current = activeView.name === "extraction" ? activeView.documentId : null;
-  });
   // The open document's say before it goes away: what is typed and not saved is the reviewer's to keep or drop.
   const leaveGuard = useRef<LeaveGuard | null>(null);
   const setLeaveGuard = useCallback((guard: LeaveGuard | null) => {
@@ -768,26 +767,35 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
    *  Returns true when the error was handled that way. */
   function handleSessionEnded(error: unknown): boolean {
     if (!isSessionEnded(error)) return false;
-    if (ended.current) return true;
+    if (ended.current) {
+      // The save it was waiting for has its answer now.
+      if (refusedSignedOut(error)) setEndedUnsaved((cur) => cur && { ...cur, what: "notSaved" });
+      return true;
+    }
     ended.current = true;
     const path = signInAgainPath(window.location.pathname + window.location.search);
     // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
+    // Something sent has no answer yet: it may have been saved.
+    const sent = awaitingAnswer();
     const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false);
     clearKeptEdits();
-    if (unsaved) setEndedUnsaved({ signIn: path });
+    if (sent || unsaved) setEndedUnsaved({ signIn: path, what: sent ? "unsure" : "notSaved" });
     setSessionEnded(true);
-    if (path && !unsaved) window.location.assign(path);
+    if (path && !sent && !unsaved) window.location.assign(path);
     return true;
   }
 
   /** Makes a call from a document's review. When it fails and that review has gone from the screen, the app says so,
    *  naming the document; the error is thrown all the same. `again`: it is about to be sent once more. */
-  function saveSaid<T>(save: () => Promise<T>, from: { isOpen: () => boolean; lost: (message: string) => void; again?: (error: unknown) => boolean }): Promise<T> {
+  function saveSaid<T>(save: () => Promise<T>, from: { isOpen: () => boolean; left: Left; again?: (error: unknown) => boolean }): Promise<T> {
     const call = (async () => {
       try {
-        return await save();
+        return await answered(save());
       } catch (error) {
-        if (!from.again?.(error) && !handleSessionEnded(error) && !from.isOpen()) from.lost(recordMessage(error));
+        if (!from.again?.(error) && !handleSessionEnded(error) && !from.isOpen()) {
+          if (noAnswerCame(error)) from.left("unsure");
+          else from.left("notSaved", recordMessage(error));
+        }
         throw error;
       }
     })();
@@ -2232,7 +2240,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
   if (sessionEnded) {
-    return <SessionEndedPanel next={window.location.pathname + window.location.search} unsaved={endedUnsaved !== null} signIn={endedUnsaved?.signIn} />;
+    return <SessionEndedPanel next={window.location.pathname + window.location.search} unsaved={endedUnsaved?.what} signIn={endedUnsaved?.signIn} />;
   }
 
   if (!signedIn) {
@@ -2303,24 +2311,23 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
     const fileName = item?.filename ?? "the document";
-    const lost = (message: string) => addLostEdit({ title: `Your changes to ${fileName} weren't saved`, message });
-    const stillHere = () => openDocumentId.current === documentId;
+    const left: Left = (what, why = "") => addLostEdit(AFTER_LEAVING[what](fileName, why));
 
-    const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason?: string, isOpen: () => boolean = stillHere) =>
+    const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason: string | undefined, isOpen: () => boolean) =>
       saveDecision({
         field: { reviewToken: value.reviewToken },
         decision: "edited",
         reviewedValue: next.value,
         reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
         reviewerNote: reason,
-      }, { isOpen, lost });
+      }, { isOpen, left });
 
     /** Today's review of a document's values one by one, for a type that has no record; `line`: only that calculation line's records. */
     const fieldReview = (line: { label?: string; records: number[] } | null, onGuard: (guard: LeaveGuard | null) => void = setLeaveGuard, facts?: MethodologyFacts) => {
       const records = line?.records ?? null;
       const values = records ? documentValues.filter((v) => v.recordIndex == null || records.includes(v.recordIndex)) : documentValues;
       return (
-        <TypedGuard key={`${activeView.documentId}:${activeView.valueId ?? ""}`} onGuard={onGuard} onLost={lost}>
+        <TypedGuard key={`${activeView.documentId}:${activeView.valueId ?? ""}`} onGuard={onGuard} onLost={(why) => left("notSaved", why)}>
         {(onTyped, isOpen) => (
           <ExtractionReview
             onTyped={onTyped}
@@ -2354,7 +2361,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                         ...(entry.unit ? { unit: entry.unit } : {}),
                         location: entry.place ?? null,
                         ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
-                      }), { isOpen, lost });
+                      }), { isOpen, left });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw new Error(error instanceof ApiError ? addedValueMessage(error) : error instanceof Error ? error.message : addedValueMessage(error));
@@ -2369,7 +2376,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 ? async (value) => {
                     try {
                       const { addedDecisionId } = value;
-                      if (addedDecisionId) await saveSaid(() => deleteAddedValue(value.documentId, addedDecisionId), { isOpen, lost });
+                      if (addedDecisionId) await saveSaid(() => deleteAddedValue(value.documentId, addedDecisionId), { isOpen, left });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw new Error(addedValueMessage(error));
@@ -2397,7 +2404,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             onPersistAccept={
               dataMode === "backend"
-                ? (value) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "accepted" }, { isOpen, lost })
+                ? (value) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "accepted" }, { isOpen, left })
                 : undefined
             }
             acceptAll={
@@ -2409,7 +2416,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     accept: (documentId, expectedCount) =>
                       saveSaid(() => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount)), {
                         isOpen,
-                        lost,
+                        left,
                         again: (error) => {
                           const busy = acceptAllCode(error) === "busy_try_again" && !acceptAllAgain.current.has(documentId);
                           if (busy) acceptAllAgain.current.add(documentId);
@@ -2428,7 +2435,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             onPersistReject={
               dataMode === "backend"
-                ? (value, reason) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason }, { isOpen, lost })
+                ? (value, reason) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason }, { isOpen, left })
                 : undefined
             }
             onPersistCorrect={
@@ -2516,6 +2523,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             documentId={activeView.documentId}
             at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
             onError={handleSessionEnded}
+            onSave={(run, isOpen) => saveSaid(run, { isOpen, left })}
             renderViewer={(viewer) => {
               const format = evidenceItems.find((e) => e.documentId === activeView.documentId)?.format;
               return format === "pdf" || format === "image" ? (
@@ -2548,6 +2556,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             documentId={documentId}
             at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
             onError={handleSessionEnded}
+            onSave={(run, isOpen) => saveSaid(run, { isOpen, left })}
           >
             {(facts) => fieldReview(null, setLeaveGuard, facts)}
           </WithMethodologyFacts>
@@ -2570,8 +2579,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           notes={{
             typeItem: item,
             check: () => previewAcceptAll(engagement.engagementId, documentId),
-            onChooseQuantity: async (value, basis) => {
-              await correctValue(value, { value: basis, unit: value.unit }, "");
+            onChooseQuantity: async (value, basis, isOpen) => {
+              await correctValue(value, { value: basis, unit: value.unit }, "", isOpen);
               setTreeNudge((n) => n + 1);
               await refreshBackendWorkspace();
             },
@@ -2584,8 +2593,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             setArrivalsNudge((n) => n + 1);
             void refreshBackendWorkspace();
           }}
-          onLost={lost}
-          onRefused={(what, message) => (what === "accept" ? addLostEdit({ title: `${fileName} wasn't accepted`, message }) : lost(message))}
+          onLeft={left}
           onSending={sending}
           onError={handleSessionEnded}
         />

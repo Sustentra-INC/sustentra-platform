@@ -72,17 +72,22 @@ export interface MethodologyFacts {
   panel: ReactNode;
 }
 
+/** Sends a decision on a fact. `isOpen`: whether its document is still on the screen, to say there that it failed. */
+export type SaveFact = (run: () => Promise<unknown>, isOpen: () => boolean) => Promise<unknown>;
+
 export function useMethodologyFacts({
   engagementId,
   documentId,
   at,
   onError,
+  onSave,
 }: {
   engagementId: string;
   documentId: string;
   /** Opened from a methodology source: the field and quote to select, and the page it cites. */
   at?: { fieldId?: string; entry?: number; page?: number };
   onError?: (error: unknown) => boolean;
+  onSave?: SaveFact;
 }): MethodologyFacts {
   const [data, setData] = useState<MethodologyReviewData | null>(null);
   const [locations, setLocations] = useState<QuoteLocation[] | null>(null);
@@ -94,6 +99,13 @@ export function useMethodologyFacts({
   );
   const [citedPage, setCitedPage] = useState<number | null>(at?.page ?? null);
   const prefillRunning = useRef(false);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
@@ -226,7 +238,7 @@ export function useMethodologyFacts({
                     record={records.get(def.fieldId)!}
                     busy={busy}
                     entitiesNamed={false}
-                    onAct={(run) => void act(run)}
+                    onAct={(run) => void act(onSave ? () => onSave(run, () => shown.current) : run)}
                     onOpenDocument={(_id, source: SourceAt | undefined) => select(def.fieldId, source?.entry ?? first?.entry ?? null, source?.page)}
                     selected={sel?.fieldId === def.fieldId}
                     onSelect={() => {
@@ -272,15 +284,17 @@ export function SummaryDocumentReview({
   documentId,
   at,
   onError,
+  onSave,
   renderViewer,
 }: {
   engagementId: string;
   documentId: string;
   at?: { fieldId?: string; entry?: number; page?: number };
   onError?: (error: unknown) => boolean;
+  onSave?: SaveFact;
   renderViewer: (props: SummaryViewerProps) => ReactNode;
 }) {
-  const facts = useMethodologyFacts({ engagementId, documentId, at, onError });
+  const facts = useMethodologyFacts({ engagementId, documentId, at, onError, onSave });
   if (!facts.ready) {
     return (
       <section className="s1-content s1-xr s1-xr--plain">
@@ -324,15 +338,17 @@ export function WithMethodologyFacts({
   documentId,
   at,
   onError,
+  onSave,
   children,
 }: {
   engagementId: string;
   documentId: string;
   at?: { fieldId?: string; entry?: number; page?: number };
   onError?: (error: unknown) => boolean;
+  onSave?: SaveFact;
   children: (facts: MethodologyFacts | undefined) => ReactNode;
 }) {
-  const facts = useMethodologyFacts({ engagementId, documentId, at, onError });
+  const facts = useMethodologyFacts({ engagementId, documentId, at, onError, onSave });
   if (!facts.ready && !facts.loadError) {
     return (
       <section className="s1-content s1-xr s1-xr--plain">

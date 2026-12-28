@@ -25,7 +25,7 @@ describe("SessionEndedPanel (FE-007)", () => {
 
   it("says the last change wasn't saved, and signs in where this browser already does", () => {
     const onNavigate = vi.fn();
-    render(<SessionEndedPanel unsaved signIn="/org/acme/login?next=%2F" onNavigate={onNavigate} />);
+    render(<SessionEndedPanel unsaved="notSaved" signIn="/org/acme/login?next=%2F" onNavigate={onNavigate} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Your last change wasn't saved.");
     expect(screen.queryByLabelText("Organization")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /continue/i }));

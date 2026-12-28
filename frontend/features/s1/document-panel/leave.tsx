@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Dialog } from "../components/Dialog";
+import { TYPE_AGAIN } from "./afterLeaving";
 
 /** What the open document says before it goes away. */
 export interface LeaveGuard {
@@ -64,7 +65,7 @@ export function TypedGuard({ onGuard, onLost, children }: {
     return () => {
       open.current = false;
       window.removeEventListener("beforeunload", warn);
-      if (typed.current) lost.current?.("Type it again.");
+      if (typed.current) lost.current?.(TYPE_AGAIN);
     };
   }, []);
   const onTyped = useCallback((now: boolean) => {

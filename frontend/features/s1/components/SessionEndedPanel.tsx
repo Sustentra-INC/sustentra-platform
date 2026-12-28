@@ -5,6 +5,7 @@ import { useState } from "react";
 import { AuthShell } from "../../auth/AuthShell";
 import styles from "../../auth/auth.module.css";
 import { isOrgSlug, signInPath } from "../../auth/lastRealm";
+import { SESSION_ENDED } from "../document-panel/afterLeaving";
 
 /**
  * Shown when the workpaper's session has ended and this browser does not know
@@ -15,15 +16,15 @@ export function SessionEndedPanel({
   next = "/",
   title = "Sign in to continue",
   subtitle = "Your session has ended. Sign in again through your organization.",
-  unsaved = false,
+  unsaved = null,
   signIn = null,
   onNavigate = (path: string) => window.location.assign(path),
 }: {
   next?: string;
   title?: string;
   subtitle?: string;
-  /** Something typed went with the session. */
-  unsaved?: boolean;
+  /** What went with the session: something typed, or a change sent that got no answer. */
+  unsaved?: keyof typeof SESSION_ENDED | null;
   /** Where this browser signs in, when it knows: the organization is then not asked for. */
   signIn?: string | null;
   /** Injectable for tests. */
@@ -52,7 +53,7 @@ export function SessionEndedPanel({
       >
         {unsaved ? (
           <p className={styles.error} role="alert">
-            Your last change wasn&apos;t saved.
+            {SESSION_ENDED[unsaved]}
           </p>
         ) : null}
         {error ? (

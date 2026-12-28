@@ -95,8 +95,7 @@ export function DocumentReview({
   onAddToRequest,
   onGuard,
   onChanged,
-  onLost,
-  onRefused,
+  onLeft,
   onSending,
   onError,
 }: {
@@ -118,8 +117,7 @@ export function DocumentReview({
   onAddToRequest?: () => void;
   onGuard: (guard: LeaveGuard | null) => void;
   onChanged?: (what: "saved" | "accepted") => void;
-  onLost?: (message: string) => void;
-  onRefused?: Parameters<typeof useDocumentRecord>[0]["onRefused"];
+  onLeft?: Parameters<typeof useDocumentRecord>[0]["onLeft"];
   onSending?: Parameters<typeof useDocumentRecord>[0]["onSending"];
   onError?: (error: unknown) => boolean;
 }) {
@@ -193,7 +191,7 @@ export function DocumentReview({
   const record = (
     <RecordBody
       key={file.documentId}
-      {...{ engagementId, file, revision, valueId, readOnly, notes, onAddToRequest, onChanged, onLost, onRefused, onSending, onError }}
+      {...{ engagementId, file, revision, valueId, readOnly, notes, onAddToRequest, onChanged, onLeft, onSending, onError }}
       readings={readings}
       onGuard={setGuard}
       onOthers={onOthers}
@@ -290,8 +288,7 @@ function RecordBody({
   onAddToRequest,
   onGuard,
   onChanged,
-  onLost,
-  onRefused,
+  onLeft,
   onSending,
   onError,
   onRecordless,
@@ -307,15 +304,14 @@ function RecordBody({
   onAddToRequest?: () => void;
   onGuard: (guard: LeaveGuard | null) => void;
   onChanged?: (what: "saved" | "accepted") => void;
-  onLost?: (message: string) => void;
-  onRefused?: Parameters<typeof useDocumentRecord>[0]["onRefused"];
+  onLeft?: Parameters<typeof useDocumentRecord>[0]["onLeft"];
   onSending?: Parameters<typeof useDocumentRecord>[0]["onSending"];
   onError?: (error: unknown) => boolean;
   onRecordless: () => void;
   /** The document's records its record does not hold. */
   onOthers: (answer: RecordAnswer) => void;
 }) {
-  const state = useDocumentRecord({ engagementId, documentId: file.documentId, readings, revision, onChanged, onLost, onRefused, onSending, onError });
+  const state = useDocumentRecord({ engagementId, documentId: file.documentId, readings, revision, onChanged, onLeft, onSending, onError });
   const { dirty, flush, discard } = state;
   const { answer } = state;
   const mine = useMemo(() => readingsOfRecord(readings, answer), [readings, answer]);

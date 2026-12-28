@@ -3,6 +3,7 @@
  * talks to it. Shapes are the server's own; `recordForm.ts` turns a record into what the boxes show and back.
  */
 import { api, ApiError } from "../../../lib/api";
+import { answered } from "./afterLeaving";
 import type { AddedValueLocation } from "../api/addedValues";
 
 export type RecordLocation = AddedValueLocation;
@@ -100,15 +101,15 @@ export function getRecord(engagementId: string, documentId: string): Promise<Rec
 }
 
 export function putRecord(engagementId: string, documentId: string, record: DocumentRecord, version: string): Promise<RecordAnswer> {
-  return api<RecordAnswer>(base(engagementId, documentId), { method: "PUT", body: { ...record, version } });
+  return answered(api<RecordAnswer>(base(engagementId, documentId), { method: "PUT", body: { ...record, version } }));
 }
 
 export function acceptRecord(engagementId: string, documentId: string, version: string): Promise<RecordAnswer> {
-  return api<RecordAnswer>(`${base(engagementId, documentId)}/accept`, { method: "POST", body: { version } });
+  return answered(api<RecordAnswer>(`${base(engagementId, documentId)}/accept`, { method: "POST", body: { version } }));
 }
 
 export function undoAcceptRecord(engagementId: string, documentId: string): Promise<RecordAnswer> {
-  return api<RecordAnswer>(`${base(engagementId, documentId)}/undo-accept`, { method: "POST" });
+  return answered(api<RecordAnswer>(`${base(engagementId, documentId)}/undo-accept`, { method: "POST" }));
 }
 
 /** The code of a refusal: `{"detail": "<code>"}` or `{"detail": {"code": "<code>", …}}`. */
