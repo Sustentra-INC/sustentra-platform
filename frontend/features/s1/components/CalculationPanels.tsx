@@ -6,7 +6,6 @@ import {
   ArrowUpRight,
   Check,
   ClipboardCheck,
-  ChevronRight,
   ExternalLink,
   Pencil,
 } from "lucide-react";
@@ -44,9 +43,8 @@ import { SignOffControl } from "./SignOff";
 import { RecordExamination } from "./VerificationWorkspace";
 
 /**
- * Per-line calculation panels in Verification results (backend mode). One panel per category
- * (stationary, mobile, and each purchased energy type); a line opens to its steps as tabs, one at
- * a time. Every number and every status is the backend's (`calculation_lines`, `comparisons`):
+ * Per-line calculation panels in Verification results (backend mode). A Results row opens
+ * its category's lines in the right-hand panel; a line opens to its steps, one at a time. Every number and every status is the backend's (`calculation_lines`, `comparisons`):
  * this file only formats and lays them out.
  */
 
@@ -56,31 +54,36 @@ interface PanelDef {
   /** The `comparisons` key whose figures head the panel. */
   comparisonKey: string;
   category: string;
-  /** For purchased energy, the level 2 name the panel holds. */
-  level2?: string;
+  /** For purchased energy, the energy type the panel holds (the line's key: its name can be changed). */
+  energy?: string;
+  /** What the panel's notes are kept under. */
+  noteKey: string;
   /** What the second column of the lines table holds. */
   anchor: string;
   firstColumn: string;
 }
 
 const FIXED_PANELS: PanelDef[] = [
-  { id: "stationary", title: "Scope 1 › Stationary combustion", comparisonKey: "stationary_combustion_total", category: "stationary", anchor: "Facility", firstColumn: "Fuel" },
-  { id: "mobile", title: "Scope 1 › Mobile combustion", comparisonKey: "mobile_combustion_total", category: "mobile", anchor: "Vehicle group", firstColumn: "Fuel" },
-  { id: "fugitive", title: "Scope 1 › Fugitive › Refrigerants", comparisonKey: "fugitive_total", category: "fugitive", anchor: "Facility", firstColumn: "Refrigerant" },
+  { id: "stationary", noteKey: "stationary", title: "Scope 1 › Stationary combustion", comparisonKey: "stationary_combustion_total", category: "stationary", anchor: "Facility", firstColumn: "Fuel" },
+  { id: "mobile", noteKey: "mobile", title: "Scope 1 › Mobile combustion", comparisonKey: "mobile_combustion_total", category: "mobile", anchor: "Vehicle group", firstColumn: "Fuel" },
+  { id: "fugitive", noteKey: "fugitive", title: "Scope 1 › Fugitive › Refrigerants", comparisonKey: "fugitive_total", category: "fugitive", anchor: "Facility", firstColumn: "Refrigerant" },
 ];
 
 /** Purchased steam has its own calculation (backend calc_trace/steam.py): after the other Scope 2 energy panels. */
-const STEAM_PANEL: PanelDef = { id: "steam", title: "Scope 2 › Purchased steam", comparisonKey: "purchased_steam_total", category: "steam", anchor: "Facility", firstColumn: "Energy" };
+const STEAM_PANEL: PanelDef = { id: "steam", noteKey: "steam", title: "Scope 2 › Purchased steam", comparisonKey: "purchased_steam_total", category: "steam", anchor: "Facility", firstColumn: "Energy" };
+
+const energyOf = (line: { level2: string; level2_key?: string }) => (line.level2_key || line.level2).trim().toLowerCase();
 
 /** One Scope 2 panel per energy type present, named from the line's level 2. */
-function energyPanel(level2: string): PanelDef {
-  const word = level2.trim().toLowerCase();
+function energyPanel(word: string, level2: string): PanelDef {
+  const name = level2.trim().toLowerCase();
   return {
     id: `purchased_energy:${word}`,
-    title: `Scope 2 › Purchased ${word}`,
+    noteKey: `purchased_energy:${name}`,
+    title: `Scope 2 › Purchased ${name}`,
     comparisonKey: `purchased_${word}_total`,
     category: "purchased_energy",
-    level2,
+    energy: word,
     anchor: "Facility",
     firstColumn: "Energy",
   };
@@ -977,11 +980,31 @@ function LineDetail({
   );
 }
 
-/** The panel ids the lines (and unplaced records) fill, in display order. */
-export function panelIds(lines: CalculationLine[], unplaced: CalcUnplaced[] = []): string[] {
+/** The panels the lines (and unplaced records) fill, in display order. */
+function panelsOf(lines: CalculationLine[], unplaced: CalcUnplaced[]): PanelDef[] {
   const all = [...lines, ...unplaced];
-  const energy = [...new Set(all.filter((l) => l.counts_toward === "purchased_energy").map((l) => l.level2))];
-  return [...FIXED_PANELS, ...energy.map(energyPanel), STEAM_PANEL].filter((p) => all.some((l) => belongs(l, p))).map((p) => p.id);
+  const energy = new Map<string, string>();
+  for (const l of all) if (l.counts_toward === "purchased_energy" && !energy.has(energyOf(l))) energy.set(energyOf(l), l.level2);
+  return [...FIXED_PANELS, ...[...energy].map(([word, name]) => energyPanel(word, name)), STEAM_PANEL].filter((p) => all.some((l) => belongs(l, p)));
+}
+
+/** Their ids. */
+export function panelIds(lines: CalculationLine[], unplaced: CalcUnplaced[] = []): string[] {
+  return panelsOf(lines, unplaced).map((p) => p.id);
+}
+
+/** What stands in the panel's header beside its totals: its notes button, and where the reported total was read. */
+export function panelHeader(id: string, lines: CalculationLine[], unplaced: CalcUnplaced[], comparisons: RecalcComparison[]): { tools: ReactNode; reportedFrom: string | null } | null {
+  const panel = panelsOf(lines, unplaced).find((p) => p.id === id);
+  if (!panel) return null;
+  const source = comparisons.find((c) => c.key === panel.comparisonKey)?.reported_source;
+  return {
+    tools: <NoteButton target={{ type: "verification_block", key: panel.noteKey }} name={panel.title} />,
+    reportedFrom: source?.document
+      ? reportedSourceWords(source.document) +
+        (source.excluded ? ` \u00b7 ${source.excluded}` : source.used === "manual" && source.differs ? " (the figure entered differs)" : "")
+      : null,
+  };
 }
 
 export function CalculationPanels({
@@ -1015,12 +1038,9 @@ export function CalculationPanels({
   engagementId?: string;
   /** Called after a reviewer decision on a line's working is saved, so the recalculation is fetched again. */
   onDecided?: () => void;
-  /**
-   * Draws just this panel's lines table, open and without its heading (the drawer a Results row opens).
-   * A panel id: "stationary", "mobile" or "purchased_energy:electricity".
-   */
-  only?: string;
-  /** With `only`: the Total row's figures, so the drawer's Total is the row's own (the scope table's). */
+  /** The panel to draw, open: "stationary", "mobile", "fugitive", "steam" or "purchased_energy:electricity". */
+  only: string;
+  /** The Total row's figures, so the drawer's Total is the row's own (the scope table's). */
   totals?: { reported: number | null; recomputed: number | null; difference: number | null };
   lines: CalculationLine[];
   /** Records on no line, per panel as "Not on a calculation line". */
@@ -1037,46 +1057,37 @@ export function CalculationPanels({
   onSave: (next: RecalculationSettings) => Promise<string | null>;
   store: VerificationStore;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
-  /** Opens the panel holding this line, with the line expanded. */
+  /** Opens on this line. */
   focusLineKey?: string;
   /** Shows "Open in Evidence" on each line when given. */
   onOpenEvidence?: (lineKey: string) => void;
 }) {
-  const energyTypes = [...new Set([...lines, ...unplaced].filter((l) => l.counts_toward === "purchased_energy").map((l) => l.level2))];
-  const panels = [...FIXED_PANELS, ...energyTypes.map(energyPanel), STEAM_PANEL].filter((p) => [...lines, ...unplaced].some((l) => belongs(l, p)));
+  const panels = panelsOf(lines, unplaced);
   const [unplacedOpen, setUnplacedOpen] = useState<string | null>(null);
   const focused = lines.find((l) => l.key === focusLineKey);
-  const panelOf = (line: CalculationLine | undefined) => panels.find((p) => line && belongs(line, p))?.id ?? null;
-  const [openPanel, setOpenPanel] = useState<string | null>(panelOf(focused) ?? panels[0]?.id ?? null);
   // The drawer opens its first line that differs (or the first), as the reviewer's next click anyway.
   const [openLine, setOpenLine] = useState<string | null>(() => {
     if (focused) return focused.key;
-    if (!only) return null;
     const own = lines.filter((l) => panels.some((p) => p.id === only && belongs(l, p)) && l.category !== "biogenic");
     return (own.find((l) => l.status === "above") ?? own[0])?.key ?? null;
   });
   const focusRef = useRef<HTMLTableRowElement | null>(null);
 
-  // A new focus key (Evidence's link) opens its panel and line: adjusted while rendering, not in an effect.
+  // A new focus key (Evidence's link) opens its line: adjusted while rendering, not in an effect.
   const [seenFocus, setSeenFocus] = useState(focusLineKey);
   if (focusLineKey !== seenFocus) {
     setSeenFocus(focusLineKey);
-    if (focused) {
-      setOpenPanel(panelOf(focused));
-      setOpenLine(focused.key);
-    }
+    if (focused) setOpenLine(focused.key);
   }
   useEffect(() => {
     if (openLine && openLine === focusLineKey) focusRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [openLine, focusLineKey]);
 
-  if (!panels.length) return null;
-  const shown = only ? panels.filter((p) => p.id === only) : panels;
+  const shown = panels.filter((p) => p.id === only);
   if (!shown.length) return null;
-  const bare = Boolean(only);
 
   return (
-    <section className={`s1-cp${bare ? " s1-cp--bare" : ""}`} aria-label={bare ? `${shown[0].title} by line` : "Calculation by line"}>
+    <section className="s1-cp" aria-label={`${shown[0].title} by line`}>
       {shown.map((panel) => {
         // Biogenic lines sit in the panel they count toward, after the others, under their own heading.
         const own = lines.filter((l) => belongs(l, panel));
@@ -1084,205 +1095,161 @@ export function CalculationPanels({
         const panelUnplaced = unplaced.filter((u) => belongs(u, panel));
         const head = comparisons.find((c) => c.key === panel.comparisonKey);
         const status = comparisonStatus(head);
-        const reported = bare && totals ? totals.reported : (head?.reported ?? null);
-        const recomputed = bare && totals ? totals.recomputed : (head?.recalculated ?? null);
-        const difference = bare && totals ? totals.difference : (head?.difference ?? null);
-        const open = bare || openPanel === panel.id;
+        const reported = totals ? totals.reported : (head?.reported ?? null);
+        const recomputed = totals ? totals.recomputed : (head?.recalculated ?? null);
+        const difference = totals ? totals.difference : (head?.difference ?? null);
         // Stationary combustion follows Claire's design: Fuel, Facility · unit, Reported, Recomputed, Difference.
         const claire = panel.id === "stationary";
         const cols = claire ? 5 : 8;
         return (
-          <div key={panel.id} className={`${bare ? "" : "s1-vw-box "}s1-cp-cat${open ? " is-open" : ""}`}>
-            {bare ? null : (
-              <div className="s1-vw-box__headrow">
-                <button
-                  className="s1-cp-head"
-                  type="button"
-                  aria-expanded={open}
-                  aria-controls={`s1-cp-cat-${panel.id}`}
-                  onClick={() => setOpenPanel(open ? null : panel.id)}
-                >
-                  <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
-                  <span className="s1-vw-box__title">{panel.title}</span>
-                  <span className="s1-cp-figures">
-                    <span>
-                      <span className="s1-muted">Reported </span>
-                      {reported === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(reported)}
-                      {head?.reported_source?.document ? (
-                        <span className="s1-muted">
-                          {" "}· {reportedSourceWords(head.reported_source.document)}
-                          {head.reported_source.excluded
-                            ? ` \u00b7 ${head.reported_source.excluded}`
-                            : head.reported_source.used === "manual" && head.reported_source.differs
-                              ? " (the figure entered differs)"
-                              : ""}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span>
-                      <span className="s1-muted">Recomputed </span>
-                      {recomputed === null ? <span className="s1-muted">Not calculated</span> : formatGasTonnes(recomputed)}
-                    </span>
-                    <span>
-                      <span className="s1-muted">Difference </span>
-                      <DiffChip value={difference} status={status} incomplete={head?.inputs_incomplete} />
-                    </span>
-                  </span>
-                </button>
-                <NoteButton target={{ type: "verification_block", key: panel.id }} name={panel.title} />
-              </div>
-            )}
-            {open ? (
-              <div className={bare ? undefined : "s1-vw-box__body"} id={`s1-cp-cat-${panel.id}`}>
-                <div className={`s1-vw-scroll s1-cp-scroll${panelLines.some((l) => l.key === openLine) ? " is-expanded" : ""}`}>
-                  <table className="s1-vw-table s1-cp-lines">
-                    <thead>
-                      <tr>
-                        <th>{panel.firstColumn}</th>
-                        <th>{panel.anchor} · unit</th>
-                        {claire ? null : <th className="s1-vw-num">Consolidated share</th>}
-                        <th className="s1-vw-num">Reported ({claire ? "mtCO₂e" : "t CO₂e"})</th>
-                        <th className="s1-vw-num">Recomputed ({claire ? "mtCO₂e" : "t CO₂e"})</th>
-                        <th className="s1-vw-num">Difference</th>
-                        {claire ? null : <th>Examined</th>}
-                        {claire ? null : <th className="s1-cp-notes-col" aria-label="Notes" />}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {panelLines.map((line, index) => {
-                        const firstBiogenic = line.category === "biogenic" && panelLines.findIndex((l) => l.category === "biogenic") === index;
-                        const isOpen = openLine === line.key;
-                        const examined = isExamined(store.examinations[examinationKey("calc", line.key)]);
-                        return (
-                          <Fragment key={line.key}>
-                            {firstBiogenic && !claire ? (
-                              <tr className="s1-vw-group">
-                                <td colSpan={cols}>Biogenic CO₂, reported separately</td>
-                              </tr>
-                            ) : null}
-                            <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined}>
-                              <td>{line.level2}</td>
-                              <td>
-                                <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
-                                  {line.step1.total.unit ? `${line.label} · ${line.step1.total.unit}` : line.label}
-                                </button>
-                              </td>
-                              {claire ? null : <td className="s1-vw-num">{shareText(line.consolidated_share_pct)}</td>}
-                              <td className="s1-vw-num">
-                                {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
-                              </td>
-                              <td className="s1-vw-num">
-                                {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : noFactorOf(line).length ? NOT_AVAILABLE : formatGasTonnes(line.results?.total_co2e_t)}
-                              </td>
-                              <td className="s1-vw-num">
-                                <DiffChip value={line.difference_t ?? null} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
-                              </td>
-                              {claire ? null : (
-                                <>
-                              <td className={`s1-vw-examined${examined ? " is-done" : ""}`}>
-                                {examined ? (
-                                  <>
-                                    <Check className="s1-vw-ico" aria-hidden />
-                                    Examined
-                                  </>
-                                ) : (
-                                  "Not examined"
-                                )}
-                              </td>
-                              <td className="s1-cp-notes-col">
-                                <SignOffControl target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} compact />
-                                <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
-                              </td>
-                                </>
-                              )}
-                            </tr>
-                            {isOpen ? (
-                              <tr className="s1-cp-expanded">
-                                <td colSpan={cols}>
-                                  <LineDetail
-                                    line={line}
-                                    settings={settings}
-                                    gwpSet={gwpSet}
-                                    gwpSetName={gwpSetName}
-                                    onSave={onSave}
-                                    store={store}
-                                    onOpenDocument={onOpenDocument}
-                                    onOpenEvidence={onOpenEvidence}
-                                    onRegisterFinding={onRegisterFinding}
-                                    onAddToRequest={onAddToRequest}
-                                    siblings={panelLines}
-                                    inputs={inputs}
-                                    engagementId={engagementId}
-                                    onDecided={onDecided}
-                                    canDecide={canDecide}
-                                  />
-                                </td>
-                              </tr>
-                            ) : null}
-                          </Fragment>
-                        );
-                      })}
-                      {panelUnplaced.length && !claire ? (
-                        <>
+          <div key={panel.id} className="s1-cp-cat">
+            <div className={`s1-vw-scroll s1-cp-scroll${panelLines.some((l) => l.key === openLine) ? " is-expanded" : ""}`}>
+              <table className="s1-vw-table s1-cp-lines">
+                <thead>
+                  <tr>
+                    <th>{panel.firstColumn}</th>
+                    <th>{panel.anchor} · unit</th>
+                    {claire ? null : <th className="s1-vw-num">Consolidated share</th>}
+                    <th className="s1-vw-num">Reported ({claire ? "mtCO₂e" : "t CO₂e"})</th>
+                    <th className="s1-vw-num">Recomputed ({claire ? "mtCO₂e" : "t CO₂e"})</th>
+                    <th className="s1-vw-num">Difference</th>
+                    {claire ? null : <th>Examined</th>}
+                    {claire ? null : <th className="s1-cp-notes-col" aria-label="Notes" />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {panelLines.map((line, index) => {
+                    const firstBiogenic = line.category === "biogenic" && panelLines.findIndex((l) => l.category === "biogenic") === index;
+                    const isOpen = openLine === line.key;
+                    const examined = isExamined(store.examinations[examinationKey("calc", line.key)]);
+                    return (
+                      <Fragment key={line.key}>
+                        {firstBiogenic && !claire ? (
                           <tr className="s1-vw-group">
-                            <td colSpan={8}>
-                              <button
-                                className="s1-vw-rowbtn"
-                                type="button"
-                                aria-expanded={unplacedOpen === panel.id}
-                                onClick={() => setUnplacedOpen(unplacedOpen === panel.id ? null : panel.id)}
-                              >
-                                Not on a calculation line · {panelUnplaced.length}
-                              </button>
+                            <td colSpan={cols}>Biogenic CO₂, reported separately</td>
+                          </tr>
+                        ) : null}
+                        <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined}>
+                          <td>{line.level2}</td>
+                          <td>
+                            <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
+                              {line.step1.total.unit ? `${line.label} · ${line.step1.total.unit}` : line.label}
+                            </button>
+                          </td>
+                          {claire ? null : <td className="s1-vw-num">{shareText(line.consolidated_share_pct)}</td>}
+                          <td className="s1-vw-num">
+                            {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
+                          </td>
+                          <td className="s1-vw-num">
+                            {line.smb?.mixed ? <span className="s1-muted">Mixed refrigerants</span> : noFactorOf(line).length ? NOT_AVAILABLE : formatGasTonnes(line.results?.total_co2e_t)}
+                          </td>
+                          <td className="s1-vw-num">
+                            <DiffChip value={line.difference_t ?? null} status={line.status} pct={line.difference_pct_of_base} incomplete={line.inputs_incomplete} />
+                          </td>
+                          {claire ? null : (
+                            <>
+                          <td className={`s1-vw-examined${examined ? " is-done" : ""}`}>
+                            {examined ? (
+                              <>
+                                <Check className="s1-vw-ico" aria-hidden />
+                                Examined
+                              </>
+                            ) : (
+                              "Not examined"
+                            )}
+                          </td>
+                          <td className="s1-cp-notes-col">
+                            <SignOffControl target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} compact />
+                            <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
+                          </td>
+                            </>
+                          )}
+                        </tr>
+                        {isOpen ? (
+                          <tr className="s1-cp-expanded">
+                            <td colSpan={cols}>
+                              <LineDetail
+                                line={line}
+                                settings={settings}
+                                gwpSet={gwpSet}
+                                gwpSetName={gwpSetName}
+                                onSave={onSave}
+                                store={store}
+                                onOpenDocument={onOpenDocument}
+                                onOpenEvidence={onOpenEvidence}
+                                onRegisterFinding={onRegisterFinding}
+                                onAddToRequest={onAddToRequest}
+                                siblings={panelLines}
+                                inputs={inputs}
+                                engagementId={engagementId}
+                                onDecided={onDecided}
+                                canDecide={canDecide}
+                              />
                             </td>
                           </tr>
-                          {unplacedOpen === panel.id
-                            ? panelUnplaced.map((u, i) => (
-                                <tr key={`${u.reason}:${u.level2}:${u.label}:${i}`}>
-                                  <td>{u.level2}</td>
-                                  <td>
-                                    {u.label} <span className="s1-muted">· {[UNPLACED_TEXT[u.reason], ...unplacedFlags(u)].join(" ")}</span>
-                                  </td>
-                                  <td />
-                                  <td />
-                                  <td className="s1-vw-num">
-                                    {formatGasTonnes(u.results.total_co2e_t)}
-                                    {u.results.biogenic_co2_t ? (
-                                      <span className="s1-muted"> + {formatGasTonnes(u.results.biogenic_co2_t)} t biogenic CO₂, reported separately</span>
-                                    ) : null}
-                                  </td>
-                                  <td />
-                                  <td />
-                                  <td />
-                                </tr>
-                              ))
-                            : null}
-                        </>
-                      ) : null}
-                      {claire ? null : (
-                      <tr className="s1-vw-total">
-                        <td colSpan={3}>Total</td>
-                        <td className="s1-vw-num">{reported === null ? "" : formatGasTonnes(reported)}</td>
-                        <td className="s1-vw-num">{recomputed === null ? "" : formatGasTonnes(recomputed)}</td>
-                        <td className="s1-vw-num">
-                          <DiffChip value={difference} status={status} incomplete={head?.inputs_incomplete} />
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+                  {panelUnplaced.length && !claire ? (
+                    <>
+                      <tr className="s1-vw-group">
+                        <td colSpan={8}>
+                          <button
+                            className="s1-vw-rowbtn"
+                            type="button"
+                            aria-expanded={unplacedOpen === panel.id}
+                            onClick={() => setUnplacedOpen(unplacedOpen === panel.id ? null : panel.id)}
+                          >
+                            Not on a calculation line · {panelUnplaced.length}
+                          </button>
                         </td>
-                        <td />
-                        <td />
                       </tr>
-                      )}
-                      {!claire && panelLines.some((l) => l.consolidated_share_pct !== null && l.consolidated_share_pct < 100) ? (
-                        <tr>
-                          <td colSpan={8} className="s1-muted">
-                            Totals shown after consolidated share; the category total reconciles before share.
-                          </td>
-                        </tr>
-                      ) : null}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ) : null}
+                      {unplacedOpen === panel.id
+                        ? panelUnplaced.map((u, i) => (
+                            <tr key={`${u.reason}:${u.level2}:${u.label}:${i}`}>
+                              <td>{u.level2}</td>
+                              <td>
+                                {u.label} <span className="s1-muted">· {[UNPLACED_TEXT[u.reason], ...unplacedFlags(u)].join(" ")}</span>
+                              </td>
+                              <td />
+                              <td />
+                              <td className="s1-vw-num">
+                                {formatGasTonnes(u.results.total_co2e_t)}
+                                {u.results.biogenic_co2_t ? (
+                                  <span className="s1-muted"> + {formatGasTonnes(u.results.biogenic_co2_t)} t biogenic CO₂, reported separately</span>
+                                ) : null}
+                              </td>
+                              <td />
+                              <td />
+                              <td />
+                            </tr>
+                          ))
+                        : null}
+                    </>
+                  ) : null}
+                  {claire ? null : (
+                  <tr className="s1-vw-total">
+                    <td colSpan={3}>Total</td>
+                    <td className="s1-vw-num">{reported === null ? "" : formatGasTonnes(reported)}</td>
+                    <td className="s1-vw-num">{recomputed === null ? "" : formatGasTonnes(recomputed)}</td>
+                    <td className="s1-vw-num">
+                      <DiffChip value={difference} status={status} incomplete={head?.inputs_incomplete} />
+                    </td>
+                    <td />
+                    <td />
+                  </tr>
+                  )}
+                  {!claire && panelLines.some((l) => l.consolidated_share_pct !== null && l.consolidated_share_pct < 100) ? (
+                    <tr>
+                      <td colSpan={8} className="s1-muted">
+                        Totals shown after consolidated share; the category total reconciles before share.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
           </div>
         );
       })}
@@ -1290,6 +1257,6 @@ export function CalculationPanels({
   );
 }
 
-function belongs(line: { counts_toward: string; level2: string }, panel: PanelDef): boolean {
-  return line.counts_toward === panel.category && (panel.level2 === undefined || line.level2 === panel.level2);
+function belongs(line: { counts_toward: string; level2: string; level2_key?: string }, panel: PanelDef): boolean {
+  return line.counts_toward === panel.category && (panel.energy === undefined || energyOf(line) === panel.energy);
 }

@@ -301,12 +301,16 @@ describe("notes on Verification", () => {
       </WithNotes>
     );
     const scope1 = await screen.findByRole("button", { name: "Add a note on Scope 1" });
-    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂", "Scope 1 › Stationary combustion"]) {
+    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"]) {
       expect(screen.getByRole("button", { name: `Add a note on ${name}` })).toBeInTheDocument();
     }
     // A line's notes sit in the row of the panels that keep a lines table (Stationary's are inside its line, at the end).
-    const region = screen.getByRole("region", { name: "Calculation by line" });
-    fireEvent.click(within(region).getByRole("button", { name: /^Scope 2 › Purchased electricity/ }));
+    const boxes = within(screen.getByRole("region", { name: "Reported vs recomputed" }));
+    fireEvent.click(boxes.getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!);
+    fireEvent.click(boxes.getAllByRole("button", { name: "Electricity" })[0]);
+    // The category's own notes are in the panel's header.
+    expect(screen.getByRole("button", { name: "Add a note on Scope 2 › Purchased electricity" })).toBeInTheDocument();
+    const region = screen.getByRole("region", { name: "Scope 2 › Purchased electricity by line" });
     const lineIcons = within(region).getAllByRole("button", { name: /^Add a note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 

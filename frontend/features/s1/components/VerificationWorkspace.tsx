@@ -85,6 +85,13 @@ export interface FindingTarget {
   delta: string | null;
 }
 
+/** What a line's panel header carries beside its figures. */
+export interface PanelHead {
+  tools: ReactNode;
+  /** Where the reported total was read, when a document gave it. */
+  reportedFrom: string | null;
+}
+
 const BOX_CRUMB: Record<ResultBoxKey, string> = {
   scope1: "Scope 1",
   scope2_location: "Scope 2, location-based",
@@ -101,8 +108,17 @@ export function VerificationWorkspace({
   onRegisterFinding,
   materiality,
   detail,
+  detailHead,
+  opens,
+  focus,
   rowExtras,
 }: {
+  /** Live results: what stands in a line's panel header beside its figures. */
+  detailHead?: (line: ResultLine) => PanelHead | null;
+  /** Live results: the rows whose panel has something to show although nothing is reported or recalculated yet. */
+  opens?: ReadonlySet<string>;
+  /** Live results: the row a link opens (`key` is what the link points at, so another link opens again). */
+  focus?: { row: string; key: string };
   /** A compact line under a row's name (an input or open flag that row needs). */
   rowExtras?: Record<string, RowExtra>;
   /** Live results: what a line's drawer shows in place of its facility table; null keeps the table. */
@@ -123,11 +139,14 @@ export function VerificationWorkspace({
    */
   materiality?: number;
 }) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(focus?.row ?? null);
   const [source, setSource] = useState<SourceRef | null>(null);
   const panelSize = usePanelSize();
   const panelRef = useRef<HTMLElement | null>(null);
-  const [openBoxes, setOpenBoxes] = useState<Set<ResultBoxKey>>(() => new Set<ResultBoxKey>(["scope1"]));
+  const [openBoxes, setOpenBoxes] = useState<Set<ResultBoxKey>>(() => {
+    const linked = lines.find((l) => l.id === focus?.row)?.box;
+    return new Set<ResultBoxKey>(linked ? ["scope1", linked] : ["scope1"]);
+  });
   const isExamined = (lineId: string, facilityId: string) =>
     examinedOn(store.examinations[examinationKey(lineId, facilityId)]);
   const boxes = useMemo(
@@ -152,6 +171,11 @@ export function VerificationWorkspace({
     setSelectedId(id);
     setSource(null);
   };
+  const [seenFocus, setSeenFocus] = useState(focus?.key);
+  if (focus?.key !== seenFocus) {
+    setSeenFocus(focus?.key);
+    if (focus) select(focus.row);
+  }
   const close = () => {
     setSelectedId(null);
     setSource(null);
@@ -197,6 +221,7 @@ export function VerificationWorkspace({
             onSelect={select}
             materiality={materiality}
             rowExtras={rowExtras}
+            opens={opens}
           />
         ))}
         {gasRows?.length ? <GasPanel rows={gasRows} /> : null}
@@ -204,7 +229,7 @@ export function VerificationWorkspace({
       {selected ? (
         <aside
           ref={panelRef}
-          className={`s1-vw-panel${WIDE_ROWS.has(selected.id) ? " s1-vw-panel--wide" : ""}${panelSize.maximized ? " is-maximized" : ""}`}
+          className={`s1-vw-panel${WIDE_ROWS.has(selected.id) || opens?.has(selected.id) ? " s1-vw-panel--wide" : ""}${panelSize.maximized ? " is-maximized" : ""}`}
           aria-label={`${BOX_CRUMB[selected.box]} · ${selected.activity}`}
           style={panelSize.width === null ? undefined : ({ "--vw-panel-w": `${panelSize.width}px` } as CSSProperties)}
         >
@@ -237,6 +262,7 @@ export function VerificationWorkspace({
                 onRegisterFinding={onRegisterFinding}
                 material={selectedMaterial}
                 detail={detail}
+                head={detailHead?.(selected) ?? null}
               />
             </section>
             <section ref={sourcePane} className="s1-vw-pane s1-vw-pane--source" aria-label="Source">
@@ -251,7 +277,7 @@ export function VerificationWorkspace({
   );
 }
 
-/** V3: Stationary and Mobile combustion open wider, with Source under the calculation until both fit side by side. */
+/** V3: Stationary and Mobile combustion (and any row with calculation lines, so their sign-off and notes show) open wider, with Source under the calculation until both fit side by side. */
 const WIDE_ROWS: ReadonlySet<string> = new Set(["s1-stationary", "s1-mobile"]);
 
 /* ============================== the panel's width ============================== */
@@ -420,7 +446,9 @@ function BoxPanel({
   onSelect,
   materiality,
   rowExtras,
+  opens,
 }: {
+  opens?: ReadonlySet<string>;
   rowExtras?: Record<string, RowExtra>;
   box: ResultBox;
   open: boolean;
@@ -518,7 +546,7 @@ function BoxPanel({
       </div>
       {open ? (
         <div className="s1-vw-box__body" id={bodyId}>
-          <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} rowExtras={rowExtras} />
+          <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} rowExtras={rowExtras} opens={opens} />
           <div className="s1-vw-box__lines">
             {live ? (
               <>
@@ -613,7 +641,9 @@ function BoxTable({
   onSelect,
   materiality,
   rowExtras,
+  opens,
 }: {
+  opens?: ReadonlySet<string>;
   rowExtras?: Record<string, RowExtra>;
   box: ResultBox;
   /** Whether the totals compare (always in the demo; live, only with both totals and nothing open). */
@@ -654,7 +684,14 @@ function BoxTable({
         <tbody>
           {box.rows.map((row) =>
             row.notReported ? (
-              <UnreportedRow key={row.key} row={row} scope1={scope1} extra={rowExtras?.[row.key]} />
+              <UnreportedRow
+                key={row.key}
+                row={row}
+                scope1={scope1}
+                extra={rowExtras?.[row.key]}
+                selected={row.key === selectedId}
+                onSelect={opens?.has(row.key) ? onSelect : undefined}
+              />
             ) : (
               <ReportedRow
                 key={row.key}
@@ -834,14 +871,37 @@ function ReportedRow({
   );
 }
 
-function UnreportedRow({ row, scope1, extra }: { row: ResultRow; scope1: boolean; extra?: RowExtra }) {
+function UnreportedRow({
+  row,
+  scope1,
+  extra,
+  selected,
+  onSelect,
+}: {
+  row: ResultRow;
+  scope1: boolean;
+  extra?: RowExtra;
+  selected: boolean;
+  /** Given when the row's panel has lines to show. */
+  onSelect?: (id: string) => void;
+}) {
+  const label = scope1 ? row.categoryLabel : row.activity;
+  const select = onSelect ? () => onSelect(row.key) : undefined;
+  const name = select ? (
+    <button className="s1-vw-rowbtn" type="button" aria-pressed={selected} onClick={select}>
+      {label}
+      <ChevronRight className="s1-vw-ico s1-vw-rowbtn__go" aria-hidden />
+    </button>
+  ) : (
+    label
+  );
   const [inputsOpen, setInputsOpen] = useInputsOpen(inputsOpenByDefault(extra, null));
   // Live results: a row with nothing reported and nothing recalculated says why instead.
   if (row.state) {
     return (
       <>
-        <tr className="s1-vw-row is-unreported is-stated">
-          {scope1 ? <td className="s1-vw-category">{row.categoryLabel}</td> : <td>{row.activity}</td>}
+        <tr className={`s1-vw-row is-unreported is-stated${select ? " is-openable" : ""}${selected ? " is-selected" : ""}`} onClick={select}>
+          <td className={scope1 ? "s1-vw-category" : undefined}>{name}</td>
           <td colSpan={scope1 ? 8 : 7}>
             <span className="s1-vw-named">
               <StateChip state={row.state} />
@@ -994,7 +1054,9 @@ function CalculationPane({
   onRegisterFinding,
   material,
   detail,
+  head,
 }: {
+  head: PanelHead | null;
   maximized: boolean;
   onToggleMaximized: () => void;
   detail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
@@ -1056,6 +1118,7 @@ function CalculationPane({
           <p className="s1-vw-summary">
             <span>
               Reported <strong>{reportedNote ?? formatTonnes(reported)}</strong>
+              {head?.reportedFrom ? <span className="s1-muted"> · {head.reportedFrom}</span> : null}
             </span>
             <span>
               Recomputed <strong>{recomputed === null ? "not tested" : formatTonnes(recomputed)}</strong>
@@ -1069,6 +1132,7 @@ function CalculationPane({
           </p>
         </div>
         <div className="s1-vw-calc__tools">
+          {head?.tools}
           <button
             className="s1-button s1-button--icon s1-vw-maximize"
             type="button"

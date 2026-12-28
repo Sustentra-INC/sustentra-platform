@@ -131,7 +131,6 @@ describe("every control is a shared part", () => {
     "s1-mr-group__head": "a Methodology group header that folds the group",
     "s1-mb-expand": "the chevron that opens a Methodology row",
     "s1-mb-boxtoggle": "a Methodology box title that folds the box",
-    "s1-cp-head": "a calculation panel header that folds the panel",
     "s1-rc__head": "a recalculation section header that folds the section",
     "s1-rc__awaithead": "the values-awaiting-review line on Verification that folds its list of documents",
     "s1-xr-pane-toggle": "the arrow that folds the document list or the review panel to its edge, and the one at the edge that brings it back",

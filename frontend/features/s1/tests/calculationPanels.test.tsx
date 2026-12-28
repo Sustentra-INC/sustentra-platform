@@ -69,10 +69,21 @@ function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerifica
   return { store, view };
 }
 
-async function panel(name: RegExp) {
-  const region = await screen.findByRole("region", { name: "Calculation by line" });
-  return within(region).getByRole("button", { name });
+/** Opens a Results row's panel in the drawer; its lines, by the panel's title. */
+const ROWS = { "Scope 1 › Stationary combustion": "Natural Gas", "Scope 1 › Mobile combustion": "Diesel Fuel", "Scope 1 › Fugitive › Refrigerants": /R-410A/, "Scope 2 › Purchased electricity": "Electricity" };
+async function panel(title: keyof typeof ROWS) {
+  const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+  if (title.startsWith("Scope 2")) {
+    const head = within(boxes).getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!;
+    if (head.getAttribute("aria-expanded") !== "true") fireEvent.click(head);
+  }
+  fireEvent.click(within(boxes).getAllByRole("button", { name: ROWS[title] })[0]!);
+  return screen.getByRole("region", { name: `${title} by line` });
 }
+/** Opens a line that the drawer has not opened by itself. */
+const expand = (row: HTMLElement) => {
+  if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
+};
 
 const block = (name: string) => screen.getByRole("region", { name });
 
@@ -100,8 +111,8 @@ async function openStationaryTrace(change: (t: ReturnType<typeof traceWithChoice
   change(t);
   responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: t };
   renderScreen();
-  await panel(/Scope 1 › Stationary combustion/);
-  fireEvent.click(lineButton());
+  await panel("Scope 1 › Stationary combustion");
+  expand(lineButton());
   await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
 }
 
@@ -124,19 +135,20 @@ describe("calculation panels in Verification results", () => {
 
   it("lays the stationary panel out as Claire drew it: figures only, one line per facility", async () => {
     renderScreen();
-    const head = await panel(/Scope 1 › Stationary combustion/);
-    expect(head.textContent).toContain("1,250.0");
-    expect(head.textContent).toContain("1,274.7");
-    expect(head.textContent).toContain("+24.7");
+    const region = await panel("Scope 1 › Stationary combustion");
+    const head = document.querySelector(".s1-vw-calc__head")!;
+    expect(head.textContent).toContain("Reported 1,250");
+    expect(head.textContent).toContain("Recomputed 1,275");
+    expect(head.textContent).not.toContain("Difference"); // still partial: not compared, as in its row
     // No status words in the panel header or in a Difference cell.
     expect(head.textContent).not.toMatch(/tolerance|incomplete/);
-    const region = screen.getByRole("region", { name: "Calculation by line" });
     const row = within(region).getByRole("button", { name: "Kent Cannery · MMBtu" }).closest("tr")!;
     expect(row.textContent).toContain("Natural gas");
     expect(row.textContent).toContain("3,300.0");
     expect(row.textContent).toContain("3,452.4");
     expect(row.textContent).toContain("+152.4");
     expect(row.textContent).not.toMatch(/tolerance|Examined/);
+    fireEvent.click(lineButton()); // folded: the lines table alone
     const headers = within(region).getAllByRole("columnheader").map((h) => h.textContent);
     expect(headers.slice(0, 5)).toEqual(["Fuel", "Facility · unit", "Reported (mtCO₂e)", "Recomputed (mtCO₂e)", "Difference"]);
     expect(headers).not.toContain("Consolidated share");
@@ -150,18 +162,15 @@ describe("calculation panels in Verification results", () => {
 
   it("opens the Mobile combustion panel again, with its vehicle group lines", async () => {
     renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    const region = screen.getByRole("region", { name: "Calculation by line" });
-    expect(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ })).toBeTruthy();
-    fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ }));
+    const region = await panel("Scope 1 › Mobile combustion");
     expect(within(region).getByRole("button", { name: "Diesel trucks · gal" })).toBeTruthy();
   });
 
   it("shows Claire's layout from the summary figures while the trace loads, never the old layout", async () => {
-    renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
-    fireEvent.click(lineButton());
+    renderScreen();
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     // Before the trace arrives: the same sections, filled from the line's own numbers, with Accept.
     expect(document.querySelector('[data-trace-state="summary"]')).toBeTruthy();
     expect(screen.getByRole("region", { name: "Step 1 · Activity data" })).toBeTruthy();
@@ -174,8 +183,8 @@ describe("calculation panels in Verification results", () => {
     // No trace for the line: the answer carries none.
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: null };
     renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(api).toHaveBeenCalledWith(traceUrl(STATIONARY)));
     expect(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Results" })).toBeTruthy();
@@ -185,8 +194,8 @@ describe("calculation panels in Verification results", () => {
     // The request fails: one line says so, and the same layout is below it.
     responses.byPath[traceUrl(STATIONARY)] = new Error("boom");
     renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     expect(await screen.findByText(/could not be loaded/)).toBeTruthy();
     expect(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Accept / })).toBeTruthy();
@@ -195,8 +204,8 @@ describe("calculation panels in Verification results", () => {
   it("draws a stationary line's trace in Claire's sections, with no Evidence or Review column", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const method = screen.getByRole("region", { name: "Calculation method" });
     expect(within(method).getByText("EPA stationary combustion guidance (2023)")).toBeTruthy();
@@ -270,8 +279,8 @@ describe("calculation panels in Verification results", () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     const onSaveAsk = vi.fn();
     const { view } = renderScreen({ onSaveAsk });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const foot = Array.from(document.querySelector(".s1-sp-foot")!.querySelectorAll("button")).map((b) => b.textContent);
     expect(foot.slice(0, 2)).toEqual(["Accept", "Add to request"]);
@@ -288,8 +297,8 @@ describe("calculation panels in Verification results", () => {
     view.unmount();
     // A role that can only read has no button.
     renderScreen({ onSaveAsk, canDecide: false });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Add to request" })).toBeNull();
   });
@@ -299,12 +308,12 @@ describe("calculation panels in Verification results", () => {
     const buttons = () => screen.queryAllByRole("button", { name: /^(Accept|Edit company figures)/ }).length;
     const openBoth = async (canDecide: boolean) => {
       const { view } = renderScreen({ canDecide });
-      await panel(/Scope 1 › Stationary combustion/);
-      fireEvent.click(lineButton());
+      await panel("Scope 1 › Stationary combustion");
+      expand(lineButton());
       await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
       const stationary = buttons();
-      fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
-      fireEvent.click(within(screen.getByRole("region", { name: "Calculation by line" })).getByRole("button", { name: /MWh|kWh/ }));
+      await panel("Scope 2 › Purchased electricity");
+      expand(within(block("Scope 2 › Purchased electricity by line")).getByRole("button", { name: / · (MWh|kWh)$/ }));
       const other = buttons();
       view.unmount();
       return { stationary, other };
@@ -317,8 +326,8 @@ describe("calculation panels in Verification results", () => {
     const opened: string[] = [];
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen({ onOpenEvidence: (key) => opened.push(key) });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step1 = block("Step 1 · Activity data");
     fireEvent.click(within(step1).getAllByRole("button", { name: "650,000.00 therm" })[0]);
@@ -338,15 +347,12 @@ describe("calculation panels in Verification results", () => {
     for (const line of lines as unknown as CalculationLine[]) responses.byPath[traceUrl(line.key)] = { line_key: line.key, trace: null };
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    const region = await screen.findByRole("region", { name: "Calculation by line" });
-    const heads = within(region).getAllByRole("button", { name: /^Scope \d ›/ });
-    expect(heads.length).toBeGreaterThan(1);
     let opened = 0;
-    for (const head of heads) {
-      if (head.getAttribute("aria-expanded") !== "true") fireEvent.click(head);
+    for (const title of ["Scope 1 › Mobile combustion", "Scope 2 › Purchased electricity"] as const) {
+      const region = await panel(title);
       const labels = (lines as unknown as CalculationLine[]).map((l) => l.label);
-      for (const row of within(region).getAllByRole("button").filter((b) => labels.includes(b.textContent!.trim()) && b.getAttribute("aria-expanded") === "false")) {
-        fireEvent.click(row);
+      for (const row of within(region).getAllByRole("button").filter((b) => labels.includes(b.textContent!.trim()) && b.hasAttribute("aria-expanded"))) {
+        expand(row);
         expect(row.getAttribute("aria-expanded")).toBe("true");
         await waitFor(() => expect(screen.getAllByRole("region", { name: /^Step 1/ }).length).toBeGreaterThan(0));
         fireEvent.click(row);
@@ -359,8 +365,8 @@ describe("calculation panels in Verification results", () => {
   it("keeps Edit company figures on a stationary line, in the Step 1 header", async () => {
     const saved: Record<string, unknown>[] = [];
     renderScreen({ onSaveInputs: async (next) => void saved.push(next as Record<string, unknown>) });
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     fireEvent.click(within(block("Step 1 · Activity data")).getByRole("button", { name: "Edit company figures" }));
     const form = screen.getByRole("group", { name: "Company figures · Kent Cannery" });
     fireEvent.change(within(form).getByLabelText("Company total (mtCO₂e)"), { target: { value: "3300" } });
@@ -393,8 +399,8 @@ describe("calculation panels in Verification results", () => {
     const post = vi.fn(() => Promise.reject(new Error("offline")));
     const ctx = { states: new Map(), readOnly: null, post, onState: () => {}, refresh: () => {}, onArchived: () => {}, onEngagementGone: () => {}, onForbidden: () => {} };
     const { store } = renderScreen({}, ENGAGEMENT, ctx);
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
     expect((await screen.findByRole("alert")).textContent).toContain("The examination is recorded, but the sign-off was not saved");
@@ -408,21 +414,21 @@ describe("calculation panels in Verification results", () => {
     const store = renderHook(() => useVerificationStore()).result;
     const screenFor = () => <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />;
     const view = render(screenFor());
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
+    await panel("Scope 1 › Stationary combustion");
+    expand(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
     fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
     expect(store.current.examinations["vr:calc:" + STATIONARY]).toBeTruthy();
     expect(store.current.examinations["vr:s1-stationary:natural-gas"]).toBeUndefined();
     view.rerender(screenFor());
-    fireEvent.click(screen.getByRole("button", { name: "Second site · MMBtu" }));
+    expand(screen.getByRole("button", { name: "Second site · MMBtu" }));
     fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
     expect(store.current.examinations["vr:s1-stationary:natural-gas"]).toMatchObject({ examinationState: "examined_no_exceptions" });
   });
 
   it("Record examination stays on the other panels' lines", async () => {
     const { store } = renderScreen();
-    fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
+    await panel("Scope 2 › Purchased electricity");
+    expand(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
     fireEvent.click(screen.getByRole("button", { name: "Record examination" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(store.current.examinations["vr:calc:" + ELECTRICITY]).toMatchObject({ examinationState: "examined_no_exceptions" });
@@ -430,13 +436,13 @@ describe("calculation panels in Verification results", () => {
 
   it("keeps the other panels' rows: Electricity shows its share and the difference as a figure", async () => {
     renderScreen();
-    fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
+    await panel("Scope 2 › Purchased electricity");
     const row = screen.getByRole("button", { name: "Kent Cannery · MWh" }).closest("tr")!;
     expect(row.textContent).toContain("60%");
     expect(row.textContent).toContain("218.8");
     expect(row.textContent).toContain("+3.8 (+1.8%)");
     expect(row.textContent).not.toMatch(/tolerance/);
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
+    expand(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
     expect(within(block("Results")).getByText("× Consolidated share").closest("tr")!.textContent).toContain("60%");
     // Step 1 has no Evidence or Review column.
     const headers = within(block("Step 1 · Activity data")).getAllByRole("columnheader").map((h) => h.textContent);
@@ -457,8 +463,8 @@ describe("calculation panels in Verification results", () => {
   it("saves company figures for a line, and says in words what is wrong", async () => {
     const saved: Record<string, unknown>[] = [];
     renderScreen({ onSaveInputs: async (next) => void saved.push(next as Record<string, unknown>) });
-    fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
+    await panel("Scope 2 › Purchased electricity");
+    expand(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit company figures" }));
     const form = screen.getByRole("group", { name: "Company figures · Kent Cannery" });
     fireEvent.change(within(form).getByLabelText("Company total (t CO₂e)"), { target: { value: "abc" } });
@@ -544,8 +550,8 @@ describe("calculation panels in Verification results", () => {
   it("Accept examines the line, so the Examined counts move, and reads Accept", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     const { store } = renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: /^Accept / }));
     expect(screen.queryByRole("button", { name: /Review/ })).toBeNull();
@@ -578,14 +584,13 @@ describe("calculation panels in Verification results", () => {
   it("renders the stationary panel from the response: header, lines and total", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
-    const head = await panel(/Scope 1 › Stationary combustion/);
-    // The header carries the panel's reported, recomputed and difference totals, as the response gives them.
-    for (const figure of ["1,250.0", "1,274.7", "+24.7"]) expect(head.textContent).toContain(figure);
-    const region = screen.getByRole("region", { name: "Calculation by line" });
+    const region = await panel("Scope 1 › Stationary combustion");
+    // The header carries the panel's reported and recomputed totals.
+    for (const figure of ["1,250", "1,275"]) expect(document.querySelector(".s1-vw-calc__head")!.textContent).toContain(figure);
     const row = within(region).getByRole("button", { name: "Kent Cannery · MMBtu" }).closest("tr")!;
     for (const figure of ["Natural gas", "3,300.0", "3,452.4", "+152.4"]) expect(row.textContent).toContain(figure);
     // Opening the line shows its own total.
-    fireEvent.click(lineButton());
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     expect(within(block("Step 1 · Activity data")).getByText("Total").closest("tr")!.textContent).toContain("650,000");
     expect(block("Results").textContent).toContain("3,452.44");
@@ -594,8 +599,8 @@ describe("calculation panels in Verification results", () => {
   it("lays a line out as Claire's steps, with the numbers as the response gives them", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const names = ["Calculation method", "Step 1 · Activity data", "Step 2 · Conversion", "Step 3 · Emissions by gas", "Results"];
     const regions = names.map((n) => block(n));
@@ -608,8 +613,8 @@ describe("calculation panels in Verification results", () => {
   it("names the GWP set chosen in Methodology review in Step 3, with no picker of its own", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step3 = block("Step 3 · Emissions by gas");
     expect(step3.textContent).toMatch(/GWP set\s*IPCC AR5/);
@@ -619,8 +624,8 @@ describe("calculation panels in Verification results", () => {
   it("opens a row and records the examination through Accept, with no Record examination button", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     const { store } = renderScreen();
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Record examination" })).toBeNull();
     expect(store.current.examinations["vr:calc:" + STATIONARY]).toBeUndefined();
@@ -631,8 +636,8 @@ describe("calculation panels in Verification results", () => {
 
   it("files a finding raised on a panel's line under that panel's own data point", async () => {
     const { store } = renderScreen();
-    fireEvent.click(await panel(/Scope 2 › Purchased electricity/));
-    fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
+    await panel("Scope 2 › Purchased electricity");
+    expand(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
     fireEvent.click(screen.getByRole("button", { name: "Register finding" }));
     const dialog = screen.getByRole("dialog", { name: "Register finding" });
     fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), { target: { value: "The meter read is missing." } });
@@ -672,12 +677,13 @@ describe("calculation panels in Verification results", () => {
   });
 
   it("leaves the page as it was when the response carries no calculation lines", async () => {
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: undefined };
+    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: undefined, calculation_unplaced: undefined };
     responses.byPath["/reference/recalculation"] = REFERENCE;
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    await screen.findByRole("region", { name: "Reported vs recomputed" });
-    expect(screen.queryByRole("region", { name: "Calculation by line" })).toBeNull();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Reported vs recomputed" })).getByRole("button", { name: "Natural Gas" }));
+    expect(document.querySelector(".s1-vw-facilities")).toBeTruthy();
+    expect(document.querySelector(".s1-cp-lines")).toBeNull();
   });
 });
 
@@ -704,8 +710,8 @@ describe("company workbook column on the stationary panel (placeholder controls)
     responses.byPath["/reference/recalculation"] = REFERENCE;
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} canDecide={canDecide} />);
-    await panel(/Scope 1 › Stationary combustion/);
-    fireEvent.click(lineButton());
+    await panel("Scope 1 › Stationary combustion");
+    expand(lineButton());
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     return block("Step 1 · Activity data");
   }

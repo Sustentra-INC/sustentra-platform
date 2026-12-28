@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { render, renderHook, screen } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -193,13 +193,14 @@ describe("the staging screens over the demo backend", () => {
     expect(screen.getAllByText(/Activity quantity: fuel quantity combusted/).length).toBeGreaterThan(0);
   });
 
-  it("renders the calculation panels (Mobile included), and no inputs box or data quality list", async () => {
+  it("opens the calculation panels from their rows (Mobile included), and no inputs box or data quality list", async () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(createElement(BackendVerificationResults, { engagement: engagementConfig, store: store.current, onSaveInputs: async () => {}, onError: () => false }));
-    expect(await screen.findByRole("region", { name: "Calculation by line" })).toBeTruthy();
-    expect(screen.getByText(/Scope 1 › Stationary combustion/)).toBeTruthy();
-    expect(screen.getByText(/Scope 1 › Mobile combustion/)).toBeTruthy();
-    expect(screen.getByText(/Scope 2 › Purchased electricity/)).toBeTruthy();
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    fireEvent.click(within(boxes).getByRole("button", { name: /^Diesel/ }));
+    expect(screen.getByRole("region", { name: "Scope 1 › Mobile combustion by line" })).toBeTruthy();
+    fireEvent.click(within(boxes).getByRole("button", { name: /^Natural gas/i }));
+    expect(screen.getByRole("region", { name: "Scope 1 › Stationary combustion by line" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
     expect(screen.getAllByText(/Kent Cannery/).length).toBeGreaterThan(0);

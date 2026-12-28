@@ -1,7 +1,7 @@
 "use client";
 
 import { InfoTip } from "./InfoTip";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 import { settle } from "../requests/maybePromise";
 import type { Finding } from "../types/verification";
@@ -27,8 +27,11 @@ export function VerificationResults({
   registerFindings = false,
   onSaveFinding,
   liveMateriality,
-  panels,
+  under,
   lineDetail,
+  lineHead,
+  opens,
+  focus,
   rowExtras,
 }: {
   /** A compact line under a row's name (an input or open flag that row needs), by row id. */
@@ -55,8 +58,12 @@ export function VerificationResults({
   onSaveFinding?: (finding: Finding) => Promise<void>;
   /** Live results: the materiality tolerance as a fraction (0.05), for the % material colours. */
   liveMateriality?: number;
-  /** Live results: the per-line calculation panels, under the boxes. */
-  panels?: ReactNode | ((tools: { registerFinding: (target: FindingTarget) => void }) => ReactNode);
+  /** Live results: what stands under the boxes (the lines not in scope). */
+  under?: ReactNode;
+  /** Live results: a panel's header, the rows that open with no figures yet, and the row a link opens (see VerificationWorkspace). */
+  lineHead?: ComponentProps<typeof VerificationWorkspace>["detailHead"];
+  opens?: ReadonlySet<string>;
+  focus?: { row: string; key: string };
   /** Live results: what a row's drawer shows in place of its facility table, or null to keep the table. */
   lineDetail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
 }) {
@@ -86,9 +93,12 @@ export function VerificationResults({
         onRegisterFinding={registerFindings ? setFindingFor : undefined}
         materiality={liveMateriality}
         detail={lineDetail}
+        detailHead={lineHead}
+        opens={opens}
+        focus={focus}
         rowExtras={rowExtras}
       />
-      {typeof panels === "function" ? panels({ registerFinding: setFindingFor }) : panels}
+      {under}
 
       {findingFor ? (
         <RegisterFindingModal
