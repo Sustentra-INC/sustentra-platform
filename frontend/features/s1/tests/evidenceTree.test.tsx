@@ -2030,7 +2030,7 @@ describe("a summary document's row label", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it("says 1 fact for one, and Not read yet with the way to read it when there are none", async () => {
+  it("says 1 fact for one, and Not read yet with no Read link when there are none (PRO-58)", async () => {
     mocks.byPath[METHODOLOGY_PATH] = methodology([field("a", "workbook")]);
     const { unmount } = render(<Harness tab="summary" onOpenMethodology={vi.fn()} />);
     const row = await workbookRow();
@@ -2040,8 +2040,9 @@ describe("a summary document's row label", () => {
     mocks.byPath[METHODOLOGY_PATH] = methodology([field("a", "another-doc")]);
     render(<Harness tab="summary" onOpenMethodology={vi.fn()} />);
     const again = await workbookRow();
-    await waitFor(() => expect(again).toHaveTextContent("Not read yet · Read"));
-    expect(within(again).getByRole("button", { name: "Read GHG workbook.xlsx with Sustentra's AI" })).toBeInTheDocument();
+    await waitFor(() => expect(again).toHaveTextContent("Not read yet"));
+    expect(again).not.toHaveTextContent("Not read yet ·");
+    expect(within(again).queryByRole("button", { name: /^Read / })).toBeNull();
   });
 
   it("keeps the old wording when the read facts cannot be loaded, and never for a document with values", async () => {

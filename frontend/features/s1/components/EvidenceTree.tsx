@@ -424,19 +424,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         </>
       );
     }
-    return (
-      <>
-        Not read yet
-        {open ? (
-          <>
-            {" · "}
-            <button className="s1-linklike" type="button" onClick={open} aria-label={`Read ${doc.file_name} with Sustentra's AI`}>
-              Read
-            </button>
-          </>
-        ) : null}
-      </>
-    );
+    return "Not read yet";
   }
 
   function docMenu(id: string, documentId: string, fileName: string, moves: ActionMenuEntry[]) {
