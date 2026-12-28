@@ -121,6 +121,7 @@ _ONE_LINE_PER_FACILITY = frozenset({
     "api/test_category_lock_api.py",
     "api/test_company_column_api.py",
     "api/test_company_column_auto.py",
+    "services/company_column/test_company_method.py",
     "services/company_column/test_company_panel.py",
     "api/test_document_total_sequences.py",
     "api/test_evidence_tree.py",

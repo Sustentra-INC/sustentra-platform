@@ -196,7 +196,8 @@ export interface TraceChoice {
   options: TraceChoiceOption[];
   /** The option the recomputed side used. An AI suggestion never sets it. */
   chosen: string;
-  chosen_by: "default" | "reviewer";
+  /** "company": the default is what the company's workbook shows it used (stationary equations, heat content, Step 2). */
+  chosen_by: "default" | "company" | "reviewer";
   /** The choice follows a Methodology review decision (E9): its chosen option is drawn in the Methodology purple. */
   depends_on?: MethodologyDependency[];
   company?: string;

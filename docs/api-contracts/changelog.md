@@ -1,5 +1,13 @@
 # Changelog
 
+## A stationary line starts from the company's method (28 Dec 2026)
+
+No migration, no new route or field. **Recomputed figures can move**, on one kind of line only: its fuel is measured by volume or mass, its workbook has a per-energy factor and one heat content (Eq. 2), and no reviewer has decided on or signed the line. It goes from Eq. 1 to Eq. 2 with the workbook's heat content. Example (sample workbook A, propane, 385 gal at 0.091 MMBtu/gal, 2025 Hub, AR6): 2.21021185 to 2.211163955 t CO2e. Its category, scope and `difference_t` follow. A company on Eq. 1 moves nothing.
+
+- `trace.choices[]` of a stationary line: `company` is the company's equation per gas, and `chosen_by: "company"` marks a default taken from the workbook (equations, `hhv_source`, `unit_conversion`). `inputs.hhv.recomputed.source` is then the workbook cell.
+- A line with a standing decision, or ever signed, keeps the method known when that was made. Unknown or doubtful: as before. Nothing is calculated before the emission factor source and GWP are accepted. Details in `docs/company-column.md` 6a.
+- A verification sign-off given before such a method was known reads as needing review again (`stale_parts`: `lines`).
+
 ## The company workbook is read by itself (28 Dec 2026)
 
 No migration, no new route or field. **No figure moves**: suggestions only. "Read workbook" (`POST .../company-workbook/locate`) is unchanged.

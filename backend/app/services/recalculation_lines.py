@@ -425,7 +425,7 @@ class _Builder:
         """The heat content the line's factor matching uses for its run ``sub``: a reviewer's, else the bills' (C6)."""
 
         key = bucket.line.key if bucket.line is not None else None
-        theirs = method_source.company_method_of_line(key)
+        theirs = method_source.company_method_of_line(key, self.inputs.company_methods)
         records = parts.view(self.heat_records(bucket), sub)
         if ef_source.hhv_is_anothers(sub, records):
             return None
@@ -915,7 +915,7 @@ class _Builder:
         # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
         regrouped = self._other_fuel(bucket) not in (None, 0.0)  # PRO-97: other lines moved this group's fuel
         company_default = family == "stationary" and line is not None and any(
-            method_source.company_method_of_line(out.get("key")).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
+            method_source.company_method_of_line(out.get("key"), self.inputs.company_methods).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
         if records or company_default or regrouped:  # the reviewer's decisions on the line, read into its working
             records = records or {}
             context = self._context(family, bucket, primary, out)
@@ -1595,7 +1595,7 @@ class _Builder:
             if bucket.unmapped or bucket.excluded:  # PRO-114: no share of its own here to change on the line
                 context["share_fixed"] = "unmapped" if bucket.unmapped else "excluded"
             context["company_method"] = method_source.company_method_of_line(
-                bucket.line.key if bucket.line is not None else None)  # BE-11i: the line's default equation follows it
+                bucket.line.key if bucket.line is not None else None, self.inputs.company_methods)  # BE-11i: the line's default equation follows it
             # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be
             shown = (out or {}).get("ef_source") or {}
             effective, _, why = self.line_source(bucket)

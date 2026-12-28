@@ -24,11 +24,12 @@ from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.services import ef_source
-from backend.app.services.calc_trace.company_method import BILL, DEFAULT
+from backend.app.services.calc_trace.company_method import BILL, DEFAULT, CompanyHeat
 from backend.app.services.calc_trace.model import SourceRef
 from backend.app.services.reviewed_evidence import to_number
 
 CHOICE_ID = "hhv_source"
+COMPANY = "company"  # the heat content in the company's workbook: a basis only a company on Eq. 2 gives, not an option
 FIELD = "heat_content"
 BAND = (0.5, 2.0)  # a bill's heat content is taken within this factor of the source's typical one (Btu is not MMBtu)
 # E4: the bills' heat contents become the line's DEFAULT only within this tighter factor of the source's typical one; a
@@ -60,6 +61,24 @@ class Offer:
     records: int = 0  # the line's counted records
     refused: list[str] = field(default_factory=list)  # an accepted bill heat content that cannot be used, and why
     gaps: list[tuple[str, float, bool]] = field(default_factory=list)  # (record, quantity, refused) with no usable bill HHV
+
+    company: CompanyHeat | None = None  # the company's own heat content, when the line is on it
+    company_value: float | None = None  # the same, in ``unit``
+
+    def company_in_unit(self, heat: CompanyHeat, fuel: str) -> float | None:
+        """The company's heat content in the line's unit, or None where it cannot be used: a unit that does not fit, or a
+        value outside the check every heat content passes (Btu for MMBtu)."""
+
+        to_unit = self.unit.split("/", 1)[1]
+        try:
+            value = to_mmbtu_per(heat.value, heat.unit, to_unit)
+        except ValueError:
+            return None
+        if not (math.isfinite(value) and value > 0) or ef_source.hhv_problem(fuel, to_unit, value) is not None:
+            return None
+        if self.default is not None and not self.default * BAND[0] <= value <= self.default * BAND[1]:
+            return None
+        return value
 
     @property
     def complete(self) -> bool:
@@ -150,9 +169,13 @@ class Offer:
                 "source has no typical one to use for them. " + " ".join(self.refused)).strip()
 
     def value_of(self, basis: str) -> float | None:
+        if basis == COMPANY:
+            return self.company_value
         return self.bill_value() if basis == BILL and self.bill_usable else self.default if basis == DEFAULT else None
 
     def source_of(self, basis: str) -> SourceRef:
+        if basis == COMPANY and self.company is not None:
+            return SourceRef(**dict(self.company.source))
         if basis == DEFAULT:
             return SourceRef("reference", dataset="Heat content of the line's emission factor source",
                              citation=self.default_cite or "emission factor source")

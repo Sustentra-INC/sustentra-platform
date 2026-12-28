@@ -106,3 +106,73 @@ def test_a_company_value_is_decided_add_only_shown_on_the_trace_and_kept_out_of_
                                 "'company_value_decision' ORDER BY created_at"))
     assert [json.loads(e["metadata"])["action"] for e in events] == ["edit", "revert", "edit"]
     assert "640000" not in repr(events) and "email" not in repr(events)
+
+
+# --- the workbook read by itself, and the method it shows (28 Dec) ----------------------------------------------------
+PROPANE = "s1:stationary:propane:company"
+
+
+def as_app(work: Any) -> Any:
+    """``work(sessions)`` on the application's own role, in the row-level security it has in the app."""
+
+    from backend.app.core import db
+    from backend.tests.db.test_engagements import APP_URL
+
+    async def go() -> Any:
+        engine = db.create_engine(APP_URL or "", pool_size=2, max_overflow=0)
+        try:
+            return await work(db.build_sessionmaker(engine))
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(go())
+
+
+def test_the_workbook_is_read_by_itself_and_its_method_counts_for_lines_not_yet_signed(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    from openpyxl import Workbook
+
+    from backend.app.api import company_column as company_api
+    from backend.app.api import company_column_auto as auto
+    from backend.app.api import methodology_review as review
+    from backend.app.services import calc_line_review
+    from backend.app.services.company_column import method
+    from backend.app.services.company_column.rules import LineRef
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Calc"
+    for row in (["Site", "Fuel", "Annual quantity", "Unit", "HHV (MMBtu/gal)", "CO2 EF (kg/MMBtu)", "CH4 EF (kg/MMBtu)",
+                 "N2O EF (kg/MMBtu)", "CO2e (mt, equity share)"],
+                ["Company", "Propane", 385, "gal", 0.092, 62.87, 0.003, 0.0006, 2.24]):
+        sheet.append(row)
+    path = tmp_path / "company.xlsx"
+    book.save(path)
+    monkeypatch.setattr(company_api, "_workbook", lambda document_id, user, engagement: (
+        {"document_id": document_id, "engagement_id": engagement["id"], "file_name": "company.xlsx",
+         "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}, path))
+    eid = create()["id"]
+    before = basis_lines(eid)
+    job = auto._Job(ORG_A, eid, (LineRef(PROPANE, "company", ("Company",), "Propane", "gal"),), ("WB-1",), frozenset())
+
+    async def twice(sessions: Any) -> tuple[int, int]:
+        return await auto.read(sessions, job), await auto.read(sessions, job)
+
+    assert as_app(twice) == (2, 0)  # the line's and the engagement's record, once
+    rows = asyncio.run(_admin("SELECT created_by FROM workpaper_items WHERE engagement_id = $1", uuid.UUID(eid)))
+    assert len(rows) == 2 and all(r["created_by"] is None for r in rows)
+
+    async def methods(sessions: Any) -> dict[str, Any]:
+        async with review._short_transaction(sessions, ORG_A) as db:
+            stored = await calc_line_review.current(db, uuid.UUID(eid), company=True)
+            return await method.methods_of(db, uuid.UUID(eid), stored)
+
+    found = as_app(methods)[PROPANE]
+    assert dict(found.equations) == dict.fromkeys(("CO2", "CH4", "N2O"), "eq_2") and found.heat.value == 0.092
+    assert basis_lines(eid) != before  # a figure can move: a sign-off given before needs review again
+    asyncio.run(_admin(
+        "INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, seq_no, user_id, name, "
+        "initials, basis, at) VALUES ($1, $2, 'calc_line', $3, 'signed', 1, $4, 'Rita Reviewer', 'RR', '{}'::jsonb, "
+        "now() - interval '1 day')", ORG_A, uuid.UUID(eid), PROPANE, A_MEMBER))
+    assert as_app(methods) == {}  # signed before the workbook was read: the line stays as it was signed
+    assert basis_lines(eid) == before

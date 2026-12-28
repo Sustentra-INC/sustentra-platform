@@ -462,6 +462,17 @@ describe("what the review of 27 December found", () => {
     expect(document.body.textContent).toMatch(/cell D5.*inventory\.xlsx.*Sheet: Calc/);
   });
 
+  it("says a default the company's workbook gave is from the workbook, and no other default is", async () => {
+    const trace = traceOf("added");
+    const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+    await open(structuredClone(trace));
+    expect(step3().queryByText("From the workbook")).toBeNull();
+    cleanup();
+    trace.choices.find((c) => c.id === "equation:CO2")!.chosen_by = "company";
+    await open(trace);
+    expect(step3().getAllByText("From the workbook")).toHaveLength(1);
+  });
+
   it("says Edited on a typed share once, not once per gas", async () => {
     await open(traceOf("shared"));
     expect(within(screen.getByRole("region", { name: "Results" })).getAllByText("Edited")).toHaveLength(1);

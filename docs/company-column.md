@@ -5,10 +5,10 @@ calculation panel, each linked to the exact workbook cell it came from (spec col
 workbook out differently, so nothing here depends on one layout: Sustentra's AI (with cheap rules first) locates the
 cells, the system checks each cell really holds the number, and a reviewer confirms it.
 
-**What does not change.** The recomputed side, every total, and the line's defaults. The company column is display and
-review data only: it never feeds a calculation. Reading the company's *method* from these values (Eq. 1 or Eq. 2 per
-gas, its unit conversion: `calc_trace/company_method.py`) would change the recomputed defaults (BE-11i), so it stays a
-separate ticket with its own before and after numbers.
+**What it can change.** One thing: the *default* a stationary line starts from (section 6a), when the workbook leaves no
+doubt about the company's method and no reviewer has decided on the line. Everything else is display and review data:
+no company value fills in for a missing factor, GWP or activity, and nothing is calculated before the emission factor
+source and the GWP set are accepted.
 
 **The panel's Company row** (28 Dec, `company_column/panel.py`) is what the workbook states, box by box, each value with
 its cell. A value the workbook does not state is empty: Sustentra's factor, GWP, share or conversion is never put there,
@@ -135,6 +135,28 @@ read, too). `difference = recomputed − company`, in the recomputed value's uni
 same rule as the Results comparisons). Units must be the same; the only conversion is a share held as a fraction
 (0.6 → 60 %). Otherwise `not_comparable`, with no difference. No rounding.
 
+## 6a. The company's method (`company_column/method.py`)
+
+The defaults are the panel spec's (B12, B16, B39).
+Read from the units of the workbook's own cells: a factor per the unit the activity is in (or per energy, where the
+activity is energy) is Eq. 1; a factor per energy beside one heat content, on a fuel in gallons, cubic feet or tons, is
+Eq. 2 with **that** heat content; a carbon content in place of the CO₂ factor is Eq. 3. All three gases must be clear,
+else the method is unknown and the line is worked as before. Also unknown: two different heat contents, two cells that
+could both be the value, and a value only Sustentra's AI placed that no reviewer accepted.
+
+* A gas's default equation and the heat content follow it: `choices[].chosen_by: "company"` ("From the workbook" on the
+  panel) and `inputs.hhv.recomputed.source` is the workbook cell. Never the source's typical heat content in its place:
+  a heat content that fails the usual check (0.5x to 2x of EPA's) leaves the line on Eq. 1.
+* Bills with accepted heat contents that differ from the company's leave the line as it was: which one counts is not
+  specified. Eq. 3 still needs a carbon content a reviewer accepted. A line whose accepted source has no factor for it
+  still waits for a heat content entered on the line.
+* Step 2's conversion is the one from the evidence's unit to the unit the company's equation uses. Each unit has one
+  conversion, so this names where the default comes from and moves nothing.
+* **A line already decided on does not move.** With a standing decision on the line, or once it was signed, the method is
+  the one known when the first of them was made (`method_since`, `method_earlier` on the located record).
+* The fingerprint of a verification sign-off includes a method that can move a figure, so a page signed before it was
+  known reads "needs review again".
+
 ## 7. Storage and audit
 
 Add-only, in the existing calculation-line decision store (`workpaper_items` kind `calc_line`, no migration):
@@ -145,7 +167,7 @@ Add-only, in the existing calculation-line decision store (`workpaper_items` kin
 * each reviewer action writes the next event of stream `company|<value id>|company`, in the review-field record
   shape (decision, history, earlier decisions for Revert).
 
-These events are kept out of the recalculation's line decisions, so they cannot change a number. Audit events:
+These events are kept out of the recalculation's line decisions; the only thing read from them is section 6a's default. Audit events:
 `company_workbook_located` (document id, counts) and `company_value_decision` (line key, value id, action, status;
 never a value, cell text or reason).
 

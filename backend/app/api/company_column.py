@@ -12,8 +12,9 @@ The line's trace (``GET .../recalculation/lines/{line_key}/trace``) carries the 
 Writes are s1_writer on an open engagement (archived 409, another org's 404). Each move inserts one add-only
 ``workpaper_items`` row (kind ``calc_line``, ``target: "company"``, migration 0028: no new migration) and one audit
 event in the same transaction: ``company_workbook_located`` (document id and counts) or ``company_value_decision``
-(line key, value id, action, status; never a value, cell text or reason). These rows are kept out of the
-recalculation (``calc_line_review.current``): no company value moves a number.
+(line key, value id, action, status; never a value, cell text or reason). These rows are no line decisions
+(``calc_line_review.current``); what the recalculation reads from them is the line's company side and its default method
+(``company_column.method``).
 
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
@@ -43,6 +44,7 @@ from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services.company_column import column, locate as locator, panel, values as cv
 from backend.app.services.company_column.ai import AiLocator
+from backend.app.services.company_column import method as company_method
 from backend.app.services.company_column.rules import LineRef
 from backend.app.services.document_content_service import (
     FocusError,
@@ -174,6 +176,7 @@ async def save_located(db: AsyncSession, engagement: dict[str, Any], document: d
         stored = next((e for e in await line_store.current(db, engagement["id"], line_key, company=True)
                        if e.get("stream") == column.LOCATED_STREAM), None)
         before = (stored or {}).get("record")
+        record = company_method.carry(before, record) if level == cv.LINE else record
         read_since = only is not None and (before or {}).get("document_id") == document_id
         if not read_since and not column.same_located(before, record):
             with _refusals():
