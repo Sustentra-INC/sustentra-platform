@@ -455,6 +455,7 @@ export function ExtractionReview({
               reviewState: "corrected",
               // The machine's original stays visible beside the change.
               originalValue: x.originalValue ?? x.value,
+              originalAs: x.originalAs ?? (x.originalValue ? undefined : shown(x)),
               value: next.value,
               unit: next.unit,
               asPrinted: undefined,
@@ -679,7 +680,8 @@ export function ExtractionReview({
         docAnchor: entry.docAnchor,
         asPrinted: undefined,
         reviewState: "corrected",
-        originalValue: "not found",
+        originalValue: "not found",        originalAs: undefined,
+        readUnit: undefined,
         record: [...gap.record, { kind: "human", code: "keyed", actor: reviewerName, at: now, action: "filled in a value the reading missed", reason: where }],
       };
       onValuesChange((cur) => cur.map((x) => (x.id === gap.id ? result : x)));
@@ -703,6 +705,8 @@ export function ExtractionReview({
         asPrinted: undefined,
         reviewState: "corrected",
         originalValue: null,
+        originalAs: undefined,
+        readUnit: undefined,
         record: [{ kind: "human", code: "keyed", actor: reviewerName, at: now, action: "added a value the reading missed", reason: where }],
       };
       onValuesChange((cur) => {
@@ -1217,7 +1221,7 @@ function AddValueForm({
               value={fieldName}
               onChange={(next) => {
                 setFieldName(next);
-                fieldPicked();
+                fieldPicked(fields.find((f) => f.fieldName === next));
               }}
               options={fields.map((f) => ({ value: f.fieldName, label: f.label }))}
               labelId="addvalue-what"
@@ -1310,8 +1314,9 @@ export function addableFields(items: ReviewValue[], documentId: string, recordIn
       .filter((v) => v.documentId === documentId && v.methodologyFieldId === fieldName && (v.recordIndex ?? null) === recordIndex)
       .sort((a, b) => Number(b.reviewState === "corrected") - Number(a.reviewState === "corrected"));
     const unit = held.find((v) => v.unit)?.unit ?? "";
+    const readUnit = held.map((v) => v.readUnit ?? v.unit).find(Boolean) ?? "";
     // `hasValue`: the selected record already holds a value for it (not a "not found" card), so adding one replaces it.
-    return { fieldName, label, hasValue: held.some((v) => !v.missing && v.value !== "" && v.value !== "not found"), unit: hasUnit(fieldName, unit) ? unit : null };
+    return { fieldName, label, hasValue: held.some((v) => !v.missing && v.value !== "" && v.value !== "not found"), unit: hasUnit(fieldName, readUnit) ? unit : null };
   });
 }
 
@@ -1427,7 +1432,7 @@ function ValueCard({
     setEditing(true);
   };
   const changed = draftValue.trim() !== v.value || draftUnit.trim() !== v.unit;
-  const needsUnit = hasUnit(v.methodologyFieldId, v.unit);
+  const needsUnit = hasUnit(v.methodologyFieldId, v.readUnit ?? v.unit);
   const canSave = Boolean(draftValue.trim()) && changed && !(needsUnit && !draftUnit.trim()) && !(hasValue && !draftReason.trim());
   useTyped(v.id, (editing && (changed || Boolean(draftReason.trim()))) || (rejecting && Boolean(reason.trim())), onTyped);
   const card = useRef<HTMLElement>(null);
@@ -1465,7 +1470,7 @@ function ValueCard({
         )}
         {v.reviewState === "corrected" ? (
           <span className={`s1-xr-was${v.originalValue ? "" : " s1-xr-was--keyed"}`}>
-            {v.originalValue ? `was ${v.originalValue}` : "entered by the reviewer"}
+            {v.originalValue ? wasText(v) : "entered by the reviewer"}
           </span>
         ) : null}
       </div>
@@ -1673,6 +1678,12 @@ function ValueCard({
 /** A value as its card shows it: as the document prints it, when the backend says how. */
 function shown(v: ReviewValue): { value: string; unit: string } {
   return v.asPrinted ?? { value: v.value, unit: v.unit };
+}
+
+/** "was 103.7 MMBtu": the read's value in the read's unit, as printed where the untouched card shows it as printed. */
+function wasText(v: ReviewValue): string {
+  const was = v.originalAs ?? { value: v.originalValue, unit: "" };
+  return `was ${was.value}${was.unit ? ` ${was.unit}` : ""}`;
 }
 
 /** E7: for the card that chooses between a bill's two quantities (`quantity_basis`), the two as the record prints them. */
@@ -2055,7 +2066,7 @@ export function cardProvenance(v: ReviewValue, ask: Ask | null) {
   const at = human?.at;
   if (v.reviewState === "corrected") {
     return v.originalValue ? (
-      <ProvenanceLabel source="human" action="corrected" by={by} at={at} detail={`was ${v.originalValue}`} />
+      <ProvenanceLabel source="human" action="corrected" by={by} at={at} detail={wasText(v)} />
     ) : (
       <ProvenanceLabel source="human" action="keyed" by={by} at={at} detail={`highlighted on page ${v.page}`} />
     );

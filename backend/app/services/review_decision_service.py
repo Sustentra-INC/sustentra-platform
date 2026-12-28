@@ -21,7 +21,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
 from backend.app.services.review_bulk_service import INVALID
-from backend.app.services.reviewed_evidence import items_with_added, resolve_decisions, reviews_for_latest_type
+from backend.app.services.reviewed_evidence import ADDED_BY_REVIEWER, items_with_added, resolve_decisions, reviews_for_latest_type, unit_fields
 
 logger = logging.getLogger("sustentra.review_audit")
 
@@ -47,7 +47,8 @@ UNIT_LEFT_OUT = "This value was corrected with another unit. Reload the page, th
 
 def unit_left_out(results: list[dict], decisions: list[dict], entries: list[dict[str, Any]]) -> bool:
     """Whether an edit among ``entries`` (``submit_decision``'s keyword arguments) has no unit although the correction
-    standing on its value has another one than the read's. A unit left out means the read's, so "1,048" sent bare over
+    standing on its value has another one than the read's, on a field that has a unit (one of ``unit_fields``, or one the
+    read gave a unit; on any other, sending none clears a unit typed there by mistake). A unit left out means the read's, so "1,048" sent bare over
     "1,047 therms" would count as 1,048 MMBtu; a page loaded before that correction may have meant the read's, so
     neither is guessed. ``results``: the document's extraction results, oldest first; ``decisions``: the document's, as
     read under its lock."""
@@ -61,6 +62,9 @@ def unit_left_out(results: list[dict], decisions: list[dict], entries: list[dict
     for item, resolved in zip(items, resolve_decisions(items, applying)):
         standing = resolved.decision
         if str(item.get("candidate_id")) not in bare or not standing or standing.get("decision") != "edited":
+            continue
+        read = "" if ADDED_BY_REVIEWER in (item.get("validation_flags") or []) else str(item.get("unit") or "").strip()
+        if not read and str(item.get("field_name")) not in unit_fields():
             continue
         unit = str(standing.get("reviewed_unit") or "").strip()
         if unit and unit.casefold() != str(item.get("unit") or "").strip().casefold():

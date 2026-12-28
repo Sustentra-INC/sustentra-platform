@@ -2,6 +2,7 @@ import { CATEGORY_LOCK_ERRORS } from "../utils/lockedCategories";
 import { api, ApiError, apiPath, resetSharedReads } from "../../../lib/api";
 import { lastRealm, signInPath } from "../../auth/lastRealm";
 import { mapBackendDocumentToEvidenceItem, type BackendDocumentLike } from "../adapters/evidenceAdapter";
+import { UNIT_FIELDS } from "../adapters/reviewValueAdapter";
 import {
   decodeReviewCandidateToken,
   mapBackendCandidateToExtractedField,
@@ -166,13 +167,16 @@ export function handAddedFields(reviews: BackendReviewDecision[], canonicalTypeI
     if (review.decision === "retracted" || review.document_total || !review.live || !review.reviewer_entered || !review.added_by_reviewer) continue;
     const snapshot = review.candidate_snapshot;
     if (!snapshot || review.reviewed_value === null || review.reviewed_value === undefined) continue;
-    const base = mapBackendCandidateToExtractedField({ ...snapshot, candidate_id: review.candidate_id }, canonicalTypeId);
+    // The unit it was first added with stands in for a later one only on a field that has units: elsewhere it was a
+    // slip, and clearing it must stick.
+    const unit = UNIT_FIELDS.has(snapshot.field_name ?? "") ? snapshot.unit ?? null : null;
+    const base = mapBackendCandidateToExtractedField({ ...snapshot, candidate_id: review.candidate_id, unit }, canonicalTypeId);
     out.push({
       ...base,
       value: null,
       fieldState: "populated",
       correctedValue: String(review.reviewed_value),
-      correctedUnit: review.reviewed_unit ?? snapshot.unit ?? null,
+      correctedUnit: review.reviewed_unit ?? unit,
       reviewStatus: "keyed_by_reviewer",
       reviewedBy: review.reviewer_id ?? null,
       reviewedAt: review.reviewed_at ?? null,

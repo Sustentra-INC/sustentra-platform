@@ -1,5 +1,12 @@
 # Changelog
 
+## A unit typed on a field that has none can be cleared (28 Dec 2026, PRO-138 follow-up)
+
+No migration, no new route or field. No figure changes.
+
+- The `422` for a value sent with no unit now applies only to a field that has a unit: a quantity field that lists units, or one the read gave a unit. On any other field, sending none clears a unit stored there by mistake.
+- A value added by hand on a field that has no unit no longer falls back to the unit it was first added with once that is cleared.
+
 ## A value is never saved without its unit (28 Dec 2026, PRO-138)
 
 No migration, no new route or field. No stored figure changes.
