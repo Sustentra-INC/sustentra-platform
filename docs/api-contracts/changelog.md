@@ -1,5 +1,12 @@
 # Changelog
 
+## The company workbook is read by itself (28 Dec 2026)
+
+No migration, no new route or field. **No figure moves**: suggestions only. "Read workbook" (`POST .../company-workbook/locate`) is unchanged.
+
+- Once an engagement has stationary lines and one inventory workbook, `trace.company_values` go from `not_searched` to `suggested` / `not_found` without the button: read in the background by the rules only (`ai: "off"`, no paid call), so the first answer may still say `not_searched`. Details in `docs/company-column.md` 2a.
+- Audit `company_workbook_located` with `automatic: true` and no actor for such a read.
+
 ## The company side of the stationary panel is the workbook's (28 Dec 2026)
 
 No migration, no new route. **No recomputed figure, line total, category or roll-up moves**, and neither does the line's company figure (`reported_total_co2e_t`, `difference_t`) or `calculation_lines[].company`.

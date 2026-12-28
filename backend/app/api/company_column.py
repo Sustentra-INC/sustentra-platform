@@ -18,7 +18,9 @@ recalculation (``calc_line_review.current``): no company value moves a number.
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+import uuid
 from collections import Counter
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Literal
@@ -41,6 +43,7 @@ from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services.company_column import column, locate as locator, panel, values as cv
 from backend.app.services.company_column.ai import AiLocator
+from backend.app.services.company_column.rules import LineRef
 from backend.app.services.document_content_service import (
     FocusError,
     UnreadableContent,
@@ -137,27 +140,47 @@ async def locate_company_values(
         locator.locate, grid, lines, ai=current_ai(), org_id=str(engagement["org_id"]),
         engagement_id=str(engagement["id"]), document_id=str(document["document_id"]),
         year=_reporting_year(engagement)))
-    now, actor = datetime.now(UTC), actor_of(user)
-    by = {"name": actor.name, "login": actor.login}
-    file_name = document.get("file_name")
-    summary: dict[str, Any] = {"document_id": str(document["document_id"]), "file_name": file_name, "ai": located.ai,
+    actor = actor_of(user)
+    summary, written = await save_located(
+        db, engagement, document, lines, located, by={"name": actor.name, "login": actor.login}, user_id=user.id,
+        now=datetime.now(UTC))
+    origins = Counter(found.origin for part in (*(located.line(ln.key) for ln in lines), located.engagement)
+                      for found in part.found.values())
+    await _audit(db, request, user, engagement, "company_workbook_located", {
+        "document_id": str(document["document_id"]), "lines": len(lines), "found_by_rules": origins.get("rules", 0),
+        "found_by_ai": origins.get("ai", 0), "ai": located.ai, "written": written})
+    return summary
+
+
+async def save_located(db: AsyncSession, engagement: dict[str, Any], document: dict[str, Any], lines: Sequence[LineRef],
+                       located: cv.Located, *, by: dict[str, str], user_id: uuid.UUID | None, now: datetime,
+                       only: Collection[str] | None = None) -> tuple[dict[str, Any], int]:
+    """Store what one read found, one add-only record per line and one for the engagement, and answer (what was found,
+    how many records were written). A record that says the same as the stored one is not written again. ``only``: the
+    automatic read's lines (``company_column_auto``); one somebody read from this workbook meanwhile is left as it is."""
+
+    document_id, file_name = str(document["document_id"]), document.get("file_name")
+    summary: dict[str, Any] = {"document_id": document_id, "file_name": file_name, "ai": located.ai,
                                "read_in_part": located.read_in_part, "lines": [], "engagement": {}}
     written = 0
     targets = [(line.key, cv.LINE, located.line(line.key)) for line in lines] + [
         (cv.ENGAGEMENT_KEY, cv.ENGAGEMENT, located.engagement)]
     for line_key, level, found in targets:
-        record = column.located_record(found, document_id=str(document["document_id"]), file_name=file_name,
-                                       at=stamp(now), by=by, ai=located.ai, read_in_part=located.read_in_part,
-                                       level=level)
+        if only is not None and line_key not in only:
+            continue
+        record = column.located_record(found, document_id=document_id, file_name=file_name, at=stamp(now), by=by,
+                                       ai=located.ai, read_in_part=located.read_in_part, level=level)
         await line_store.lock(db, engagement["id"], line_key)
         stored = next((e for e in await line_store.current(db, engagement["id"], line_key, company=True)
                        if e.get("stream") == column.LOCATED_STREAM), None)
-        if not column.same_located((stored or {}).get("record"), record):
+        before = (stored or {}).get("record")
+        read_since = only is not None and (before or {}).get("document_id") == document_id
+        if not read_since and not column.same_located(before, record):
             with _refusals():
                 await line_store.append(
                     db, org_id=engagement["org_id"], engagement_id=engagement["id"], line_key=line_key,
                     stream=column.LOCATED_STREAM, target=column.TARGET, target_id=column.LOCATED, side=None,
-                    previous_seq=int(stored["seq"]) if stored else 0, record=record, user_id=user.id)
+                    previous_seq=int(stored["seq"]) if stored else 0, record=record, user_id=user_id)
             written += 1
         part = {"found": sorted(record["found"], key=cv.order_key), "not_found": record["not_found"],
                 "ambiguous": sorted(record["ambiguous"])}
@@ -165,11 +188,7 @@ async def locate_company_values(
             summary["lines"].append({"line_key": line_key, **part})
         else:
             summary["engagement"] = part
-    origins = Counter(found.origin for _key, _level, part in targets for found in part.found.values())
-    await _audit(db, request, user, engagement, "company_workbook_located", {
-        "document_id": str(document["document_id"]), "lines": len(lines), "found_by_rules": origins.get("rules", 0),
-        "found_by_ai": origins.get("ai", 0), "ai": located.ai, "written": written})
-    return summary
+    return summary, written
 
 
 def _states(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

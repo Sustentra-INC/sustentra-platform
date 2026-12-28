@@ -128,6 +128,10 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
     # Kept only when nothing changed while it was calculated: the stamp taken again must be the one taken before.
     if key is not None and stamp is not None and await service.cache_stamp(db, engagement, fresh=True) == stamp:
         evidence_cache.RECALCULATION.put(key, stamp, result, evidence_cache.size_of_response(result))
+    if keep and line_decisions == LOAD:  # worked out afresh, so something changed: the workbook may be due a read
+        from backend.app.api import company_column_auto
+
+        await company_column_auto.notice(engagement, user, result, documents_api.set_aside_states(decisions))
     return result
 
 

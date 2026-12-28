@@ -90,6 +90,17 @@ differently (a flat table with kg masses and a prior-year sheet, months as colum
 A formula cell that was never saved in Excel has no value: it is "formula with no saved value", never a link to a
 blank.
 
+### 2a. By itself
+
+"Read workbook" is also run by Sustentra itself, by **the rules only (no paid call)**, once an engagement has stationary
+lines and its inventory workbook has been read, whichever comes last (`api/company_column_auto.py`). It starts when a
+recalculation is worked out afresh, on the background reader, so no page waits for it: the values are there the next time
+the panel is opened. It reads the only inventory workbook that still counts (not withdrawn, duplicate or superseded), or
+the one last read; of several it chooses none, and the button does. It writes only lines with nothing read from that
+workbook, so what a read with Sustentra's AI found stays, and only suggestions, so what a reviewer accepted, typed or
+rejected stays. Not on an archived engagement, a locked category, or where the organization switched the automatic
+reading of summary documents off. The button stays, and still asks Sustentra's AI for what the rules left empty.
+
 ## 3. Verification at confirm time
 
 When a reviewer confirms a value, or links one by hand, the cell is read again with the reader that opens the workbook
