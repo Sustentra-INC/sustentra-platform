@@ -117,6 +117,8 @@ export interface TreeFolder {
 }
 
 export interface TreeLineNode {
+  /** Values marked "needs more evidence": not reviewed yet, so the line can't be signed. Absent on an older server. */
+  needsEvidence?: number;
   line: CalculationLine;
   counts: TreeCounts;
   documents: TreeDocRow[];
@@ -131,7 +133,7 @@ export interface TreeGeneral {
   key: string;
   /** The server's name for it: show this, never a hard-coded one. */
   label: string;
-  kind: "general";
+  kind: "general" | "client_uploads";
   /** False: its documents are kept for the category but feed no calculation line. */
   feedsCalculation: boolean;
   counts: TreeCounts;
@@ -190,6 +192,8 @@ export interface EvidenceTree {
     supporting: {
       scopes: TreeScope[];
       unassigned: TreeDocRow[];
+      /** BE-8: "Uploaded by client", a fixed folder like General. Absent on an older server. */
+      client_uploads?: TreeGeneral;
       unassigned_counts?: TreeCounts;
       pendingFromRequests?: number;
       unassigned_pendingFromRequests?: number;
@@ -240,6 +244,8 @@ export interface LineSchedule {
   /** The ordered column set; Date and Activity quantity first, then only the extras the line has. */
   columns: ScheduleColumn[];
   activity_quantity_note?: string | null;
+  /** One row per accepted record (the document's record while its Accept stands), sorted by date. */
+  accepted_values?: { columns: string[]; rows: AcceptedValuesRow[] };
   identifier_groups: IdentifierGroup[];
 }
 
@@ -261,6 +267,18 @@ export interface ScheduleHistoryEntry {
   documents?: number | null;
   /** Present (true) only when a re-read made this decision void; it is kept in the history. */
   superseded_by_reread?: boolean;
+}
+
+export interface AcceptedValuesRow {
+  /** "MM/DD/YY" or "MM/DD/YY – MM/DD/YY". */
+  period_date: string | null;
+  /** The quantity, then the second quantity when there is one. */
+  activity_quantity: { number: number | string | null; unit: string | null }[];
+  /** A pair has number and unit, a single value has value. */
+  other_values: { label: string; number: number | string | null; unit: string | null; value: string | null }[];
+  description: string | null;
+  source: { document_id: string; file_name: string; candidate_id: string | null };
+  accepted_by: { name: string; at: string } | null;
 }
 
 export interface ScheduleColumn {
@@ -438,6 +456,8 @@ function treeRows(tree: EvidenceTree): { rows: TreeDocRow[]; superseded: TreeDoc
       rows.push(...(c.general?.documents ?? []));
       superseded.push(...(c.general?.supersededDocuments ?? []));
     }
+  rows.push(...(tree.blocks.supporting.client_uploads?.documents ?? []));
+  superseded.push(...(tree.blocks.supporting.client_uploads?.supersededDocuments ?? []));
   const once = (list: TreeDocRow[]) => [...new Map(list.map((d) => [d.document_id, d])).values()];
   return { rows: once(rows), superseded: once(superseded) };
 }

@@ -468,7 +468,7 @@ here and cannot be deleted).
 **Anchors are checked (422, a plain sentence in `detail`).** When an Evidence action adds a line, it must sit on a facility of the same `settings.facilities`
 (`facilityId`, or `name-<slug>` when it has none), a vehicle group of the same
 `settings.recalculation.vehicle_groups` (its `group_id`), or the company (`company`, contractual
-instruments only; a contractual line may also sit on a facility). A facility line on an engagement with no facilities is refused: "Add a facility in Setup first". A fuel or energy name with no letters or
+instruments only; a contractual line may also sit on a facility). A facility line on an engagement with no facilities is refused: "Accept the company's facility list in Methodology review first". A fuel or energy name with no letters or
 numbers is refused: "Use letters or numbers in the name". A facility removed from Setup later never
 blocks anything: the Evidence tree still shows the line with its documents.
 

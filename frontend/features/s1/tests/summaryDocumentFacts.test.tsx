@@ -83,11 +83,10 @@ function viewer(props: SummaryViewerProps): ReactNode {
   );
 }
 
-function open(at?: { fieldId?: string; entry?: number; page?: number }, onBack = vi.fn()) {
+function open(at?: { fieldId?: string; entry?: number; page?: number }) {
   render(
-    <SummaryDocumentReview engagementId="e1" documentId="d1" fileName="GHG statement.pdf" at={at} backLabel="methodology" onBack={onBack} renderViewer={viewer} />
+    <SummaryDocumentReview engagementId="e1" documentId="d1" at={at} renderViewer={viewer} />
   );
-  return { onBack };
 }
 
 beforeEach(() => {
@@ -104,7 +103,6 @@ describe("a methodology source link opens the document at its page with the quot
       name: "extraction",
       documentId: "d1",
       mode: "snippet",
-      nodeKey: undefined,
       valueId: undefined,
       page: 5,
       field: "gas:co2",
@@ -134,13 +132,6 @@ describe("a methodology source link opens the document at its page with the quot
     expect(screen.getByTestId("marks")).not.toHaveTextContent("gas:ch4");
     // the value itself is still listed, flagged on its own row
     expect(screen.getByText("Quote not located on page 5")).toBeInTheDocument();
-  });
-
-  it("Back returns to where the user came from", async () => {
-    const { onBack } = open({ fieldId: "gas:co2", page: 5 });
-    await screen.findByText("Gas: CO2");
-    fireEvent.click(screen.getByRole("button", { name: /Back to methodology/ }));
-    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -182,13 +173,12 @@ describe("the facts are the Methodology review decisions", () => {
 });
 
 describe("the page uses the same layout as every other document's review", () => {
-  it("is the extraction grid: navigator, the document, then the facts panel in the right-hand slot", async () => {
+  it("is the extraction grid: the document, then the facts in the right-hand slot", async () => {
     open({ fieldId: "gas:co2", page: 5 });
     await screen.findByText("Gas: CO2");
     const grid = document.querySelector(".s1-xr-grid") as HTMLElement;
     expect(grid).not.toBeNull();
-    const [nav, source, values] = Array.from(grid.children) as HTMLElement[];
-    expect(nav).toHaveClass("s1-xr-nav");
+    const [source, values] = Array.from(grid.children) as HTMLElement[];
     expect(source).toHaveClass("s1-xr-source");
     expect(values).toHaveClass("s1-xr-values");
     expect(source.contains(screen.getByTestId("viewer"))).toBe(true);
@@ -225,5 +215,19 @@ describe("the summary document highlight state of an edit", () => {
     expect(reviewState({ status: "accepted", edited: true })).toBe("corrected");
     expect(reviewState({ status: "accepted" })).toBe("accepted");
     expect(reviewState(null)).toBe("to_review");
+  });
+});
+
+describe("an entity row on a summary document (PRO-4)", () => {
+  it("is offered nowhere: no row, no highlight", async () => {
+    const data = review();
+    data.catalog.push({ group_label: "x", user_added: false, field_id: "entity:aaaa1111", group: "boundary", label: "Entity", kind: "entity" } as never);
+    data.fields.push({ field_id: "entity:aaaa1111", user_added: true, suggestion: sug("Larkspur Ltd", "Larkspur Ltd is 40% owned.", 2), decision: null, history: [] } as never);
+    mock.review = data;
+    mock.locations = [loc("consolidation_approach", 2, true), loc("entity:aaaa1111", 2, true)];
+    open();
+    await screen.findByText("Consolidation approach");
+    expect(screen.queryByText("Entity")).toBeNull();
+    expect(screen.getByTestId("marks")).not.toHaveTextContent("entity:aaaa1111");
   });
 });

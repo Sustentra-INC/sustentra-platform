@@ -120,21 +120,6 @@ describe("Methodology review on real data", () => {
     expect(whats).toContain("suggested on methodology: Consolidation approach");
   });
 
-  it("does not send a non-numeric percent", async () => {
-    await open();
-    const r = row("Entity row");
-    rowAction(r, "Edit", "Entity row");
-    fireEvent.change(within(r).getByLabelText("Entity row: Equity share"), { target: { value: "abc" } });
-    fireEvent.click(within(r).getByRole("button", { name: "Save" }));
-    expect(within(r).getByRole("alert").textContent).toMatch(/enter a number/);
-    expect(calls()).toHaveLength(0);
-  });
-
-
-
-
-
-
   it("builds a multi-part editor from the catalog's parts, with display names for allowed values", async () => {
     await open();
     rowAction(row("GWP"), "Edit", "GWP");
@@ -146,21 +131,6 @@ describe("Methodology review on real data", () => {
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/gwp/edit`, expect.objectContaining({ body: { value: { set: "AR6", horizon: "100-year" } } })]));
   });
 
-  it("edits a blank new entity row from its parts, typing the list and the percent", async () => {
-    await open();
-    rowAction(row("Entity row"), "Edit", "Entity row");
-    fireEvent.change(screen.getByLabelText("Entity row: Name"), { target: { value: "Acme Ltd" } });
-    fireEvent.change(screen.getByLabelText("Entity row: Facilities"), { target: { value: "North plant, South plant" } });
-    fireEvent.change(screen.getByLabelText("Entity row: Equity share"), { target: { value: "60" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(calls()).toContainEqual([
-        `${BASE}/entity%3Aabc123/edit`,
-        expect.objectContaining({ body: { value: { name: "Acme Ltd", facilities: ["North plant", "South plant"], equity_share_pct: 60 } } }),
-      ])
-    );
-  });
-
   it("adds a row for each row group the API lists, and removes only rows the reviewer added", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Add Scope 1 factor row" }));
@@ -170,25 +140,16 @@ describe("Methodology review on real data", () => {
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/factor%3Ascope1%3Ar1`, expect.objectContaining({ method: "DELETE" })]));
   });
 
-  it("limits what can be typed as the server does: text length, 20 facility names of 100 characters", async () => {
+  it("limits what can be typed as the server does: text length", async () => {
     await open();
     rowAction(row("Excluded from boundary"), "Edit", "Excluded from boundary");
     expect((screen.getByLabelText("Value: Excluded from boundary") as HTMLInputElement).maxLength).toBe(2000);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    rowAction(row("Entity row"), "Edit", "Entity row");
-    expect((screen.getByLabelText("Entity row: Name") as HTMLInputElement).maxLength).toBe(2000);
-    const many = Array.from({ length: 21 }, (_, i) => `Plant ${i}`).join(", ");
-    fireEvent.change(screen.getByLabelText("Entity row: Facilities"), { target: { value: many } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Facilities: at most 20 names of 100 characters each.");
-    expect(calls().some(([p]) => String(p).includes("/edit"))).toBe(false);
   });
 
   it("shows the sentence when adding a row is refused", async () => {
     await open();
     mock.fail[`POST ${BASE}/rows`] = new ApiError(409, "This engagement already has 200 rows.", null, null);
-    fireEvent.click(screen.getByRole("button", { name: "Add entity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Scope 1 factor row" }));
     expect((await screen.findByRole("alert")).textContent).toBe("This engagement already has 200 rows.");
   });
 
@@ -569,55 +530,11 @@ describe("entities and the boundary sentence", () => {
   });
 
 
-  it("shows an entity whose Yes / No is not stated without one, and lets the reviewer leave it as Not stated", async () => {
-    const entity = { name: "Zürich Büro AG", facilities: [], equity_share_pct: 51, financial_control: null, included: null };
-    await open(vi.fn(), withBoundary(null, entity));
-    const r = row("Entity row");
-    expect(within(r).getByDisplayValue("Zürich Büro AG")).toBeTruthy();
-    expect(within(r).getByText("51%")).toBeTruthy();
-    rowAction(r, "Edit", "Entity row");
-    const control = screen.getByLabelText("Entity row: Included");
-    expect(optionsOf(control).map((o) => o.label)).toEqual(["Not stated", "Yes", "No"]);
-    expect(valueOf(control)).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(calls()).toContainEqual([
-        `${BASE}/entity%3Aabc123/edit`,
-        expect.objectContaining({ body: { value: { name: "Zürich Büro AG", facilities: [], equity_share_pct: 51, financial_control: null, included: null } } }),
-      ])
-    );
-    cleanup();
-    await open(vi.fn(), withBoundary(null, entity));
-    rowAction(row("Entity row"), "Edit", "Entity row");
-    choose(screen.getByLabelText("Entity row: Included"), "No");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(calls().some(([, o]) => JSON.stringify(o).includes('"included":"No"'))).toBe(true));
-  });
-
-
-
   it("says in words why an exclusion sentence was not kept as an entity or the boundary sentence", () => {
     expect(dropReasonWords("not_an_inclusion")).toMatch(/left out/);
     expect(dropReasonWords("not_a_boundary_sentence")).toMatch(/boundary covers/);
   });
 
-  it("lets the reviewer correct the name and leave both percentages blank, sending null for each", async () => {
-    const entity = { name: "Café Québec Holdings", facilities: [], equity_share_pct: null, financial_control: null, included: "Yes" };
-    await open(vi.fn(), withBoundary(null, entity));
-    const r = row("Entity row");
-    rowAction(r, "Edit", "Entity row");
-    expect((screen.getByLabelText("Entity row: Equity share (%, if stated)") as HTMLInputElement).value).toBe("");
-    fireEvent.change(screen.getByLabelText("Entity row: Entity name"), { target: { value: "Café Québec Holdings, Inc." } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(calls()).toContainEqual([
-        `${BASE}/entity%3Aabc123/edit`,
-        expect.objectContaining({
-          body: { value: { name: "Café Québec Holdings, Inc.", facilities: [], equity_share_pct: null, financial_control: null, included: "Yes" } },
-        }),
-      ])
-    );
-  });
 });
 
 
@@ -809,7 +726,7 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
       { ...d0, field_id: "reporting_period", group: "boundary", label: "Reporting period", kind: "date_range" },
       { ...d0, field_id: "consolidation_approach", group: "boundary", label: "Consolidation approach", kind: "enum", allowed: ["Operational Control"] },
       { ...d0, field_id: "boundary:acquisitions", group: "boundary", label: "Acquisitions and divestitures", kind: "text" },
-      { ...d0, field_id: "exclusion:boundary", group: "exclusions", box: "boundary", label: "Excluded from organizational boundary", kind: "text" },
+      { ...d0, field_id: "exclusion:boundary", group: "exclusions", box: "boundary", label: "Regions or specific facilities excluded from organizational boundary", kind: "text" },
       { ...d0, field_id: "exclusion:inventory", group: "exclusions", label: "Excluded from this inventory", kind: "text" },
       ...["electricity", "heating", "steam", "cooling"].flatMap((k) => [
         { ...d0, field_id: `category:location:${k}`, group: "scope2", box: "scope2_location", label: `Location-based Purchased ${k[0].toUpperCase()}${k.slice(1)}`, kind: "enum", allowed: ["Yes", "No"] },
@@ -839,15 +756,15 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
     ],
   });
 
-  it("puts the boundary exclusion with the boundary, after the entities and before the other exclusions", async () => {
+  it("puts the boundary exclusion with the boundary, before the other exclusions", async () => {
     await open(vi.fn(), full());
     const boundary = screen.getByRole("heading", { name: "Organizational boundary" }).closest("section") as HTMLElement;
-    expect(within(boundary).getByText("Excluded from organizational boundary")).toBeTruthy();
+    expect(within(boundary).getByText("Regions or specific facilities excluded from organizational boundary")).toBeTruthy();
     const text = boundary.textContent ?? "";
-    expect(text.indexOf("Entities")).toBeLessThan(text.indexOf("Excluded from organizational boundary"));
-    expect(text.indexOf("Excluded from organizational boundary")).toBeLessThan(text.indexOf("Acquisitions and divestitures"));
+    expect(within(boundary).queryByText("Entities")).toBeNull();
+    expect(text.indexOf("Regions or specific facilities excluded from organizational boundary")).toBeLessThan(text.indexOf("Acquisitions and divestitures"));
     const exclusions = screen.getByRole("heading", { name: "Exclusions" }).closest("section") as HTMLElement;
-    expect(within(exclusions).queryByText("Excluded from organizational boundary")).toBeNull();
+    expect(within(exclusions).queryByText("Regions or specific facilities excluded from organizational boundary")).toBeNull();
     expect(within(exclusions).getByText("Excluded from this inventory")).toBeTruthy();
   });
 
@@ -870,7 +787,7 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
   it("shows the GWP set and a missing horizon as 100-year, assumed", async () => {
     await open(vi.fn(), full());
     const gwp = screen.getByRole("heading", { name: "GWP factors source" }).closest("section") as HTMLElement;
-    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 4)).toEqual(["GWP set", "Time horizon", "Issue", "Actions"]);
+    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 4)).toEqual(["Assessment report", "Time horizon", "Issue", "Actions"]);
     expect(within(gwp).getByText("IPCC Fifth Assessment Report (AR5)")).toBeTruthy();
     expect(within(gwp).getByText("100-year (assumed — not stated)")).toBeTruthy();
   });
@@ -934,21 +851,6 @@ describe("inline selects: the answer is chosen in the row, no free text", () => 
     expect(valueOf(select("Gas: CO2"))).toBe("Included"); // the suggestion, awaiting Accept
   });
 
-
-  it("changes an entity's Included with a Yes / No / blank select and its name inline, sending the whole entity", async () => {
-    await open(vi.fn(), data());
-    const r = row("Entity");
-    const included = within(r).getByLabelText("Included: Entity");
-    expect(optionsOf(included).map((o) => o.label)).toEqual(["Not stated", "Yes", "No"]);
-    choose(included, "No");
-    const whole = { name: "Cascade Provisions Co.", facilities: ["Kent"], equity_share_pct: 100, financial_control: null, included: "No" };
-    await waitFor(() => expect(calls()).toContainEqual([`${BASE}/entity%3Ae1/edit`, expect.objectContaining({ body: { value: whole } })]));
-    vi.mocked(api).mockClear();
-    const name = within(r).getByLabelText("Name: Entity") as HTMLInputElement;
-    fireEvent.change(name, { target: { value: "Cascade Provisions Inc." } });
-    fireEvent.blur(name);
-    await waitFor(() => expect(calls()).toContainEqual([`${BASE}/entity%3Ae1/edit`, expect.objectContaining({ body: { value: { ...whole, name: "Cascade Provisions Inc.", included: "Yes" } } })]));
-  });
 
 });
 

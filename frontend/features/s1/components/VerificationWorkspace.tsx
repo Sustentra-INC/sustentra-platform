@@ -200,7 +200,8 @@ export function VerificationWorkspace({
     const onKey = (event: KeyboardEvent) => {
       // A dialog over the panel takes its own Escape: Register finding stops it on the document
       // before it reaches this window listener. The check below only covers dialogs that do not.
-      if (event.key === "Escape" && !document.querySelector('[aria-modal="true"]')) close();
+      // A document open over this panel (.s1-dp) takes Escape first as well.
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector('[aria-modal="true"], .s1-dp')) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

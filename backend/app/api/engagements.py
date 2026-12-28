@@ -27,7 +27,13 @@ from backend.app.api.engagement_access import require_engagement_access
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import category_lock, client_portal_service, engagement_member_service, engagement_service
+from backend.app.services import (
+    category_lock,
+    client_portal_service,
+    engagement_member_service,
+    engagement_service,
+    facility_list,
+)
 from backend.app.services.calculation_lines import assign_group_ids, check_new_lines
 from backend.app.services.engagement_recalculation_service import (
     setup_facilities,
@@ -76,13 +82,21 @@ SETTINGS_KEYS = frozenset(
         # PRO-20: the facility share list's Accept on Methodology review (consolidation_basis.accept_record). Changed
         # only through that Accept.
         "facilityShares",
+        # PRO-121: the reviewer's edits of the suggested facility list, and which list was accepted
+        "facilityDraft",
+        "facilityList",
     }
 )
 # Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories",
-                         "facilityShares")
+                         "facilityShares", "facilityList")
 MAX_SETTINGS_BYTES = 64 * 1024
-MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024  # a cheap guard before the setup keys are processed
+# PRO-121: the facility list and the reviewer's edits of the suggested one each have their own cap, apart from the 64 KB.
+FACILITY_SETTINGS = ("facilities", facility_list.DRAFT_KEY)
+FACILITY_LIST_TOO_LARGE = {"code": "facility_list_too_large",
+                           "message": "The facility list is over the size limit, so it can't be saved."}
+# a cheap guard before the setup keys are processed
+MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024 + len(FACILITY_SETTINGS) * facility_list.MAX_LIST_BYTES
 _NOT_FOUND = HTTPException(status_code=404, detail="Engagement not found.")
 
 
@@ -107,6 +121,14 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
         validate_recalculation_settings(value["recalculation"])
     if "facilities" in value:
         validate_facilities(value["facilities"])
+    if value.get("facilityDraft") is not None:
+        draft = value["facilityDraft"]
+        if not isinstance(draft, dict) or not isinstance(draft.get("signature"), str):
+            raise ValueError("facilityDraft must hold the suggested list's signature and facilities")
+        validate_facilities(draft.get("facilities"))
+        removed = draft.get("removed", [])
+        if not isinstance(removed, list) or not all(isinstance(key, str) for key in removed):
+            raise ValueError("facilityDraft.removed must be a list of names")
     if "outOfScopeDataPoints" in value:
         validate_out_of_scope(value["outOfScopeDataPoints"])
     return value
@@ -148,6 +170,8 @@ class EngagementUpdate(BaseModel):
     reporting_period_end: date | None = None
     status: Literal["active", "archived"] | None = None
     settings: dict[str, Any] | None = None
+    # PRO-121: the ``facilities_rev`` of the engagement the save's facility changes were made from
+    facilities_rev: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -177,7 +201,8 @@ def _out(row: dict[str, Any]) -> "EngagementResponse":
     settings = present_settings(row.get("settings"), row["id"])
     missing = row.get("reporting_period_start") is None or row.get("reporting_period_end") is None
     open_items = [{"code": "reporting_period_missing", "message": PERIOD_REQUIRED_MESSAGE}] if missing else []
-    return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items, "enabledCategories": category_lock.enabled_categories(settings),
+    return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items,
+                                 "facilities_rev": facility_list.rev_of(row.get("settings")), "enabledCategories": category_lock.enabled_categories(settings),
                                  "categories": category_lock.categories_view(settings)})
 
 
@@ -203,6 +228,11 @@ class EngagementResponse(BaseModel):
     categories: list[dict[str, Any]] = Field(default_factory=list)
     # BE-15a: what Setup still needs ("reporting_period_missing" while either date is empty)
     setup_open_items: list[dict[str, str]] = Field(default_factory=list)
+    # PRO-121: the version of the facility box (its list, the edits of a waiting one, its Accept); a save that changes it
+    # sends back the one it was made from
+    facilities_rev: str = ""
+    # why facility changes in this save were not taken (null: they were, or there were none)
+    facilities_not_saved: str | None = None
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -266,10 +296,19 @@ async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: 
         if exc.entry is not None:
             raise SetupEntryHTTPException(exc.code, exc.entry) from exc
         raise HTTPException(status_code=422, detail=exc.code) from exc
+    if any(facility_list.size_of(out.get(key)) > facility_list.MAX_LIST_BYTES for key in FACILITY_SETTINGS):
+        raise HTTPException(status_code=422, detail=FACILITY_LIST_TOO_LARGE)
     # The 64 KB cap is checked on what will be stored (ids, mirrors and flags included).
-    if len(json.dumps({k: v for k, v in out.items() if k not in ACTION_OWNED_SETTINGS})) > MAX_SETTINGS_BYTES:
+    if settings_too_large(out):
         raise HTTPException(status_code=422, detail="settings_too_large")
     return out
+
+
+def settings_too_large(settings: dict[str, Any]) -> bool:
+    """Whether the settings are over the 64 KB cap (without what the actions own and the facility list)."""
+
+    uncounted = (*ACTION_OWNED_SETTINGS, *FACILITY_SETTINGS)
+    return len(json.dumps({k: v for k, v in settings.items() if k not in uncounted})) > MAX_SETTINGS_BYTES
 
 
 def _changed_keys(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[str]:
@@ -399,7 +438,8 @@ async def create_engagement(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
     assert user.org_id is not None  # s1_writer excludes provider_admin
-    settings = await _prepare_settings(db, payload.settings, user.org_id)
+    settings = await _prepare_settings(
+        db, {k: v for k, v in payload.settings.items() if k != facility_list.ACCEPTED_KEY}, user.org_id)
     _give_group_ids(settings, None)
     row = await engagement_service.create_engagement(
         db,
@@ -443,6 +483,7 @@ async def update_engagement(
 ) -> EngagementResponse:
     current = await _visible(db, engagement_id, user)
     changes = payload.model_dump(exclude_unset=True)
+    made_from = changes.pop("facilities_rev", None)
     if "settings" in changes:  # the evidence actions change lines too: take turns, and keep the lines they saved
         current = await engagement_service.lock_engagement(db, engagement_id) or current
         changes["settings"] = {k: v for k, v in changes["settings"].items() if k not in ACTION_OWNED_SETTINGS}
@@ -463,7 +504,9 @@ async def update_engagement(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not changes:
         return await _out_with_portal(db, current)
+    not_saved = False
     if "settings" in changes:
+        changes["settings"], not_saved = facility_list.merge_save(changes["settings"], current.get("settings"), made_from)
         changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
                                                       current.get("settings"), current["id"])
     _give_group_ids(changes.get("settings"), current.get("settings"))
@@ -483,4 +526,5 @@ async def update_engagement(
             {"request_id": getattr(request.state, "request_id", None),
              "ip_address": request.client.host if request.client else None,
              "user_agent": request.headers.get("user-agent")})
-    return await _out_with_portal(db, row)
+    out = await _out_with_portal(db, row)
+    return out.model_copy(update={"facilities_not_saved": facility_list.NOT_SAVED}) if not_saved else out

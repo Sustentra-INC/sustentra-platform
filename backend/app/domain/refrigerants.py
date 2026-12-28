@@ -39,11 +39,14 @@ _TRADE_NAMES: tuple[tuple[str, str, str], ...] = (
 )
 
 _FAMILY_WORDS: tuple[tuple[str, str], ...] = (
-    (r"\bsulph?ur hexafluoride\b|\bsf6\b", "SF6"),
+    (r"\bsul(?:ph|f)ur hexafluoride\b|\bsf[6₆]\b", "SF6"),
     (r"\bnitrogen trifluoride\b|\bnf3\b", "NF3"),
     (r"\bcf4\b|\bpfc[- ]?14\b|\btetrafluoromethane\b", "PFC-14"),
     (r"\bc2f6\b|\bpfc[- ]?116\b|\bhexafluoroethane\b", "PFC-116"),
 )
+
+# SF6 spellings staging did not know: a record so written keeps its line key and what was saved under the written name.
+_NEW_SF6 = re.compile(r"\bsulfur hexafluoride\b|\bsf₆")
 
 _R_NUMBER = re.compile(r"(?<![a-z0-9])(?:r|refrigerant|freon|hfc|hcfc|cfc)[- ]?(\d{2,4}(?:-10mee)?[a-z]{0,3})(?![a-z0-9])")
 _CO2 = re.compile(r"(?<![a-z0-9])(?:r[- ]?744|co2|carbon dioxide)(?![a-z0-9])")
@@ -67,7 +70,7 @@ _PFC = re.compile(r"(?<![a-z0-9])(?:pfc[- ]?(?:c[- ]?(?=318))?(c216|31[- ]10|41[
 _SHORTHAND = re.compile(r"(?<![a-z0-9])(?:r|hfc|hcfc|cfc|hfo)[- ]?\d{2,4}[a-z]{0,3}\s*[/+&]\s*(\d{2,4}[a-z]{0,3})"
                         r"(?![a-z0-9]|\.\d|\s*%)(?!\s*(?:lbs?|oz|kg|g|pounds?)(?![a-z]))")
 # A gas named only as the one being replaced ("R-404A replaces R-22") is not part of the record.
-_OLD_GAS = r"(?:(?:r|refrigerant|freon|hfc|hcfc|cfc|halon)[- ]?\d{2,4}[a-z]{0,3}|sf6|nf3|co2)(?![a-z0-9])"
+_OLD_GAS = r"(?:(?:r|refrigerant|freon|hfc|hcfc|cfc|halon)[- ]?\d{2,4}[a-z]{0,3}|sf[6₆]|nf3|co2)(?![a-z0-9])"
 _REPLACED = re.compile(rf"(?<![a-z0-9])(?:(?:replaces|replacement for|retrofit from|formerly)\s+{_OLD_GAS}"
                        rf"|{_OLD_GAS}\s+replacement(?=\s*[:)]))")
 
@@ -249,11 +252,12 @@ def read_refrigerant(value: str) -> Refrigerant | None:
     staged = find_refrigerant(low if replaced else text)
     if not names:
         return staged
+    named = staged if find_refrigerant(_NEW_SF6.sub(" ", low)) else None  # None: the key is the text as written
     if len(names) == 1:
         gas = names[0]
     elif _listed_blend(names[0], names[1:]) or _bracketed_make_up(names[0], low):
         gas = names[0]
-        staged = Refrigerant(gas, "blend", low)
+        named = Refrigerant(gas, "blend", low)
     else:
         families = [_family(n) for n in names]
         if all(f in ("cfc", "hcfc", "halon", "other") for f in families):
@@ -261,7 +265,7 @@ def read_refrigerant(value: str) -> Refrigerant | None:
             return Refrigerant(text, family, low)
         barred = tuple(n for n, f in zip(names, families) if f in ("cfc", "hcfc", "halon") or n in _HYDROCARBONS)
         return Refrigerant(text.upper(), "mixture", low, barred=barred)
-    return Refrigerant(staged.name if staged else text, _family(gas), low, gas)
+    return Refrigerant(named.name if named else text, _family(gas), low, gas)
 
 
 def is_mixture(value: str) -> bool:

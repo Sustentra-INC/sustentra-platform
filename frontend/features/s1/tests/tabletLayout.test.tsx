@@ -46,6 +46,17 @@ describe("a tablet (768 to 1024 px)", () => {
   });
 });
 
+describe("a document open over the tree (PRO-100)", () => {
+  it("leaves the icon rail beside it, so the other documents' names stay in view; the full sidebar is back after", () => {
+    screenOf(1280);
+    const chrome = (documentOpen: boolean) => <S1Chrome engagement={engagementConfig} documentOpen={documentOpen}><p>content</p></S1Chrome>;
+    const { rerender } = render(chrome(true));
+    expect(sidebar()).toHaveClass("s1-side--min");
+    rerender(chrome(false));
+    expect(sidebar()).not.toHaveClass("s1-side--min");
+  });
+});
+
 describe("the stylesheet's tablet rules", () => {
   it("turns the sidebar into a top bar only under 768 px, so a 768 px tablet keeps its sidebar", () => {
     expect(css).toMatch(/@media \(max-width: 47\.99rem\) \{\s*\.s1-shell \{ flex-direction: column; \}/);

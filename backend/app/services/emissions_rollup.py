@@ -358,7 +358,7 @@ def _combustion_vector(result: calc.CategoryResult) -> dict[str, dict[str, float
 
 def _hub_gwp_ar5(ref: EmissionFactorReference, gas: str) -> float | None:
     try:
-        return ref.gwp(gas, "AR5").value
+        return ref.gwp(gas, "AR5", source="fugitive_refrigerants").value
     except EmissionFactorNotFoundError:
         return None
 

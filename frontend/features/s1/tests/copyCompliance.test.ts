@@ -137,7 +137,7 @@ describe("copy compliance", () => {
       "CT-S1-ELECSF6": "Electrical equipment SF6 record",
       "CT-S1-EQUIPLEAK": "Equipment leak inspection or repair record",
       "CT-S1-GASFUG": "Gas transport, storage or processing fugitives record",
-      "CT-GHG-FACSRCLIST": "Facility and site inventory",
+      "CT-GHG-FACSRCLIST": "Facility list",
       "CT-S1-EFREF": "Emission factor selection record",
       "CT-S1-FUELPROP": "Fuel property or analysis record",
       "CT-S1-DIRMON": "Direct emissions monitoring (CEMS) record",

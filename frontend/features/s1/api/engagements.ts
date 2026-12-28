@@ -1,5 +1,6 @@
 import { api, ApiError } from "../../../lib/api";
-import type { ClientContact, EngagementConfig, TeamMember } from "../types";
+import type { ClientContact, EngagementConfig, FacilityOption, TeamMember } from "../types";
+import type { FacilityDraft } from "../types/engagement";
 
 /**
  * Workpaper engagements (S1-BE-002): stored by the API in Postgres, scoped to the
@@ -18,6 +19,10 @@ export interface BackendEngagement {
   settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  /** The version of the facility box: a save with facility changes says which one they were made from. */
+  facilities_rev?: string;
+  /** On the answer to a save: why its facility changes were not taken, in one sentence. */
+  facilities_not_saved?: string | null;
 }
 
 /** Setup fields the API keeps in `settings` (same names as EngagementConfig). */
@@ -40,6 +45,8 @@ export const SETTINGS_KEYS = [
   // Not a Setup field, but PATCH replaces `settings`, so it must round-trip or a Setup save wipes it.
   "recalculation",
   "outOfScopeDataPoints",
+  "facilityDraft",
+  "facilityList",
 ] as const satisfies readonly (keyof EngagementConfig)[];
 
 /** Read from `settings` but never sent back. The reviewers' Evidence lines change only through the Evidence
@@ -48,7 +55,7 @@ const READ_ONLY_KEYS = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names
 
 /** Kept by the server whatever a save sends (changed only by their own routes), and the key it derives itself. A save
  *  leaves them out: the server keeps the stored ones. */
-const NOT_SENT = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories", "materialityThresholdPct"];
+const NOT_SENT = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories", "facilityShares", "materialityThresholdPct"];
 
 /** Most client contacts an engagement can have (the API refuses more). */
 export const MAX_CONTACTS = 25;
@@ -59,6 +66,7 @@ export interface EngagementPayload {
   reporting_period_start: string | null;
   reporting_period_end: string | null;
   settings: Record<string, unknown>;
+  facilities_rev?: string;
 }
 
 /** The GWP set is chosen in Methodology review; an old save may still carry the retired input, which the
@@ -106,19 +114,72 @@ export function contactIncomplete(contact: ClientContact): boolean {
   return !contact.id && (!contact.name.trim() || !contact.email.trim());
 }
 
+/** The facility box's settings: a save sends the list, or the edits of a waiting one, only when this page changed it, and
+ *  the server keeps the stored one otherwise (PRO-121). `facilityList` is the server's own record. */
+const FACILITY_KEYS = ["facilities", "facilityDraft", "facilityList"] as const;
+export type FacilityBox = Pick<EngagementConfig, "facilities" | "facilityDraft">;
+
+/** The facility box as the server's settings hold it. */
+export const boxOf = (settings: Record<string, unknown>): FacilityBox => ({
+  facilities: Array.isArray(settings.facilities) ? (settings.facilities as FacilityOption[]) : [],
+  facilityDraft: (settings.facilityDraft ?? undefined) as FacilityDraft | undefined,
+});
+
+/** A facility list to compare: `listKey` is the server's, and a save's answer can add one. */
+const shown = (facilities: FacilityOption[] | undefined) => (facilities ?? []).map((facility) => ({ ...facility, listKey: undefined }));
+const sameDraft = (a: FacilityDraft | undefined, b: FacilityDraft | undefined) =>
+  a?.signature === b?.signature && sameShape([shown(a?.facilities), a?.removed ?? []]) === sameShape([shown(b?.facilities), b?.removed ?? []]);
+
+/** What this page changed in the facility box since `base`, whole. */
+function facilityEdits(config: FacilityBox, base: FacilityBox): Partial<FacilityBox> {
+  return {
+    ...(sameShape(shown(config.facilities)) !== sameShape(shown(base.facilities)) ? { facilities: config.facilities } : {}),
+    ...(config.facilityDraft && !sameDraft(config.facilityDraft, base.facilityDraft) ? { facilityDraft: config.facilityDraft } : {}),
+  };
+}
+
+/** Whether this page has facility changes the server's last answer (`base`) does not have. */
+export function facilitiesEdited(config: EngagementConfig, base: Record<string, unknown>): boolean {
+  return Object.keys(facilityEdits(config, boxOf(base))).length > 0;
+}
+
+/**
+ * The page's copy after the server answered (`now`). `before`: the box the page's changes are counted from. They stay
+ * only when `now` holds nothing the page has not seen (`keep`); otherwise the box becomes the server's, and `lost` says
+ * that the page had changes.
+ */
+export function rebaseFacilities(
+  config: EngagementConfig,
+  before: FacilityBox,
+  now: Record<string, unknown>,
+  keep: boolean
+): { config: EngagementConfig; lost: boolean } {
+  const edits = facilityEdits(config, before);
+  const next = { ...boxOf(now), facilityList: (now.facilityList ?? undefined) as EngagementConfig["facilityList"], ...(keep ? edits : {}) };
+  const same =
+    sameShape([config.facilities, config.facilityList ?? null, config.facilityDraft ?? null]) ===
+    sameShape([next.facilities, next.facilityList ?? null, next.facilityDraft ?? null]);
+  return { config: same ? config : { ...config, ...next }, lost: !keep && Object.keys(edits).length > 0 };
+}
+
 /**
  * What a save sends. PATCH replaces `settings` as a whole, so it is the complete `settings` of the server's last
  * answer (`base`, from GET or the previous PATCH) with the page's edits laid over it: a key this page doesn't know is
- * sent back as it came. Entries go back with their ids. A new contact with no name or email yet stays on the page.
+ * sent back as it came. The facility list goes only when this page changed it. Every save says which version of the list
+ * the page has (`rev`): from an older one, the server takes no change of the list or of the inputs saved per facility. Entries go back with their ids. A new contact with no name or email yet stays on the page.
  */
-export function engagementToBackend(config: EngagementConfig, base: Record<string, unknown> = {}): EngagementPayload {
+export function engagementToBackend(config: EngagementConfig, base: Record<string, unknown> = {}, rev?: string): EngagementPayload {
   const settings: Record<string, unknown> = { ...base };
   for (const key of NOT_SENT) delete settings[key];
   for (const key of SETTINGS_KEYS) {
+    if ((FACILITY_KEYS as readonly string[]).includes(key)) continue;
     const value = config[key];
     if (value === undefined) delete settings[key];
     else settings[key] = key === "recalculation" ? withoutRetiredGwp(value) : value;
   }
+  for (const key of FACILITY_KEYS) delete settings[key];
+  const facilities = facilityEdits(config, boxOf(base));
+  Object.assign(settings, facilities);
   if (config.clientContacts) {
     const contacts = config.clientContacts.filter((c) => !contactIncomplete(c));
     settings.clientContacts = contacts;
@@ -132,6 +193,7 @@ export function engagementToBackend(config: EngagementConfig, base: Record<strin
     reporting_period_start: config.reportingPeriod.start || null,
     reporting_period_end: config.reportingPeriod.end || null,
     settings,
+    ...(rev ? { facilities_rev: rev } : {}),
   };
 }
 
@@ -182,7 +244,7 @@ function sameShape(value: unknown): string {
 export function setupSaveChangesNothing(config: EngagementConfig, saved: BackendEngagement): boolean {
   const body = engagementToBackend(config, saved.settings);
   const kept: Record<string, unknown> = { ...saved.settings };
-  for (const key of NOT_SENT) delete kept[key];
+  for (const key of [...NOT_SENT, ...FACILITY_KEYS]) delete kept[key];
   return (
     body.name === saved.name &&
     (body.client_name ?? null) === (saved.client_name ?? null) &&
@@ -212,11 +274,14 @@ export function getEngagement(id: string): Promise<BackendEngagement> {
   return api<BackendEngagement>(`/engagements/${encodeURIComponent(id)}`);
 }
 
-/** PATCH with the complete settings: `base` is the `settings` of the server's last answer for this engagement. */
-export function saveEngagement(config: EngagementConfig, base?: Record<string, unknown>): Promise<BackendEngagement> {
+/** The part of `facilities_rev` that stands for the facility list. After it come the inputs saved per facility. */
+export const facilityListRev = (row?: Pick<BackendEngagement, "facilities_rev">): string | undefined => row?.facilities_rev?.split(".")[0];
+
+/** PATCH with the complete settings: `last` is the server's last answer for this engagement. */
+export function saveEngagement(config: EngagementConfig, last?: BackendEngagement): Promise<BackendEngagement> {
   return api<BackendEngagement>(`/engagements/${encodeURIComponent(config.engagementId)}`, {
     method: "PATCH",
-    body: engagementToBackend(config, base),
+    body: engagementToBackend(config, last?.settings, last?.facilities_rev),
   });
 }
 
@@ -302,7 +367,7 @@ export function setupSaveError(error: unknown): SetupSaveError | null {
   }
   // R-6: a data scope the server refuses ({code, message}); its sentence shows as sent.
   const refusal = detail as { code?: unknown; message?: unknown } | null | undefined;
-  if (refusal && (refusal.code === "scope3_not_available" || refusal.code === "data_scope_invalid") && typeof refusal.message === "string") {
+  if (refusal && ["scope3_not_available", "data_scope_invalid", "facility_list_too_large"].includes(String(refusal.code)) && typeof refusal.message === "string") {
     return { place: "page", message: refusal.message };
   }
   return { place: "page", message: error.detail };

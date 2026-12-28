@@ -154,12 +154,12 @@ def test_a_field_that_cannot_be_accepted_is_skipped_and_the_rest_accept() -> Non
     eid = create()["id"]
     suggest(eid, "consolidation_approach", sug("Equity Share"))
     suggest(eid, "reporting_period", sug("not a date range"))  # a suggestion that does not fit the field now
-    row = add_row(eid, "entities").json()["field_id"]  # a blank row the reviewer has not filled in
+    row = add_row(eid, "entities").json()["field_id"]  # an entity row: not on the page (PRO-4)
     body = accept_box(eid, "boundary").json()
     assert body["accepted"] == ["consolidation_approach"]
     by_code = {s["field_id"]: s["code"] for s in body["skipped"]}
-    assert by_code["reporting_period"] == "cannot_accept" and by_code[row] == "cannot_accept"
-    assert next(s for s in body["skipped"] if s["field_id"] == row)["reason"]  # a sentence from the field's own rules
+    assert by_code["reporting_period"] == "cannot_accept" and row not in by_code
+    assert next(s for s in body["skipped"] if s["field_id"] == "reporting_period")["reason"]  # a sentence, not a code
     assert record(eid, "reporting_period")["decision"] is None and record(eid, "reporting_period")["history"] == []
     assert record(eid, "consolidation_approach")["decision"]["status"] == "accepted"
     # rows are part of their box: a read-in factor source row is accepted with the Emission factors box
@@ -522,9 +522,8 @@ def test_box_accept_of_the_boundary_box_moves_the_share_as_accepting_the_fields_
         suggest(e, row, sug(entity))
     # nothing is confirmed: every share is 100 %, 3,452.4425 t (the 50 % on the facility row waits for the approach)
     assert line_total(rows_of(boxed), 50) == (None, pytest.approx(3452.4425))
-    assert set(accept_box(boxed, "boundary").json()["accepted"]) == {"consolidation_approach", row}
-    for field_id in ("consolidation_approach", row):
-        act(single, field_id, "accept")
+    assert accept_box(boxed, "boundary").json()["accepted"] == ["consolidation_approach"]  # never the entity row (PRO-4)
+    act(single, "consolidation_approach", "accept")
     # Equity Share, the facility row at 50 % (PRO-20: the entity's 50 % no longer decides it): 3,452.4425 x 0.5 =
     # 1,726.22125 t, the same either way
     assert line_total(rows_of(boxed), 50) == line_total(rows_of(single), 50) == (None, pytest.approx(1726.22125))
@@ -579,7 +578,8 @@ def test_a_box_accept_and_the_ai_reads_lock_pattern_on_the_boundary_box_do_not_d
 
     result = asyncio.run(run())
     assert result.status_code == 200, result.text
-    assert {"reporting_period", "consolidation_approach", row} <= set(result.json()["accepted"])
+    assert {"reporting_period", "consolidation_approach"} <= set(result.json()["accepted"])
+    assert row not in result.json()["accepted"]
 
 
 def test_a_deadlock_or_lock_timeout_is_a_409_busy_try_again_never_a_500(monkeypatch: pytest.MonkeyPatch) -> None:

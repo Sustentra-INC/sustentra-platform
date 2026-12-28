@@ -64,6 +64,8 @@ export interface ExtractedField {
   placementBlocked?: boolean;
   /** The document was re-read and an earlier decision on this value no longer applies: it needs review again. */
   rereadChanged?: boolean;
+  /** The document's record leaves this value out of the review counts. */
+  outsideRecord?: "no_place" | "taken_out";
   /** A correction or rejection carried over a re-read, but the extracted value changed since it was made. */
   valueChangedSinceReview?: boolean;
 }

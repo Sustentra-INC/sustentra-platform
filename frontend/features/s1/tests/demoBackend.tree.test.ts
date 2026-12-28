@@ -190,7 +190,7 @@ describe("the staging screens over the demo backend", () => {
     expect(screen.getByRole("heading", { name: "Accepted values: Natural gas" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /^Coverage/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Source identifiers" })).toBeNull();
-    expect(screen.getAllByText(/Activity quantity: fuel quantity combusted/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Activity quantity: Fuel quantity/).length).toBeGreaterThan(0);
   });
 
   it("opens the calculation panels from their rows (Mobile included), and no inputs box or data quality list", async () => {

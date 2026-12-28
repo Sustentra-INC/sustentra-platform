@@ -24,6 +24,8 @@ function run(overrides: Partial<ProcessingRunView> = {}): ProcessingRunView {
   } as ProcessingRunView;
 }
 
+import { treeOfDocuments } from "./treeOfDocuments";
+
 const USER = { email: "m.osei@example.com", firstName: "Mary", role: "org_member" as const, orgSlug: "acme" };
 
 const ENGAGEMENT_ROW = {
@@ -69,6 +71,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (path === "/engagements/ENG-1/documents") return json(200, { items: server.documents });
   if (path === "/engagements/ENG-1/processing-runs") return json(200, { engagement_id: "ENG-1", items: server.runs });
   if (path === "/engagements/ENG-1/workpaper-items") return json(200, { items: [] });
+  if (path.startsWith("/engagements/ENG-1/evidence-tree")) return json(200, treeOfDocuments(server.documents));
   if (path.startsWith("/engagements/ENG-1/workpaper-items/") && init?.method === "PUT") return json(200, {});
   const readOf = path.match(/^\/documents\/([^/]+)\/processing-runs$/);
   if (readOf && init?.method === "POST") return server.readRequest(readOf[1]);
@@ -95,9 +98,6 @@ async function openEvidence() {
   render(<S1WorkpaperApp user={USER} />);
   await settle();
   fireEvent.click(sidebarItem("Supporting documents"));
-  await settle();
-  // These tests are about the table by document type (the tree has its own tests).
-  fireEvent.click(screen.getByRole("button", { name: "By document type" }));
   await settle();
 }
 

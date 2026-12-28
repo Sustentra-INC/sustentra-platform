@@ -17,6 +17,7 @@ import pytest
 
 from backend.app.api import evidence_tree
 from backend.app.core.security_primitives import hash_token
+from backend.app.services import signoff_service
 from backend.tests.db.test_engagement_comments import raw
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     A_MEMBER,
@@ -698,3 +699,60 @@ def test_the_workpaper_export_has_a_sign_offs_sheet_with_the_latest_sign_offs(li
         ("Methodology review", "Page", "Current", None),
         ("Data point review, block: scope1", "Data point review block", "Changed since signing", "values")]
     assert all(r[2] and r[4] == "Reviewer" and r[5].endswith(" UTC") for r in rows)  # who, role, when in UTC
+
+
+# --- a line's supporting documents (PRO-77) --------------------------------------------------
+
+
+@pytest.fixture
+def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
+    """Each line's values as the evidence tree gives them (the tree itself is not under test here)."""
+
+    found = {LINE: {"values": 2, "to_review": 0, "basis": {"values": "v1"}},
+             "s2:electricity:F1": {"values": 3, "to_review": 1, "basis": {"values": "w1"}},
+             "s1:stationary:empty": {"values": 0, "to_review": 0, "basis": {"values": "none"}}}
+
+    async def lines_now(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
+        return {key: dict(line) for key, line in found.items()}
+
+    monkeypatch.setattr(signoff_service, "evidence_lines", lines_now)
+    return found
+
+
+def test_a_line_evidence_sign_off_is_its_own_target(lines: list[str], evidence: dict) -> None:
+    engagement = create()["id"]
+    assert post(engagement, "calc_line", LINE).status_code == 201  # what Accept on the calculation panel writes
+    assert ("evidence_line", LINE) not in states(engagement)
+    signed = post(engagement, "evidence_line", LINE)
+    assert signed.status_code == 201, signed.text
+    assert signed.json()["signed"] is True and signed.json()["stale"] is False
+    assert set(states(engagement)) == {("calc_line", LINE), ("evidence_line", LINE)}
+    assert post(engagement, "evidence_line", LINE, "cancel").status_code == 201
+    assert states(engagement)[("evidence_line", LINE)]["signed"] is False
+
+
+@pytest.mark.parametrize(("key", "status", "code"), [
+    ("s2:electricity:F1", 409, "line_not_reviewed"),
+    ("s1:stationary:empty", 409, "line_not_reviewed"),
+    ("s1:stationary:gone", 404, "line_not_found"),
+])
+def test_a_line_is_signed_only_once_it_has_values_and_none_are_left(evidence: dict, key: str, status: int,
+                                                                    code: str) -> None:
+    engagement = create()["id"]
+    response = post(engagement, "evidence_line", key)
+    assert (response.status_code, response.json()["detail"]) == (status, code)
+    assert states(engagement) == {}
+
+
+def test_a_line_evidence_sign_off_goes_stale_only_when_that_lines_values_change(evidence: dict) -> None:
+    engagement = create()["id"]
+    assert post(engagement, "evidence_line", LINE).status_code == 201
+    add_value_decision(engagement, NOW)  # a decision that leaves this line's values as they were
+    evidence["s2:electricity:F1"]["basis"] = {"values": "w2"}
+    assert stale_of(engagement, "evidence_line", LINE)["stale"] is False
+    evidence[LINE]["basis"] = {"values": "v2"}
+    now = stale_of(engagement, "evidence_line", LINE)
+    assert now["stale"] is True and now["stale_parts"] == ["values"]
+    del evidence[LINE]  # the line is gone: still stale, still cancellable
+    assert stale_of(engagement, "evidence_line", LINE)["stale"] is True
+    assert post(engagement, "evidence_line", LINE, "cancel").status_code == 201

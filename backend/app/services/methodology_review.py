@@ -154,7 +154,7 @@ GROUPS = (
     ("biogenic", "Biogenic emissions"),
     ("exclusions", "Exclusions"),
     ("factors", "Emission factors source"),
-    ("gwp", "GWP factors source"),
+    ("gwp", "GWP source"),
     ("calculation", "Calculation methodology"),
     ("base_year", "Base year and recalculation"),
 )
@@ -199,7 +199,7 @@ BOXES = (
 BOX_LABELS = dict(BOXES)
 _PURCHASED = ("electricity", "heating", "steam", "cooling")
 BOX_FIELDS: dict[str, tuple[str, ...]] = {
-    # sheet rows 3, 4, (5: the facility list, a later change; today's entity sentence stands in its place), 6, 7, 8, 10
+    # sheet rows 3, 4, (5: the facility list, drawn from ``services/facility_list``; the entity sentence is its field), 6, 7, 8, 10
     "boundary": ("reporting_period", "consolidation_approach", "boundary:entities", "exclusion:boundary",
                  "boundary:acquisitions", "boundary:leased_space", "scopes:covered"),
     "gases": tuple(f"gas:{key}" for key, _ in GASES),  # row 9
@@ -269,7 +269,7 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
         {"key": "method", "label": "Estimation method", "kind": "text"},
     ],
     "gwp": [
-        {"key": "set", "label": "GWP set", "kind": "enum", "allowed": list(GWP_SETS)},
+        {"key": "set", "label": "Assessment report", "kind": "enum", "allowed": list(GWP_SETS)},
         {"key": "horizon", "label": "Time horizon", "kind": "enum", "allowed": list(GWP_HORIZONS)},
         {"key": "applies_to", "label": "Applies to (use note)", "kind": "text"},
     ],
@@ -296,7 +296,7 @@ def _field(field_id: str, group: str, label: str, kind: str, allowed: Any = None
 def _static_fields() -> list[dict[str, Any]]:
     fields = [
         _field("reporting_period", "boundary", "Reporting period", "date_range"),
-        _field("consolidation_approach", "boundary", "Consolidation approach", "enum",
+        _field("consolidation_approach", "boundary", "Organizational boundary approach", "enum",
                list(CONSOLIDATION_APPROACHES)),
         # Sheet row 10: Scope 1, Scope 2 location-based and Scope 2 market-based (ruling Q5).
         _field(SCOPES_ID, "boundary", "Scopes covered", "multiselect", list(SCOPE_OPTIONS)),
@@ -330,16 +330,18 @@ def _static_fields() -> list[dict[str, Any]]:
     fields.append(_field("category:biogenic:direct", "biogenic", "Direct Biogenic", "enum", list(INCLUSIONS)))
     fields.append(_field("category:biogenic:indirect", "biogenic", "Indirect Biogenic", "enum", list(INCLUSIONS)))
     fields += [
-        _field("exclusion:boundary", "exclusions", "Excluded from organizational boundary", "text"),
-        _field("exclusion:inventory", "exclusions", "Excluded from this inventory", "text"),
-        _field("exclusion:materiality", "exclusions", "Excluded under the materiality threshold", "text"),
+        _field("exclusion:boundary", "exclusions", "Regions or specific facilities excluded from organizational boundary",
+               "text"),
+        _field("exclusion:inventory", "exclusions",
+               "Facilities, operations and/or emissions sources excluded from this inventory", "text"),
+        _field("exclusion:materiality", "exclusions", "Sources excluded based on the materiality threshold", "text"),
     ]
-    gwp = _field("gwp", "gwp", "GWP factors source", "gwp", {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)})
+    gwp = _field("gwp", "gwp", "GWP source", "gwp", {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)})
     gwp["allowed_labels"] = {"set": dict(GWP_SET_LABELS)}
     fields.append(gwp)
     fields += [
         _field("calculation:approach", "calculation", "Calculation approach", "text"),
-        _field(PROCESS_ID, "calculation", "Process-specific calculations", "text"),
+        _field(PROCESS_ID, "calculation", "Process-specific calculations, including tools or models used", "text"),
         # "Only if the company has a value" (spec row 19): one entry per source type.
         _field("calculation:estimation", "calculation", "Estimation method for missing data", "entry_list",
                required=False),
@@ -834,6 +836,19 @@ def new_row(field_id: str, actor: Actor, now: datetime) -> dict[str, Any]:
 
 
 status_of = review_field.status_of
+
+
+def is_entity_row(field_id: str) -> bool:
+    """An entity row. PRO-4: the page draws none, so no route may accept one (nobody would see the percentage). A row
+    accepted before still carries its equity % (``consolidation_basis.carried_share``)."""
+
+    return field_id.startswith("entity:")
+
+
+def is_hidden_waiting(field_id: str, record: Mapping[str, Any]) -> bool:
+    """An entity row not decided yet (or edited): it can never be accepted now, so nothing lists it as waiting."""
+
+    return is_entity_row(field_id) and status_of(record) in (PENDING, EDITED)
 
 
 def _validator(field: Mapping[str, Any], max_year: int | None = None, restoring: bool = False) -> Any:

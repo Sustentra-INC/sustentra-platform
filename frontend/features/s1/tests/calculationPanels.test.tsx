@@ -122,6 +122,25 @@ async function pick(label: string, value: string, optionLabel: string, reason: s
   fireEvent.click(screen.getByRole("button", { name: `Use ${optionLabel}` }));
 }
 
+/** A document opens over this page, which stays: what is saved in it moves the figures here. */
+describe("a save in a document open over the page", () => {
+  it("reads the figures and the open line's working again, and leaves the line open", async () => {
+    responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
+    const { store, view } = renderScreen({ focusLineKey: STATIONARY });
+    const asked = (path: string) => vi.mocked(api).mock.calls.filter(([p]) => p === path).length;
+    await waitFor(() => expect(document.querySelector("[data-trace-state]")).toBeTruthy());
+    // The panel shows before its working is asked for: count only once both first reads have gone out.
+    await waitFor(() => expect([asked("/engagements/ENG-1/recalculation"), asked(traceUrl(STATIONARY))]).toEqual([1, 1]));
+    const before = [asked("/engagements/ENG-1/recalculation"), asked(traceUrl(STATIONARY))];
+    view.rerender(
+      <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} focusLineKey={STATIONARY} revision={1} />
+    );
+    // The line's figures are the same (only a record's date changed, say): its working is read again all the same.
+    await waitFor(() => expect([asked("/engagements/ENG-1/recalculation"), asked(traceUrl(STATIONARY))]).toEqual(before.map((n) => n + 1)));
+    expect(document.querySelector("[data-trace-state]")).toBeTruthy();
+  });
+});
+
 describe("calculation panels in Verification results", () => {
   it("widens the drawer for the two step-by-step panels only", async () => {
     renderScreen();

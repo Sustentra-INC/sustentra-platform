@@ -234,7 +234,7 @@ One screen for the engagement's name, client, period, facilities, contacts, team
 Order: `GET /engagements/{engagement_id}` on open, `GET /reference/recalculation` once, then autosave with debounce.
 
 Rules that protect data (details in [the Do not list](README.md#do-not)):
-- Never send a partial `settings`. Every key you leave out is deleted, except the four server-owned keys (`evidenceLines`, `evidenceFolders`, `evidenceLevel2Names`, `requestCategories`). Echoing those back is harmless; changing them is ignored.
+- Never send a partial `settings`. Every key you leave out is deleted, except the four server-owned keys (`evidenceLines`, `evidenceFolders`, `evidenceLevel2Names`, `requestCategories`). Echoing those back is harmless; changing them is ignored. `facilities` and `facilityDraft` are kept too when left out: send them only when this page changed them ([engagement-setup.md](engagement-setup.md)).
 - Send entries back exactly as GET gave them (with their `id`). The server checks only the entries the user changed.
 - On `422` keep the user's text, show the code's message and do not retry unchanged.
 - Setup autosave still works on an archived engagement, so it can be reactivated.
@@ -300,6 +300,9 @@ Notes:
 
 | Action | Method | Path | Key request fields | Key response fields | Error codes to handle | Contract | Frontend status |
 |---|---|---|---|---|---|---|---|
+| Open the document's record | `GET` | `/api/v1/engagements/{engagement_id}/documents/{document_id}/record` | none | `record`, `accepted`, `other_records`, `quantity_gap`, `fields` | 409 `no_record_for_type` (review value by value), `document_not_read` | [supporting-documents.md](supporting-documents.md) | wired |
+| Save the record | `PUT` | `/api/v1/engagements/{engagement_id}/documents/{document_id}/record` | the whole record, with the `version` it was read at (PRO-124) | as the `GET`, `accepted: null` | 409 `record_out_of_date` (reload, keep what was typed), `busy_try_again`; 422 `value_invalid` | [supporting-documents.md](supporting-documents.md) | wired |
+| Accept the record, or take it back | `POST` | `/api/v1/engagements/{engagement_id}/documents/{document_id}/record/accept`, `.../record/undo-accept` | `version` on Accept (PRO-124) | as the `GET` | 422 `record_incomplete` (`missing`), 409 `record_out_of_date` | [supporting-documents.md](supporting-documents.md) | wired |
 | Show the values found | `GET` | `/api/v1/documents/{document_id}/extraction-result/latest` | none | `items[]` (`candidate_id`, `field_name`, `raw_value`, `normalized_value`, `unit`, `confidence`, `source_reference`, `validation_flags`, `review_reread_changed`), `canonical_type_id` | 404 `Extraction result not found.` (no read has completed) | {{supporting-documents|GET /api/v1/documents/{document_id}/extraction-result/latest|supporting-documents.md#extraction-result}} | wired |
 | Show earlier decisions | `GET` | `/api/v1/documents/{document_id}/reviews` | none | an array of decisions (`applies_to_candidate_id` can be `null`: leave unreviewed) | 404 | {{supporting-documents|GET /api/v1/documents/{document_id}/reviews|supporting-documents.md#reviews-document}} | wired |
 | Source pane: how many pages | `GET` | `/api/v1/documents/{document_id}/pages` | none | `pages`, `kind` (`pdf` or `image`) | 415 not a paged file, 422 PDF unreadable | {{supporting-documents|GET /api/v1/documents/{document_id}/pages|supporting-documents.md#pages}} | wired |

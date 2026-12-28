@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { BackendDocumentLike } from "../adapters/evidenceAdapter";
 import type { EvidenceTree } from "../api/evidenceTree";
@@ -70,6 +70,8 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     if (server.tree === "error") return json(500, { detail: "The evidence service is not answering." });
     return json(200, tree(server.tree));
   }
+  // A workbook has no document record: its values are reviewed one by one.
+  if (path === "/engagements/ENG-1/documents/WB/record") return json(409, { detail: "no_record_for_type" });
   if (path === "/engagements/ENG-1/documents/review-state") {
     return json(200, {
       engagement_id: "ENG-1",
@@ -93,7 +95,7 @@ beforeEach(() => {
   server.treeCalls = 0;
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   Element.prototype.scrollTo = (() => {}) as unknown as typeof Element.prototype.scrollTo;
-  window.history.replaceState(null, "", `/?${viewToSearch({ name: "extraction", documentId: "WB", mode: "snippet", nodeKey: "N" })}`);
+  window.history.replaceState(null, "", `/?${viewToSearch({ name: "extraction", documentId: "WB", mode: "snippet" })}`);
 });
 afterEach(() => {
   cleanup();
@@ -113,10 +115,12 @@ describe("a document's review screen waits for where it sits", () => {
   it("says so when the placements cannot be read, with Retry that loads them", async () => {
     server.tree = "error";
     const { container } = render(<S1WorkpaperApp user={USER} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("The evidence service is not answering.");
+    // The panel says so; Supporting documents, under it, says so too.
+    const panel = within(await screen.findByRole("dialog"));
+    expect(await panel.findByRole("alert")).toHaveTextContent("The evidence service is not answering.");
     expect(container.querySelector(".s1-xr-card")).toBeNull();
     server.tree = "line";
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(panel.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(container.querySelectorAll(".s1-xr-card").length).toBeGreaterThan(0));
   });
 

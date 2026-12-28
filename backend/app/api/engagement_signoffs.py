@@ -120,7 +120,7 @@ def _depends_on_documents(payload: SignoffRequest) -> bool:
         kind, key = signoffs.check_target(payload.target_type, payload.target_key)
     except SignoffError:
         return False  # a bad target is answered by ``apply`` (422), as before
-    return "documents" in signoffs.parts_of(kind, key)
+    return kind == signoffs.EVIDENCE_LINE or "documents" in signoffs.parts_of(kind, key)
 
 
 @router.post("/engagements/{engagement_id}/signoffs", response_model=SignoffState, status_code=201)
@@ -153,7 +153,7 @@ async def list_signoffs(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> SignoffListResponse:
     engagement = await _engagement(db, engagement_id, user, write=False)
-    return SignoffListResponse(items=[SignoffState(**s) for s in await signoffs.current_states(db, engagement)])
+    return SignoffListResponse(items=[SignoffState(**s) for s in await signoffs.current_states(db, engagement, user)])
 
 
 @router.get("/engagements/{engagement_id}/signoffs/history", response_model=HistoryResponse)

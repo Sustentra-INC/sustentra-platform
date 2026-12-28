@@ -64,7 +64,7 @@ export const methodologyStated: MethodologyStated = {
   exclusions: [
     {
       id: "exc1",
-      label: "Excluded from organizational boundary",
+      label: "Regions or specific facilities excluded from organizational boundary",
       value: "Stockton cold storage joint venture, not operated by Cascade Provisions.",
       source: "GHG Report p. 4",
     },

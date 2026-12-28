@@ -81,7 +81,7 @@ function energyPanel(word: string, level2: string): PanelDef {
     id: `purchased_energy:${word}`,
     noteKey: `purchased_energy:${name}`,
     title: `Scope 2 › Purchased ${name}`,
-    comparisonKey: `purchased_${word}_total`,
+    comparisonKey: "purchased_electricity_total", // whatever the energy type, these lines count there
     category: "purchased_energy",
     energy: word,
     anchor: "Facility",
@@ -289,6 +289,7 @@ function SourceNote({
                   type="button"
                   onClick={() => {
                     setAt(null);
+                    button.current?.focus(); // where the keyboard goes back to when the document closes
                     onOpen();
                   }}
                 >
@@ -820,8 +821,10 @@ function LineDetail({
   engagementId,
   onDecided,
   canDecide,
+  revision,
 }: {
   engagementId?: string;
+  revision?: number;
   canDecide?: boolean;
   /** A reviewer decision was saved: fetch the recalculation again so the totals move. */
   onDecided?: () => void;
@@ -897,6 +900,7 @@ function LineDetail({
       <TraceSection
         engagementId={engagementId}
         lineKey={line.key}
+        revision={revision}
         version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
@@ -1029,7 +1033,10 @@ export function CalculationPanels({
   canDecide,
   onRegisterFinding,
   onAddToRequest,
+  revision,
 }: {
+  /** Goes up when a document open over the page saved something: an open line's working is fetched again. */
+  revision?: number;
   /** Opens the Add to requests window about a stationary line (PRO-109). */
   onAddToRequest?: (line: CalculationLine) => void;
   /** Register a finding on a line (Verification's finding dialog). */
@@ -1192,6 +1199,7 @@ export function CalculationPanels({
                                 engagementId={engagementId}
                                 onDecided={onDecided}
                                 canDecide={canDecide}
+                                revision={revision}
                               />
                             </td>
                           </tr>

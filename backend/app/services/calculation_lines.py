@@ -464,9 +464,9 @@ def check_new_lines(lines: list[dict[str, Any]], *, stored_keys: set[str], facil
         if kind == "company" and line["category"] != "contractual":
             raise ValueError("Only contractual instruments can apply to the whole company.")
         if kind == "facility" and not facilities:
-            raise ValueError("Add a facility in Setup first, then add the line.")
+            raise ValueError("Accept the company's facility list in Methodology review first, then add the line.")
         if kind == "facility" and anchor not in facility_ids:
-            raise ValueError("That facility isn't in Setup. Pick a facility from the list, or add it in Setup first.")
+            raise ValueError("Pick a facility from the list on Methodology review.")
         if kind == "vehicle_group" and anchor not in group_ids:
             raise ValueError("That vehicle group isn't in Setup. Pick one from the list, or add it in Setup first.")
 
@@ -992,6 +992,14 @@ def tally(records: Iterable[ReviewedRecord]) -> dict[str, int]:
                 else:  # rejected, needs more evidence
                     counts["issues"] += 1
     return counts
+
+
+def needs_evidence(records: Iterable[ReviewedRecord]) -> int:
+    """The values a reviewer asked for more evidence on: ``tally`` counts them as issues, beside the rejected ones,
+    but unlike those they are not reviewed yet."""
+
+    return sum(1 for record in records for field_ in record.fields.values() for item in field_.each()
+               if item.counts_as_value and item.status == "needs_more_evidence")
 
 
 def with_percentage(counts: dict[str, Any]) -> dict[str, Any]:

@@ -165,6 +165,8 @@ export interface RecalcNeedsInput {
     | "scope2_ef_source";
   /** Absent on a calculation_lines item (the lines could not be built at all). */
   key?: string;
+  /** grid_region and steam_heat_content: what the facility is shown as. `key` is what the answer is saved under. */
+  facility?: string;
   message?: string;
   /** A refrigerant_gwp item: the GWP is asked because the reference data has none. */
   not_in_reference?: boolean;
@@ -576,6 +578,8 @@ export type CountedAsZeroKey = "scope1" | "scope2_location" | "scope2_market" | 
 
 export interface Recalculation {
   engagement_id: string;
+  /** Facility id to what its figures are shown under. Absent on an older server. */
+  facility_labels?: Record<string, string>;
   /** The organizational boundary approach accepted on Methodology review; null while none is. */
   consolidation_approach?: string | null;
   /** R-6: per total, whether it includes categories counted as 0, and which. Absent on an older server. */
@@ -1598,7 +1602,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       missingBecause: elecWaiting.length ? "awaiting_review" : "needs_input",
       awaitingDocumentIds: awaitingDocuments(result, "CT-S2-ELEC"),
       reason: [
-        regions.length ? `Grid region not chosen for ${listed(regions.map((r) => r.key ?? ""))}` : "",
+        regions.length ? `Grid region not chosen for ${listed(regions.map((r) => r.facility ?? r.key ?? ""))}` : "",
         elecWaiting.length ? `${count(elecWaiting.length, "bill")} awaiting review (${listed(elecWaiting)})` : "",
       ].filter(Boolean).join(". "),
     });

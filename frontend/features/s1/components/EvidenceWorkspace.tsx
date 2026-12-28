@@ -20,7 +20,7 @@ import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AiTypeNote } from "./AiTypeNote";
-import { EvidenceTabs, EvidenceTree, type EvidenceTreeProps } from "./EvidenceTree";
+import { EvidenceTabs, EvidenceTree, type EvidenceTreeProps, type TreeDocDetails } from "./EvidenceTree";
 import type { EvidenceTab } from "../api/evidenceTree";
 import { formatPeriod } from "../utils/formatPeriod";
 import { UPLOAD_PICKER_ACCEPT } from "../constants/uploads";
@@ -105,7 +105,7 @@ interface EvidenceWorkspaceProps {
   /** Lifts manual edits (set type/facility, note, withdraw, mark relationship)
    *  to app state so they survive navigation. Same pattern as the other stores. */
   onEvidenceChange: (updater: (cur: EvidenceItem[]) => EvidenceItem[]) => void;
-  onOpenExtraction: (documentId: string) => void;
+  onOpenExtraction: (documentId: string, lineKey?: string) => void;
   onOpenRequests?: () => void;
   onOpenSetup?: () => void;
   onOpenMethodology?: () => void;
@@ -125,21 +125,17 @@ interface EvidenceWorkspaceProps {
   onAuditIntent?: (intent: SessionAuditEntry) => void;
   /** Documents saved or replaced from Requests (W-08): the server's arrivals, for the banner. */
   arrivals?: ArrivalsResponse | null;
-  /** The tree's rows (fromRequest, valuesToAccept) and superseded rows, for the rows of the By document type view. */
+  /** The tree's rows (fromRequest, valuesToAccept) and superseded rows. */
   requestRows?: RequestRows | null;
   /** Hides the banner for this user (POST …/evidence/arrivals/dismiss). */
   onDismissArrivals?: () => MaybePromise<void>;
   /** Changes when the server's counts may have changed (an accept, a save from Requests): the tree is read again. */
   refreshKey?: string;
-  /** Backend mode: shows the calculation-line tree instead of the grouping by document type. */
+  /** The calculation-line tree. The app always gives it; without it a plain table lists the documents. */
   tree?: Pick<
     EvidenceTreeProps,
     "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onSetDocumentFolder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
-  > & {
-    /** Which grouping shows, and a change to it; kept by the app with the tree's open rows. */
-    view: "lines" | "types";
-    onViewChange: (view: "lines" | "types") => void;
-  };
+  >;
 }
 
 type FacilityFilter = string | "multiple" | "none" | "unknown" | null;
@@ -178,25 +174,19 @@ export function EvidenceWorkspace({
   const items = evidence;
   const [facilityFilter, setFacilityFilter] = useState<FacilityFilter>(null);
   const [headerFilter, setHeaderFilter] = useState<HeaderFilter>(null);
-  // Backend mode: the calculation-line tree, or the table by document type (set type, facility, notes).
-  const view = tree?.view ?? "types";
-  const setView = (next: "lines" | "types") => tree?.onViewChange(next);
-  // The two top-level tabs: Block 1 (reference) and Block 3. Kept by the app; the document-type grouping
-  // belongs to Supporting evidence, so the Summary tab always shows the tree.
   const [ownTab, setOwnTab] = useState<EvidenceTab>("supporting");
   const blockTab = tree?.tab ?? ownTab;
   const setBlockTab = tree?.onTabChange ?? setOwnTab;
-  const showTree = Boolean(tree) && (blockTab === "summary" || view === "lines");
-  const viewSwitch = (
-    <span className="s1-et-views s1-ws-factabs s1-ws-factabs--seg" role="group" aria-label="Group documents">
-      <button className={`s1-ws-factab${view === "lines" ? " is-on" : ""}`} type="button" aria-pressed={view === "lines"} onClick={() => setView("lines")}>
-        By calculation line
-      </button>
-      <button className={`s1-ws-factab${view === "types" ? " is-on" : ""}`} type="button" aria-pressed={view === "types"} onClick={() => setView("types")}>
-        By document type
-      </button>
-    </span>
-  );
+  const showTree = Boolean(tree);
+  // The tree's row that opened the note, the relationship and each history: a document on two lines shows each once,
+  // and opening one leaves the others, and what is typed in them, where they are.
+  const [noteRow, setNoteRow] = useState<string | null>(null);
+  const [relateRow, setRelateRow] = useState<string | null>(null);
+  const [historyRows, setHistoryRows] = useState<Record<string, string>>({});
+  // The documents the tree on screen lists (excluded ones are not among them; a facility's tree has its own only).
+  const [treeIds, setTreeIds] = useState<ReadonlySet<string> | null>(null);
+  // "Multiple facilities", "No facility" and "Not yet known" sit in the facility choice, on Supporting evidence only.
+  const stateFilter = blockTab === "supporting" && (facilityFilter === "multiple" || facilityFilter === "none" || facilityFilter === "unknown");
   // Bird's-eye by default: every type starts folded to its summary bar.
   const [openTypes, setOpenTypes] = useState<Set<string>>(new Set());
   const toggleType = (t: string) =>
@@ -261,13 +251,18 @@ export function EvidenceWorkspace({
     return { map, multiple, none, unknown };
   }, [active, engagement.facilities]);
 
+  // In the tree a count is of what its filter shows: the tree's documents, under the facility state chosen.
+  const countable = useMemo(() => {
+    if (!showTree) return active;
+    return active.filter((i) => (!treeIds || treeIds.has(i.documentId)) && (!stateFilter || hasFacilityState(i, facilityFilter)));
+  }, [active, showTree, treeIds, stateFilter, facilityFilter]);
   const headerCounts = useMemo(
     () => ({
-      needs: active.filter(needsYou).length,
-      arrived: active.filter((i) => i.arrivedSinceLastVisit).length,
-      blocked: active.filter(isBlocked).length,
+      needs: countable.filter(needsYou).length,
+      arrived: countable.filter((i) => i.arrivedSinceLastVisit).length,
+      blocked: countable.filter(isBlocked).length,
     }),
-    [active]
+    [countable]
   );
 
   const filtered = useMemo(() => {
@@ -292,6 +287,17 @@ export function EvidenceWorkspace({
   }, [items, facilityFilter, headerFilter, replaced]);
 
   const groups = useMemo(() => groupByType(filtered), [filtered]);
+  // The documents the page's counts and the facility states pick out: the tree then shows only those.
+  const only = useMemo(() => {
+    if (!headerFilter && !stateFilter) return null;
+    const picked = countable.filter(
+      (i) =>
+        (headerFilter !== "needs" || needsYou(i)) &&
+        (headerFilter !== "arrived" || i.arrivedSinceLastVisit) &&
+        (headerFilter !== "blocked" || isBlocked(i))
+    );
+    return new Set(picked.map((i) => i.documentId));
+  }, [countable, headerFilter, stateFilter]);
   const hasFilter = facilityFilter !== null || headerFilter !== null;
   const treeReloadKey = useMemo(
     () => `${items.map((i) => `${i.documentId}:${i.processingState}:${i.disposition}`).join("|")}#${refreshKey}`,
@@ -423,6 +429,123 @@ export function EvidenceWorkspace({
 
   const openRequests = () => (onOpenRequests ? onOpenRequests() : flash("Requests is built next."));
 
+  const startNote = (documentId: string) => {
+    setNoteFor(documentId);
+    setNoteDraft("");
+  };
+  const toggleHistory = (documentId: string) =>
+    setExpandedIds((cur) => (cur.includes(documentId) ? cur.filter((id) => id !== documentId) : [...cur, documentId]));
+
+  const noteEditor = (item: EvidenceItem) => (
+    <NoteEditor
+      filename={item.filename}
+      draft={noteDraft}
+      onDraft={setNoteDraft}
+      onSave={() => addNote(item.documentId)}
+      onCancel={() => setNoteFor(null)}
+    />
+  );
+  const relateEditor = (item: EvidenceItem, kind: "duplicate" | "supersedes") => (
+    <div className="s1-relate" role="group" aria-label={`Relate ${item.filename}`}>
+      <label>
+        <span>
+          Mark {item.filename} as {kind === "duplicate" ? "a duplicate of" : "superseding"}
+        </span>
+        <Dropdown
+          ariaLabel={`Mark ${item.filename} as ${kind === "duplicate" ? "a duplicate of" : "superseding"}`}
+          value={relateTarget}
+          onChange={setRelateTarget}
+          options={[
+            { value: "", label: "Choose a file" },
+            ...items.filter((i) => i.documentId !== item.documentId && i.disposition === "active").map((i) => ({ value: i.documentId, label: i.filename })),
+          ]}
+        />
+      </label>
+      <button className="s1-button s1-button--pri" type="button" disabled={!relateTarget} onClick={saveRelationship}>
+        Mark
+      </button>
+      <button className="s1-linklike" type="button" onClick={() => setRelateFor(null)}>
+        Cancel
+      </button>
+    </div>
+  );
+  const historyOf = (item: EvidenceItem) => <RowRecord item={item} intents={auditIntents.filter((a) => a.documentId === item.documentId)} />;
+
+  const openHistory = (documentId: string, rowId: string) => {
+    setHistoryRows((cur) => ({ ...cur, [documentId]: rowId }));
+    setExpandedIds((cur) => (cur.includes(documentId) ? cur : [...cur, documentId]));
+  };
+
+  /** What the removed By document type view had on a document's row, for the tree's row. */
+  const docDetails: TreeDocDetails = {
+    meta: (documentId, rowId, { arrived, excluded }) => {
+      const item = items.find((i) => i.documentId === documentId);
+      if (!item) return null;
+      return (
+        <DocumentMeta
+          item={item}
+          items={items}
+          asks={asks}
+          engagement={engagement}
+          writesEnabled={writesEnabled}
+          typeOptions={typeOptions}
+          qualityChecks={qualityChecks}
+          editing={editing?.id === documentId ? editing.field : null}
+          arrived={arrived}
+          excluded={excluded}
+          onSetType={setType}
+          onSetFacility={setFacility}
+          onToggleHistory={() => (historyRows[documentId] === rowId ? toggleHistory(documentId) : openHistory(documentId, rowId))}
+          onOpenRequests={openRequests}
+        />
+      );
+    },
+    menu: (documentId, rowId) => {
+      const item = items.find((i) => i.documentId === documentId);
+      if (!item) return [];
+      const at = (setRow: (rowId: string) => void, act: () => void) => () => {
+        setRow(rowId);
+        act();
+      };
+      return documentEntries(item, {
+        writesEnabled,
+        onSetType: () => setEditing({ id: documentId, field: "type" }),
+        onSetFacility: () => setEditing({ id: documentId, field: "facility" }),
+        onAddNote: at(setNoteRow, () => startNote(documentId)),
+        onMarkDuplicate: at(setRelateRow, () => markRelationship(documentId, "duplicate")),
+        onMarkSupersedes: at(setRelateRow, () => markRelationship(documentId, "supersedes")),
+        onAnswersRequest: () => answersRequest(documentId),
+        onWithdraw: () => withdraw(documentId),
+        onReinstate: () => reinstate(documentId),
+        onHistory: () => openHistory(documentId, rowId),
+      });
+    },
+    panel: (documentId, rowId) => {
+      const item = items.find((i) => i.documentId === documentId);
+      if (!item) return null;
+      const note = noteFor === documentId && noteRow === rowId;
+      const relate = relateFor?.documentId === documentId && relateRow === rowId ? relateFor.kind : null;
+      const history = expandedIds.includes(documentId) && historyRows[documentId] === rowId;
+      if (!note && !relate && !history) return null;
+      return (
+        <div className="s1-et-docpanel">
+          {note ? noteEditor(item) : null}
+          {relate ? relateEditor(item, relate) : null}
+          {history ? historyOf(item) : null}
+        </div>
+      );
+    },
+    superseded: (documentId) => {
+      const old = items.find((i) => i.documentId === documentId);
+      return old ? (
+        <>
+          <span>{old.detectedType ?? "Type unresolved"}</span>
+          <FacilityCell item={old} />
+        </>
+      ) : null;
+    },
+  };
+
   const showEmpty = activeCount === 0;
   const showFilteredEmpty = !showEmpty && filtered.length === 0;
 
@@ -454,7 +577,7 @@ export function EvidenceWorkspace({
         total={activeCount}
         counts={headerCounts}
         activeFilter={headerFilter}
-        onFilter={showTree ? undefined : (f) => setHeaderFilter((cur) => (cur === f ? null : f))}
+        onFilter={(f) => setHeaderFilter((cur) => (cur === f ? null : f))}
         onUpload={onOpenUpload}
       />
 
@@ -496,16 +619,10 @@ export function EvidenceWorkspace({
 
       {showEmpty ? (
         <>
-          {tree && blockTab === "supporting" ? <div className="s1-et-bar">{viewSwitch}</div> : null}
           <FirstDayEmpty onUploadFiles={onUploadFiles} isUploading={isUploading} />
         </>
       ) : (
         <>
-          {showTree ? null : (
-            <div className="s1-et-bar" role="tabpanel" id="s1-et-panel-supporting" aria-labelledby="s1-et-tab-supporting">
-              {viewSwitch}
-            </div>
-          )}
           {showTree ? null : (
             <FacilityFilterStrip
               engagement={engagement}
@@ -518,7 +635,21 @@ export function EvidenceWorkspace({
 
           {tree && showTree ? (
             <EvidenceTree
-              viewSwitch={blockTab === "supporting" ? viewSwitch : undefined}
+              docDetails={docDetails}
+              only={only}
+              onlyLabel={only ? describeFilter(stateFilter ? facilityFilter : null, headerFilter, engagement) : undefined}
+              onShownDocuments={setTreeIds}
+              onClearOnly={() => {
+                setFacilityFilter(null);
+                setHeaderFilter(null);
+              }}
+              facilityStates={[
+                { value: "multiple", label: "Multiple facilities" },
+                { value: "none", label: "No facility" },
+                { value: "unknown", label: "Not yet known" },
+              ]}
+              facilityState={facilityFilter}
+              onFacilityState={(value) => setFacilityFilter(value as FacilityFilter)}
               openIds={tree.openIds}
               onOpenIdsChange={tree.onOpenIdsChange}
               onOpenSchedule={tree.onOpenSchedule}
@@ -654,18 +785,9 @@ export function EvidenceWorkspace({
                                   onStartEdit={(field) => setEditing({ id: item.documentId, field })}
                                   onSetType={setType}
                                   onSetFacility={setFacility}
-                                  onStartNote={() => {
-                                    setNoteFor(item.documentId);
-                                    setNoteDraft("");
-                                  }}
+                                  onStartNote={() => startNote(item.documentId)}
                                   onMenu={(open) => setOpenMenuId(open ? item.documentId : null)}
-                                  onToggleExpand={() =>
-                                    setExpandedIds((cur) =>
-                                      cur.includes(item.documentId)
-                                        ? cur.filter((id) => id !== item.documentId)
-                                        : [...cur, item.documentId]
-                                    )
-                                  }
+                                  onToggleExpand={() => toggleHistory(item.documentId)}
                                   onAddToRequests={() => setModalDoc(item)}
                                   onMarkDuplicate={() => markRelationship(item.documentId, "duplicate")}
                                   onMarkSupersedes={() => markRelationship(item.documentId, "supersedes")}
@@ -683,51 +805,19 @@ export function EvidenceWorkspace({
                                 ))}
                                 {noteFor === item.documentId ? (
                                   <tr className="s1-history-row">
-                                    <td colSpan={5}>
-                                      <NoteEditor
-                                        filename={item.filename}
-                                        draft={noteDraft}
-                                        onDraft={setNoteDraft}
-                                        onSave={() => addNote(item.documentId)}
-                                        onCancel={() => setNoteFor(null)}
-                                      />
+                                    <td colSpan={5}>{noteEditor(item)}
                                     </td>
                                   </tr>
                                 ) : null}
                                 {relateFor?.documentId === item.documentId ? (
                                   <tr className="s1-history-row">
-                                    <td colSpan={5}>
-                                      <div className="s1-relate" role="group" aria-label={`Relate ${item.filename}`}>
-                                        <label>
-                                          <span>
-                                            Mark {item.filename} as {relateFor.kind === "duplicate" ? "a duplicate of" : "superseding"}
-                                          </span>
-                                          <Dropdown
-                                            ariaLabel={`Mark ${item.filename} as ${relateFor.kind === "duplicate" ? "a duplicate of" : "superseding"}`}
-                                            value={relateTarget}
-                                            onChange={setRelateTarget}
-                                            options={[
-                                              { value: "", label: "Choose a file" },
-                                              ...items.filter((i) => i.documentId !== item.documentId && i.disposition === "active").map((i) => ({ value: i.documentId, label: i.filename })),
-                                            ]}
-                                          />
-                                        </label>
-                                        <button className="s1-button s1-button--pri" type="button" disabled={!relateTarget}
-                                          onClick={saveRelationship}>
-                                          Mark
-                                        </button>
-                                        <button className="s1-linklike" type="button" onClick={() => setRelateFor(null)}>
-                                          Cancel
-                                        </button>
-                                      </div>
+                                    <td colSpan={5}>{relateEditor(item, relateFor.kind)}
                                     </td>
                                   </tr>
                                 ) : null}
                                 {expandedIds.includes(item.documentId) ? (
                                   <tr className="s1-history-row">
-                                    <td colSpan={5}>
-                                      <RowRecord item={item} intents={auditIntents.filter((a) => a.documentId === item.documentId)} />
-                                    </td>
+                                    <td colSpan={5}>{historyOf(item)}</td>
                                   </tr>
                                 ) : null}
                               </Fragment>
@@ -781,8 +871,7 @@ function WorkspaceHeader({
   total: number;
   counts: { needs: number; arrived: number; blocked: number };
   activeFilter: HeaderFilter;
-  /** Absent in the calculation-line tree: the counts then show as figures, with nothing to click. */
-  onFilter?: (f: HeaderFilter) => void;
+  onFilter: (f: HeaderFilter) => void;
   onUpload?: () => void;
 }) {
   return (
@@ -794,10 +883,10 @@ function WorkspaceHeader({
         </span>
       </div>
       <div className="s1-ws-top__right">
-        <div className="s1-ws-header__counts" role="group" aria-label={onFilter ? "Show only" : "Document counts"}>
-          <CountFilter label="To review" tone="open" n={counts.needs} on={activeFilter === "needs"} onClick={onFilter && (() => onFilter("needs"))} />
-          <CountFilter label="New since last visit" tone="neutral" n={counts.arrived} on={activeFilter === "arrived"} onClick={onFilter && (() => onFilter("arrived"))} />
-          <CountFilter label="Blocked" tone="blocking" n={counts.blocked} on={activeFilter === "blocked"} onClick={onFilter && (() => onFilter("blocked"))} />
+        <div className="s1-ws-header__counts" role="group" aria-label="Show only">
+          <CountFilter label="To review" tone="open" n={counts.needs} on={activeFilter === "needs"} onClick={() => onFilter("needs")} />
+          <CountFilter label="New since last visit" tone="neutral" n={counts.arrived} on={activeFilter === "arrived"} onClick={() => onFilter("arrived")} />
+          <CountFilter label="Blocked" tone="blocking" n={counts.blocked} on={activeFilter === "blocked"} onClick={() => onFilter("blocked")} />
         </div>
         {onUpload ? (
           <button className="s1-button s1-button--pri s1-ws-top__upload" type="button" onClick={onUpload}>
@@ -820,7 +909,7 @@ function CountFilter({
   n: number;
   on: boolean;
   tone?: "open" | "blocking" | "neutral";
-  onClick?: () => void;
+  onClick: () => void;
 }) {
   const figure = (
     <>
@@ -829,7 +918,6 @@ function CountFilter({
       <span className="s1-ws-count__label">{label}</span>
     </>
   );
-  if (!onClick) return <span className={`s1-ws-count s1-ws-count--${tone} s1-ws-count--plain`}>{figure}</span>;
   return (
     <button
       className={`s1-ws-count s1-ws-count--${tone}${on ? " is-on" : ""}`}
@@ -858,7 +946,7 @@ function FacilityFilterStrip({
   return (
     <div className="s1-ws-factabs" role="group" aria-label="Filter by facility">
       <FacilityTab label="All facilities" n={total} on={active === null} onClick={() => onSelect(null)} />
-      {engagement.facilities.map((f) => (
+      {engagement.facilities.filter((f) => f.name.trim()).map((f) => (
         <FacilityTab
           key={f.facilityId}
           label={f.name}
@@ -967,7 +1055,7 @@ function WorkspaceRow(props: {
             value={item.facilityId ?? ""}
             placeholder="Choose facility"
             onChange={(next) => props.onSetFacility(item.documentId, next)}
-            options={engagement.facilities.map((f) => ({ value: f.facilityId, label: f.name }))}
+            options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
           />
         ) : (
           <FacilityCell item={item} />
@@ -1210,31 +1298,177 @@ function RowMenu({
   onReinstate: () => void;
   onHistory: () => void;
 }) {
-  const withdrawn = item.disposition === "withdrawn";
-  const entries: ActionMenuEntry[] = withdrawn
-    ? [
-        { label: "History", action: onHistory, icon: <IconActivity size={16} /> },
-        { label: "Reinstate document", action: onReinstate },
-      ]
-    : [
-        ...(hasAsk ? [{ label: "View in requests", action: onOpenRequests, icon: <IconSend size={16} /> }] : []),
-        ...(onAssign ? [{ label: "Assign to…", action: onAssign, icon: <UserPlus size={16} /> }] : []),
-        { label: "Set type", action: onSetType, icon: <IconTag size={16} />, separator: hasAsk || Boolean(onAssign) },
-        { label: "Set facility", action: onSetFacility, icon: <IconBuilding size={16} /> },
-        { label: "Add note", action: onAddNote, icon: <IconNote size={16} /> },
-        { label: "Mark duplicate of…", action: onMarkDuplicate, icon: <IconCopy size={16} />, separator: true },
-        { label: "Mark supersedes…", action: onMarkSupersedes, icon: <IconLayoutSplit size={16} /> },
-        { label: "Answers request", action: onAnswersRequest, icon: <IconCheckCircle size={16} /> },
-        { label: "History", action: onHistory, icon: <IconActivity size={16} />, separator: true },
-        { label: "Withdraw", action: onWithdraw, icon: <IconTrash size={16} />, danger: true, separator: true },
-      ];
+  const first: ActionMenuEntry[] =
+    item.disposition === "withdrawn"
+      ? []
+      : [
+          ...(hasAsk ? [{ label: "View in requests", action: onOpenRequests, icon: <IconSend size={16} /> }] : []),
+          ...(onAssign ? [{ label: "Assign to…", action: onAssign, icon: <UserPlus size={16} /> }] : []),
+        ];
+  const own = documentEntries(item, {
+    writesEnabled: true,
+    onSetType,
+    onSetFacility,
+    onAddNote,
+    onMarkDuplicate,
+    onMarkSupersedes,
+    onAnswersRequest,
+    onWithdraw,
+    onReinstate,
+    onHistory,
+  });
+  const entries = [...first, ...own.map((entry, at) => (at === 0 && first.length ? { ...entry, separator: true } : entry))];
 
   return <ActionMenu label={`Actions for ${item.filename}`} entries={entries} isOpen={isOpen} onOpenChange={onOpenChange} />;
 }
 
+/** The actions on a document that change or show its record; the tree's "…" menu and the table's both list them. */
+function documentEntries(
+  item: EvidenceItem,
+  on: {
+    writesEnabled: boolean;
+    onSetType: () => void;
+    onSetFacility: () => void;
+    onAddNote: () => void;
+    onMarkDuplicate: () => void;
+    onMarkSupersedes: () => void;
+    onAnswersRequest: () => void;
+    onWithdraw: () => void;
+    onReinstate: () => void;
+    onHistory: () => void;
+  },
+): ActionMenuEntry[] {
+  const disabled = !on.writesEnabled;
+  return item.disposition === "withdrawn"
+    ? [
+        { label: "History", action: on.onHistory, icon: <IconActivity size={16} /> },
+        { label: "Reinstate document", action: on.onReinstate, disabled },
+      ]
+    : [
+        { label: "Set type", action: on.onSetType, icon: <IconTag size={16} />, disabled },
+        { label: "Set facility", action: on.onSetFacility, icon: <IconBuilding size={16} />, disabled },
+        { label: "Add note", action: on.onAddNote, icon: <IconNote size={16} />, disabled },
+        { label: "Mark duplicate of…", action: on.onMarkDuplicate, icon: <IconCopy size={16} />, separator: true, disabled },
+        { label: "Mark supersedes…", action: on.onMarkSupersedes, icon: <IconLayoutSplit size={16} />, disabled },
+        { label: "Answers request", action: on.onAnswersRequest, icon: <IconCheckCircle size={16} />, disabled },
+        { label: "History", action: on.onHistory, icon: <IconActivity size={16} />, separator: true },
+        { label: "Withdraw", action: on.onWithdraw, icon: <IconTrash size={16} />, danger: true, separator: true, disabled },
+      ];
+}
+
+/** A tree row's facility, type, status, issues, notes and request: what the table's columns showed. A file read with
+ *  nothing wrong says nothing about its status: the row's accepted count does. */
+function DocumentMeta({
+  item,
+  items,
+  asks,
+  engagement,
+  writesEnabled,
+  typeOptions,
+  qualityChecks,
+  editing,
+  arrived,
+  excluded,
+  onSetType,
+  onSetFacility,
+  onToggleHistory,
+  onOpenRequests,
+}: {
+  item: EvidenceItem;
+  items: EvidenceItem[];
+  asks: Ask[];
+  engagement: EngagementConfig;
+  writesEnabled: boolean;
+  typeOptions: string[];
+  qualityChecks?: QualityCheck[];
+  editing: "type" | "facility" | null;
+  /** The row already offers the values that arrived from a request: no status beside it. */
+  arrived: boolean;
+  /** Under Excluded documents: the row says why, so no status or issues. */
+  excluded: boolean;
+  onSetType: (id: string, type: string) => void;
+  onSetFacility: (id: string, facilityId: string) => void;
+  onToggleHistory: () => void;
+  onOpenRequests: () => void;
+}) {
+  const withdrawn = item.disposition === "withdrawn";
+  const proc = processingDisplay(item);
+  const outside = periodOutsideYear(item, engagement) && proc.role === "resolved";
+  const issues = [
+    ...issueLines(item, items, engagement).filter((line) => line !== proc.sub && !(outside && line === "Period outside reporting year")),
+    ...(withdrawn ? [] : qualityIssueLines(qualityChecks, item.documentId, (id) => items.find((d) => d.documentId === id)?.filename ?? id)),
+  ];
+  const ask = latestAsk(asks, item.documentId);
+  const notes = item.notes ?? [];
+  const pickFacility = writesEnabled && (editing === "facility" || (!excluded && item.facilityState === "unresolved"));
+  const pickType =
+    writesEnabled &&
+    (editing === "type" ||
+      (!excluded &&
+        (item.detectedType == null ||
+          (!item.typeConfirmed && (item.typeReviewBand === "needs_review" || item.typeReviewBand === "cannot_determine")))));
+  return (
+    <>
+      {pickType ? (
+        <span className="s1-ws-setcell">
+          <Dropdown
+            ariaLabel="Set document type"
+            value={item.detectedType ?? ""}
+            placeholder="Choose type"
+            onChange={(next) => onSetType(item.documentId, next)}
+            options={typeOptions.map((t) => ({ value: t, label: t }))}
+          />
+          {item.detectedType != null && !item.typeConfirmed ? (
+            <button className="s1-linklike s1-ws-confirm" type="button" onClick={() => onSetType(item.documentId, item.detectedType as string)}>
+              Confirm this type
+            </button>
+          ) : null}
+        </span>
+      ) : (
+        <span>{item.detectedType ?? "Type unresolved"}</span>
+      )}
+      <AiTypeNote item={item} />
+      {pickFacility ? (
+        <Dropdown
+          ariaLabel="Set facility"
+          value={item.facilityId ?? ""}
+          placeholder="Choose facility"
+          onChange={(next) => onSetFacility(item.documentId, next)}
+          options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
+        />
+      ) : excluded || item.facilityState !== "resolved" ? (
+        <FacilityCell item={item} />
+      ) : null}
+      {excluded || arrived ? null : (
+        <>
+          {proc.role === "resolved" ? null : <span className={`s1-state s1-state--${proc.role}`}>{proc.label}</span>}
+          {outside ? <span className="s1-state s1-state--open">Outside period</span> : null}
+          {proc.sub || issues.length ? (
+            <span className="s1-ws-issues">
+              {[proc.sub, ...issues].filter(Boolean).map((line) => (
+                <span key={line as string}>{line}</span>
+              ))}
+            </span>
+          ) : null}
+        </>
+      )}
+      {notes.length ? (
+        <button className="s1-chip s1-ws-marker" type="button" onClick={onToggleHistory} title={notes[notes.length - 1].text}>
+          <StickyNote aria-hidden /> {notes.length} {notes.length === 1 ? "note" : "notes"}
+        </button>
+      ) : null}
+      {ask ? (
+        <button className={`s1-state s1-state--${ASK_ROLE[ask.state] ?? "na"} s1-ws-marker`} type="button" onClick={onOpenRequests}>
+          <Send aria-hidden /> {askLabel(ask)}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 /* ======================= Add to requests target ======================= */
 
-function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
+export function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
   const facility = facilityLabel(item);
   const period = periodLabel(item);
   const arrival = item.answeredRequestNumber != null ? `Answered request ${item.answeredRequestNumber}` : "Uploaded";
@@ -1481,6 +1715,12 @@ function raisedByDefault(engagement: EngagementConfig) {
   const team = engagement.engagementTeam ?? [];
   const signed = team.find((m) => m.login === engagement.signedInLogin);
   return signed ?? team[0] ?? { name: "You", login: "you" };
+}
+
+function hasFacilityState(item: EvidenceItem, state: FacilityFilter): boolean {
+  if (state === "multiple") return item.facilityState === "multiple";
+  if (state === "none") return item.facilityState === "not_facility_scoped";
+  return item.facilityState === "unresolved";
 }
 
 function describeFilter(facility: FacilityFilter, header: HeaderFilter, engagement: EngagementConfig): string {

@@ -78,6 +78,8 @@ interface S1ChromeProps {
   search?: SearchData & { onOpenDocument: (documentId: string) => void };
   /** Backend mode: the sidebar's "Switch engagement" lists the engagements the user can open. */
   switcher?: EngagementSwitcher;
+  /** A document is open in the panel over the screen. */
+  documentOpen?: boolean;
 }
 
 /** The engagements the user can open (GET /engagements), the open one, and how to open another. */
@@ -127,12 +129,14 @@ export function S1Chrome({
   navCounts,
   search,
   switcher,
+  documentOpen = false,
   methodologyData,
 }: S1ChromeProps) {
-  // A tablet (768 to 1024 px) starts with the icon rail, so the screens keep their width. The toggle still opens it.
+  // A tablet (768 to 1024 px) starts with the icon rail, so the screens keep their width, and so does any screen while a
+  // document is open over the tree, so the other documents' names stay in view. The toggle still opens it.
   const onTablet = useSyncExternalStore(subscribeTablet, isTablet, () => false);
   const [navChoice, setNavChoice] = useState<boolean | null>(null);
-  const navExpanded = navChoice ?? !onTablet;
+  const navExpanded = navChoice ?? !(onTablet || documentOpen);
   const [ctxExpanded, setCtxExpanded] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const assistantPanelId = useId();

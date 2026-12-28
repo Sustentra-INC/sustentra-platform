@@ -161,7 +161,6 @@ function renderStaging(saved: Ask[]) {
         initialValueId="candidate:activity_quantity"
         onSaveAsk={store.saveAsk}
         asks={store.asks}
-        onBack={vi.fn()}
         reviewerName="Thanishque"
         onPersistAccept={() => Promise.resolve()}
       />
