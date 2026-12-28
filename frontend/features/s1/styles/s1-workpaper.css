@@ -3704,6 +3704,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-list-edit { display: flex; flex-direction: column; gap: var(--sp-2); }
 .s1-mb-quote { font-size: var(--text-sm); color: var(--ink-3); }
 .s1-mb-part { display: flex; flex-direction: column; gap: var(--sp-1); }
+.s1-mb-part:has(.s1-dd) { min-width: 15rem; }
 
 /* Calculation lines in the Verification panel (backend mode). */
 .s1-cp { display: flex; flex-direction: column; gap: var(--sp-3); }
