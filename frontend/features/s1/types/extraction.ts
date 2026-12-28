@@ -48,6 +48,8 @@ export interface ExtractedField {
   rejectionReason?: string | null;
   /** Who made the latest review decision, and when (from the API). */
   reviewedBy?: string | null;
+  /** The reviewer's initials, as the server says them (Engagement setup). */
+  reviewedByInitials?: string | null;
   reviewedAt?: string | null;
   /** When the system read this value off the document (the read's own time, not the upload's). */
   readAt?: string | null;

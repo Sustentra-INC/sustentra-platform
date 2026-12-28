@@ -206,7 +206,7 @@ describe("a keyed value says highlighted only when it was", () => {
   };
 
   it("says no page for a value with no place", () => {
-    expect(label({})).toMatch(/^Keyed by M\. Osei/);
+    expect(label({})).toMatch(/^Keyed by MO/);
     expect(label({})).not.toContain("highlighted");
   });
 
