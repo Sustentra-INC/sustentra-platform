@@ -21,7 +21,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
 from backend.app.services.review_bulk_service import INVALID
-from backend.app.services.reviewed_evidence import ADDED_BY_REVIEWER, items_with_added, resolve_decisions, reviews_for_latest_type, unit_fields
+from backend.app.services.reviewed_evidence import ADDED_BY_REVIEWER, items_with_added, resolve_decisions, retracted_ids, reviews_for_latest_type, unit_fields
 
 logger = logging.getLogger("sustentra.review_audit")
 
@@ -72,6 +72,30 @@ def unit_left_out(results: list[dict], decisions: list[dict], entries: list[dict
     return False
 
 
+# What makes a value one a reviewer added by hand, carried onto every later decision on it.
+HAND_ADDED_MARKERS = ("reviewer_entered", "added_by_reviewer", "added_record", "entered_group", "reviewed_location")
+
+
+def with_hand_added_markers(decisions: list[dict]) -> list[dict]:
+    """``decisions`` (oldest first) with the markers of a value added by hand on every later decision on it that was
+    stored without them (a Correct, Accept or Reject through the review route, before they were carried): the page
+    builds that value's card from them, so without them it counted and was not shown. Copies where changed; nothing
+    stored is rewritten. Only a decision that carries them already, which the server alone writes, hands them on."""
+
+    gone = retracted_ids(decisions)
+    held: dict[str, dict] = {}
+    out = []
+    for decision in decisions:
+        candidate_id = str(decision.get("candidate_id"))
+        if decision.get("added_by_reviewer") and decision.get("reviewer_entered"):
+            if str(decision.get("review_decision_id")) not in gone:
+                held[candidate_id] = {k: decision.get(k) for k in HAND_ADDED_MARKERS}
+        elif candidate_id in held and decision.get("decision") != "retracted":
+            decision = {**decision, **held[candidate_id]}
+        out.append(decision)
+    return out
+
+
 def _unit_to_read_by_name(field_name: str, unit: str | None) -> bool:
     return field_name in ("activity_quantity", "alternate_quantity") and unit is not None \
         and unit not in fuel_units.SUPPORTED_UNITS
@@ -100,7 +124,7 @@ class AuditContext:
     user_agent: str | None = None
 
 
-def audit_event_for(record: dict, context: AuditContext) -> dict[str, Any]:
+def audit_event_for(record: dict, context: AuditContext, carried: bool = False) -> dict[str, Any]:
     """Keyword arguments of ``write_audit_event_sync`` for a saved decision's record."""
 
     ids = {
@@ -114,7 +138,8 @@ def audit_event_for(record: dict, context: AuditContext) -> dict[str, Any]:
         "decision": record["decision"],
     }
     event_type = AUDIT_EVENT_TYPES[record["decision"]]
-    if record.get("reviewer_entered") and record["decision"] == "edited":
+    # ``carried``: the markers come from the decision this one replaces, so it is a Correct, not another adding
+    if record.get("reviewer_entered") and record["decision"] == "edited" and not carried:
         # B-1: ids, the field, the record and whether a place was given: never the value, its unit or a cell's text
         event_type = ADDED_EVENT_TYPE
         ids["record_index"] = (record.get("candidate_snapshot") or {}).get("record_index")
@@ -228,10 +253,11 @@ class ReviewDecisionService:
         ``write_audit_event_sync``), written with the records and only when there are any."""
 
         def decide(decisions: list[dict]) -> tuple[list[dict], list[dict[str, Any]], Any]:
+            entries = plan(decisions)
             records = [self._decision_record(
                 e["candidate"], e["decision"], e["reviewer_id"], e.get("reviewed_value"), e.get("reviewed_unit"),
-                e.get("reviewer_note"), e.get("org_id"), extra=e.get("extra")) for e in plan(decisions)]
-            events = [audit_event_for(r, audit) for r in records]
+                e.get("reviewer_note"), e.get("org_id"), extra=e.get("extra")) for e in entries]
+            events = [audit_event_for(r, audit, bool(e.get("carried"))) for r, e in zip(records, entries)]
             if records:
                 events += also
             return records, events, (records, events)

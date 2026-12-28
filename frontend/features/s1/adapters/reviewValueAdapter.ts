@@ -131,7 +131,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
             kind: "machine",
             actor: field.valueProperties.includes("ai_suggested") ? "Sustentra's AI" : "Extraction",
             at: field.readAt ?? document?.uploadedAt ?? "",
-            action: field.value === null ? "did not find this on the document" : field.snippet ? `read "${field.snippet}"` : "extracted",
+            action: field.value === null || field.addedByHand ? "did not find this on the document" : field.snippet ? `read "${field.snippet}"` : "extracted",
           },
           ...(accepted || corrected || rejected
             ? [{
@@ -139,10 +139,10 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
                 code: (accepted ? "accepted" : rejected ? "rejected" : field.value === null ? "keyed" : "corrected") as ProvenanceAction,
                 actor: field.reviewedBy ?? "Reviewer",
                 at: field.reviewedAt ?? "",
-                action: field.addedDecisionId
+                action: field.addedDecisionId && corrected
                   ? "added by hand"
                   : accepted
-                  ? "accepted as read"
+                  ? field.addedByHand ? "accepted" : "accepted as read"
                   : rejected
                     ? REJECTED_ACTION
                     : field.value === null

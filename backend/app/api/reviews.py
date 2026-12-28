@@ -29,10 +29,12 @@ from backend.app.services import document_total as dt
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import (
+    HAND_ADDED_MARKERS,
     UNIT_LEFT_OUT,
     AuditContext,
     ReviewDecisionService,
     unit_left_out,
+    with_hand_added_markers,
 )
 from backend.app.services.reviewed_evidence import (
     DOCUMENT_TOTAL,
@@ -284,6 +286,14 @@ def review_field(
                     "org_id": org_of(user)}]
         if unit_left_out(results, visible(stored, user), entries):
             raise HTTPException(status_code=422, detail=UNIT_LEFT_OUT)
+        if "::added-" in candidate_id:
+            # a value added by hand stays one: the markers come from the decision this one replaces, never the client
+            standing = without_retracted([d for d in with_hand_added_markers(visible(stored, user))
+                                          if str(d.get("candidate_id")) == candidate_id])
+            if not standing:  # removed since it was looked up above
+                raise HTTPException(status_code=404, detail="Added value not found.")
+            if standing[-1].get("reviewer_entered"):
+                entries[0] |= {"extra": {k: standing[-1].get(k) for k in HAND_ADDED_MARKERS}, "carried": True}
         return entries
 
     try:
@@ -344,13 +354,14 @@ def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> l
 
 @router.get("/evidence/{evidence_id}/reviews")
 def list_evidence_reviews(evidence_id: str, user: CurrentUser = Depends(s1_reader)) -> list[dict]:
-    return with_location_keys(visible(_service.list_by_evidence(evidence_id), user))
+    return with_location_keys(with_hand_added_markers(visible(_service.list_by_evidence(evidence_id), user)))
 
 
 def document_reviews_view(results: list[dict], reviews: list[dict]) -> list[dict]:
     """The body of ``GET /documents/{id}/reviews`` from the document's visible extraction results (oldest first) and
     visible decisions. Shared with the engagement's review-state batch, so the two never differ."""
 
+    reviews = with_hand_added_markers(reviews)
     if not results:
         return with_location_keys(reviews, set())  # nothing was read: no decision applies to anything
     # A decision made before a read as another document type was stored applies to none of its values: still listed.
@@ -385,7 +396,7 @@ def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reade
 
 @router.get("/candidates/{candidate_id}/reviews/latest")
 def latest_candidate_review(candidate_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    own = visible(_service.list_by_candidate(candidate_id), user)
+    own = with_hand_added_markers(visible(_service.list_by_candidate(candidate_id), user))
     live = without_retracted(own)  # B-1: an added value the reviewer took back is no longer a decision on it
     return require_visible(with_location_keys(live[-1:])[0] if live else None, user,
                            "No review decision found for candidate.")

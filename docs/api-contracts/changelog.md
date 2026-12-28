@@ -1,5 +1,13 @@
 # Changelog
 
+## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
+
+No migration, no new route or field. No stored figure changes, and no stored decision is rewritten.
+
+- `PUT /evidence/{evidence_id}/fields/{field_name}/review` on a value a reviewer added (`...::added-...`) now stores `reviewer_entered`, `added_by_reviewer`, `added_record`, `entered_group` and `reviewed_location` from the decision it replaces. The request cannot set them. Its audit event stays the edit, acceptance or rejection it is.
+- A decision stored without them gets them when read, from the earlier decisions on the same candidate (`GET` reviews by document, engagement, evidence and latest; `POST` and `DELETE` added-values).
+- So `DELETE /documents/{id}/added-values/{review_decision_id}` also takes back the corrections made to a value together with the value. A review of a value removed in the meantime answers `404 {"detail": "Added value not found."}`; before, it was saved and counted again.
+
 ## A unit typed on a field that has none can be cleared (28 Dec 2026, PRO-138 follow-up)
 
 No migration, no new route or field. No figure changes.

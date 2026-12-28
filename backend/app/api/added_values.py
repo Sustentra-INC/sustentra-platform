@@ -65,7 +65,12 @@ from backend.app.services.extraction_target_service import ExtractionTargetServi
 from backend.app.services.note_text import NoteInvalid, clean_note, has_forbidden_control
 from backend.app.services.parser_service import ParserService
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
-from backend.app.services.review_decision_service import UNIT_LEFT_OUT, AuditContext, unit_left_out
+from backend.app.services.review_decision_service import (
+    UNIT_LEFT_OUT,
+    AuditContext,
+    unit_left_out,
+    with_hand_added_markers,
+)
 from backend.app.services.reviewed_evidence import (
     added_candidates,
     ADDED_BY_REVIEWER,
@@ -730,7 +735,7 @@ def remove_value(
     standing_at = _guard_writable(db, document, user, per_record=True)
     reference = standing_at.reference if standing_at else []
     service = reviews_api.current_service()
-    first = next((d for d in visible(service.list_by_document(document_id), user)
+    first = next((d for d in with_hand_added_markers(visible(service.list_by_document(document_id), user))
                   if str(d.get("review_decision_id")) == review_decision_id and d.get("reviewer_entered")
                   and d.get("decision") == "edited"), None)
     if first is None:
@@ -746,7 +751,7 @@ def remove_value(
     def plan(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # worked out from the decisions as read under the document's lock: a request that comes second sees the first's
         # retractions and is refused, so a highlight is never taken back twice
-        decisions = visible(stored, user)
+        decisions = with_hand_added_markers(visible(stored, user))
         target = next((d for d in decisions if str(d.get("review_decision_id")) == review_decision_id), None)
         gone = retracted_ids(decisions)
         if target is None or review_decision_id in gone:
