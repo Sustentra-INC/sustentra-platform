@@ -57,6 +57,7 @@ from backend.app.services.stationary_combustion_extractor import (
     StationaryCombustionExtractor,
     _PRODUCT_HEADERS,
     UsageRecord,
+    with_blank_rows,
     _norm,
     parse_dates,
     parse_number,
@@ -1825,7 +1826,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                                                   inherited=inherited)
             candidates.extend(outcome.candidates)
             part_notes.extend(n for n in more if n not in part_notes)
-            first_index += len(records)
+            first_index += len(with_blank_rows(records))
         return ExtractionOutcome(candidates=candidates, records=first_index - 1,
                                  notes=[*bundle_notes, *(n for n in part_notes if n not in bundle_notes)])
 
@@ -1855,6 +1856,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
 
         candidates: list[dict] = []
         reasons: dict[str, str | None] = {}
+        records = with_blank_rows(records)
         multi = len(records) > 1 if multi is None else multi
         for index, record in enumerate(records, start=first_index):
             values = self._record_values(record, self._record_period(rows, record, period), doc_energy, unit_hint,

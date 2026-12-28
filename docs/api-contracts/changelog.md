@@ -9,6 +9,20 @@ No migration, no new field. **One counted figure change, after a re-read only** 
 - After a re-read that finds another start (or transaction) date, quantity or unit, its Accept no longer holds and the record waits, not counted, until it is accepted again. Before, a record whose date or quantity the reviewer had typed stayed accepted and counted with the typed values.
 - Replaces the rule of "An Accept of a single date on a split document takes hold": a side of the period nobody decided is ignored in matching a decision only when its Accept took that date out of the record. Decisions on a document without record keys are otherwise compared as before that change.
 
+## A usage row with no quantity no longer ends the table (28 Dec 2026)
+
+No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
+
+- Fixed: in a usage table with dates, one row with a blank or unreadable quantity ("n/a", "-", "TBD", text) ended the read. Every later row was left out, a second site too, with nothing said. Gas, electricity and steam.
+- Such a row is now a record with an empty `activity_quantity`, flagged `field_not_found`, with its own period, site and unit. The rows after it are read.
+- The document's record has no quantity (`quantity_gap: number_missing`) until a person enters it, and Accept answers `422 record_incomplete`. "Accept all" takes the other rows; the recalculation lists this one in `awaiting_review` and the line's schedule shows its period with an empty quantity.
+- A quantity cell such as "1,2 34" or "see note 3" in such a table was read as 1.2 or 3. It is now empty.
+- Fleet and refrigerant readers, and tables with no date or month on each row, read as before.
+- A document already read keeps what is stored. It changes only when someone reads it again.
+- Past such a row, reading goes on only to rows like the ones before it: date cells holding only a date, the same columns filled, no line about money, no period that site or meter already has, no earlier year. Anything else ends the table, as a blank did.
+- A read-again document keeps each decision on the value it was made on. Where the record key does not single out a record (two sites with the same months, rows with no period, one row before and more now), a decision follows its sheet and cell, or page and position, never the record number. One that cannot be placed applies to no value and the existing "Review it again" note shows. A unique key works as before. On a read that has not changed, every decision resolves as before this entry. A value added by hand follows the record its decided siblings stand on. A value shared by records (a fuel or unit from a header) with nothing decided that shows the renumbering stays on its record number, as before.
+- Missing months: a month is covered only by a record with a quantity that counts, not by an empty, rejected or "needs more evidence" one. **This changes findings on stored engagements** at once: a month with only such a record is now reported missing.
+
 ## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
 
 No migration, no new route or field. No stored figure changes, and no stored decision is rewritten.
