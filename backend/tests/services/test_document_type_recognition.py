@@ -119,6 +119,18 @@ STATEMENT = [
 ]
 
 
+def test_an_electricity_statement_that_uses_no_vocabulary_words_is_electricity(tmp_path: Path) -> None:
+    _, typed, _ = _read(_lines(tmp_path / "statement_june.txt", STATEMENT))
+
+    assert (typed["status"], typed["primary_canonical_type_id"]) == ("classified", "CT-S2-ELEC")
+
+
+def test_a_statement_with_steam_is_not_typed_by_the_electricity_cue(tmp_path: Path) -> None:
+    _, typed, _ = _read(_lines(tmp_path / "statement_june.txt", [*STATEMENT, "Steam 40 MMBtu"]))
+
+    assert typed["primary_canonical_type_id"] != "CT-S2-ELEC"
+
+
 def _run_log(path: Path, fuel_column: str, unit_id: str = "GEN-4") -> Path:
     return _lines(path, [
         f"Date,Generator ID,Reason,Run hours,{fuel_column}",
@@ -237,6 +249,16 @@ def test_bills_or_a_log_keep_their_type_beside_factors_and_a_summary(
     _, typed, _ = _read(path)
 
     assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
+
+
+@pytest.mark.parametrize("line", [
+    "Estimated annual use 120,000 kWh", "Last year you used 12,400 kWh", "Electricity exported to grid 5,000 kWh",
+])
+def test_a_kwh_figure_that_is_not_electricity_bought_does_not_type_a_document(tmp_path: Path, line: str) -> None:
+    _, typed, _ = _read(_lines(tmp_path / "letter.txt", [
+        "Northfield Electric", line, "Total amount due $300.00", "July 3, 2025", "Thank you"]))
+
+    assert typed["status"] != "classified" or typed["primary_canonical_type_id"] != "CT-S2-ELEC"
 
 
 def test_the_hours_log_of_a_machine_is_not_typed_as_a_generator_log(tmp_path: Path) -> None:
