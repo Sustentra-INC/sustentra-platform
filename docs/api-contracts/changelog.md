@@ -12,7 +12,9 @@ No migration, no new route. Only `label` words change; field ids, group ids, box
 - `entity` rows are still served and stored, and no screen draws them. `POST .../boxes/boundary/accept` no longer accepts them, pending or edited: they are in neither `accepted` nor `skipped`, and a box with only such rows waiting answers `409 nothing_to_accept`.
 - A waiting entity row is left out of Sustentra's AI's methodology summary and explanations, and of the workpaper.
 - An entity row accepted before this change still carries its equity % under Equity Share. `facility_shares` (on the `GET` and on the list's Accept) has new `carried` (`{facility_id: %}`), and the page shows it in the facility's share box.
-- **A figure moves only where two facilities go by one name** (address in brackets aside) and an old entity row names it: neither takes the carried share by name now, and both are asked for a share.
+- **A figure moves only where two facilities go by one name** (each one's own address in brackets aside) and an old entity row names it: neither takes the carried share by name now, and both are asked for a share.
+- Notes on an entity row are listed in `unplaced_notes`, with `target_type` and `label`.
+- The calculation rules version is raised (`2026-12-28-carried-share`, which replaces `2026-12-27-facility-list-after-blends`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 
 ## An input entered for a facility stays with that facility (PRO-121, 27 Dec 2026)
 

@@ -1634,7 +1634,7 @@ export function BackendMethodologyReview({
           </div>
           <ul className="s1-mb-unplaced__list">
             {data.unplacedNotes.map((n) => {
-              const name = data.groups.find((g) => g.group === n.notesKey)?.label ?? n.notesKey;
+              const name = n.label ?? data.groups.find((g) => g.group === n.notesKey)?.label ?? n.notesKey;
               return (
                 <li key={n.notesKey} className="s1-mb-unplaced__row">
                   <span className="s1-mr-label">{name}</span>
@@ -1642,7 +1642,7 @@ export function BackendMethodologyReview({
                     {n.notesCount} {n.notesCount === 1 ? "note" : "notes"}
                     {n.latestNoteAt ? ` · ${when(n.latestNoteAt)}` : ""}
                   </span>
-                  <NoteButton target={{ type: "methodology_section", key: n.notesKey }} name={name} />
+                  <NoteButton target={{ type: n.targetType ?? "methodology_section", key: n.notesKey }} name={name} />
                 </li>
               );
             })}

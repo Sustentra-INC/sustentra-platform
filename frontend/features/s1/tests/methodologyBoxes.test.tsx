@@ -181,6 +181,13 @@ describe("the page, box by box", () => {
     expect(within(list).getByText(/2 notes/)).toBeTruthy();
   });
 
+  it("lists a note left on an entity row, which no line shows, under the row's name", async () => {
+    await open(fixture({ unplaced_notes: [{ notes_key: "entity:aaaa1111", notes_count: 1, latest_note_at: null, target_type: "methodology_field", label: "Organizational boundary › Entity" }] }));
+    const list = screen.getByRole("region", { name: "Notes on sections no longer shown" });
+    expect(within(list).getByText("Organizational boundary › Entity")).toBeTruthy();
+    expect(within(list).getByText(/1 note/)).toBeTruthy();
+  });
+
   it("folds a box from its title", async () => {
     await open();
     const boundary = card("Organizational boundary");

@@ -130,8 +130,8 @@ def test_a_carried_share_is_sent_as_the_value_to_show_and_the_accept_records_it(
 
 
 def test_two_facilities_of_one_name_both_get_no_carried_share_and_are_asked() -> None:
-    for second in ("Kent Cannery", "Kent Cannery (2 Oak Street)"):
-        both = [{**FACILITIES[0], "added": True}, {"facilityId": "F2", "name": second, "added": True}]
+    for second, address in (("Kent Cannery", ""), ("Kent Cannery (2 Oak Street)", "2 Oak Street")):
+        both = [{**FACILITIES[0], "added": True}, {"facilityId": "F2", "name": second, "address": address, "added": True}]
         eid = create(settings={"facilities": both}, name=second)["id"]
         approach(eid, "Equity Share")
         old_entity(eid)
@@ -162,3 +162,24 @@ def test_a_waiting_company_list_is_sent_with_the_shares_its_accept_will_record()
     done = accept_shown(eid)
     assert done.status_code == 200, done.text
     assert done.json()["carried"] == {facility_id: 40.0} and recorded(eid) == {facility_id: 40.0}
+
+
+def test_a_bracket_that_is_not_the_address_makes_another_facility_not_a_shared_name() -> None:
+    both = [{**FACILITIES[0], "added": True},
+            {"facilityId": "F2", "name": "Kent Cannery (Annex)", "address": "2 Oak Street", "added": True}]
+    eid = create(settings={"facilities": both})["id"]
+    approach(eid, "Equity Share")
+    old_entity(eid)
+    assert shares_of(eid)["carried"] == {"F1": 40.0} and rows(eid) == {"F1": 40.0, "F2": None}
+
+
+def test_a_note_left_on_an_entity_row_is_listed_with_the_notes_no_longer_shown() -> None:
+    eid = create()["id"]
+    suggest(eid, ROW, sug(ENTITY))
+    assert review(eid).json()["unplaced_notes"] == []
+    posted = call("POST", f"{BASE}/{eid}/comments", "a_member",
+                  {"target_type": "methodology_field", "target_key": ROW, "body": "Ownership paper is missing."})
+    assert posted.status_code == 201, posted.text
+    [listed] = review(eid).json()["unplaced_notes"]
+    assert listed["notes_key"] == ROW and listed["notes_count"] == 1 and listed["latest_note_at"]
+    assert listed["target_type"] == "methodology_field" and listed["label"] == "Organizational boundary › Entity"

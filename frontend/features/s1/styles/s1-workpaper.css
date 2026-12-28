@@ -5034,7 +5034,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-issuerow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .s1-mb-col-issue { width: auto; }
 .s1-mb-col-horizon { width: 8rem; }
-.s1-mb-col-actions-sm { width: 15rem; }
+.s1-mb-col-actions-sm { width: 28rem; } /* a GWP row with an issue, a note and Remove row keeps its buttons on one line at 1280 (PRO-82) */
 .s1-mb-tbody[data-issue] .s1-mr-actions, .s1-mb-tbody[data-issue] .s1-mb-actionscell .s1-mr-actions { flex-wrap: wrap; }
 .s1-mb-tbody[data-issue] td, .s1-mb-tbody[data-issue] th { background: color-mix(in srgb, var(--state-blocking-bg) 70%, var(--sf-card)); }
 .s1-mb-issue { display: flex; flex-direction: column; gap: var(--sp-half); padding: var(--sp-1-5) var(--sp-2-5); border: var(--hairline-width) solid var(--state-blocking-line); border-radius: var(--radius-input); background: var(--state-blocking-bg); color: var(--state-blocking-fg); font-size: var(--text-sm); }

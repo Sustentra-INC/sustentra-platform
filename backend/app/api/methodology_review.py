@@ -446,14 +446,21 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
 
 
 async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[dict[str, Any]]:
-    """The live notes on a section key that is not a box of the page now (the old combined ``scope2`` group): one
-    entry per key, ``{notes_key, notes_count, latest_note_at}``. They are never moved to another box: a note stays
-    on the key it was written under (ruling Q2). Empty when every note sits on a box."""
+    """The live notes the page has no line or box for: on a section key that is not a box now (the old combined
+    ``scope2`` group) and on an entity row, which no screen draws (PRO-4). One entry per key, ``{notes_key,
+    notes_count, latest_note_at}``; an entity row's also has ``target_type`` and ``label``. Notes are never moved: one
+    stays on the key it was written under (ruling Q2). Empty when every note sits on a box."""
+
+    def entry(key: str, n: int) -> dict[str, Any]:
+        latest = getattr(n, "latest", None)
+        return {"notes_key": key, "notes_count": int(n), "latest_note_at": latest.isoformat() if latest else None}
 
     counts = await comment_service.section_note_counts(db, engagement["id"])
-    return [{"notes_key": key, "notes_count": int(n),
-             "latest_note_at": getattr(n, "latest").isoformat() if getattr(n, "latest", None) is not None else None}
-            for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
+    out = [entry(key, n) for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
+    entities = await comment_service.entity_note_counts(db, engagement["id"])
+    out += [{**entry(key, n), "target_type": "methodology_field",
+             "label": f"{rules.BOX_LABELS['boundary']} › Entity"} for key, n in sorted(entities.items())]
+    return out
 
 
 # (document id, content hash, whose inventory, whether it is the facility list) -> the facility rows of a workbook, so a page load parses each file once.

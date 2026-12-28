@@ -263,6 +263,9 @@ export interface UnplacedNote {
   notesKey: string;
   notesCount: number;
   latestNoteAt: string | null;
+  /** An entity row's note (PRO-4): the line it was filed on, and its name. Absent for a section's note. */
+  targetType?: "methodology_field";
+  label?: string;
 }
 
 /** One facility's share in the Organizational boundary box (PRO-20, the server's `facility_shares.rows`). */
@@ -348,7 +351,7 @@ type WireRecord = { field_id: string; user_added?: boolean; display_state?: stri
   "fieldId" | "userAdded" | "displayState" | "databaseName"
 >;
 type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string };
-type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null };
+type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null; target_type?: "methodology_field"; label?: string };
 type WireDef = { field_id: string; group_label: string; allowed_labels?: CatalogField["allowedLabels"]; user_added?: boolean } & Omit<
   CatalogField,
   "fieldId" | "groupLabel" | "allowedLabels" | "userAdded"
@@ -438,7 +441,7 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     ...(wire.facility_shares ? { facilityShares: readFacilityShares(wire.facility_shares) } : {}),
     ...(wire.facility_list ? { facilityList: readFacilityList(wire.facility_list) } : {}),
     boxes: (wire.boxes ?? []).map(readBox),
-    unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null })),
+    unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null, ...(n.target_type ? { targetType: n.target_type, label: n.label } : {}) })),
     autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };
 }
 

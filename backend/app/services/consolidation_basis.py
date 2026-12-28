@@ -12,16 +12,17 @@ Per facility, in this order:
    * Operational Control, Financial Control: the share entered on the facility's row when the approach allows it,
      else 100. No entity is needed.
    * Equity Share: the share entered on the facility's row (``settings.facilities[].sharePct``, 0 to 100). With none
-     entered, the equity % of the entity it was tied to before PRO-20 carries over (``carried_share``: the reviewer's
-     mapping, else the one entity naming it; read time, nothing rewritten). A facility with neither is **unmapped**: never 0 or 100 silently. Its line has no share-adjusted figure, counts 0 in
+     entered, the equity % of an entity row accepted earlier carries over (``carried_share``: the reviewer's mapping,
+     else the one entity naming it; read time, nothing rewritten). A facility with neither is **unmapped**: never 0 or 100 silently. Its line has no share-adjusted figure, counts 0 in
      the totals, and an open item (``consolidated_share_unmapped``, reason ``facility_has_no_share``) says so until a
      reviewer enters the share.
    A facility at 0 is *outside the boundary*: its lines are kept, marked, and counted nowhere.
 2. **Default.** Only when no approach is accepted at all: 100, labelled ``default`` (unchanged). The share typed in
    Setup (``settings.recalculation.consolidated_shares``, deprecated, still accepted on input) is not read.
 
-The Entities rows of Methodology review stay on the page but no longer decide any share, nor does a reviewer's
-facility-to-entity mapping (``consolidation_mapping``). Only an accepted approach counts; an edited one waits for Accept.
+No screen draws the entity rows and none can be accepted (PRO-4). Rows accepted before still feed the carry-over
+above, the reviewer's facility-to-entity mapping (``consolidation_mapping``) first. Only an accepted approach counts;
+an edited one waits for Accept.
 
 The share list's Accept (``settings.facilityShares``, written only by the Accept route) records the shares a reviewer
 accepted, under which approach, and the first accepted share of each facility under that approach. ``list_view`` reads
@@ -45,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.services import workpaper_item_service
 from backend.app.services.calculation_lines import facility_anchor_id
 from backend.app.services.methodology_review import CONSOLIDATION_APPROACHES, upgrade_entity_value
+from backend.app.services.reviewed_evidence import without_address
 
 KIND = "methodology"
 APPROACH_FIELD = "consolidation_approach"
@@ -114,8 +116,7 @@ def facility_shares(settings: Mapping[str, Any] | None) -> dict[str, float | Non
 
 
 def basis_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
-    """The accepted approach (and the accepted entity rows, kept for the Entities table and the mapping route; they decide
-    no share), or None when no approach has been accepted (then every share is 100)."""
+    """The accepted approach (and the entity rows accepted before PRO-4, for the carry-over and the mapping route), or None when no approach has been accepted (then every share is 100)."""
 
     approach = _confirmed(records.get(APPROACH_FIELD))
     if approach not in CONSOLIDATION_APPROACHES:
@@ -156,7 +157,7 @@ async def load_basis(db: AsyncSession, engagement_id: uuid.UUID | str,
         return None  # no approach: every share is 100
     facilities = (settings or {}).get("facilities") or []
     return {**found, "facility_shares": facility_shares(settings), "facility_jv": joint_ventures(settings),
-            "facility_names": [f.get("name") for f in facilities if isinstance(f, dict) and f.get("name")],
+            "facility_names": _plain_names(facilities),
             "mapping": await consolidation_mapping.current(db, engagement_id)}
 
 
@@ -203,12 +204,20 @@ def _same(name: Any) -> str:
     return " ".join(str(name or "").split()).casefold()
 
 
+def _plain_names(facilities: Any) -> list[str]:
+    """Each facility's name without its own address in brackets, so two of one name read as one name. Any other
+    bracket ("Warehouse (Annex)") is part of the name."""
+
+    return [without_address(f.get("name"), f.get("address")) for f in facilities or []
+            if isinstance(f, dict) and f.get("name")]
+
+
 def carried_share(basis: Mapping[str, Any] | None, facility_name: str | None,
                   facility_id: str | None) -> float | None:
     """PRO-20 carry-over (read time, nothing rewritten): a facility with no share entered on its row takes the equity %
     of the accepted entity it was tied to before, the reviewer's mapping first (``basis["mapping"]``), else the one
     entity whose facility list names it (case and spacing aside). None when neither gives a 0 to 100 equity %. A name
-    that several of ``basis["facility_names"]`` go by (address in brackets aside) picks none of them."""
+    that is more than once in ``basis["facility_names"]`` (``_plain_names``) picks none of them."""
 
     entities = (basis or {}).get("entities") or []
     mapped = ((basis or {}).get("mapping") or {}).get(facility_id) if facility_id else None
@@ -216,7 +225,7 @@ def carried_share(basis: Mapping[str, Any] | None, facility_name: str | None,
     if not found:
         wanted = _same(facility_name)
         names = [_same(n) for n in (basis or {}).get("facility_names") or []]
-        if sum(n == wanted or n.startswith(f"{wanted} (") for n in names) > 1:
+        if names.count(wanted) > 1:
             return None
         found = [e for e in entities if wanted and any(_same(f) == wanted for f in e.get("facilities") or [])]
     return share_pct(found[0].get("equity_share_pct")) if len(found) == 1 else None
@@ -238,7 +247,7 @@ def carried_shares(approach: str | None, facilities: Any, basis: Mapping[str, An
     if approach != EQUITY:
         return {}
     named = {facility_anchor_id(f): f.get("name") for f in facilities or [] if isinstance(f, dict) and f.get("name")}
-    known = {**(basis or {}), "facility_names": list(named.values())}
+    known = {**(basis or {}), "facility_names": _plain_names(facilities)}
     found = {k: carried_share(known, name, k) for k, name in named.items()}
     return {k: v for k, v in found.items() if v is not None}
 
