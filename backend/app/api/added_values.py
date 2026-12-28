@@ -75,6 +75,7 @@ from backend.app.services.review_decision_service import (
 from backend.app.services.reviewed_evidence import (
     added_candidates,
     ADDED_BY_REVIEWER,
+    READ_AT,
     ReviewedRecord,
     added_record_numbers,
     items_with_added,
@@ -678,6 +679,7 @@ def add_value(
             candidate = target.candidate or _new_candidate(
                 document, latest, items, target, spec.field_name, value, unit, place,
                 numbers.get(target.identity or "", fresh_number))
+            candidate = {**candidate, READ_AT: latest.get("created_at")}
             evidence_id = str(candidate["evidence_id"])
             extra = {"reviewed_location": place, "added_by_reviewer": True, "reviewer_entered": True,
                      "added_record": target.identity, "entered_group": group}

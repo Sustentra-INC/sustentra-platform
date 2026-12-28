@@ -30,6 +30,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -249,7 +250,40 @@ def _value_cell(text: Any) -> bool:
     return (number_of(text) is not None and not _is_year(text)) or is_not_reported(text)
 
 
-_ROW = re.compile(r"scope\s*([123])\s*(?:[-:,]\s*)?(?:\(?\s*(location|market)[\s-]*based\s*\)?)?(?:\s+(?:total|emissions?))?")
+_ROW = re.compile(r"scope\s*([123])\s*(?:[-:,]\s*)?(?:\(?\s*(location|market)[\s-]*based\s*\)?)?"
+                  r"(?P<direct>\s*\(?\s*direct(?:\s+(?:ghg\s+)?emissions?)?\s*\)?)?(?:\s+(?:total|emissions?))?")
+
+
+# "Scope 1, direct emissions" may be a part of Scope 1 (beside fugitive or mobile lines) or one plant's own figure, so
+# such a row is read only when the document prints no other Scope 1 figure (see ``ReportedTotalsExtractor._hits``).
+_DIRECT_ROWS: ContextVar[bool] = ContextVar("direct_scope1_rows", default=False)
+
+
+_TOTAL_WORD = re.compile(r"\b(?:sub-?)?total\b|\bgross\b", re.IGNORECASE)
+_SCOPE_1_ALONE = re.compile(r"scope\s*1\b(?!\s*(?:\+|&|,|/|-|–|and|to|through)\s*(?:scope\s*)?[23])", re.IGNORECASE)
+_DIRECT_WORD = re.compile(r"\bdirect\b", re.IGNORECASE)
+_LABEL_LENGTH = 60  # a longer text is a sentence, not a row's label
+
+
+def _label_texts(parser_output: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """The short texts of the document: its text blocks, and its table cells (two views of the same words)."""
+
+    blocks = [part.strip() for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)
+              for part in _text(b.get("text")).split("|")]  # a table file's block is a whole row, "label | value"
+    cells = [_text(c) for table in parser_output.get("tables") or [] if isinstance(table, dict)
+             for row in table.get("rows") or [] for c in row]
+    short = [[s for s in texts if len(s) <= _LABEL_LENGTH and _SCOPE_1_ALONE.search(s)] for texts in (blocks, cells)]
+    return short[0], short[1]
+
+
+def _direct_parts_only(parser_output: Mapping[str, Any]) -> bool:
+    """Whether a "direct" row must not be read as Scope 1: the document prints a Scope 1 total under a label that is
+    not read, or has several "direct" Scope 1 rows, so each is a part. Call with the direct rows allowed."""
+
+    views = _label_texts(parser_output)
+    if any(_TOTAL_WORD.search(s) and scope_row(s) is None for texts in views for s in texts):
+        return True
+    return max(sum(1 for s in texts if _DIRECT_WORD.search(s)) for texts in views) > 1
 
 
 def scope_row(label: str) -> str | None:
@@ -262,7 +296,9 @@ def scope_row(label: str) -> str | None:
         return None
     scope, basis = match.group(1), match.group(2)
     if scope == "1":
-        return "s1" if basis is None else None
+        return "s1" if basis is None and (not match.group("direct") or _DIRECT_ROWS.get()) else None
+    if match.group("direct"):
+        return None  # "direct" is Scope 1's word: on another scope the label is not one we know
     if scope == "2":
         return {"location": "s2_location", "market": "s2_market"}.get(basis or "")
     return "s3"
@@ -1044,6 +1080,23 @@ class ReportedTotalsExtractor:
 
     # --- finding the figures -------------------------------------------------------------------
     def _hits(self, parser_output: dict, document_id: str) -> tuple[list[Hit], list[str]]:
+        hits, notes = self._hits_of(parser_output, document_id)
+        scope1 = SCOPE_ROWS["s1"][0]
+        if any(h.field_id.startswith(scope1) for h in hits):
+            return hits, notes
+        token = _DIRECT_ROWS.set(True)
+        try:
+            if _direct_parts_only(parser_output):
+                return hits, notes
+            direct, _ = self._hits_of(parser_output, document_id)
+        finally:
+            _DIRECT_ROWS.reset(token)
+        more = [h for h in direct if h.field_id.startswith(scope1)]
+        if more and not any(h.field_id == "reporting_year" for h in hits):
+            more += [h for h in direct if h.field_id == "reporting_year"]
+        return hits + more, notes
+
+    def _hits_of(self, parser_output: dict, document_id: str) -> tuple[list[Hit], list[str]]:
         hits: list[Hit] = []
         notes: list[str] = []
         for _page, cells in _cells(parser_output).items():

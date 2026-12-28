@@ -21,7 +21,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
 from backend.app.services.review_bulk_service import INVALID
-from backend.app.services.reviewed_evidence import ADDED_BY_REVIEWER, items_with_added, resolve_decisions, retracted_ids, reviews_for_latest_type, unit_fields
+from backend.app.services.reviewed_evidence import ADDED_BY_REVIEWER, READ_TRAIL, items_with_added, resolve_decisions, retracted_ids, reviews_for_latest_type, unit_fields
 
 logger = logging.getLogger("sustentra.review_audit")
 
@@ -352,6 +352,7 @@ class ReviewDecisionService:
         ``retracts_review_decision_id``."""
 
         self._validate_candidate(candidate)
+        candidate = {k: v for k, v in candidate.items() if k != READ_TRAIL}  # the server's own, never stored
         extra = dict(extra or {})
         unknown = sorted(set(extra) - EXTRA_KEYS)
         if unknown:
