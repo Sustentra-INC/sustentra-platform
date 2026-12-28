@@ -154,7 +154,7 @@ GROUPS = (
     ("biogenic", "Biogenic emissions"),
     ("exclusions", "Exclusions"),
     ("factors", "Emission factors source"),
-    ("gwp", "GWP factors source"),
+    ("gwp", "GWP source"),
     ("calculation", "Calculation methodology"),
     ("base_year", "Base year and recalculation"),
 )
@@ -269,7 +269,7 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
         {"key": "method", "label": "Estimation method", "kind": "text"},
     ],
     "gwp": [
-        {"key": "set", "label": "GWP set", "kind": "enum", "allowed": list(GWP_SETS)},
+        {"key": "set", "label": "Assessment report", "kind": "enum", "allowed": list(GWP_SETS)},
         {"key": "horizon", "label": "Time horizon", "kind": "enum", "allowed": list(GWP_HORIZONS)},
         {"key": "applies_to", "label": "Applies to (use note)", "kind": "text"},
     ],
@@ -331,15 +331,16 @@ def _static_fields() -> list[dict[str, Any]]:
     fields.append(_field("category:biogenic:indirect", "biogenic", "Indirect Biogenic", "enum", list(INCLUSIONS)))
     fields += [
         _field("exclusion:boundary", "exclusions", "Excluded from organizational boundary", "text"),
-        _field("exclusion:inventory", "exclusions", "Excluded from this inventory", "text"),
-        _field("exclusion:materiality", "exclusions", "Excluded under the materiality threshold", "text"),
+        _field("exclusion:inventory", "exclusions",
+               "Facilities, operations and/or emissions sources excluded from this inventory", "text"),
+        _field("exclusion:materiality", "exclusions", "Sources excluded based on the materiality threshold", "text"),
     ]
-    gwp = _field("gwp", "gwp", "GWP factors source", "gwp", {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)})
+    gwp = _field("gwp", "gwp", "GWP source", "gwp", {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)})
     gwp["allowed_labels"] = {"set": dict(GWP_SET_LABELS)}
     fields.append(gwp)
     fields += [
         _field("calculation:approach", "calculation", "Calculation approach", "text"),
-        _field(PROCESS_ID, "calculation", "Process-specific calculations", "text"),
+        _field(PROCESS_ID, "calculation", "Process-specific calculations, including tools or models used", "text"),
         # "Only if the company has a value" (spec row 19): one entry per source type.
         _field("calculation:estimation", "calculation", "Estimation method for missing data", "entry_list",
                required=False),

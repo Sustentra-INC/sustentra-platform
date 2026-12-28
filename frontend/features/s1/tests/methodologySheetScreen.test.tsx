@@ -139,6 +139,21 @@ describe("Row buttons (PRO-82)", () => {
   });
 });
 
+describe("Sheet labels (S4, S5)", () => {
+  it("names the GWP column Assessment report", async () => {
+    await open();
+    expect(within(card("GWP source")).getAllByRole("columnheader")[0].textContent).toBe("Assessment report");
+  });
+
+  it("reads Purchased Electricity inside each Scope 2 box", async () => {
+    await open();
+    for (const name of ["Scope 2 location-based", "Scope 2 market-based"]) {
+      expect(within(card(name)).getByRole("rowheader", { name: "Purchased Electricity" })).toBeTruthy();
+    }
+    expect(within(card("Scope 2 market-based")).getByRole("rowheader", { name: "Scope 2 instrument types (market-based)" })).toBeTruthy();
+  });
+});
+
 describe("Title sizes (PRO-86)", () => {
   const css = readFileSync(resolve(__dirname, "../styles/s1-workpaper.css"), "utf8");
   it("uses the section and card title tokens", () => {

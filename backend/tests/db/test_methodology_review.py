@@ -123,7 +123,7 @@ def test_get_lists_every_field_pending_with_the_catalog_and_ai_off() -> None:
     assert body["ai"]["enabled"] is False and body["ai"]["reason_code"] == "off" and body["ai"]["reason"]
     assert all(f["user_added"] is False for f in body["fields"])
     gwp = next(c for c in body["catalog"] if c["field_id"] == "gwp")
-    assert gwp["group"] == "gwp" and gwp["group_label"] == "GWP factors source"
+    assert gwp["group"] == "gwp" and gwp["group_label"] == "GWP source"
     assert [p["key"] for p in gwp["parts"]] == ["set", "horizon", "applies_to"] and gwp["parts"][0]["allowed"] == ["AR4", "AR5", "AR6"]
     assert "parts" not in next(c for c in body["catalog"] if c["field_id"] == "exclusion:boundary")
     assert body["row_groups"] == ["entities", "factor:scope1", "factor:scope2", "gwp"]

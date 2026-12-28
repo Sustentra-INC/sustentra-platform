@@ -1440,7 +1440,7 @@ export function BackendMethodologyReview({
     if (box === "gwp") {
       return (
         <>
-          {tableOf(["GWP set", "Time horizon", "Issue", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-fname", "s1-mb-col-horizon", "s1-mb-col-issue", "s1-mb-col-actions-sm"])}
+          {tableOf(["Assessment report", "Time horizon", "Issue", "Actions"], kind("gwp").map((d) => rowFor(d, "gwp", skipped)), ["s1-mb-col-fname", "s1-mb-col-horizon", "s1-mb-col-issue", "s1-mb-col-actions-sm"])}
           {genericTable(box, plain, skipped)}
         </>
       );

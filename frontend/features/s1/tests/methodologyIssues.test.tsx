@@ -165,7 +165,7 @@ describe("GWP source (sheet row 20)", () => {
   it("has Assessment report, Time horizon and Issue, with the Not 100-year red box and Resolve", async () => {
     await open(fixture({ gwp: NOT_100 }));
     const gwp = card("GWP source");
-    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["GWP set", "Time horizon", "Issue", "Actions"]);
+    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Assessment report", "Time horizon", "Issue", "Actions"]);
     expect(within(gwp).getByRole("alert")).toHaveTextContent("Not 100-year");
     expect(within(gwp).getByRole("button", { name: "Accept: GWP source" })).toBeDisabled();
     fireEvent.click(within(gwp).getByRole("button", { name: "Resolve: GWP set" }));

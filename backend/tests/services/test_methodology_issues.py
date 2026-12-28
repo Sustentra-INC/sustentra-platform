@@ -352,7 +352,7 @@ def test_a_box_lists_every_line_with_an_open_issue_and_a_resolved_one_is_left_of
     stored = {"gwp": bad, GWP_ROW: other}
     lines = boxes.open_issue_lines("gwp", stored, None)
     assert [(ln["field_id"], ln["code"]) for ln in lines] == [("gwp", "not_100_year"), (GWP_ROW, "not_100_year")]
-    assert lines[0]["label"] == "GWP factors source"
+    assert lines[0]["label"] == "GWP source"
     stored["gwp"] = issues.resolve("gwp", bad, "GWP factors source", None, ACTOR, NOW)
     assert [ln["field_id"] for ln in boxes.open_issue_lines("gwp", stored, None)] == [GWP_ROW]
     detail = boxes.box_issue_detail("gwp", boxes.open_issue_lines("gwp", stored, None))
@@ -379,7 +379,7 @@ def test_resolve_shows_in_the_box_history_in_plain_words() -> None:
     record = issues.resolve("gwp", row("gwp", {"set": "AR5", "horizon": "20-year"}, "accepted"), "GWP factors source", None,
                             ACTOR, NOW, "Confirmed with the company.")
     [entry] = boxes.merge_history("gwp", {"gwp": record}, [], 10)
-    assert entry["text"] == "Resolved the not 100-year issue on 'GWP factors source'"
+    assert entry["text"] == "Resolved the not 100-year issue on 'GWP source'"
     assert entry["code"] == "not_100_year" and entry["note"] == "Confirmed with the company."
 
 
@@ -389,7 +389,7 @@ def test_the_activity_log_words_a_resolve_in_plain_words() -> None:
     context = activity_log.Context(engagement_name="E", documents={}, requests={}, lines={}, facilities={})
     said = activity_log._summary("methodology_decision", "Ada", {"field_id": "gwp", "action": "resolve", "status": None},
                                  context, automatic=False)
-    assert said == "Ada resolved an issue on GWP factors source in Methodology"
+    assert said == "Ada resolved an issue on GWP source in Methodology"
 
 
 def test_rounding_match_needs_at_least_two_significant_digits():

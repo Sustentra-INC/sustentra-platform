@@ -787,7 +787,7 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
   it("shows the GWP set and a missing horizon as 100-year, assumed", async () => {
     await open(vi.fn(), full());
     const gwp = screen.getByRole("heading", { name: "GWP factors source" }).closest("section") as HTMLElement;
-    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 4)).toEqual(["GWP set", "Time horizon", "Issue", "Actions"]);
+    expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 4)).toEqual(["Assessment report", "Time horizon", "Issue", "Actions"]);
     expect(within(gwp).getByText("IPCC Fifth Assessment Report (AR5)")).toBeTruthy();
     expect(within(gwp).getByText("100-year (assumed — not stated)")).toBeTruthy();
   });
