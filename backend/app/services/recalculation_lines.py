@@ -1263,7 +1263,10 @@ class _Builder:
         return {**trace, "part": [context["fuel"], context["ef_source"]["unit"]], "named": True,
                 "shares": self._record_shares(bucket),
                 **({"heat_part": [heat["fuel"], heat["unit"]]} if heat is not None else {}),
-                "saved_changes": self._saved_changes or {}}
+                "saved_changes": self._saved_changes or {},
+                # a change saved while the line held another part too is under its part's name
+                "held": (parts.records_of(records or {}, bucket.contribs[0].sub)
+                         if bucket.contribs and len(bucket.contribs[0].sub) == 2 else {})}
 
     def _working_part(self, bucket: _Bucket, out: dict[str, Any], context: dict[str, Any],
                       records: Mapping[str, Mapping[str, Any]]) -> WorkingPart | None:

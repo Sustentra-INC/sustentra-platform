@@ -132,6 +132,10 @@ def _when(record: Mapping[str, Any]) -> str:
     return max([str(decision.get("at") or ""), *moves])
 
 
+def newer(record: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
+    return _when(record) > _when(than)
+
+
 def records_of(records: Mapping[str, Mapping[str, Any]], part: Part) -> dict[str, Mapping[str, Any]]:
     """The records the part reads, under the names a line of one part has: its own tagged streams, the plain ones
     saved for it (or before parts were named) and the whole line's. Of a tagged and a plain one, the newer counts.

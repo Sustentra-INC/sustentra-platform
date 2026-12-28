@@ -148,10 +148,11 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
         part = (trace.get("parts") or {}).get(tag) if tag else None
         if part is not None:
             trace = {**trace, "part": part, "heat_part": part}
-            stream = rules.stream_of(target, target_id, side)
-            held = (trace.get("held") or {}).get(stream)
-            if held is not None and record.get("decision") is None and not record.get("history"):
-                record = {**held, "field_id": stream}
+        # what counts on this input may be saved under its other name, from before the line's parts changed
+        stream = rules.stream_of(target, target_id, side)
+        held = (trace.get("held") or {}).get(stream)
+        if held is not None and calc_parts.newer(held, record):
+            record = {**held, "field_id": stream}
         if target == rules.CHOICE:
             choice = rules.find_choice(trace, target_id)
             if choice is None:
