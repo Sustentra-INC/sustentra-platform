@@ -131,8 +131,11 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
     if (fields.level2) add("fuel", "value", form.level2, form.level2Location, ["fuel_type"], "record");
     if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record");
     else add("period", "value", form.date, form.dateLocation, ["transaction_date"], "record");
-    pair("quantity", form.quantity, ["activity_quantity"], ["activity_unit"]);
-    if (form.second) pair("quantity_second", form.second, ["alternate_quantity"], []);
+    // The read's unit field is its first quantity's, whichever box holds that one.
+    if (form.secondInMain) pair("quantity", form.quantity, ["alternate_quantity"], []);
+    else pair("quantity", form.quantity, ["activity_quantity"], ["activity_unit"]);
+    if (form.second && form.secondInMain) pair("quantity_second", form.second, ["activity_quantity"], ["activity_unit"]);
+    else if (form.second) pair("quantity_second", form.second, ["alternate_quantity"], []);
     for (const o of form.others) {
       const from = FIELD_OF_OTHER[o.type] ? [FIELD_OF_OTHER[o.type]] : [];
       if (HAS_UNIT.has(o.type)) pair(`other:${o.id}`, o, from, []);
@@ -180,8 +183,10 @@ export function fieldOfReading(value: ReviewValue, form: RecordForm, fields: Rec
   const field = value.methodologyFieldId ?? "";
   if (field === "fuel_type") return fields.level2 ? "fuel" : null;
   if (["service_period_start", "service_period_end", "transaction_date"].includes(field)) return "period";
-  if (field === "activity_quantity" || field === "activity_unit") return "quantity";
-  if (field === "alternate_quantity") return form.second ? "quantity_second" : null;
+  if (["activity_quantity", "activity_unit", "alternate_quantity"].includes(field)) {
+    const main = (field === "alternate_quantity") === Boolean(form.secondInMain);
+    return main ? "quantity" : form.second ? "quantity_second" : null;
+  }
   const other = form.others.find((o) => FIELD_OF_OTHER[o.type] === field);
   if (other) return `other:${other.id}`;
   // "ref-meter_number", and "ref-meter_number-r2" for a further one the read found: the one that holds this value.

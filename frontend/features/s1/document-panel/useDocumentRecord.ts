@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ReviewValue } from "../types/review";
 import { ACCEPT_AGAIN, CHANGED_ACCEPT_AGAIN, OPEN_TO_CHECK, noAnswerCame, type AfterLeaving } from "./afterLeaving";
+import { keepingCaret } from "./caret";
 import {
   acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
   type RecordAnswer,
 } from "./recordClient";
-import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, withoutBox, type RecordForm } from "./recordForm";
+import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, turnedLike, withoutBox, type RecordForm } from "./recordForm";
 
 /**
  * One document's record while it is open: the boxes, undo and redo, saving, and Accept.
@@ -72,6 +73,23 @@ const START: Model = {
 /** Edits a failed save left behind when the panel closed, by document: put back when it opens again. */
 const kept = new Map<string, { answer: RecordAnswer; form: RecordForm }>();
 export const clearKeptEdits = () => kept.clear();
+
+/** Every form held (the boxes, what was saved, the Undo and Redo steps) in the answer's order of the two quantities. The
+ *  server can swap them on any answer (what counts changed), and a figure must stay with the quantity it was typed on. */
+function inTheAnswersOrder(model: Model): Model {
+  if (!model.answer) return model;
+  const order = { secondInMain: model.answer.second_in_main };
+  const turn = (form: RecordForm) => turnedLike(form, order);
+  return {
+    ...model,
+    // the box last typed in can hold the other quantity now: the next keystroke is its own Undo step
+    ...(model.form && Boolean(model.form.secondInMain) !== Boolean(order.secondInMain) ? { lastEdit: null } : {}),
+    base: model.base && turn(model.base),
+    form: model.form && turn(model.form),
+    past: model.past.map(turn),
+    future: model.future.map(turn),
+  };
+}
 
 /** What a colleague changed, with what they changed before that the reviewer has not dismissed: the latest of each field. */
 const together = (earlier: RecordNotice | null, changes: RecordChange[]): RecordChange[] =>
@@ -179,10 +197,14 @@ export function useDocumentRecord({
   const keptKey = `${engagementId}|${documentId}`;
 
   const set = useCallback((next: Partial<Model>) => {
-    model.current = { ...model.current, ...next };
-    if (live.current) setM(model.current);
+    const form = model.current.form;
+    model.current = inTheAnswersOrder({ ...model.current, ...next });
+    const turned = Boolean(form && model.current.form) && Boolean(form?.secondInMain) !== Boolean(model.current.form?.secondInMain);
+    if (!live.current) return;
+    if (turned) keepingCaret(() => setM(model.current));
+    else setM(model.current);
   }, []);
-  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer)), []);
+  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main), []);
   const invalidIn = useCallback(
     (form: RecordForm, answer: RecordAnswer) => invalidFields(form, creditsOf(answer.record, readingsOfRecord(outside.current.readings, answer))),
     []
@@ -198,8 +220,9 @@ export function useDocumentRecord({
     (saw: RecordForm, now: RecordAnswer): boolean => {
       if (!now.accepted) return false;
       const read = readingsOfRecord(outside.current.readings, now);
+      saw = turnedLike(saw, { secondInMain: now.second_in_main });
       // Both written the server's way: "1,300" typed is the 1300 it keeps.
-      return sameForm(toForm(toRecord(saw, now.fields, read), read), toForm(now.record, read));
+      return sameForm(toForm(toRecord(saw, now.fields, read), read, now.second_in_main), toForm(now.record, read, now.second_in_main));
     },
     []
   );
@@ -421,6 +444,12 @@ export function useDocumentRecord({
     // What was said before the click has been seen.
     const seen = model.current.notice;
     set({ acting: true, actProblem: null });
+    // Never accept the quantities in boxes the reviewer has not seen them in: they show first.
+    const turnedSince = () => Boolean(model.current.form?.secondInMain) !== Boolean(form.secondInMain);
+    const showTurned = (now: RecordAnswer | null) => {
+      if (model.current.notice === seen) set({ notice: { kind: "changed", changes: [] } });
+      notAccepted(form, now, CHANGED_ACCEPT_AGAIN);
+    };
     try {
       if (!(await flush())) {
         if (!ended.current) notAccepted(form, model.current.waiting, ACCEPT_AGAIN);
@@ -428,6 +457,7 @@ export function useDocumentRecord({
       }
       // Saving took in a change of someone else's: it shows first, and Accept is the reviewer's to press again.
       if (model.current.notice && model.current.notice !== seen) return notAccepted(form, model.current.answer, CHANGED_ACCEPT_AGAIN);
+      if (turnedSince()) return showTurned(model.current.answer);
       await inTurn(async () => {
         const before = model.current.answer!;
         const fresh = await getRecord(engagementId, documentId);
@@ -435,6 +465,7 @@ export function useDocumentRecord({
         if (!sameAnswer(fresh, before)) {
           takeIn(fresh);
           if ((model.current.notice && model.current.notice !== seen) || fresh.accepted) return notAccepted(form, fresh, CHANGED_ACCEPT_AGAIN);
+          if (turnedSince()) return showTurned(fresh);
         }
         const done = await acceptRecord(engagementId, documentId, fresh.version);
         set({ answer: done, showMissing: false, notice: null });
