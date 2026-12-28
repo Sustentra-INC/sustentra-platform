@@ -319,16 +319,22 @@ def accepts_on(accepts: Iterable[Accept], items: list[dict[str, Any]], reviews: 
                index: Any) -> list[Accept]:
     """Of the Accepts of a record's own values, those made on the record that is ``index`` now, or on one the read no
     longer has (nothing it accepted counts any more). One made on another record of the document is that record's: its
-    values count on their own line and are not this record's to take back. ``items``: the read's."""
+    values count on their own line and are not this record's to take back. ``items``: the read's.
+
+    A value the latest read no longer has on its record is asked about again on another one (``superseded_by_reread``):
+    that says where the Accept was made only when none of its values is still on a record."""
 
     merged = items_with_added(items, reviews)
     record_of: dict[str, set[Any]] = {}
+    asked_on: dict[str, set[Any]] = {}
     for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
         for decision in [*resolved.history, *([resolved.decision] if resolved.decision is not None else [])]:
-            record_of.setdefault(str(decision.get("review_decision_id")), set()).add(item.get("record_index"))
+            where = asked_on if decision.get("superseded_by_reread") else record_of
+            where.setdefault(str(decision.get("review_decision_id")), set()).add(item.get("record_index"))
     out = []
     for one in accepts:
-        found = {i for d in one.values for i in record_of.get(str(d["review_decision_id"]), ())}
+        ids = [str(d["review_decision_id"]) for d in one.values]
+        found = {i for d in ids for i in record_of.get(d, ())} or {i for d in ids for i in asked_on.get(d, ())}
         if not one.total and (not found or index in found):
             out.append(one)
     return out
