@@ -294,7 +294,7 @@ def test_the_open_item_hint_matches_each_reason() -> None:
     assert _hint(_run(_store(("X", [NOWHERE])))).endswith("Add it in Setup.")
     shared = _service(_mobile_store()).recalculate(
         _engagement_with(recalculation={"vehicle_groups": [GROUP_ROAD, GROUP_OFF]}), _own)
-    assert _hint(shared).endswith("Choose the vehicle group in Supporting documents.")
+    assert _hint(shared).endswith("Place them in Supporting documents.")
     moved = _run(_store(("GAS-STL", [_stl()])), {"GAS-STL": {"placements": [
         {"from": GAS_STL, "to": cl.SUPPORTING_UNASSIGNED}]}})
     assert _hint(moved).endswith("Place it in Supporting documents.")

@@ -116,7 +116,7 @@ const FLAG_TEXT: Record<string, string> = {
   service_period_reversed: "A record's service period ends before it starts, so it counts in full.",
   unit_converted: "The quantity was converted to the factor's unit (Step 2).",
   biogenic_co2_reported_separately: "Biomass fuel: its CO₂ is biogenic and is reported separately, not in this line's CO₂e.",
-  ch4_n2o_need_vehicle_groups: "No usable vehicle group, so CH₄ and N₂O are not calculated.",
+  ch4_n2o_need_vehicle_groups: "CH₄ and N₂O are not calculated.",
   ch4_n2o_need_vehicle_data: "CH₄ and N₂O are not calculated for some records.",
   mixed_units_or_fuels: "This line mixes units or fuels: Step 2 shows the first, Step 3 lists every run.",
   company_ch4_n2o_use_vehicle_group: "On the company side, CH₄ and N₂O still come from the vehicle group.",
@@ -133,8 +133,8 @@ const FLAG_TEXT: Record<string, string> = {
 const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   unknown_line: "Filed on a line that no longer exists.",
   moved_to_another_place: "A reviewer filed it somewhere else.",
-  fuel_shared_by_vehicle_groups: "Two or more vehicle groups use this fuel, so it can't go on one.",
-  no_vehicle_group: "No vehicle group uses this fuel.",
+  fuel_shared_by_vehicle_groups: "Place it on a calculation line in Supporting documents.",
+  no_vehicle_group: "Place it on a calculation line in Supporting documents.",
   no_facility_match: "No facility in Methodology review matches it.",
   identifier_on_two_facilities: "Its account or meter number points at more than one facility in Methodology review, so it is not placed.",
   row_names_other_facility: "The whole document was placed on one facility, but this row names another.",
@@ -702,7 +702,7 @@ function FugitiveResultsBlock({ line }: { line: CalculationLine }) {
   );
 }
 
-/** An unplaced item's flag sentences. A fuel shared by vehicle groups says so already, so the no-group flag is left out. */
+/** An unplaced item's flag sentences. A fuel shared by vehicle groups has no gas flag of its own. */
 function unplacedFlags(u: CalcUnplaced): string[] {
   return u.flags
     .filter((f) => !(f === "ch4_n2o_need_vehicle_groups" && u.reason === "fuel_shared_by_vehicle_groups"))
