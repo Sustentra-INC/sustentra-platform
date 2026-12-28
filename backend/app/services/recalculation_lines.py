@@ -51,8 +51,9 @@ from backend.app.services.calc_trace import (
 from backend.app.services.calc_trace.model import Choice, ChoiceOption
 from backend.app.services.calc_trace._line import normalise_unit, run_tag
 from backend.app.services.calc_trace import company_method as method_source
-from backend.app.services.calc_trace.decisions import Figures
+from backend.app.services.calc_trace.decisions import Figures, of_one_part
 from backend.app.services.calc_trace.panel_shape import share_adjusted
+from backend.app.services.calc_trace.two_parts import WorkingPart
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services.reviewed_evidence import ReviewedRecord, place_on_facility, to_date
 
@@ -135,7 +136,16 @@ class DecidedLine:
         out["step2"]["result"]["quantity"] = figures.activity
         if figures.step2_factor is not None:  # PRO-114: Step 2's factor, decided for the line
             out["step2"]["factor"] = figures.step2_factor
-        for row in out["step3"]["gases"]:
+        rows = out["step3"]["gases"]
+        if figures.part is not None:  # PRO-132: a line of two parts: the decided part is the first one
+            rows = rows[:len(figures.rows)]
+            for step, key, value in (("step1", "total", figures.activity_total), ("step2", "result", figures.activity)):
+                own = out[step]["runs"][0]
+                own[key] = {**own[key], "quantity": value}
+            own["activity"] = {**own["activity"], "quantity": figures.activity_total}
+            if figures.step2_factor is not None:
+                own["factor"] = figures.step2_factor
+        for row in rows:
             worked = figures.rows.get(row["gas"])
             if worked is None:
                 continue
@@ -337,6 +347,8 @@ class _Builder:
         self.line_decisions = line_decisions or {}
         self.decided: list[DecidedLine] = []
         self._forced_records: dict[str, dict[str, Any]] = {}  # a decision POST's heat content, as if stored
+        self._saved_changes: dict[str, str] | None = None  # PRO-132: beside the heat content a decision POST saves
+        self._plain: list[tuple[dict[str, Any], dict[str, Any]]] | None = None  # ``_without_heat_content`` is at work
         self._forced_source: dict[str, str | None] = {}  # a decision POST's pick, worked in the run that checks it
         self.setup_facilities: dict[str, dict[str, Any]] = {}  # Setup facility by anchor id (electricity's ZIP code)
         self.ref = self._base_ref = ref  # ``ref`` is the line's source view while a line other than stationary is made
@@ -373,7 +385,7 @@ class _Builder:
 
         key = bucket.line.key if bucket.line is not None else None
         theirs = method_source.company_method_of_line(key)
-        if ef_source.hhv_is_ambiguous(source, [c.sub for c in bucket.contribs], sub, self.heat_records(bucket)):
+        if ef_source.hhv_is_anothers(source, [c.sub for c in bucket.contribs], sub, self.heat_records(bucket)):
             return None
         return stationary.matching_hhv(self.heat_records(bucket), source, sub[0], sub[1],
                                        [c for c in bucket.contribs if c.sub == sub], theirs)
@@ -685,9 +697,12 @@ class _Builder:
         run the category holds it under."""
 
         line = bucket.line
+        if self._plain is not None:
+            self._plain.append((out, self._context(family, bucket, primary, out)))
+            return out
         records = self.line_decisions.get(line.key) if line is not None else None
         if self.proposal is not None and line is not None and line.key == self.proposal.line_key:
-            made = self.proposal.offer(line.key, build_trace(family, out, self._context(family, bucket, primary, out)))
+            made = self.proposal.offer(line.key, self._offered(family, out, bucket, primary, records))
             if made is not None:  # the decision POST's move, worked in as if it were stored
                 records = {**(records or {}), self.proposal.stream: made}
                 if family == "stationary" and self.proposal.stream in ("input|hhv|recomputed", HHV_SOURCE_STREAM) \
@@ -709,7 +724,11 @@ class _Builder:
             method_source.company_method_of_line(out.get("key")).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
         if records or company_default:  # the reviewer's decisions on the line, read into its working
             records = records or {}
-            decided = decided_trace(family, out, self._context(family, bucket, primary, out), records,
+            context = self._context(family, bucket, primary, out)
+            part = self._working_part(bucket, out, context, records) if family == "stationary" else None
+            if part is not None:
+                context["working_part"] = part
+            decided = decided_trace(family, out, context, records,
                                     serialise=self.with_traces)
             out["decisions"] = {"applied": decided.applied, "not_applied": decided.not_applied}
             if line is not None and any(n.get("reason") == "needs_reconfirm" for n in decided.not_applied):
@@ -726,6 +745,72 @@ class _Builder:
         elif self.with_traces:  # opt-in: the default response carries no trace key at all
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
         return out
+
+    def _offered(self, family: str, out: dict[str, Any], bucket: _Bucket, primary: _Sub | None,
+                 records: Mapping[str, Mapping[str, Any]] | None) -> dict[str, Any] | None:
+        """The automatic trace a decision POST is made on. On a stationary line it also says what is stored with the
+        decision (PRO-132): the ``part`` its inputs are about, the ``heat_part`` its heat content is for, and, when the
+        heat content is the decision, the changes counting now that do not say their part (``kept_changes``)."""
+
+        context = self._context(family, bucket, primary, out)
+        trace = build_trace(family, out, context)
+        if trace is None or family != "stationary" or context.get("fuel") is None:
+            return trace
+        heat = context.get("heat_run")
+        if self.proposal is not None and self.proposal.stream == ef_source.HHV_STREAM and heat is not None and heat["tag"] \
+                and self._saved_changes is None:  # once: this is the line before the heat content is worked in
+            said = decided_trace(family, out, context, records or {}, serialise=False).applied
+            self._saved_changes = {}
+            for entry in said:
+                stream = f"{entry['target']}|{entry['id']}|{entry.get('side') or ''}"
+                record = (records or {}).get(stream) or {}
+                if of_one_part(entry["target"], entry["id"]) and ef_source.part_of(record) is None:
+                    self._saved_changes[stream] = str((record.get("decision") or {}).get("at") or "")
+        return {**trace, "part": [context["fuel"], context["ef_source"]["unit"]],
+                **({"heat_part": [heat["fuel"], heat["unit"]]} if heat is not None else {}),
+                "saved_changes": self._saved_changes or {}}
+
+    def _working_part(self, bucket: _Bucket, out: dict[str, Any], context: dict[str, Any],
+                      records: Mapping[str, Mapping[str, Any]]) -> WorkingPart | None:
+        """PRO-132: the one part of the line that is calculated without the heat content saved for the other. None for a
+        heat content saved before a part was stored with it: its line stays as it was."""
+
+        heat = context.get("heat_run")
+        if heat is None or heat["waiting"] or not heat["tag"] or ef_source.part_of(records.get(ef_source.HHV_STREAM)) is None \
+                or "hhv" not in stationary.site_decided(records):
+            return None
+        calculated = [r for r in out["step1"]["runs"] if r["calculated"]]
+        if len(calculated) != 2 or (calculated[0]["fuel"], calculated[0]["base_unit"]) == (heat["fuel"], heat["unit"]):
+            return None
+        found = self._without_heat_content(bucket, float(out["consolidated_share_pct"]), records)
+        if found is None:
+            return None
+        line, plain = found
+        new = self.proposal.stream if self.proposal is not None and bucket.line is not None \
+            and bucket.line.key == self.proposal.line_key else None
+        return WorkingPart(line, plain, run_tag(calculated[0]["fuel"], calculated[0]["base_unit"]),
+                           plain.get("other_parts") or (), new)
+
+    def _without_heat_content(self, bucket: _Bucket, share_pct: float, records: Mapping[str, Mapping[str, Any]]
+                              ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """The line as calculated without its heat content, and its context. Nothing of it is counted or asked."""
+
+        assert bucket.line is not None
+        held = (self.line_decisions, self.proposal, self._forced_records)
+        counted, asked = len(self.decided), len(self.needs_input)
+        rest = {k: dict(v) for k, v in records.items() if k != ef_source.HHV_STREAM}
+        self.line_decisions, self.proposal, self._forced_records = {**held[0], bucket.line.key: rest}, None, {}
+        self._plain = []
+        try:
+            self._worked(bucket, share_pct)
+            line, context = self._plain[0]
+        finally:
+            self.line_decisions, self.proposal, self._forced_records = held
+            self._plain = None
+            del self.decided[counted:], self.needs_input[asked:]
+        for made in (self.parts, self.sources):
+            made.pop(id(line), None)
+        return (line, context) if sum(r["calculated"] for r in line["step1"]["runs"]) == 1 else None
 
     def _without_gwps(self, family: str, bucket: _Bucket, primary: _Sub | None, out: dict[str, Any],
                       records: Mapping[str, Mapping[str, Any]]) -> Callable[[], Decided] | None:
@@ -933,6 +1018,7 @@ class _Builder:
                                     **({"issue": shown["issue"]} if shown.get("issue") else {})}
             if heat is not None:
                 context["heat_run"] = heat
+                context["other_parts"] = tuple(sub for sub in dict.fromkeys(c.sub for c in bucket.contribs) if sub != run)
             if primary is None and shown.get("issue", {}).get("missing") in ("unit", "hhv") and bucket.contribs:
                 # C6: a line blocked for want of a heat content: the bills' accepted ones are offered as the way out
                 context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == run], run[1],

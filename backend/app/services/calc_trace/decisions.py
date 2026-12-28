@@ -86,6 +86,8 @@ class Figures:
     # PRO-114 (stationary): Step 2's factor and the consolidated share (%), when a reviewer decided it for the line
     step2_factor: float | None = None
     share_pct: float | None = None
+    # PRO-132: on a line of two parts, the decided part's own figures; ``rows`` and the activity are that part's, too
+    part: Figures | None = None
 
 
 @dataclass
@@ -137,6 +139,15 @@ def _record_number(value: Any) -> float | None:
     if not math.isfinite(number) or number == 0 or abs(number) > MAX_NUMBER:
         return None
     return number
+
+
+def of_one_part(target: str, target_id: str) -> bool:
+    """On a line of several fuels or units: the decision is about one part, and its id does not say which. A record is in
+    one part; the consolidated share and the source are the whole line's; the heat content has its own rules."""
+
+    if target == "choice":
+        return target_id not in (sources.CHOICE_ID, stationary.hhv_source.CHOICE_ID)
+    return target_id not in ("share", "hhv") and not is_record_input(target_id)
 
 
 def operator_of(value: Any) -> str | None:
@@ -269,6 +280,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         target, target_id, side = parsed
         status = str(decision.get("status"))
         if status == "pending":  # a suggestion, or a revert back to the automatic value: no operand
+            continue
+        if panel == "stationary" and side != "company" and of_one_part(target, target_id) and not multi_run \
+                and status in DECIDED and sources.part_of(record) in ((context or {}).get("other_parts") or ()):
+            # PRO-132: made for another part of the line, which is not calculated
+            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_runs",
+                                              message=f"Not applied: {MIXED_RUNS}."))
             continue
         if target == "choice":
             chosen.append((target_id, decision))

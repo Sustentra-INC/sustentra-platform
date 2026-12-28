@@ -9,7 +9,10 @@ No migration, no new route. Details in `verification.md`, "A source with per-MMB
 - With a heat content entered, the working reads activity × heat content × factor (before: the heat content was shown as Step 2's conversion). No figure moves.
 - `eq_1` is no longer offered where the source has no per-unit factor.
 - Fixed: a heat content for a bill in ccf, Mcf or lb was refused in both units; it is per scf or short ton.
-- **Can change a figure:** on a line with two fuels in the same unit, both without a per-unit factor, one entered heat content was used for both. It is now used for neither, and the line waits.
+- Saving a heat content on a mixed line keeps the changes already saved on the calculated part, with the same figures; reverting it gives the line back as it was. It is refused (`409 mixed_line`, nothing saved) when a change saved before this release can't be told to be that part's.
+- Each decision on a stationary line now stores the fuel and unit it is for. Nothing to migrate: decisions without it keep their old rules, so no figure moves on deploy. That includes a line with two fuels in the same unit and one heat content: both keep using it. A heat content entered from now on is one fuel's.
+- Fixed: on a line with another saved change (a factor, a GWP), changing an entered heat content was refused with "the decision could not be worked in".
+- **Can change a figure, after the deploy only:** a change made on a line with one part is no longer used for another part that arrives later in another unit, when the first part is then waiting for its heat content.
 
 ## A scope with nothing calculated has no figure; messages name where an input is (27 Dec 2026, PRO-130, V2)
 

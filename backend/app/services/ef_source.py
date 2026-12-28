@@ -22,6 +22,7 @@ The GWP set is engagement-wide (Methodology) and is not touched here.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Iterable, Mapping
@@ -446,25 +447,53 @@ def no_unit_factor_why(source_id: str, fuel: str, unit: str) -> str | None:
     return why.split(" Enter the quantity", 1)[0] if HHV_HINT in why else None
 
 
+HHV_STREAM = "input|hhv|recomputed"
+
+
+def basis_of_decision(record: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What was stored with a line's decision when it was made (``calc_line_review.basis_of``), {} for none."""
+
+    decision = record.get("decision") if isinstance(record, Mapping) else None
+    raw = decision.get("basis") if isinstance(decision, Mapping) else None
+    try:
+        found = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        found = None
+    return found if isinstance(found, dict) else {}
+
+
+def part_of(record: Mapping[str, Any] | None) -> tuple[str, ...] | None:
+    """The (fuel, unit) part of the line a decision was made for (PRO-132). None: not said, as on every decision saved
+    before parts were."""
+
+    part = basis_of_decision(record).get("part")
+    return tuple(str(p) for p in part) if isinstance(part, list) and len(part) == 2 else None
+
+
 def heat_run(source_id: str, runs: Iterable[tuple[str, ...]],
              records: Mapping[str, Mapping[str, Any]] | None) -> tuple[str, ...] | None:
     """The one (fuel, unit) part of a line whose heat content is entered on the line (PRO-132). A line has one heat
-    content: when several of its parts need one, it is the part in the unit of the value already entered, else none."""
+    content: when several of its parts need one, it is the part of the value already entered, else none."""
 
     needing = [r for r in dict.fromkeys(runs) if len(r) == 2 and no_unit_factor_why(source_id, r[0], r[1])]
     if len(needing) > 1:
         needing = [r for r in needing if hhv_available(records, r[1]) is not None]
+    if len(needing) > 1:
+        part = part_of((records or {}).get(HHV_STREAM))
+        needing = [r for r in needing if r == part]
     return needing[0] if len(needing) == 1 else None
 
 
-def hhv_is_ambiguous(source_id: str, runs: Iterable[tuple[str, ...]], run: tuple[str, ...],
-                     records: Mapping[str, Mapping[str, Any]] | None) -> bool:
-    """True when the heat content entered on the line fits several of its fuels (same unit): it is one fuel's, so it is
-    used for none of them."""
+def hhv_is_anothers(source_id: str, runs: Iterable[tuple[str, ...]], run: tuple[str, ...],
+                    records: Mapping[str, Mapping[str, Any]] | None) -> bool:
+    """True when the heat content entered on the line was entered for another of its fuels in the same unit. One saved
+    before that was stored says no fuel: it stays used for each of them, so no figure it gives goes empty."""
 
-    return hhv_available(records, run[1]) is not None and sum(
-        1 for r in dict.fromkeys(runs)
-        if len(r) == 2 and r[1] == run[1] and no_unit_factor_why(source_id, r[0], r[1])) > 1
+    part = part_of((records or {}).get(HHV_STREAM))
+    if part is None or part == run or hhv_available(records, run[1]) is None:
+        return False
+    return sum(1 for r in dict.fromkeys(runs)
+               if len(r) == 2 and r[1] == run[1] and no_unit_factor_why(source_id, r[0], r[1])) > 1
 
 
 def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:

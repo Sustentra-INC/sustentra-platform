@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.services.calc_trace import cooling, electricity, fugitive, heat, mobile, purchased_gases
-from backend.app.services.calc_trace import decisions, panel_shape, stationary, stationary_heat, steam
+from backend.app.services.calc_trace import decisions, panel_shape, stationary, stationary_heat, steam, two_parts
 from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, Blocking, LineTrace
 
 log = logging.getLogger(__name__)
@@ -94,7 +94,12 @@ def decided_trace(panel: str, line: dict[str, Any], context: dict[str, Any] | No
         return Decided(None, not_applied=_unread(records, "line_not_traceable",
                                                  "Not applied: this line's working could not be built."))
     try:
-        decided, outcome, figures = decisions.apply(trace, records, panel, context)
+        part = (context or {}).get("working_part")
+        before = _built(panel, part.line, part.context) if part is not None else None
+        if before is not None and context is not None:  # PRO-132: what is saved on the part calculated before keeps counting
+            decided, outcome, figures = two_parts.apply(trace, before, records, context)
+        else:
+            decided, outcome, figures = decisions.apply(trace, records, panel, context)
     except Exception as exc:  # noqa: BLE001 - the default working stands, every decision reported
         log.warning("calculation decisions failed: %s", type(exc).__name__)
         return Decided(default(line) if serialise else None, not_applied=_unread(

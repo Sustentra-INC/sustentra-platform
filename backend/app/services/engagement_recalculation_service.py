@@ -1995,7 +1995,7 @@ class EngagementRecalculationService:
             if source != DEFAULT_SOURCE_ID:
                 group = (str(self._line_of(record)), fuel, base, source)
                 if group not in line_hhv:
-                    line_hhv[group] = None if ef_source.hhv_is_ambiguous(
+                    line_hhv[group] = None if ef_source.hhv_is_anothers(
                         source, runs_on_line.get(group[0], ()), (fuel, base), decisions.get(group[0])
                     ) else stationary_trace.matching_hhv(
                         decisions.get(group[0]), source, fuel, base, on_line[group],

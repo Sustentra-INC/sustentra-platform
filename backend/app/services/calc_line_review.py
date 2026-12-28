@@ -44,7 +44,8 @@ from backend.app.services import review_field
 from backend.app.services.calc_trace import fugitive, steam
 from backend.app.services.calc_trace._line import normalise_unit
 from backend.app.services.calc_trace import stationary_unit as unit_choices
-from backend.app.services.calc_trace.decisions import not_decidable, operator_of
+from backend.app.services.calc_trace.decisions import MIXED_RUNS, not_decidable, operator_of
+from backend.app.services.ef_source import basis_of_decision
 from backend.app.services.request_service import Actor
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid
 from backend.app.services.workpaper_item_service import MAX_PAYLOAD_BYTES, _row, insert_item, payload_size
@@ -118,13 +119,15 @@ def component_gwp_set(item: Mapping[str, Any]) -> str | None:
 
 
 def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
-             choice: Mapping[str, Any] | None = None) -> str:
+             choice: Mapping[str, Any] | None = None, kept: list[str] | None = None) -> str:
     """What a recomputed decision replaces, as stored with it (compact JSON, so a revert restores it as text): the
     automatic value, its unit and factor source, and the line's grid region; for a choice, the default option. When
-    any of these is different when the decision is read, the decision is stale (``calc_trace/decisions``)."""
+    any of these is different when the decision is read, the decision is stale (``calc_trace/decisions``). A stationary
+    line's also says the ``part`` (fuel, unit) it is for, and a heat content what it ``kept`` (``kept_changes``)."""
 
+    part = {"part": trace["part"]} if trace.get("part") else {}  # PRO-132: of a line of several fuels or units
     if choice is not None:
-        found: dict[str, Any] = {"chosen": default_option(choice)}
+        found: dict[str, Any] = {"chosen": default_option(choice), **part}
         if str(choice.get("id", "")).startswith("equation:"):  # made once Eq. 2 could take the typical heat content
             found["eq2_typical_hhv"] = True
         return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
@@ -136,7 +139,27 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
              "source": str(citation)[:MAX_CITATION] if citation else None, "grid_region": grid.get("value")}
     if gwp_set := component_gwp_set(holder or {}):
         found["gwp_set"] = gwp_set
+    found |= {"part": trace["heat_part"]} if (holder or {}).get("id") == "hhv" and trace.get("heat_part") else part
+    if kept:
+        found["kept"] = kept
     return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
+
+
+def kept_changes(record: Mapping[str, Any], saved: Mapping[str, str]) -> list[str]:
+    """PRO-132: the changes a heat content saved now leaves counting on the calculated part of its line, of those that do
+    not say which part they are for (``saved``: stream -> when saved; all were saved before parts were stored). One made
+    while the line had no heat content can only be the calculated part's. One made while it had one can be the part's the
+    heat content is for: the heat content is then refused (``MIXED_RUNS``), and nothing is saved."""
+
+    decision = record.get("decision") or {}
+    if decision.get("status") in ("accepted", "edited"):  # only its value changes: what counts beside it stays
+        return list(basis_of_decision(record).get("kept") or [])
+    moves = sorted((m for m in record.get("history") or [] if isinstance(m, Mapping)), key=lambda m: str(m.get("at") or ""))
+    for at in saved.values():
+        last = next((m for m in reversed(moves) if str(m.get("at") or "") <= at), None)
+        if last is not None and (last.get("action") in ("accept", "edit") or last.get("restored") == "previous"):
+            raise Refused("mixed_line", f"Not applied: {MIXED_RUNS}.")
+    return sorted(saved)
 
 
 # --- streams and keys ------------------------------------------------------------------------------

@@ -299,11 +299,12 @@ def _heat_inputs(heat: dict[str, Any], shape: Shape, context: dict[str, Any]) ->
     out = {"hhv": _waiting_heat_content(heat["issue"], unit)}
     keys = {"CO2": "co2_kg_per_mmbtu", "CH4": "ch4_g_per_mmbtu", "N2O": "n2o_g_per_mmbtu"}
     row = shape.row or {}
+    cited = emission_factor_source(str(context["ef_source"]["effective"]))
     for gas in GAS_LABEL:
         ef_id, gwp_id = f"ef.{gas}{heat['pos']}", f"gwp.{gas}{heat['pos']}"
         out[ef_id] = TraceInput(ef_id, f"{GAS_LABEL[gas]} emission factor", "reference", symbol=f"EF {gas}",
                                 recomputed=Side(float(row["per_energy"][keys[gas]]), ENERGY_UNIT[gas], "reference",
-                                                reference_source(_reference_cite(row, context))))
+                                                reference_source(cited.cite(row) if gas == "CO2" else cited.cite_ch4_n2o(row))))
         gwp = heat["gwp"][gas]
         value = float(gwp["value"])
         out[gwp_id] = TraceInput(gwp_id, f"{GAS_LABEL[gas]} global warming potential", "reference", symbol=f"GWP {gas}",

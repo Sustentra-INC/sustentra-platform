@@ -230,7 +230,11 @@ Choice `unit_conversion` (BE-11g): `option_id` is one of the trace's `unit_conve
 - Its choice `equation:<gas>` (with the tag on a line of several parts) is `eq_2`; `eq_1` is not available, with why.
 - Once entered, Step 2 converts to the unit the heat content is per, and `emissions.<gas>` reads activity × `hhv` × `ef` × `conversion`. The masses and totals are the calculator's. Where a reviewer changed `unit_conversion` itself, the working stays as calculated.
 - `POST .../inputs/hhv/recomputed`: another unit, 0, a negative number or text is `422`; a value outside the range is `409`. Nothing is saved. `revert` empties the line and its scope again.
-- A line has one heat content. When several of its parts need one, it has no `hhv` input and the message says to move the bills. One that was entered before stays with the part in its unit; if two fuels share that unit it is used for neither.
+- A line has one heat content. When several of its parts need one, it has no `hhv` input and the message says to move the bills. One that is already entered stays with the part it was entered for (its fuel and unit, stored with it); a second fuel in the same unit waits. One saved before the part was stored is still used for every fuel in its unit, as it was.
+- Saving a heat content on a mixed line fills only the part that lacked one. The changes already saved on the calculated part (`ef.*`, `gwp.*`, `activity.total`, one record's value or `operator`, `unit_conversion`, `share`) stay in `decisions.applied` and give that part the same figures as before; `revert` of the heat content gives the line back as it was. The `share` is the whole line's, so it also applies to the part just filled.
+- As on any mixed line, no new change is taken while every part is calculated: `409 mixed_line`, and the inputs read `decidable: false`.
+- `409 mixed_line` on the heat content itself, with nothing saved: the line has a change that does not say its part (`ef.*`, `gwp.*`, `activity.total` as a whole, `unit_conversion` or an equation, saved before the part was stored) and was made while a heat content was saved on the line, so it can be either part's. Reverting that change, or moving the bills to their own line, lets the heat content be saved.
+- A change made for the part that now waits is not used for the other one: it is in `decisions.not_applied` as `line_mixes_runs`.
 
 The same ids on any other panel keep their old rules (`unit_conversion` and `ef2.*` are `decidable: false` there). The `company` side of every input was and is editable (it is never counted).
 

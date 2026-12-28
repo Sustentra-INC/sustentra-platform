@@ -44,6 +44,7 @@ from backend.app.services import calc_line_review as rules
 from backend.app.services import category_lock, comment_service, recalculation_lines
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
+from backend.app.services.ef_source import HHV_STREAM
 from backend.app.services.request_service import actor_of
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid, status_of
 
@@ -152,13 +153,33 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
             raise HTTPException(status_code=404, detail="That input is not on this line. Reload the page.")
         assert side is not None
         item, row = found
+        kept = (rules.kept_changes(record, trace.get("saved_changes") or {})
+                if target_id == "hhv" and side == "recomputed" and action in ("accept", "edit") else None)
         return rules.decide_input(record, item, row, side, action, value=inputs.get("value"),
                                   unit=inputs.get("unit"), reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
-                                  basis=rules.basis_of(trace, row if row is not None else item),
+                                  basis=rules.basis_of(trace, row if row is not None else item, kept=kept),
                                   panel=str(trace.get("panel") or "") or None, switched=switched)
 
     return make
+
+
+async def _refused(db: AsyncSession, user: CurrentUser, engagement: dict[str, Any], result: dict[str, Any],
+                   others: list[dict[str, Any]], event: dict[str, Any]) -> dict[str, Any] | None:
+    """Why the working would not take the decision ``event``, or None. A heat content also decides which records the category
+    counts, and the run that checks it counted them without it: when the line has other changes (PRO-132) and that is why
+    they could not be worked in, it is checked again on a run with the heat content in place, as if stored."""
+
+    def found(run: dict[str, Any]) -> dict[str, Any] | None:
+        line = next((ln for ln in run.get("calculation_lines", []) if ln.get("key") == event["line_key"]), None)
+        return next((n for n in ((line or {}).get("decisions") or {}).get("not_applied", []) if n.get("target")
+                     == event["target"] and n.get("id") == event["target_id"] and n.get("side") == event["side"]), None)
+
+    refused = found(result)
+    if refused is not None and event["stream"] == HHV_STREAM and refused.get("reason") in (
+            "category_does_not_add_up", "could_not_apply"):
+        refused = found(await recalculation_api.run_recalculation(db, engagement, user, line_decisions=[*others, event]))
+    return refused
 
 
 async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], db: AsyncSession, *, line_key: str,
@@ -196,9 +217,9 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
     updated = proposal.record
     assert updated is not None
     if action in ("accept", "edit", "choose") and side != "company":
-        line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
-        refused = next((n for n in ((line or {}).get("decisions") or {}).get("not_applied", [])
-                        if n.get("target") == target and n.get("id") == target_id and n.get("side") == side), None)
+        refused = await _refused(db, user, engagement, result, others, {
+            "line_key": line_key, "stream": stream, "target": target, "target_id": target_id, "side": side,
+            "seq": (int(stored["seq"]) if stored else 0) + 1, "record": updated})
         # a component GWP waiting for the refrigerant's other lines is saved: each line is decided on its own
         if refused is not None and refused.get("reason") != "gwp_waits_for_other_lines":
             raise _Refused(CODES.get(str(refused.get("reason")), "not_counted"), str(refused.get("message")))
@@ -438,10 +459,9 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
         updated = proposal.record
         assert updated is not None
         if change.action in ("accept", "edit", "choose") and side != "company":
-            line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
-            refused = next((n for n in ((line or {}).get("decisions") or {}).get("not_applied", [])
-                            if n.get("target") == change.target and n.get("id") == target_id
-                            and n.get("side") == side), None)
+            refused = await _refused(db, user, engagement, result, others, {
+                "line_key": line_key, "stream": stream, "target": change.target, "target_id": target_id, "side": side,
+                "seq": (int(stored["seq"]) if stored else 0) + 1, "record": updated})
             if refused is not None:
                 raise _Refused(CODES.get(str(refused.get("reason")), "not_counted"), str(refused.get("message")))
         event = {"line_key": line_key, "stream": stream, "target": change.target, "target_id": target_id, "side": side,

@@ -15,7 +15,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.app.services import ef_source
 from backend.tests.api.conftest import ORG_A
 from backend.tests.api.test_calculation_line_review import BASE, Rows, rows  # noqa: F401 - the fixtures
 from backend.tests.api.test_ef_source_choice import CFR, LINES, accepted, add_fuel, stationary
@@ -149,19 +148,6 @@ def test_several_parts_that_need_one_have_no_box_and_say_to_move_the_bills(subpa
         assert scope1 is None and "hhv" not in shown["trace"]["inputs"] and shown["trace"]["steps"] == []
         assert "to their own calculation line" in shown["trace"]["blocking"][0]["message"]
         assert _enter(client, line["key"], 0.138).status_code in (404, 409, 422) and rows.events == []
-
-
-def test_one_heat_content_is_never_used_for_two_fuels(subpart_c: FakeStore, rows: Rows) -> None:  # noqa: F811
-    """A second fuel in the same unit reaches a line that has a heat content: it is the first fuel's, so the line waits."""
-
-    records = {"input|hhv|recomputed": {"decision": {"status": "edited", "value": 0.138, "unit": "MMBtu/gal"}}}
-    both = [(OIL, "gal"), ("Kerosene", "gal")]
-    assert ef_source.heat_run(CFR, both[:1], records) == both[0] and ef_source.heat_run(CFR, both, records) is None
-    assert ef_source.hhv_is_ambiguous(CFR, both, both[0], records)
-    assert not ef_source.hhv_is_ambiguous(CFR, [both[0], (OIL, "MMBtu")], both[0], records)
-    # gallons and short tons: the one entered says which part it is for
-    assert ef_source.heat_run(CFR, [both[0], ("Bituminous", "short_ton")], records) == both[0]
-    assert ef_source.heat_run(CFR, [both[0], ("Bituminous", "short_ton")], None) is None
 
 
 def test_biomass_co2_has_no_gwp_box_while_it_waits(subpart_c: FakeStore, rows: Rows) -> None:  # noqa: F811
