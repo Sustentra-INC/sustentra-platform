@@ -457,6 +457,19 @@ describe("the Evidence tree", () => {
     );
   });
 
+  it("PRO-55: with no facility list, the window's button opens Methodology review and says so", async () => {
+    const onOpenMethodology = vi.fn();
+    render(<Harness engagement={{ ...ENGAGEMENT, facilities: [] }} onOpenMethodology={onOpenMethodology} />);
+    await expandAll();
+    const category = screen.getByText("Purchased energy").closest("section") as HTMLElement;
+    fireEvent.click(within(category).getByRole("button", { name: "New fuel" }));
+    const dialog = screen.getByRole("dialog", { name: "New fuel" });
+    expect(dialog).toHaveTextContent("Accept the company's facility list in Methodology review first");
+    expect(within(dialog).queryByRole("button", { name: "Open Engagement setup" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open Methodology review" }));
+    expect(onOpenMethodology).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the server's message when a line is refused", async () => {
     const onCreateLine = vi.fn().mockRejectedValue(new ApiError(422, "The system already creates this line.", null, null));
     render(<Harness onCreateLine={onCreateLine} />);

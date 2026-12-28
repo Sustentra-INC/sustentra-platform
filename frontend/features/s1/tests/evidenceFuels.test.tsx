@@ -24,7 +24,7 @@ import type { EngagementConfig } from "../types";
 /** MVP-145: rename and delete a fuel (Level 2) on the Evidence tree. */
 const ENG = "eng-1";
 const TREE_PATH = `/engagements/${ENG}/evidence-tree`;
-const SYSTEM_TIP = "Created by the system from your Setup; can't be deleted.";
+const SYSTEM_TIP = "Created by the system; can't be deleted.";
 
 const counts = (documents: number): TreeCounts => ({ documents, values: documents * 4, accepted: documents * 2, to_review: documents * 2, issues: 0, pct_accepted: 50 });
 
@@ -159,7 +159,7 @@ describe("a fuel's row menu", () => {
     expect(hint).not.toBeNull();
     expect(menu).toContainElement(hint);
     expect(hint).toBeVisible();
-    expect(hint).toHaveTextContent("Created by the system from your Setup; can't be deleted");
+    expect(hint).toHaveTextContent("Created by the system; can't be deleted");
     fireEvent.click(remove);
     expect(screen.getByRole("menu")).toBeInTheDocument(); // never closes silently
     expect(hint).toBeVisible();

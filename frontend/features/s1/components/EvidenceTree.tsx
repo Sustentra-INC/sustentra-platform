@@ -109,7 +109,6 @@ export interface EvidenceTreeProps {
   hasRequest?: (documentId: string) => boolean;
   onOpenRequests?: () => void;
   onOpenSchedule: (lineKey: string) => void;
-  onOpenSetup?: () => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
   onOpenMethodology?: () => void;
   /** Saves one move of one placement; rejects with the reason when it did not save. */
@@ -750,7 +749,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                 {
                   label: "Delete",
                   action: () => openDeleteFuel(category, l2),
-                  unavailable: l2.created_by_user ? undefined : "Created by the system from your Setup; can't be deleted.",
+                  unavailable: l2.created_by_user ? undefined : "Created by the system; can't be deleted.",
                 },
               ]}
             />
@@ -1161,7 +1160,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           dialog={dialog}
           tree={tree}
           engagement={engagement}
-          onOpenSetup={props.onOpenSetup}
+          onOpenMethodology={props.onOpenMethodology}
           onError={onError}
           onCancel={() => setDialog(null)}
           onCreate={async (entry) => {
@@ -1763,7 +1762,7 @@ function NewLineDialog({
   dialog,
   tree,
   engagement,
-  onOpenSetup,
+  onOpenMethodology,
   onError,
   onCancel,
   onCreate,
@@ -1771,7 +1770,7 @@ function NewLineDialog({
   dialog: Extract<Dialog, { kind: "newLine" | "newFuel" }>;
   tree: EvidenceTreeData;
   engagement: EngagementConfig;
-  onOpenSetup?: () => void;
+  onOpenMethodology?: () => void;
   onError: OnError;
   onCancel: () => void;
   onCreate: (entry: EvidenceLineSetting, isFuel: boolean) => Promise<void>;
@@ -1812,9 +1811,9 @@ function NewLineDialog({
           Accept the company&apos;s facility list in Methodology review first, then add the line.
         </p>
         <div className="s1-modal__actions">
-          {onOpenSetup ? (
-            <button className="s1-button s1-button--pri" type="button" onClick={onOpenSetup}>
-              Open Engagement setup
+          {onOpenMethodology ? (
+            <button className="s1-button s1-button--pri" type="button" onClick={onOpenMethodology}>
+              Open Methodology review
             </button>
           ) : null}
           <button className="s1-button" type="button" onClick={onCancel}>

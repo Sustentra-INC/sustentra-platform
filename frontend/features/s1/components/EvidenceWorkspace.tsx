@@ -107,7 +107,6 @@ interface EvidenceWorkspaceProps {
   onEvidenceChange: (updater: (cur: EvidenceItem[]) => EvidenceItem[]) => void;
   onOpenExtraction: (documentId: string, lineKey?: string) => void;
   onOpenRequests?: () => void;
-  onOpenSetup?: () => void;
   onOpenMethodology?: () => void;
   onUploadFiles?: (pick: UploadPick) => void;
   /** Opens the upload pop-up. */
@@ -151,7 +150,6 @@ export function EvidenceWorkspace({
   onEvidenceChange,
   onOpenExtraction,
   onOpenRequests,
-  onOpenSetup,
   onOpenMethodology,
   onUploadFiles,
   onOpenUpload,
@@ -681,7 +679,6 @@ export function EvidenceWorkspace({
               }}
               hasRequest={(documentId) => latestAsk(asks, documentId) !== null}
               onOpenRequests={openRequests}
-              onOpenSetup={onOpenSetup}
               onOpenMethodology={onOpenMethodology}
               writesEnabled={writesEnabled}
             />
