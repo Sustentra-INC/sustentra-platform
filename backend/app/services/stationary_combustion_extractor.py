@@ -823,9 +823,51 @@ def with_blank_rows(records: Sequence[Any]) -> list[Any]:
 # pointer elsewhere ("see note 3"). Read as a number it would be a guess.
 _BROKEN_FIGURE_RE = re.compile(r"\s*[\d.,]+(?:\s+[\d.,]+)+\s*")
 _POINTER_RE = re.compile(r"\s*(?:see|refer)\b", re.IGNORECASE)
-# A dated line under a table that is about money ("Payment received"), not a reading with its quantity left out.
-_MONEY_LINE_RE = re.compile(r"\b(?:payments?|paid|balance|amount due|total due)\b", re.IGNORECASE)
+# A dated line under a table that is about money ("Payment received", "Late fee"), not a reading with its quantity left out.
+_MONEY_LINE_RE = re.compile(r"\b(?:payments?|paid|balance|amount due|total due|credits?|adjust\w*|fees?|late|"
+                            r"refunds?|deposits?|interest|tax(?:es)?)\b", re.IGNORECASE)
 _NEXT_PERIOD_DAYS = 100  # a last row with no quantity is the table's own when it is no more than a quarter on
+
+
+class _TableShape:
+    """What the rows read so far look like. Once a row with no quantity has been passed over, reading goes on only to
+    rows that look the same: a caption, another table, last year's rows or a yearly figure ends it, as a blank did."""
+
+    def __init__(self) -> None:
+        self.cells: dict[int, str] | None = None  # column -> "date" or "text", as every row so far fills it
+        self.words: set[str] = set()  # their text cells
+        self.spans: dict[tuple[str, ...], list[tuple[str, str]]] = {}  # the periods each site or meter already has
+        self.starts: list[str] = []  # the first day of each row, in file order
+        self.fuel_named = True  # every row's fuel cell names a fuel
+
+    def descending(self) -> bool:
+        return len(self.starts) > 1 and self.starts[1] < self.starts[0]
+
+
+def _kind(text: str) -> str:
+    text = text.strip()
+    if parse_date(text) is not None or _whole_month(text):
+        return "date"
+    return "number" if parse_number(text) is not None else "text"
+
+
+def _only_a_date(text: str) -> tuple[str, str] | None:
+    """(first day, last day) when the cell holds nothing but a date, a month or a range of two dates."""
+
+    text = text.strip()
+    if month := _whole_month(text):
+        return month[0], month[1]
+    short = _SHORT_RANGE_RE.fullmatch(text)
+    if short is not None:
+        return _short_range(short)
+    found: list[str] = []
+    for part in re.split(r"\s+(?:to|through|thru|-)\s+|\s*[–—]\s*", text, flags=re.IGNORECASE):
+        part = re.sub(r"[ T]00:00(?::00)?$", "", part.strip())
+        hit = parse_date(part)
+        if hit is None or hit[1] != 0 or hit[2] != len(part):
+            return None
+        found.append(hit[0])
+    return (found[0], found[-1]) if len(found) <= 2 else None
 
 
 @dataclass
@@ -4023,52 +4065,98 @@ class StationaryCombustionExtractor:
         return (re.search(r"[A-Za-z]", label.text) is not None
                 and re.fullmatch(r"[-(]?[$€£]\s?[\d,]+(?:\.\d+)?\)?", amount.text.strip()) is not None)
 
-    def _row_day(self, assigned: dict[int, Cell], columns: dict[str, int], document_year: int | None) -> str | None:
-        """The row's first day, when every date cell it fills in the table's date columns reads as a date or a month."""
+    def _row_span(self, assigned: dict[int, Cell], columns: dict[str, int],
+                  document_year: int | None) -> tuple[str, str] | None:
+        """The days the row covers, when every date cell it fills in the table's date columns holds only a date, a
+        month or a range."""
 
-        found: list[str] = []
         at = [(key, columns[key]) for key in ("start", "range", "date", "label_period", "end") if key in columns]
         if not at and columns["quantity"] != 0:  # "Month | Usage | Cost": no date column is named, the months lead the rows
             first = assigned.get(0)
-            return month[0] if first is not None and (month := _whole_month(first.text)) else None
+            return (month[0], month[1]) if first is not None and (month := _whole_month(first.text)) else None
+        found: list[str] = []
         for key, index in at:
             cell = assigned.get(index)
             if cell is None or not cell.text.strip():
                 continue
-            day = parse_date(cell.text)
-            month = _whole_month(cell.text)
-            period = self._period_of_label(cell.text, document_year) if key == "label_period" else None
-            if isinstance(period, tuple):
-                found.append(period[0])
-            elif day is not None or month:
-                found.append(day[0] if day is not None else month[0])
-            else:
+            span = _only_a_date(cell.text)
+            if span is None and key == "label_period":
+                period = self._period_of_label(cell.text, document_year)
+                span = period if isinstance(period, tuple) else None
+            if span is None:
                 return None
-        return found[0] if found else None
+            found.extend(span)
+        return (min(found), max(found)) if found else None
 
-    def _last_quantity_row(self, rows: Sequence[Row], header_cells: Sequence[Cell], columns: dict[str, int],
-                           document_year: int | None) -> int:
-        """The position of the last dated row with a quantity under these columns; -1 when there is none."""
+    @staticmethod
+    def _row_identity(assigned: dict[int, Cell], columns: dict[str, int]) -> tuple[str, ...]:
+        return tuple(_norm(assigned[columns[k]].text) if k in columns and columns[k] in assigned else ""
+                     for k in ("site", "meter", "id", "product"))
 
-        for position in range(len(rows) - 1, -1, -1):
-            assigned = self._assign_columns(rows[position], header_cells)
-            qty = assigned.get(columns["quantity"])
-            if (qty is not None and parse_number(qty.text, quantity=True) is not None
-                    and self._row_day(assigned, columns, document_year) is not None):
-                return position
-        return -1
+    def _quarter_row(self, assigned: dict[int, Cell], columns: dict[str, int]) -> bool:
+        """A quarter's subtotal among labelled months: it repeats their days and is no row of its own."""
 
-    def _is_row_without_quantity(self, row: Row, assigned: dict[int, Cell], header_cells: Sequence[Cell],
-                                 columns: dict[str, int], document_year: int | None,
-                                 previous: UsageRecord | None, followed: Callable[[], bool]) -> bool:
-        """Whether ``row``, with no quantity to read, is still a row of this table: it is dated in the table's date
-        columns, holds no money and no figure in another quantity column, and either a dated row with a quantity
-        follows it, or it is the next period after the row read before it (the table's last row)."""
+        if "label_period" not in columns:  # only there are quarter rows dropped again after the read
+            return False
+        first = assigned.get(0)
+        return first is not None and self._QUARTER_LABEL.match(" ".join(first.text.split())) is not None
 
-        day = self._row_day(assigned, columns, document_year)
+    def _add_to_shape(self, shape: _TableShape, assigned: dict[int, Cell], columns: dict[str, int],
+                      document_year: int | None) -> None:
+        if self._quarter_row(assigned, columns):
+            return
+        skip = {columns["quantity"], columns.get("unit")}
+        here = {i: kind for i, c in assigned.items()
+                if i not in skip and c.text.strip() and (kind := _kind(c.text)) != "number"}
+        shape.cells = here if shape.cells is None else {i: k for i, k in shape.cells.items() if here.get(i) == k}
+        shape.words.update(_norm(c.text) for c in assigned.values())
+        if "product" in columns and (cell := assigned.get(columns["product"])) is not None:
+            shape.fuel_named = shape.fuel_named and self._fuel(cell.text) is not None
+        span = self._row_span(assigned, columns, document_year)
+        if span is not None:
+            shape.spans.setdefault(self._row_identity(assigned, columns), []).append(span)
+            shape.starts.append(span[0])
+
+    def _same_shape(self, shape: _TableShape, assigned: dict[int, Cell], columns: dict[str, int],
+                    document_year: int | None) -> tuple[str, str] | None:
+        """The row's days when it is one more row of the table read so far: its date cells hold only dates, it fills
+        what the others fill, it is no line about money, and it repeats no period and goes back no year. A quarter's
+        subtotal among months passes too, with no days of its own."""
+
+        if shape.cells is not None and self._quarter_row(assigned, columns):
+            return "", ""
+        span = self._row_span(assigned, columns, document_year)
+        if span is None:
+            return None
+        if any(i != columns["quantity"] and (m := _MONEY_LINE_RE.search(c.text)) and _norm(c.text) not in shape.words
+               for i, c in assigned.items()):
+            return None
+        for i, kind in (shape.cells or {}).items():
+            if i not in assigned or not assigned[i].text.strip() or _kind(assigned[i].text) != kind:
+                return None
+        if (shape.fuel_named and shape.cells is not None and "product" in columns
+                and (cell := assigned.get(columns["product"])) is not None and cell.text.strip()
+                and self._fuel(cell.text) is None):
+            return None
+        if any(span[0] <= end and start <= span[1]
+               for start, end in shape.spans.get(self._row_identity(assigned, columns), ())):
+            return None
+        if shape.starts:
+            year, last = span[0][:4], shape.starts[-1][:4]
+            if (year > last) if shape.descending() else (year < last):
+                return None
+        return span
+
+    def _is_row_without_quantity(self, rows: Sequence[Row], position: int, row: Row, assigned: dict[int, Cell],
+                                 header_cells: Sequence[Cell], columns: dict[str, int], document_year: int | None,
+                                 shape: _TableShape) -> bool:
+        """Whether ``row``, with no quantity to read, is still a row of this table: its quantity cell is empty or an
+        unreadable mark, it has the shape of the rows read so far, holds no money and no figure in another quantity
+        column, and either a row of that shape with a quantity follows it, or it is the period after the last row."""
+
+        span = self._same_shape(shape, assigned, columns, document_year)
         qty = assigned.get(columns["quantity"])
-        if (day is None or any(_MONEY_LINE_RE.search(c.text) for c in row.cells)
-                or (qty is not None and re.search(r"[$€£]", qty.text))):
+        if not span or not span[0] or (qty is not None and (re.search(r"[$€£]", qty.text) or len(qty.text.split()) > 3)):
             return False
         if any(index != columns["quantity"] and cell.text.strip() and parse_number(cell.text) is not None
                and index < len(header_cells) and self._quantity_header_score(_norm(header_cells[index].text)) > 0
@@ -4077,12 +4165,24 @@ class StationaryCombustionExtractor:
         unit = assigned.get(columns["unit"]) if "unit" in columns else None
         if unit is not None and unit.text.strip() and self._canonical_unit(unit.text) is None:
             return False
-        if followed():
-            return True
-        if previous is None or previous.quantity.row is None or (qty is not None and len(qty.text.split()) > 3):
+        ahead = copy.deepcopy(shape)
+        self._add_to_shape(ahead, assigned, columns, document_year)
+        header = [_norm(c.text) for c in header_cells]
+        for later in rows[position:]:
+            cells = self._assign_columns(later, header_cells)
+            if [_norm(c.text) for c in later.cells] == header or self._total_label_at(later, list(cells.values())) is not None:
+                continue
+            if self._same_shape(ahead, cells, columns, document_year) is None:
+                break
+            figure = cells.get(columns["quantity"])
+            if "tou_sum" in columns or (figure is not None and parse_number(figure.text, quantity=True) is not None):
+                return True
+            self._add_to_shape(ahead, cells, columns, document_year)
+        same = shape.spans.get(self._row_identity(assigned, columns))
+        if not same:
             return False
-        before = self._row_day(self._assign_columns(previous.quantity.row, header_cells), columns, document_year)
-        return before is not None and 0 < abs((date.fromisoformat(day) - date.fromisoformat(before)).days) <= _NEXT_PERIOD_DAYS
+        step = (date.fromisoformat(span[0]) - date.fromisoformat(same[-1][0])).days
+        return 0 < (-step if shape.descending() else step) <= _NEXT_PERIOD_DAYS
 
     def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
@@ -4100,9 +4200,9 @@ class StationaryCombustionExtractor:
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
         blank: list[UsageRecord] = []  # rows with no quantity, until a read row follows them
-        last_read: UsageRecord | None = None  # the row read last, with or without a quantity
+        shape = _TableShape()  # what the rows read so far look like
+        passed_blank = False
         leading_skips = 0
-        last_quantity_row: int | None = None  # worked out once, when a row with no quantity first asks
         after_total = False
         skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
@@ -4173,6 +4273,8 @@ class StationaryCombustionExtractor:
             if not records and leading_skips < _LEADING_FLAT_LINES and self._flat_charge_line(row):
                 leading_skips += 1  # "Demand Charge ... $3,950.00": a flat charge listed before the first usage line
                 continue
+            if passed_blank and self._same_shape(shape, assigned, columns, document_year) is None:
+                break  # past a row with no quantity, only a row like the ones before it is read
             qty_cell = assigned.get(columns["quantity"])
             number = parse_number(qty_cell.text, quantity=True) if qty_cell is not None else None
             qty_cells = [qty_cell] if qty_cell is not None else []
@@ -4211,10 +4313,8 @@ class StationaryCombustionExtractor:
                                and _SPACE_GROUPED_RE.fullmatch(qty_cell.text) is None)))
             no_quantity = False
             if not self.SKIP_QUANTITYLESS_DATED_ROWS and (qty_cell is None or number is None or broken):
-                if last_quantity_row is None:
-                    last_quantity_row = self._last_quantity_row(rows, header_cells, columns, document_year)
-                no_quantity = self._is_row_without_quantity(row, assigned, header_cells, columns, document_year,
-                                                            last_read, lambda: last_quantity_row >= position)
+                no_quantity = self._is_row_without_quantity(rows, position, row, assigned, header_cells, columns,
+                                                            document_year, shape)
             if no_quantity:
                 number, qty_cells = (0.0, ""), []  # no figure: the empty text reads as no number, never as 0
             elif qty_cell is None or number is None:
@@ -4287,8 +4387,9 @@ class StationaryCombustionExtractor:
                 record.extra["meter"] = Located(meter, [meter_cell], row, CONF_TABLE,
                                                 context=self._row_context(header_row, row))
             self._row_dates(record, row, assigned, columns, header_row, document_year)
-            last_read = record
+            self._add_to_shape(shape, assigned, columns, document_year)
             if no_quantity:
+                passed_blank = True
                 blank.append(record)
                 continue
             record.blank_before, blank = tuple(blank), []

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
+
+import pytest
 
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
 
@@ -378,3 +381,19 @@ def test_cross_year_and_outside_period_carry_a_summary() -> None:
     assert cross["summary"] == "14 of 31 days in the period"
     outside = next(f for f in findings if f["trigger"] == "outside_period")
     assert outside["summary"] == "1 Mar – 31 Mar"
+
+
+@pytest.mark.parametrize("category", ["natural_gas", "purchased_electricity", "purchased_steam"])
+@pytest.mark.parametrize("june", [{"amounts": (None,)}, {"rejected": True}], ids=["left empty", "rejected"])
+def test_a_month_without_a_quantity_that_counts_is_not_covered(category: str, june: dict) -> None:
+    year = [replace(r, category=category) for r in monthly("BILLS", list(range(1, 13)))]
+    year[5] = replace(year[5], **june)
+    found = run_checks(year, YEAR)
+    assert [f["detail"]["missing_months"] for f in found if f["trigger"] == "missing_month"] == [["Jun 2025"]]
+
+
+def test_a_year_of_empty_records_is_missing_every_month_and_a_zero_covers_its_month() -> None:
+    year = monthly("BILLS", list(range(1, 13)))
+    empty = run_checks([replace(r, amounts=(None,)) for r in year], YEAR)
+    assert len(next(f for f in empty if f["trigger"] == "missing_month")["detail"]["missing_months"]) == 12
+    assert "missing_month" not in [f["trigger"] for f in run_checks([replace(r, amounts=(0.0,)) for r in year], YEAR)]
