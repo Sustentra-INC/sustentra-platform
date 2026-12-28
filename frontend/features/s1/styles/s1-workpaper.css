@@ -3205,6 +3205,9 @@ html, body { margin: 0; padding: 0; }
 .s1-reqtree-toggle[aria-expanded="true"] .s1-et-caret { transform: rotate(90deg); color: var(--accent); }
 .s1-reqtree-name { font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--ink); }
 .s1-reqtree-name--line { font-weight: var(--weight-regular); }
+/* A scope that holds a request of its own has a row to fold: ranked as the Scope heading. */
+.s1-reqtree-name--scope { font-size: var(--text-title); }
+.s1-cr-reqs .s1-reqtree tr.s1-reqtree-scope:not(.is-drop) td { background: var(--sf-sunken); }
 .s1-reqtree-name--strong { font-weight: var(--weight-strong); color: var(--ink); }
 .s1-reqtree-count { font-size: var(--text-base); }
 .s1-reqtree-group.is-drop td { background: var(--accent-soft); box-shadow: inset 0 var(--hairline-width) 0 var(--accent-line); }
@@ -4811,7 +4814,7 @@ th .s1-cp-unit { white-space: nowrap; }
 /* What scrolls up under the counts header fades out before it reaches the edge, so a line of Accept all's reasons is
    never sliced through. At rest the fade lies over the space above the first file row. */
 .s1-xr-values:has(.s1-xr-acceptall) .s1-xr-vhead::after {
-  content: ""; position: absolute; top: 100%; left: 0; right: 0; height: var(--xr-fade); pointer-events: none;
+  content: ""; position: absolute; top: calc(100% + var(--hairline-width)); left: 0; right: 0; height: var(--xr-fade); pointer-events: none;
   background: linear-gradient(var(--sf-card) 40%, transparent);
 }
 .s1-xr-values { --xr-fade: 1.5rem; }
