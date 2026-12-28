@@ -60,3 +60,24 @@ describe("a scope with nothing calculated (PRO-130)", () => {
     expect(new Set(cells)).toEqual(new Set(["Not available"]));
   });
 });
+
+describe("a category with nothing reported and nothing calculated", () => {
+  it("shows the input it waits for, on its own row", async () => {
+    // The message sends the reviewer to "the inputs on the Fugitive emissions row": they have to be there.
+    const result = structuredClone(liveExample) as unknown as Recalculation;
+    for (const [key, node] of Object.entries(result.rollup!.nodes))
+      if (key.startsWith("fugitive")) Object.assign(node, { co2e_t: null, status: "not_available", missing: [{ source: "fugitive_refrigerants", reason: "awaiting_inputs" }] });
+    for (const out of result.rollup!.final_outputs)
+      if (out.key.startsWith("fugitive")) Object.assign(out, { reported: null, recalculated: null, status: "no_evidence", reason: "awaiting_inputs" });
+    result.categories.fugitive_refrigerants = null;
+    result.needs_input = [{ kind: "refrigerant_gwp", key: "R-9999", message: "R-9999 has no GWP." } as (typeof result.needs_input)[number]];
+    server.result = result;
+    const engagement = { ...engagementConfig, engagementId: result.engagement_id };
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<BackendVerificationResults engagement={engagement} store={store} onSaveInputs={async () => {}} onError={() => false} />);
+    const row = (await screen.findAllByText("Fugitive emissions")).map((e) => e.closest("tr")).find(Boolean)!;
+    expect(row.className).toContain("is-unreported");
+    expect(within(row).getByRole("button", { name: /1 input needed/i })).toBeTruthy();
+    expect(screen.getByLabelText("GWP of R-9999")).toBeTruthy();
+  });
+});
