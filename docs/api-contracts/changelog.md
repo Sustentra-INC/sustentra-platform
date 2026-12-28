@@ -1,5 +1,15 @@
 # Changelog
 
+## Where a usage table ends, and quarter and year rows beside their months (28 Dec 2026, PRO-137)
+
+No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
+
+- Fixed: a quarter, half-year or year row beside its months was counted again (monthly table with a cost column, gas, electricity and steam). It is left out when two or more of its months are listed, and read when they are not. A dated line spanning months that are each listed is left out only when it adds up to them.
+- Under a passed-over Total, a dated line about money is no longer read as usage. A line that cannot be told apart (a credit, an adjustment, a negative figure, a date with nothing else) is a record with an empty quantity.
+- Tables with no dates ("Meter, Usage", "Site, kWh") read past a blank when a row of the same shape follows; that row is a record with an empty quantity.
+- A blank quarter in a table of quarters no longer ends it, and a blank month in a "Month, Usage" table is a record with an empty quantity.
+- A document already read keeps what is stored. It changes only when someone reads it again.
+
 ## A usage row with no quantity no longer ends the table (28 Dec 2026)
 
 No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
