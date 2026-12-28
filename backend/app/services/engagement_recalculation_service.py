@@ -50,7 +50,8 @@ from backend.app.services import line_fuel
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
 from backend.app.services import (
-    category_lock, consolidation_basis, evidence_cache, line_totals, partly_read, recalculation_lines, share_totals,
+    category_lock, consolidation_basis, evidence_cache, line_plan, line_totals, partly_read, recalculation_lines, share_totals,
+    vehicle_data,
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
@@ -689,6 +690,15 @@ def record_key_of(record: ReviewedRecord) -> str:
     return f"{record.document_id}:{0 if record.record_index is None else record.record_index}"
 
 
+def _as_taken(part: ReviewedRecord) -> ReviewedRecord:
+    """A record inside a document's accepted total with its values as that Accept took them: what stood on it, rejected
+    values aside."""
+
+    return replace(part, fields={
+        name: f if f.status in REVIEWED or f.status in NOT_FOR_PLACEMENT else replace(f, status="accepted", value=f.extracted)
+        for name, f in part.fields.items()})
+
+
 def company_dimension(inputs: RecalculationInputs, line_key: str | None) -> str | None:
     """The dimension of the unit a line's company counts in (``company_units``, else its reported activity's unit),
     None when neither names one Sustentra reads."""
@@ -940,8 +950,10 @@ class EngagementRecalculationService:
             inputs.reported, inputs.reported_units, figures,
             reported_totals.period_years(period[0], period[1]))
         inputs.reported, inputs.reported_units = reported, reported_units
-        placed, set_aside = self._apply_decisions(self.reviewed_records(
-            engagement_id, can_see, reads, dt.Placing.of(engagement, decisions, lambda: self.reference)), decisions)
+        placing = dt.Placing.of(engagement, decisions, lambda: self.reference)
+        plan = placing.plan or line_plan.LinePlan()  # read once: every step of one calculation uses the same plan
+        placed, set_aside = self._apply_decisions(
+            self.reviewed_records(engagement_id, can_see, reads, placing), decisions)
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))
@@ -961,7 +973,7 @@ class EngagementRecalculationService:
         held: list[ReviewedRecord] = []
         try:
             filing = recalculation_lines.file_records(self.reference, placed, inputs, settings, decisions,
-                                                      self._facilities, self._company)
+                                                      self._facilities, self._company, plan)
             if locked:
                 in_locked = [r for r in placed if category_lock.category_of_target(
                     getattr(filing.slot_of.get(id(r)), "target", None)) in locked]
@@ -992,6 +1004,7 @@ class EngagementRecalculationService:
         overrides = {key: found for key, records_of in by_line.items()
                      if (found := ef_source.line_override(records_of)) is not None}
         self._filing = filing
+        self._kept_lines = plan.kept
         self._fuel_views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = {}  # B-11: each record's fuel type, worked out once (``_fuel_type``)
         self._fuel_choices = inputs.fuel_choices
         self._line_decisions = by_line
@@ -1155,7 +1168,7 @@ class EngagementRecalculationService:
             categories[f"{source}_location_based"] = location
             categories[f"{source}_market_based"] = market
         certificates: list[calc.Certificate] = []
-        if electricity and sum(f.consumption.value for f in electricity) <= 0:
+        if electricity and sum(f.consumption.value for f in electricity) + self._ledger.boundary_mwh <= 0:
             # every facility counted nets to 0 or below (a decision brought a line back with a negative net): no
             # figure, never an error
             needs_input.append({"kind": "negative_activity_total", "key": "electricity", "category": "purchased_electricity",
@@ -1170,8 +1183,15 @@ class EngagementRecalculationService:
                             for i, c in enumerate(inputs.certificates, start=1)]
             if "contractual" in locked:  # BE-14: contractual instruments are locked, so no certificate applies
                 certificates = []
-            categories["purchased_electricity_market_based"] = calc.electricity_market_based(
-                electricity, certificates, self.reference, gwp_set=inputs.gwp_set)
+            try:
+                categories["purchased_electricity_market_based"] = calc.electricity_market_based(
+                    electricity, certificates, self.reference, gwp_set=inputs.gwp_set,
+                    uncounted_mwh=self._ledger.boundary_mwh)
+            except calc.CalculationError as exc:  # no market-based figure and an open item, never the whole page
+                log.warning("market-based electricity failed: %s", type(exc).__name__)
+                needs_input.append({
+                    "kind": "calculation_line", "key": "electricity:market", "category": "purchased_electricity",
+                    "message": "Electricity: the market-based figure could not be calculated. Check the records."})
             # Which reviewed bills each facility's MWh came from, as for the fuel categories.
             facility_inputs = [{"fuel": f.facility, "unit": "MWh", "quantity": f.consumption.value,
                                 "documents": bills.get(f.facility, []), "grid_region": f.egrid_subregion,
@@ -1299,7 +1319,8 @@ class EngagementRecalculationService:
         # Steam and heat have a category only once something was worked. One whose records were all held for want of
         # a source or a factor still has to wait, so that no scope total is served without it.
         for source_key in {c for c, _ in [*ef_problems, *no_factor]}:
-            if source_key in ("purchased_steam", "purchased_heating"):
+            if source_key in ("purchased_steam", "purchased_heating") or (
+                    source_key == "purchased_electricity" and self._ledger.held_lines):
                 for side in ("location_based", "market_based"):
                     categories.setdefault(f"{source_key}_{side}", None)
         # a category holding a figure with no source (or no GWP) was not calculated: empty, never a part of a total
@@ -1402,6 +1423,8 @@ class EngagementRecalculationService:
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
+        vehicle_data.blank_unknown([*built.lines, *built.unplaced])  # PRO-97: no vehicle data, no CH4 or N2O
+        vehicle_data.blank_totals(response, categories)
         response["methodology_gate"] = {**gate.to_dict(), "categories": {
             k: {"reason": rollup.NO_FACTOR if k in lacking else methodology_gate.REASON,
                 "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v)}
@@ -1821,7 +1844,9 @@ class EngagementRecalculationService:
                         self.reference, self._ledger, placed, inputs, settings, decisions, materiality_tolerance(settings),
                         {}, self._facilities, self._company, filing, False, by_line, None)
                     figures = {str(item.line["key"]): item.figures.activity_total for item in probe.decided
-                               if item.family in ("stationary", "mobile", "electricity") and item.line.get("key")}
+                               if item.family in ("stationary", "mobile", "electricity") and item.line.get("key")
+                               # PRO-97: a Setup group's line can be worked with no record or decision of its own
+                               and not (item.family == "mobile" and str(item.line["key"]) not in by_line)}
                     # decisions decide: a line they bring above 0 has its figure back, one they bring to 0 or below
                     # loses it
                     bad = {key for key in bad if figures.get(key, 0.0) <= 0} | {
@@ -2223,6 +2248,7 @@ class EngagementRecalculationService:
                 })
         if not totals:
             return None
+        per_record = self._per_record_vehicles(totals, inputs, needs_input)
         fuels = []
         indexed_groups: dict[tuple[str, str], list[tuple[int, calc.VehicleGroup]]] = {}
         usable: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -2249,7 +2275,8 @@ class EngagementRecalculationService:
                     unusable = True
             if not on_source and unusable:
                 continue
-            indexed, group_flags = self._indexed_vehicle_groups(fuel, whole, inputs, needs_input)
+            indexed, group_flags = ([], []) if fuel.lower() in per_record else \
+                self._indexed_vehicle_groups(fuel, whole, inputs, needs_input)
             # each group's CH4 and N2O are on its own line's source (records of the fuel on another source or not)
             grouped: dict[str, list[tuple[int, calc.VehicleGroup]]] = {}
             for settings_index, vg in indexed:
@@ -2260,7 +2287,9 @@ class EngagementRecalculationService:
             for source, entry in on_source.items():
                 mine = grouped.get(source, [])
                 entry["flags"].update(group_flags)
-                item = self._mobile_fuel(fuel, base, source, entry, [vg for _, vg in mine])
+                own = vehicle_data.combined(g for c in entry.get("ledger", []) if c.per_record
+                                            for g in c.vehicles)
+                item = self._mobile_fuel(fuel, base, source, entry, own or [vg for _, vg in mine])
                 try:
                     calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
                 except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
@@ -2286,12 +2315,117 @@ class EngagementRecalculationService:
             line.flags.extend(sorted(entry["flags"]))
             if indexed_groups.get((fuel, base)):  # the fuel's groups may all sit on its other source's run
                 line.flags = [f for f in line.flags if f != "ch4_n2o_need_vehicle_groups"]
+            if fuel.lower() in per_record or any(c.per_record for c in entry.get("ledger", [])):
+                line.flags = [f for f in line.flags if f != "ch4_n2o_need_vehicle_groups"]
+                if any(c.per_record and c.lacks_data for c in entry.get("ledger", [])):
+                    line.flags.append(vehicle_data.SOME_MISSING)
         result.details["inputs"] = [{"fuel": fuel, "unit": base,
                                      **({"ef_source": source} if source != DEFAULT_SOURCE_ID else {}),
                                      **{k: v for k, v in e.items() if k not in ("flags", "ledger")}}
                                     for (fuel, base, source), e in totals.items()]
-        result.flags = sorted({*result.flags, *(f for line in result.lines for f in line.flags)})
+        # (the calculator's vehicle-group flag was taken off the lines above that do not need it: the category follows)
+        result.flags = sorted({*(f for f in result.flags if f != "ch4_n2o_need_vehicle_groups"),
+                               *(f for line in result.lines for f in line.flags)})
         return result
+
+    def _per_record_vehicles(self, totals: dict[tuple[str, str, str], dict[str, Any]], inputs: RecalculationInputs,
+                             needs_input: list[dict[str, Any]]) -> set[str]:
+        """PRO-97: the fuels (lower case) whose CH4 and N2O come from each record: those with a record on a line of the
+        company's documents. Their records' vehicle data is read onto their contributions, what is missing is asked for,
+        and a Setup vehicle group of such a fuel is named as not used."""
+
+        filing: recalculation_lines.Filing | None = getattr(self, "_filing", None)
+        if filing is None:
+            return set()
+
+        def line_of(c: Contribution) -> cl.CalculationLine | None:
+            slot = filing.slot_of.get(id(c.record))
+            return filing.known.get(slot.target) if slot is not None else None
+
+        contributions = [c for entry in totals.values() for c in entry.get("ledger", [])]
+        old = {id(c) for c in contributions if vehicle_data.before_0062(line_of(c), self._kept_lines)}
+        fuels = {c.sub[0].lower() for c in contributions
+                 if id(c) not in old and vehicle_data.per_record_line(line_of(c))}
+        grouped = {str(g.get("fuel", "")).strip().lower() for g in inputs.vehicle_groups}
+        earlier: dict[str, list[str]] = {}
+        for c in contributions:
+            # no CH4 or N2O, as before: never from its record. A fuel Setup's groups still give keeps their figure.
+            if id(c) in old and (c.sub[0].lower() in fuels or c.sub[0].lower() not in grouped):
+                c.per_record, c.lacks_data = True, True
+                earlier.setdefault(c.sub[0], []).append(c.record.label)
+        needs_input.extend(vehicle_data.old_line_item(fuel, labels) for fuel, labels in earlier.items())
+        missing: dict[str, list[tuple[str, str]]] = {}
+        changed: dict[str, list[str]] = {}
+        for c in contributions:
+            if c.sub[0].lower() not in fuels or id(c) in old:
+                continue
+            c.per_record = True
+            given = self._vehicles_of(c)
+            if given is None:  # a total the reviewer changed: what its records say of it no longer adds up to it
+                c.lacks_data = True
+                changed.setdefault(c.sub[0], []).append(c.record.label)
+                continue
+            for label, its_group, lacks, flags in given:
+                c.flags = sorted({*c.flags, *flags})
+                if its_group is not None:
+                    c.vehicles = (*c.vehicles, its_group)
+                if lacks is not None:
+                    c.lacks_data = True
+                    missing.setdefault(c.sub[0], []).append((label, lacks))
+        for (_fuel, _base, _source), entry in totals.items():
+            entry["flags"].update(f for c in entry.get("ledger", []) if c.per_record
+                                  for f in c.flags if f.startswith("model_year_"))
+        needs_input.extend(vehicle_data.missing_item(fuel, listed) for fuel, listed in missing.items())
+        needs_input.extend(vehicle_data.changed_total_item(fuel, labels) for fuel, labels in changed.items())
+        for group in inputs.vehicle_groups:
+            fuel_name = str(group.get("fuel", "")).strip()
+            if fuel_name.lower() in fuels:
+                needs_input.append({
+                    "kind": "vehicle_group", "key": f"{fuel_name}|not_used|{group.get('group_id') or group.get('label')}",
+                    "message": f"{fuel_name}, {group.get('label') or group.get('vehicle_type')}: not used. This fuel's "
+                               "CH₄ and N₂O are worked from each record's own vehicle data."})
+        return fuels
+
+    def _vehicles_of(self, c: Contribution
+                     ) -> list[tuple[str, calc.VehicleGroup | None, str | None, list[str]]] | None:
+        """(record, its vehicle group, what it lacks, flags) for each record ``c`` stands for. A document's accepted total
+        takes them from the records in it (Claire, 24 Dec), with a vehicle type or year the reviewer typed on the total in
+        place of theirs; None when the total no longer equals its records, so theirs can't be used."""
+
+        record = c.record
+        typed: dict[str, ReviewedField] = {name: record.fields[name] for name in ("vehicle_type", "model_year")
+                 if name in record.fields and record.fields[name].status == "edited"}
+        if record.holds_total and record.parts:
+            taken = [_as_taken(part) for part in record.parts]
+            counted = [(part, held) for part in taken if (held := self._quantity(part)) is not None]
+            if self._is_sum(record, c, counted):
+                out = []
+                for part, (quantity, unit) in counted:
+                    one = replace(part, fields={**part.fields, **typed}) if typed else part
+                    out.append((part.label, *vehicle_data.of_record(one, c.sub[0], quantity, unit, self.reference)))
+                return out
+            if not typed:
+                return None
+        return [(record.label, *vehicle_data.of_record(record, c.sub[0], c.counted, c.unit, self.reference))]
+
+    @staticmethod
+    def _is_sum(total: ReviewedRecord, c: Contribution, parts: list[tuple[ReviewedRecord, tuple[float, str]]]) -> bool:
+        """Whether the total's fuel, and a distance the reviewer changed, are still the sum of its records'."""
+
+        def same(a: float, b: float) -> bool:
+            return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+
+        try:
+            fuel = sum(fuel_units.convert_exact(quantity, unit, c.unit) for _, (quantity, unit) in parts)
+        except fuel_units.UnitError:
+            return False
+        if not same(fuel, c.counted):
+            return False
+        distance = total.fields.get("distance")
+        if distance is None or distance.status == "accepted":
+            return True
+        mine = vehicle_data.miles(total)
+        return mine is not None and same(mine, sum(vehicle_data.miles(part) or 0.0 for part, _ in parts))
 
     @staticmethod
     def _mobile_fuel(fuel: str, base: str, source: str, entry: dict[str, Any],
@@ -2379,7 +2513,7 @@ class EngagementRecalculationService:
                     if fuel_units.dimension_of(fuel_total.unit) != fuel_units.LIQUID_VOLUME:
                         ask("enter the fuel this group used in gallons or litres (Eq 5).")
                         continue
-                    measure = calc.Measure(fuel_total.value, fuel_total.unit, "all of this fuel (its only group)")
+                    measure = calc.Measure(fuel_total.value, fuel_total.unit, vehicle_data.ALL_OF_THE_FUEL)
                 else:
                     measure = calc.Measure(float(quantity), "L" if group.get("fuel_unit") == "L" else "gal", source)
                 groups.append((settings_index, calc.VehicleGroup(
@@ -2452,6 +2586,13 @@ class EngagementRecalculationService:
                                f"{' or '.join(candidates)}. Choose by the facility's electric utility.")
                 else:
                     message = f"Choose the eGRID subregion for {key}{where}."
+                if self._counts_nothing(entry.get("ledger", []), inputs):
+                    # its share is 0 whatever its region: its bills stay on their line, in no figure, and nothing waits
+                    self._ledger.contributions.extend(_set_aside(entry))
+                    self._ledger.boundary_only.add(key)
+                    self._ledger.boundary_mwh += entry["mwh"]
+                    continue
+                self._hold_shared_lines(entry.get("ledger", []), key, message)
                 needs_input.append({
                     "kind": "grid_region", "key": self._saved_as(key), "facility": key, "message": message,
                     "options": candidates if len(candidates) > 1 else [
@@ -2475,6 +2616,37 @@ class EngagementRecalculationService:
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
                                                 region, factors, residual))
         return out
+
+    def _counts_nothing(self, contribs: list[Contribution], inputs: RecalculationInputs) -> bool:
+        """PRO-97: every one of these bills sits on a line of several facilities and its facility is at 0%."""
+
+        filing = getattr(self, "_filing", None)
+        if filing is None or not contribs:
+            return False
+        for c in contribs:
+            line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            setup = self._setup_facility(c.record)
+            if line is None or not cl.spans_facilities(line) or setup is None:
+                return False
+            share = consolidation_basis.resolve(inputs.consolidation_basis, setup["name"], cl.facility_anchor_id(setup))
+            if share.unmapped or share.pct != 0.0:
+                return False
+        return True
+
+    def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
+        """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
+        has no figure, and neither has the category: never the other facilities' part of it."""
+
+        filing = self._filing
+        if filing is None:
+            return
+        for c in contribs:
+            line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            if line is not None and cl.spans_facilities(line):
+                c.in_total = False  # its Step 1 row stays on the line, in no total
+                self._ledger.contributions.append(c)
+                self._ledger.held_lines.add(line.key)
+                self._no_factor[("purchased_electricity", facility)] = why
 
     @staticmethod
     def _residual_factors(inputs: RecalculationInputs) -> dict[str, Factor] | None:

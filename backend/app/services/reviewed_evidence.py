@@ -20,6 +20,7 @@ from typing import Any, Iterable, NamedTuple
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
+from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.facility_identifiers import clean_account, chosen_sentence, match_by_identifier, matches_sentence, name_matches_sentence
 
 STATIONARY = "CT-S1-FUELQTY"
@@ -1007,7 +1008,7 @@ class ReviewedRecord:
         for the Step 1 rows, the Evidence flag and accept-all)."""
 
         item = self.fields.get(name)
-        if item is None:
+        if item is None or item.outside_record:  # taken out of the accepted record: an end date turned into a date
             return False
         if item.status in REVIEWED:
             return to_date(item.value) is not None
@@ -1050,7 +1051,7 @@ class ReviewedRecord:
         waiting = []
         for name in PERIOD_FIELDS:
             item = self.fields.get(name)
-            if item is None or item.status in REVIEWED or item.status == "rejected":
+            if item is None or item.outside_record or item.status in REVIEWED or item.status == "rejected":
                 continue
             if to_date(item.extracted) is not None:  # an AI suggestion is hidden (``extracted`` None): date_missing
                 waiting.append(name)
@@ -1292,8 +1293,8 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
         ``item_key`` / ``decided_key`` are the keys of the record the item / decision sits in (given by
         ``resolve_decisions``; they default to the ones the item and the snapshot carry). When either
         side has no key the service periods are compared instead (``item_period`` and ``decided_period``:
-        ``(start, end)`` as the read and the review saw them), and the decision must sit under the item's
-        own candidate id. A decision with no period evidence at all cannot be told apart from its record:
+        ``(start, end)`` as the read and the review saw them; a side the review never decided is not compared), and
+        the decision must sit under the item's own candidate id. A decision with no period evidence at all cannot be told apart from its record:
         it is kept (the value rule below still protects an accept);
       * an accept also needs the accepted value to be unchanged (value and unit, numbers numerically);
       * an edit, a reject or "needs more evidence" carries over when the record is the same, even
@@ -1325,8 +1326,9 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
     elif not decided_key and not item_key and _index_of(decision) is None and item.get("record_index") is None:
         same_record = True  # a single-record document before and after
     else:
-        no_evidence = decided_period in (None, (None, None))
-        same_record = same_id and (no_evidence or (item_period or (None, None)) == decided_period)
+        # a side the reviewer never decided is no evidence: a date accepted alone does not say the other one changed
+        same_record = same_id and all(decided is None or decided == read for decided, read
+                                      in zip(decided_period or (None, None), item_period or (None, None)))
     if not same_record:
         return none
     unchanged = same_value(snapshot.get("normalized_value"), item.get("normalized_value")) \
@@ -1814,6 +1816,14 @@ def mark_review_targets(items: list[dict[str, Any]], reviews: Iterable[dict[str,
     return out
 
 
+@lru_cache(maxsize=1)
+def unit_fields() -> frozenset[str]:
+    """The fields whose value is a number in a unit (the page's ``UNIT_FIELDS``; a test keeps the two equal)."""
+
+    return frozenset({c.field_id for c in ExtractionTargetService().configs
+                      if c.value_type == "quantity" and c.expected_units} | {"alternate_quantity"})
+
+
 def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: bool = False) -> ReviewedField:
     """One extracted value with the review decision that applies to it."""
 
@@ -1825,6 +1835,9 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
     ai_value: Any = None
     extracted = item.get("normalized_value")
     unit = item.get("unit")
+    # A value added by hand holds the unit it was first added with; on a field that has none, clearing it sticks.
+    if ADDED_BY_REVIEWER in (item.get("validation_flags") or []) and str(item.get("field_name")) not in unit_fields():
+        unit = None
     if review and status in REVIEWED:
         value = review.get("reviewed_value")
         unit = review.get("reviewed_unit") or unit

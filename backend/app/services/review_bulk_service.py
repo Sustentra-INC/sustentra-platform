@@ -26,6 +26,7 @@ from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
 # may repeat a record Sustentra's AI read another way): a person decides each one
 from backend.app.services.ai_first_extraction import AI_DID_NOT_READ, AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT
 from backend.app.services.bill_alternate import BASIS_FIELD, TWO_QUANTITIES_FLAG
+from backend.app.services.document_record import unreadable_value
 from backend.app.services.document_total import COUNTED_IN_TOTAL, Placing, counted
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
@@ -58,6 +59,7 @@ AI_READING = "ai_reading"  # never lifted by include_flagged
 # (accept the rules' value, or edit to the AI's). Never lifted by include_flagged; a single accept or edit still works.
 AI_DISAGREES_REASON = "ai_disagrees"
 DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
+EDIT_NOT_ACCEPTED = "edit_not_accepted"  # the record holds a saved edit nobody accepted: it is not written over
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
 REFERENCE_DOCUMENT = "reference_document"  # a value of a record in Block 1
@@ -167,6 +169,7 @@ def plan_accept_all(
     fuel_differs: Callable[[dict[str, Any]], bool] | None = None,
     placing: Placing | None = None,
     reference: frozenset[Any] = frozenset(),
+    edit_pending: bool = False,
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
@@ -184,7 +187,8 @@ def plan_accept_all(
     ``field_keys``, it is left as ``counted_in_total``. ``placing``: the engagement's Setup and document decisions. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too). ``reference``: the record indexes that sit
     in Block 1: their values are no part of the plan (neither counted, accepted nor held), except one that
-    ``field_keys`` names, which is left as ``reference_document``."""
+    ``field_keys`` names, which is left as ``reference_document``. ``edit_pending``: the document's record holds a saved
+    edit that isn't accepted: nothing is accepted over it, and what would have been is left, ``edit_not_accepted``."""
 
     plan = Plan()
     if not results:
@@ -241,7 +245,8 @@ def plan_accept_all(
             plan.skipped.append({"field": key, "reason": CATEGORY_LOCKED})
         elif partly_read:
             plan.skipped.append({"field": key, "reason": PARTLY_READ})
-        elif not is_acceptable_candidate(item, document_id, evidence_id):
+        elif not is_acceptable_candidate(item, document_id, evidence_id) or unreadable_value(
+                canonical, str(item.get("field_name")), item.get("normalized_value"), item.get("unit")):
             plan.skipped.append({"field": key, "reason": INVALID})
         elif is_empty(item.get("normalized_value")):
             plan.skipped.append({"field": key, "reason": EMPTY})
@@ -262,6 +267,8 @@ def plan_accept_all(
         elif item.get("record_index") in undated and item.get("field_name") not in PERIOD_FIELDS \
                 and not include_flagged:
             plan.skipped.append({"field": key, "reason": DATE_MISSING})
+        elif edit_pending:
+            plan.skipped.append({"field": key, "reason": EDIT_NOT_ACCEPTED})
         else:
             plan.accept.append(candidate_of(item))
     return plan

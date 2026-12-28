@@ -82,6 +82,7 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_box_accepted": "Methodology box accepted",  # PR 2 of 4: every pending field of a box, one event
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
+    "line_suggestion": "Calculation line suggestions",  # PRO-97
     "calc_line_decision": "Calculation line decision",
     "company_workbook_located": "Company workbook read",  # BE-11m
     "company_value_decision": "Company value decision",  # BE-11c
@@ -881,8 +882,9 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
         automatic = r["actor_user_id"] is None or bool(meta.get("automatic"))
         actor: dict[str, Any]
         if automatic:
-            actor = {"name": AI if event.startswith("methodology_prefill") else "Sustentra", "initials": "AI"
-                     if event.startswith("methodology_prefill") else "S", "role": "system", "kind": "system",
+            by_ai = event.startswith(("methodology_prefill", "line_suggestion"))
+            actor = {"name": AI if by_ai else "Sustentra", "initials": "AI" if by_ai else "S",
+                     "role": "system", "kind": "system",
                      "user_id": None}
             who = str(actor["name"])
         else:

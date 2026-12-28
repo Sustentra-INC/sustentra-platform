@@ -20,7 +20,8 @@ export type AcceptAllSkipReason =
   | "not_selected"
   | "invalid"
   | "category_locked"
-  | "partly_read";
+  | "partly_read"
+  | "edit_not_accepted";
 
 export interface AcceptAllSkip {
   /** The candidate id. */
@@ -90,6 +91,7 @@ export const NEEDS_A_LOOK: ReadonlySet<AcceptAllSkipReason> = new Set([
   "category_locked",
   "partly_read",
   "awaiting_evidence",
+  "edit_not_accepted",
 ]);
 
 /** The code of an accept-all refusal (`{"detail": "count_changed", "current_count": 9}`), or null. */

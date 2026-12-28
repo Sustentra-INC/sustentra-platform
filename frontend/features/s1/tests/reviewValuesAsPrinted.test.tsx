@@ -221,7 +221,7 @@ describe("a backend card as printed", () => {
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Typo in the read" } });
     fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
     const corrected = container.querySelector<HTMLElement>(".s1-xr-card--corrected")!;
-    expect(corrected.querySelector(".s1-xr-card__value")?.textContent).toBe("182.5MWhwas 182.4");
+    expect(corrected.querySelector(".s1-xr-card__value")?.textContent).toBe("182.5MWhwas 182,400 kWh");
   });
 
   it("asks the client in words that quote the bill, and saves the request's period as data", () => {

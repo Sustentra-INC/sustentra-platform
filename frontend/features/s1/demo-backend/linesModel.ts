@@ -54,7 +54,7 @@ export interface ModelLine {
   category: string;
   level2: string;
   level2_label: string;
-  anchor_kind: "facility" | "vehicle_group" | "company";
+  anchor_kind: "facility" | "vehicle_group" | "company" | "custom";
   anchor_id: string;
   label: string;
   facility_id: string | null;

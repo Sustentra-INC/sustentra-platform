@@ -237,3 +237,40 @@ describe("the highlighter on a page", () => {
     expect(screen.queryByTestId("highlight-layer")).toBeNull();
   });
 });
+
+describe("a hand-added value after a decision on it (PRO-138 follow-up)", () => {
+  const snapshot = { ...candidate("activity_quantity", null), candidate_id: "added-1", normalized_value: "80", unit: "MMBtu" };
+  const marked = { candidate_id: "added-1", reviewer_entered: true, added_by_reviewer: true, candidate_snapshot: snapshot };
+  const first = decision({ ...marked, review_decision_id: "rd-add", reviewed_value: "80", reviewed_unit: "MMBtu", live: false });
+  const after = (extra: Partial<BackendReviewDecision>) =>
+    reviewValuesFromFields(handAddedFields([first, decision({ ...marked, review_decision_id: "rd-later", ...extra })], "CT-X"), [DOC]);
+
+  it("keeps its card when accepted, with the value that counts and Remove's decision", () => {
+    const [card] = after({ decision: "accepted", reviewed_value: "80", reviewed_unit: "MMBtu" });
+    expect(card).toMatchObject({ value: "80", unit: "MMBtu", reviewState: "accepted", addedByHand: true, addedDecisionId: "rd-add", missing: false });
+    expect(card.record.map((r) => r.action)).toEqual(["did not find this on the document", "accepted"]);
+  });
+
+  it("keeps its card when rejected, with the value Accept would bring back", () => {
+    const [card] = after({ decision: "rejected", reviewed_value: null, reviewer_note: "misread" });
+    expect(card).toMatchObject({ value: "80", unit: "MMBtu", reviewState: "rejected", addedByHand: true });
+    expect(card.record.at(-1)).toMatchObject({ action: "rejected, not used in the calculation", reason: "misread" });
+  });
+
+  it("keeps its card, to review, when more evidence is asked for", () => {
+    expect(after({ decision: "needs_more_evidence", reviewed_value: null })[0]).toMatchObject({ value: "80", reviewState: "to_review" });
+  });
+
+  it("draws nothing once removed", () => {
+    expect(after({ decision: "accepted", reviewed_value: "80", live: false })).toEqual([]);
+  });
+
+  it("is on the page after a reload, to correct or remove", () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const values = after({ reviewed_value: "90", reviewed_unit: "MMBtu" });
+    render(<ExtractionReview engagement={engagementConfig} values={values} onValuesChange={vi.fn()} initialDocumentId="DOC-1" onSaveAsk={vi.fn()} onPersistRemoveAdded={remove} />);
+    expect(screen.getByRole("button", { name: "Correct" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(remove.mock.calls[0][0]).toMatchObject({ addedDecisionId: "rd-later", value: "90" });
+  });
+});

@@ -11,7 +11,7 @@ export function useUnitBox(chosen: { unit?: string | null } | undefined, fallbac
     setUnit: setTyped,
     edited: unit !== current,
     missing: typeof chosen?.unit === "string" && !unit.trim(),
-    // A box left empty goes back to following the field.
-    fieldPicked: () => setTyped((was) => (was?.trim() ? was : null)),
+    // A box left empty goes back to following the field, and a typed unit is dropped on a field that has none.
+    fieldPicked: (next: { unit?: string | null } | undefined) => setTyped((was) => (was?.trim() && next?.unit !== null ? was : null)),
   };
 }

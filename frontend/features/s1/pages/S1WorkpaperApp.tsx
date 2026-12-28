@@ -30,7 +30,6 @@ import {
   inScopeFieldsFrom,
   lookupEgridZip,
   type DataPointOption,
-  type VehicleTypeOption,
   type QualityCheck,
 } from "../api/recalculation";
 import {
@@ -394,7 +393,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [gridRegions, setGridRegions] = useState<{ code: string; name: string }[] | undefined>(undefined);
   const [dataPoints, setDataPoints] = useState<DataPointOption[]>([]);
   // The fuels and vehicle types a vehicle group is chosen from (Setup, backend mode).
-  const [vehicleReference, setVehicleReference] = useState<{ fuels: string[]; types: VehicleTypeOption[] } | undefined>(undefined);
   const [backendError, setBackendError] = useState<WorkspaceProblem | null>(null);
   // Backend mode: a 401 from the API means the session ended (FE-007).
   const [sessionEnded, setSessionEnded] = useState(false);
@@ -466,7 +464,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         if (!live) return;
         setGridRegions(ref.egrid_subregions.map((r) => ({ code: r.egrid_subregion, name: r.name })));
         setDataPoints(ref.data_points ?? []);
-        setVehicleReference(ref.vehicle_types ? { fuels: ref.mobile_fuels, types: ref.vehicle_types } : undefined);
       })
       .catch(() => undefined); // the picker simply stays hidden
     return () => {
@@ -1082,7 +1079,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   async function sendEngagement(config: EngagementConfig) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
-    // rest go through. (The vehicle groups hold themselves back in SetupVehicleGroups.)
+    // rest go through.
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
     // Nothing differs from the server's last answer: no request (it would only log a Setup change that changed nothing).
     const last = lastAnswer.current.get(config.engagementId);
@@ -2890,7 +2887,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     })
                 : setInScopeFields
             }
-            vehicleReference={dataMode === "backend" ? vehicleReference : undefined}
           />
         ) : shownView.name === "requests" || shownView.name === "coverage" ? (
           <EvidenceRequests

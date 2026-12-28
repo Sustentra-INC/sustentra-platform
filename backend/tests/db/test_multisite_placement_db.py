@@ -43,6 +43,7 @@ from backend.app.services.ai_extraction import AI_DISAGREES, AI_SUGGESTED, AiExt
 from backend.app.services.ai_facility import AiFacility, FacilitySuggestion  # noqa: E402
 from backend.app.services.reviewed_evidence import _norm_text  # noqa: E402
 from backend.app.services.sessions import SESSION_COOKIE  # noqa: E402
+from backend.tests.conftest import one_line_per_facility  # noqa: E402
 from backend.tests.db import _halvorsen_world as hw  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
@@ -186,6 +187,7 @@ async def _build(*, place_on_a: tuple[str, ...] = ()) -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def rules_world() -> dict[str, Any]:
     mp = pytest.MonkeyPatch()
+    one_line_per_facility(mp)  # the expectations here are of one line per facility
     mp.setenv("AI_SUGGESTIONS_ENABLED", "false")
     mp.setenv("TEXTRACT_ENABLED", "false")
     try:
@@ -197,6 +199,7 @@ def rules_world() -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def ai_world() -> Iterator[dict[str, Any]]:
     mp = pytest.MonkeyPatch()
+    one_line_per_facility(mp)  # the expectations here are of one line per facility
     mp.setenv("TEXTRACT_ENABLED", "false")
     mp.setattr(AiExtraction, "assist", _ai_assist)
     mp.setattr(AiFacility, "suggest", _ai_facility)

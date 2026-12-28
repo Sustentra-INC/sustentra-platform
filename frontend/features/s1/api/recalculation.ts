@@ -137,7 +137,7 @@ export interface RecalcComparison {
   recalculated: number | null;
   difference: number | null;
   difference_pct: number | null;
-  status: ComparisonStatus;
+  status: ComparisonStatus | "incomplete";
   /** Why there is no recalculated figure, when the server says. */
   reason?: string;
   message?: string;
@@ -155,6 +155,7 @@ export interface RecalcNeedsInput {
     | "refrigerant_gwp"
     | "refrigerant_gwp_not_used"
     | "vehicle_group"
+    | "vehicle_data"
     | "refrigerant_record"
     | "steam_heat_content"
     | "thermal_type"
@@ -748,6 +749,7 @@ export type MissingReason =
   | "awaiting_inputs"
   | "inputs_open"
   | "vehicle_groups_missing"
+  | "vehicle_data_missing"
   | "gas_split_unknown"
   | "factor_not_available";
 
@@ -1111,7 +1113,9 @@ export const FLAG_NOTE: Record<string, string> = {
   service_period_reversed: "A bill's service period ends before it starts; all of it was counted.",
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
-    "CH₄ and N₂O are not included for a fuel without vehicle groups: add them in Engagement setup.",
+    "No usable vehicle group, so CH₄ and N₂O are not calculated.",
+  ch4_n2o_need_vehicle_data:
+    "CH₄ and N₂O are not calculated for some records.",
   model_year_newer_than_table:
     "A vehicle newer than the EPA table's latest model year uses that latest year's factor.",
   model_year_older_than_table:
@@ -1336,6 +1340,8 @@ export function recalculationRows(result: Recalculation): VerificationRow[] {
           ? "not in scope"
           : c.status === "not_recalculated"
           ? "compared under fugitive sources"
+          : c.reason === "partial_total"
+          ? "not available"
           : DATA_POINT_TYPE[c.key] && (result.excluded ?? []).some((e) => e.canonical_type_id === DATA_POINT_TYPE[c.key])
             ? "its records are left out (see why)"
             : "no reviewed evidence yet"
@@ -1552,8 +1558,10 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
     } else if (category) {
       const docs = (category.details.inputs ?? []).reduce((n, i) => n + i.documents.length, 0);
       const vehicles = category.flags.includes("ch4_n2o_need_vehicle_groups")
-        ? " CH4 and N2O need vehicle groups (type, model year, distance), so they are not included for every fuel yet."
-        : "";
+        ? " CH4 and N2O are not included for every fuel: no usable vehicle group."
+        : category.flags.includes("ch4_n2o_need_vehicle_data")
+          ? " CH4 and N2O are not calculated for some records."
+          : "";
       rules.push({
         ruleId,
         assertion,

@@ -200,9 +200,17 @@ const ZERO_REASON: Partial<Record<MissingReason, string>> = {
 
 const GAP_WORDS: Partial<Record<MissingReason, string>> = {
   vehicle_groups_missing:
-    "CH₄ and N₂O need vehicle groups (vehicle type, model year, distance) in Engagement setup",
+    "CH₄ and N₂O are not calculated: no usable vehicle group",
   gas_split_unknown: "a refrigerant's gases are not known, so its split into the seven gases is open",
 };
+
+/** PRO-97: what is missing is named only where every vehicle open item is a record without its data; a total that was
+ * changed, or a line from before the update, has no CH₄ or N₂O although its records have the data. */
+function vehicleDataWords(asks: Recalculation["needs_input"]): string {
+  const open = asks.filter((a) => a.kind === "vehicle_data");
+  const lacking = open.length > 0 && open.every((a) => !/:(changed_total|earlier_lines)$/.test(a.key ?? ""));
+  return `CH₄ and N₂O are not calculated for some records${lacking ? " without their vehicle data (vehicle type, model year, distance)" : ""}`;
+}
 
 function listed(items: string[], max = 3): string {
   const unique = Array.from(new Set(items));
@@ -228,7 +236,7 @@ function openItems(result: Recalculation, sources: RollupSourceKey[]): string[] 
   return [
     awaiting.length ? `${awaiting.length} ${awaiting.length === 1 ? "record" : "records"} awaiting review (${listed(awaiting.map((a) => a.record))})` : "",
     ...asks.map((a) => (a.message ?? "").replace(/\.$/, "")),
-    ...gaps.map((g) => GAP_WORDS[g.gap] ?? g.gap.replace(/_/g, " ")),
+    ...gaps.map((g) => (g.gap === "vehicle_data_missing" ? vehicleDataWords(asks) : GAP_WORDS[g.gap] ?? g.gap.replace(/_/g, " "))),
   ].filter(Boolean);
 }
 
@@ -361,7 +369,18 @@ function uniqueIds(names: string[]): string[] {
 function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number | null {
   const split = rollup?.gas_split?.[line.key];
   if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), split.unsplit_co2e_t ?? 0);
-  return sumOrNull(Object.entries(line.mass_t).map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0))));
+  return sumOrNull(
+    Object.entries(line.mass_t)
+      .filter(([gas, mass]) => !(mass === null && notWorked(line, gas)))
+      .map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0)))
+  );
+}
+
+/** A vehicle line's CH₄ or N₂O that no record gave: empty, and the line's CO₂e is what was worked. A gas with a
+ * working but no figure (a missing factor) still leaves no total. */
+function notWorked(line: RecalcLine, gas: string): boolean {
+  const vehicle = line.flags.some((flag) => flag === "ch4_n2o_need_vehicle_data" || flag === "ch4_n2o_need_vehicle_groups");
+  return vehicle && (gas === "CH4" || gas === "N2O") && !line.steps.some((step) => step.label.startsWith(`${gas} (`));
 }
 
 /**
@@ -644,7 +663,7 @@ export function causeOf(
 }
 
 /** Flags that ask the reviewer to act, not just say how a value was handled. */
-const REVIEW_FLAGS = new Set(["ch4_n2o_need_vehicle_groups", "negative_refrigerant_emissions", "certificates_exceed_consumption",
+const REVIEW_FLAGS = new Set(["ch4_n2o_need_vehicle_groups", "ch4_n2o_need_vehicle_data", "negative_refrigerant_emissions", "certificates_exceed_consumption",
   "service_period_reversed", "no_service_period"]);
 
 interface LineSpec {

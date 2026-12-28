@@ -1504,6 +1504,9 @@ def test_failure_1_a_total_edited_accepted_again_undone_then_accept_all_counts_e
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(155)
     undo(engagement_id)
+    assert accept_all(engagement_id)["accepted"] == 0  # the 155 is an edit nobody accepted: the document is left
+    assert co2(store, engagement_id) == pytest.approx(0)
+    edited_quantity(engagement_id, 150.3)
     accept_all(engagement_id)
     assert co2(store, engagement_id) == total_co2(150.3)  # was 205.2
 
@@ -1866,6 +1869,23 @@ def test_a_fuel_the_reviewer_typed_is_kept_when_the_accepted_record_is_edited(st
     with scoped(S1Scope.tenant(ORG_A)):
         (only,) = _service(store).reviewed_records(engagement_id, lambda record: True)
     assert only.reviewed("fuel_type") == "Kerosene" and only.reviewed("activity_quantity") == [100, 150][meters - 1]
+
+
+def test_an_accepted_total_whose_fuel_the_reviewer_typed_keeps_its_level_2(store: FakeStore) -> None:
+    """PRO-97: the read found no fuel, so only the records that count (the accepted total) name the Level 2."""
+
+    from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+    from backend.app.services import lines_before_0062
+
+    engagement_id = make_engagement()
+    rows_of(store, engagement_id, [{k: v for k, v in meter(quantity, number).items() if k != "fuel_type"}
+                                   for quantity, number in ((100, "GM-1"), (50.3, "GM-2"))])
+    record = record_of(engagement_id)["record"]
+    assert put(engagement_id, {**record, "fuel": "Natural gas"}).status_code == 200
+    accept(engagement_id)
+    kept = lines_before_0062.levels_of_work(
+        {}, [], [(store.documents[0], store.results[DOC], decisions(), None)], default_emission_factor_reference())
+    assert kept == ["stationary:natural-gas"]
 
 
 def test_a_split_document_with_a_total_keeps_both_rules(store: FakeStore) -> None:

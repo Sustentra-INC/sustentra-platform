@@ -14,6 +14,173 @@ No migration, no new route, field or flag. **This changes numbers on purpose** f
 - A read-again document keeps each decision on the value it was made on. Where the record key does not single out a record (two sites with the same months, rows with no period, one row before and more now), a decision follows its sheet and cell, or page and position, never the record number. One that cannot be placed applies to no value and the existing "Review it again" note shows. A unique key works as before. On a read that has not changed, every decision resolves as before this entry. A value added by hand follows the record its decided siblings stand on. A value shared by records (a fuel or unit from a header) with nothing decided that shows the renumbering stays on its record number, as before.
 - Missing months: a month is covered only by a record with a quantity that counts, not by an empty, rejected or "needs more evidence" one. **This changes findings on stored engagements** at once: a month with only such a record is now reported missing.
 
+## A value added by hand stays hand-added after Correct, Accept or Reject (28 Dec 2026, PRO-138 follow-up)
+
+No migration, no new route or field. No stored figure changes, and no stored decision is rewritten.
+
+- `PUT /evidence/{evidence_id}/fields/{field_name}/review` on a value a reviewer added (`...::added-...`) now stores `reviewer_entered`, `added_by_reviewer`, `added_record`, `entered_group` and `reviewed_location` from the decision it replaces. The request cannot set them. Its audit event stays the edit, acceptance or rejection it is.
+- A decision stored without them gets them when read, from the earlier decisions on the same candidate (`GET` reviews by document, engagement, evidence and latest; `POST` and `DELETE` added-values).
+- So `DELETE /documents/{id}/added-values/{review_decision_id}` also takes back the corrections made to a value together with the value. A review of a value removed in the meantime answers `404 {"detail": "Added value not found."}`; before, it was saved and counted again.
+
+## A unit typed on a field that has none can be cleared (28 Dec 2026, PRO-138 follow-up)
+
+No migration, no new route or field. No figure changes.
+
+- The `422` for a value sent with no unit now applies only to a field that has a unit: a quantity field that lists units, or one the read gave a unit. On any other field, sending none clears a unit stored there by mistake.
+- A value added by hand on a field that has no unit no longer falls back to the unit it was first added with once that is cleared.
+
+## A quantity in a unit the calculation cannot read is not accepted (28 Dec 2026)
+
+No migration, no new field. No counted figure changes; values accepted earlier are left as they are.
+
+- `.../record/accept`: 422 `record_incomplete` naming `quantity.unit` / `quantity_second.unit` for a unit no unit is read in, and on electricity for anything but kWh or MWh.
+- The review `PUT` and `added-values`: 422 `The calculation can't read this unit. Correct the unit first.` for the same, on accept and on correction. Accept all leaves it, `invalid`.
+- The document panel says the same sentence for such a box (marked as before); an empty unit keeps "A required field is empty."
+
+## Undo accept does not take back an Accept the person has not seen (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../record/undo-accept` takes an optional body `{ "version" }`. With an older version it answers 409 `record_out_of_date` and takes nothing back; the page reads the record again and says the document changed. A page that sends none works as before.
+
+## An accepted single date is counted (28 Dec 2026)
+
+No migration, no new field. **A counted figure changes by itself on deploy.**
+
+- A stationary or electricity record accepted with a single date was accepted and counted nothing: the end date the reviewer had taken out of the record was still waited for, and no screen offered it. It is no longer waited for, and no date is taken from it. Records accepted that way earlier count from the deploy, dated by the single date.
+
+## An Accept of a single date on a split document takes hold (28 Dec 2026)
+
+No migration, no new field.
+
+- A record of a document split over two sites, switched from a period to a date: `.../record/accept` answered 200 and the record stayed not accepted. It is accepted now.
+- One rule changed for this: a decision with no record key is compared to the read by the sides of the period that were decided; a side nobody decided is no sign of a re-read. A decision made before this deploy that was wrongly set aside for that reason applies again.
+
+## Accept all leaves a document with a saved edit that isn't accepted (28 Dec 2026)
+
+No migration, no new route. No counted figure changes by itself.
+
+- `.../documents/{id}/accept-all` (preview and POST): when the document's record holds a saved edit that isn't accepted and gives another value than the document, nothing of the document is accepted. Each value that would have been is in `skipped` with the new reason `edit_not_accepted` ("with a saved edit that isn't accepted"). The edit stays.
+- A POST whose `expected_count` was taken before the save answers 409 `count_changed` with `current_count: 0`.
+- An edit equal to the document's values holds nothing.
+
+## A fuel log accepted as its record keeps each record's vehicle data (PRO-97 with PRO-124, 28 Dec 2026)
+
+- While a document's accepted total is the sum of its records, CH4 and N2O take vehicle type, model year and distance from each record in it, the same result as accepting them one by one; a record lacking one is named in `vehicle_data` as before.
+- A vehicle type or model year a reviewer typed on the record applies to every record in it.
+- A total a reviewer changed so it no longer equals its records has no CH4 or N2O: `vehicle_data` item `vehicle_data:<fuel>:changed_total`. CO2 is unchanged.
+
+## Every vehicle line takes each record's own vehicle data (PRO-97, 28 Dec 2026)
+
+- CH4 and N2O come from each record's vehicle type, model year and distance on every vehicle line made from now on: Company-wide, suggested, named, and a reviewer's facility line (before: a reviewer's facility line had none). Only a Setup vehicle group's line keeps the group's figures.
+- A vehicle line that was there when migration 0062 ran (`lines_before_0062` now also holds `line:<key>` entries) keeps what it had: a Setup group's CH4 and N2O where the fuel has one, else none. With none: the `vehicle_data` open item (`vehicle_data:<fuel>:earlier_lines`, no advice to add anything), line flags `ch4_n2o_need_vehicle_data` / `ch4_n2o_not_calculated`, rollup gap `vehicle_data_missing`; never `ch4_n2o_need_vehicle_groups`.
+- A document moved off such a line takes its own data; moved onto it, its CH4 and N2O are not calculated.
+
+## A document's records on different planned lines are not one total (PRO-124 with PRO-97, 28 Dec 2026)
+
+- When the line plan puts a document's records on different calculation lines (two meters, two named trucks), the record's shape is `separate`, as for records at several facilities: nothing is added up and each line gets its own records. No field changes.
+- A total accepted before such a split stops counting and its records wait for review again. A suggestion run cannot cause this: it leaves a fuel with accepted values as it is.
+
+## A line of two parts counts each part at its own share (PRO-97 with PRO-132, 28 Dec 2026)
+
+- A Company-wide line whose heat content fills its second part multiplied both parts by one blended share, weighted with the figures before a change. Each part now takes the share of its own records, in the line's total, `results.share_adjusted`, the category's gases and totals, and what a GWP entered on the line changes. `consolidated_share_pct` is the two weighted by their CO2e.
+- A share entered on such a line stays applied after the heat content is saved. No field changes; lines whose records all count at one share are as before.
+
+## Screens for Company-wide lines, and vehicle groups leave the screens (PRO-97, PRO-113, 28 Dec 2026)
+
+- Supporting documents: a "Company-wide" line is its own row (contractual instruments still sit under the instrument type). "New calculation line" offers Company-wide, the facilities or a typed name (`custom`, sent without `anchor_id`); biogenic, steam, heat and cooling offer the facilities only.
+- When the tree has `line_suggestion: {state: "ask"}`, a writer is asked once: Yes calls `.../evidence-lines/suggest`, Not now `.../suggest/dismiss`.
+- No screen adds, edits or removes vehicle groups any more. The API still accepts `recalculation.vehicle_groups`; groups already saved are sent back unchanged.
+
+## Calculation line suggestions run (PRO-97, 27 Dec 2026)
+
+- New: `POST .../evidence-lines/suggest` and `.../evidence-lines/suggest/dismiss`; `GET .../evidence-tree` has `line_suggestion: {state: "ask"}` when there is something to ask (absent otherwise). See supporting-documents.md.
+- The first suggestion runs after the automatic read of the summary documents. A fuel or energy type with reviewer work keeps its lines.
+- New audit event `line_suggestion` ("Calculation line suggestions" in the activity log); AI usage under the feature `line_suggest`, within the monthly limit.
+
+## Existing engagements keep the lines that hold reviewer work (PRO-97, 27 Dec 2026)
+
+- Migration 0062 adds the column `engagements.lines_before_0062` and writes to it, for each existing engagement with reviewer work, a list of `<category>:<level2>`: a company figure, a factor-source pick, a line decision, a sign-off, note (on a line or one of its calculation boxes), finding, request or task naming a line, a line a reviewer made or deleted, a chosen placement or facility, or an accepted or edited value (the fuel of that document). The list is not part of `settings` in any request or response, so a settings save from before or after the upgrade neither drops it nor is refused for it. An engagement the migration cannot read keeps all its lines, and only its id is logged.
+- The calculation-rules version changes, so existing sign-offs read "changed since signing": two totals can differ from before: CH4 and N2O of a company-wide vehicle fuel come from each record's own vehicle data (for example one truck fuel line from 10.21 to 10.315 t CO2e), and the facility shares of PRO-121 apply record by record.
+- A Level 2 listed there keeps its lines (per facility or per vehicle group), so its keys, figures, counts and sign-offs do not change. A later line suggestion splits it like any other. Every other Level 2 has its Company-wide line.
+- Nothing saved is rewritten (this replaces the earlier plan to move saved document placements onto the company line).
+
+## Two narrow cases after the second review (PRO-97, 27 Dec 2026)
+
+- A company-wide electricity line whose consumption, a 0% facility with no grid region included, adds up to 0 or less shows the `negative_activity_total` item instead of failing the recalculation. A market-based figure that cannot be calculated is an open item, never an error.
+- A Setup non-road group that used all of a fuel follows edits on the fuel's other lines also when its own line holds no record.
+- The mobile category no longer carries `ch4_n2o_need_vehicle_groups` when its CH4 and N2O come from each record.
+
+## The Company-wide line is the default (PRO-97, 27 Dec 2026)
+
+- **Default line:** one "Company-wide" line per fuel, electricity and refrigerant (`<scope>:<category>:<level2>:company`) unless the company's line plan splits it. Biogenic burned on site, steam, heat and cooling stay one line per facility; vehicle biofuel is company-wide. A vehicle fuel that a Setup vehicle group uses stays on the group's line while Setup has vehicle groups.
+- **Split Level 2s:** a facility line takes the records placed on its facility; a named line takes the records that name one of its members. A record that no line, or more than one, names is in Unassigned supporting evidence.
+- **Figures:** a record with no known facility, or a vehicle record no group uses, was in General or left out; it now counts on the company line (and so falls under its category's lock).
+- **Mobile lines on a facility** give their fuel type again.
+- **Migration `0062_company_wide_lines`:** `workpaper_items` takes the kind `line_plan`, and existing engagements keep their reviewer work (entry above). Migrate, then swap containers.
+
+## Second fixes after review (PRO-97, 27 Dec 2026)
+
+- **Certificates:** a 0% facility with no grid region still has no figure and no question, but its MWh stays in the total the certificates are divided by, so the market-based total is the same with or without its region. `details.uncounted_mwh` on the market-based category says how much that is.
+- **A Setup non-road group that used all of a fuel:** its CH4 and N2O follow the change in the fuel's total gallons, whether the reviewer edits its line or another line of the same fuel. A group with its own fuel figure does not move.
+- **A gas no record gives:** its data point (`comparisons` `scope1_ch4` / `scope1_n2o`) has `recalculated`, `difference` and `difference_pct` null, `reason: "partial_total"`, and `status` `incomplete` (a figure was reported) or `not_reported`. The mobile category's total steps for that gas have `result: null`.
+- **Dashboard:** a vehicle line whose CH4 or N2O is empty because no record gives it keeps its CO2e and its total step. A gas with a working and no factor still leaves no total.
+- Lines worked from records no longer carry `ch4_n2o_need_vehicle_groups`.
+
+## CH4/N2O and shared-line fixes after review (PRO-97, 27 Dec 2026)
+
+Figures that change:
+
+- A reviewer's change to a non-road record's fuel, or to a line's activity total, now moves its non-road CH4 and N2O (before: CO2 only). The same applies to a lone Setup non-road group that used all of the fuel; a group with its own fuel figure does not move.
+- A CH4 or N2O no record gives is `null`, not 0: the mobile category (`total_mass_t`, `total_co2e_t`, its lines), Scope 1 when nothing else gives the gas, the roll-up's gas and category nodes, the workpaper, and a mobile calculation line with no CH4/N2O working. This includes engagements with no vehicle groups.
+- A facility at 0% with no grid region no longer empties a shared electricity line or Scope 2, and asks for no region.
+
+No figure changes:
+
+- A shared line holding a bill with no share is `inputs_incomplete`; a held electricity line's `consolidated_share_pct` is `null`.
+- Under Operational or Financial Control, bills naming no facility get a `needs_input` item (`consolidated_share_no_facility:<line key>`).
+- Refusals name the right remedy; `line_mixes_shares` answers `mixed_line`.
+- The screen shows a line's share to two decimals.
+
+## Mobile CH4 and N2O from each record's vehicle data (PRO-97, 27 Dec 2026)
+
+Changes figures only where a mobile record sits on a company-wide line, a named line or a facility line of the plan.
+
+- Such a record is worked from its own reviewed `vehicle_type`, `model_year` and `distance` (mi or km): on-road distance x factor (Eq. 4), non-road the record's own fuel x factor (Eq. 5). The vehicle type must match exactly one factor row for the fuel (the leading fuel word of the table's gasoline types may be left out).
+- When a fuel has such a record, all of the fuel's CH4 and N2O come from records, and Setup vehicle groups of that fuel are not used (`needs_input` `vehicle_group`, "not used").
+- Records lacking the data: one `needs_input` item `kind: "vehicle_data"` per fuel; line flag `ch4_n2o_need_vehicle_data`, `inputs_incomplete`, rollup gap `vehicle_data_missing` (`affects_total`). A line with no record that has the data shows `null` CH4 and N2O (mass and CO2e), never 0.
+- New line flags: `per_record_vehicle_data`, `ch4_n2o_need_vehicle_data`, `ch4_n2o_not_calculated`.
+- On a mobile line holding records at different shares, a reviewer's input change is not applied (`line_mixes_shares`).
+
+## Calculation line keys and gates, after review (PRO-97, 27 Dec 2026)
+
+No figure changes.
+
+- A line a user names (`anchor_kind: "custom"`) is keyed `...:own-<name>` (`-2`, `-3` when a stored, renamed or deleted line has the key; deleted ones are kept in the server-owned setting `retiredLineKeys`). Its label must differ from every line shown under its fuel: `409 That line already exists. Use the existing line.` on create and rename.
+- `custom` lines are refused (422) under contractual instruments, steam, heat or cooling, and biogenic.
+- A company line's label is always `Company-wide`; renaming one is `422`. A null character in a name is `422`.
+- Names that differ in a dropped character or a minus sign no longer share a key, and a name has the same key however its accents are encoded.
+- The verification sign-off's settings fingerprint counts only `calculationLines.levels`, and only when it has some.
+
+## Company-wide and named lines: each bill keeps its own share and grid region (PRO-97, 27 Dec 2026)
+
+A calculation line that holds several facilities' bills (Company-wide, a group the documents named, or a line a user typed; never a facility line or a Setup vehicle group):
+
+- `consolidated_share_pct` is the effective percentage (`results.total_co2e_t / results.sum_co2e_t`). `consolidated_share_source` is `{"kind": "per_bill", "field": "consolidation_approach", "approach": ...}` once an approach is accepted.
+- A bill with no known facility counts in full, except under Equity Share: it is not counted and a `consolidated_share_unmapped` item with `facility_id: null` and `key: consolidated_share_unmapped:<line key>` says so.
+- No `moved_across_share` item for records on these lines.
+- Electricity has one calculator run per facility: `step3.gases` holds one row per gas and run, and `step1.total` covers all of them. A record changed on the panel changes its own facility's run. The line's activity total cannot be changed (`line_mixes_runs`).
+- When one of its facilities has no grid region, the line has `results: null` (`status: calculation_failed`) and the purchased electricity categories and Scope 2 totals are null, never the other facilities' part.
+- A record changed on a fuel line moves the line's share with it. On a refrigerant or steam line holding different shares, one record cannot be changed (`line_mixes_shares`).
+
+## Calculation line plan and new anchor kinds (PRO-97, 27 Dec 2026)
+
+No migration, no new route. No figure and no existing line changes.
+
+- New server-owned setting `calculationLines` (its own 256 KB cap). Nothing writes it yet.
+- A line's `anchor_kind` may also be `country`, `entity`, `grid_region` or `custom`.
+- `POST .../evidence-lines` accepts `custom` lines, and `company` lines for stationary, mobile, fugitive, process and electricity.
+
 ## A value is never saved without its unit (28 Dec 2026, PRO-138)
 
 No migration, no new route or field. No stored figure changes.
@@ -306,6 +473,7 @@ No migration, no new route. **This changes numbers on purpose**: nothing is calc
 - A mobile line with nothing calculated because the accepted source has no factor for it serves `null` figures, not 0 (`failed_runs[].no_factor`, additive).
 - A facility whose electricity or steam lines pick different sources is not calculated, and `needs_input` `ef_source_not_picked` says why. Its `category` is the roll-up source (`purchased_electricity`, `purchased_steam`, …).
 
+
 ## Assigning a document or a line no longer answers 500 (27 Dec 2026, PRO-60)
 
 No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `document` or `line` target now reads the engagement's stores in the caller's organization. Before, no S1 scope was bound on the task routes, so with the Postgres stores the request failed with 500.
@@ -330,6 +498,15 @@ No migration, no AI call. **This changes numbers on purpose**: a document with s
 - `rows[].record_key` of an accepted total in a line's schedule is `<document id>:total`.
 - The workpaper keeps "rejected" and "needs more evidence" for the values of a total's records. The `PUT` takes a negative number for a value that is one already (a credit).
 - Records accepted before this release stay accepted while the document has one read record; with several, the accepted first record keeps counting on its own until the total is accepted.
+
+## Assigning a document or a line no longer answers 500 (27 Dec 2026, PRO-60)
+
+No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `document` or `line` target now reads the engagement's stores in the caller's organization. Before, no S1 scope was bound on the task routes, so with the Postgres stores the request failed with 500.
+
+## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
+
+Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header only; document menus keep it. The tree's "Set aside" fold is called "Excluded documents".
+
 
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 

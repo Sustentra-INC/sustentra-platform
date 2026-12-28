@@ -32,8 +32,9 @@ async def list_items(db: AsyncSession, engagement_id: uuid.UUID, kind: str | Non
     # An unfiltered list leaves out ``calc_line``: one row per decision ever made on a calculation line, read only
     # through ``calc_line_review``, never by the screens' generic list or the workpaper export.
     # ``quality_resolution`` (BE-15c) is written by the resolve action and read by the recalculation, the same way.
+    # ``line_plan`` (PRO-97) holds what the line suggestion read and checked: never in a response.
     where = "engagement_id = :engagement_id" + (
-        " AND kind = :kind" if kind else " AND kind NOT IN ('calc_line', 'quality_resolution')")
+        " AND kind = :kind" if kind else " AND kind NOT IN ('calc_line', 'quality_resolution', 'line_plan')")
     params: dict[str, Any] = {"engagement_id": engagement_id}
     if kind:
         params["kind"] = kind
