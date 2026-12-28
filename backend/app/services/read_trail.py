@@ -67,6 +67,25 @@ def _same_figures(one: dict[tuple[str, bool], Any], other: dict[tuple[str, bool]
         for n in both)
 
 
+def _parts(records: Records) -> dict[Any, tuple[str | None, str | None]]:
+    """Each record's hint and period, from its record key."""
+
+    out: dict[Any, tuple[str | None, str | None]] = {}
+    for index, fields in records.items():
+        key = next((k for item in fields.values() if (k := record_key_of(item))), None)
+        rest = (record_identity(key) or "").split(":")
+        period = rest.pop() if rest and ".." in rest[-1] else None
+        out[index] = (":".join(rest) or None, period)
+    return out
+
+
+def _disagree(one: tuple[str | None, str | None], other: tuple[str | None, str | None]) -> bool:
+    """Whether nothing the two records are both named by agrees: a cell that moved by a row now holds another one's."""
+
+    both = [a == b for a, b in zip(one, other) if a is not None and b is not None]
+    return bool(both) and not any(both)
+
+
 def match_records(old: Records, new: Records) -> dict[Any, Any]:
     """Old record index -> the index the same record has now. A record that cannot be told is left out."""
 
@@ -78,35 +97,46 @@ def match_records(old: Records, new: Records) -> dict[Any, Any]:
         for name in places:
             at.setdefault(name, []).append(index)
     where = {(name, p): index for index, places in theirs.items() for name, p in places.items()}
-    old_named, new_named = _identities(old), _identities(new)
-    named_now = {i: found[0] for found in new_named.values() if len(found) == 1 for i in found}
+    was, now = _parts(old), _parts(new)
     found: dict[Any, Any] = {}
     for index, places in mine.items():
-        if not places:  # nothing in the file is this record's alone: its hint and period, or it is the only record
-            key = next((k for item in old[index].values() if (k := record_key_of(item))), None)
-            identity = record_identity(key)
-            if identity and len(old_named[identity]) == 1 and len(new_named.get(identity, ())) == 1:
-                found[index] = named_now[new_named[identity][0]]
-            elif len(old) == 1 and len(new) == 1:
-                found[index] = next(iter(new))
-            elif len(same := [j for j in new if _same_figures(old[index], new[j])]) == 1:
-                found[index] = same[0]
-            continue
         near = {where[name, p] for name, p in places.items() if (name, p) in where}
         if len(near) == 0:  # no cell stands exactly where it did: a box may have moved a little
             near = {j for name, p in places.items() for j in at.get(name, ()) if _apart(p, theirs[j][name]) is not None}
         scored = []
         for j in near:
-            distances = [_apart(p, theirs[j][name]) for name, p in places.items() if name in theirs[j]]
-            if distances and all(d is not None for d in distances):
-                scored.append((-len(distances), sum(d or 0.0 for d in distances), j))
+            if _disagree(was[index], now[j]):
+                continue
+            # a value the newer read found elsewhere on the page says nothing: the places that agree decide
+            distances = [d for name, p in places.items() if name in theirs[j]
+                         if (d := _apart(p, theirs[j][name])) is not None]
+            if distances:
+                scored.append((-len(distances), sum(distances), j))
         if scored:
             best = min(s[:2] for s in scored)
             chosen = [j for matched, distance, j in scored if (matched, distance) == best]
             if len(chosen) == 1:
                 found[index] = chosen[0]
     claimed = list(found.values())
-    return {index: j for index, j in found.items() if claimed.count(j) == 1}
+    found = {index: j for index, j in found.items() if claimed.count(j) == 1}
+    # The rest, by what they say. A record matched by its cell keeps its match.
+    taken = set(found.values())
+    old_named, new_named = _identities(old), _identities(new)
+    named_now = {i: values[0] for values in new_named.values() if len(values) == 1 for i in values}
+    told: dict[Any, Any] = {}
+    for index in old:
+        if index in found:
+            continue
+        key = next((k for item in old[index].values() if (k := record_key_of(item))), None)
+        identity = record_identity(key)
+        if identity and len(old_named[identity]) == 1 and len(new_named.get(identity, ())) == 1:
+            told[index] = named_now[new_named[identity][0]]
+        elif len(old) == 1 and len(new) == 1:
+            told[index] = next(iter(new))
+        elif len(same := [j for j in new if j not in taken and _same_figures(old[index], new[j])]) == 1:
+            told[index] = same[0]
+    claimed = list(told.values())
+    return {**found, **{index: j for index, j in told.items() if j not in taken and claimed.count(j) == 1}}
 
 
 class _Trail(dict):

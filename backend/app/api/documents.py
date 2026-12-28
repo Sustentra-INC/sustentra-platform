@@ -44,6 +44,7 @@ from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.bill_alternate import with_printed_units
 from backend.app.services.read_trail import without_read_trail
 from backend.app.services.reviewed_evidence import (
+    READ_AT,
     mark_reread_items,
     reviews_for_latest_type,
     set_aside_reason,
@@ -579,7 +580,8 @@ def extraction_result_view(results: list[dict], reviews: list[dict]) -> dict:
         "canonical_type_id": latest.get("canonical_type_id"),
         "status": latest.get("status"),
         "candidate_count": latest.get("candidate_count", 0),
-        "items": with_printed_units(without_read_trail(items)),
+        # each item names the read it is from, and the page sends it back with a decision on it (PRO-135)
+        "items": with_printed_units([{**i, READ_AT: latest.get("created_at")} for i in without_read_trail(items)]),
         "created_at": latest.get("created_at"),
         # Claude's facility suggestion for a bill that names none (a suggestion, not a placement); absent otherwise
         # the model id stays in the stored record; no customer sees it

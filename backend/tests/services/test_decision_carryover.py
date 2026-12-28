@@ -686,3 +686,44 @@ def test_a_value_added_by_hand_follows_the_record_its_sibling_stands_on() -> Non
     reviews = [*_decide(before, record=1, fields=("activity_quantity",)), added]
     found = re_.items_with_added(after, reviews)
     assert [i["record_index"] for i in found if i["field_name"] == "meter_number"] == [3]
+
+
+_T = ["2025-01-01T00:00:00+00:00", "2025-06-01T00:00:00+00:00", "2025-07-01T00:00:00+00:00"]
+
+
+def _latest(*reads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return with_read_trail([{"items": items, "created_at": at} for items, at in zip(reads, _T)])[-1]["items"]
+
+
+def test_a_save_from_a_page_opened_before_a_re_read_stays_with_its_row_at_the_next_one() -> None:
+    before = _sheets([NORTH[0], *SOUTH], period=True)
+    after = _sheets([*NORTH, *SOUTH], period=True)  # North's second month is read now: South's rows are renumbered
+    old_page = _edit(before, 2, 99.0)  # South's first month, saved after the second read was stored
+    for decision in old_page:
+        decision["reviewed_at"] = "2025-06-02T00:00:00+00:00"
+    named = copy.deepcopy(old_page)
+    for decision in named:
+        decision["candidate_snapshot"]["read_at"] = _T[0]
+    for reviews in (old_page, named):
+        found = _quantities(_latest(before, after, after), reviews)
+        assert {i for i, q in found.items() if q == ("edited", 99.0)} == {3}
+    named[0]["candidate_snapshot"]["read_at"] = "1999-01-01T00:00:00+00:00"  # not a read of this document: ignored
+    assert _quantities(_latest(before, after), named) == _quantities(_latest(before, after), old_page)
+
+
+def test_on_one_stored_read_an_older_decision_was_made_on_it() -> None:
+    items = _sheets([*NORTH, *SOUTH], period=True)
+    reviews = _edit(items, 2, 99.0)
+    for decision in reviews:
+        decision["reviewed_at"] = "2024-12-31T00:00:00+00:00"
+    assert _quantities(_latest(items), reviews)[2] == ("edited", 99.0)
+
+
+def test_one_value_found_elsewhere_on_the_page_keeps_the_record() -> None:
+    before = _sheets([*NORTH, *SOUTH], period=True)
+    after = copy.deepcopy(before)
+    for item in after:
+        if item["field_name"] == "service_period_start":
+            item["source_reference"]["cell_or_range"] = "Z" + item["source_reference"]["cell_or_range"][1:]
+    reviews = _decide(before, record=2)
+    assert _quantities(_latest(before, after), reviews)[2] == ("accepted", 10.0)

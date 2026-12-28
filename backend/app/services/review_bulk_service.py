@@ -32,6 +32,8 @@ from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
+    READ_AT,
+    READ_TRAIL,
     items_with_added,
     outside_record,
     resolve_decisions,
@@ -137,6 +139,7 @@ def candidate_of(item: dict[str, Any]) -> dict[str, Any]:
         "confidence": item.get("confidence"),
         "source_reference": item["source_reference"],
         "validation_flags": item.get("validation_flags") or [],
+        **({READ_AT: item[READ_TRAIL]["at"]} if item.get(READ_TRAIL) else {}),
     }
 
 

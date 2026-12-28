@@ -1,5 +1,6 @@
 """PRO-135 through the real app on Postgres: random accepts, edits, typed values, rejects, values and records added and
-deleted by hand, re-reads that renumber the records, and "Accept all". A model that knows which row of the file each
+deleted by hand, re-reads that renumber the records and find dates elsewhere on the page, saves from a page opened
+before a re-read, and "Accept all". A model that knows which row of the file each
 decision was made on says what must hold after every step: each decision is on its own row, or on none while the read
 does not have the row."""
 
@@ -57,19 +58,22 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 NEW_READER = StationaryCombustionExtractor._is_row_without_quantity
 
 
-def _workbook(rng: random.Random) -> bytes:
-    """Two sites with the same months and, half the time, the same figures; one or two months left blank."""
+def _workbook(rng: random.Random, dated: bool) -> bytes:
+    """Two sites with the same months and, half the time, the same figures; one or two months left blank. A table of
+    months, or one of dated periods (its dates have cells of their own)."""
 
     book = openpyxl.Workbook()
     book.remove(book.active)
     same = rng.random() < 0.5
     for number, site in enumerate(("North", "South"), start=1):
         sheet = book.create_sheet(site)
-        sheet.append(["Month", "Natural Gas Usage (therms)", "Cost"])
+        sheet.append([*(["Start date", "End date"] if dated else ["Month"]), "Natural Gas Usage (therms)", "Cost"])
         blank = set(rng.sample(range(2, 7), rng.choice([0, 1, 1, 2]) if number == 1 else rng.choice([0, 1])))
         for month in range(1, 7):
             quantity = None if month in blank else 1000 + month if same else number * 1000 + month
-            sheet.append([date(2025, month, 1).strftime("%B %Y"), quantity, "$5.00"])
+            when = ([date(2025, month, 1).isoformat(), date(2025, month, 28).isoformat()] if dated
+                    else [date(2025, month, 1).strftime("%B %Y")])
+            sheet.append([*when, quantity, "$5.00"])
     out = io.BytesIO()
     book.save(out)
     return out.getvalue()
@@ -97,6 +101,24 @@ def _rows(items: list[dict[str, Any]]) -> dict[str, tuple[str, int, str]]:
     return {str(i["candidate_id"]): (*where[i["record_index"]], str(i["field_name"])) for i in items}
 
 
+EXTRACT = StationaryCombustionExtractor.extract
+
+
+def _moved(fields: set[str]) -> Any:
+    """The reader, finding the named values on another column of their row (a date printed twice)."""
+
+    def extract(self: Any, parser_output: dict, targets: Any, evidence_id: str) -> Any:
+        outcome = EXTRACT(self, parser_output, targets, evidence_id)
+        for candidate in outcome.candidates:
+            ref = candidate.get("source_reference") or {}
+            found = re.fullmatch(r"[A-Z]+(\d+)", str(ref.get("cell_or_range")))
+            if candidate.get("field_name") in fields and found and int(found[1]) > 1:
+                candidate["source_reference"] = {**ref, "cell_or_range": f"Z{found[1]}"}
+        return outcome
+
+    return extract
+
+
 class _Run:
     def __init__(self, api: Any, rng: random.Random, engagement: str) -> None:
         self.api, self.rng, self.engagement = api, rng, engagement
@@ -104,10 +126,13 @@ class _Run:
         self.hand: dict[str, dict[str, Any]] = {}  # added record -> its quantity and decision
         self.old_reader = False
         self.done: list[str] = []
+        self.opened: tuple[list[dict[str, Any]], dict[str, tuple[str, int, str]]] | None = None  # a page from before
 
     async def read(self) -> None:
         StationaryCombustionExtractor._is_row_without_quantity = (
             (lambda *_a, **_k: False) if self.old_reader else NEW_READER)  # the old reader skips blank rows
+        # one date only: an empty row has nothing else of its own, and with both moved it cannot be told
+        StationaryCombustionExtractor.extract = _moved(self.rng.choice([set(), {"service_period_end"}]))
         await self.api.ok("POST", f"/api/v1/documents/{self.document}/processing-runs", json={})
 
     async def look(self) -> None:
@@ -118,7 +143,11 @@ class _Run:
         assert "read_trail" not in json.dumps([latest, self.reviews])
 
     async def decide(self) -> None:
-        item = self.rng.choice([i for i in self.items if i["field_name"] in FIELDS])
+        items, rows = self.items, self.rows
+        if self.opened is not None and self.rng.random() < 0.3:
+            items, rows = self.opened
+            self.done.append("old page:")
+        item = self.rng.choice([i for i in items if i["field_name"] in FIELDS])
         field = item["field_name"]
         kind = "edited" if item.get("normalized_value") is None else self.rng.choice(["accepted", "edited", "rejected"])
         value = None
@@ -126,13 +155,16 @@ class _Run:
             value = {"activity_quantity": self.rng.randint(1, 900), "fuel_type": self.rng.choice(["diesel", "propane"]),
                      "activity_unit": "therms", "service_period_start": "2025-02-01",
                      "service_period_end": "2025-02-28"}[field]
+        # a page loaded before the server named its reads: only a value with a cell of its own can then be told
+        if field == "activity_quantity" and item.get("normalized_value") is not None and self.rng.random() < 0.3:
+            item = {k: v for k, v in item.items() if k != "read_at"}
         response = await self.api.call(
             "PUT", f"/api/v1/evidence/{item['evidence_id']}/fields/{field}/review",
             json={"candidate": item, "decision": kind, "reviewed_value": value, "reviewer_note": "checked",
                   "reviewed_unit": item.get("unit") or ("therms" if field == "activity_quantity" else None)})
         if response.status_code == 200:
-            self.standing[self.rows[item["candidate_id"]]] = (kind, response.json()["reviewed_value"])
-            self.done.append(f"{kind} {self.rows[item['candidate_id']]}")
+            self.standing[rows[item["candidate_id"]]] = (kind, response.json()["reviewed_value"])
+            self.done.append(f"{kind} {rows[item['candidate_id']]}")
 
     async def add_to_a_read_record(self) -> None:
         item = self.rng.choice([i for i in self.items if i["field_name"] == "activity_quantity"])
@@ -158,6 +190,7 @@ class _Run:
             self.done.append(f"delete record {gone['quantity']}")
 
     async def re_read(self) -> None:
+        self.opened = self.items, self.rows
         self.old_reader = not self.old_reader
         await self.read()
         self.done.append(f"re-read old={self.old_reader}")
@@ -216,7 +249,7 @@ async def _play(seed: int) -> Counter[str]:
             await world._accept_methodology(engagement)
             run = _Run(api, rng, engagement)
             run.document = (await api.ok("POST", f"{world.BASE}/{engagement}/documents/upload",
-                                         files={"file": ("gas.xlsx", _workbook(rng), XLSX)}))["document_id"]
+                                         files={"file": ("gas.xlsx", _workbook(rng, seed % 2 == 1), XLSX)}))["document_id"]
             run.old_reader = rng.random() < 0.5
             await run.read()
             await run.look()
@@ -253,6 +286,7 @@ def app_on_postgres() -> Any:
         documents_api.configure_services(upload_service=original[0], pipeline_service=original[1],
                                          storage_service=original[2], run_repository=original[3])
         StationaryCombustionExtractor._is_row_without_quantity = NEW_READER
+        StationaryCombustionExtractor.extract = EXTRACT
         sync_engine.dispose()
 
 

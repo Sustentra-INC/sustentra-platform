@@ -97,7 +97,8 @@ def test_a_read_nobody_redid_answers_exactly_as_before(env: dict) -> None:
     env["review"](stored)
     env["read"](items)
     client = env["client"]
-    assert client.get(f"/v1/documents/{doc}/extraction-result/latest").json()["items"] == items
+    served = client.get(f"/v1/documents/{doc}/extraction-result/latest").json()["items"]
+    assert [{k: v for k, v in i.items() if k != "read_at"} for i in served] == items
     returned = client.get(f"/v1/documents/{doc}/reviews").json()
     assert all("applies_to_candidate_id" not in r for r in returned) and len(returned) == len(stored)
 
