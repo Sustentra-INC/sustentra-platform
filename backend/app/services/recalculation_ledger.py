@@ -49,9 +49,11 @@ class Contribution:
     crosses_period: bool = False
     outside_period: bool = False
     period_boundary: dict[str, Any] | None = None
-    # PRO-97: the fuel's CH4 and N2O come from each record (``vehicle_data``); ``vehicle`` None: it lacks the data
+    # PRO-97: the fuel's CH4 and N2O come from each record (``vehicle_data``): ``vehicles`` is what this one gives them
+    # from (several for a document's accepted total, one per record in it), ``lacks_data`` that something is missing
     per_record: bool = False
-    vehicle: calc.VehicleGroup | None = None
+    vehicles: tuple[calc.VehicleGroup, ...] = ()
+    lacks_data: bool = False
 
 
 @dataclass

@@ -1,5 +1,11 @@
 # Changelog
 
+## A fuel log accepted as its record keeps each record's vehicle data (PRO-97 with PRO-124, 28 Dec 2026)
+
+- While a document's accepted total is the sum of its records, CH4 and N2O take vehicle type, model year and distance from each record in it, the same result as accepting them one by one; a record lacking one is named in `vehicle_data` as before.
+- A vehicle type or model year a reviewer typed on the record applies to every record in it.
+- A total a reviewer changed so it no longer equals its records has no CH4 or N2O: `vehicle_data` item `vehicle_data:<fuel>:changed_total`. CO2 is unchanged.
+
 ## Every vehicle line takes each record's own vehicle data (PRO-97, 28 Dec 2026)
 
 - CH4 and N2O come from each record's vehicle type, model year and distance on every vehicle line made from now on: Company-wide, suggested, named, and a reviewer's facility line (before: a reviewer's facility line had none). Only a Setup vehicle group's line keeps the group's figures.

@@ -83,10 +83,8 @@ def of_record(record: ReviewedRecord, fuel: str, quantity: float, unit: str, ref
             return None, "its fuel in gallons or litres", []
         return calc.VehicleGroup(known["vehicle_type"], known["fuel_type"], False,
                                  fuel_quantity=calc.Measure(gallons, "gal", None)), None, []
-    distance = to_number(record.reviewed("distance"))
-    item = record.fields.get("distance")
-    measured = _MILES.get(_words(item.unit if item else None).rstrip("."))
-    if distance is None or distance < 0 or measured is None:
+    driven = miles(record)
+    if driven is None:
         return None, "its distance in miles or km", []
     year, flags = None, []
     if known["by_model_year"]:
@@ -99,9 +97,19 @@ def of_record(record: ReviewedRecord, fuel: str, quantity: float, unit: str, ref
             year, flags = last, ["model_year_newer_than_table"]
         elif first is not None and year < first:
             year, flags = first, ["model_year_older_than_table"]
-    miles = calc._miles(calc.Measure(float(distance), measured, None))
     return calc.VehicleGroup(known["vehicle_type"], known["fuel_type"], True, year,
-                             distance=calc.Measure(miles, "mi", None)), None, flags
+                             distance=calc.Measure(driven, "mi", None)), None, flags
+
+
+def miles(record: ReviewedRecord) -> float | None:
+    """A record's accepted distance in miles; None when there is none that can be used."""
+
+    distance = to_number(record.reviewed("distance"))
+    item = record.fields.get("distance")
+    measured = _MILES.get(_words(item.unit if item else None).rstrip("."))
+    if distance is None or distance < 0 or measured is None:
+        return None
+    return calc._miles(calc.Measure(float(distance), measured, None))
 
 
 def combined(groups: Iterable[calc.VehicleGroup | None]) -> list[calc.VehicleGroup]:
@@ -134,6 +142,16 @@ def missing_item(fuel: str, missing: list[tuple[str, str]]) -> dict[str, Any]:
     count = "1 record has" if len(missing) == 1 else f"{len(missing)} records have"
     return {"kind": "vehicle_data", "key": f"vehicle_data:{fuel}",
             "message": f"{fuel}: {count} no CH₄ or N₂O in the total. Add to each what it lacks. {shown}{more}."}
+
+
+def changed_total_item(fuel: str, records: list[str]) -> dict[str, Any]:
+    """The open item of a fuel's document totals that a reviewer changed, so their records' vehicle data can't be used."""
+
+    count = "1 record has" if len(records) == 1 else f"{len(records)} records have"
+    more = f"; and {len(records) - 5} more" if len(records) > 5 else ""
+    shown = "; ".join(f"{label}: its total was changed and no longer equals its records" for label in records[:5])
+    return {"kind": "vehicle_data", "key": f"vehicle_data:{fuel}:changed_total",
+            "message": f"{fuel}: {count} no CH₄ or N₂O in the total. {shown}{more}."}
 
 
 def old_line_item(fuel: str, records: list[str]) -> dict[str, Any]:

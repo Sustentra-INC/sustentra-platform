@@ -505,7 +505,7 @@ class _Builder:
                     item.heat_content = calc.Measure(float(hhv or 0), f"MMBtu per {base}")
             result = calc.stationary_combustion([item], self.ref, gwp_set=gwp_set).lines[0]
         else:
-            groups = vehicle_data.combined(c.vehicle for c in contribs if c.per_record) or ([group] if group else [])
+            groups = vehicle_data.combined(g for c in contribs if c.per_record for g in c.vehicles) or ([group] if group else [])
             result = calc.mobile_combustion(
                 [calc.MobileFuel(fuel, calc.Measure(quantity, base), vehicle_groups=groups)],
                 self.ref, gwp_set=gwp_set).lines[0]
@@ -821,10 +821,10 @@ class _Builder:
         if family == "mobile" and any(c.per_record for c in bucket.contribs):
             self.per_record.add(id(out))
             out["flags"] = sorted({*out["flags"], "per_record_vehicle_data"} - {"ch4_n2o_need_vehicle_groups"})
-            worked = [c.vehicle for c in bucket.contribs if c.per_record and c.in_total]
-            if None in worked:
+            worked = [c for c in bucket.contribs if c.per_record and c.in_total]
+            if any(c.lacks_data for c in worked):
                 out["flags"] = sorted({*out["flags"], vehicle_data.SOME_MISSING,
-                                       *([] if any(worked) else [vehicle_data.NONE_CALCULATED])})
+                                       *([] if any(c.vehicles for c in worked) else [vehicle_data.NONE_CALCULATED])})
                 out["inputs_incomplete"] = True
         self.parts[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t)) for s in subs]
         if family == "stationary":
@@ -913,7 +913,7 @@ class _Builder:
         CH4 and N2O (Eq. 5)."""
 
         return {row for row, c in self._row_ids(out, bucket)
-                if c.per_record and c.vehicle is not None and not c.vehicle.on_road}
+                if c.per_record and c.vehicles and not any(g.on_road for g in c.vehicles)}
 
     @staticmethod
     def _whole_group(bucket: _Bucket) -> tuple[str, ...] | None:
