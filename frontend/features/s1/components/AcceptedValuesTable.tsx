@@ -36,7 +36,7 @@ export interface AcceptedRow {
   others: AcceptedValue[];
   description: string;
   sourceAt: string | undefined;
-  acceptedBy: { name: string; at: string | null } | null;
+  acceptedBy: { name: string; initials?: string; at: string | null } | null;
   notes: string[];
   dateMissing: boolean;
   quality?: ScheduleRow["quality"];
@@ -222,10 +222,10 @@ function ValueLink({ row, column, value, onOpenDocument }: { row: AcceptedRow; c
 }
 
 /** The sign-off, behind a clock: on hover, and to the keyboard. It is drawn over the page, so the table does not cut it. */
-function AcceptedBy({ name, at }: { name: string; at: string | null }) {
+function AcceptedBy({ name, initials, at }: { name: string; initials?: string; at: string | null }) {
   const [place, setPlace] = useState<{ right: number; top: number } | null>(null);
   const time = at ? formatStampTime(at) : "";
-  const text = `Accepted by ${stampInitials(name)}${time ? ` · ${time}` : ""}`;
+  const text = `Accepted by ${initials || stampInitials(name)}${time ? ` · ${time}` : ""}`;
   const show = (el: HTMLElement) => {
     const box = el.getBoundingClientRect();
     setPlace({ right: document.documentElement.clientWidth - box.right, top: box.bottom });

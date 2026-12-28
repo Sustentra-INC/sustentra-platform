@@ -105,6 +105,7 @@ class Accept:
     basis_decided: bool = False
     legacy: bool = False  # signed off before PRO-124: its decisions are named by the document's saved decision
     record_index: Any = None  # of an Accept of a record's own values: the record it stands on, as numbered now
+    initials: str | None = None  # the signer's initials as Setup had them at Accept (none on an earlier Accept)
 
     @property
     def ids(self) -> set[str]:
@@ -162,14 +163,14 @@ def accepts_of(reviews: Iterable[dict[str, Any]], state: dict[str, Any] | None =
                 (state or {}).get("level2"), values,
                 [d for d in decisions if d.get("decision") == RETRACTED and not d.get("accept_id")
                  and str(d.get("retracts_review_decision_id")) in removed and str(d["review_decision_id"]) not in gone],
-                whole=len(values) == len(old), legacy=True))
+                whole=len(values) == len(old), legacy=True, initials=signed.get("initials")))
     for accept_id, mine in live.items():
         head = heads.get(accept_id) or {}
         values = [d for d in mine if d.get("decision") != RETRACTED]
         out.append(Accept(accept_id, any(d.get(DOCUMENT_TOTAL) for d in mine), head.get("by"), head.get("at"),
                           head.get("record") or {}, head.get("level2"), values,
                           [d for d in mine if d.get("decision") == RETRACTED], accept_id not in broken and bool(head),
-                          head.get("built_from"), bool(head.get("basis_decided"))))
+                          head.get("built_from"), bool(head.get("basis_decided")), initials=head.get("initials")))
     return out
 
 

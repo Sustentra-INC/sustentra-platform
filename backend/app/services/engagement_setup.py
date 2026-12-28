@@ -381,6 +381,16 @@ def team_initials_for(settings: dict[str, Any] | None, email: str | None = None,
     return ""
 
 
+def initials_of_signer(settings: dict[str, Any] | None, by: str | None, stored: str | None = None) -> str:
+    """The initials a stamp shows for ``by`` (a name, or the e-mail of a person with no name): the ones ``stored`` when it
+    was signed, else Setup's for them (``team_initials_for``)."""
+
+    if stored:
+        return stored
+    email = by if by and "@" in by else None
+    return team_initials_for(settings, email, None if email else by)
+
+
 # ------------------------------------------------------------------------------ materiality
 
 def parse_materiality(value: Any) -> Decimal:

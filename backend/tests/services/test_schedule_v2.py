@@ -39,7 +39,7 @@ def test_rows_carry_every_value_and_flag_the_unaccepted() -> None:
     assert a["date"] == {"start": "2025-01-16", "end": "2025-02-15", "label": "Service period"}
     assert a["activity_quantity"] == {"value": 310, "unit": "MMBtu", "candidate_id": "BILL-A:1:activity_quantity",
                                       "page": 1, "sheet": None, "cell": None} and a["cells"] == {}
-    assert a["saved_by"] == {"name": "Ana Reyes", "at": "2025-04-02T10:00:00Z"}
+    assert a["saved_by"] == {"name": "Ana Reyes", "initials": "AR", "at": "2025-04-02T10:00:00Z"}
     assert (a["file_name"], a["page"], a["candidate_id"]) == ("BILL-A.pdf", 1, "BILL-A:1:activity_quantity")
     assert a["record_key"] == "BILL-A:0" and a["record_index"] is None
     assert rows["BILL-B"]["activity_quantity"]["value"] == 280 and rows["BILL-B"]["saved_by"] is None
@@ -190,7 +190,7 @@ def test_an_edited_quantity_shows_the_reviewed_value() -> None:
     row = _schedule(_decided("edited", reviewed_value=999, reviewed_unit="MMBtu"))["rows"][0]
     assert (row["activity_quantity"]["value"], row["activity_quantity"]["unit"]) == (999, "MMBtu")
     assert row["accepted"] is True and row["decision"] == "edited"
-    assert row["saved_by"] == {"name": "ana@example.com", "at": "2025-04-02T10:00:00Z"}
+    assert row["saved_by"] == {"name": "ana@example.com", "initials": "A", "at": "2025-04-02T10:00:00Z"}
 
 
 def test_a_rejected_quantity_is_flagged_and_unsaved() -> None:

@@ -257,6 +257,8 @@ export type HistoryAction = "extracted" | "accepted" | "corrected" | "added" | "
 export interface ScheduleHistoryEntry {
   action: HistoryAction;
   actor_name: string | null;
+  /** The person's initials as Setup has them (PRO-76). Absent on an older server. */
+  actor_initials?: string;
   at: string | null;
   field: string | null;
   value: string | null;
@@ -280,7 +282,7 @@ export interface AcceptedValuesRow {
   other_values: { label: string; number: number | string | null; unit: string | null; value: string | null }[];
   description: string | null;
   source: { document_id: string; file_name: string; candidate_id: string | null };
-  accepted_by: { name: string; at: string } | null;
+  accepted_by: { name: string; initials?: string; at: string } | null;
 }
 
 export interface ScheduleColumn {
@@ -320,7 +322,7 @@ export interface ScheduleRow {
   date: { start: string | null; end: string | null; days: number | null; label: string };
   activity_quantity: { value: number | string | null; unit: string | null } & ValueSource;
   cells: Record<string, ScheduleCell>;
-  saved_by: { name: string; at: string | null } | null;
+  saved_by: { name: string; initials?: string; at: string | null } | null;
   document_id: string;
   file_name: string;
   page: number | null;

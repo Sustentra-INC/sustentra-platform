@@ -238,6 +238,12 @@ describe("the record card (PRO-101, PRO-103)", () => {
     expect(screen.queryByText(/^Accepted by/)).toBeNull();
   });
 
+  it("PRO-76: the stamp shows the initials the server sends from Setup", async () => {
+    server.accepted = { by: "Jordan Dale", initials: "JAD", at: "2026-12-27T15:00:00" };
+    await openPanel();
+    expect(await screen.findByText(/^Accepted by JAD · /)).toBeInTheDocument();
+  });
+
   it("Undo accept leaves a newer Accept the page has not seen, and says the document changed", async () => {
     await openPanel();
     await ready();

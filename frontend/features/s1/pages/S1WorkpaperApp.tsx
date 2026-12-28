@@ -2993,7 +2993,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onAuditIntent={addAuditIntent}
             demoState={demoState}
             onOpenExtraction={(documentId, lineKey) => openExtraction(documentId, undefined, undefined, lineKey)}
-            onOpenSetup={() => setActiveView({ name: "setup" })}
             onOpenMethodology={() => setActiveView({ name: "methodology" })}
             arrivals={arrivals}
             requestRows={requestRows}

@@ -1499,7 +1499,10 @@ function ValueCard({
           </div>
         </div>
       ) : null}
-      <div className="s1-xr-prov">{cardProvenance(v, request)}</div>
+      {/* An open card's record says who read the value, so it isn't said above it too (PRO-51). */}
+      {(selected || editing || rejecting) && v.reviewState === "to_review" && !v.addedByHand && v.record.some((r) => r.kind === "machine") ? null : (
+        <div className="s1-xr-prov">{cardProvenance(v, request)}</div>
+      )}
       {v.reviewState === "rejected" ? <div className="s1-muted s1-xr-reread">{REJECT.notUsed}</div> : null}
       <EstimatedReadNote value={v} />
       <AiValueNote value={v} />

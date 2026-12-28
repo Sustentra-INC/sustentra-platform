@@ -109,7 +109,7 @@ export function RecordCard({
         <div aria-live="polite">
           {accepted ? (
             <p className="s1-dp-stamp">
-              Accepted by {stampInitials(accepted.by)} · {formatStampTime(accepted.at)}
+              Accepted by {accepted.initials || stampInitials(accepted.by)} · {formatStampTime(accepted.at)}
             </p>
           ) : null}
         </div>
@@ -244,7 +244,7 @@ const ADD_A_VALUE = "[data-add='value'] button";
 function noticeText(notice: RecordNotice): string {
   const now = notice.changes.map((c) => (c.now ? `${c.label} is now ${c.now}` : `${c.label} was removed`)).join("; ");
   if (notice.kind === "changed") return now ? `The document changed: ${now}.` : "The document changed. Check the record, then accept it again.";
-  const by = notice.acceptedBy ? `accepted by ${stampInitials(notice.acceptedBy.by)} · ${formatStampTime(notice.acceptedBy.at)}` : "";
+  const by = notice.acceptedBy ? `accepted by ${notice.acceptedBy.initials || stampInitials(notice.acceptedBy.by)} · ${formatStampTime(notice.acceptedBy.at)}` : "";
   return `The record changed before your changes were saved: ${[by, now].filter(Boolean).join("; ")}.`;
 }
 

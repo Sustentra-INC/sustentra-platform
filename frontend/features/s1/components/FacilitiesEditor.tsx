@@ -290,7 +290,7 @@ export function FacilitiesEditor({
         ) : null}
         {!facilities.length && list ? <p className="s1-mr-none">Not detected</p> : null}
         <button className="s1-button s1-button--soft s1-people__add" type="button" onClick={addFacility}>
-          <IconPlus size={15} aria-hidden="true" /> Add a facility
+          <IconPlus size={15} aria-hidden="true" /> Add facility
         </button>
         {shares && facilities.length ? (
           shares.state === "no_approach" ? (
