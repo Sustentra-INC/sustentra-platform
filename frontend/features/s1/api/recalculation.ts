@@ -791,7 +791,7 @@ export interface RollupNode {
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
   /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
-  gases?: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+  gases?: Partial<Record<GasGroup, { mass_t: number | null; co2e_t: number | null }>>;
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];
@@ -1066,6 +1066,8 @@ export const FLAG_NOTE: Record<string, string> = {
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
     "CH₄ and N₂O are not included for a fuel without vehicle groups: add them under Recalculation inputs.",
+  ch4_n2o_need_vehicle_data:
+    "A record lacks its vehicle data, so its CH₄ and N₂O are not included.",
   model_year_newer_than_table:
     "A vehicle newer than the EPA table's latest model year uses that latest year's factor.",
   model_year_older_than_table:
@@ -1501,7 +1503,9 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       const docs = (category.details.inputs ?? []).reduce((n, i) => n + i.documents.length, 0);
       const vehicles = category.flags.includes("ch4_n2o_need_vehicle_groups")
         ? " CH4 and N2O need vehicle groups (type, model year, distance), so they are not included for every fuel yet."
-        : "";
+        : category.flags.includes("ch4_n2o_need_vehicle_data")
+          ? " CH4 and N2O need each record's vehicle data (type, model year, distance), so some are not included."
+          : "";
       rules.push({
         ruleId,
         assertion,

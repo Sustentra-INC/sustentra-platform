@@ -1,7 +1,7 @@
 "use client";
 
 import type { CalcGas, CalcLineGas, CalculationLine } from "../../api/recalculation";
-import { formatGasTonnes, formatInputQuantity } from "../../utils/verificationTable";
+import { formatGasTonnes, formatInputQuantity, formatShare } from "../../utils/verificationTable";
 import { DASH, EquationTable, Missing, Section, StationaryFoot, type Col, type StationaryExtras } from "./StationaryTrace";
 
 /**
@@ -171,7 +171,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             name="Total"
             cols={[
               { key: "sum", head: "Gases added (mtCO₂e)", company: company ? formatGasTonnes(company.results.sum_co2e_t) : DASH, recomputed: formatGasTonnes(line.results.sum_co2e_t), op: "×" },
-              { key: "share", head: "Consolidated share", company: `${line.consolidated_share_pct}%`, recomputed: `${line.consolidated_share_pct}%`, op: "=" },
+              { key: "share", head: "Consolidated share", company: formatShare(line.consolidated_share_pct), recomputed: formatShare(line.consolidated_share_pct), op: "=" },
               { key: "total", head: "Total (mtCO₂e)", company: company ? formatGasTonnes(company.results.total_co2e_t) : DASH, recomputed: formatGasTonnes(line.results.total_co2e_t), result: true },
             ]}
           />

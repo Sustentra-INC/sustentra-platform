@@ -12,7 +12,7 @@ Pure: no I/O.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from backend.app.domain import fuel_units
@@ -24,6 +24,7 @@ from backend.app.services.reviewed_evidence import ReviewedRecord, to_number
 SOME_MISSING = "ch4_n2o_need_vehicle_data"
 NONE_CALCULATED = "ch4_n2o_not_calculated"  # no record on the line has the data: its CH4 and N2O are empty, not 0
 GASES = ("CH4", "N2O")
+ALL_OF_THE_FUEL = "all of this fuel (its only group)"
 # The fuel's name in the CO2 table -> in the CH4/N2O tables.
 FACTOR_FUEL = {
     "motor gasoline": "Gasoline", "diesel fuel": "Diesel", "biodiesel (100%)": "Biodiesel",
@@ -125,11 +126,42 @@ def missing_item(fuel: str, missing: list[tuple[str, str]]) -> dict[str, Any]:
             "message": f"{fuel}: {count} no CH₄ or N₂O in the total. Add to each what it lacks. {shown}{more}."}
 
 
+def unworked(category: Any) -> set[str]:
+    """The gases of CH4 and N2O that no record of a mobile category gave (``category``: a ``CategoryResult``, or None)."""
+
+    if category is None or not category.lines:
+        return set()
+    return {gas for gas in GASES
+            if not any(step.label.startswith(f"{gas} (") for line in category.lines for step in line.steps)}
+
+
+def blank_totals(response: dict[str, Any], categories: Mapping[str, Any]) -> None:
+    """A gas no record gives is empty in the mobile category and in Scope 1 (when nothing else in the scope gives it).
+    Run on the response after every total is added up: the figures behind it are not touched."""
+
+    mobile = categories.get("mobile_combustion")
+    served = (response.get("categories") or {}).get("mobile_combustion")
+    if mobile is None or served is None:
+        return
+    for line, held in zip(mobile.lines, served["lines"], strict=False):
+        for gas in GASES:
+            if not any(step.label.startswith(f"{gas} (") for step in line.steps):
+                held["mass_t"][gas] = None
+    scope = (response.get("scope_totals") or {}).get("scope1")
+    fugitive = categories.get("fugitive_refrigerants")
+    for gas in unworked(mobile):
+        served["total_mass_t"][gas] = served["total_co2e_t"][gas] = None
+        if scope is not None and categories.get("stationary_combustion") is None \
+                and not (fugitive is not None and fugitive.total_mass_t.get(gas)):
+            scope["mass_t"][gas] = scope["co2e_t"][gas] = None
+
+
 def blank_unknown(lines: Iterable[dict[str, Any]]) -> None:
-    """A line none of whose records could be worked shows CH4 and N2O empty. Run after every total is added up."""
+    """A mobile line with no CH4 or N2O worked shows them empty. Run after every total is added up."""
 
     for line in lines:
-        if NONE_CALCULATED not in (line.get("flags") or []):
+        rows = (line.get("step3") or {}).get("gases") or []
+        if line.get("counts_toward") != "mobile" or any(r["gas"] in GASES for r in rows):
             continue
         results, company = line.get("results") or {}, (line.get("company") or {}).get("results") or {}
         adjusted = results.get("share_adjusted") or {}

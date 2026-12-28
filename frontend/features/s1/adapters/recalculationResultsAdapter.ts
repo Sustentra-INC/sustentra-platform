@@ -606,7 +606,7 @@ export function causeOf(
 }
 
 /** Flags that ask the reviewer to act, not just say how a value was handled. */
-const REVIEW_FLAGS = new Set(["ch4_n2o_need_vehicle_groups", "negative_refrigerant_emissions", "certificates_exceed_consumption",
+const REVIEW_FLAGS = new Set(["ch4_n2o_need_vehicle_groups", "ch4_n2o_need_vehicle_data", "negative_refrigerant_emissions", "certificates_exceed_consumption",
   "service_period_reversed", "no_service_period"]);
 
 interface LineSpec {

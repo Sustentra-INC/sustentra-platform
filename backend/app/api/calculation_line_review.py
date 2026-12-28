@@ -80,6 +80,7 @@ class InputBody(_Body):
 
 # Why the working would not take a decision -> the code a refusal answers with (409).
 CODES = {"set_elsewhere": "not_decidable", "line_mixes_runs": "mixed_line", "stale": "stale",
+         "line_mixes_shares": "mixed_line",
          "line_has_no_working": "no_working", "unit_mismatch": "unit_mismatch", "invalid_value": "invalid_value",
          "no_route_for_option": "no_route", "option_not_available": "no_route", "total_decided": "total_decided"}
 # Anything else the totals refuse (the category does not add up, no single category line, market-based not

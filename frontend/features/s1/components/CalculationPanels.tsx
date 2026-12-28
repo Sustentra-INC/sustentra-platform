@@ -29,7 +29,7 @@ import type {
 import { reportedSourceWords } from "../api/recalculation";
 import type { RecalculationSettings } from "../types";
 import { isExamined } from "../types/verification";
-import { differs, examinationKey, formatGasTonnes, formatInputQuantity, formatPercent, formatSignedGasTonnes } from "../utils/verificationTable";
+import { differs, examinationKey, formatGasTonnes, formatInputQuantity, formatPercent, formatShare, formatSignedGasTonnes } from "../utils/verificationTable";
 import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
 import { StationaryFallback } from "./calc-trace/StationaryFallback";
@@ -113,6 +113,7 @@ const FLAG_TEXT: Record<string, string> = {
   unit_converted: "The quantity was converted to the factor's unit (Step 2).",
   biogenic_co2_reported_separately: "Biomass fuel: its CO₂ is biogenic and is reported separately, not in this line's CO₂e.",
   ch4_n2o_need_vehicle_groups: "No usable vehicle group, so CH₄ and N₂O are not calculated.",
+  ch4_n2o_need_vehicle_data: "A record lacks its vehicle data, so its CH₄ and N₂O are not included.",
   mixed_units_or_fuels: "This line mixes units or fuels: Step 2 shows the first, Step 3 lists every run.",
   company_ch4_n2o_use_vehicle_group: "On the company side, CH₄ and N₂O still come from the vehicle group.",
   no_evidence: "The company gave figures for this line, but no reviewed record is on it.",
@@ -624,7 +625,7 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
             <tr>
               <td>× Consolidated share</td>
               <td className="s1-vw-num s1-cp-rec" colSpan={2}>
-                {line.consolidated_share_pct}%
+                {formatShare(line.consolidated_share_pct)}
               </td>
             </tr>
             {row("Total CO₂e (t)", (r) => r.total_co2e_t, <Paren value={line.results.difference_to_company_t} />, true)}
@@ -1128,7 +1129,7 @@ export function CalculationPanels({
                                   {line.label} · {line.step1.total.unit}
                                 </button>
                               </td>
-                              {claire ? null : <td className="s1-vw-num">{line.consolidated_share_pct}%</td>}
+                              {claire ? null : <td className="s1-vw-num">{formatShare(line.consolidated_share_pct)}</td>}
                               <td className="s1-vw-num">
                                 {line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t)}
                               </td>

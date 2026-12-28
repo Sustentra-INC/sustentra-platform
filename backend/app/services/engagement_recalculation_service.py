@@ -1326,6 +1326,7 @@ class EngagementRecalculationService:
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
         vehicle_data.blank_unknown([*built.lines, *built.unplaced])  # PRO-97: no vehicle data, no CH4 or N2O
+        vehicle_data.blank_totals(response, categories)
         response["methodology_gate"] = {**gate.to_dict(), "categories": {
             k: {"reason": rollup.NO_FACTOR if k in lacking else methodology_gate.REASON,
                 "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v)}
@@ -2322,7 +2323,7 @@ class EngagementRecalculationService:
                     if fuel_units.dimension_of(fuel_total.unit) != fuel_units.LIQUID_VOLUME:
                         ask("enter the fuel this group used in gallons or litres (Eq 5).")
                         continue
-                    measure = calc.Measure(fuel_total.value, fuel_total.unit, "all of this fuel (its only group)")
+                    measure = calc.Measure(fuel_total.value, fuel_total.unit, vehicle_data.ALL_OF_THE_FUEL)
                 else:
                     measure = calc.Measure(float(quantity), "L" if group.get("fuel_unit") == "L" else "gal", source)
                 groups.append((settings_index, calc.VehicleGroup(
@@ -2401,6 +2402,11 @@ class EngagementRecalculationService:
                                f"{' or '.join(candidates)}. Choose by the facility's electric utility.")
                 else:
                     message = f"Choose the eGRID subregion for {key}{where}."
+                if self._counts_nothing(entry.get("ledger", []), inputs):
+                    # its share is 0 whatever its region: its bills stay on their line, in no figure, and nothing waits
+                    self._ledger.contributions.extend(_set_aside(entry))
+                    self._ledger.boundary_only.add(key)
+                    continue
                 self._hold_shared_lines(entry.get("ledger", []), key, message)
                 needs_input.append({
                     "kind": "grid_region", "key": key, "message": message,
@@ -2425,6 +2431,22 @@ class EngagementRecalculationService:
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
                                                 region, factors, residual))
         return out
+
+    def _counts_nothing(self, contribs: list[Contribution], inputs: RecalculationInputs) -> bool:
+        """PRO-97: every one of these bills sits on a line of several facilities and its facility is at 0%."""
+
+        filing = getattr(self, "_filing", None)
+        if filing is None or not contribs:
+            return False
+        for c in contribs:
+            line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            setup = self._setup_facility(c.record)
+            if line is None or not cl.spans_facilities(line) or setup is None:
+                return False
+            share = consolidation_basis.resolve(inputs.consolidation_basis, setup["name"], cl.facility_anchor_id(setup))
+            if share.unmapped or share.pct != 0.0:
+                return False
+        return True
 
     def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
         """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)

@@ -588,7 +588,9 @@ class _Builder:
     def _assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         family = bucket.family
         if bucket.line is not None and bucket.line.key in self.ledger.held_lines:  # PRO-97
-            return self._no_figure_line(bucket, share_pct, "calculation_failed")
+            held = self._no_figure_line(bucket, share_pct, "calculation_failed")
+            held["consolidated_share_pct"] = None  # its records' shares were never worked into one
+            return held
         if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
                 family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
             return self._no_figure_line(bucket, share_pct)
@@ -610,6 +612,8 @@ class _Builder:
         for sub in [c.sub for c in bucket.contribs] + list(bucket.groups):
             if sub not in subs_order:
                 subs_order.append(sub)
+        if family == "electricity" and self.shared(bucket):  # PRO-97: a 0% facility with no region runs nothing
+            subs_order = [sub for sub in subs_order if sub[0] not in self.ledger.boundary_only]
         if len(subs_order) > 1 and all(len(sub) == 2 for sub in subs_order):
             subs_order.sort(key=run_order)
         shared = self.shared(bucket)
@@ -802,24 +806,39 @@ class _Builder:
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
         return out
 
-    def _note_rows(self, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]]) -> None:
-        """Each Step 1 row of a shared line with its calculator run and its bill's share, so a record a reviewer
-        changes moves the line's share with it. Rows are named as the trace names them (``calc_trace/_line``)."""
+    @staticmethod
+    def _row_ids(out: dict[str, Any], bucket: _Bucket) -> list[tuple[str, Contribution]]:
+        """The counted Step 1 rows as the trace names them (``calc_trace/_line``), each with its record."""
 
         ordered = sorted(bucket.contribs, key=lambda c: (_iso(c.start) or "9999", c.record.file_name or ""))
         rows = out["step1"]["rows"]
         if len(ordered) != len(rows):
-            return
-        found: dict[str, tuple[int, float]] = {}
-        number = 0
+            return []
+        found: list[tuple[str, Contribution]] = []
         for row, c in zip(rows, ordered, strict=True):
-            if row.get("counted_in_base") is None:
-                continue
-            run = subs.index(c.sub) if c.sub in subs else 0
-            found[f"{row['document_id']}/{row.get('candidate_id') or number}"] = (
-                run, self.bill_shares.get(id(c.record), 100.0))
-            number += 1
-        self.row_info[id(out)] = found
+            if row.get("counted_in_base") is not None:
+                found.append((f"{row['document_id']}/{row.get('candidate_id') or len(found)}", c))
+        return found
+
+    def _fuel_driven(self, out: dict[str, Any], bucket: _Bucket, primary: _Sub | None) -> set[str]:
+        """PRO-97: the Step 1 rows whose fuel is the fuel of the line's non-road CH4 and N2O (Eq. 5): the records worked
+        from their own non-road vehicle data, or all of them when a lone Setup group used all of the fuel."""
+
+        group = bucket.groups.get(primary.sub) if primary is not None else None
+        all_of_it = group is not None and not group.on_road and group.fuel_quantity is not None \
+            and group.fuel_quantity.source == vehicle_data.ALL_OF_THE_FUEL
+        return {row for row, c in self._row_ids(out, bucket)
+                if (c.per_record and c.vehicle is not None and not c.vehicle.on_road)
+                or (not c.per_record and all_of_it)}
+
+    def _note_rows(self, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]]) -> None:
+        """Each Step 1 row of a shared line with its calculator run and its bill's share, so a record a reviewer
+        changes moves the line's share with it. Rows are named as the trace names them (``calc_trace/_line``)."""
+
+        found = {row: (subs.index(c.sub) if c.sub in subs else 0, self.bill_shares.get(id(c.record), 100.0))
+                 for row, c in self._row_ids(out, bucket)}
+        if found:
+            self.row_info[id(out)] = found
 
     def _shared_steam(self, bucket: _Bucket) -> dict[str, Any]:
         """Steam on a line of several facilities: each facility's bills at its own heat content and share."""
@@ -1029,6 +1048,8 @@ class _Builder:
                                                             unit, context)
         if family == "mobile":
             context.update(picked)
+            if out is not None:
+                context["fuel_driven"] = self._fuel_driven(out, bucket, primary)
         group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
         if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
             context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "
@@ -1406,6 +1427,16 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
     return Filing(placements, known, slot_of, awaiting, plan)
 
 
+def _no_facility_item(line: cl.CalculationLine, family: str, records: list[str], approach: str) -> dict[str, Any]:
+    named = ", ".join(records[:5]) + (f" and {len(records) - 5} more" if len(records) > 5 else "")
+    one = len(records) == 1
+    return {"kind": "consolidated_share", "category": ROLLUP_SOURCE[family],
+            "key": f"consolidated_share_no_facility:{line.key}",
+            "message": f"{line.level2_label}, {line.label}: {named} "
+                       f"{'names' if one else 'name'} no facility in the facility list. Under {approach} "
+                       f"{'it counts' if one else 'they count'} in full. Check the facility."}
+
+
 def _unmapped_item(own_id: str, name: str, family: str, resolved: basis.Share) -> dict[str, Any]:
     return {"kind": "consolidated_share_unmapped", "category": ROLLUP_SOURCE[family],
             "key": f"consolidated_share_unmapped:{own_id}:{family}", "facility_id": own_id, "facility": name,
@@ -1519,6 +1550,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     for bucket in buckets.values():
         pending_unmapped: tuple[tuple[str, str], dict[str, Any]] | None = None
         nameless = 0  # PRO-97: bills on a shared line with no known facility and, under Equity Share, no share
+        unshared = False  # PRO-97: a shared line with a bill that has no share
         if builder.shared(bucket):  # each bill keeps its own facility's share; the line's comes from its runs
             found_shares = [(c, line_shares.bill_share(inputs.consolidation_basis, placements.get(id(c.record))))
                             for c in bucket.contribs]
@@ -1527,6 +1559,13 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
             bucket.share_source = line_shares.line_source(inputs.consolidation_basis)
             bucket.excluded = bool(found_shares) and all(r.excluded for _, r in found_shares)
             bucket.unmapped = bool(found_shares) and all(r.unmapped for _, r in found_shares)
+            control = (inputs.consolidation_basis or {}).get("approach") in basis.CONTROL
+            loose = [c.record.label for c, _ in found_shares
+                     if control and getattr(placements.get(id(c.record)), "facility", None) is None]
+            if loose and bucket.line is not None:  # PRO-97: they count in full; say which they are
+                built.share_items.append(_no_facility_item(bucket.line, bucket.family, loose,
+                                                           str(bucket.share_source.get("approach"))))
+            unshared = any(r.unmapped for _, r in found_shares)
             for c, resolved in found_shares:
                 if not resolved.unmapped:
                     continue
@@ -1563,6 +1602,9 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         if builder.shared(bucket):
             if item.get("results") is None:
                 built.unfigured.add(id(item))
+            if unshared:
+                item["flags"] = sorted({*item["flags"], "consolidated_share_unmapped"})
+                item["inputs_incomplete"] = True
             if nameless:
                 item["flags"] = sorted({*item["flags"], "consolidated_share_unmapped"})
                 item["inputs_incomplete"] = True

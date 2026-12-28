@@ -67,6 +67,7 @@ class Ledger:
     steam_no_figure: set[str] = field(default_factory=set)
     # PRO-97: electricity lines of several facilities where one of them has no grid region: no figure, never a part of one
     held_lines: set[str] = field(default_factory=set)
+    boundary_only: set[str] = field(default_factory=set)  # PRO-97: 0% facilities with no grid region
     # refrigerant -> the GWP the fugitive category counted it with ({value, source}). A refrigerant with records but no
     # GWP (the category asked for one) is not here, and its lines count nothing.
     refrigerant_gwp: dict[str, dict[str, Any]] = field(default_factory=dict)

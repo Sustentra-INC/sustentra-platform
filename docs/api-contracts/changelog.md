@@ -1,5 +1,20 @@
 # Changelog
 
+## CH4/N2O and shared-line fixes after review (PRO-97, 27 Dec 2026)
+
+Figures that change:
+
+- A reviewer's change to a non-road record's fuel, or to a line's activity total, now moves its non-road CH4 and N2O (before: CO2 only). The same applies to a lone Setup non-road group that used all of the fuel; a group with its own fuel figure does not move.
+- A CH4 or N2O no record gives is `null`, not 0: the mobile category (`total_mass_t`, `total_co2e_t`, its lines), Scope 1 when nothing else gives the gas, the roll-up's gas and category nodes, the workpaper, and a mobile calculation line with no CH4/N2O working. This includes engagements with no vehicle groups.
+- A facility at 0% with no grid region no longer empties a shared electricity line or Scope 2, and asks for no region.
+
+No figure changes:
+
+- A shared line holding a bill with no share is `inputs_incomplete`; a held electricity line's `consolidated_share_pct` is `null`.
+- Under Operational or Financial Control, bills naming no facility get a `needs_input` item (`consolidated_share_no_facility:<line key>`).
+- Refusals name the right remedy; `line_mixes_shares` answers `mixed_line`.
+- The screen shows a line's share to two decimals.
+
 ## Mobile CH4 and N2O from each record's vehicle data (PRO-97, 27 Dec 2026)
 
 Changes figures only where a mobile record sits on a company-wide line, a named line or a facility line of the plan.

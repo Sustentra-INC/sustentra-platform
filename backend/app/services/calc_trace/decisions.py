@@ -271,16 +271,20 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         info = (context or {}).get("row_info") or {}
         mixed_shares = len({pct for _, pct in info.values()}) > 1
         if mixed_shares and (panel == "mobile" or (panel in ("fugitive", "steam") and "/" in target_id)):
+            way = "Correct the record in Supporting documents." if panel == "mobile" else "Change the line's total instead."
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_shares",
                                               message="Not applied: this line holds facilities with different shares. "
-                                                      "Change the line's total instead."))
+                                                      f"{way}"))
             continue
         # PRO-97: electricity at several facilities is one run each; a record changes its own facility's run
         by_record = panel == "electricity" and is_record_input(target_id) and bool(info)
         if multi_run and not by_record:
-            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_runs",
-                                              message="Not applied: this line mixes fuels or units. Move the other "
-                                                      "records to their own line first."))
+            grids = panel == "electricity" and len({run for run, _ in info.values()}) > 1
+            outcome.not_applied.append(_entry(
+                target, target_id, side, status=status, reason="line_mixes_runs",
+                message="Not applied: this line holds several facilities, each on its own grid's factors. Change one "
+                        "record's quantity, or correct the record in Supporting documents." if grids else
+                        "Not applied: this line mixes fuels or units. Move the other records to their own line first."))
             continue
         stale = _stale(out, found, decision)
         if stale is not None:
@@ -1014,6 +1018,8 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
     run_total: dict[int, float] = {}  # PRO-97: each run's Step 1 total, its share-weighted total and what changed
     run_weighted: dict[int, float] = {}
     run_change: dict[int, float] = {}
+    fuel_driven: set[str] = set((context or {}).get("fuel_driven") or ()) if panel == "mobile" else set()
+    driven_change = 0.0  # PRO-97: what the reviewer's records added to the non-road fuel
 
     # Step 1: the activity total, decided outright or as the sum of its rows (each decided or as found)
     activity_block = blocks["activity"]
@@ -1021,6 +1027,7 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
     assert conversion_block.recomputed is not None
     old_activity = _f(conversion_block.recomputed.terms[0].operand.value)
     old_converted = _f(conversion_block.recomputed.result.value)
+    old_factor = _f(conversion_block.recomputed.terms[1].operand.value)
     if "activity.total" in values:
         total, decision, record = values["activity.total"]
         unit = activity_input.recomputed.unit if activity_input.recomputed else None
@@ -1050,6 +1057,8 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
                     signed = -abs(signed) if chosen_sign[0] == MINUS else abs(signed)
                     row.operator = chosen_sign[0]
                 parts_signed.append(signed)
+                if row.id in fuel_driven:
+                    driven_change += signed - (-_f(term.operand.value) if term.op == "−" else _f(term.operand.value))
                 if row.id in row_info:
                     run, pct = row_info[row.id]
                     before = -_f(term.operand.value) if term.op == "−" else _f(term.operand.value)
@@ -1103,6 +1112,13 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
             activity_value = _f(first.value) + run_change.get(run, 0.0) * _f(conversion_block.recomputed.terms[1].operand.value)
         elif first.input_id == "distance":  # on-road CH4 and N2O: Eq. 4
             activity_value = distance[0] if distance is not None else first.value
+        elif gas != "CO2" and fuel_driven and first.unit == "gal":
+            # PRO-97: non-road CH4 and N2O (Eq. 5) follow their records' fuel; a total typed for the line scales them
+            was, now = old_factor, factor[0] if factor is not None else old_factor
+            if "activity.total" in values:
+                activity_value = _f(first.value) * (converted / old_converted if old_converted else 1.0)
+            else:
+                activity_value = (_f(first.value) + driven_change * was) * (now / was if was else 1.0)
         elif first.step_ref == "conversion":
             follows = (panel != "mobile" or gas == "CO2") and math.isclose(
                 _f(first.value), old_converted, rel_tol=1e-9, abs_tol=1e-12)

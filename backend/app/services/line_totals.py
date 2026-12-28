@@ -71,7 +71,7 @@ def line_sums(lines: Iterable[Mapping[str, Any]], counts_toward: str,
             continue
         results = (results_of or {}).get(id(line)) or line["results"]
         for gas in calc.GASES:
-            mass = float(results["mass_t"].get(gas, 0.0))
+            mass = float(results["mass_t"].get(gas) or 0.0)  # PRO-97: an empty gas adds nothing
             out[gas] += scaled(mass, line) if after_share else mass
         biogenic = float(results.get("biogenic_co2_t") or 0.0)
         out["biogenic"] += scaled(biogenic, line) if after_share else biogenic
@@ -85,7 +85,7 @@ def adds_up(sums: Mapping[str, float], category: calc.CategoryResult | Mapping[s
         return all(_close(v, 0.0) for v in sums.values())
     mass = category.total_mass_t if isinstance(category, calc.CategoryResult) else category["total_mass_t"]
     biogenic = category.biogenic_co2_t if isinstance(category, calc.CategoryResult) else category["biogenic_co2_t"]
-    return all(_close(sums[g], float(mass.get(g, 0.0))) for g in calc.GASES) and _close(sums["biogenic"],
+    return all(_close(sums[g], float(mass.get(g) or 0.0)) for g in calc.GASES) and _close(sums["biogenic"],
                                                                                          float(biogenic or 0.0))
 
 

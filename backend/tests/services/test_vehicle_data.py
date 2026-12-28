@@ -187,3 +187,123 @@ def test_a_reviewers_change_on_a_company_wide_line_never_leaves_the_totals_apart
     adjusted = after["results"].get("share_adjusted")
     held = adjusted["mass_t"] if adjusted else after["results"]["mass_t"]
     assert {g: held[g] for g in held} == pytest.approx({g: category[g] for g in held}, rel=1e-9)
+
+
+# --- the review's findings -------------------------------------------------------------------------------------------
+def _gear(document: str, gallons: float) -> tuple:
+    return (document, "d", "kc", gallons, "Industrial/Commercial Equipment", None, None, None)
+
+
+def _edited(fleet: list[tuple], box: str, value: float, **recalculation: Any) -> dict[str, Any]:
+    [line] = _run(fleet, None, split=False, traces=True, **recalculation)["calculation_lines"]
+    rows = line["trace"]["inputs"]["activity.total"]["rows"]
+    box = box.format(*[r["id"] for r in rows])
+    edit = event(line["key"], f"input|{box}|recomputed", "edited", value, "gal")
+    return _run(fleet, None, split=False, traces=True, line_decisions=[edit], **recalculation)
+
+
+def test_a_changed_non_road_record_moves_its_ch4_and_n2o() -> None:
+    fleet = [_gear("N1", 100), _gear("N2", 200)]
+    [line] = _edited(fleet, "activity.total/{1}", 2000)["calculation_lines"]
+    typed = _run([_gear("N1", 100), _gear("N2", 2000)], None, split=False)["calculation_lines"][0]
+    assert line["decisions"]["not_applied"] == []
+    assert line["results"]["total_co2e_t"] == pytest.approx(21.811, abs=5e-4)
+    for gas in ("CO2", "CH4", "N2O"):
+        assert line["results"]["mass_t"][gas] == pytest.approx(typed["results"]["mass_t"][gas], rel=1e-12)
+    later = {r["gas"]: r["mass_t"] for r in line["step3"]["gases"]}
+    assert later["CH4"] == pytest.approx(typed["results"]["mass_t"]["CH4"], rel=1e-12)
+    emissions = [b for s in line["trace"]["steps"] for b in s["blocks"] if b["id"] == "emissions.CH4"]
+    assert emissions[0]["recomputed"]["result"]["value"] == pytest.approx(later["CH4"], rel=1e-12)
+
+
+def test_a_typed_line_total_scales_non_road_ch4_and_n2o() -> None:
+    result = _edited([_gear("N1", 100), _gear("N2", 200)], "activity.total", 2100)
+    [line] = result["calculation_lines"]
+    assert line["results"]["total_co2e_t"] == pytest.approx(21.811, abs=5e-4)
+    assert result["categories"]["mobile_combustion"]["total_co2e"] == pytest.approx(21.811, abs=5e-4)
+
+
+def test_a_changed_record_without_vehicle_data_moves_only_its_co2() -> None:
+    fleet = [_gear("N1", 100), ("N2", "d", "kc", 200, None, None, None, None)]
+    [before] = _run(fleet, None, split=False)["calculation_lines"]
+    [after] = _edited(fleet, "activity.total/{1}", 2000)["calculation_lines"]
+    assert after["results"]["mass_t"]["CH4"] == pytest.approx(before["results"]["mass_t"]["CH4"], rel=1e-12)
+    assert after["results"]["mass_t"]["CO2"] > before["results"]["mass_t"]["CO2"]
+
+
+def test_a_lone_setup_group_on_all_the_fuel_follows_it_and_one_with_its_own_fuel_does_not() -> None:
+    lone = {k: v for k, v in world.GROUP_OFF.items() if k not in ("fuel_quantity", "fuel_unit")}
+    for group, follows in ((lone, True), (world.GROUP_OFF, False)):
+        store = FakeStore()
+        store.add_document("S1", "CT-S1-MOBFUEL", [_record("d", "kc", 300, None, None, None, None)])
+        service = EngagementRecalculationService(store, store, store)
+        engagement = world._engagement({"recalculation": {"vehicle_groups": [group]}}, None)
+        [line] = service.recalculate(engagement, _own, None, with_traces=True)["calculation_lines"]
+        edit = event(line["key"], "input|activity.total|recomputed", "edited", 3000, "gal")
+        [after] = service.recalculate(engagement, _own, None, line_decisions=[edit])["calculation_lines"]
+        ratio = after["results"]["mass_t"]["CH4"] / line["results"]["mass_t"]["CH4"]
+        assert ratio == pytest.approx(10 if follows else 1, rel=1e-12), group
+
+
+def test_a_gas_no_record_gives_is_empty_in_the_category_the_scope_and_the_roll_up() -> None:
+    result = _run([("X1", "d", "kc", 100, None, None, None, None)], None, split=False)
+    category = result["categories"]["mobile_combustion"]
+    for held in (category["total_mass_t"], category["total_co2e_t"], category["lines"][0]["mass_t"],
+                 result["scope_totals"]["scope1"]["mass_t"]):
+        assert held["CH4"] is None and held["N2O"] is None and held["CO2"] > 0
+    gas_nodes = [n for n in result["rollup"]["nodes"].values()
+                 if n["kind"] == "gas" and n["scope"] == "scope1" and n["gas"] in ("CH4", "N2O")]
+    assert gas_nodes and all(n["mass_t"] is None and n["co2e_t"] is None for n in gas_nodes)
+    for output in result["rollup"]["final_outputs"]:
+        if output["node"] in ("scope1_ch4", "scope1_n2o"):
+            assert output["recalculated"] is None
+
+
+@pytest.mark.parametrize(("approach", "says"), [("Operational Control", True), ("Financial Control", True),
+                                                (None, False)])
+def test_a_record_naming_no_facility_is_named_under_control_and_counts_in_full(approach: str | None,
+                                                                              says: bool) -> None:
+    fleet = [FLEET[0], ("Z1", "d", "kc", 100, "Passenger Cars", 2015, 500, "mi")]
+    store, moves = FakeStore(), {}
+    for document, fuel, plant, *rest in fleet:
+        record = _record(fuel, plant, *rest)
+        if document == "Z1":
+            record.pop("facility_name")
+        store.add_document(document, "CT-S1-MOBFUEL", [record])
+        moves[document] = {"placements": [{"from": "supporting:unassigned", "to": "s1:mobile:diesel-fuel:company"}]}
+    settings = {line_plan.SETTINGS_KEY: _plan(mobile__diesel_fuel=[_entry()])}
+    result = EngagementRecalculationService(store, store, store).recalculate(
+        world._engagement(settings, approach), _own, moves)
+    [line] = result["calculation_lines"]
+    assert line["consolidated_share_pct"] == 100
+    items = [n for n in result["needs_input"] if n.get("key", "").startswith("consolidated_share_no_facility:")]
+    assert bool(items) is says and (not says or "Z1.pdf names no facility" in items[0]["message"])
+
+
+@pytest.mark.parametrize("field", ["vehicle_type", "model_year", "distance"])
+def test_vehicle_data_no_reviewer_accepted_is_never_used(field: str) -> None:
+    store = FakeStore()
+    store.add_document("U1", "CT-S1-MOBFUEL", [_record("d", "kc", 100, "Passenger Cars", 2015, 500, "mi")])
+    store.reviews["U1"] = [r for r in store.reviews["U1"] if r["field_name"] != field]
+    move = {"U1": {"placements": [{"from": "supporting:unassigned", "to": "s1:mobile:diesel-fuel:company"}]}}
+    result = EngagementRecalculationService(store, store, store).recalculate(
+        world._engagement({line_plan.SETTINGS_KEY: _plan(mobile__diesel_fuel=[_entry()])}, None), _own, move)
+    [line] = result["calculation_lines"]
+    assert line["results"]["mass_t"]["CH4"] is None and "ch4_n2o_need_vehicle_data" in line["flags"]
+
+
+def test_km_and_litres_are_converted() -> None:
+    fleet = [("K1", "d", "kc", 100, "Passenger Cars", 2015, 1000, "km"), _gear("N1", 100)]
+    store, moves = FakeStore(), {}
+    for document, fuel, plant, *rest in fleet:
+        record = _record(fuel, plant, *rest)
+        if document == "N1":
+            record["activity_quantity"], record["activity_unit"] = (100, "L"), ("L", None)
+        store.add_document(document, "CT-S1-MOBFUEL", [record])
+        moves[document] = {"placements": [{"from": "supporting:unassigned", "to": "s1:mobile:diesel-fuel:company"}]}
+    result = EngagementRecalculationService(store, store, store).recalculate(
+        world._engagement({line_plan.SETTINGS_KEY: _plan(mobile__diesel_fuel=[_entry()])}, None), _own, moves)
+    road = REF.on_road("Passenger Cars", "Diesel", 2015)
+    off = REF.non_road("Industrial/Commercial Equipment", "Diesel")
+    assert result["calculation_lines"][0]["results"]["mass_t"]["CH4"] == pytest.approx(
+        (621.371192237334 * road["ch4_g_per_mile"] + 100 / 3.785411784 * off["ch4_g_per_gallon"]) / 1e6, rel=1e-9)
