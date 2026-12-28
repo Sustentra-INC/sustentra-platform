@@ -285,7 +285,9 @@ function missingFactorState(result: Recalculation, categories: CategoryKey[]): R
     const category = result.categories[key];
     return category?.total_co2e === null && category.flags.includes("no_residual_mix_factor");
   });
-  if (noResidual) reasons.push(NO_MARKET_FACTOR);
+  // an accepted residual mix that can't be read says so in place of the general sentence
+  const unread = result.categories.purchased_electricity_market_based?.details.residual_unread as string | undefined;
+  if (noResidual) reasons.push(unread ?? NO_MARKET_FACTOR);
   return reasons.length ? { ...NO_FACTOR_STATE, detail: reasons.join(" ") } : NO_FACTOR_STATE;
 }
 
