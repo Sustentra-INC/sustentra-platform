@@ -26,9 +26,9 @@ def test_other_labels_stay_unread(label: str) -> None:
 def test_both_totals_of_a_statement_table(tmp_path: Path) -> None:
     pdf = pymupdf.open()
     page = pdf.new_page()
-    lines = [(60, 60, "Orrery Foundry Ltd"), (60, 80, "Reporting year 2023"), (60, 115, "Source"), (330, 115, "tCO2e"),
-             (60, 155, "Scope 1 (direct emissions)"), (330, 155, "1,204.5"),
-             (60, 180, "Scope 2 (market-based)"), (330, 180, "88.1")]
+    lines = [(60, 60, "Orrery Foundry Ltd"), (60, 80, "Reporting year 2023"), (60, 140, "Emissions"), (330, 140, "Metric tons CO2e"),
+             (60, 180, "Scope 1 (direct emissions)"), (330, 180, "1,204.5"),
+             (60, 215, "Scope 2 (market-based)"), (330, 215, "88.1")]
     for x, y, text in lines:
         page.insert_text((x, y), text)
     path = tmp_path / "statement.pdf"
