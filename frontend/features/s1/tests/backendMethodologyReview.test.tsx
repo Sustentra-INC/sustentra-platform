@@ -23,6 +23,7 @@ import { BackendMethodologyReview, dropReasonWords, followUpTarget, spendWords, 
 import { currentValue, waitingForReview } from "../components/MethodologySummary";
 import type { MethodologyRecord, MethodologyReviewData } from "../api/methodologyReview";
 import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
+import { valueText } from "../utils/methodologyText";
 
 const BASE = "/engagements/e1/methodology-review";
 const by = { name: "M. Osei", login: "mosei" };
@@ -304,6 +305,18 @@ describe("Methodology review on real data", () => {
   });
 });
 
+describe("an option's wording beside its label", () => {
+  const read = (option: string, wording: string) => valueText([{ option, wording }]);
+
+  it("is left off only when it differs by case, spaces, hyphens, brackets or one full stop", () => {
+    for (const same of ["scope 2 Location Based", "Scope 2 (location-based)", " Scope2 location-based. "]) {
+      expect(read("Scope 2 location-based", same)).toBe("Scope 2 location-based");
+    }
+    for (const said of ["Scope 1?", "Scope 1*", "Scope 1..", "Scope 1, partly"]) expect(read("Scope 1", said)).toBe(`Scope 1 (${said})`);
+    expect(read("5% estimated", "<5% estimated")).toBe("5% estimated (<5% estimated)");
+  });
+});
+
 describe("the Scopes covered row", () => {
   const SCOPES = "Scopes covered";
   const withScopes = (record: Record<string, unknown> = {}, displayState = "not_detected") => {
@@ -374,6 +387,23 @@ describe("the Scopes covered row", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(document.activeElement).toBe(field());
     expect(field().textContent).toBe("Scope 1, Scope 2");
+  });
+
+  it("is not closed by the click Firefox sends after Space", async () => {
+    await open(vi.fn(), withScopes());
+    rowAction(row(SCOPES), "Edit", `${SCOPES}`);
+    const space = () => {
+      fireEvent.keyDown(field(), { key: " " });
+      fireEvent.keyUp(field(), { key: " " });
+      fireEvent.click(field());
+    };
+    space(); // opens
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    space(); // ticks
+    expect(chosen()).toEqual(["Scope 1"]);
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(field()); // a click of its own still closes
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("keeps an old saved value in the menu and saves it unchanged, without repeating a wording that is the label", async () => {

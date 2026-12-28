@@ -1,7 +1,8 @@
 import type { CatalogField, MethodologyValue } from "../api/methodologyReview";
 
-/** A label's words, without case, spacing or punctuation. */
-const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+/** A label without what may differ between two writings of it: case, spaces, hyphens, brackets and one final full
+ * stop. Any other mark (?, *, <, %) says something, so it stays. */
+const bare = (text: string) => text.toLowerCase().replace(/[\s\-\u2010\u2011()[\]{}]+/g, "").replace(/\.$/, "");
 
 export function valueText(value: MethodologyValue | undefined): string {
   if (value === null || value === undefined || value === "") return "";
@@ -53,7 +54,7 @@ export function valueText(value: MethodologyValue | undefined): string {
 
 /** An option with the company's wording beside it; wording that only repeats the option's own words is left off. */
 function optionText(option: string, wording: string): string {
-  return wording && words(wording) !== words(option) ? `${option} (${wording})` : option;
+  return wording && bare(wording) !== bare(option) ? `${option} (${wording})` : option;
 }
 
 

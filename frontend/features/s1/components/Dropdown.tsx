@@ -57,6 +57,8 @@ export function Dropdown({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  // Set while Space is being handled: Firefox can still click a button after Space though the key press is cancelled.
+  const spaceUsed = useRef(false);
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -73,6 +75,9 @@ export function Dropdown({
     searchable && search
       ? options.filter((o) => `${o.label} ${o.description ?? ""}`.toLowerCase().includes(search.toLowerCase()))
       : options;
+
+  // Several choices wrap the field to more lines, which moves the menu.
+  const chosenKey = values?.join("\n");
 
   // Positioning — same pattern as ActionMenu
   useLayoutEffect(() => {
@@ -96,7 +101,7 @@ export function Dropdown({
       window.removeEventListener("scroll", measure, true);
       window.removeEventListener("resize", measure);
     };
-  }, [open]);
+  }, [open, chosenKey]);
 
   // Click-outside — same pattern as ActionMenu
   useEffect(() => {
@@ -188,6 +193,7 @@ export function Dropdown({
   }
 
   function handleTriggerKeyDown(e: React.KeyboardEvent) {
+    spaceUsed.current = e.key === " ";
     if (!open) {
       if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
         e.preventDefault();
@@ -220,8 +226,19 @@ export function Dropdown({
         aria-label={labelId ? undefined : ariaLabel}
         data-value={multiple ? undefined : value}
         disabled={disabled}
-        onClick={() => (open ? close() : openPanel())}
+        onClick={(e) => {
+          if (spaceUsed.current && e.detail === 0) return; // the click that follows a Space already handled
+          if (open) close();
+          else openPanel();
+        }}
+        onPointerDown={() => (spaceUsed.current = false)}
         onKeyDown={handleTriggerKeyDown}
+        onKeyUp={(e) => {
+          if (e.key !== " ") return;
+          e.preventDefault();
+          // Firefox's click comes straight after this event, before the timer.
+          window.setTimeout(() => (spaceUsed.current = false), 0);
+        }}
       >
         {selected?.leading ? <span className="s1-dd__leading" aria-hidden>{selected.leading}</span> : null}
         <span className="s1-dd__label">
