@@ -402,8 +402,8 @@
   --setup-initial-w: 96px;          /* team row: Initial column */
   --setup-initial-w-narrow: 72px;   /* team row: Initial column below 1000px */
   --setup-materiality-w: 140px;     /* materiality field */
-  --fac-name-min: 140px;            /* facility name input: min flex basis before wrapping */
-  --fac-addr-min: 240px;            /* facility address wrapper: min flex basis before wrapping */
+  --fac-region-w: 270px;            /* facility row: Grid region column, fits the longest region */
+  --fac-share-w: 188px;             /* facility row: Share column, fits "Share (Operational Control)" */
   --avatar-team: 38px;              /* team member avatar diameter */
   /* In-scope data points table */
   --dot-sm: 7px;              /* small inline dot: scope chip, evidence indicator */

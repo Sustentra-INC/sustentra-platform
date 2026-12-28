@@ -7,13 +7,17 @@ import { ADMIN_STATE_FILE } from "./global-setup";
 
 /**
  * TEST-008 smoke: the core path of the product, end to end through the real UI, API and
- * database: create an engagement -> upload a fixture bill -> the bill is read -> accept a value
- * -> the accepted value survives a reload -> the recalculation shows a figure for it.
+ * database: create an engagement -> upload the company's workbook -> accept the facility list read from it
+ * (PRO-121) -> upload a fixture bill -> the bill is read
+ * -> accept a value -> the accepted value survives a reload -> the recalculation shows a figure for it.
  *
  * It continues smoke.spec.ts (which runs first and saves the org admin's signed-in session), so
  * it needs no second email sign-in. The bill is a fictional text-layer PDF the rule readers read
  * in full (no Textract, no Claude): s1-test-suite/stationary_combustion/documents/SC-01. Its
  * expected values are in s1-test-suite/stationary_combustion/expected/SC-01.expected.json.
+ *
+ * The workbook is fixtures/Harborview_GHG_inventory_2024.xlsx (fictional): a summary, a "Facility list" tab with the
+ * facility below, and an emission factor tab. The rules read it; no AI.
  *
  *   facility   Harborview Cold Storage LLC, 210 Dock Street, Erie, PA 16507
  *   period     2024-01-03 to 2024-02-01
@@ -22,6 +26,8 @@ import { ADMIN_STATE_FILE } from "./global-setup";
 
 const BILL = path.join(__dirname, "..", "..", "s1-test-suite", "stationary_combustion", "documents", "SC-01_lakeshore_gas_single_meter_therms.pdf");
 const BILL_NAME = "SC-01_lakeshore_gas_single_meter_therms.pdf";
+const WORKBOOK_NAME = "Harborview_GHG_inventory_2024.xlsx";
+const WORKBOOK = path.join(__dirname, "fixtures", WORKBOOK_NAME);
 const FACILITY = "Harborview Cold Storage LLC";
 const ADDRESS = "210 Dock Street, Erie, PA 16507";
 // PRO-96: a system line is named by its facility, under a fuel folder named by the fuel.
@@ -51,49 +57,85 @@ async function setReportingPeriod(page: Page, start: { y: number; m: number; d: 
   await expect(panel).toBeHidden();
 }
 
+/** Uploads one file through the upload dialog, waits until it is read, and goes on to Supporting documents. */
+async function uploadAndRead(page: Page, file: string, name: string): Promise<void> {
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Upload evidence" });
+  await dialog.getByLabel(/choose files/i).setInputFiles(file);
+  // The dialog still lists the last upload until this one starts, so wait for this file's name first.
+  await expect(dialog.getByText(name, { exact: true }).first()).toBeVisible();
+  // The upload list reports the batch's status; poll it (expect retries) instead of sleeping.
+  await expect(dialog.getByText("1 of 1 file uploaded and read")).toBeVisible({ timeout: 30_000 });
+  await dialog.getByRole("button", { name: "Go to Supporting documents" }).click();
+}
+
 // A step that cannot work fails in seconds, not at the end of the test timeout.
 test.use({ storageState: ADMIN_STATE_FILE, actionTimeout: 15_000 });
-test.setTimeout(60_000);
+test.setTimeout(90_000);
 
-test("create an engagement -> upload a bill -> accept a value -> see the recalculation", async ({ page }) => {
+test("create an engagement -> accept the company's facility list -> upload a bill -> accept a value -> see the recalculation", async ({ page }) => {
   expect(existsSync(ADMIN_STATE_FILE), "smoke.spec.ts must run first: it saves the admin's session").toBe(true);
 
   let methodologyUrl = "";
-  await test.step("create an engagement with one facility whose address matches the bill", async () => {
+  await test.step("create an engagement with its company and reporting period", async () => {
     await page.goto("/?view=setup");
     await page.getByLabel("New engagement name").fill("E2E core path");
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByLabel("Company name").fill(FACILITY);
-    await setReportingPeriod(page, { y: 2024, m: 1, d: 1 }, { y: 2024, m: 12, d: 31 });
-    // Facilities are not on Engagement setup: they are listed in Methodology review, in the Organizational boundary
-    // box ("Facilities in the organizational boundary"). Setup keeps autosaving the company and period meanwhile.
-    await page.getByRole("button", { name: "Methodology review", exact: true }).click();
-    const boundary = page.getByRole("region", { name: "Organizational boundary" });
-    await boundary.getByRole("button", { name: "Add facility" }).click();
-    // Setup autosaves after typing stops. The "Saved" label can already be showing from the company/period save, so it
-    // cannot tell us the facility landed. Wait for the PATCH that carries the facility's address to succeed instead
-    // (registered before the typing, so it cannot be missed).
-    const facilitySaved = page.waitForResponse(
-      (res) => res.request().method() === "PATCH" && /\/engagements\/[^/?]+$/.test(new URL(res.url()).pathname) && (res.request().postData() ?? "").includes(ADDRESS),
+    // Setup autosaves after typing stops, and its "Saved" label can already be showing for the company name. Wait for
+    // the save that carries the period instead (registered before the period is picked, so it cannot be missed).
+    const periodSaved = page.waitForResponse(
+      (res) => res.request().method() === "PATCH" && /\/engagements\/[^/?]+$/.test(new URL(res.url()).pathname) && (res.request().postData() ?? "").includes("2024-12-31"),
       { timeout: 30_000 }
     );
-    await boundary.getByLabel("Facility name").fill(FACILITY);
-    await boundary.getByLabel("Street address").fill(ADDRESS);
-    const saved = await facilitySaved;
-    expect(saved.ok(), "the save that carries the facility succeeded").toBe(true);
-    const engagementUrl = new URL(saved.url());
-    methodologyUrl = `${engagementUrl.origin}${engagementUrl.pathname}/methodology-review`;
-    // The facilities list then settles on Saved for that save (not an earlier one).
-    await expect(boundary.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+    await setReportingPeriod(page, { y: 2024, m: 1, d: 1 }, { y: 2024, m: 12, d: 31 });
+    expect((await periodSaved).ok(), "the save that carries the reporting period succeeded").toBe(true);
+  });
+
+  await test.step("upload the company's workbook, which holds its facility list", async () => {
+    await uploadAndRead(page, WORKBOOK, WORKBOOK_NAME);
+  });
+
+  await test.step("the facility list read from the workbook waits in the Organizational boundary box, and one Accept takes it over", async () => {
+    await page.getByRole("button", { name: "Methodology review", exact: true }).click();
+    const boundary = page.getByRole("region", { name: "Organizational boundary" });
+    // As the workbook gives it, with the document it came from. Nobody types a facility.
+    await expect(boundary.getByLabel("Facility name")).toHaveCount(1);
+    await expect(boundary.getByLabel("Facility name")).toHaveValue(FACILITY);
+    await expect(boundary.getByRole("button", { name: WORKBOOK_NAME, exact: true })).toBeVisible();
+    await expect(boundary.getByRole("button", { name: "Add a facility", exact: true })).toBeVisible();
+    // The grid region shows for every facility; the address is kept, not shown.
+    await expect(boundary.getByRole("button", { name: /Grid region/ })).toHaveText("Not set");
+    await expect(boundary.getByLabel("Street address")).toHaveCount(0);
+
+    // The list has no Accept until the approach is accepted: choose it, then the box's own Accept.
+    const acceptList = boundary.getByRole("button", { name: "Accept", exact: true });
+    await expect(boundary.getByText("Accept the organizational boundary approach first.")).toBeVisible();
+    await expect(acceptList).toHaveCount(0);
+    const approach = boundary.getByRole("button", { name: "Choose: Consolidation approach", exact: true });
+    await approach.click();
+    await page.getByRole("option", { name: "Operational Control", exact: true }).click();
+    await expect(approach).toHaveText("Operational Control");
+    await boundary.getByRole("button", { name: "Accept: Organizational boundary", exact: true }).click();
+    await expect(boundary.getByText("Share (Operational Control)")).toBeVisible();
+
+    const listAccepted = page.waitForResponse(
+      (res) => res.request().method() === "POST" && new URL(res.url()).pathname.endsWith("/methodology-review/facility-shares/accept"),
+      { timeout: 30_000 }
+    );
+    await acceptList.click();
+    const accepted = await listAccepted;
+    expect(accepted.ok(), "the Accept of the facility list succeeded").toBe(true);
+    methodologyUrl = accepted.url().replace(/\/facility-shares\/accept.*$/, "");
+    const list = (await accepted.json()) as { facilities: { name: string; address?: string }[] };
+    expect(list.facilities.map((f) => [f.name, f.address]), "the address is kept").toEqual([[FACILITY, ADDRESS]]);
+    // The accepted list stands: the same facility, and nothing to accept.
+    await expect(acceptList).toHaveCount(0);
+    await expect(boundary.getByLabel("Facility name")).toHaveValue(FACILITY);
   });
 
   await test.step("upload the bill and wait until it is read", async () => {
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Upload evidence" });
-    await dialog.getByLabel(/choose files/i).setInputFiles(BILL);
-    // The upload list reports the batch's status; poll it (expect retries) instead of sleeping.
-    await expect(dialog.getByText("1 of 1 file uploaded and read")).toBeVisible({ timeout: 30_000 });
-    await dialog.getByRole("button", { name: "Go to Supporting documents" }).click();
+    await uploadAndRead(page, BILL, BILL_NAME);
   });
 
   await test.step("the bill is filed on the facility's natural gas line", async () => {

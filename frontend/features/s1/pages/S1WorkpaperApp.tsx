@@ -38,7 +38,6 @@ import {
   BACKEND_TYPE_IDS,
   decisionFromEdit,
   documentFacts,
-  unmatchedFacilities,
 } from "../utils/documentView";
 import { ExtractionReview } from "../components/ExtractionReview";
 import type { RereadState } from "../components/EvidenceTree";
@@ -68,7 +67,7 @@ import { BackendVerificationResults } from "../components/BackendVerificationRes
 import { BackendPageView } from "../components/BackendPageView";
 import { DocumentContentView } from "../components/DocumentContentView";
 import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } from "../components/SummaryDocumentReview";
-import type { SourceAt } from "../api/methodologyReview";
+import type { AcceptedFacilities, SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
 import { coverageRules } from "../fixtures/verification/coverageRules";
@@ -96,6 +95,7 @@ import {
   adoptSavedEntries,
   createEngagement,
   engagementFromBackend,
+  facilitiesEdited,
   getEngagement,
   setupSaveChangesNothing,
   setupSaveError,
@@ -103,6 +103,8 @@ import {
   listEngagements,
   pickEngagement,
   rememberEngagement,
+  boxOf,
+  rebaseFacilities,
   saveEngagement,
   type BackendEngagement,
 } from "../api/engagements";
@@ -138,6 +140,7 @@ import {
 import { DEMO_ORG_ID } from "../demo-backend/engagement";
 import { setDemoReviewView } from "../demo-backend/state";
 import { postAcceptAll, previewAcceptAll } from "../api/acceptAll";
+import { followInputs } from "../utils/facilityInputs";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -561,6 +564,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     problems: {},
     message: null,
   });
+  /** Why an engagement's facility changes were not saved, by engagement: the answer can come after another one opened. It
+   *  stays on show until a save carries new ones. */
+  const [facilitiesNotSaved, setFacilitiesNotSaved] = useState<Record<string, string>>({});
   /** The last Setup save that failed, kept so Retry sends it again. */
   const failedSave = useRef<EngagementConfig | null>(null);
   /** The server's last answer for each engagement (GET or PATCH): a save sends its complete `settings` back. */
@@ -872,7 +878,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const row = engagements?.find((item) => item.id === id);
     if (!row) return;
     stillOpen.markOpen(row.id); // answers for the engagement just left are stale from this moment
-    flushEngagementSave();
+    leaveEngagement();
     setEngagement(engagementFromBackend(row));
     setEvidenceEvents([]);
     setEvidenceFacility(null);
@@ -896,7 +902,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       const row = await createEngagement(name);
       setEngagements((current) => [row, ...(current ?? [])]);
       stillOpen.markOpen(row.id);
-      flushEngagementSave();
+      leaveEngagement();
       setEngagement(engagementFromBackend(row));
       setEvidenceEvents([]);
       rememberEngagement(row.id);
@@ -913,6 +919,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  /** The save line of the open engagement. */
+  function saveInfo(): SetupSaveInfo | undefined {
+    if (!engagement.engagementId) return undefined;
+    const reason = facilitiesNotSaved[engagement.engagementId];
+    return { ...setupSave, onSaveNow: saveSetupNow, ...(reason ? { problems: { ...setupSave.problems, facilities: reason }, canRetry: setupSave.state === "error" && setupSave.canRetry !== false } : {}) };
+  }
+
   // Setup edits save to the picked engagement shortly after typing stops.
   const pendingSave = useRef<EngagementConfig | null>(null);
 
@@ -920,8 +933,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
     const config = pendingSave.current;
+    if (!config || runningSaves.current.has(config.engagementId)) return; // sent when the save on its way is done
     pendingSave.current = null;
-    if (config) void persistEngagement(config);
+    void persistEngagement(config);
+  }
+
+  /** Sends what is waiting before another engagement opens; what must wait for a save on its way goes after it. */
+  function leaveEngagement() {
+    flushEngagementSave();
+    if (pendingSave.current) leftSaves.current.set(pendingSave.current.engagementId, pendingSave.current);
+    pendingSave.current = null;
   }
 
   // Setup saves on their way to the server.
@@ -938,43 +959,74 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   function saveSetupNow() {
     const waiting = pendingSave.current ?? failedSave.current;
     if (waiting) {
-      pendingSave.current = null;
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-      void persistEngagement(waiting);
+      pendingSave.current = waiting;
+      flushEngagementSave();
       return;
     }
     if (savesInFlight.current > 0) return;
     setSetupSave((current) => (current.savedAt ? { ...current, state: "saved", message: null } : current));
   }
 
-  async function persistEngagement(config: EngagementConfig) {
+  /** The save on its way for each engagement. One at a time: the next is made from this one's answer, so the server never
+   *  takes this page's own save for someone else's change (PRO-121). */
+  const runningSaves = useRef(new Map<string, Promise<unknown>>());
+  /** What was still waiting for such a save when its engagement was left. */
+  const leftSaves = useRef(new Map<string, EngagementConfig>());
+
+  function runSave<T>(engagementId: string, send: () => Promise<T>): Promise<T> {
+    const save = send().finally(() => {
+      runningSaves.current.delete(engagementId);
+      const left = leftSaves.current.get(engagementId);
+      leftSaves.current.delete(engagementId);
+      if (left) void persistEngagement(left);
+      else if (pendingSave.current?.engagementId === engagementId && saveTimer.current === null) flushEngagementSave();
+    });
+    runningSaves.current.set(engagementId, save);
+    return save;
+  }
+
+  function persistEngagement(config: EngagementConfig): Promise<void> {
+    return runSave(config.engagementId, () => sendEngagement(config));
+  }
+
+  async function savesDone() {
+    while (runningSaves.current.size) await Promise.allSettled([...runningSaves.current.values()]);
+  }
+
+  async function sendEngagement(config: EngagementConfig) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
     // rest go through. (The vehicle groups hold themselves back in SetupVehicleGroups.)
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
     // Nothing differs from the server's last answer: no request (it would only log a Setup change that changed nothing).
     const last = lastAnswer.current.get(config.engagementId);
+    const carriesFacilities = facilitiesEdited(payload, last?.settings ?? {});
     if (last && setupSaveChangesNothing(payload, last)) {
       failedSave.current = null;
       setSetupSave((current) => ({ ...current, state: current.savedAt ? "saved" : "idle", problems, message: null, error: null }));
       return;
     }
     setSetupSave((current) => ({ ...current, state: "saving", problems, message: null, error: null }));
+    if (carriesFacilities) sayFacilitiesNotSaved(config.engagementId, null);
     savesInFlight.current += 1;
     try {
-      const row = await saveEngagement(payload, last?.settings);
+      const answer = await saveEngagement(payload, last);
       failedSave.current = null;
-      takeAnswer(row);
+      // The facility list changed meanwhile: the page takes it, and says this page's changes were not saved.
+      const facilities = takeAnswer(answer, config, carriesFacilities);
+      const row = lastAnswer.current.get(answer.id) ?? answer;
       adoptSavedGroups(row);
       // The page becomes the server's answer. While newer edits wait (or a section was held back), only what the
       // server gave the saved entries (ids, initials) is taken, so nothing typed since is lost.
       if (stillOpen(row.id)) {
         const settled = !pendingSave.current && Object.keys(problems).length === 0;
-        setEngagement((current) => (settled && current === config ? withAnswer(current, row) : adoptSavedEntries(current, row)));
+        setEngagement((current) => (settled && (current === config || current === facilities.page) ? withAnswer(current, row) : adoptSavedEntries(current, row)));
         if (pendingSave.current) pendingSave.current = adoptSavedEntries(pendingSave.current, row);
       }
+      const left = leftSaves.current.get(row.id);
+      if (left) leftSaves.current.set(row.id, adoptSavedEntries(left, row));
       // Saved at the server's time for this save. While another save is still on its way, the page keeps saying Saving.
       if (savesInFlight.current === 1) setSetupSave({ state: "saved", savedAt: serverSavedAt(row.id) ?? new Date(), problems, message: null });
+      if (facilities.notSaved) sayFacilitiesNotSaved(row.id, facilities.notSaved);
     } catch (error) {
       if (handleSessionEnded(error)) return;
       if (error instanceof ApiError && error.status === 404) {
@@ -1013,16 +1065,78 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  function sayFacilitiesNotSaved(engagementId: string, reason: string | null) {
+    setFacilitiesNotSaved(({ [engagementId]: _before, ...others }) => (reason ? { ...others, [engagementId]: reason } : others));
+  }
+
+  /** Sends what is waiting to be saved and waits for every save on its way. False when the facilities on the page are
+   *  still not the ones the server has (a save failed). */
+  async function settleSaves(): Promise<boolean> {
+    const page = pendingSave.current ?? engagement;
+    if (pendingSave.current ?? failedSave.current) saveSetupNow();
+    await savesDone();
+    const row = lastAnswer.current.get(page.engagementId);
+    return !row || !facilitiesEdited(page, row.settings);
+  }
+
+  /** The facility list an Accept put in place, on the page and in any save still waiting: without it, that save would
+   *  carry the list from before the Accept. */
+  function takeAcceptedList(engagementId: string, done: AcceptedFacilities) {
+    if (!stillOpen(engagementId) || !done.facilities) return;
+    const take = (config: EngagementConfig): EngagementConfig => ({
+      ...config, facilities: done.facilities!, facilityList: done.facilityList, facilityDraft: undefined,
+      ...(done.recalculation ? { recalculation: done.recalculation } : {}),
+    });
+    setEngagement(take);
+    if (pendingSave.current) pendingSave.current = take(pendingSave.current);
+    if (failedSave.current) failedSave.current = take(failedSave.current);
+    const row = lastAnswer.current.get(engagementId);
+    if (row) {
+      lastAnswer.current.set(engagementId, {
+        ...row,
+        settings: { ...row.settings, facilities: done.facilities, facilityList: done.facilityList, facilityDraft: undefined, ...(done.recalculation ? { recalculation: done.recalculation } : {}) },
+        facilities_rev: done.rev,
+        updated_at: done.updatedAt ?? row.updated_at,
+      });
+    }
+  }
+
   /** The engagement as the server last had it, or null if it is not known yet. */
   function savedConfigOf(engagementId: string): EngagementConfig | null {
     const row = lastAnswer.current.get(engagementId);
     return row ? engagementFromBackend(row) : null;
   }
 
-  /** Keeps the server's answer (the base of the next save) and, live, the engagement list's copy. */
-  function takeAnswer(row: BackendEngagement) {
+  /** Keeps the server's answer (the base of the next save) and, live, the engagement list's copy. The facility list on
+   *  the page, and in a save still waiting, follows it: only what this page changed stays, and only when nobody else
+   *  changed the list. `sent` is the copy a save sent and `carried` whether it had facility changes; `page` is that copy
+   *  as it now stands; `notSaved` says that facility changes of this page were not taken. */
+  function takeAnswer(answer: BackendEngagement, sent?: EngagementConfig, carried = false): { page?: EngagementConfig; notSaved: string | null } {
+    const last = lastAnswer.current.get(answer.id);
+    // An answer that arrives after a later one is not the newest: the later one stays.
+    const row = last && answer.updated_at < last.updated_at ? last : answer;
     lastAnswer.current.set(row.id, row);
+    const taken = carried && !answer.facilities_not_saved;
+    const keep = !answer.facilities_not_saved && (taken || row.facilities_rev === last?.facilities_rev);
+    const before = taken && sent ? sent : boxOf(last?.settings ?? {});
+    let lost = false;
+    const rebase = (config: EngagementConfig) => {
+      if (!last || config.engagementId !== row.id) return { config, lost: false };
+      const next = rebaseFacilities(config, before, row.settings, keep);
+      return { ...next, config: followInputs(next.config, last.settings, row.settings) };
+    };
+    for (const waiting of [pendingSave, failedSave]) {
+      if (!waiting.current) continue;
+      const next = rebase(waiting.current);
+      lost ||= next.lost;
+      waiting.current = next.config;
+    }
+    const left = leftSaves.current.get(row.id);
+    if (left) leftSaves.current.set(row.id, rebase(left).config);
+    const page = sent ? rebase(sent).config : undefined;
+    setEngagement((current) => (current === sent && page ? page : rebase(current).config));
     if (dataMode === "backend") setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+    return { page, notSaved: answer.facilities_not_saved ?? (lost ? FACILITIES_NOT_SAVED : null) };
   }
 
   /** The engagement as the server answered it, over the page's copy (which keeps what only the page has, such as who is
@@ -1069,17 +1183,22 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     });
   }
 
-  // Engagement setup reads a fresh copy of the engagement when it opens (not the list's copy). Edits still waiting
-  // to save win: the answer then only becomes the base of that save.
+  // Engagement setup, and Methodology review for its facility list, read a fresh copy of the engagement when they open
+  // (not the list's copy). Edits still waiting to save win: the answer then only becomes the base of that save.
+  const [readAgain, setReadAgain] = useState(0);
   useEffect(() => {
     const id = engagement.engagementId;
-    if (activeView.name !== "setup" || !id) return;
+    if ((activeView.name !== "setup" && activeView.name !== "methodology") || !id) return;
     let active = true;
     getEngagement(id)
       .then((row) => {
-        if (!active || !stillOpen(id)) return;
-        takeAnswer(row);
-        if (!pendingSave.current) setEngagement((current) => (current.engagementId === id ? withAnswer(current, row) : current));
+        // The answer of a save on its way is newer than this one.
+        if (!active || !stillOpen(id) || runningSaves.current.has(id)) return;
+        const { notSaved } = takeAnswer(row);
+        if (notSaved) sayFacilitiesNotSaved(id, notSaved);
+        const kept = lastAnswer.current.get(id) ?? row;
+        // What is typed and not saved yet, or could not be saved, stays on the page.
+        if (!pendingSave.current && failedSave.current?.engagementId !== id) setEngagement((current) => (current.engagementId === id ? withAnswer(current, kept) : current));
       })
       .catch((error: unknown) => {
         if (!active || handleSessionEnded(error)) return;
@@ -1089,28 +1208,42 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of Setup for this engagement
-  }, [activeView.name, engagement.engagementId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of either page for this engagement
+  }, [activeView.name, engagement.engagementId, readAgain]);
 
   /** Saves the recalculation inputs now, folding in any Setup edit still waiting to save. */
   async function saveRecalculationInputs(recalculation: RecalculationSettings) {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
-    const base = pendingSave.current ?? engagement;
-    pendingSave.current = null;
-    const requested = { ...base, recalculation };
     if (dataMode === "fixture") {
-      const next = withDemoGroupIds(requested, demoEngagement());
+      const next = withDemoGroupIds({ ...(pendingSave.current ?? engagement), recalculation }, demoEngagement());
+      pendingSave.current = null;
       setDemoEngagement(next);
       setEngagement(next);
       // The inputs are the engagement's settings: a sign-off that depends on them may now be stale.
       setSignoffsNudge((n) => n + 1);
       return;
     }
-    const next = requested;
-    const row = await saveEngagement(next, lastAnswer.current.get(next.engagementId)?.settings);
-    takeAnswer(row);
-    setEngagement(next);
+    let page: EngagementConfig = engagement;
+    if (runningSaves.current.size) {
+      await savesDone();
+      const saved = lastAnswer.current.get(page.engagementId);
+      const failed = failedSave.current?.engagementId === page.engagementId ? failedSave.current : null;
+      page = failed ?? (saved ? withAnswer(page, saved) : page);
+    }
+    const next = { ...(pendingSave.current ?? page), recalculation };
+    pendingSave.current = null;
+    const last = lastAnswer.current.get(next.engagementId);
+    const row = await runSave(next.engagementId, () => saveEngagement(next, last));
+    const carried = facilitiesEdited(next, last?.settings ?? {});
+    const { notSaved } = takeAnswer(row, next, carried);
+    if (carried || notSaved) sayFacilitiesNotSaved(row.id, notSaved);
+    if (stillOpen(row.id)) {
+      const saved = (row.settings?.recalculation as RecalculationSettings | undefined) ?? recalculation;
+      const withInputs = (config: EngagementConfig): EngagementConfig => ({ ...config, recalculation: saved });
+      setEngagement(withInputs);
+      if (pendingSave.current) pendingSave.current = withInputs(pendingSave.current);
+    }
     adoptSavedGroups(row);
     setSignoffsNudge((n) => n + 1);
   }
@@ -1296,6 +1429,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   async function signOut() {
     flushEngagementSave();
+    await savesDone(); // an edit made during a save goes after it
     try {
       await logout();
     } catch {
@@ -2133,11 +2267,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         : null,
     [dataMode, engagement, evidenceView, reviewValuesView, requests.asks, verification.examinations, verification.findings, auditIntents, evidenceEvents, methodology.log]
   );
-  const foundFacilities = useMemo(
-    () => (dataMode === "backend" ? unmatchedFacilities(facts, engagement.facilities, engagement.clientName) : []),
-    [dataMode, facts, engagement.facilities, engagement.clientName]
-  );
-
   if (!mounted) {
     return <div className="s1-signin" aria-hidden />;
   }
@@ -2265,7 +2394,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             : undefined
         }
       >
-        {waitsForWorkspace && workspaceStatus !== "ready" ? (
+        {(waitsForWorkspace || (activeView.name === "methodology" && !engagement.engagementId)) && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
         ) : activeView.name === "dashboard" ? (
           STAGING_SCREENS ? (
@@ -2309,7 +2438,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagement}
             onChange={changeEngagement}
             teamDirectory={teamDirectory}
-            save={engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined}
+            save={saveInfo()}
             readOnly={setupReadOnly}
             backend={dataMode === "backend"}
             picker={
@@ -2382,9 +2511,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               onChange: changeEngagement,
               gridRegions: dataMode === "backend" ? gridRegions : undefined,
               lookupZip: dataMode === "backend" ? lookupEgridZip : undefined,
-              foundFacilities,
               readOnly: setupReadOnly,
-              save: engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined,
+              settle: settleSaves,
+              onRefused: () => setReadAgain((n) => n + 1),
+              onAccepted: (done) => takeAcceptedList(engagement.engagementId, done),
+              save: saveInfo(),
             }}
             followUp={{
               engagement: engagementForUser,
@@ -2800,11 +2931,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   );
 }
 
+/** As the server words it (`facility_list.NOT_SAVED`). */
+const FACILITIES_NOT_SAVED = "The facility list changed after you opened it, so your facility changes were not saved.";
+
 /** Upload is never blocked, but without a period and facilities documents cannot be placed or checked against the year. */
 export function setupGapWarning(config: EngagementConfig): string | null {
   const noPeriod = !config.reportingPeriod.start || !config.reportingPeriod.end;
   const noFacilities = config.facilities.length === 0;
   if (!noPeriod && !noFacilities) return null;
-  const missing = noPeriod && noFacilities ? "the reporting period and facilities" : noPeriod ? "the reporting period" : "facilities";
-  return `Add ${missing} first, so documents can be placed on facilities and checked against the year.`;
+  if (!noFacilities) return "Add the reporting period first, so documents can be checked against the year.";
+  return `${noPeriod ? "Add the reporting period, then upload" : "Upload"} the company's facility list${noPeriod ? " and" : ", then"} accept it on Methodology review.`;
 }

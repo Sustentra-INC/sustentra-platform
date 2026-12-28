@@ -1,5 +1,5 @@
 """Methodology review values made from what the engagement already knows (``services/methodology_known``), through the
-real app and Postgres RLS: Setup's period, data scope and facilities, and the categories that have supporting documents.
+real app and Postgres RLS: Setup's period and data scope, and the categories that have supporting documents.
 No AI call is made. Where the documents are placed is a fake ``Loaded`` (the tree is tested elsewhere).
 
 Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user).
@@ -27,7 +27,8 @@ PLACED: dict[str, Any] = {"targets": []}
 
 def doc(document_id: str, file_name: str, *targets: str) -> Any:
     return SimpleNamespace(document_id=document_id, document=SimpleNamespace(get=lambda k, d=None: file_name if k == "file_name" else d),
-                           slots=[SimpleNamespace(target=t) for t in targets])
+                           slots=[SimpleNamespace(target=t) for t in targets],
+                           canonical_type_id=None, records=[])
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +51,7 @@ def make() -> str:
     return eid
 
 
-def test_setup_fills_period_scopes_and_facilities_as_pending_suggestions_with_their_origin() -> None:
+def test_setup_fills_period_and_scopes_as_pending_suggestions_with_their_origin() -> None:
     eid = make()
     period = record(eid, "reporting_period")
     assert period["suggestion"]["origin"] == "setup" and period["suggestion"]["value"]["start"] == "2025-01-01"
@@ -58,9 +59,7 @@ def test_setup_fills_period_scopes_and_facilities_as_pending_suggestions_with_th
     assert period["suggestion"]["from"].startswith("Engagement setup") and "explanation" not in period
     scopes = record(eid, "scopes:covered")["suggestion"]["value"]
     assert [s["option"] for s in scopes] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
-    sentence = record(eid, "boundary:entities")["suggestion"]
-    assert sentence["origin"] == "setup"
-    assert sentence["value"] == ("Kansas City Plant (100 Main St, Kansas City, MO); Omaha DC (9 Dock Rd, Omaha, NE); Head office")
+    assert record(eid, "boundary:entities")["suggestion"] is None  # PRO-121: Setup's facilities suggest nothing
 
 
 def test_categories_with_a_document_are_included_citing_the_documents() -> None:
@@ -92,7 +91,6 @@ def test_an_accepted_value_is_never_overwritten_and_a_pending_one_follows_setup_
     period = record(eid, "reporting_period")
     assert period["decision"]["status"] == "accepted" and period["decision"]["value"]["start"] == "2025-01-01"
     assert period["suggestion"]["value"]["start"] == "2025-01-01"  # the accepted value stands; nothing is silently changed
-    assert record(eid, "boundary:entities")["suggestion"]["value"] == "Kansas City Plant (100 Main St, Kansas City, MO)"  # still pending: follows Setup
     assert record(eid, "category:scope1:stationary")["decision"]["status"] == "rejected"  # a rejection is not undone
     PLACED["docs"] = []
     assert record(eid, "category:scope1:stationary")["suggestion"] is not None  # rejected: left alone

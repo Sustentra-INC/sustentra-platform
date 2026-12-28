@@ -5,7 +5,8 @@ import { useState } from "react";
 
 import type { Recalculation, RecalculationReference, RecalcNeedsInput } from "../api/recalculation";
 import { neededInputRows } from "../components/NeededInputs";
-import type { RecalculationSettings } from "../types";
+import type { EngagementConfig, RecalculationSettings } from "../types";
+import { followInputs } from "../utils/facilityInputs";
 import type { ResultLine } from "../types/verificationResults";
 import { choose } from "./dropdown";
 
@@ -72,6 +73,28 @@ describe("the inputs with no other screen", () => {
     expect((screen.getByLabelText("Steam heat content: Kent") as HTMLInputElement).value).toBe("1,194");
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(saved[1]?.steam_heat_content).toEqual({}));
+  });
+
+  it("steam heat content of two sites with one name is saved under each site's id", async () => {
+    const saved: RecalculationSettings[] = [];
+    const needs = [{ kind: "steam_heat_content", key: "A", facility: "Warehouse (1)" }, { kind: "steam_heat_content", key: "B", facility: "Warehouse (2)" }] as RecalcNeedsInput[];
+    render(<Harness needs={needs} saved={saved} />);
+    fireEvent.change(screen.getByLabelText("Steam heat content: Warehouse (2)"), { target: { value: "1200" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
+    await waitFor(() => expect(saved[0]?.steam_heat_content).toEqual({ B: 1200 }));
+    // The list in another order: the value is still B's, under the name B has now.
+    cleanup();
+    const result = { needs_input: [], gwp_set: "AR5", facility_labels: { B: "Warehouse (1)", A: "Warehouse (2)" } } as unknown as Recalculation;
+    render(<div>{neededInputRows({ result, reference: REFERENCE, settings: saved[0], lines: [], save: async () => null })["s2l-steam"]}</div>);
+    expect((screen.getByLabelText("Steam heat content: Warehouse (1)") as HTMLInputElement).value).toBe("1200");
+  });
+
+  it("a page's inputs follow the server's move to the facility's id, and keep what the page changed", () => {
+    const at = (steam: Record<string, number>) => ({ recalculation: { steam_heat_content: steam } });
+    const page = (steam: Record<string, number>) => at(steam) as unknown as EngagementConfig;
+    const [last, now] = [at({ Warehouse: 1100 }), at({ A: 1100 })];
+    expect(followInputs(page({ Warehouse: 1100 }), last, now).recalculation?.steam_heat_content).toEqual({ A: 1100 });
+    expect(followInputs(page({ Warehouse: 1200 }), last, now).recalculation?.steam_heat_content).toEqual({ Warehouse: 1200 });
   });
 
   it("certificates are listed once added, can be added again and removed", async () => {

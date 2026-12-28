@@ -58,7 +58,7 @@ SET_ELSEWHERE = {
     "unit_conversion": "the unit conversion comes from the conversion table",
     "share": "the consolidated share follows the consolidation approach confirmed in Methodology review (or the share "
              "typed in Setup when none is)",
-    "grid_region": "the grid region is set under Recalculation inputs or in Setup",
+    "grid_region": "the grid region is set on Methodology review",
 }
 APPLIED_FLAG = "reviewer_decisions_applied"
 REJECTED_FLAG = "reviewer_rejected_input"

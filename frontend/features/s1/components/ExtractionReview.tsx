@@ -1012,7 +1012,7 @@ export function ExtractionReview({
             {typeItem?.facilitySuggestion && onPlaceOnFacility ? (
               <FacilitySuggestion
                 item={typeItem}
-                facilities={engagement.facilities}
+                facilities={engagement.facilities.filter((f) => f.name.trim())}
                 onPlace={(facilityId) => onPlaceOnFacility(typeItem.documentId, facilityId)}
               />
             ) : null}

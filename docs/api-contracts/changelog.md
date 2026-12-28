@@ -1,5 +1,36 @@
 # Changelog
 
+## An input entered for a facility stays with that facility (PRO-121, 27 Dec 2026)
+
+No migration, no new route. **A figure moves only where two facilities share a name and one of them has a saved steam heat content or an older grid region.**
+
+- `settings.recalculation.grid_regions` and `steam_heat_content` are keyed by `facilityId`. They were keyed by the name shown, whose "(1)" and "(2)" follow the order of the list, so a value could move to another site.
+- `needs_input` items `grid_region` and `steam_heat_content`: `key` is now that id (save under it), and new `facility` is the name to show. The recalculation has new `facility_labels` (`{facilityId: name shown}`).
+- A value saved by name still counts while one facility can be meant. Where several share the name it is asked again. A page opened before the list changed cannot save an old name, or a removed facility's id, back.
+- `POST .../facility-shares/accept` also returns `recalculation`. After it, and after a `PATCH` that changes `facilities`, take the server's `recalculation` over.
+- A resolved data quality finding stays resolved when its facility's shown name changes.
+- Reading a facility list: only the site's own address is used, never a mailing, billing, remittance, email, web or IP address. One name on two tabs or documents whose other columns differ is unread, as is a line dated before the inventory. A tab or hidden tab with a word for a site in its name ("Plants", "Our sites") is no longer skipped for a header like "Plant".
+
+## The company's facility list says which rows it could not read (PRO-121, 27 Dec 2026)
+
+No migration. `GET .../methodology-review` has `facility_list` (see `methodology-review.md`): the facilities read from the company's documents, those it leaves out, and what was not read.
+
+- Every filled row of a facility list is a facility, a header or title, a plain total, or unread. `unread` counts the unread ones and `unread_rows` gives them by file with the text of the first three. While there is one, `excluded` is empty.
+- `repeated` counts the rows that name a facility again. One name at two addresses is two facilities, neither excluded, and each `name` shows its address. `listKey` holds the address too.
+- A new list matches the accepted facilities by name and address, so an id, a share or a grid region never moves to another site.
+- Recalculation adds up two facilities with one name apart. Their category lines are keyed "Name (address)", or "Name (1)" and "Name (2)" without one.
+- An entry `Name (reason)` of the exclusions item leaves a facility out only for a reason we know; any other is counted as unread.
+
+## One grid region per facility (PRO-121, 27 Dec 2026)
+
+No migration, no route or shape change. **A figure moves only for a facility whose two stored regions differ.**
+
+- A facility's own region (`settings.facilities[].gridRegion`, set on Methodology review) now wins over a choice saved earlier under Recalculation inputs (`settings.recalculation.grid_regions`), which no screen shows or changes. It was the other way round.
+- With no region of its own, the earlier choice still counts, then a ZIP code with a single subregion, as before. `facility_list` gives such a facility the earlier choice as its `gridRegion`, so an Accept that writes its name another way does not lose it.
+- A region picked on a calculation line (`choices/grid_region`) works as before. One made while the line used the earlier choice reads `stale` when the facility's own region differs, as for any change of region.
+- `grid_region_source` is "set in Setup" when both are stored.
+- The calculation rules version is raised (`2026-12-27-facility-list-after-blends`, which replaces the value named in the entries below), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
 
 No migration, no new route. No calculated figure moves. For a document split between Summary documents and elsewhere, the records elsewhere are now treated as any supporting record:

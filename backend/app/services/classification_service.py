@@ -98,6 +98,7 @@ FGAS_INVENTORY_TYPES = frozenset({"CT-S1-FGASINV", "CT-S1-EQUIPLEAK", "CT-S1-ELE
 MAY_ALSO_BE_FLEET_LOG = "may also be a fleet fuel log \u2014 confirm the type"
 MAY_BE_REPORT = "may be a company GHG report \u2014 move it to Block 1 if so"
 WORKBOOK_TYPE = "CT-GHG-WORKBOOK"
+FACILITY_LIST_TYPE = "CT-GHG-FACSRCLIST"
 SUMMARY_PREFIX = "CT-GHG-"
 STATIONARY_TYPE = "CT-S1-FUELQTY"
 MOBILE_TYPE = "CT-S1-MOBFUEL"
@@ -180,7 +181,8 @@ class ClassificationService:
             rows = usage_rows(parsed_output, extracted) if narrative_type else 0
             scored_candidates = self._score_candidates(
                 vocabulary_library, search_text, file_name, narrative_type, rows,
-                inventory_workbook=self._reads_as_inventory_workbook(parsed_output))
+                inventory_workbook=self._reads_as_inventory_workbook(parsed_output),
+                facility_list=self._reads_as_facility_list(parsed_output, file_name))
 
             if not scored_candidates:
                 base_result["status"] = "unclassified"
@@ -282,6 +284,7 @@ class ClassificationService:
         narrative_type: str | None = None,
         narrative_usage_rows: int = 0,
         inventory_workbook: bool = False,
+        facility_list: bool = False,
     ) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
 
@@ -318,7 +321,11 @@ class ClassificationService:
 
         candidates = self._apply_content_cues(vocabulary_library, search_text, candidates)
         if inventory_workbook:
-            candidates = self._credit_inventory_workbook(vocabulary_library, candidates)
+            candidates = self._credit_only(vocabulary_library, candidates, WORKBOOK_TYPE,
+                                           "cue: company GHG workbook (inventory summary sheet and calculation tabs)")
+        elif facility_list:
+            candidates = self._credit_only(vocabulary_library, candidates, FACILITY_LIST_TYPE,
+                                           "cue: facility list (facility names with addresses, numbers or a status)")
         if narrative_type:
             candidates = self._credit_narrative(vocabulary_library, narrative_type, candidates, narrative_usage_rows)
         candidates.sort(
@@ -429,27 +436,34 @@ class ClassificationService:
             and (GHG_TONNES_RE.search(first) or GHG_TONNES_COLUMN_RE.search(first))
             and GHG_YEAR_RE.search(first) and not GHG_BILL_LABEL_RE.search(first))
 
-    def _credit_inventory_workbook(
-        self, vocabulary_library: VocabularyLibrary, candidates: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """The workbook type wins, and no other type meets its threshold: the tabs' fuel, vehicle and
-        refrigerant rows are the company's calculation, never records to accept."""
+    @staticmethod
+    def _reads_as_facility_list(parser_output: dict[str, Any] | None, file_name: str = "") -> bool:
+        """The company's facility list and nothing else, by what is in it (PRO-121)."""
 
-        label = "cue: company GHG workbook (inventory summary sheet and calculation tabs)"
+        from .facility_tables import reads_as_list
+
+        return reads_as_list(parser_output, file_name)
+
+    def _credit_only(
+        self, vocabulary_library: VocabularyLibrary, candidates: list[dict[str, Any]], type_id: str, label: str,
+    ) -> list[dict[str, Any]]:
+        """The document reads as this summary type: it wins, and no other type meets its threshold. A workbook's fuel,
+        vehicle and refrigerant rows are the company's calculation, never records to accept."""
+
         for candidate in candidates:
-            if candidate["canonical_type_id"] != WORKBOOK_TYPE:
-                if candidate["canonical_type_id"] == MOBILE_TYPE and candidate["confidence"] >= candidate["threshold"]:
+            if candidate["canonical_type_id"] != type_id:
+                if type_id == WORKBOOK_TYPE and candidate["canonical_type_id"] == MOBILE_TYPE and candidate["confidence"] >= candidate["threshold"]:
                     candidate["reason"] = f"{candidate['reason']}; {MAY_ALSO_BE_FLEET_LOG}".strip("; ")
                 candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
                 candidate["review_required"] = True
-        of_type = [c for c in candidates if c["canonical_type_id"] == WORKBOOK_TYPE]
+        of_type = [c for c in candidates if c["canonical_type_id"] == type_id]
         if of_type:
             target = max(of_type, key=lambda c: c["confidence"])
         else:
-            variants = [v for v in vocabulary_library.variants if v.canonical_type_id == WORKBOOK_TYPE]
+            variants = [v for v in vocabulary_library.variants if v.canonical_type_id == type_id]
             if not variants:
                 return candidates
-            target = {"canonical_type_id": WORKBOOK_TYPE, "variant_id": variants[0].variant_id, "confidence": 0.0,
+            target = {"canonical_type_id": type_id, "variant_id": variants[0].variant_id, "confidence": 0.0,
                       "threshold": min(variants[0].confidence_threshold_default, self._threshold_cap),
                       "matched_signals": self._empty_matched_signals(), "reason": "", "review_required": True}
             candidates.append(target)
