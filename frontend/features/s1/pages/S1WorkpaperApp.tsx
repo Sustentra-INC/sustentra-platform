@@ -152,6 +152,8 @@ import {
   getEvidenceActivity,
   getEvidenceTree,
   placementOfDocuments,
+  summaryRecordsOfDocuments,
+  isReferenceValue,
   requestRowsOf,
   type RequestRows,
   type EvidenceTab,
@@ -281,6 +283,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>("supporting");
   // Where each document sits (Block 1, 2 or 3), from the Evidence tree; null until it has loaded.
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
+  const [summaryRecords, setSummaryRecords] = useState<ReturnType<typeof summaryRecordsOfDocuments> | null>(null);
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   // The server's value counts from the same tree read, for the engagement they belong to (PRO-125).
   const [valueTotals, setValueTotals] = useState<{ id: string; totals: ValueTotals | null } | null>(null);
@@ -2006,6 +2009,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then((tree) => {
         if (!live) return;
         setPlacements(placementOfDocuments(tree));
+        setSummaryRecords(summaryRecordsOfDocuments(tree));
         setValueTotals({ id: engagement.engagementId, totals: serverValueTotals(tree) });
         setRequestRows(requestRowsOf(tree));
         setPlacementsError(null);
@@ -2043,12 +2047,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   const reviewValuesView = useMemo(() => {
     // A card's latest request decides whether it is requested, in the session and after a reload.
-    // Block 1 documents are reference only: none of their values is offered for review or counted.
+    // What sits in Block 1 is reference only: none of its values is offered for review or counted.
     // A document replaced from Requests stays on record and opens read-only: the tree's superseded rows say which.
     const supersededBy = new Map((requestRows?.superseded ?? []).map((r) => [r.document_id, r.supersededBy?.file_name ?? "a newer document"]));
     const settled = withRequestsFromAsks(reviewValues, requests.asks)
       .map((v) => (supersededBy.has(v.documentId) ? { ...v, withdrawn: true, withdrawnReason: `Superseded by ${supersededBy.get(v.documentId)}. Kept on record.` } : v))
-      .filter((v) => placements?.get(v.documentId) !== "summary");
+      .filter((v) => !isReferenceValue(v, placements, summaryRecords));
     if (dataMode !== "backend") return settled;
     const byId = new Map(evidenceView.map((item) => [item.documentId, item]));
     return settled.map((value) => {
@@ -2063,7 +2067,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };
     });
-  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements]);
+  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements, summaryRecords]);
   // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
   if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
   // Demo: the demo backend answers the plain workspace reads (documents, runs, workpaper items) from the app's own
