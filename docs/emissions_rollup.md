@@ -85,7 +85,7 @@ Source status:
 
 Each node has `co2e_t`, `status` (`complete`, `partial`, `not_available`), `terms` (what was added), `missing` (open work that keeps it partial), `counted_as_zero` (sources added as 0) and `lower_bound` (a partial value that can only grow). Gas nodes also have `mass_t` (tonnes of the gas itself). Category nodes with a value carry `gases`: all 7, each with `mass_t` and `co2e_t`.
 
-- Totals and gas rows have a value once anything in their scope is calculated or confirmed absent. A scope with nothing calculated has none: its total and its gas rows are `not_available` (null), with nothing under `counted_as_zero` (PRO-130). An inventory total is null only when neither of its scopes has a figure. A category node is `not_available` (null) when none of its sources has a result or a confirmed absence.
+- Totals and gas rows have a value once anything in their scope is calculated or confirmed absent. A scope with nothing calculated has none: its total and its gas rows are `not_available` (null), with nothing under `counted_as_zero` (PRO-130). The same holds when refrigerants are the only thing confirmed absent in Scope 1: purchased gases sit in the same category and are not calculated. An inventory total is null only when neither of its scopes has a figure. A category node is `not_available` (null) when none of its sources has a result or a confirmed absence.
 - `checks` confirm each scope total equals the sum of its gases, each inventory total equals its scopes, and each category's CO2e equals the sum of its gases.
 
 ## Final outputs

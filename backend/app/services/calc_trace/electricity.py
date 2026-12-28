@@ -175,7 +175,7 @@ def _single(column: str, value: str | None, input_id: str) -> Operation:
 
 def _choice(ctx: Mapping[str, Any], ref: EmissionFactorReference) -> Choice | None:
     """One option per subregion EPA gives the facility's ZIP code, and the region in use when it is none of them (a
-    region chosen under Recalculation inputs or set in Setup). Only a ZIP code with two or more is a choice."""
+    region chosen by a reviewer or set on the facility). Only a ZIP code with two or more is a choice."""
 
     used = ctx.get("grid_region")
     candidates = [c for c in ctx.get("zip_regions") or [] if canonical(c, ref) is not None]

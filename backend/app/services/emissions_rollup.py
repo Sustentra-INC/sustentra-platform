@@ -616,7 +616,7 @@ class _Evaluator:
             # A placeholder row: 0 whenever its scope's total exists.
             parent = self.node(f"{node.scope}_total")
             if parent.co2e_t is None:
-                return _NodeValue(None, None, "not_available", False, [], [], True, [])
+                return _NodeValue(None, None, "not_available", False, [], parent.missing, True, [])  # it waits as its scope does
             return _NodeValue(0.0, 0.0, "complete", parent.backed, [], [], True, [])
         if node.kind == "memo" and not BIOGENIC_BUILT:
             return _NodeValue(None, None, "not_available", False, [],

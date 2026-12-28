@@ -12,7 +12,7 @@ conversion to metric tons, Step 3 the GWP. The lb to metric ton factor is the on
 The GWP (rulings for C4, Q1):
 
 * A refrigerant the category counted uses the category's GWP: 2025 GHG Emission Factors Hub, Table 12 for a blend (R-404A 3,943), Table 11 for
-  a single gas, or the GWP entered for the engagement under Recalculation inputs. That is the value that counts.
+  a single gas, or the GWP entered in the inputs on the Fugitive emissions row. That is the value that counts.
 * A blend's split into its components (Table 12's composition, each component's Table 11 GWP) is shown beside it for
   reference: 44% × 3,170 + 52% × 4,800 + 4% × 1,300 = 3,942.8 for R-404A. The step's note says which value counts.
 * A blend Table 12 does not list but whose composition is known (``refrigerant_blends_not_in_hub.json``, R-448A) is

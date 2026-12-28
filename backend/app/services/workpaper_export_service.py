@@ -24,7 +24,7 @@ import hashlib
 import io
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import lru_cache
@@ -75,8 +75,18 @@ _GATE_PREFIXES["inventory_location"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES
 _GATE_PREFIXES["inventory_market"] = _GATE_PREFIXES["scope1"] + _GATE_PREFIXES["scope2_market"]
 
 
-def _comparison_outcome(item: dict[str, Any]) -> Any:
-    """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status."""
+def _waits(output: Mapping[str, Any]) -> bool:
+    """A final output empty because its evidence waits for a reviewer's input: it is not "no reviewed evidence"."""
+
+    return output.get("status") == "no_evidence" and output.get("reason") == "awaiting_inputs"
+
+
+def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = ()) -> Any:
+    """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status.
+    ``waiting``: the keys of the final outputs that wait for an input."""
+
+    if item.get("status") == "no_evidence" and item.get("key") in waiting:
+        return _SOURCE_STATUS["awaiting_inputs"]
 
     reason = str(item.get("reason"))
     if reason in ("factor_not_available", "methodology_not_accepted"):
@@ -372,6 +382,8 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
     def outcome(o: dict[str, Any]) -> Any:
         if o.get("status") == "incomplete" and o.get("reason") == "gas_split_no_component_gwp":
             return "Not concluded (no split by gas)"  # nothing is missing from the total
+        if _waits(o):
+            return _SOURCE_STATUS["awaiting_inputs"]
         return _STATUS.get(str(o.get("status")), o.get("status"))
 
     def why(o: dict[str, Any]) -> Any:
@@ -1335,12 +1347,13 @@ def build_workbook_with_fingerprint(
     if rollup:
         _rollup_sheets(book, rollup, to_sources)
 
+    waiting = {str(o.get("key")) for o in rollup.get("final_outputs") or [] if _waits(o)}
     _sheet(
         book, "Data points",
         ["Workbook row", "Data point", "Unit", "Reported", "Recalculated", "Difference", "Difference %",
          "Outcome", "Inputs incomplete"],
         [[c.get("workbook_row"), c.get("data_point"), c.get("unit"), c.get("reported"), c.get("recalculated"),
-          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c),
+          c.get("difference"), c.get("difference_pct"), _comparison_outcome(c, waiting),
           "yes" if c.get("inputs_incomplete") else ""]
          for c in recalculation.get("comparisons") or []],
         [12, 52, 10, 14, 14, 14, 13, 44, 16],

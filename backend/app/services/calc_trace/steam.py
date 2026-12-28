@@ -17,7 +17,7 @@ The net enthalpy (rulings for C9), first found of:
   temperature (``condensate_f``), from ``steam_saturated_iapws_if97.json`` (IAPWS-IF97, linear interpolation). With no
   condensate return stated the line takes none (32 °F, the gross enthalpy): the conservative choice, shown as an
   assumption until a reviewer confirms or changes it. Superheated steam is not in the table: enter its net enthalpy;
-* the heat content entered for the facility under Recalculation inputs (``steam_heat_content``), what the category has
+* the heat content entered for the facility on the Steam row (``steam_heat_content``), what the category has
   always used;
 * none: a line with steam billed by weight is blocked ("Awaiting review") and counts only its energy-billed steam.
 
@@ -51,7 +51,7 @@ NET_ENTHALPY, PRESSURE, CONDENSATE = "net_enthalpy", "pressure_psig", "condensat
 H_G, H_F = "steam_table.h_g", "steam_table.h_f"
 INPUTS = (MASS, ENERGY, NET_ENTHALPY, PRESSURE, CONDENSATE, *ef.INPUTS)  # what a line can decide
 NO_RETURN_F = 32.0  # condensate "returned" at 32 °F: none returned, the gross enthalpy
-ENTHALPY_RANGE = (500.0, 1600.0)  # Btu per lb, as the facility's heat content (Recalculation inputs)
+ENTHALPY_RANGE = (500.0, 1600.0)  # Btu per lb, as the facility's heat content on the Steam row
 MMBTU_PER_MLB_BTU_LB = 0.001  # 1,000 lb × Btu/lb = 1,000 Btu = 0.001 MMBtu
 CONVERSION_UNIT = "lb·MMBtu/Mlb·Btu"  # MMBtu per (Mlb × Btu/lb)
 ENTHALPY_FLAG = "steam_enthalpy_needed"

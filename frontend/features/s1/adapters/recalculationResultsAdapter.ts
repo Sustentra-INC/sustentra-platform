@@ -232,12 +232,17 @@ function openItems(result: Recalculation, sources: RollupSourceKey[]): string[] 
   ].filter(Boolean);
 }
 
-function noEvidenceDetail(result: Recalculation, sources: RollupSourceKey[]): string {
+/** The end of a row's message: its scope's total counts it as 0, said only where that total has a figure (PRO-130). */
+function countedAsZeroWords(result: Recalculation, box: ResultBoxKey): string {
+  return result.rollup?.nodes[`${box}_total`]?.co2e_t === null ? "" : ", so the totals count it as 0";
+}
+
+function noEvidenceDetail(result: Recalculation, sources: RollupSourceKey[], box: ResultBoxKey): string {
   const types = new Set(sources.map((s) => SOURCE_TYPE[s]).filter(Boolean));
   const leftOut = (result.excluded ?? []).filter((e) => types.has(e.canonical_type_id));
   return leftOut.length
-    ? `Every reviewed record for this is left out (${describeLeftOut(leftOut)}), so the totals count it as 0.`
-    : "No reviewed evidence feeds this yet, so the totals count it as 0.";
+    ? `Every reviewed record for this is left out (${describeLeftOut(leftOut)})${countedAsZeroWords(result, box)}.`
+    : `No reviewed evidence feeds this yet${countedAsZeroWords(result, box)}.`;
 }
 
 const AWAITING_METHODOLOGY_DETAIL = "Awaiting Accept on Methodology review: accept the GWP set and the emission factor source there to calculate CO₂e.";
@@ -302,13 +307,14 @@ function lineState(result: Recalculation, out: Output | null, node: NodeValue, s
   if (node.status === "not_available") {
     const reasons = new Set([...node.missing, ...node.countedAsZero].map((m) => m.reason));
     if (out?.status === "not_recalculated" || (reasons.size && [...reasons].every((r) => r === "not_built"))) {
-      return { tone: "na", label: "Not calculated yet", detail: `Sustentra does not calculate ${words} yet, so the totals count it as 0.` };
+      return { tone: "na", label: "Not calculated yet", detail: `Sustentra does not calculate ${words} yet${countedAsZeroWords(result, spec.box)}.` };
     }
     if (reasons.has("awaiting_inputs")) {
       const open = openItems(result, sources);
-      return { tone: "open", label: "Awaiting review", detail: `${open.length ? `${sentence(open.join("; "))}. ` : ""}Until then the totals count it as 0.` };
+      const detail = [open.length ? `${sentence(open.join("; "))}.` : "", countedAsZeroWords(result, spec.box) ? "Until then the totals count it as 0." : ""].filter(Boolean).join(" ");
+      return { tone: "open", label: "Awaiting review", ...(detail ? { detail } : {}) };
     }
-    return { tone: "unverifiable", label: "No reviewed evidence", detail: noEvidenceDetail(result, sources) };
+    return { tone: "unverifiable", label: "No reviewed evidence", detail: noEvidenceDetail(result, sources, spec.box) };
   }
   const absent = sources.map((s) => result.rollup?.categories[s]).find((c): c is RollupCategory => c?.status === "confirmed_absent");
   if (absent && node.co2e === 0) {
@@ -911,7 +917,7 @@ function gasState(result: Recalculation, out: Output, box: ResultBoxKey): Result
     case "not_in_scope":
       return NOT_IN_SCOPE;
     case "no_evidence":
-      return { tone: "unverifiable", label: "No reviewed evidence" };
+      return out.reason === "awaiting_inputs" ? { tone: "open", label: "Awaiting review" } : { tone: "unverifiable", label: "No reviewed evidence" };
     case "not_recalculated":
       return { tone: "na", label: "Not calculated yet" };
     default:

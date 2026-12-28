@@ -15,6 +15,7 @@ import { BackendVerificationResults } from "../components/BackendVerificationRes
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { useVerificationStore } from "../verification/verificationStore";
 import liveExample from "./fixtures/recalculationLive.json";
+import waitingRegion from "./fixtures/recalculationWaitingRegion.json";
 
 afterEach(cleanup);
 
@@ -79,5 +80,31 @@ describe("a category with nothing reported and nothing calculated", () => {
     expect(row.className).toContain("is-unreported");
     expect(within(row).getByRole("button", { name: /1 input needed/i })).toBeTruthy();
     expect(screen.getByLabelText("GWP of R-9999")).toBeTruthy();
+  });
+});
+
+describe("what the rows of an empty scope say (a gas bill calculated, an electricity bill with no grid region)", () => {
+  const waiting = () => structuredClone(waitingRegion) as unknown as Recalculation;
+  const COUNTS = /count it as 0/;
+
+  it("never says the totals count a category as 0 where the scope has no total", () => {
+    const { lines } = liveResultsFromRecalculation(waiting());
+    const said = (box: string) => lines.filter((l) => l.box === box).map((l) => l.state?.detail ?? "");
+    for (const box of ["scope2_location", "scope2_market"]) {
+      expect(said(box).join(" ")).not.toMatch(COUNTS);
+      expect(said(box).filter((d) => /^No reviewed evidence feeds this yet\.$/.test(d)).length).toBeGreaterThan(0);
+    }
+    expect(lines.find((l) => l.id === "s2l-electricity")!.state).toMatchObject({ label: "Awaiting review" });
+    // Scope 1 has a total, and it does count them.
+    expect(said("scope1").filter((d) => COUNTS.test(d)).length).toBeGreaterThan(1);
+  });
+
+  it("says a gas awaits review while its scope waits, and no reviewed evidence only where there is none", () => {
+    const rows = liveResultsFromRecalculation(waiting()).gasRows.filter((r) => r.group.startsWith("Scope 2"));
+    expect(rows.length).toBeGreaterThan(5);
+    expect(new Set(rows.map((r) => r.state?.label))).toEqual(new Set(["Awaiting review"]));
+    const none = waiting();
+    for (const out of none.rollup!.final_outputs) if (out.key.startsWith("scope2")) out.reason = "no_evidence";
+    expect(new Set(liveResultsFromRecalculation(none).gasRows.filter((r) => r.group.startsWith("Scope 2")).map((r) => r.state?.label))).toEqual(new Set(["No reviewed evidence"]));
   });
 });
