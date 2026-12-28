@@ -61,7 +61,7 @@ from backend.app.services.document_content_service import (
     document_content_at,
     parse_cell,
 )
-from backend.app.services.document_record import INCOMPLETE, unreadable_value
+from backend.app.services.document_record import UNREADABLE_UNIT, unreadable_value
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.note_text import NoteInvalid, clean_note, has_forbidden_control
 from backend.app.services.parser_service import ParserService
@@ -654,7 +654,7 @@ def add_value(
         if unit and has_forbidden_control(unit):
             raise HTTPException(status_code=422, detail="unit_invalid")
         if unreadable_value(str(canonical), spec.field_name, value, unit or (item or {}).get("unit")):
-            raise HTTPException(status_code=422, detail=INCOMPLETE)
+            raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
         if not note and _replaces_a_value(target, standing):
             raise HTTPException(status_code=422, detail="reason_required")  # a correction says why
         place = None

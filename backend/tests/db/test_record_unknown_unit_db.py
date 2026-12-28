@@ -1,6 +1,6 @@
 # ruff: noqa: F811
 """A quantity whose unit the calculation can't read counted nothing once accepted. Accept refuses it as it refuses an
-incomplete quantity, one by one and in bulk too."""
+incomplete quantity; one by one it says the unit can't be read, and accept all leaves it."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def add_read(store: Any, engagement_id: str, unit: str, canonical: str = "CT-S1-
 
 
 def said(answer: Any) -> None:
-    assert answer.status_code == 422 and answer.json()["detail"] == "A required field is empty.", answer.text
+    assert answer.status_code == 422 and answer.json()["detail"] == "The calculation can't read this unit. Correct the unit first.", answer.text
     assert decisions() == []
 
 

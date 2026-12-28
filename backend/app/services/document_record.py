@@ -783,7 +783,7 @@ def upgraded(canonical_type_id: str, draft: dict[str, Any]) -> dict[str, Any]:
     return {**draft, "other_values": others, "reference": [p for p in draft["reference"] if p not in moved]}
 
 
-INCOMPLETE = "A required field is empty."  # what the record says of an incomplete quantity
+UNREADABLE_UNIT = "The calculation can't read this unit. Correct the unit first."  # said of a unit that is there
 
 
 def unreadable_unit(canonical_type_id: str, unit: Any) -> bool:

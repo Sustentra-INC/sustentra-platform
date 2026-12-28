@@ -252,6 +252,23 @@ describe("the record card (PRO-101, PRO-103)", () => {
     expect(await screen.findByRole("button", { name: "Accept" })).toBeEnabled();
   });
 
+  it("says a unit that is there can't be read, not that it is empty", async () => {
+    server.refuse.accept = { status: 422, body: { detail: "record_incomplete", missing: ["quantity.unit"] } };
+    await openPanel();
+    await ready();
+    press("Accept");
+    expect(await screen.findByText("The calculation can't read this unit. Correct the unit first.")).toBeInTheDocument();
+    expect(screen.queryByText(/A required field is empty/)).toBeNull();
+  });
+
+  it("names what is empty, then the unit that can't be read", async () => {
+    server.refuse.accept = { status: 422, body: { detail: "record_incomplete", missing: ["other_values.gone.value", "quantity.unit"] } };
+    await openPanel();
+    await ready();
+    press("Accept");
+    expect(await screen.findByText("A required field is empty: Other. The calculation can't read this unit. Correct the unit first.")).toBeInTheDocument();
+  });
+
   it("never shows an email in the stamp", async () => {
     server.accepted = { by: "jordan.dale@example.com", at: "2026-12-27T14:41:00" };
     await openPanel();
