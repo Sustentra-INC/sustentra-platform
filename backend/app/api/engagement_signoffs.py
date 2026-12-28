@@ -41,6 +41,7 @@ class SignoffRequest(BaseModel):
     target_key: str
     action: str
     note: str | None = None
+    role: str = "reviewer"  # "preparer": a summary document's Accept (PRO-62)
 
 
 class Signer(BaseModel):
@@ -120,7 +121,7 @@ def _depends_on_documents(payload: SignoffRequest) -> bool:
         kind, key = signoffs.check_target(payload.target_type, payload.target_key)
     except SignoffError:
         return False  # a bad target is answered by ``apply`` (422), as before
-    return kind == signoffs.EVIDENCE_LINE or "documents" in signoffs.parts_of(kind, key)
+    return kind == signoffs.EVIDENCE_LINE or "documents" in signoffs.parts_of(kind, key)  # not a summary document: no figure is built from it
 
 
 @router.post("/engagements/{engagement_id}/signoffs", response_model=SignoffState, status_code=201)
@@ -140,7 +141,7 @@ async def post_signoff(
     try:
         state = await signoffs.apply(
             db, engagement, user, target_type=payload.target_type, target_key=payload.target_key,
-            action=payload.action, note=payload.note, meta=_meta(request))
+            action=payload.action, note=payload.note, role=payload.role, meta=_meta(request))
     except SignoffError as exc:
         return _fail(exc)
     return SignoffState(**state)

@@ -1,6 +1,13 @@
 """BE-3: reviewer sign-off on a page, a verification block or a calculation line (migration 0033), and on a
-calculation line's supporting documents (``evidence_line``, PRO-77; migration 0063). The last is its own target: the
+calculation line's supporting documents (``evidence_line``, PRO-77; migration 0063). That is its own target: the
 Accept on the calculation panel signs ``calc_line``, and that must not read as the evidence having been reviewed.
+
+A ``summary_document`` (PRO-62; migration 0064) is one document of "Summary documents and workbook", by document id.
+Its two roles: ``preparer`` is its Accept (the preparer checked the document), ``reviewer`` the sign-off, allowed only
+while the Accept holds. It accepts no value, decides nothing and is in no total. An Accept holds while the document
+reads the same as when it was accepted; a sign-off also goes stale when that Accept is undone or given again. Both are
+kept by document id: they survive moves between folders, a move out of the block and back, and a withdraw and restore.
+A replacement is another document and starts with neither.
 
 Add-only: signing and cancelling each INSERT an event into ``engagement_signoffs``; the current state of a target
 is its latest event for the role. Anyone with write access may sign or cancel (no role is assigned; the same person
@@ -41,7 +48,9 @@ from backend.app.services.methodology_review import META_KEY
 from backend.app.services.request_service import actor_of
 
 EVIDENCE_LINE = "evidence_line"
-TARGET_TYPES = ("page", "verification_block", "calc_line", EVIDENCE_LINE)
+SUMMARY_DOCUMENT = "summary_document"
+TARGET_TYPES = ("page", "verification_block", "calc_line", EVIDENCE_LINE, SUMMARY_DOCUMENT)
+ACCEPT_ROLE = "preparer"
 PAGE_KEYS = ("methodology_review", "verification")
 DEFAULT_ROLE = "reviewer"
 ACTIONS = ("sign", "cancel")
@@ -126,6 +135,8 @@ PART_NAMES = {
     "settings": "engagement settings",
     "documents": "documents",
     "rules": "calculation rules",
+    "reading": "the document",
+    "accept": "its Accept",
 }
 
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
@@ -244,9 +255,57 @@ async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: 
     return out
 
 
+async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
+    """The documents of "Summary documents and workbook" this user sees, by id: the file name, and a fingerprint of
+    what the document's own reading gave (its type and the values as read, whatever was decided on them since)."""
+
+    from backend.app.api import evidence_tree  # lazy: the api package imports services
+    from backend.app.services import calculation_lines as cl
+
+    service = evidence_tree._service()
+    stamp = await service.cache_stamp(db, dict(engagement), fresh=True)
+    loaded, _ = await evidence_tree.loaded_for(db, dict(engagement), user, service, stamp)
+    out: dict[str, dict[str, Any]] = {}
+    for doc in loaded.docs:
+        if any(slot.target == cl.BLOCK_SUMMARY for slot in doc.slots):
+            read = sorted(json.dumps([record.record_index, name, v.extracted], default=str)
+                          for record in doc.records for name, item in record.fields.items() for v in item.each())
+            out[doc.document_id] = {"file_name": doc.document.get("file_name"),
+                                    "reading": evidence_cache.digest([doc.canonical_type_id, read])}
+    return out
+
+
+def _holding(accept: Mapping[str, Any] | None, document: Mapping[str, Any] | None) -> bool:
+    """An Accept that stands: not undone, and the document reads as it did then."""
+
+    return bool(accept and accept["action"] == "signed" and document
+                and (accept.get("basis") or {}).get("reading") == document["reading"])
+
+
+def _document_basis(document: Mapping[str, Any] | None, accept: Mapping[str, Any] | None) -> dict[str, str]:
+    """What a summary document's sign-off depends on now."""
+
+    return {"reading": document["reading"] if document else "",
+            "accept": str(accept["id"]) if _holding(accept, document) else ""}
+
+
+async def document_accepts(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
+    """The Accepts that stand, by document id: who, and when."""
+
+    events = [e for e in await _latest_events(db, engagement["id"])
+              if e["target_type"] == SUMMARY_DOCUMENT and e["role"] == ACCEPT_ROLE and e["action"] == "signed"]
+    if not events:
+        return {}
+    documents = await summary_documents(db, engagement, user)
+    return {e["target_key"]: {"by": e["name"], "initials": e["initials"], "at": e["at"]}
+            for e in events if _holding(e, documents.get(e["target_key"]))}
+
+
 def parts_of(target_type: str, target_key: str) -> tuple[str, ...]:
     if target_type == EVIDENCE_LINE:
         return ("values",)
+    if target_type == SUMMARY_DOCUMENT:
+        return ("reading", "accept")
     return METHODOLOGY_PARTS if (target_type, target_key) == ("page", "methodology_review") else VERIFICATION_PARTS
 
 
@@ -294,15 +353,29 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
 
 
 async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[dict[str, Any]]:
-    events = await _latest_events(db, engagement["id"])
+    latest = await _latest_events(db, engagement["id"])
+    events = [e for e in latest if e["role"] == DEFAULT_ROLE]  # a document's Accept is not a sign-off
     if not events:
         return []
     now_basis = await compute_basis(db, engagement)
+    documents = (await summary_documents(db, engagement, user)
+                 if any(e["target_type"] == SUMMARY_DOCUMENT for e in events) else {})
+    accepts = {e["target_key"]: e for e in latest
+               if e["target_type"] == SUMMARY_DOCUMENT and e["role"] == ACCEPT_ROLE}
     lines = (await evidence_lines(db, engagement, user)
              if any(e["target_type"] == EVIDENCE_LINE and e["action"] == "signed" for e in events) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
-    return [_state(e, lines.get(e["target_key"], {}).get("basis", gone) if e["target_type"] == EVIDENCE_LINE
-                   else now_basis) for e in events]
+    def basis_of(e: Mapping[str, Any]) -> dict[str, str]:
+        if e["target_type"] == EVIDENCE_LINE:
+            return lines.get(e["target_key"], {}).get("basis", gone)
+        if e["target_type"] == SUMMARY_DOCUMENT:
+            return _document_basis(documents.get(e["target_key"]), accepts.get(e["target_key"]))
+        return now_basis
+
+    # a summary document's state carries its file name, for the workbook's Sign-offs sheet
+    return [{**_state(e, basis_of(e)),
+             **({"label": documents.get(e["target_key"], {}).get("file_name")} if e["target_type"] == SUMMARY_DOCUMENT else {})}
+            for e in events]
 
 
 async def history(db: AsyncSession, engagement: Mapping[str, Any], *, target_type: str | None,
@@ -339,7 +412,8 @@ async def _known_line_keys(engagement: Mapping[str, Any], user: CurrentUser, db:
 
 
 async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, *, target_type: Any,
-                target_key: Any, action: Any, note: Any, meta: Mapping[str, Any]) -> dict[str, Any]:
+                target_key: Any, action: Any, note: Any, meta: Mapping[str, Any],
+                role: Any = DEFAULT_ROLE) -> dict[str, Any]:
     """Sign or cancel; returns the target's new state. The engagement row lock makes the writers of one
     engagement take turns, so two clicks at once give one event and one 409; the UNIQUE (..., seq_no) index
     backs it up. The basis is read under the lock, in the transaction that writes the sign-off, so whatever
@@ -348,6 +422,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     kind, key = check_target(target_type, target_key)
     verb = check_action(action)
     text_note = clean_note(note)
+    if role != DEFAULT_ROLE and (role != ACCEPT_ROLE or kind != SUMMARY_DOCUMENT):
+        raise SignoffError(422, "invalid_role")
 
     locked = await engagement_service.lock_engagement(db, str(engagement["id"]))
     if locked is None:  # pragma: no cover
@@ -362,9 +438,26 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         line = (await evidence_lines(db, locked, user)).get(key)
         if line is None:
             raise SignoffError(404, "line_not_found")
+    document: dict[str, Any] | None = None
+    accept: dict[str, Any] | None = None
+
+    async def read_document() -> None:
+        nonlocal document, accept
+        document = (await summary_documents(db, locked, user)).get(key)
+        latest = await _latest_events(db, locked["id"], target_type=kind, target_key=key)
+        accept = next((e for e in latest if e["role"] == ACCEPT_ROLE), None)
+
+    if kind == SUMMARY_DOCUMENT:
+        await read_document()
+        if document is None and verb == "sign":
+            raise SignoffError(404, "document_not_found")
     name, initials = signer_of(locked, user)
 
     async def basis_now() -> dict[str, str]:
+        if kind == SUMMARY_DOCUMENT:
+            if role == ACCEPT_ROLE:
+                return {"reading": document["reading"] if document else ""}
+            return _document_basis(document, accept)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
         found = (await evidence_lines(db, locked, user)).get(key)
@@ -372,7 +465,9 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
 
     async def current_signed() -> dict[str, Any] | None:
         latest = await _latest_events(db, locked["id"], target_type=kind, target_key=key)
-        found = next((e for e in latest if e["role"] == DEFAULT_ROLE), None)
+        found = next((e for e in latest if e["role"] == role), None)
+        if role == ACCEPT_ROLE and not _holding(found, document):
+            return None  # an Accept of an earlier reading has lapsed: the document can be accepted again
         return found if found is not None and found["action"] == "signed" else None
 
     async def already_signed(current: dict[str, Any]) -> SignoffError:
@@ -386,11 +481,16 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
 
     if line is not None and (line["values"] == 0 or line["to_review"] > 0):
         raise SignoffError(409, "line_not_reviewed")
-    basis = (line["basis"] if line is not None else await compute_basis(db, locked)) if verb == "sign" else None
+    if verb == "sign" and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and not _holding(accept, document):
+        raise SignoffError(409, "document_not_accepted")
+    basis = None
+    if verb == "sign":
+        basis = (line["basis"] if line is not None
+                 else await basis_now() if kind == SUMMARY_DOCUMENT else await compute_basis(db, locked))
     seq_no = (await db.execute(
         text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
              "AND target_type = :tt AND target_key = :tk AND role = :role"),
-        {"eid": locked["id"], "tt": kind, "tk": key, "role": DEFAULT_ROLE})).scalar_one()
+        {"eid": locked["id"], "tt": kind, "tk": key, "role": role})).scalar_one()
     try:
         async with db.begin_nested():
             row = (await db.execute(
@@ -399,7 +499,7 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                      ":action, :role, :seq, :uid, :name, :initials, :note, CAST(:basis AS jsonb), "
                      f"clock_timestamp()) RETURNING {_COLUMNS}, basis"),
                 {"org": locked["org_id"], "eid": locked["id"], "tt": kind, "tk": key,
-                 "action": "signed" if verb == "sign" else "cancelled", "role": DEFAULT_ROLE, "seq": seq_no,
+                 "action": "signed" if verb == "sign" else "cancelled", "role": role, "seq": seq_no,
                  "uid": user.id, "name": name, "initials": initials, "note": text_note,
                  "basis": json.dumps(basis) if basis is not None else None})).mappings().one()
     except IntegrityError:  # another writer got the same seq_no first (the lock should prevent it)
@@ -416,5 +516,5 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         target_type="engagement_signoff", target_id=str(event["id"]),
         request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
         metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
-                  "role": DEFAULT_ROLE})
+                  "role": role})
     return _state(event, basis or {})

@@ -2,12 +2,13 @@ import { ApiError, api } from "../../../lib/api";
 
 /**
  * Reviewer sign-off (comments-and-signoff.md, Sign-off): a page, a verification block, a calculation line, or a
- * calculation line's supporting documents (evidence_line). Signing
+ * calculation line's supporting documents (evidence_line), or a summary document (summary_document, keyed by document id;
+ * its Accept is the same event with role "preparer", PRO-62). Signing
  * and cancelling are add-only events; a target's state is its latest event. A sign-off goes stale when anything it
  * depends on changed after it was signed; it stays the current one ("signed, needs review again"). Errors are codes.
  */
 
-export type SignoffTargetType = "page" | "verification_block" | "calc_line" | "evidence_line";
+export type SignoffTargetType = "page" | "verification_block" | "calc_line" | "evidence_line" | "summary_document";
 
 /** The page keys are fixed (methodology_review, verification); a verification block's key is the page's own stable
  *  key (the same as its notes target); a calc_line's and an evidence_line's is the line key. */
@@ -16,7 +17,7 @@ export interface SignoffTarget {
   key: string;
 }
 
-export type StalePart = "methodology" | "values" | "lines" | "settings" | "documents";
+export type StalePart = "methodology" | "values" | "lines" | "settings" | "documents" | "reading" | "accept";
 
 export interface SignoffState {
   target_type: SignoffTargetType;
@@ -53,10 +54,10 @@ export function getSignoffs(engagementId: string): Promise<{ items: SignoffState
 }
 
 /** 201: the target's new state. 409 already_signed carries `current`; 409 not_signed on a cancel. */
-export function postSignoff(engagementId: string, target: SignoffTarget, action: "sign" | "cancel", note?: string | null): Promise<SignoffState> {
+export function postSignoff(engagementId: string, target: SignoffTarget, action: "sign" | "cancel", note?: string | null, role?: "preparer"): Promise<SignoffState> {
   return api<SignoffState>(base(engagementId), {
     method: "POST",
-    body: { target_type: target.type, target_key: target.key, action, ...(note ? { note } : {}) },
+    body: { target_type: target.type, target_key: target.key, action, ...(note ? { note } : {}), ...(role ? { role } : {}) },
   });
 }
 
@@ -86,6 +87,8 @@ export function currentOf(error: unknown): SignoffState | null {
 const TEXT: Record<string, string> = {
   engagement_archived: "This engagement is archived. Sign-offs can't change.",
   line_not_found: "This calculation line is no longer in the engagement.",
+  document_not_found: "This document is no longer in Summary documents and workbook.",
+  document_not_accepted: "The document changed. Check it, then accept it again.",
   invalid_target_type: "This can't be signed off.",
   invalid_target_key: "This can't be signed off.",
   invalid_action: "This can't be signed off.",

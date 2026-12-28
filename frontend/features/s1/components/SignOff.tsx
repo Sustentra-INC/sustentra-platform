@@ -21,7 +21,8 @@ export interface SignOffContextValue {
   states: ReadonlyMap<string, SignoffState>;
   /** Writes are off: a provider admin (403), or an archived engagement. */
   readOnly: "staff" | "archived" | null;
-  post: (target: SignoffTarget, action: "sign" | "cancel") => Promise<SignoffState>;
+  /** role "preparer": a summary document's Accept, whose answer is not a sign-off state (don't pass it to onState). */
+  post: (target: SignoffTarget, action: "sign" | "cancel", role?: "preparer") => Promise<SignoffState>;
   /** One target's new state (an answer, or `current` from 409 already_signed). */
   onState: (state: SignoffState) => void;
   /** Read every state again (409 not_signed). */

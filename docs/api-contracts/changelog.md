@@ -1,5 +1,14 @@
 # Changelog
 
+## Accept and sign-off on summary documents (PRO-62, 28 Dec 2026)
+
+**Migration `0064_summary_document_signoff`** (add-only: one more `target_type`; the downgrade is refused once such events exist). **No figure or count moves.**
+
+- `POST .../signoffs`: `target_type: "summary_document"`, `target_key` the document id, and a new optional `role` (`"reviewer"`, default, or `"preparer"`). `preparer` is the document's Accept and `action: "cancel"` its Undo accept; it writes no value review decision. `422 invalid_role` elsewhere; `404 document_not_found` when the document is not in Summary documents and workbook for this user; `409 document_not_accepted` for a sign-off with no standing Accept.
+- `GET .../signoffs` lists reviewer sign-offs only (`history` lists both roles). New `stale_parts` codes: `reading`, `accept`.
+- `GET .../evidence-tree`: each `blocks.summary[]` row has `accepted_by_preparer` (`{by, initials, at}` or null).
+- An Accept stands while the document reads as it did (its type and values as read). Read differently, it lapses and can be given again; the sign-off then needs review again, as it does when the Accept is undone or given again. Moving folders, moving out of the block and back, and withdrawing and restoring keep both (the sign-off reads as needing review while the document is not in the block). A replacement is another document and starts with neither.
+
 ## Initials from Setup on every stamp (PRO-76, 28 Dec 2026)
 
 No migration, no new route. New fields only; no stored figure or decision changes.

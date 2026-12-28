@@ -2015,6 +2015,21 @@ describe("a summary document's row label", () => {
   };
   const methodology = (fields: unknown[]) => ({ fields, catalog: [], groups: [], row_groups: [], ai: { enabled: true, reason_code: null, reason: null } });
 
+  it("puts Accept on each summary document's row, when the server says who accepted it (PRO-62)", async () => {
+    mocks.byPath[METHODOLOGY_PATH] = methodology([]);
+    const tree = structuredClone(TREE);
+    tree.blocks.summary = tree.blocks.summary.map((d) => ({ ...d, accepted_by_preparer: null }));
+    mocks.byPath[TREE_PATH] = tree;
+    render(
+      <SignOffContext.Provider value={{ states: new Map(), readOnly: null, post: vi.fn(), onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() }}>
+        <Harness tab="summary" />
+      </SignOffContext.Provider>
+    );
+    const row = await workbookRow();
+    expect(within(row).getByRole("button", { name: "Accept GHG workbook.xlsx" })).toBeInTheDocument();
+    expect(row).toHaveClass("s1-et-doc--checked");
+  });
+
   it("says how many facts were read, and opens Methodology review", async () => {
     mocks.byPath[METHODOLOGY_PATH] = methodology([
       field("a", "workbook"),

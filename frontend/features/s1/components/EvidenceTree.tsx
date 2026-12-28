@@ -43,6 +43,7 @@ import type { EngagementConfig } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
 import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
+import { SummaryAccept } from "./SummaryAccept";
 import { SignOffControl } from "./SignOff";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
@@ -503,8 +504,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // A from-request document whose values still wait (the row's own fields: fromRequest, valuesToAccept).
     const arrival = waitingFromRequest(doc) ? doc : null;
     const panel = props.docDetails?.panel(doc.document_id, id);
+    // PRO-62: a summary document is accepted and signed off on its row (an older server sends no Accept).
+    const signable = section === BLOCK_SUMMARY && doc.accepted_by_preparer !== undefined;
     const row = (
-      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}`}>
+      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}${signable ? " s1-et-doc--checked" : ""}`}>
         {/* The demo's file-type tag: a look only, hidden from assistive tech (the name says the type). */}
         {section === BLOCK_SUMMARY ? null : (
           <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(doc.file_name)}`}>{fileExt(doc.file_name).toUpperCase()}</span>
@@ -571,10 +574,15 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               Also in {alsoInPath(l)}
             </span>
           ))}
+          {signable && period ? <span>{period}</span> : null}
           {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false })}
         </span>
         </span>
-        <span className="s1-et-doc__date">{period}</span>
+        {signable ? (
+          <SummaryAccept doc={doc} canWrite={props.writesEnabled} onChanged={() => setReload((n) => n + 1)} />
+        ) : (
+          <span className="s1-et-doc__date">{period}</span>
+        )}
         {arrival ? (
           <ArrivalAction waiting={arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(doc.document_id)} />
         ) : (

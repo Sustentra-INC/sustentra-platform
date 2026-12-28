@@ -2412,7 +2412,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // A provider admin reads only (403 on writes); an archived engagement takes no new sign-off.
     readOnly:
       signoffsArchived || engagementArchived ? "archived" : signoffsForbidden || (dataMode === "backend" && user?.role === "provider_admin") ? "staff" : null,
-    post: (target, action) => postSignoff(engagement.engagementId, target, action),
+    post: (target, action, role) => postSignoff(engagement.engagementId, target, action, null, role),
     onState: (state) => {
       setSignoffStates((cur) => new Map(cur).set(signoffKey(state), state));
       if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
