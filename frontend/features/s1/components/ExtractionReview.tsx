@@ -267,12 +267,10 @@ export function ExtractionReview({
   const { show: flash, toast } = useToast();
 
   const askById = useMemo(() => new Map(asks.map((a) => [a.id, a])), [asks]);
-  // A decision just made carries the signed-in person's (first) name and no server initials yet: theirs from Setup.
-  const signedBy: SignedBy = (actor, given) => {
-    const me = engagement.engagementTeam?.find((m) => m.login === engagement.signedInLogin);
-    const mine = actor === reviewerName && (me?.name === actor || me?.name.split(/\s+/)[0] === actor);
-    return signerInitials(actor, given ?? (mine ? me?.initials : undefined), engagement.engagementTeam);
-  };
+  // A decision just made (``own``) carries the signed-in person's display name and no server initials yet: they are
+  // matched by their login or email, as the server matches them after a reload.
+  const signedBy: SignedBy = (actor, given, own) =>
+    signerInitials(own && actor === reviewerName ? (engagement.signedInLogin ?? actor) : actor, given, engagement.engagementTeam);
   const filtered = items.filter(
     (v) => typing.has(v.id) || ((!filter || (v.reviewState === filter && !v.outsideRecord)) && (pageFilter === null || v.page === pageFilter))
   );
@@ -1545,14 +1543,14 @@ function ValueCard({
         <div className="s1-xr-card__more">
           <div className="s1-xr-record">
             {v.record.map((r, i) => {
-              const who = r.kind === "machine" ? "" : signedBy(r.actor, r.initials);
+              const who = r.kind === "machine" ? "" : signedBy(r.actor, r.initials, !r.askId && !r.outcomeOf);
               return (
               <div key={i} className={`s1-xr-rec s1-xr-rec--${r.kind}`}>
                 {r.kind === "machine" ? (
                   <span className="s1-xr-rec__mk" aria-hidden />
                 ) : (
                   <span className="s1-xr-rec__who" title={r.actor.includes("@") ? who : r.actor}>
-                    {who === r.actor ? initials(r.actor) : who}
+                    {who === r.actor ? initials(r.actor) : who === "a reviewer" ? "RE" : who}
                   </span>
                 )}
                 <span className="s1-xr-rec__act">
@@ -2100,17 +2098,17 @@ function wasSent(ask: Ask): boolean {
   return ask.requestNumber != null || ask.history.some((e) => e.kind === "sent");
 }
 
-type SignedBy = (actor: string, initials?: string) => string;
+type SignedBy = (actor: string, initials?: string, own?: boolean) => string;
 
 /** The one provenance label of a value card: who read it until a person decides, then who and when. */
-export function cardProvenance(v: ReviewValue, ask: Ask | null, signedBy: SignedBy = signerInitials) {
+export function cardProvenance(v: ReviewValue, ask: Ask | null, signedBy: SignedBy = (actor, given) => signerInitials(actor, given)) {
   const human = [...v.record].reverse().find((r) => r.kind === "human");
   if (v.reviewState === "to_review") {
     if (v.missing) return null;
     // Only a value the AI really read says so; a rule's reading says that.
     return v.ai?.suggested ? <ProvenanceLabel source="ai" /> : <ProvenanceLabel source="system" read />;
   }
-  const by = human ? signedBy(human.actor, human.initials) : undefined;
+  const by = human ? signedBy(human.actor, human.initials, !human.askId && !human.outcomeOf) : undefined;
   const at = human?.at;
   if (v.reviewState === "corrected") {
     return v.originalValue ? (

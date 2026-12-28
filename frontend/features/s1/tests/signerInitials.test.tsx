@@ -18,4 +18,10 @@ describe("signerInitials", () => {
     expect(signerInitials("ted@acme.test", undefined, team)).toBe("TXH"); // two members, same initials
     expect(signerInitials("Reviewer", undefined, team)).toBe("Reviewer");
   });
+
+  it("matches the server for an email, and shows an id as a reviewer", () => {
+    expect(signerInitials("mary.ann.2+work@acme.test", undefined, [])).toBe("MW"); // derive_initials on the same parts
+    expect(signerInitials("admin@acme.test", undefined, team)).toBe("A");
+    expect(signerInitials("fa3c1b2a-1d2e-4f50-9a61-0b1c2d3e4f50", undefined, team)).toBe("a reviewer");
+  });
 });

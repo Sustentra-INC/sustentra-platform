@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import anyio.from_thread
@@ -367,11 +368,17 @@ def list_evidence_reviews(evidence_id: str, user: CurrentUser = Depends(s1_reade
     return with_location_keys(with_hand_added_markers(visible(_service.list_by_evidence(evidence_id), user)))
 
 
+# the same ids the page shows as "a reviewer" (``reviewerName``)
+ID_NOT_A_NAME = re.compile(r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-.*|(?:usr|user|u)[-_][\w-]+)$", re.IGNORECASE)
+
+
 def with_reviewer_initials(decisions: list[dict], settings: dict[str, Any] | None) -> list[dict]:
     """Every decision also says who decided it as initials (``reviewer_initials``): Engagement setup's for that member,
-    else worked from the e-mail; None when there is no reviewer. ``reviewer_id`` is unchanged."""
+    else worked from the e-mail; None when there is no reviewer, or an old decision is stored under an id, which names
+    nobody. ``reviewer_id`` is unchanged."""
 
-    known = {who: team_initials_for(settings, email=who) or None for who in {d.get("reviewer_id") for d in decisions} if who}
+    known = {who: team_initials_for(settings, email=who) or None
+             for who in {d.get("reviewer_id") for d in decisions} if who and not ID_NOT_A_NAME.match(who)}
     return [{**d, "reviewer_initials": known.get(d.get("reviewer_id"))} for d in decisions]
 
 
