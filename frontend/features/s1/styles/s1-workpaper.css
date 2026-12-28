@@ -4215,6 +4215,7 @@ button.s1-sch-values__btn:hover { background: var(--accent-soft); }
 .s1-cp-ops .s1-cp-out-head { color: var(--accent); border: var(--border-hairline); border-bottom: 0; border-radius: var(--radius-input) var(--radius-input) 0 0; }
 .s1-cp-ops tbody tr:last-child .s1-cp-out { border-bottom: var(--border-hairline); border-radius: 0 0 var(--radius-input) var(--radius-input); }
 .s1-cp-unit { text-transform: none; letter-spacing: 0; }
+th .s1-cp-unit { white-space: nowrap; }
 .s1-cp-ops td:first-child { width: 6.5rem; white-space: nowrap; }
 .s1-cp-ops td.s1-vw-num { min-width: 9rem; }
 .s1-cp-ops td.s1-cp-out { min-width: 10rem; }
