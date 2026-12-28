@@ -10,6 +10,15 @@ No migration, no new route, field or flag. A document already read keeps what is
 - On such a table the site is the name printed at the start of the service address, where the only other name is the customer's.
 - A table that does not prove it is read as before.
 
+## A bill's meter table is read per meter (PRO-144, 28 Dec 2026)
+
+No migration, no new route, field or flag. A document already read keeps what is stored.
+
+- A table of meter, readings and kWh used gives one reading per meter, each with its meter number; a printed total is not one of them. The document's record is their total. Two such tables, each under its own site name and address, give each meter that site's name, address, account and dates.
+- Before, such a bill could be read from its usage-history table, or as one site's subtotal.
+- The table is used only where the usual read is whole and off. Unchanged: a bill held today; one already read as each meter or their total; one with figures in thousands, spaced for thousands or "x 1000"; a meter table with any other column (site, address, account, dates); and one with usage the meter table does not account for. With two meter tables, a bill that labels its site ("Service address") or a pay-to or mailing address is also read as before.
+- On such a bill a facility or supplier is no longer taken from a charge or payment line printed level with a side column; it is left empty.
+
 ## A usage row with no quantity no longer ends the table (28 Dec 2026)
 
 No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
