@@ -183,6 +183,8 @@ interface Ctx {
   onOpenDocument?: OpenDocument;
   /** Opens the data point review of this line: the source of Step 1's recomputed records. */
   onOpenRecords?: () => void;
+  /** Part of the line could not be calculated: the worked part is not compared with the company's whole figure. */
+  partial?: boolean;
 }
 
 /** A column as its two cells are written: with the same decimals, where both hold a number in the same unit. */
@@ -244,7 +246,7 @@ function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = 
         column={alignedColumn(columns.get(operand.column), operand, other(side, key, isResult))}
         side={side}
         inputs={ctx.inputs}
-        withDifference={side === "recomputed" && companyHasValue}
+        withDifference={side === "recomputed" && companyHasValue && !ctx.partial}
         isResult={isResult}
         empty={DASH}
         onOpenDocument={ctx.onOpenDocument}
@@ -350,14 +352,16 @@ function Step1({ blocks, ctx, trace, companyFigures, companySource, leftOut }: {
       aside={
         <>
           {companyFigures?.button}
-          <WorkbookReader reader={reader} />
+          {blocks.length ? <WorkbookReader reader={reader} /> : null}
           {blocks.slice(1).map((b) => (
             <BoxNotes key={b.id} box={b} name={`Step 1 · ${b.label}`} onlyWithNotes />
           ))}
-          <BoxNotes box={blocks[0]} name="Step 1" />
+          {blocks.length ? <BoxNotes box={blocks[0]} name="Step 1" /> : null}
         </>
       }
     >
+      {/* A line of which nothing could be calculated has no working: its records show all the same. */}
+      {blocks.length ? null : <Records first ctx={ctx} trace={trace} companySource={companySource} leftOut={leftOut} />}
       {blocks.map((b, i) => (
         <Records key={b.id} block={b} first={i === 0} ctx={ctx} trace={trace} companySource={i === 0 ? companySource : undefined} leftOut={i === 0 ? leftOut : undefined} />
       ))}
@@ -367,25 +371,28 @@ function Step1({ blocks, ctx, trace, companyFigures, companySource, leftOut }: {
   );
 }
 
+/** How a record's quantity is written where the line has no working to say it. */
+const QUANTITY: TraceColumn = { key: "activity", label: "Activity data", is_result: false, display: { dp: 2 } };
+
 /** The records of one Step 1 block and their Total. */
-function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { trace: LineTrace; block: TraceBlock; /** The company's own figures are the line's: they go with its first block. */ first: boolean; ctx: Ctx; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
-  const shape = block.recomputed ?? block.company;
-  const tag = block.id.includes("#") ? block.id.slice(block.id.indexOf("#")) : "";
+function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { trace: LineTrace; /** Absent where nothing of the line could be calculated. */ block?: TraceBlock; /** The company's own figures are the line's: they go with its first block. */ first: boolean; ctx: Ctx; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
+  const shape = block?.recomputed ?? block?.company;
+  const tag = block?.id.includes("#") ? block.id.slice(block.id.indexOf("#")) : "";
   const input = ctx.inputs[`activity.total${tag}`] ?? (first && shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined) ?? (first ? ctx.inputs["activity.total"] : undefined);
   const rows: TraceInputRow[] = input?.rows ?? [];
-  const column = block.columns.find((c) => c.key === shape?.result.column);
+  const column = block?.columns.find((c) => c.key === shape?.result.column);
   const values = first ? (trace.company_values ?? []) : [];
   const valueOf = (id: string) => values.find((v) => v.id === id);
   const total = valueOf("activity.total");
   const companyTotal = confirmed(total)
     ? operandText({ column: column?.key ?? "", value: total.value, unit: total.unit ?? undefined }, column)
-    : hasValue(block.company)
-      ? operandText(block.company!.result, column)
+    : hasValue(block?.company)
+      ? operandText(block!.company!.result, column)
       : null;
   // With a record that could not be calculated, the working's total leaves it out: it is not the records' total.
   const recomputedTotal = leftOut.length ? (
     DASH
-  ) : block.recomputed ? (
+  ) : block?.recomputed ? (
     <OperandValue operand={block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult onOpenDocument={ctx.onOpenDocument} />
   ) : (
     <em className="s1-muted">Awaiting review</em>
@@ -406,7 +413,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
             DASH
           ) : (
             <TraceSourceNote
-              label={operandText({ column: column?.key ?? "", value: recordSize(row.counted_quantity, row.operator), unit: row.unit }, column) ?? DASH}
+              label={operandText({ column: column?.key ?? "", value: recordSize(row.counted_quantity, row.operator), unit: row.unit }, column ?? QUANTITY) ?? DASH}
               source={{ kind: "document", document_id: row.document_id, candidate_id: row.candidate_id ?? undefined, file_name: row.file_name ?? undefined }}
               onOpenDocument={openRecord}
             />
@@ -473,7 +480,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
               </td>
               <td className="s1-sp-plus s1-sp-shade">=</td>
               <td className="s1-sp-shade is-result">
-                {input?.recomputed && block.recomputed ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{recomputedTotal}</InputActions> : recomputedTotal}
+                {input?.recomputed && block?.recomputed ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{recomputedTotal}</InputActions> : recomputedTotal}
               </td>
             </tr>
           </tbody>
@@ -670,7 +677,7 @@ function Results({ blocks, ctx, notCounted, noFactor }: { blocks: TraceBlock[]; 
     const [company, recomputed] = [figure("company"), figure("recomputed")];
     const cell = (side: Side, f: Figure) =>
       f.operand && isKnown(f) ? (
-        <OperandValue operand={f.operand} column={alignedColumn(f.column, company.operand, recomputed.operand)} side={side} inputs={ctx.inputs} withDifference={output && isKnown(company)} isResult={output} repeated={repeated} onOpenDocument={ctx.onOpenDocument} />
+        <OperandValue operand={f.operand} column={alignedColumn(f.column, company.operand, recomputed.operand)} side={side} inputs={ctx.inputs} withDifference={output && isKnown(company) && !ctx.partial} isResult={output} repeated={repeated} onOpenDocument={ctx.onOpenDocument} />
       ) : (
         DASH
       );
@@ -869,7 +876,7 @@ export function StationaryTrace({
   engagementId?: string;
 }) {
   const { gwpSet, noFactor = [] } = extras;
-  const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument, onOpenRecords: extras.openRecords };
+  const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument, onOpenRecords: extras.openRecords, partial: Boolean(extras.leftOut?.length) };
   const blocks = (trace.steps ?? []).flatMap((s) => s.blocks ?? []);
   const step1 = blocks.filter((b) => b.id.split("#")[0] === "activity");
   const step2 = conversionsOf(blocks);
@@ -899,7 +906,7 @@ export function StationaryTrace({
 
         <CalculationMethod aside={<BoxNotes box={trace.box_notes?.method} name="Calculation method" />} />
 
-        {step1.length ? <Step1 trace={trace} blocks={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} leftOut={extras.leftOut} /> : null}
+        {step1.length || extras.leftOut?.length ? <Step1 trace={trace} blocks={step1} ctx={ctx} companyFigures={extras.companyFigures} companySource={extras.companySource} leftOut={extras.leftOut} /> : null}
         {step2.length ? <Step2 trace={trace} blocks={step2} ctx={ctx} /> : null}
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} noFactor={noFactor.length > 0} />
         <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} />

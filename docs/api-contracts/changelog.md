@@ -16,7 +16,7 @@ No migration, no new route. Totals do not change, except in a stationary categor
 
 - With a share entered on a line that has a company figure, the share-adjusted blocks (`results.gas.*`, `results.gas_total`) are served again. The company side is multiplied by the company's own share. Before, all of them were missing.
 - A line at 0 or less (`negative_activity_total`) keeps the company's `reported_total_co2e_t` (was `null`), and `step1.total` has the decisions worked in.
-- Such a line at a facility with no share serves `consolidated_share_pct: null` (was 0) and no `trace`. Its `status` stays `negative_activity_total`, and its `decisions` and `step1.total` stay.
+- Such a line, of any type, at a facility with no share serves `consolidated_share_pct: null` (was 0) and no `trace`. Its `status` stays `negative_activity_total`, and its `decisions` and `step1.total` stay.
 - `share` on a stationary line takes 0. The line then counts 0.
 - `gwp.<gas>` is `decidable: false` with a `why_not` until a GWP set is accepted. Its `stale` message names the two sets.
 - A facility with no share: `company.results.total_co2e_t` is `null` (was 0).

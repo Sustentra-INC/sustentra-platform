@@ -65,7 +65,8 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
   const perGas = (gas: CalcGas, g: CalcLineGas | undefined): Col[] => {
     const c = theirs(gas);
     const sub = GAS_LABEL[gas];
-    const difference = g ? differenceText(g.difference_to_company_t, g.co2e_t, FIXED) : null;
+    // The worked part of a line is not compared with the company's whole figure.
+    const difference = g && !line.failed_runs?.length ? differenceText(g.difference_to_company_t, g.co2e_t, FIXED) : null;
     return [
       { key: "activity", head: "Activity data (unit converted)", company: val(c, (x) => `${qty(x.activity.value)} ${x.activity.unit}`), recomputed: val(g, (x) => `${qty(x.activity.value)} ${x.activity.unit}`), op: "×" },
       { key: "ef", head: "Emission factor", company: val(c, factor), recomputed: val(g, factor), op: "×" },

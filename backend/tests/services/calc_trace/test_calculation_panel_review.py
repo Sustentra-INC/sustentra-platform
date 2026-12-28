@@ -334,6 +334,26 @@ def test_a_line_at_0_or_less_with_no_share_has_no_share_and_no_working(quantitie
         assert {"negative_activity_total", "consolidated_share_unmapped"} <= {i["kind"] for i in result["needs_input"]}
 
 
+
+@pytest.mark.parametrize("entered", [None, 0.0])
+def test_a_line_at_0_or_less_of_another_type_shows_a_share_only_when_there_is_one(entered: float | None) -> None:
+    """Electricity, steam and a refrigerant: no share entered is null, and a share that is 0 stays 0. A mobile line
+    belongs to a vehicle group, not to a facility, so it always has a share."""
+
+    shares = {boundary.A: 100.0, boundary.B: 50.0, **({} if entered is None else {boundary.C: entered})}
+    records = FakeStore()
+    records.add_document("E", "CT-S2-ELEC", [boundary._elec(-800, plant="Chicago Plant")])
+    records.add_document("S", "CT-S2-THERMAL", [{
+        "energy_type": ("steam", None), "activity_quantity": (-500, "MMBtu"), "activity_unit": ("MMBtu", None),
+        "facility_name": ("Chicago Plant", None), "service_period_start": ("2025-03-01", None),
+        "service_period_end": ("2025-03-31", None), "account_number": ("S-1", None)}])
+    records.add_document("R", "CT-S1-REFRSVC", [boundary.rec("R-410A", "2025-04-09", added=-40, plant="Chicago Plant")])
+    for with_traces in (True, False):
+        lines = boundary.run(records, boundary.basis("Equity Share", shares), with_traces=with_traces)["calculation_lines"]
+        assert {ln["counts_toward"] for ln in lines} == {"purchased_energy", "steam", "fugitive"}
+        assert [ln["consolidated_share_pct"] for ln in lines] == [entered] * 3
+
+
 # --- a record edited while its operator is switched keeps its own sign -----------------------------------------------
 @pytest.mark.parametrize("automatic, earlier, typed, stored", [
     (5000, None, -4800, 4800), (5000, None, 4800, 4800), (-5000, None, 4800, -4800), (5000, -4900, 4800, -4800)])

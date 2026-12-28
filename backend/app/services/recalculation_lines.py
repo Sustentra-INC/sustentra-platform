@@ -507,7 +507,8 @@ class _Builder:
             "level2": line.level2_label if line else bucket.level2,
             "level2_key": line.level2 if line else cl.slug(bucket.level2),
             "label": bucket.anchor or (line.label if line else bucket.level2),
-            "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
+            "facility_id": line.facility_id if line else None,
+            "consolidated_share_pct": None if bucket.unmapped else share_pct,  # no share known: never 0
             "step1": step1, "results": None,
             # the company's own figure is theirs whatever our records add up to; with no figure of ours, no difference
             "reported_total_co2e_t": self.inputs.reported_lines.get(line.key) if line else None,
@@ -533,8 +534,6 @@ class _Builder:
         credit on it and undo it. The line itself still has no ``results``, so no category or scope counts it."""
 
         out = self._no_figure_line(bucket, share_pct)
-        if bucket.unmapped:  # its share is not known: never 0
-            out["consolidated_share_pct"] = None
         decided = bucket.line is not None and bool(self.line_decisions.get(bucket.line.key))
         if not (self.with_traces or self.proposal is not None or decided):
             return out

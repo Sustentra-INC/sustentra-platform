@@ -588,6 +588,40 @@ describe("what the review of 27 December found", () => {
     expect(grid("Step 1 · Activity data").at(-1)!.at(-1)).toMatch(/^−4,000\.00 MMBtu/);
   });
 
+  it("does not compare the worked part of a line with the company's whole figure, on the working or its summary", async () => {
+    const check = () => {
+      expect(grid("Step 2 · Conversion").slice(1).map((r) => r.at(-1))).toEqual(["500.00 MMBtu", "100.00 MMBtu"]);
+      expect(grid("Step 3 · CO₂").slice(1).map((r) => r.at(-1))).toEqual(["36.98 mtCO₂e", "7.40 mtCO₂e"]);
+      expect(grid("Step 3 · CO₂")[2].join()).toContain("7.396 mt,");
+      expect(document.body.textContent).not.toMatch(/\([+−][\d,.]+\)/);
+      expect(grid(/^Total/).at(-1)!.at(-1)).toBe("Not available");
+    };
+    await openLine("no_factor_mixed_company", traceOf("no_factor_mixed_company"));
+    check();
+    await waitFor(() => expect(document.querySelector('[data-trace-state="partial"]')).toBeTruthy());
+    check();
+  });
+
+  it("lists the records of a line of which nothing could be calculated, on the working as on its summary", async () => {
+    const check = () => expect(grid("Step 1 · Activity data").slice(1)).toEqual([["01/01/25 – 01/31/25", "not reported", "+", "1,000.00 gal"], ["Total", "not reported", "=", "—"]]);
+    await openLine("no_factor", traceOf("no_factor"));
+    check();
+    await waitFor(() => expect(document.querySelector('[data-trace-state="blocked"]')).toBeTruthy());
+    check();
+    expect(screen.queryByRole("table", { name: "Step 2 · Conversion" })).toBeNull();
+  });
+
+  it.each(["electricity", "steam", "fugitive"] as const)("shows an empty share, and a real 0%%, on a line at 0 or less of another type (%s)", async (type) => {
+    for (const [name, share] of [[`${type}_no_share`, "—"], [`${type}_zero_share`, "0%"]] as const) {
+      await openLine(name, null);
+      const row = screen.getByRole("button", { name: /^Chicago Plant/ }).closest("tr")!;
+      expect(row.children[2].textContent).toBe(share);
+      await waitFor(() => expect(server.gets).toBeGreaterThan(0));
+      if (share === "—") expect(document.body.textContent).not.toMatch(/\b0%/);
+      cleanup();
+    }
+  });
+
   it("draws no share and no 0 for a line that is not counted at a facility with no share, before and after its working is asked for", async () => {
     const check = () => {
       expect(screen.getByText("Not counted: the accepted records add up to 0 or less.")).toBeTruthy();
