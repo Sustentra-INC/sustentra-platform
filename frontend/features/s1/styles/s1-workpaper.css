@@ -3753,11 +3753,11 @@ button.s1-ai__ref:active { transform: scale(0.97); }
    columns, so counts, bars, "% accepted" and actions line up from the blocks down to the files. */
 .s1-et { --et-step: calc(1rem + var(--sp-2)); --et-row: 2.75rem; }
 .s1-et-head {
-  display: grid; grid-template-columns: minmax(12rem, 1fr) 7rem minmax(6rem, 10rem) 7.5rem 5.5rem;
+  display: grid; grid-template-columns: minmax(12rem, 1fr) 7rem minmax(6rem, 10rem) var(--et-col-pct) var(--et-col-act);
   align-items: center; gap: var(--sp-3); padding-inline-end: var(--sp-3); min-height: var(--et-row);
 }
 /* A row with a document count only has no bar or percent: the title takes that room, the count ends by the actions. */
-.s1-et-head--count { grid-template-columns: minmax(12rem, 1fr) max-content 5.5rem; }
+.s1-et-head--count { grid-template-columns: minmax(12rem, 1fr) max-content var(--et-col-act); }
 .s1-et-head--count .s1-et-n { justify-self: end; }
 .s1-et-toggle {
   display: flex; align-items: center; gap: var(--sp-2); min-width: 0; align-self: stretch;
@@ -3783,7 +3783,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; font-weight: var(--weight-regular); }
 .s1-et-sub { font-size: var(--text-sm); color: var(--ink-3); font-weight: var(--weight-regular); text-transform: none; letter-spacing: 0; }
 .s1-et-n { font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.s1-et .s1-ws-gr__pct { font-weight: var(--weight-regular); color: var(--ink-2); }
+.s1-et .s1-ws-gr__pct { font-weight: var(--weight-regular); color: var(--ink-2); white-space: nowrap; }
 .s1-et-bar-track { min-width: 0; }
 .s1-et-fill { grid-column: 2 / 5; }
 /* A category not in scope for this engagement: the words in place of its counts and bar. */
