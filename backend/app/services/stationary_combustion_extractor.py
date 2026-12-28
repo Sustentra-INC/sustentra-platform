@@ -1528,6 +1528,16 @@ def precise_fuel_oil(low: str) -> str | None:
 # =========================================================================================
 # Extractor
 # =========================================================================================
+# Two unit columns of one usage (``_pair_unit_columns``).
+_ENERGY_HEADER_RE = re.compile(r"\b(therms?|dth|dekatherms?|mmbtu)\b")
+_VOLUME_HEADER_RE = re.compile(r"\b(ccf|mcf|scf)\b")
+_NOT_PAIRED_HEADER_RE = re.compile(r"\b(?:per|factor|rate|price|cost|amount|charges?|read(?:ing)?)\b|[$€£/]")
+_FACTOR_HEADER_RE = re.compile(r"\b(?:therm factor|therms? (?:per|/) ?ccf)\b")
+_PAIR_GENERIC_RE = re.compile(r"\b(?:natural|gas|used|usage|use|billed|consumption|consumed|quantity|total|metered|delivered|volume|energy)\b|[()]")
+_THERMS_PER = {"therm": 1.0, "therms": 1.0, "dth": 10.0, "dekatherm": 10.0, "dekatherms": 10.0, "mmbtu": 10.0}
+_CCF_PER = {"ccf": 1.0, "mcf": 10.0, "scf": 0.01}
+
+
 class StationaryCombustionExtractor:
     """Builds CT-S1-FUELQTY candidates (possibly several records) from parser_output.
 
@@ -1683,6 +1693,9 @@ class StationaryCombustionExtractor:
         rows = self._rows(parser_output)
         token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
+            paired: list[tuple[Row, Cell, Cell, str]] = []
+            if self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID:
+                rows, paired = self._pair_unit_columns(rows)
             outcome = self._extract(rows, parser_output, targets, evidence_id, document_id)
             hidden = [str(n) for n in parser_output.get("hidden_sheets") or []]
             if outcome.candidates and hidden:
@@ -1690,7 +1703,11 @@ class StationaryCombustionExtractor:
             if outcome.candidates:
                 self._note_estimated_reads(rows, outcome)
                 self._note_two_units(rows, outcome)
-                self._note_alternate_quantity(rows, outcome, parser_output, evidence_id, document_id)
+                if paired:
+                    self._note_column_alternates(paired, outcome, parser_output, evidence_id, document_id)
+                    self._note_site_of_address(rows, outcome)
+                else:
+                    self._note_alternate_quantity(rows, outcome, parser_output, evidence_id, document_id)
                 self._note_bill_ids(rows, outcome)
                 self._note_unplaced_period_rows(rows, outcome)
                 self._note_revised_bill(rows, outcome, parser_output, evidence_id, document_id)
@@ -1746,6 +1763,125 @@ class StationaryCombustionExtractor:
                 flags = candidate.setdefault("validation_flags", [])
                 if bill_notes.UNIT_AMBIGUOUS_FLAG not in flags:
                     flags.append(bill_notes.UNIT_AMBIGUOUS_FLAG)
+
+    # --- one usage in two unit columns (PRO-144) ---------------------------------------------------------------
+    def _pair_unit_columns(self, rows: list[Row]) -> tuple[list[Row], list[tuple[Row, Cell, Cell, str]]]:
+        """A table that gives each row's usage in a volume and in energy ("CCF used | Therms billed"). Read as two
+        quantities it counted twice, so the energy column is read (therms are what a gas utility bills) and the volume
+        is kept beside it. Only a table that proves the two are one usage: every row with a volume has its energy, at
+        the printed factor, or at a heat content that holds on every row. Returns the rows with the volume column's
+        header set aside, and (row, energy cell, volume cell, volume unit) for each paired row."""
+
+        def column(cell: Cell, at: int) -> int:
+            return cell.column if cell.column is not None else at
+
+        paired: list[tuple[Row, Cell, Cell, str]] = []
+        out = list(rows)
+        for position, header in enumerate(rows):
+            texts = [_norm(c.text) for c in header.cells]
+            found: dict[str, list[tuple[int, str, str]]] = {"energy": [], "volume": []}
+            for at, text in enumerate(texts):
+                if _NOT_PAIRED_HEADER_RE.search(text):
+                    continue
+                for kind, pattern in (("energy", _ENERGY_HEADER_RE), ("volume", _VOLUME_HEADER_RE)):
+                    if len(hits := pattern.findall(text)) == 1:
+                        rest = " ".join(_PAIR_GENERIC_RE.sub(" ", pattern.sub(" ", text)).split())
+                        found[kind].append((at, hits[0], rest))
+            if len(found["energy"]) != 1 or len(found["volume"]) != 1 or header.hidden:
+                continue
+            (e_at, e_unit, e_rest), (v_at, v_unit, v_rest) = found["energy"][0], found["volume"][0]
+            if e_at == v_at or e_rest != v_rest:
+                continue  # "North therms" and "South CCF" are two usages
+            e_col, v_col = column(header.cells[e_at], e_at), column(header.cells[v_at], v_at)
+            f_col = next((column(c, i) for i, c in enumerate(header.cells) if _FACTOR_HEADER_RE.search(texts[i])), None)
+            table: list[tuple[Row, Cell, Cell, str]] = []
+            ratios: list[float] = []
+            clear = True
+            for row in rows[position + 1:]:
+                if row.page != header.page or row.sheet != header.sheet:
+                    break
+                cells = {column(c, i): c for i, c in enumerate(row.cells)}
+                energy, volume = cells.get(e_col), cells.get(v_col)
+                used = parse_number(volume.text) if volume is not None else None
+                billed = parse_number(energy.text) if energy is not None else None
+                if used is None:
+                    continue
+                if billed is None or energy is None or volume is None:
+                    clear = False
+                    break
+                if used[0] == 0 and billed[0] == 0:
+                    table.append((row, energy, volume, v_unit))
+                    continue
+                if used[0] <= 0:
+                    clear = False
+                    break
+                ratio = billed[0] * _THERMS_PER[e_unit] / (used[0] * _CCF_PER[v_unit])
+                factor = parse_number(cells[f_col].text) if f_col is not None and f_col in cells else None
+                if factor is not None:
+                    clear = abs(used[0] * factor[0] - billed[0]) <= max(1.5, abs(billed[0]) * 0.01)
+                ratios.append(ratio)
+                if not clear or not 0.8 <= ratio <= 1.25:
+                    clear = False
+                    break
+                table.append((row, energy, volume, v_unit))
+            if not clear or not ratios or (f_col is None and (len(ratios) < 2 or max(ratios) > 1.05 * min(ratios))):
+                continue
+            paired.extend(table)
+            cells_ = list(header.cells)
+            cells_[v_at] = replace(cells_[v_at], text="meter read")  # a header the readers never take as usage
+            out[position] = replace(header, cells=cells_)
+        return out, paired
+
+    def _note_column_alternates(self, paired: list[tuple[Row, Cell, Cell, str]], outcome: ExtractionOutcome,
+                                parser_output: dict, evidence_id: str, document_id: str) -> None:
+        """Keep each row's volume as the ``alternate_quantity`` of the record read from its energy figure."""
+
+        def place(reference: dict[str, Any]) -> str:
+            return repr([reference.get(k) for k in ("page_number", "sheet_name", "cell_or_range", "bounding_box")])
+
+        at: dict[tuple[str, str], list[tuple[Row, Cell, str]]] = {}
+        for row, e, volume, unit in paired:  # in row order: a plain-text document has one place for every row
+            reference = self._source_reference(parser_output, Located(e.text, [e], row, CONF_TABLE), document_id)
+            at.setdefault((place(reference), e.text), []).append((row, volume, unit))
+        for primary in [c for c in outcome.candidates if c.get("field_name") == "activity_quantity"]:
+            hits = at.get((place(primary.get("source_reference") or {}), str(primary.get("raw_value"))))
+            if not hits:
+                continue
+            row, volume, unit = hits.pop(0)
+            number = parse_number(volume.text, quantity=True)
+            if number is None:
+                continue
+            normalized = fuel_units.normalize_quantity(number[0], unit)
+            located = Located(volume.text, [volume], row, CONF_TABLE, context=row.text)
+            key, index = primary.get("record_key"), primary.get("record_index")
+            label = str(primary.get("display_label") or "")
+            suffix = label[label.index(" ("):] if " (" in label else ""
+            added = [self._candidate(
+                {"field_id": alternate_bill.ALTERNATE_FIELD, "field_label": alternate_bill.ALTERNATE_LABEL + suffix},
+                located, number[1], self._clean_number(normalized.value), normalized.unit, document_id, evidence_id,
+                key, index, parser_output, ["unit_converted"] if normalized.converted else []),
+                self._candidate(
+                {"field_id": alternate_bill.BASIS_FIELD, "field_label": alternate_bill.BASIS_LABEL + suffix},
+                located, alternate_bill.PRIMARY, alternate_bill.PRIMARY, None, document_id, evidence_id, key, index,
+                parser_output, [alternate_bill.TWO_QUANTITIES_FLAG])]
+            if key:
+                for candidate in added:
+                    candidate["source_reference"]["record_key"] = key
+            outcome.candidates.extend(added)
+
+    def _note_site_of_address(self, rows: Sequence[Row], outcome: ExtractionOutcome) -> None:
+        """"Service address | Alder Plant, 3105 Basin Way": such a download names its site there, not the customer."""
+
+        header = self._facility(rows)[0]
+        if header is None or not header.last_resort:
+            return
+        addresses = {c.get("record_index"): c for c in outcome.candidates if c.get("field_name") == "service_address"}
+        for candidate in outcome.candidates:
+            address = addresses.get(candidate.get("record_index")) or {}
+            named = re.match(r"\s*([^,\d][^,]*?),\s*\d", str(address.get("normalized_value") or ""))
+            if candidate.get("field_name") == "facility_name" and named and _is_a_site_name(named.group(1)):
+                candidate.update(raw_value=named.group(1), normalized_value=named.group(1),
+                                 source_reference=dict(address.get("source_reference") or {}))
 
     def _note_alternate_quantity(self, rows: Sequence[Row], outcome: ExtractionOutcome, parser_output: dict,
                                  evidence_id: str, document_id: str) -> None:
