@@ -844,10 +844,9 @@ class EvidenceTreeService:
         kept them (they are only read here); otherwise both are worked out."""
 
         logins: dict[str, str] = {}  # the sign-in behind each name shown, to find its initials in Setup
-        display = name_of
 
-        def name_of(login: str) -> str:
-            name = display(login)
+        def shown_name(login: str) -> str:
+            name = name_of(login)
             logins[name] = login
             return name
 
@@ -893,7 +892,7 @@ class EvidenceTreeService:
                 waiting = [label_of(f) for f in open_fields if label_of(f) not in rejected]
                 fuel_note = self._fuel_source(fuel_notes.get((doc.document_id, record.label)))
                 if item is None:
-                    rows.append(self._row_of(doc, record, None, None, None, (start, end), name_of, [], [], line))
+                    rows.append(self._row_of(doc, record, None, None, None, (start, end), shown_name, [], [], line))
                     rows[-1].update(fuel_note)
                     continue
                 thermal = record.canonical_type_id == THERMAL
@@ -903,7 +902,7 @@ class EvidenceTreeService:
                 reviewed = item.status in REVIEWED
                 waiting, rejected = (waiting, rejected) if reviewed else ([], [])
                 held = bool(waiting or rejected)  # the recalculation does not count this record yet
-                rows.append(self._row_of(doc, record, item, shown, unit, (start, end), name_of, waiting, rejected, line))
+                rows.append(self._row_of(doc, record, item, shown, unit, (start, end), shown_name, waiting, rejected, line))
                 rows[-1].update(fuel_note)
                 if record.parts and name == "activity_quantity":
                     covered += cl.covered_by(record, to_number(shown), unit, tuple(waiting), reviewed and not held)
@@ -911,7 +910,7 @@ class EvidenceTreeService:
                     counted_start, counted_end = cl.counting_period(record)
                     covered.append(cl.Covered(counted_start, counted_end, to_number(shown), unit, reviewed and not held,
                                               doc.document_id, tuple(waiting)))
-                who = name_of(item.reviewer) if item.reviewer else None
+                who = shown_name(item.reviewer) if item.reviewer else None
                 page = (item.source_reference or {}).get("page_number")
                 decision = item.status if item.status != "unreviewed" else "not_reviewed"
                 if held:
@@ -927,7 +926,7 @@ class EvidenceTreeService:
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
                     **fuel_note,
                 })
-                history.extend(self._decision_entries(doc, record, name_of))
+                history.extend(self._decision_entries(doc, record, shown_name))
         # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
         # other record and why; the flag stays until the pair is resolved. Present only on a flagged record.
         flags = data_quality_checks.flags_by_record(recalculation.get("quality_checks") or [])

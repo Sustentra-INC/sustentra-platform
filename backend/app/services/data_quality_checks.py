@@ -210,9 +210,12 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
     total_days = (period[1] - period[0]).days + 1
     for records in groups.values():
         spans = sorted(s for s in (_span(_as_corrected(r)) for r in records) if s is not None)
-        clipped = [(max(a, period[0]), min(b, period[1])) for a, b in spans if b >= period[0] and a <= period[1]]
-        if not clipped:
+        if not any(b >= period[0] and a <= period[1] for a, b in spans):
             continue  # nothing inside the period: listed as outside the reporting period instead
+        # Only a record with a quantity that counts covers its days: not one left empty, rejected or sent back.
+        counted = [_span(_as_corrected(r)) for r in records if not r.rejected and any(a is not None for a in r.amounts)]
+        clipped = [(max(a, period[0]), min(b, period[1])) for a, b in sorted(s for s in counted if s is not None)
+                   if b >= period[0] and a <= period[1]]
         # Merge, treating short gaps between bills as covered.
         merged: list[list[date]] = []
         for a, b in clipped:
@@ -221,9 +224,9 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
             else:
                 merged.append([a, b])
         # Gaps at the period's edges within the tolerance are covered too.
-        if (merged[0][0] - period[0]).days <= GAP_TOLERANCE_DAYS:
+        if merged and (merged[0][0] - period[0]).days <= GAP_TOLERANCE_DAYS:
             merged[0][0] = period[0]
-        if (period[1] - merged[-1][1]).days <= GAP_TOLERANCE_DAYS:
+        if merged and (period[1] - merged[-1][1]).days <= GAP_TOLERANCE_DAYS:
             merged[-1][1] = period[1]
         covered = sum((b - a).days + 1 for a, b in merged)
         if covered >= total_days:

@@ -74,6 +74,13 @@
         "type": "string"
       }
     },
+    "read_at": {
+      "description": "Optional. When the read this item is from was stored. A decision sends it back with the candidate, so a later re-read knows which read the page showed.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "record_key": {
       "description": "Optional. Identifies the record this candidate belongs to when one document yields several records (e.g. one per meter and service period on a multi-meter bill). Null for single-record documents.",
       "type": [

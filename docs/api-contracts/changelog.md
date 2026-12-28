@@ -8,6 +8,31 @@ No migration, no new route. New fields only; no stored figure or decision change
 - `GET .../calculation-lines/{line_key}/schedule`: `accepted_values.rows[].accepted_by.initials`, `rows[].saved_by.initials`, `history[].actor_initials` (not on the `extracted` entry).
 - They are the initials Setup gives the person (found by e-mail, else by exact name), else worked from the name. An Accept stores them, as a sign-off does; an earlier Accept is looked up when read.
 
+## A gas table in CCF and therms is one quantity a row (PRO-144, 28 Dec 2026)
+
+No migration, no new route, field or flag. A document already read keeps what is stored.
+
+- A table giving each row's usage in a volume (CCF, Mcf) and in energy (therms, Dth) is one record a row: the energy figure is the quantity and the volume is the existing `alternate_quantity`. Only where the table proves they are one usage: the printed factor holds on every row, or one heat content does.
+- Only two unit columns are handled, one volume and one energy. A table with more of either is read as before.
+- Before, each row could be read twice, once from each column, and the document's total added both.
+- On such a table the site is the name printed at the start of the service address, where the only other name is the customer's.
+- A table that does not prove it is read as before.
+
+## A usage row with no quantity no longer ends the table (28 Dec 2026)
+
+No migration, no new route, field or flag. **This changes numbers on purpose** for a file read again.
+
+- Fixed: in a usage table with dates, one row with a blank or unreadable quantity ("n/a", "-", "TBD", text) ended the read. Every later row was left out, a second site too, with nothing said. Gas, electricity and steam.
+- Such a row is now a record with an empty `activity_quantity`, flagged `field_not_found`, with its own period, site and unit. The rows after it are read.
+- The document's record has no quantity (`quantity_gap: number_missing`) until a person enters it, and Accept answers `422 record_incomplete`. "Accept all" takes the other rows; the recalculation lists this one in `awaiting_review` and the line's schedule shows its period with an empty quantity.
+- A quantity cell such as "1,2 34" or "see note 3" in such a table was read as 1.2 or 3. It is now empty.
+- Fleet and refrigerant readers, and tables with no date or month on each row, read as before.
+- A document already read keeps what is stored. It changes only when someone reads it again.
+- Past such a row, reading goes on only to rows like the ones before it: date cells holding only a date, the same columns filled, no line about money, no period that site or meter already has, no earlier year. Anything else ends the table, as a blank did.
+- **A decision follows its record when a file is read again (PRO-135).** Each decision is matched from the stored read it was made on to the latest read, by the record's own cells that agree (sheet and cell, or page and position); a value the newer read found elsewhere on the page does not count against the others, and a match whose hint and period both differ is refused. A value shared by records (a fuel or unit from a header) follows its record. A record that cells cannot tell is matched by its hint and period, or by figures that agree with exactly one record, a quantity among them; it never takes the match of a record matched by its cell. The read a decision was made on: the served items carry `read_at` (when their read was stored), the page sends it back with the decision, and every saved decision keeps it in `candidate_snapshot.read_at`; a value that names no read of the document is ignored. A decision saved without it was made on the last read stored before `reviewed_at` if that read shows its value at the same place, else on the newest read that does; on a document with one stored read, on that read. A decision whose record cannot be told applies to no value and the existing "Review it again" note shows. A decision made on the latest read is matched by its candidate id as before, so on a file not read again nothing changes. A value added to a read record follows that record; a record added by hand keeps its own identity whatever else is added or deleted.
+- This applies to stored decisions as soon as it is deployed, on documents already read more than once.
+- Missing months: a month is covered only by a record with a quantity that counts, not by an empty, rejected or "needs more evidence" one. **This changes findings on stored engagements** at once: a month with only such a record is now reported missing.
+
 ## Every number on a line that mixes units or fuels can be edited (PRO-128, 28 Dec 2026)
 
 No migration, no new route. **No figure moves on deploy.** Details in `verification.md`, "A line of several parts".

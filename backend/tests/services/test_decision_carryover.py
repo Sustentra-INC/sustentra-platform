@@ -11,6 +11,7 @@ import pytest
 
 from backend.app.services import reviewed_evidence as re_
 from backend.app.services.approved_evidence_service import ApprovedEvidenceService
+from backend.app.services.read_trail import with_read_trail
 from backend.app.repositories.evidence_repository import InMemoryApprovedEvidenceRepository
 from backend.app.services.reviewed_evidence import (
     REREAD_NOTE,
@@ -545,3 +546,197 @@ def test_a_merged_staging_read_with_a_non_ascii_unit_still_matches() -> None:
         if target["field_name"] == "activity_quantity":
             target["unit"] = "m³"
     assert _fields(reread, accepted)[1]["activity_quantity"].status == "accepted"
+
+
+# --- where the key does not single out a record, the decision follows the place in the file --------------------
+def _sheets(rows: list[tuple[str, int, float | None]], *, period: bool = False, box: float = 0.0) -> list[dict[str, Any]]:
+    """One read of (sheet, row in the sheet, quantity) records; no hint, and a period only with ``period``."""
+
+    items: list[dict[str, Any]] = []
+    for index, (sheet, row, quantity) in enumerate(rows, start=1):
+        month = f"2025-{row - 1:02d}-01"
+        key = f"r{index}:{month}..{month}" if period else f"r{index}"
+        for name, column, value in (("activity_quantity", "B", quantity), ("service_period_start", "A", month)):
+            place = {} if value is None else (
+                {"page_number": 1, "bounding_box": {"x": 0.3 if column == "B" else 0.1, "y": row / 20 + box,
+                                                    "width": 0.1, "height": 0.02}}
+                if sheet == "pdf" else {"sheet_name": sheet, "cell_or_range": f"{column}{row}"})
+            items.append({
+                "candidate_id": f"candidate::EV-1::{DOC}::{name}::r{index}", "evidence_id": "EV-1", "document_id": DOC,
+                "field_name": name, "normalized_value": value, "unit": "MMBtu" if column == "B" and value else None,
+                "validation_flags": [], "record_index": index, "record_key": key,
+                "source_reference": {"document_id": DOC, **place, "record_key": key}})
+    return items
+
+
+def _reread(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``after`` as the latest of two stored reads; ``_decide``'s decisions are made between them, on ``before``."""
+
+    return with_read_trail([{"items": before, "created_at": "2025-01-01T00:00:00+00:00"},
+                            {"items": after, "created_at": "2025-06-01T00:00:00+00:00"}])[-1]["items"]
+
+
+def _quantities(items: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> dict[int, tuple[str, Any]]:
+    return {index: (f["activity_quantity"].status, f["activity_quantity"].value)
+            for index, f in _fields(items, reviews).items()}
+
+
+def _edit(items: list[dict[str, Any]], record: int, value: float, *, fields: tuple[str, ...] = ("activity_quantity",)):
+    return _decide(items, "edited", record=record, fields=fields, value=value, keyed=True)
+
+
+NORTH = [("North", 2, 10.0), ("North", 3, 10.0)]
+SOUTH = [("South", 2, 20.0), ("South", 3, 20.0)]
+
+
+@pytest.mark.parametrize("period", [False, True], ids=["no period", "same months on each sheet"])
+def test_a_decision_stays_on_its_sheet_and_cell_when_an_earlier_sheet_gains_a_row(period: bool) -> None:
+    before = _sheets([NORTH[0], *SOUTH], period=period)  # North's second month was not read
+    after = _reread(before, _sheets([*NORTH, *SOUTH], period=period))
+    reviews = _edit(before, 2, 99.0) + _decide(before, record=3, fields=("activity_quantity",))  # South's two months
+    assert _quantities(after, reviews) == {1: ("unreviewed", None), 2: ("unreviewed", None),
+                                           3: ("edited", 99.0), 4: ("accepted", 20.0)}
+    assert not any(f.reread_changed for record in _fields(after, reviews).values() for f in record.values())
+
+
+def test_an_edit_on_the_only_row_read_stays_on_it_when_more_rows_are_read() -> None:
+    single = [{**i, "record_index": None, "record_key": None, "candidate_id": i["candidate_id"].rsplit("::", 1)[0],
+               "source_reference": {k: v for k, v in i["source_reference"].items() if k != "record_key"}}
+              for i in _sheets([("Gas", 2, 10.0)])]
+    reviews = _decide(single, "edited", fields=("activity_quantity",), value=99.0, keyed=False)
+    after = _reread(single, _sheets([("Gas", 2, 10.0), ("Gas", 3, 11.0)], period=True))
+    assert _quantities(after, reviews) == {1: ("edited", 99.0), 2: ("unreviewed", None)}
+
+
+def test_a_value_typed_on_an_empty_row_follows_its_records_other_values_or_goes_to_no_row() -> None:
+    before = _sheets([("North", 2, 10.0), ("South", 2, None)])
+    after = _reread(before, _sheets([("North", 2, 10.0), ("North", 3, 10.0), ("South", 2, None)]))
+    typed = _edit(before, 2, 7.0)
+    with_date = typed + _decide(before, record=2, fields=("service_period_start",))
+    assert _quantities(after, with_date)[3] == ("edited", 7.0) and _quantities(after, with_date)[2] == ("unreviewed", None)
+    # nothing says which row it was once the number holds a value that was found
+    # a re-read that no longer reads South's row: what was typed on it is on no row
+    gone = _reread(before, _sheets([("North", 2, 10.0), ("North", 3, 10.0)]))
+    fields = _fields(gone, typed)
+    assert [f["activity_quantity"].status for f in fields.values()] == ["unreviewed"] * 2
+    assert fields[2]["activity_quantity"].reread_changed
+    assert _quantities(before, typed)[2] == ("edited", 7.0)  # an unchanged read keeps it
+
+
+def test_a_box_that_moved_a_little_is_the_same_row_and_never_the_next_one() -> None:
+    before = _sheets([("pdf", 2, 10.0), ("pdf", 3, 10.0)])
+    reviews = _edit(before, 2, 99.0)
+    moved = _reread(before, _sheets([("pdf", 1, 10.0), ("pdf", 2, 10.0), ("pdf", 3, 10.0)], box=0.004))
+    assert _quantities(moved, reviews) == {1: ("unreviewed", None), 2: ("unreviewed", None), 3: ("edited", 99.0)}
+    gone = _reread(before, _sheets([("pdf", 1, 10.0), ("pdf", 2, 10.0)]))  # the row itself is no longer read
+    assert {status for status, _ in _quantities(gone, reviews).values()} == {"unreviewed"}
+    assert _fields(gone, reviews)[2]["activity_quantity"].reread_changed
+
+
+def test_a_value_added_to_one_of_two_records_with_the_same_months_stays_on_it() -> None:
+    before = _sheets([("North", 2, 10.0), ("South", 2, 20.0)], period=True)
+    south = before[3]  # South's date
+    added = {**copy.deepcopy(before[2]), "field_name": "meter_number", "normalized_value": "M-7",
+             "candidate_id": f"candidate::EV-1::{DOC}::meter_number::r2",
+             "validation_flags": [re_.ADDED_BY_REVIEWER], "source_reference": {"document_id": DOC}}
+    reviews = _decide([added], "edited", fields=("meter_number",), value="M-7") + _decide([south], fields=(south["field_name"],))
+    reviews[0]["candidate_snapshot"].update(record_index=2, record_key=added["record_key"])  # as the server stores one
+    after = _reread(before, _sheets([("North", 2, 10.0), ("North", 3, 11.0), ("South", 2, 20.0)], period=True))
+    fields = _fields(after, reviews)
+    assert "meter_number" in fields[3] and "meter_number" not in fields[1]
+
+
+def _headed(rows: list[tuple[str, int, float | None]]) -> list[dict[str, Any]]:
+    """``_sheets`` with a fuel read from each sheet's header cell, which all its records share."""
+
+    items = _sheets(rows)
+    for index, (sheet, _, _) in enumerate(rows, start=1):
+        items.append({**items[2 * index - 2], "candidate_id": f"candidate::EV-1::{DOC}::fuel_type::r{index}",
+                      "field_name": "fuel_type", "normalized_value": "natural_gas", "unit": None,
+                      "source_reference": {"sheet_name": sheet, "cell_or_range": "B1", "record_key": f"r{index}"}})
+    return items
+
+
+def test_an_edit_of_a_value_shared_by_records_stays_on_an_unchanged_read() -> None:
+    items = _headed([*NORTH, *SOUTH])
+    reviews = _decide(items, "edited", record=2, fields=("fuel_type",), value="diesel")
+    assert [f["fuel_type"].value for f in _fields(items, reviews).values()] == [None, "diesel", None, None]
+
+
+def test_a_shared_sheet_header_decided_beside_a_value_shows_it_moved_to_another_sheet() -> None:
+    before = _headed([NORTH[0], *SOUTH])  # record 2 is South's
+    after = _headed([*NORTH, *SOUTH])     # record 2 is now North's
+    blank = {**before[0], "candidate_id": f"candidate::EV-1::{DOC}::supplier_name::r2", "field_name": "supplier_name",
+             "normalized_value": None, "unit": None, "source_reference": {"record_key": "r2"}, "record_index": 2,
+             "record_key": "r2"}
+    reads = _reread(before, [*after, blank])
+    reviews = _decide(before, record=2, fields=("fuel_type",)) + _decide([blank], "edited", value="Acme")
+    assert [r.decision for r in resolve_decisions(reads, reviews) if r.decision
+            and r.decision["field_name"] == "supplier_name"] == []
+
+
+def test_a_value_added_by_hand_follows_the_record_its_sibling_stands_on() -> None:
+    before = _sheets(SOUTH)
+    after = _reread(before, _sheets([*NORTH, *SOUTH]))
+    added = {**_decide(before, record=1, fields=("activity_quantity",))[0], "review_decision_id": "rd-add",
+             "candidate_id": "added::meter", "field_name": "meter_number", "decision": "edited", "reviewed_value": "M-1"}
+    added["candidate_snapshot"] = {"candidate_id": "added::meter", "document_id": DOC, "evidence_id": "EV-1",
+                                   "field_name": "meter_number", "normalized_value": None, "record_index": 1,
+                                   "record_key": "r1", "validation_flags": [re_.ADDED_BY_REVIEWER]}
+    reviews = [*_decide(before, record=1, fields=("activity_quantity",)), added]
+    found = re_.items_with_added(after, reviews)
+    assert [i["record_index"] for i in found if i["field_name"] == "meter_number"] == [3]
+
+
+_T = ["2025-01-01T00:00:00+00:00", "2025-06-01T00:00:00+00:00", "2025-07-01T00:00:00+00:00"]
+
+
+def _latest(*reads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return with_read_trail([{"items": items, "created_at": at} for items, at in zip(reads, _T)])[-1]["items"]
+
+
+def test_a_save_from_a_page_opened_before_a_re_read_stays_with_its_row_at_the_next_one() -> None:
+    before = _sheets([NORTH[0], *SOUTH], period=True)
+    after = _sheets([*NORTH, *SOUTH], period=True)  # North's second month is read now: South's rows are renumbered
+    old_page = _edit(before, 2, 99.0)  # South's first month, saved after the second read was stored
+    for decision in old_page:
+        decision["reviewed_at"] = "2025-06-02T00:00:00+00:00"
+    named = copy.deepcopy(old_page)
+    for decision in named:
+        decision["candidate_snapshot"]["read_at"] = _T[0]
+    for reviews in (old_page, named):
+        found = _quantities(_latest(before, after, after), reviews)
+        assert {i for i, q in found.items() if q == ("edited", 99.0)} == {3}
+    named[0]["candidate_snapshot"]["read_at"] = "1999-01-01T00:00:00+00:00"  # not a read of this document: ignored
+    assert _quantities(_latest(before, after), named) == _quantities(_latest(before, after), old_page)
+
+
+def test_a_header_value_saved_from_an_old_page_stays_with_its_record_at_the_next_read() -> None:
+    before, after = _headed([NORTH[0], *SOUTH]), _headed([*NORTH, *SOUTH])
+    for read, months in ((before, "AEF"), (after, "ABEF")):  # each record's own key; South's fuel cell is B1 for both
+        for item in read:
+            item["record_key"] = item["source_reference"]["record_key"] = f"r{item['record_index']}:{months[item['record_index'] - 1]}"
+    reviews = _decide(before, "edited", record=3, fields=("fuel_type",), value="diesel")  # South's second month
+    for decision in reviews:
+        decision["reviewed_at"] = "2025-06-02T00:00:00+00:00"  # after the second read was stored, with no read_at
+    for reads in ((before, after), (before, after, after)):
+        fuels = {i: f["fuel_type"].value for i, f in _fields(_latest(*reads), reviews).items()}
+        assert fuels == {1: None, 2: None, 3: None, 4: "diesel"}, len(reads)
+
+
+def test_on_one_stored_read_an_older_decision_was_made_on_it() -> None:
+    items = _sheets([*NORTH, *SOUTH], period=True)
+    reviews = _edit(items, 2, 99.0)
+    for decision in reviews:
+        decision["reviewed_at"] = "2024-12-31T00:00:00+00:00"
+    assert _quantities(_latest(items), reviews)[2] == ("edited", 99.0)
+
+
+def test_one_value_found_elsewhere_on_the_page_keeps_the_record() -> None:
+    before = _sheets([*NORTH, *SOUTH], period=True)
+    after = copy.deepcopy(before)
+    for item in after:
+        if item["field_name"] == "service_period_start":
+            item["source_reference"]["cell_or_range"] = "Z" + item["source_reference"]["cell_or_range"][1:]
+    reviews = _decide(before, record=2)
+    assert _quantities(_latest(before, after), reviews)[2] == ("accepted", 10.0)

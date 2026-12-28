@@ -224,6 +224,7 @@ def test_each_value_is_recorded_exactly_as_a_click_on_accept_records_it(env: dic
                                            "normalized_value", "unit", "confidence", "source_reference",
                                            "validation_flags")}
         candidate["raw_value"] = item["normalized_value"]  # what the review screen's token carries
+        candidate["read_at"] = "2026-01-01T00:00:00+00:00"  # served with the item, sent back by the page
         response = env["client"].put(f"/v1/evidence/EV-1/fields/{item['field_name']}/review",
                                      json={"candidate": candidate, "decision": "accepted"})
         assert response.status_code == 200, response.text
