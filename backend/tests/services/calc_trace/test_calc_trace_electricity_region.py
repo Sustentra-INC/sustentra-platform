@@ -303,6 +303,38 @@ def test_the_setup_region_outside_the_zips_subregions_is_still_an_option() -> No
     assert trace["inputs"]["grid_region"]["recomputed"]["source"]["from"] == ["set in Setup"]
 
 
+@pytest.mark.parametrize("own, chosen, used, source", [
+    ("CAMX", "NYUP", "CAMX", "set in Setup"), (None, "NYUP", "NYUP", "chosen by a reviewer")])
+@pytest.mark.parametrize("bills", [True, False])
+def test_the_line_uses_the_facilitys_own_region_before_a_choice_saved_earlier(
+        own: str | None, chosen: str, used: str, source: str, bills: bool) -> None:
+    facility = {**NJ, **({"gridRegion": own} if own else {})}
+    line = line_of(run_at(facility, store_2747() if bills else FakeStore(), grid_regions={"Kansas City Plant": chosen},
+                          reported_activity=COMPANY_KWH), ELEC_KC)
+    region = line["trace"]["inputs"]["grid_region"]["recomputed"]
+    assert region["value"] == used and region["source"]["from"] == [source]
+
+
+@pytest.mark.parametrize("own, used, why", [(None, "NYUP", []), ("RFCE", "NYUP", []), ("CAMX", "CAMX", ["stale"])])
+def test_a_pick_made_over_the_earlier_choice_stands_unless_the_facilitys_own_region_differs(
+        own: str | None, used: str, why: list[str]) -> None:
+    pick = event(ELEC_KC, REGION_CHOICE, "edited", "NYUP")
+    pick["record"]["decision"]["basis"] = json.dumps({"chosen": "RFCE"})
+    line = line_of(run_at({**NJ, **({"gridRegion": own} if own else {})}, store_2747(),
+                          grid_regions={"Kansas City Plant": "RFCE"}, line_decisions=[pick]), ELEC_KC)
+    assert line["trace"]["inputs"]["grid_region"]["recomputed"]["value"] == used
+    assert [n["reason"] for n in line["decisions"]["not_applied"]] == why
+
+
+def test_a_region_picked_on_the_line_still_wins_over_both() -> None:
+    nj = {**NJ, "gridRegion": "CAMX"}
+    after = run_at(nj, store_2747(), grid_regions={"Kansas City Plant": "RFCE"},
+                   line_decisions=[event(ELEC_KC, REGION_CHOICE, "edited", "NYUP")])
+    line = line_of(after, ELEC_KC)
+    assert line["trace"]["inputs"]["grid_region"]["recomputed"]["value"] == "NYUP"
+    assert line["decisions"]["not_applied"] == []
+
+
 def test_a_picked_subregion_the_category_cannot_count_is_reported_and_leaves_every_number(
         monkeypatch: pytest.MonkeyPatch) -> None:
     before = run_at(NJ, store_2747(), grid_regions={"Kansas City Plant": "RFCE"})

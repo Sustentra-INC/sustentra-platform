@@ -17,6 +17,18 @@ export function requestWords(text: string, documents: (string | null | undefined
   return own && tail ? tail : text;
 }
 
+/** Origins whose requests were once saved with the lead-in; their text can now hold a ": " of the person's own. */
+const LED: readonly Ask["source"]["origin"][] = ["workspace_document", "review_value", "calculation_line"];
+
+/** The words that go into the message to the client: without a saved lead-in, and never cut at a ": " the person typed. */
+export function messageWords(ask: Ask): string {
+  const text = ask.whatIsNeeded.trim();
+  const { origin, itemLabel } = ask.source;
+  if (LED.includes(origin)) return requestWords(text, [itemLabel, itemLabel.split(" · ").at(-1)]);
+  const at = text.indexOf(": ");
+  return at >= 0 ? text.slice(at + 2).trim() : text;
+}
+
 /** The second line of a request row: document, facility, period, each once. */
 export function requestSubject(ask: Ask, file: string | null): string[] {
   const { origin, itemLabel, facilityName } = ask.source;

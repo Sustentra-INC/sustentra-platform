@@ -138,7 +138,11 @@ function patch(id: string, body: Record<string, unknown>): BackendEngagement {
   const next: EngagementConfig = {
     ...before,
     ...sent,
+    // A save sends the facility list only when the page changed it.
+    facilities: "facilities" in settings ? sent.facilities : before.facilities,
+    facilityDraft: "facilityDraft" in settings ? sent.facilityDraft : before.facilityDraft,
     // Server-owned settings never change through a save.
+    facilityList: before.facilityList,
     evidenceLines: before.evidenceLines,
     evidenceFolders: before.evidenceFolders,
     evidenceLevel2Names: before.evidenceLevel2Names,

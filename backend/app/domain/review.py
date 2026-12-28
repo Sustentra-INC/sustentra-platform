@@ -57,6 +57,10 @@ class ReviewDecision(BaseModel):
     # B-1: the id shared by the decisions saved for one highlight (one field of one add request; a highlight saved on two
     # readings of a conflict makes two). DELETE takes back all of them together. None on every other decision.
     entered_group: str | None = None
+    # On the first decision of an Accept of a document's record: the values the read has for the record and the
+    # accepted record does not hold, ``{field name: [each value as read]}``. They are no values to review while this
+    # decision stands (``reviewed_evidence.outside_record``). None on every other decision.
+    left_out: dict | None = None
     # PRO-124: the Accept of the document's record (``services/document_total``) that wrote this decision, the same on
     # everything that Accept wrote: taking the Accept back takes back every decision with its id. None on every other.
     accept_id: str | None = None

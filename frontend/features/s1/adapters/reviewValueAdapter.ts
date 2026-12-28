@@ -146,6 +146,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         ...(warningFlags(field.validationFlags).length ? { warnings: warningFlags(field.validationFlags) } : {}),
         ...(field.valueProperties.includes("estimated_read") ? { estimatedRead: true } : {}),
         ...(field.rereadChanged ? { rereadChanged: true } : {}),
+        ...(field.outsideRecord ? { outsideRecord: field.outsideRecord } : {}),
         ...(field.valueChangedSinceReview ? { valueChangedSinceReview: true } : {}),
       } satisfies ReviewValue;
     });

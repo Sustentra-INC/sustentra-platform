@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { type Recalculation, type RecalculationReference, type RecalcNeedsInput } from "../api/recalculation";
 import type { RecalculationSettings } from "../types";
 import type { ResultLine } from "../types/verificationResults";
+import { facilityShown } from "../utils/facilityInputs";
 import { lineReported } from "../utils/verificationTable";
 import { Dropdown } from "./Dropdown";
 
@@ -104,7 +105,9 @@ function NumberLine({
   readOnly: boolean;
 }) {
   const saved = current === undefined ? "" : String(current);
-  const [text, setText] = useState(saved);
+  // What is typed and not saved yet; without it the field shows the value that counts, whoever saved it.
+  const [typed, setTyped] = useState<string | null>(null);
+  const text = typed ?? saved;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const n = steamNumber(text);
@@ -112,13 +115,14 @@ function NumberLine({
     setBusy(true);
     const failure = await store(value);
     setError(failure);
-    if (!failure && value === null) setText("");
+    // Anything typed while the save ran is kept.
+    if (!failure) setTyped((now) => (now === typed ? null : now));
     setBusy(false);
   };
   return (
     <Line error={error}>
       <span>{label}</span>
-      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} disabled={readOnly} onChange={(e) => setText(e.target.value)} />
+      <input className="s1-input s1-ni__input" inputMode="decimal" aria-label={ariaLabel} placeholder={placeholder} value={text} disabled={readOnly} onChange={(e) => setTyped(e.target.value)} />
       <button className="s1-button s1-button--compact" type="button" disabled={readOnly || busy || !text.trim() || text.trim() === saved || !valid(n)} onClick={() => void run(n)}>
         Save
       </button>
@@ -281,14 +285,15 @@ export function neededInputRows({
 
   // Steam heat content: asked, or saved.
   const sites = [...new Set([...asks.filter((a) => a.kind === "steam_heat_content").map((a) => a.key ?? ""), ...Object.keys(settings.steam_heat_content ?? {})])];
-  for (const key of sites)
+  for (const key of sites) {
+    const site = facilityShown(result, key);
     add(
       "s2l-steam",
       <NumberLine
         key={`steam|${key}`}
-        label={`Steam heat content, ${key}`}
+        label={`Steam heat content, ${site}`}
         placeholder="Btu per lb, e.g. 1,194"
-        ariaLabel={`Steam heat content: ${key}`}
+        ariaLabel={`Steam heat content: ${site}`}
         readOnly={readOnly}
         valid={(n) => n >= 500 && n <= 1600}
         current={settings.steam_heat_content?.[key]}
@@ -300,6 +305,7 @@ export function neededInputRows({
         }}
       />
     );
+  }
 
   // Certificates: market-based electricity reads them, so the line stays by its row, with what is saved.
   const hasElectricity = lines.some((l) => l.id === "s2m-electricity" && !l.locked && l.facilities);

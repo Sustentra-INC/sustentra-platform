@@ -1,4 +1,6 @@
 /* @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ calls: [] as string[], reply: null as unknown, fail: false }));
@@ -71,5 +73,13 @@ describe("the assistant's Methodology tools", () => {
     expect(none.matches).toEqual([]);
     const summary = await demoApi<{ count: number }>(`${base}/methodology-assistant/summary`);
     expect(summary.count).toBeGreaterThan(5);
+  });
+});
+
+describe("the approach's name in the assistant's wording (PRO-84)", () => {
+  it("says organizational boundary approach, never consolidation approach", () => {
+    const words = ["spec.ts", "tools.ts"].map((f) => readFileSync(resolve(__dirname, "../assistant", f), "utf8")).join("\n");
+    expect(words).not.toMatch(/consolidation approach/i);
+    expect(words).toContain("organizational boundary approach");
   });
 });

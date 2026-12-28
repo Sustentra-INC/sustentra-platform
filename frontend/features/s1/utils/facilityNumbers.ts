@@ -192,11 +192,19 @@ export function sharedNumbers(facilities: FacilityOption[]): SharedNumber[] {
   const out: SharedNumber[] = [];
   for (const kind of ["account", "meter"] as const) {
     const seen: { value: string; ids: Set<string> }[] = [];
+    // Two numbers that are the same are the same run together: only those are compared (a list can hold thousands).
+    const alike = new Map<string, typeof seen>();
     for (const facility of facilities) {
       for (const value of numbersOf(facility, kind)) {
-        const entry = seen.find((e) => sameNumber(e.value, value));
+        const key = normaliseNumber(value);
+        const group = alike.get(key) ?? [];
+        const entry = group.find((e) => sameNumber(e.value, value));
         if (entry) entry.ids.add(facility.facilityId);
-        else seen.push({ value, ids: new Set([facility.facilityId]) });
+        else {
+          const added = { value, ids: new Set([facility.facilityId]) };
+          seen.push(added);
+          alike.set(key, [...group, added]);
+        }
       }
     }
     for (const { value, ids } of seen) if (ids.size > 1) out.push({ kind, value, facilityIds: [...ids] });

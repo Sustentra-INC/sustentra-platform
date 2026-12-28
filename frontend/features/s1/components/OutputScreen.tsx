@@ -254,7 +254,7 @@ export function OutputScreen({
           </div>
           <p className="s1-muted s1-out-foot">
             Figures in tCO2e, as on Verification: recalculated from reviewed evidence
-            {live.efSources.length ? ` on the ${live.efSources.join(", ")}` : ""}. Reported figures are the client&rsquo;s totals entered under Recalculation inputs. Biogenic CO₂ is reported
+            {live.efSources.length ? ` on the ${live.efSources.join(", ")}` : ""}. Reported figures are the client&rsquo;s totals, entered on Verification or accepted from its summary documents. Biogenic CO₂ is reported
             outside the scopes.
           </p>
         </section>

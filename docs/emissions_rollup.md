@@ -20,7 +20,7 @@ Code: `backend/app/services/emissions_rollup.py` (pure, table-driven). TypeScrip
   - CO2e adds up within each category to the category total; the category totals add up to the scope total.
 - **Per-gas rows are in tonnes of gas,** under each of the three totals: Scope 1, Scope 2 location-based, Scope 2 market-based (three sets of 7).
 - **Scope 2 keeps every gas.** No Scope 2 method emits fluorinated gases, so HFCs, PFCs, SF6 and NF3 are placeholders (`basis: "structural_zero"`): 0, under both bases.
-- **Missing categories count as 0.** A category that is not built, or built but without evidence, is `not_available` and adds 0 to every total. The roll-up always runs and produces every total; a total lists such categories under `counted_as_zero` and carries `includes_counted_as_zero` (true when the list is not empty; R-6).
+- **Missing categories count as 0.** A category that is not built, or built but without evidence, is `not_available` and adds 0 to every total. The roll-up always runs and produces every total, except that a scope with nothing calculated has no figure rather than 0 (PRO-130); a total lists such categories under `counted_as_zero` and carries `includes_counted_as_zero` (true when the list is not empty; R-6).
 - **Partial means open work.** A total is `partial` only while a category with evidence is still being worked on: open questions, missing vehicle groups, or a refrigerant whose make-up is unknown.
 - **A true 0** for a category itself needs the reviewer's confirmation that the company has none (`absent_sources`, with a reason).
 - **Biogenic CO2** is a placeholder (`not_available`) until its calculation is agreed. The calculator already gives biogenic CO2 for biomass fuels; `BIOGENIC_BUILT = True` reports it.
@@ -86,7 +86,7 @@ Source status:
 
 Each node has `co2e_t`, `status` (`complete`, `partial`, `not_available`), `terms` (what was added), `missing` (open work that keeps it partial), `counted_as_zero` (sources added as 0) and `lower_bound` (a partial value that can only grow). Gas nodes also have `mass_t` (tonnes of the gas itself). Category nodes with a value carry `gases`: all 7, each with `mass_t` and `co2e_t`.
 
-- Totals and gas rows always have a value. A category node is `not_available` (null) when none of its sources has a result or a confirmed absence.
+- Totals and gas rows have a value once anything in their scope is calculated or confirmed absent. A scope with nothing calculated has none: its total and its gas rows are `not_available` (null), with nothing under `counted_as_zero` (PRO-130). The same holds when refrigerants are the only thing confirmed absent in Scope 1: purchased gases sit in the same category and are not calculated. An inventory total is null only when neither of its scopes has a figure. A category node is `not_available` (null) when none of its sources has a result or a confirmed absence.
 - `checks` confirm each scope total equals the sum of its gases, each inventory total equals its scopes, and each category's CO2e equals the sum of its gases.
 
 ## Final outputs

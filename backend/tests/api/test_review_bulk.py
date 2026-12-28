@@ -180,7 +180,8 @@ def test_a_mixed_document_accepts_only_the_values_with_no_decision_and_no_warnin
         _item("D", "service_period_end", "2025-01-31", flags=["unit_converted"]),     # informational flag: accepted
         _item("D", "meter_number", "M-9", flags=["estimated_read"]),                  # flagged
         _item("D", "account_number", "A-1", flags=["field_not_found", "unit_missing", "unit_missing"]),
-        _item("D", "statement_date", "2025-02-01", flags=["ai_suggested"]),           # Sustentra's AI: never in bulk
+        _item("D", "heat_content", "1036", flags=["ai_suggested"]),                   # Sustentra's AI: never in bulk
+        _item("D", "statement_date", "2025-02-01"),                                   # no place in the record: no value
         _item("D", "supplier_name", "Acme", flags=["some_flag_added_later"]),         # unknown flag: held back
         _item("D", "service_address", "1 Main St", flags=["ai_disagrees"]),
     ]
@@ -200,8 +201,9 @@ def test_a_mixed_document_accepts_only_the_values_with_no_decision_and_no_warnin
     assert by_field["meter_number"] == {"field": "candidate::EV-1::D::meter_number::r1", "reason": "flagged",
                                         "warning_codes": ["estimated_read"]}
     assert by_field["account_number"]["warning_codes"] == ["unit_missing"]  # informational one left out, no repeats
-    assert by_field["statement_date"] == {"field": "candidate::EV-1::D::statement_date::r1", "reason": "ai_reading",
-                                          "warning_codes": ["ai_suggested"]}
+    assert by_field["heat_content"] == {"field": "candidate::EV-1::D::heat_content::r1", "reason": "ai_reading",
+                                        "warning_codes": ["ai_suggested"]}
+    assert "statement_date" not in by_field
     assert by_field["supplier_name"]["warning_codes"] == ["some_flag_added_later"]
     assert by_field["service_address"] == {"field": "candidate::EV-1::D::service_address::r1", "reason": "ai_disagrees",
                                            "warning_codes": ["ai_disagrees"]}  # its own reason, never lifted
@@ -505,7 +507,7 @@ def test_hostile_values_never_make_a_500(env: dict[str, Any]) -> None:
          "validation_flags": "unit_missing", "source_reference": "text"},
         _item("D", "meter_number", "\x00\u202e'; --", flags=["<script>"]),
         _item("D", "account_number", True),
-        _item("D", "statement_date", 0, unit="kWh"),
+        _item("D", "heat_content", 0, unit="kWh"),
         _item("D", "service_period_start", "2025-01-01"),                        # the record is dated (BE-15d)
     ]
     env["add"]("D", items)
@@ -513,7 +515,7 @@ def test_hostile_values_never_make_a_500(env: dict[str, Any]) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     accepted = set(body["accepted_fields"])
-    assert "candidate::EV-1::D::fuel_type::r1" in accepted and "candidate::EV-1::D::statement_date::r1" in accepted
+    assert "candidate::EV-1::D::fuel_type::r1" in accepted and "candidate::EV-1::D::heat_content::r1" in accepted
     assert "candidate::EV-1::D::account_number::r1" in accepted  # False/True are values, as is a zero
     invalid = {s["field"] for s in body["skipped"] if s["reason"] == "invalid"}
     assert {"candidate::EV-1::D::activity_quantity::r1", "candidate::EV-1::D::activity_unit::r1"} <= invalid
@@ -592,7 +594,7 @@ def test_values_a_click_would_refuse_are_invalid_and_flags_that_cannot_be_read_a
 # --- preview ---------------------------------------------------------------------------------------------
 def test_the_preview_says_exactly_what_the_post_does_and_writes_nothing(env: dict[str, Any]) -> None:
     items = _bill("D") + [_item("D", "meter_number", "M", flags=["estimated_read"]),
-                          _item("D", "statement_date", "2025-02-01", flags=["ai_suggested"]),
+                          _item("D", "heat_content", "1036", flags=["ai_suggested"]),
                           _item("D", "account_number", None)]
     env["add"]("D", items)
     env["decide"]("D", "candidate::EV-1::D::fuel_type::r1", "needs_more_evidence")

@@ -57,6 +57,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
       }],
     });
   }
+  if (path.endsWith("/record")) return json(409, { detail: "no_record_for_type" }); // its values are reviewed one by one
   if (path.endsWith("/review") && init?.method === "PUT") {
     server.saveStarted = true;
     await new Promise<void>((resolve) => (server.release = resolve));
@@ -95,7 +96,7 @@ const start = (view: Parameters<typeof viewToSearch>[0]) => {
 
 describe("one value count on Dashboard, Requests and Findings", () => {
   it("is the same on all three, before and after a decision that saves after the reviewer has left", async () => {
-    const { container } = start({ name: "extraction", documentId: "BILL", mode: "snippet", nodeKey: "N" });
+    const { container } = start({ name: "extraction", documentId: "BILL", mode: "snippet" });
     await waitFor(() => expect(container.querySelectorAll(".s1-xr-card").length).toBeGreaterThan(0), SOON);
     fireEvent.click(screen.getAllByRole("button", { name: /^Accept( |$)/ })[0]);
     await waitFor(() => expect(server.saveStarted).toBe(true), SOON);

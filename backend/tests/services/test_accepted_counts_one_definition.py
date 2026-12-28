@@ -20,7 +20,7 @@ from typing import Any
 
 from backend.app.services import calculation_lines as cl
 from backend.app.services import review_bulk_service as bulk
-from backend.app.services.reviewed_evidence import MUST_ENTER_FIELDS, group_reviewed_records
+from backend.app.services.reviewed_evidence import MUST_ENTER_FIELDS, group_reviewed_records, mark_reread_items
 
 DOC = "halvorsen-boise-gas-jan"
 EVIDENCE = "ev-halvorsen"
@@ -136,3 +136,48 @@ def test_pro92_accept_all_names_every_value_it_leaves_and_the_reason() -> None:
     _reconciles(tally, plan)
     assert plan.count == 0
     assert {s["reason"] for s in plan.skipped} == {bulk.DATE_MISSING} and len(plan.skipped) == 4
+
+
+def test_a_value_the_record_has_no_place_for_is_counted_nowhere() -> None:
+    """The bill's statement date has no box in the document's record, so nobody can decide it: "10 of 11 accepted" after
+    Accept. It is stored and is no value to review, before a decision and after one made before records."""
+    items = _bill([_item("statement_date", "2025-02-03")])
+    without, _ = _both(_bill())
+    tally, plan = _both(items)
+    assert tally == without and tally["to_review"] == 6
+    assert plan.values == 6 and not [s for s in plan.skipped if "statement_date" in s["field"]]
+    _reconciles(tally, plan)
+    everything = [_decision(i) for i in items]
+    tally, plan = _both(items, everything)
+    assert (tally["values"], tally["accepted"], tally["to_review"]) == (6, 6, 0)
+    _reconciles(tally, plan)
+    marked = {i["field_name"]: i.get("outside_record") for i in mark_reread_items(items, [], TYPE)}
+    assert marked.pop("statement_date") == "no_place" and set(marked.values()) == {None}
+
+
+def test_a_type_with_no_record_still_counts_every_value() -> None:
+    items = [_item("activity_quantity", "10"), _item("statement_date", "2025-02-03")]
+    records = group_reviewed_records({"document_id": DOC}, "CT-S2-THERMAL", items, [])
+    assert cl.tally(records)["values"] == 2
+    assert mark_reread_items(items, [], "CT-S2-THERMAL") == items
+
+
+def test_a_value_taken_out_of_the_accepted_record_is_counted_nowhere_while_the_accept_stands() -> None:
+    items = _bill([_item("meter_number", "M-9"), _item("quantity_basis", "primary", flags=["two_quantities"])])
+    waiting, plan = _both(items)
+    assert waiting["values"] == 8  # both can be decided until the record is accepted without them
+    _reconciles(waiting, plan)
+    accepted = [_decision(i) for i in items[:6]]
+    accepted[1]["left_out"] = {"meter_number": ["M-9"], "quantity_basis": ["primary"]}
+    tally, plan = _both(items, accepted)
+    assert tally == {"values": 6, "accepted": 6, "to_review": 0, "issues": 0}
+    _reconciles(tally, plan)
+    assert [i["field_name"] for i in mark_reread_items(items, accepted, TYPE) if i.get("outside_record") == "taken_out"] == [
+        "meter_number", "quantity_basis"]
+    # a re-read that says something else is a value to review again, and so is each once the Accept is taken back
+    reread = [{**i, "normalized_value": "M-10"} if i["field_name"] == "meter_number" else i for i in items]
+    assert _both(reread, accepted)[0]["to_review"] == 1
+    taken_back = [d for d in accepted if d["field_name"] != "activity_quantity"]
+    assert _both(items, taken_back)[0]["to_review"] == 3
+    # a decision made on it later counts
+    assert _both(items, [*accepted, _decision(items[6])])[0] == {"values": 7, "accepted": 7, "to_review": 0, "issues": 0}

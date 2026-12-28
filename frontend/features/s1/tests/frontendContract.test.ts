@@ -22,7 +22,7 @@ describe("frontend contract checks", () => {
   });
 
   it("ships stylesheets that parse: every comment closed, every rule well formed", () => {
-    for (const name of ["sustentra-tokens.css", "s1-workpaper.css", "s1-demo-documents.css"]) {
+    for (const name of ["sustentra-tokens.css", "s1-workpaper.css", "s1-document-panel.css", "s1-demo-documents.css"]) {
       const css = readFileSync(join(process.cwd(), "features", "s1", "styles", name), "utf8");
       // A comment that lost its opener in a merge turns its words into a broken selector.
       expect((css.match(/\/\*/g) ?? []).length, name).toBe((css.match(/\*\//g) ?? []).length);
@@ -72,7 +72,7 @@ describe("frontend contract checks", () => {
   });
 
   it("keeps the interface to one font family, eight text sizes and four weights", () => {
-    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
+    const css = ["s1-workpaper.css", "s1-document-panel.css"].map((name) => readFileSync(join(process.cwd(), "features", "s1", "styles", name), "utf8")).join("\n");
     const values = (property: string) => [...css.matchAll(new RegExp(`${property}:\\s*([^;}]+)`, "g"))].map((m) => m[1].trim());
 
     const sizes = new Set([
@@ -91,7 +91,7 @@ describe("frontend contract checks", () => {
 
   // docs/design_standard.md, section 2: standard inputs use --text-md, search inner input uses --text-base.
   it("sets the text in form fields at an allowed size", () => {
-    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
+    const css = ["s1-workpaper.css", "s1-document-panel.css"].map((name) => readFileSync(join(process.cwd(), "features", "s1", "styles", name), "utf8")).join("\n");
     const field = /(^|[\s,>+~(])(input|select|textarea)\b|[-_](input|select)\b/;
     const allowed = new Set(["var(--text-sm)", "var(--text-md)", "var(--text-base)", "var(--text-title)", "inherit"]);
     const offenders: string[] = [];
@@ -143,7 +143,7 @@ describe("frontend contract checks", () => {
     for (const sel of [".s1-backlink"]) {
       expect(last(sel, "font-weight"), sel).toBe("var(--weight-regular)");
     }
-    for (const sel of [".s1-xr-node__count", ".s1-xr-card .s1-xr-val"]) {
+    for (const sel of [".s1-xr-card .s1-xr-val"]) {
       expect(["var(--weight-regular)", "var(--weight-medium)", "var(--weight-strong)", "var(--weight-bold)"], sel).toContain(last(sel, "font-weight"));
     }
     expect(last(".s1-sch-head__id h1", "font-size")).toBe("var(--text-display)");

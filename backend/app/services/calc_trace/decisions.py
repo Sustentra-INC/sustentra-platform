@@ -20,7 +20,7 @@ What counts, per stream:
 
 Only the activity (the total, or a document's row), the emission factors and a vehicle group's distance or fuel economy can be decided
 for a line. The GWP, the consolidated share, the unit conversion and the grid region are set for the whole engagement
-(Methodology, Recalculation inputs, the conversion table): a decision on one of them is reported, not applied. A
+(Methodology review, the conversion table): a decision on one of them is reported, not applied. A
 stationary line takes all of its fields (PRO-114): there a GWP, the share and the unit conversion entered on the line
 are used on that line only, and win over what the engagement has.
 A fugitive line (``calc_trace/fugitive``) takes its own decisions: a simplified material balance term or one record of
@@ -58,7 +58,7 @@ SET_ELSEWHERE = {
     "unit_conversion": "the unit conversion comes from the conversion table",
     "share": "the consolidated share follows the consolidation approach confirmed in Methodology review (or the share "
              "typed in Setup when none is)",
-    "grid_region": "the grid region is set under Recalculation inputs or in Setup",
+    "grid_region": "the grid region is set on the facility in Methodology review",
 }
 APPLIED_FLAG = "reviewer_decisions_applied"
 REJECTED_FLAG = "reviewer_rejected_input"

@@ -165,6 +165,8 @@ export interface RecalcNeedsInput {
     | "scope2_ef_source";
   /** Absent on a calculation_lines item (the lines could not be built at all). */
   key?: string;
+  /** grid_region and steam_heat_content: what the facility is shown as. `key` is what the answer is saved under. */
+  facility?: string;
   message?: string;
   /** A refrigerant_gwp item: the GWP is asked because the reference data has none. */
   not_in_reference?: boolean;
@@ -576,6 +578,8 @@ export type CountedAsZeroKey = "scope1" | "scope2_location" | "scope2_market" | 
 
 export interface Recalculation {
   engagement_id: string;
+  /** Facility id to what its figures are shown under. Absent on an older server. */
+  facility_labels?: Record<string, string>;
   /** The organizational boundary approach accepted on Methodology review; null while none is. */
   consolidation_approach?: string | null;
   /** R-6: per total, whether it includes categories counted as 0, and which. Absent on an older server. */
@@ -1107,7 +1111,7 @@ export const FLAG_NOTE: Record<string, string> = {
   service_period_reversed: "A bill's service period ends before it starts; all of it was counted.",
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
-    "CH₄ and N₂O are not included for a fuel without vehicle groups: add them under Recalculation inputs.",
+    "CH₄ and N₂O are not included for a fuel without vehicle groups: add them in Engagement setup.",
   model_year_newer_than_table:
     "A vehicle newer than the EPA table's latest model year uses that latest year's factor.",
   model_year_older_than_table:
@@ -1160,6 +1164,9 @@ const DATA_POINT_TYPE: Record<string, string> = {
   purchased_heating_total: "CT-S2-THERMAL",
 };
 
+/** The data points with a field of their own on Verification (NeededInputs); a scope's total and its gases have none. */
+const CATEGORY_TOTAL = /^(stationary_combustion|mobile_combustion|fugitive|purchased_(electricity|steam|heating|cooling))_total$/;
+
 function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: CheckOutcome; reason: string } {
   const tolerance = c.tolerance_pct ?? 5;
   if (c.status === "not_in_scope") {
@@ -1192,7 +1199,9 @@ function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: Chec
     };
   }
   if (c.status === "not_reported") {
-    return { outcome: "could_not_check", reason: "Enter the reported value under Recalculation inputs." };
+    return { outcome: "could_not_check", reason: CATEGORY_TOTAL.test(c.key)
+      ? "Enter the reported value in the inputs on its row on Verification."
+      : "Accept the client's reported total on its summary document in Supporting documents." };
   }
   const pct = c.difference_pct ?? 0;
   return c.status === "within_tolerance"
@@ -1593,7 +1602,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       missingBecause: elecWaiting.length ? "awaiting_review" : "needs_input",
       awaitingDocumentIds: awaitingDocuments(result, "CT-S2-ELEC"),
       reason: [
-        regions.length ? `Grid region not chosen for ${listed(regions.map((r) => r.key ?? ""))}` : "",
+        regions.length ? `Grid region not chosen for ${listed(regions.map((r) => r.facility ?? r.key ?? ""))}` : "",
         elecWaiting.length ? `${count(elecWaiting.length, "bill")} awaiting review (${listed(elecWaiting)})` : "",
       ].filter(Boolean).join(". "),
     });

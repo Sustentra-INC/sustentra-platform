@@ -1,7 +1,7 @@
 "use client";
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   getSignedInUser,
@@ -38,11 +38,10 @@ import {
   BACKEND_TYPE_IDS,
   decisionFromEdit,
   documentFacts,
-  unmatchedFacilities,
 } from "../utils/documentView";
 import { ExtractionReview } from "../components/ExtractionReview";
 import type { RereadState } from "../components/EvidenceTree";
-import { EvidenceWorkspace, type WorkspaceProblem } from "../components/EvidenceWorkspace";
+import { EvidenceWorkspace, workspaceTarget, type WorkspaceProblem } from "../components/EvidenceWorkspace";
 import { S1Chrome, type NavKey, type WorkpaperUser } from "../components/S1Chrome";
 import { logout } from "../../auth/api";
 import { navForView } from "../utils/navForView";
@@ -68,7 +67,16 @@ import { BackendVerificationResults } from "../components/BackendVerificationRes
 import { BackendPageView } from "../components/BackendPageView";
 import { DocumentContentView } from "../components/DocumentContentView";
 import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } from "../components/SummaryDocumentReview";
-import type { SourceAt } from "../api/methodologyReview";
+import { AddToRequestsModal } from "../components/AddToRequestsModal";
+import { useToast } from "../components/Toast";
+import { andThen } from "../requests/maybePromise";
+import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
+import { AFTER_LEAVING, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
+import { TypedGuard } from "../document-panel/leave";
+import { recordMessage } from "../document-panel/recordClient";
+import { clearKeptEdits } from "../document-panel/useDocumentRecord";
+import { linesOfDocuments, type DocumentLine } from "../document-panel/lines";
+import type { AcceptedFacilities, SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
 import { coverageRules } from "../fixtures/verification/coverageRules";
@@ -96,6 +104,8 @@ import {
   adoptSavedEntries,
   createEngagement,
   engagementFromBackend,
+  facilitiesEdited,
+  facilityListRev,
   getEngagement,
   setupSaveChangesNothing,
   setupSaveError,
@@ -103,6 +113,8 @@ import {
   listEngagements,
   pickEngagement,
   rememberEngagement,
+  boxOf,
+  rebaseFacilities,
   saveEngagement,
   type BackendEngagement,
 } from "../api/engagements";
@@ -137,7 +149,8 @@ import {
 } from "../demo-backend/state";
 import { DEMO_ORG_ID } from "../demo-backend/engagement";
 import { setDemoReviewView } from "../demo-backend/state";
-import { postAcceptAll, previewAcceptAll } from "../api/acceptAll";
+import { acceptAllCode, postAcceptAll, previewAcceptAll } from "../api/acceptAll";
+import { followInputs } from "../utils/facilityInputs";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -171,7 +184,7 @@ import {
   type TreeFolder,
 } from "../api/evidenceTree";
 import { serverValueTotals, type ValueTotals } from "../api/dashboard";
-import { useViewHistory, viewLabel } from "../utils/viewHistory";
+import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHistory";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import type { RequestTab } from "../requests/requestTree";
@@ -211,13 +224,6 @@ interface UploadBatch {
   names: Map<string, string>;
 }
 
-/** Facility->type (or entity/not-yet-known) node a Workspace row maps into. */
-function nodeKeyForEvidence(item: EvidenceItem): string {
-  const type = item.detectedType ?? "Type unresolved";
-  if (item.facilityState === "resolved" && item.facilityId) return `F:${item.facilityId}|T:${type}`;
-  if (item.facilityState === "unresolved") return "N";
-  return "E"; // multiple / not_facility_scoped -> entity-level
-}
 
 /** Why loading failed, in the API's words when it gave any. */
 function loadFailure(error: unknown): string {
@@ -252,6 +258,9 @@ const CITATION_PAGE: Record<Citation["kind"], NavKey> = {
 
 const DEMO_ACTOR = engagementConfig.engagementTeam?.find((m) => m.login === engagementConfig.signedInLogin)?.name;
 
+/** Says what became of something a document sent, once it has left the screen. */
+type Left = (what: AfterLeaving, why?: string) => void;
+
 export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const dataMode = process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? "fixture" : "backend";
   // The demo site runs the same screens as staging; in fixture mode `lib/api.ts` answers their
@@ -281,6 +290,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>("supporting");
   // Where each document sits (Block 1, 2 or 3), from the Evidence tree; null until it has loaded.
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
+  // The calculation lines each document is on, from the same read of the tree.
+  const [documentLines, setDocumentLines] = useState<Map<string, DocumentLine[]>>(() => new Map());
   const [summaryRecords, setSummaryRecords] = useState<ReturnType<typeof summaryRecordsOfDocuments> | null>(null);
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   // The server's value counts from the same tree read, for the engagement they belong to (PRO-125).
@@ -308,6 +319,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       if (savesPending.current === 0) setTreeNudge((n) => n + 1);
     }
   }, []);
+  // What a document sent and is not answered yet (saves, Accepts, their Undo), wherever the reviewer is by then: a
+  // session that ends meanwhile loses it.
+  const unanswered = useRef(0);
+  const sending = useCallback((call: Promise<unknown>) => {
+    unanswered.current += 1;
+    const answered = () => {
+      unanswered.current -= 1;
+    };
+    call.then(answered, answered);
+  }, []);
+  // Documents whose Accept all met a busy server and is sent once more: said only when that fails too.
+  const acceptAllAgain = useRef(new Set<string>());
   const [auditIntents, setAuditIntents] = useState<SessionAuditEntry[]>([]);
   const [demoState, setDemoState] = useState<ContainerState>(dataMode === "backend" ? "loading" : "populated");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>(
@@ -376,6 +399,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [backendError, setBackendError] = useState<WorkspaceProblem | null>(null);
   // Backend mode: a 401 from the API means the session ended (FE-007).
   const [sessionEnded, setSessionEnded] = useState(false);
+  // What was typed when the session ended is not saved: the page that says so waits for the reader, then signs in here.
+  const [endedUnsaved, setEndedUnsaved] = useState<{ signIn: string | null; what: keyof typeof SESSION_ENDED } | null>(null);
+  const ended = useRef(false);
+  // Edits a document could not save when it went away. Said on every screen, as the reviewer may be on any.
+  const [lostEdits, setLostEdits] = useState<WorkspaceProblem[]>([]);
+  const addLostEdit = useCallback((lost: WorkspaceProblem) => setLostEdits((cur) => [...cur.filter((l) => l.title !== lost.title), lost]), []);
   const verification = useVerificationStore(
     persisted?.examinations ?? (dataMode === "fixture" ? seedExaminations : {}),
     persisted?.findings ?? [],
@@ -404,9 +433,29 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // utils/viewHistory.ts), so Back and Forward step through them. `setActiveView` pushes an entry;
   // `goBack` returns to the screen the user came from, and `backLabel` names it.
   const history = useViewHistory(engagement.engagementId);
-  const { view: activeView, navigate: setActiveView, previous: previousView } = history;
+  const { view: activeView, previous: previousView } = history;
+  // The open document's say before it goes away: what is typed and not saved is the reviewer's to keep or drop.
+  const leaveGuard = useRef<LeaveGuard | null>(null);
+  const setLeaveGuard = useCallback((guard: LeaveGuard | null) => {
+    leaveGuard.current = guard;
+  }, []);
+  const leaving = useCallback((go: () => void) => {
+    if (!leaveGuard.current) return go();
+    void leaveGuard.current.ask().then((ok) => {
+      if (ok) go();
+    });
+  }, []);
+  const { navigate } = history;
+  const setActiveView = useCallback<typeof navigate>((next) => leaving(() => navigate(next)), [leaving, navigate]);
   const goBack = history.back;
-  const backLabel = previousView ? viewLabel(previousView) : "supporting documents";
+  // The document opens in a panel over the screen it was opened from, which stays as it was. A link or a reload has no
+  // such screen: Supporting documents is under it.
+  const shownView: WorkpaperView =
+    activeView.name !== "extraction" ? activeView : previousView && previousView.name !== "extraction" && previousView.name !== "glossary" ? previousView : { name: "evidence" };
+  // Where the screen under the panel goes back to: as it was before the panel opened over it.
+  const [behind, setBehind] = useState<WorkpaperView | null>(null);
+  if (activeView.name !== "extraction" && behind !== previousView) setBehind(previousView);
+  const backLabel = behind ? viewLabel(behind) : "supporting documents";
 
   // Reference lists for Setup (backend mode): eGRID subregions for the facility picker and
   // the workbook's reported data points for the in-scope list.
@@ -561,6 +610,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     problems: {},
     message: null,
   });
+  /** Why an engagement's facility changes were not saved, by engagement: the answer can come after another one opened. It
+   *  stays on show until a save carries new ones. */
+  const [facilitiesNotSaved, setFacilitiesNotSaved] = useState<Record<string, string>>({});
   /** The last Setup save that failed, kept so Retry sends it again. */
   const failedSave = useRef<EngagementConfig | null>(null);
   /** The server's last answer for each engagement (GET or PATCH): a save sends its complete `settings` back. */
@@ -682,12 +734,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [engagement.signedInLogin, engagement.signedInName, user, dataMode]);
   // The engagement that is open now, for answers that arrive after the user switched (they are dropped).
   const stillOpen = useOpenEngagement(engagement.engagementId);
-  const DEMO_NODE = "F:facility-kent|T:Electricity bill";
 
   function runSampleUpload() {
     if (evidenceItems.some((i) => i.documentId === DEMO_INVOICE_ID)) {
       setUploadOpen(false);
-      setActiveView({ name: "extraction", documentId: DEMO_INVOICE_ID, nodeKey: DEMO_NODE });
+      setActiveView({ name: "extraction", documentId: DEMO_INVOICE_ID });
       return;
     }
     const now = new Date().toISOString();
@@ -715,7 +766,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     step(3600, () => {
       setSampleScript(null);
       setUploadOpen(false);
-      setActiveView({ name: "extraction", documentId: DEMO_INVOICE_ID, nodeKey: DEMO_NODE });
+      setActiveView({ name: "extraction", documentId: DEMO_INVOICE_ID });
     });
   }
 
@@ -723,10 +774,50 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
    *  Returns true when the error was handled that way. */
   function handleSessionEnded(error: unknown): boolean {
     if (!isSessionEnded(error)) return false;
-    setSessionEnded(true);
+    if (ended.current) {
+      // The save it was waiting for has its answer now.
+      if (refusedSignedOut(error)) setEndedUnsaved((cur) => cur && { ...cur, what: "notSaved" });
+      return true;
+    }
+    ended.current = true;
     const path = signInAgainPath(window.location.pathname + window.location.search);
-    if (path) window.location.assign(path);
+    // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
+    // Something sent has no answer yet: it may have been saved.
+    const sent = awaitingAnswer();
+    const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false);
+    clearKeptEdits();
+    if (sent || unsaved) setEndedUnsaved({ signIn: path, what: sent ? "unsure" : "notSaved" });
+    setSessionEnded(true);
+    if (path && !sent && !unsaved) window.location.assign(path);
     return true;
+  }
+
+  /** Makes a call from a document's review. When it fails and that review has gone from the screen, the app says so,
+   *  naming the document; the error is thrown all the same. `again`: it is about to be sent once more. */
+  function saveSaid<T>(save: () => Promise<T>, from: { isOpen: () => boolean; left: Left; again?: (error: unknown) => boolean }): Promise<T> {
+    const call = (async () => {
+      try {
+        return await answered(save());
+      } catch (error) {
+        if (!from.again?.(error) && !handleSessionEnded(error) && !from.isOpen()) {
+          if (noAnswerCame(error)) from.left("unsure");
+          else from.left("notSaved", recordMessage(error));
+        }
+        throw error;
+      }
+    })();
+    sending(call);
+    return call;
+  }
+
+  /** Saves a decision on one value; a failure is thrown in words for the card, unless the session ended. */
+  async function saveDecision(review: Parameters<typeof submitFieldReview>[0], from: Parameters<typeof saveSaid>[1]): Promise<void> {
+    try {
+      await saveSaid(() => countedSave(submitFieldReview(review)), from);
+    } catch (error) {
+      if (handleSessionEnded(error)) return;
+      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
+    }
   }
 
   useEffect(() => {
@@ -872,7 +963,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const row = engagements?.find((item) => item.id === id);
     if (!row) return;
     stillOpen.markOpen(row.id); // answers for the engagement just left are stale from this moment
-    flushEngagementSave();
+    leaveEngagement();
     setEngagement(engagementFromBackend(row));
     setEvidenceEvents([]);
     setEvidenceFacility(null);
@@ -896,7 +987,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       const row = await createEngagement(name);
       setEngagements((current) => [row, ...(current ?? [])]);
       stillOpen.markOpen(row.id);
-      flushEngagementSave();
+      leaveEngagement();
       setEngagement(engagementFromBackend(row));
       setEvidenceEvents([]);
       rememberEngagement(row.id);
@@ -913,6 +1004,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  /** The save line of the open engagement. */
+  function saveInfo(): SetupSaveInfo | undefined {
+    if (!engagement.engagementId) return undefined;
+    const reason = facilitiesNotSaved[engagement.engagementId];
+    return { ...setupSave, onSaveNow: saveSetupNow, ...(reason ? { problems: { ...setupSave.problems, facilities: reason }, canRetry: setupSave.state === "error" && setupSave.canRetry !== false } : {}) };
+  }
+
   // Setup edits save to the picked engagement shortly after typing stops.
   const pendingSave = useRef<EngagementConfig | null>(null);
 
@@ -920,8 +1018,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
     const config = pendingSave.current;
+    if (!config || runningSaves.current.has(config.engagementId)) return; // sent when the save on its way is done
     pendingSave.current = null;
-    if (config) void persistEngagement(config);
+    void persistEngagement(config);
+  }
+
+  /** Sends what is waiting before another engagement opens; what must wait for a save on its way goes after it. */
+  function leaveEngagement() {
+    flushEngagementSave();
+    if (pendingSave.current) leftSaves.current.set(pendingSave.current.engagementId, pendingSave.current);
+    pendingSave.current = null;
   }
 
   // Setup saves on their way to the server.
@@ -938,43 +1044,74 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   function saveSetupNow() {
     const waiting = pendingSave.current ?? failedSave.current;
     if (waiting) {
-      pendingSave.current = null;
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-      void persistEngagement(waiting);
+      pendingSave.current = waiting;
+      flushEngagementSave();
       return;
     }
     if (savesInFlight.current > 0) return;
     setSetupSave((current) => (current.savedAt ? { ...current, state: "saved", message: null } : current));
   }
 
-  async function persistEngagement(config: EngagementConfig) {
+  /** The save on its way for each engagement. One at a time: the next is made from this one's answer, so the server never
+   *  takes this page's own save for someone else's change (PRO-121). */
+  const runningSaves = useRef(new Map<string, Promise<unknown>>());
+  /** What was still waiting for such a save when its engagement was left. */
+  const leftSaves = useRef(new Map<string, EngagementConfig>());
+
+  function runSave<T>(engagementId: string, send: () => Promise<T>): Promise<T> {
+    const save = send().finally(() => {
+      runningSaves.current.delete(engagementId);
+      const left = leftSaves.current.get(engagementId);
+      leftSaves.current.delete(engagementId);
+      if (left) void persistEngagement(left);
+      else if (pendingSave.current?.engagementId === engagementId && saveTimer.current === null) flushEngagementSave();
+    });
+    runningSaves.current.set(engagementId, save);
+    return save;
+  }
+
+  function persistEngagement(config: EngagementConfig): Promise<void> {
+    return runSave(config.engagementId, () => sendEngagement(config));
+  }
+
+  async function savesDone() {
+    while (runningSaves.current.size) await Promise.allSettled([...runningSaves.current.values()]);
+  }
+
+  async function sendEngagement(config: EngagementConfig) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
     // rest go through. (The vehicle groups hold themselves back in SetupVehicleGroups.)
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
     // Nothing differs from the server's last answer: no request (it would only log a Setup change that changed nothing).
     const last = lastAnswer.current.get(config.engagementId);
+    const carriesFacilities = facilitiesEdited(payload, last?.settings ?? {});
     if (last && setupSaveChangesNothing(payload, last)) {
       failedSave.current = null;
       setSetupSave((current) => ({ ...current, state: current.savedAt ? "saved" : "idle", problems, message: null, error: null }));
       return;
     }
     setSetupSave((current) => ({ ...current, state: "saving", problems, message: null, error: null }));
+    if (carriesFacilities) sayFacilitiesNotSaved(config.engagementId, null);
     savesInFlight.current += 1;
     try {
-      const row = await saveEngagement(payload, last?.settings);
+      const answer = await saveEngagement(payload, last);
       failedSave.current = null;
-      takeAnswer(row);
+      // The facility list changed meanwhile: the page takes it, and says this page's changes were not saved.
+      const facilities = takeAnswer(answer, config, carriesFacilities);
+      const row = lastAnswer.current.get(answer.id) ?? answer;
       adoptSavedGroups(row);
       // The page becomes the server's answer. While newer edits wait (or a section was held back), only what the
       // server gave the saved entries (ids, initials) is taken, so nothing typed since is lost.
       if (stillOpen(row.id)) {
         const settled = !pendingSave.current && Object.keys(problems).length === 0;
-        setEngagement((current) => (settled && current === config ? withAnswer(current, row) : adoptSavedEntries(current, row)));
+        setEngagement((current) => (settled && (current === config || current === facilities.page) ? withAnswer(current, row) : adoptSavedEntries(current, row)));
         if (pendingSave.current) pendingSave.current = adoptSavedEntries(pendingSave.current, row);
       }
+      const left = leftSaves.current.get(row.id);
+      if (left) leftSaves.current.set(row.id, adoptSavedEntries(left, row));
       // Saved at the server's time for this save. While another save is still on its way, the page keeps saying Saving.
       if (savesInFlight.current === 1) setSetupSave({ state: "saved", savedAt: serverSavedAt(row.id) ?? new Date(), problems, message: null });
+      if (facilities.notSaved) sayFacilitiesNotSaved(row.id, facilities.notSaved);
     } catch (error) {
       if (handleSessionEnded(error)) return;
       if (error instanceof ApiError && error.status === 404) {
@@ -1013,16 +1150,78 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  function sayFacilitiesNotSaved(engagementId: string, reason: string | null) {
+    setFacilitiesNotSaved(({ [engagementId]: _before, ...others }) => (reason ? { ...others, [engagementId]: reason } : others));
+  }
+
+  /** Sends what is waiting to be saved and waits for every save on its way. False when the facilities on the page are
+   *  still not the ones the server has (a save failed). */
+  async function settleSaves(): Promise<boolean> {
+    const page = pendingSave.current ?? engagement;
+    if (pendingSave.current ?? failedSave.current) saveSetupNow();
+    await savesDone();
+    const row = lastAnswer.current.get(page.engagementId);
+    return !row || !facilitiesEdited(page, row.settings);
+  }
+
+  /** The facility list an Accept put in place, on the page and in any save still waiting: without it, that save would
+   *  carry the list from before the Accept. */
+  function takeAcceptedList(engagementId: string, done: AcceptedFacilities) {
+    if (!stillOpen(engagementId) || !done.facilities) return;
+    const take = (config: EngagementConfig): EngagementConfig => ({
+      ...config, facilities: done.facilities!, facilityList: done.facilityList, facilityDraft: undefined,
+      ...(done.recalculation ? { recalculation: done.recalculation } : {}),
+    });
+    setEngagement(take);
+    if (pendingSave.current) pendingSave.current = take(pendingSave.current);
+    if (failedSave.current) failedSave.current = take(failedSave.current);
+    const row = lastAnswer.current.get(engagementId);
+    if (row) {
+      lastAnswer.current.set(engagementId, {
+        ...row,
+        settings: { ...row.settings, facilities: done.facilities, facilityList: done.facilityList, facilityDraft: undefined, ...(done.recalculation ? { recalculation: done.recalculation } : {}) },
+        facilities_rev: done.rev,
+        updated_at: done.updatedAt ?? row.updated_at,
+      });
+    }
+  }
+
   /** The engagement as the server last had it, or null if it is not known yet. */
   function savedConfigOf(engagementId: string): EngagementConfig | null {
     const row = lastAnswer.current.get(engagementId);
     return row ? engagementFromBackend(row) : null;
   }
 
-  /** Keeps the server's answer (the base of the next save) and, live, the engagement list's copy. */
-  function takeAnswer(row: BackendEngagement) {
+  /** Keeps the server's answer (the base of the next save) and, live, the engagement list's copy. The facility list on
+   *  the page, and in a save still waiting, follows it: only what this page changed stays, and only when nobody else
+   *  changed the list. `sent` is the copy a save sent and `carried` whether it had facility changes; `page` is that copy
+   *  as it now stands; `notSaved` says that facility changes of this page were not taken. */
+  function takeAnswer(answer: BackendEngagement, sent?: EngagementConfig, carried = false): { page?: EngagementConfig; notSaved: string | null } {
+    const last = lastAnswer.current.get(answer.id);
+    // An answer that arrives after a later one is not the newest: the later one stays.
+    const row = last && answer.updated_at < last.updated_at ? last : answer;
     lastAnswer.current.set(row.id, row);
+    const taken = carried && !answer.facilities_not_saved;
+    const keep = !answer.facilities_not_saved && (taken || facilityListRev(row) === facilityListRev(last));
+    const before = taken && sent ? sent : boxOf(last?.settings ?? {});
+    let lost = false;
+    const rebase = (config: EngagementConfig) => {
+      if (!last || config.engagementId !== row.id) return { config, lost: false };
+      const next = rebaseFacilities(config, before, row.settings, keep);
+      return { ...next, config: followInputs(next.config, last.settings, row.settings) };
+    };
+    for (const waiting of [pendingSave, failedSave]) {
+      if (!waiting.current) continue;
+      const next = rebase(waiting.current);
+      lost ||= next.lost;
+      waiting.current = next.config;
+    }
+    const left = leftSaves.current.get(row.id);
+    if (left) leftSaves.current.set(row.id, rebase(left).config);
+    const page = sent ? rebase(sent).config : undefined;
+    setEngagement((current) => (current === sent && page ? page : rebase(current).config));
     if (dataMode === "backend") setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+    return { page, notSaved: answer.facilities_not_saved ?? (lost ? FACILITIES_NOT_SAVED : null) };
   }
 
   /** The engagement as the server answered it, over the page's copy (which keeps what only the page has, such as who is
@@ -1069,17 +1268,22 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     });
   }
 
-  // Engagement setup reads a fresh copy of the engagement when it opens (not the list's copy). Edits still waiting
-  // to save win: the answer then only becomes the base of that save.
+  // Engagement setup, and Methodology review for its facility list, read a fresh copy of the engagement when they open
+  // (not the list's copy). Edits still waiting to save win: the answer then only becomes the base of that save.
+  const [readAgain, setReadAgain] = useState(0);
   useEffect(() => {
     const id = engagement.engagementId;
-    if (activeView.name !== "setup" || !id) return;
+    if ((activeView.name !== "setup" && activeView.name !== "methodology") || !id) return;
     let active = true;
     getEngagement(id)
       .then((row) => {
-        if (!active || !stillOpen(id)) return;
-        takeAnswer(row);
-        if (!pendingSave.current) setEngagement((current) => (current.engagementId === id ? withAnswer(current, row) : current));
+        // The answer of a save on its way is newer than this one.
+        if (!active || !stillOpen(id) || runningSaves.current.has(id)) return;
+        const { notSaved } = takeAnswer(row);
+        if (notSaved) sayFacilitiesNotSaved(id, notSaved);
+        const kept = lastAnswer.current.get(id) ?? row;
+        // What is typed and not saved yet, or could not be saved, stays on the page.
+        if (!pendingSave.current && failedSave.current?.engagementId !== id) setEngagement((current) => (current.engagementId === id ? withAnswer(current, kept) : current));
       })
       .catch((error: unknown) => {
         if (!active || handleSessionEnded(error)) return;
@@ -1089,28 +1293,42 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of Setup for this engagement
-  }, [activeView.name, engagement.engagementId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of either page for this engagement
+  }, [activeView.name, engagement.engagementId, readAgain]);
 
   /** Saves the recalculation inputs now, folding in any Setup edit still waiting to save. */
   async function saveRecalculationInputs(recalculation: RecalculationSettings) {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
-    const base = pendingSave.current ?? engagement;
-    pendingSave.current = null;
-    const requested = { ...base, recalculation };
     if (dataMode === "fixture") {
-      const next = withDemoGroupIds(requested, demoEngagement());
+      const next = withDemoGroupIds({ ...(pendingSave.current ?? engagement), recalculation }, demoEngagement());
+      pendingSave.current = null;
       setDemoEngagement(next);
       setEngagement(next);
       // The inputs are the engagement's settings: a sign-off that depends on them may now be stale.
       setSignoffsNudge((n) => n + 1);
       return;
     }
-    const next = requested;
-    const row = await saveEngagement(next, lastAnswer.current.get(next.engagementId)?.settings);
-    takeAnswer(row);
-    setEngagement(next);
+    let page: EngagementConfig = engagement;
+    if (runningSaves.current.size) {
+      await savesDone();
+      const saved = lastAnswer.current.get(page.engagementId);
+      const failed = failedSave.current?.engagementId === page.engagementId ? failedSave.current : null;
+      page = failed ?? (saved ? withAnswer(page, saved) : page);
+    }
+    const next = { ...(pendingSave.current ?? page), recalculation };
+    pendingSave.current = null;
+    const last = lastAnswer.current.get(next.engagementId);
+    const row = await runSave(next.engagementId, () => saveEngagement(next, last));
+    const carried = facilitiesEdited(next, last?.settings ?? {});
+    const { notSaved } = takeAnswer(row, next, carried);
+    if (carried || notSaved) sayFacilitiesNotSaved(row.id, notSaved);
+    if (stillOpen(row.id)) {
+      const saved = (row.settings?.recalculation as RecalculationSettings | undefined) ?? recalculation;
+      const withInputs = (config: EngagementConfig): EngagementConfig => ({ ...config, recalculation: saved });
+      setEngagement(withInputs);
+      if (pendingSave.current) pendingSave.current = withInputs(pendingSave.current);
+    }
     adoptSavedGroups(row);
     setSignoffsNudge((n) => n + 1);
   }
@@ -1296,6 +1514,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   async function signOut() {
     flushEngagementSave();
+    await savesDone(); // an edit made during a save goes after it
     try {
       await logout();
     } catch {
@@ -1315,17 +1534,23 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return Boolean(field) || inSummaryBlock(documentId);
   }
 
-  function openExtraction(documentId: string, valueId?: string, at?: SourceAt) {
-    const item = evidenceItems.find((i) => i.documentId === documentId);
-    setActiveView({
+  // "Add to request" on the open document: the same window as the document's row on Supporting documents.
+  const [requestFor, setRequestFor] = useState<EvidenceItem | null>(null);
+  const { show: flash, toast } = useToast();
+
+  function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string) {
+    const next: WorkpaperView = {
       name: "extraction",
       documentId,
       mode: "snippet",
-      nodeKey: item ? nodeKeyForEvidence(item) : undefined,
       valueId,
       // A methodology source: open at the cited page with its quote highlighted.
       ...(at ? { field: at.fieldId, ...(at.entry !== null ? { entry: at.entry } : {}), ...(at.page ? { page: at.page } : {}) } : {}),
-    });
+      ...(lineKey ? { lineKey } : {}),
+    };
+    // Another document opens in the same panel, in place of the one there.
+    if (activeView.name === "extraction") leaving(() => history.replaceView(next));
+    else setActiveView(next);
   }
 
   function uploadFiles(pick: UploadPick) {
@@ -1420,15 +1645,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // The schedule is asked for under the engagement's id, which a reload only learns once the
   // engagement has loaded: asking sooner is answered 404 and would send the reader to Evidence.
   const waitsForWorkspace =
-    activeView.name === "schedule" ||
-    activeView.name === "dashboard" ||
-    activeView.name === "evidence" ||
-    activeView.name === "requests" ||
-    activeView.name === "coverage" ||
-    activeView.name === "results" ||
-    activeView.name === "output";
+    shownView.name === "schedule" ||
+    shownView.name === "dashboard" ||
+    shownView.name === "evidence" ||
+    shownView.name === "requests" ||
+    shownView.name === "coverage" ||
+    shownView.name === "results" ||
+    shownView.name === "output";
 
-  const navCurrent: NavKey = navForView(activeView);
+  const navCurrent: NavKey = navForView(shownView);
   const uploadSetupWarning = setupGapWarning(engagement);
   /** The dashboard's "values waiting for review": the review, at the first such value (Evidence if none are loaded). */
   function openFirstReview(documentIds?: string[]) {
@@ -1438,6 +1663,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
   function onNavigate(key: NavKey) {
+    if (key !== "upload" && activeView.name === "extraction") leaving(() => navigateTo(key));
+    else navigateTo(key);
+  }
+
+  function navigateTo(key: NavKey) {
     if (key === "dashboard") setActiveView({ name: "dashboard" });
     else if (key === "setup") setActiveView({ name: "setup" });
     else if (key === "upload") setUploadOpen(true);
@@ -1857,7 +2087,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     [evidenceView]
   );
   useEffect(() => {
-    if (dataMode !== "backend" || activeView.name !== "evidence" || !engagement.engagementId) return;
+    if (dataMode !== "backend" || shownView.name !== "evidence" || !engagement.engagementId) return;
     let live = true;
     getRecalculation(engagement.engagementId)
       .then((result) => {
@@ -1869,7 +2099,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return () => {
       live = false;
     };
-  }, [dataMode, activeView.name, engagement.engagementId, evidenceSignature]);
+  }, [dataMode, shownView.name, engagement.engagementId, evidenceSignature]);
   // Opening Requests or Findings reads the tree again, so their count is as fresh as the Dashboard's.
   const countScreen = activeView.name === "requests" || activeView.name === "output" ? activeView.name : "";
   // Where each document sits, read from the Evidence tree (never filtered), again when the documents, a
@@ -1883,6 +2113,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         if (!live) return;
         setPlacements(placementOfDocuments(tree));
         setSummaryRecords(summaryRecordsOfDocuments(tree));
+        setDocumentLines(linesOfDocuments(tree));
         setValueTotals({ id: engagement.engagementId, totals: serverValueTotals(tree) });
         setRequestRows(requestRowsOf(tree));
         setPlacementsError(null);
@@ -1900,7 +2131,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge, arrivalsKey, countScreen]);
   const placementsReady = placements !== null && placementsError === null;
 
-  /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. */
+  /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. One
+   *  with records elsewhere too is opened for those. */
   function inSummaryBlock(documentId: string): boolean {
     return placements?.get(documentId) === "summary";
   }
@@ -1975,7 +2207,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // (requests.md "Stale sign-off"): a Methodology decision or a line decision (their screens call refresh), a value
   // accepted or corrected and Accept all (arrivalsKey), a document moved or set aside (documentDecisions, the
   // documents), a Setup save (setupSave.savedAt).
-  const signoffScreen = activeView.name === "methodology" || activeView.name === "results";
+  const signoffScreen = shownView.name === "methodology" || shownView.name === "results";
   useEffect(() => {
     if (!signoffScreen || !engagement.engagementId) return;
     let live = true;
@@ -2039,11 +2271,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [engagement.engagementId]);
   // Note badges: one summary read when a screen with note icons opens, and again after any note change.
   const notesScreen =
-    activeView.name === "methodology" ||
-    activeView.name === "results" ||
-    activeView.name === "schedule" ||
-    activeView.name === "requests" ||
-    activeView.name === "coverage";
+    shownView.name === "methodology" ||
+    shownView.name === "results" ||
+    shownView.name === "schedule" ||
+    shownView.name === "requests" ||
+    shownView.name === "coverage";
   useEffect(() => {
     if (!notesScreen || !engagement.engagementId) return;
     let live = true;
@@ -2061,7 +2293,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // handleSessionEnded and stillOpen change every render; the summary loads when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notesScreen, engagement.engagementId, notesChanged]);
-  const evidenceOpen = activeView.name === "evidence";
+  const evidenceOpen = shownView.name === "evidence";
   useEffect(() => {
     if (!evidenceOpen || !engagement.engagementId || (dataMode !== "fixture" && dataMode !== "backend")) return;
     let live = true;
@@ -2095,7 +2327,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const backendCoverage = useBackendCoverage(
     engagement.engagementId,
     // Coverage is read only while it is shown (SHOW_COVERAGE).
-    SHOW_COVERAGE && dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
+    SHOW_COVERAGE && dataMode === "backend" && (shownView.name === "requests" || shownView.name === "coverage"),
     handleSessionEnded
   );
   // What the demo's assistant may look things up in: the engagement as the screens show it.
@@ -2133,17 +2365,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         : null,
     [dataMode, engagement, evidenceView, reviewValuesView, requests.asks, verification.examinations, verification.findings, auditIntents, evidenceEvents, methodology.log]
   );
-  const foundFacilities = useMemo(
-    () => (dataMode === "backend" ? unmatchedFacilities(facts, engagement.facilities, engagement.clientName) : []),
-    [dataMode, facts, engagement.facilities, engagement.clientName]
-  );
-
   if (!mounted) {
     return <div className="s1-signin" aria-hidden />;
   }
 
   if (sessionEnded) {
-    return <SessionEndedPanel next={window.location.pathname + window.location.search} />;
+    return <SessionEndedPanel next={window.location.pathname + window.location.search} unsaved={endedUnsaved?.what} signIn={endedUnsaved?.signIn} />;
   }
 
   if (!signedIn) {
@@ -2195,406 +2422,76 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onForbidden: () => setSignoffsForbidden(true),
   };
 
-  return (
-    <NotesContext.Provider value={notesContext}>
-    <SignOffContext.Provider value={signOffContext}>
-    <main className="s1-app">
-      <AssignTaskProvider
-        orgId={dataMode === "backend" ? (user?.orgId ?? null) : null}
-        engagementId={engagement.engagementId || null}
-      >
-      <S1Chrome
-        engagement={engagement}
-        engagementLoading={dataMode === "backend" && !engagement.engagementId && demoState === "loading"}
-        user={dataMode === "backend" ? user : undefined}
-        onSignOut={dataMode === "backend" && user ? () => void signOut() : undefined}
-        current={navCurrent}
-        methodologyData={methodologyActivity}
-        onNavigate={onNavigate}
-        onReset={dataMode === "fixture" ? resetDemo : undefined}
-        onOpenActivity={() => {
-          setActivityOpen(true);
-          void refreshEvidenceActivity();
-        }}
-        navCounts={{ requests: awaitingReview }}
-        assistant={assistantData ? { data: assistantData, onOpenDocument: openExtraction, onNavigate } : undefined}
-        serverAssistant={
-          dataMode === "backend" && engagement.engagementId
-            ? {
-                engagementId: engagement.engagementId,
-                onOpenCitation: (citation) => {
-                  if (citation.kind === "document" && citation.document_id) openExtraction(citation.document_id);
-                  else onNavigate(CITATION_PAGE[citation.kind]);
-                },
-                onDraft: (draft) => {
-                  setRequestDraft(draft);
-                  onNavigate("requests");
-                },
-              }
-            : undefined
-        }
-        onOpenGlossary={() =>
-          setActiveView((current) =>
-            current.name === "glossary" ? current : { name: "glossary", previous: current }
-          )
-        }
-        glossaryOpen={activeView.name === "glossary"}
-        // Top-bar search: the documents and facilities already loaded, in both modes.
-        search={{ evidence: evidenceView, facilities: engagement.facilities, onOpenDocument: openExtraction }}
-        // Backend mode: "Switch engagement" opens another engagement in place, on its Dashboard. The demo has one engagement.
-        switcher={
-          dataMode === "backend"
-            ? {
-                currentId: engagement.engagementId,
-                load: () =>
-                  listEngagements().then(
-                    (items) => {
-                      setEngagements(items);
-                      return items.map((item) => ({ id: item.id, name: item.name }));
-                    },
-                    (error: unknown) => {
-                      handleSessionEnded(error);
-                      throw error;
-                    }
-                  ),
-                onSelect: (id) => {
-                  history.replaceView({ name: "dashboard" });
-                  selectEngagement(id);
-                },
-              }
-            : undefined
-        }
-      >
-        {waitsForWorkspace && workspaceStatus !== "ready" ? (
-          <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
-        ) : activeView.name === "dashboard" ? (
-          STAGING_SCREENS ? (
-            <BackendDashboard
-              // Read again after the user's own actions: a value decided or Accept all, a document added, moved or
-              // set aside, a Setup save, a request change, an examination or a Methodology change.
-              refreshKey={[
-                arrivalsKey,
-                evidenceSignature,
-                Object.keys(documentDecisions).length,
-                setupSave.savedAt?.toISOString() ?? "",
-                requestsChanged,
-                requests.asks.map((a) => `${a.id}:${a.state}`).join(","),
-                Object.entries(verification.examinations).map(([k, e]) => `${k}:${e.examinationState}`).join(","),
-                methodologyActivity.length,
-                dataMode === "fixture" ? methodology.log.length : 0,
-              ].join("|")}
-              engagement={engagement}
-              onNavigate={onNavigate}
-              onOpenReview={() => openFirstReview()}
-              onError={handleSessionEnded}
-            />
-          ) : (
-            <DashboardScreen
-              engagement={engagement}
-              figures={dashboardFigures({
-                evidence: evidenceView,
-                values: reviewValuesView,
-                asks: requests.asks,
-                findings: verification.findings,
-                examinations: verification.examinations,
-                coverage: coverageRules,
-                calculatedIds: testedExaminationKeys(verificationLines),
-              })}
-              onNavigate={onNavigate}
-              onOpenReview={() => openFirstReview()}
-            />
-          )
-        ) : activeView.name === "setup" ? (
-          <SetupScreen
-            engagement={engagement}
-            onChange={changeEngagement}
-            teamDirectory={teamDirectory}
-            save={engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined}
-            readOnly={setupReadOnly}
-            backend={dataMode === "backend"}
-            picker={
-              dataMode === "backend" && engagements !== null ? (
-                <EngagementPicker
-                  engagements={engagements.map((e) => ({ id: e.id, name: e.name, clientName: e.client_name }))}
-                  selectedId={engagement.engagementId}
-                  onSelect={selectEngagement}
-                  onCreate={createAndSelectEngagement}
-                                  />
-              ) : undefined
-            }
-            inScopeFields={
-              dataMode === "backend" ? inScopeFieldsFrom(dataPoints, engagement.outOfScopeDataPoints) : inScopeFields
-            }
-            onInScopeChange={
-              dataMode === "backend"
-                ? (fields) =>
-                    changeEngagement({
-                      ...engagement,
-                      outOfScopeDataPoints: fields.filter((f) => !f.inScope).map((f) => f.methodologyFieldId),
-                    })
-                : setInScopeFields
-            }
-            vehicleReference={dataMode === "backend" ? vehicleReference : undefined}
-          />
-        ) : activeView.name === "requests" || activeView.name === "coverage" ? (
-          <EvidenceRequests
-            engagement={engagementForUser}
-            asks={requests.asks}
-            coverage={dataMode === "backend" ? backendCoverage : { rules: coverageRules }}
-            valuesToReview={
-              dataMode === "backend" && valueTotals?.id !== engagement.engagementId
-                ? 0
-                : valueTotals?.totals?.toReview ?? reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review").length
-            }
-            onReview={() => openFirstReview()}
-            onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
-            treeApi={requestTreeApi}
-            threadApi={requestThreadApi}
-            myUserId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
-            onTreeChanged={() => {
-              setRequestsChanged((n) => n + 1);
-              if (dataMode !== "fixture") return;
-              setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: demoRequestLayout() }));
-              setRequestReplies({ ...demoRepliesSnapshot() });
-            }}
-            threads={threadsHere}
-            onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
-            onReplyFileFiled={replyFileFiled}
-            onSaveAsk={saveNewRequest}
-            requestDraft={requestDraft}
-            onRequestDraftOpened={() => setRequestDraft(null)}
-            onSend={(ids, lineNumbers, message) => requests.sendAsks(ids, lineNumbers, message)}
-            onResolve={resolveRequest}
-            onWithdraw={requests.withdrawAsk}
-            onEdit={requests.editAsk}
-            onReopen={reopenRequest}
-            onOpenSource={(ask) => ask.source.documentId && openExtraction(ask.source.documentId)}
-            serverRecordsActor={dataMode === "backend"}
-          />
-        ) : activeView.name === "methodology" ? (
-          <BackendMethodologyReview
-            engagementId={engagement.engagementId}
-            onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
-            onError={handleSessionEnded}
-            onActivity={setMethodologyActivity}
-            facilities={{
-              engagement,
-              onChange: changeEngagement,
-              gridRegions: dataMode === "backend" ? gridRegions : undefined,
-              lookupZip: dataMode === "backend" ? lookupEgridZip : undefined,
-              foundFacilities,
-              readOnly: setupReadOnly,
-              save: engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined,
-            }}
-            followUp={{
-              engagement: engagementForUser,
-              asks: requests.asks,
-              onSaveAsk: requests.saveAsk,
-              onOpenRequests: () => setActiveView({ name: "requests" }),
-              serverRecordsActor: dataMode === "backend",
-            }}
-          />
-        ) : activeView.name === "results" ? (
-          <BackendVerificationResults
-            engagement={engagementForUser}
-            store={verification}
-            onSaveInputs={saveRecalculationInputs}
-            // Backend: the finding's own PUT (a failure shows the usual "wasn't saved" banner). The demo keeps it locally.
-            onSaveFinding={(finding) => (dataMode === "backend" ? workpaper.save("finding", finding.id, finding) : Promise.resolve())}
-            onError={handleSessionEnded}
-            saveProblem={backendError}
-            onOpenDocument={openExtraction}
-            focusLineKey={activeView.lineKey}
-            canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
-            onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
-            onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
-            onSaveAsk={requests.saveAsk}
-            serverRecordsActor={dataMode === "backend"}
-          />
-        ) : activeView.name === "output" ? (
-          <BackendOutputScreen
-            engagement={engagement}
-            evidence={evidenceView}
-            values={reviewValuesView}
-            asks={requests.asks}
-            valueTotals={
-              dataMode !== "backend" ? undefined : valueTotals?.id === engagement.engagementId ? valueTotals.totals ?? undefined : null
-            }
-            findings={verification.findings}
-            onError={handleSessionEnded}
-          />
-        ) : activeView.name === "evidence" ? (
-          <EvidenceWorkspace
-            engagement={engagementForUser}
-            evidence={evidenceView}
-            asks={requests.asks}
-            onSaveAsk={requests.saveAsk}
-            onResolveAsk={requests.resolveAsk}
-            onEvidenceChange={changeEvidence}
-            onOpenRequests={() => setActiveView({ name: "requests" })}
-            auditIntents={auditIntents}
-            onAuditIntent={addAuditIntent}
-            demoState={demoState}
-            onOpenExtraction={openExtraction}
-            onOpenSetup={() => setActiveView({ name: "setup" })}
-            onOpenMethodology={() => setActiveView({ name: "methodology" })}
-            arrivals={arrivals}
-            requestRows={requestRows}
-            onDismissArrivals={dismissArrivalBanner}
-            refreshKey={arrivalsKey}
-            tree={
-              STAGING_SCREENS
-                ? {
-                    openIds: evidenceTreeOpen,
-                    view: evidenceGrouping,
-                    onViewChange: setEvidenceGrouping,
-                    facilityId: evidenceFacility,
-                    onFacilityChange: setEvidenceFacility,
-                    tab: evidenceTab,
-                    onTabChange: setEvidenceTab,
-                    onOpenIdsChange: setEvidenceTreeOpen,
-                    onOpenSchedule: (lineKey) => setActiveView({ name: "schedule", lineKey }),
-                    onMovePlacement: moveDocumentPlacement,
-                    onPlaceOnFacility: placeDocumentOnFacility,
-                    onCreateLine: createLine,
-                    onRenameLine: renameLine,
-                    onDeleteLine: deleteLine,
-                    onRenameFuel: renameFuel,
-                    onDeleteFuel: deleteFuel,
-                    rereads,
-                    onRetryReread: (documentId, typeId, typeName) => {
-                      movedRereads.current.add(documentId);
-                      void rereadAs(documentId, typeId, typeName);
-                    },
-                    onCreateFolder: createFolder,
-                    onRenameFolder: renameFolder,
-                    onDeleteFolder: deleteFolder,
-                    onSetDocumentFolder: setFolderOfDocument,
-                    onError: handleSessionEnded,
-                  }
-                : undefined
-            }
-            onUploadFiles={(files) => {
-              setUploadOpen(true);
-              uploadFiles(files);
-            }}
-            onOpenUpload={() => setUploadOpen(true)}
-            isUploading={isUploading}
-            backendError={backendError}
-            writesEnabled
-            typeOptions={dataMode === "backend" ? Object.keys(BACKEND_TYPE_IDS) : undefined}
-            qualityChecks={qualityChecks}
-            serverRecordsActor={dataMode === "backend"}
-          />
-        ) : activeView.name === "schedule" ? (
-          <SupportingSchedule
-            engagementId={engagement.engagementId}
-            engagement={engagementForUser}
-            onSaveAsk={requests.saveAsk}
-            serverRecordsActor={dataMode === "backend"}
-            lineKey={activeView.lineKey}
-            onBack={() => goBack({ name: "evidence" })}
-            backLabel={backLabel}
-            onOpenEvidence={() => setActiveView({ name: "evidence" })}
-            onMissing={() => {
-              history.replaceView({ name: "evidence" });
-              setBackendError({ title: "Couldn't open that data point review", message: "That data point review is no longer in this engagement." });
-            }}
-            onOpenDocument={openExtraction}
-            onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}
-            onError={handleSessionEnded}
-          />
-        ) : activeView.name === "extraction" && !workspaceLoaded ? (
-          // Opened from a reload or a link: wait for the workspace, then pick the value.
-          <section className="s1-content">
-            <ContainerStateSurface state="loading" />
-          </section>
-        ) : activeView.name === "extraction" && dataMode === "backend" && !placementsReady ? (
-          // Whether the document is in Block 1 decides whether it has values to accept, so nothing is offered until known.
-          <section className="s1-content s1-xr">
-            <button className="s1-linklike s1-backlink" type="button" onClick={() => goBack({ name: "evidence" })}>
-              ‹ Back to {backLabel}
-            </button>
-            {placementsError ? (
-              <div className="s1-system-banner" role="alert">
-                <strong>Couldn&apos;t check where this document sits</strong>
-                <span>{placementsError} </span>
-                <button className="s1-button" type="button" onClick={() => setPlacementsRetry((n) => n + 1)}>
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <ContainerStateSurface state="loading" label="Loading document" />
-            )}
-          </section>
-        ) : activeView.name === "extraction" && STAGING_SCREENS && dataMode === "backend" && isSummaryView(activeView.documentId, activeView.field) ? (
-          <SummaryDocumentReview
-            key={`${activeView.documentId}:${activeView.field ?? ""}:${activeView.entry ?? ""}:${activeView.page ?? ""}`}
-            engagementId={engagement.engagementId}
-            documentId={activeView.documentId}
-            fileName={evidenceView.find((e) => e.documentId === activeView.documentId)?.filename}
-            at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
-            backLabel={backLabel}
-            onBack={() => goBack({ name: "evidence" })}
-            onError={handleSessionEnded}
-            renderViewer={(viewer) => {
-              const format = evidenceItems.find((e) => e.documentId === activeView.documentId)?.format;
-              return format === "pdf" || format === "image" ? (
-                <BackendPageView
-                  key={viewer.viewerKey}
-                  documentId={activeView.documentId}
-                  span={viewer.span}
-                  openPage={viewer.page}
-                  marks={viewer.marks}
-                  selectedMarkIds={viewer.selectedMarkIds}
-                  pageNote={viewer.pageNote}
-                  onPickMark={viewer.onPickMark}
-                />
-              ) : (
-                <>
-                  {viewer.pageNote ? <p className="s1-mb-notlocated" role="status">{viewer.pageNote}</p> : null}
-                  <DocumentContentView key={activeView.documentId} documentId={activeView.documentId} marks={[]} selectedId={null} />
-                </>
-              );
-            }}
-          />
-        ) : activeView.name === "extraction" ? (
-          (() => {
-            const review = (facts?: MethodologyFacts) => (
+  const lostEditBanner = lostEdits.map((lostEdit) => (
+    <div className="s1-system-banner" role="alert" key={lostEdit.title}>
+      <strong>{lostEdit.title}</strong>
+      <span>{lostEdit.message} </span>
+      <button className="s1-button" type="button" onClick={() => setLostEdits((cur) => cur.filter((l) => l !== lostEdit))}>
+        Dismiss
+      </button>
+    </div>
+  ));
+
+  /** The document open in the panel, or null. */
+  function openDocumentPanel(): ReactNode {
+    if (activeView.name !== "extraction") return null;
+    const { documentId } = activeView;
+    const item = evidenceView.find((e) => e.documentId === documentId);
+    const format = evidenceItems.find((e) => e.documentId === documentId)?.format ?? "";
+    const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
+    const close = () => leaving(() => goBack({ name: "evidence" }));
+    const fileName = item?.filename ?? "the document";
+    const left: Left = (what, why = "") => addLostEdit(AFTER_LEAVING[what](fileName, why));
+
+    const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason: string | undefined, isOpen: () => boolean) =>
+      saveDecision({
+        field: { reviewToken: value.reviewToken },
+        decision: "edited",
+        reviewedValue: next.value,
+        reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
+        reviewerNote: reason,
+      }, { isOpen, left });
+
+    /** Today's review of a document's values one by one, for a type that has no record; `line`: only that calculation line's records. */
+    const fieldReview = (line: { label?: string; records: number[] } | null, onGuard: (guard: LeaveGuard | null) => void = setLeaveGuard, facts?: MethodologyFacts) => {
+      const records = line?.records ?? null;
+      const values = records ? documentValues.filter((v) => v.recordIndex == null || records.includes(v.recordIndex)) : documentValues;
+      return (
+        <TypedGuard key={`${activeView.documentId}:${activeView.valueId ?? ""}`} onGuard={onGuard} onLost={(why) => left("notSaved", why)}>
+        {(onTyped, isOpen) => (
           <ExtractionReview
+            onTyped={onTyped}
             facts={facts}
             factsDeepLinked={Boolean(activeView.field)}
             engagement={engagementForUser}
-            values={reviewValuesView}
+            values={values}
             onValuesChange={setReviewValues}
             key={`${activeView.documentId}:${activeView.valueId ?? ""}`}
             initialDocumentId={activeView.documentId}
-            initialDocumentName={evidenceView.find((e) => e.documentId === activeView.documentId)?.filename}
+            lineLabel={line?.label}
             typeItem={evidenceView.find((e) => e.documentId === activeView.documentId)}
             inSummaryBlock={inSummaryBlock(activeView.documentId)}
             onPlaceOnFacility={placeDocumentOnFacility}
-            onOpenMethodology={() => setActiveView({ name: "methodology" })}
+            onOpenMethodology={() => onNavigate("methodology")}
             initialValueId={activeView.valueId}
-            initialNodeKey={activeView.nodeKey}
             onSaveAsk={requests.saveAsk}
             asks={requests.asks}
             serverRecordsActor={dataMode === "backend"}
-            onBack={() => goBack({ name: "evidence" })}
-            backLabel={backLabel}
             reviewerName={dataMode === "backend" ? user?.firstName ?? user?.email : undefined}
             onPersistAdd={
               dataMode === "backend"
                 ? async (base, entry) => {
                     try {
-                      if (!entry.fieldName) throw new Error("Choose what the value is.");
-                      await postAddedValue(base.documentId, {
-                        field_name: entry.fieldName,
+                      const { fieldName } = entry;
+                      if (!fieldName) throw new Error("Choose what the value is.");
+                      await saveSaid(() => postAddedValue(base.documentId, {
+                        field_name: fieldName,
                         record_index: entry.newRecord ? "new" : (base.recordIndex ?? null),
                         value: entry.value,
                         ...(entry.unit ? { unit: entry.unit } : {}),
                         location: entry.place ?? null,
                         ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
-                      });
+                      }), { isOpen, left });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw new Error(error instanceof ApiError ? addedValueMessage(error) : error instanceof Error ? error.message : addedValueMessage(error));
@@ -2608,7 +2505,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               dataMode === "backend"
                 ? async (value) => {
                     try {
-                      if (value.addedDecisionId) await deleteAddedValue(value.documentId, value.addedDecisionId);
+                      const { addedDecisionId } = value;
+                      if (addedDecisionId) await saveSaid(() => deleteAddedValue(value.documentId, addedDecisionId), { isOpen, left });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw new Error(addedValueMessage(error));
@@ -2636,53 +2534,42 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             onPersistAccept={
               dataMode === "backend"
-                ? async (value) => {
-                    try {
-                      await countedSave(submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "accepted" }));
-                    } catch (error) {
-                      if (handleSessionEnded(error)) return;
-                      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-                    }
-                  }
+                ? (value) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "accepted" }, { isOpen, left })
                 : undefined
             }
-            acceptAll={{
-              preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
-              accept: (documentId, expectedCount) => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount)),
-            }}
+            acceptAll={
+              // It accepts the whole document's values, so it is not offered where only one line's show.
+              line
+                ? undefined
+                : {
+                    preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
+                    accept: (documentId, expectedCount) =>
+                      saveSaid(() => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount)), {
+                        isOpen,
+                        left,
+                        again: (error) => {
+                          const busy = acceptAllCode(error) === "busy_try_again" && !acceptAllAgain.current.has(documentId);
+                          if (busy) acceptAllAgain.current.add(documentId);
+                          else acceptAllAgain.current.delete(documentId);
+                          return busy;
+                        },
+                      }).then((result) => {
+                        acceptAllAgain.current.delete(documentId);
+                        return result;
+                      }),
+                  }
+            }
             onAcceptedAll={() => {
               setTreeNudge((n) => n + 1);
               setArrivalsNudge((n) => n + 1);
             }}
             onPersistReject={
               dataMode === "backend"
-                ? async (value, reason) => {
-                    try {
-                      await countedSave(submitFieldReview({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason }));
-                    } catch (error) {
-                      if (handleSessionEnded(error)) return;
-                      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-                    }
-                  }
+                ? (value, reason) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason }, { isOpen, left })
                 : undefined
             }
             onPersistCorrect={
-              dataMode === "backend"
-                ? async (value, next, reason) => {
-                    try {
-                      await countedSave(submitFieldReview({
-                        field: { reviewToken: value.reviewToken },
-                        decision: "edited",
-                        reviewedValue: next.value,
-                        reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
-                        reviewerNote: reason,
-                      }));
-                    } catch (error) {
-                      if (handleSessionEnded(error)) return;
-                      throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-                    }
-                  }
-                : undefined
+              dataMode === "backend" ? (value, next, reason) => correctValue(value, next, reason, isOpen) : undefined
             }
             drawnWhole={(id) =>
               dataMode === "fixture" && reviewValuesView.some((v) => v.documentId === id)
@@ -2735,24 +2622,449 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               ) : null;
             }}
           />
-            );
-            // A company summary document that also has reported values: its Methodology facts are a second tab.
-            return STAGING_SCREENS && dataMode === "backend" && (activeView.field || inSummaryBlock(activeView.documentId)) ? (
-              <WithMethodologyFacts
-                key={`${activeView.documentId}:${activeView.field ?? ""}:${activeView.entry ?? ""}:${activeView.page ?? ""}`}
+        )}
+        </TypedGuard>
+      );
+    };
+
+    function body(): ReactNode {
+      if (activeView.name !== "extraction") return null;
+      // Opened from a reload or a link: wait for the workspace, then pick the value.
+      if (!workspaceLoaded) return <ContainerStateSurface state="loading" label="Loading document" />;
+      // Whether the document is in Block 1 decides whether it has values to accept, so nothing is offered until known.
+      if (dataMode === "backend" && !placementsReady) {
+        return placementsError ? (
+          <div className="s1-system-banner" role="alert">
+            <strong>Couldn&apos;t check where this document sits</strong>
+            <span>{placementsError} </span>
+            <button className="s1-button" type="button" onClick={() => setPlacementsRetry((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        ) : (
+          <ContainerStateSurface state="loading" label="Loading document" />
+        );
+      }
+      if (STAGING_SCREENS && dataMode === "backend" && isSummaryView(documentId, activeView.field)) {
+        return (
+          <TypedGuard
+            key={`${activeView.documentId}:${activeView.field ?? ""}:${activeView.entry ?? ""}:${activeView.page ?? ""}`}
+            onGuard={setLeaveGuard}
+            onLost={(why) => left("notSaved", why)}
+          >
+            {(onTyped) => (
+              <SummaryDocumentReview
+                onTyped={onTyped}
                 engagementId={engagement.engagementId}
                 documentId={activeView.documentId}
                 at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
                 onError={handleSessionEnded}
-              >
-                {review}
-              </WithMethodologyFacts>
-            ) : (
-              review()
-            );
-          })()
+                onSave={(run, isOpen) => saveSaid(run, { isOpen, left })}
+                renderViewer={(viewer) => {
+                  const format = evidenceItems.find((e) => e.documentId === activeView.documentId)?.format;
+                  return format === "pdf" || format === "image" ? (
+                    <BackendPageView
+                      key={viewer.viewerKey}
+                      documentId={activeView.documentId}
+                      span={viewer.span}
+                      openPage={viewer.page}
+                      marks={viewer.marks}
+                      selectedMarkIds={viewer.selectedMarkIds}
+                      pageNote={viewer.pageNote}
+                      onPickMark={viewer.onPickMark}
+                    />
+                  ) : (
+                    <>
+                      {viewer.pageNote ? <p className="s1-mb-notlocated" role="status">{viewer.pageNote}</p> : null}
+                      <DocumentContentView key={activeView.documentId} documentId={activeView.documentId} marks={[]} selectedId={null} />
+                    </>
+                  );
+                }}
+              />
+            )}
+          </TypedGuard>
+        );
+      }
+      // A company summary document that also has reported values: its Methodology facts are a second tab.
+      if (STAGING_SCREENS && dataMode === "backend" && (activeView.field || inSummaryBlock(documentId))) {
+        return (
+          <WithMethodologyFacts
+            key={`${documentId}:${activeView.field ?? ""}:${activeView.entry ?? ""}:${activeView.page ?? ""}`}
+            engagementId={engagement.engagementId}
+            documentId={documentId}
+            at={{ fieldId: activeView.field, entry: activeView.entry, page: activeView.page }}
+            onError={handleSessionEnded}
+            onSave={(run, isOpen) => saveSaid(run, { isOpen, left })}
+          >
+            {(facts) => fieldReview(null, setLeaveGuard, facts)}
+          </WithMethodologyFacts>
+        );
+      }
+      // The demo has no record routes: its documents keep the review of values one by one.
+      if (dataMode !== "backend" || !documentValues.length) return fieldReview(null);
+      return (
+        <DocumentReview
+          key={`${documentId}:${activeView.lineKey ?? ""}:${activeView.valueId ?? ""}`}
+          engagementId={engagement.engagementId}
+          file={{ documentId, format, filename: item?.filename ?? "" }}
+          readings={documentValues}
+          revision={`${item?.processingState ?? ""}|${Boolean(item?.reading)}|${documentValues[0].record[0]?.at ?? ""}`}
+          valueId={activeView.valueId}
+          readOnly={user?.role === "provider_admin" || engagementArchived || documentValues.every((v) => v.withdrawn)}
+          lines={documentLines.get(documentId) ?? []}
+          openedFrom={activeView.lineKey}
+          fieldReview={fieldReview}
+          notes={{
+            typeItem: item,
+            check: () => previewAcceptAll(engagement.engagementId, documentId),
+            onChooseQuantity: async (value, basis, isOpen) => {
+              await correctValue(value, { value: basis, unit: value.unit }, "", isOpen);
+              setTreeNudge((n) => n + 1);
+              await refreshBackendWorkspace();
+            },
+          }}
+          onAddToRequest={item ? () => setRequestFor(item) : undefined}
+          onGuard={setLeaveGuard}
+          onChanged={(what) => {
+            setTreeNudge((n) => n + 1);
+            if (what === "saved") return;
+            setArrivalsNudge((n) => n + 1);
+            void refreshBackendWorkspace();
+          }}
+          onLeft={left}
+          onSending={sending}
+          onError={handleSessionEnded}
+        />
+      );
+    }
+
+    return (
+      <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close}>
+        {lostEditBanner}
+        {body()}
+      </DocumentPanel>
+    );
+  }
+
+  return (
+    <NotesContext.Provider value={notesContext}>
+    <SignOffContext.Provider value={signOffContext}>
+    <main className="s1-app">
+      <AssignTaskProvider
+        orgId={dataMode === "backend" ? (user?.orgId ?? null) : null}
+        engagementId={engagement.engagementId || null}
+      >
+      <S1Chrome
+        engagement={engagement}
+        engagementLoading={dataMode === "backend" && !engagement.engagementId && demoState === "loading"}
+        user={dataMode === "backend" ? user : undefined}
+        onSignOut={dataMode === "backend" && user ? () => leaving(() => void signOut()) : undefined}
+        current={navCurrent}
+        documentOpen={activeView.name === "extraction"}
+        methodologyData={methodologyActivity}
+        onNavigate={onNavigate}
+        onReset={dataMode === "fixture" ? resetDemo : undefined}
+        onOpenActivity={() => {
+          setActivityOpen(true);
+          void refreshEvidenceActivity();
+        }}
+        navCounts={{ requests: awaitingReview }}
+        assistant={assistantData ? { data: assistantData, onOpenDocument: openExtraction, onNavigate } : undefined}
+        serverAssistant={
+          dataMode === "backend" && engagement.engagementId
+            ? {
+                engagementId: engagement.engagementId,
+                onOpenCitation: (citation) => {
+                  if (citation.kind === "document" && citation.document_id) openExtraction(citation.document_id);
+                  else onNavigate(CITATION_PAGE[citation.kind]);
+                },
+                onDraft: (draft) => {
+                  setRequestDraft(draft);
+                  onNavigate("requests");
+                },
+              }
+            : undefined
+        }
+        onOpenGlossary={() =>
+          setActiveView((current) =>
+            current.name === "glossary" ? current : { name: "glossary", previous: current }
+          )
+        }
+        glossaryOpen={activeView.name === "glossary"}
+        // Top-bar search: the documents and facilities already loaded, in both modes.
+        search={{ evidence: evidenceView, facilities: engagement.facilities, onOpenDocument: openExtraction }}
+        // Backend mode: "Switch engagement" opens another engagement in place, on its Dashboard. The demo has one engagement.
+        switcher={
+          dataMode === "backend"
+            ? {
+                currentId: engagement.engagementId,
+                load: () =>
+                  listEngagements().then(
+                    (items) => {
+                      setEngagements(items);
+                      return items.map((item) => ({ id: item.id, name: item.name }));
+                    },
+                    (error: unknown) => {
+                      handleSessionEnded(error);
+                      throw error;
+                    }
+                  ),
+                onSelect: (id) =>
+                  leaving(() => {
+                    history.replaceView({ name: "dashboard" });
+                    selectEngagement(id);
+                  }),
+              }
+            : undefined
+        }
+      >
+        {activeView.name === "extraction" ? null : lostEditBanner}
+        {(waitsForWorkspace || (shownView.name === "methodology" && !engagement.engagementId)) && workspaceStatus !== "ready" ? (
+          <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
+        ) : shownView.name === "dashboard" ? (
+          STAGING_SCREENS ? (
+            <BackendDashboard
+              // Read again after the user's own actions: a value decided or Accept all, a document added, moved or
+              // set aside, a Setup save, a request change, an examination or a Methodology change.
+              refreshKey={[
+                arrivalsKey,
+                evidenceSignature,
+                Object.keys(documentDecisions).length,
+                setupSave.savedAt?.toISOString() ?? "",
+                requestsChanged,
+                requests.asks.map((a) => `${a.id}:${a.state}`).join(","),
+                Object.entries(verification.examinations).map(([k, e]) => `${k}:${e.examinationState}`).join(","),
+                methodologyActivity.length,
+                dataMode === "fixture" ? methodology.log.length : 0,
+              ].join("|")}
+              engagement={engagement}
+              onNavigate={onNavigate}
+              onOpenReview={() => openFirstReview()}
+              onError={handleSessionEnded}
+            />
+          ) : (
+            <DashboardScreen
+              engagement={engagement}
+              figures={dashboardFigures({
+                evidence: evidenceView,
+                values: reviewValuesView,
+                asks: requests.asks,
+                findings: verification.findings,
+                examinations: verification.examinations,
+                coverage: coverageRules,
+                calculatedIds: testedExaminationKeys(verificationLines),
+              })}
+              onNavigate={onNavigate}
+              onOpenReview={() => openFirstReview()}
+            />
+          )
+        ) : shownView.name === "setup" ? (
+          <SetupScreen
+            engagement={engagement}
+            onChange={changeEngagement}
+            teamDirectory={teamDirectory}
+            save={saveInfo()}
+            readOnly={setupReadOnly}
+            backend={dataMode === "backend"}
+            picker={
+              dataMode === "backend" && engagements !== null ? (
+                <EngagementPicker
+                  engagements={engagements.map((e) => ({ id: e.id, name: e.name, clientName: e.client_name }))}
+                  selectedId={engagement.engagementId}
+                  onSelect={selectEngagement}
+                  onCreate={createAndSelectEngagement}
+                                  />
+              ) : undefined
+            }
+            inScopeFields={
+              dataMode === "backend" ? inScopeFieldsFrom(dataPoints, engagement.outOfScopeDataPoints) : inScopeFields
+            }
+            onInScopeChange={
+              dataMode === "backend"
+                ? (fields) =>
+                    changeEngagement({
+                      ...engagement,
+                      outOfScopeDataPoints: fields.filter((f) => !f.inScope).map((f) => f.methodologyFieldId),
+                    })
+                : setInScopeFields
+            }
+            vehicleReference={dataMode === "backend" ? vehicleReference : undefined}
+          />
+        ) : shownView.name === "requests" || shownView.name === "coverage" ? (
+          <EvidenceRequests
+            engagement={engagementForUser}
+            asks={requests.asks}
+            coverage={dataMode === "backend" ? backendCoverage : { rules: coverageRules }}
+            valuesToReview={
+              dataMode === "backend" && valueTotals?.id !== engagement.engagementId
+                ? 0
+                : valueTotals?.totals?.toReview ?? reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review" && !v.outsideRecord).length
+            }
+            onReview={() => openFirstReview()}
+            onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
+            treeApi={requestTreeApi}
+            threadApi={requestThreadApi}
+            myUserId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
+            onTreeChanged={() => {
+              setRequestsChanged((n) => n + 1);
+              if (dataMode !== "fixture") return;
+              setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: demoRequestLayout() }));
+              setRequestReplies({ ...demoRepliesSnapshot() });
+            }}
+            threads={threadsHere}
+            onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            onReplyFileFiled={replyFileFiled}
+            onSaveAsk={saveNewRequest}
+            requestDraft={requestDraft}
+            onRequestDraftOpened={() => setRequestDraft(null)}
+            onSend={(ids, lineNumbers, message) => requests.sendAsks(ids, lineNumbers, message)}
+            onResolve={resolveRequest}
+            onWithdraw={requests.withdrawAsk}
+            onEdit={requests.editAsk}
+            onReopen={reopenRequest}
+            onOpenSource={(ask) => ask.source.documentId && openExtraction(ask.source.documentId)}
+            serverRecordsActor={dataMode === "backend"}
+          />
+        ) : shownView.name === "methodology" ? (
+          <BackendMethodologyReview
+            engagementId={engagement.engagementId}
+            onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
+            onError={handleSessionEnded}
+            onActivity={setMethodologyActivity}
+            facilities={{
+              engagement,
+              onChange: changeEngagement,
+              gridRegions: dataMode === "backend" ? gridRegions : undefined,
+              lookupZip: dataMode === "backend" ? lookupEgridZip : undefined,
+              readOnly: setupReadOnly,
+              settle: settleSaves,
+              onRefused: () => setReadAgain((n) => n + 1),
+              onAccepted: (done) => takeAcceptedList(engagement.engagementId, done),
+              save: saveInfo(),
+            }}
+            followUp={{
+              engagement: engagementForUser,
+              asks: requests.asks,
+              onSaveAsk: requests.saveAsk,
+              onOpenRequests: () => setActiveView({ name: "requests" }),
+              serverRecordsActor: dataMode === "backend",
+            }}
+          />
+        ) : shownView.name === "results" ? (
+          <BackendVerificationResults
+            engagement={engagementForUser}
+            store={verification}
+            onSaveInputs={saveRecalculationInputs}
+            // Backend: the finding's own PUT (a failure shows the usual "wasn't saved" banner). The demo keeps it locally.
+            onSaveFinding={(finding) => (dataMode === "backend" ? workpaper.save("finding", finding.id, finding) : Promise.resolve())}
+            onError={handleSessionEnded}
+            saveProblem={backendError}
+            onOpenDocument={openExtraction}
+            focusLineKey={shownView.lineKey}
+            canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
+            onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
+            onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
+            onSaveAsk={requests.saveAsk}
+            serverRecordsActor={dataMode === "backend"}
+            revision={treeNudge}
+          />
+        ) : shownView.name === "output" ? (
+          <BackendOutputScreen
+            engagement={engagement}
+            evidence={evidenceView}
+            values={reviewValuesView}
+            asks={requests.asks}
+            valueTotals={
+              dataMode !== "backend" ? undefined : valueTotals?.id === engagement.engagementId ? valueTotals.totals ?? undefined : null
+            }
+            findings={verification.findings}
+            onError={handleSessionEnded}
+          />
+        ) : shownView.name === "evidence" ? (
+          <EvidenceWorkspace
+            engagement={engagementForUser}
+            evidence={evidenceView}
+            asks={requests.asks}
+            onSaveAsk={requests.saveAsk}
+            onResolveAsk={requests.resolveAsk}
+            onEvidenceChange={changeEvidence}
+            onOpenRequests={() => setActiveView({ name: "requests" })}
+            auditIntents={auditIntents}
+            onAuditIntent={addAuditIntent}
+            demoState={demoState}
+            onOpenExtraction={(documentId, lineKey) => openExtraction(documentId, undefined, undefined, lineKey)}
+            onOpenSetup={() => setActiveView({ name: "setup" })}
+            onOpenMethodology={() => setActiveView({ name: "methodology" })}
+            arrivals={arrivals}
+            requestRows={requestRows}
+            onDismissArrivals={dismissArrivalBanner}
+            refreshKey={arrivalsKey}
+            tree={
+              STAGING_SCREENS
+                ? {
+                    openIds: evidenceTreeOpen,
+                    view: evidenceGrouping,
+                    onViewChange: setEvidenceGrouping,
+                    facilityId: evidenceFacility,
+                    onFacilityChange: setEvidenceFacility,
+                    tab: evidenceTab,
+                    onTabChange: setEvidenceTab,
+                    onOpenIdsChange: setEvidenceTreeOpen,
+                    onOpenSchedule: (lineKey) => setActiveView({ name: "schedule", lineKey }),
+                    onMovePlacement: moveDocumentPlacement,
+                    onPlaceOnFacility: placeDocumentOnFacility,
+                    onCreateLine: createLine,
+                    onRenameLine: renameLine,
+                    onDeleteLine: deleteLine,
+                    onRenameFuel: renameFuel,
+                    onDeleteFuel: deleteFuel,
+                    rereads,
+                    onRetryReread: (documentId, typeId, typeName) => {
+                      movedRereads.current.add(documentId);
+                      void rereadAs(documentId, typeId, typeName);
+                    },
+                    onCreateFolder: createFolder,
+                    onRenameFolder: renameFolder,
+                    onDeleteFolder: deleteFolder,
+                    onSetDocumentFolder: setFolderOfDocument,
+                    onError: handleSessionEnded,
+                  }
+                : undefined
+            }
+            onUploadFiles={(files) => {
+              setUploadOpen(true);
+              uploadFiles(files);
+            }}
+            onOpenUpload={() => setUploadOpen(true)}
+            isUploading={isUploading}
+            backendError={backendError}
+            writesEnabled
+            typeOptions={dataMode === "backend" ? Object.keys(BACKEND_TYPE_IDS) : undefined}
+            qualityChecks={qualityChecks}
+            serverRecordsActor={dataMode === "backend"}
+          />
+        ) : shownView.name === "schedule" ? (
+          <SupportingSchedule
+            engagementId={engagement.engagementId}
+            engagement={engagementForUser}
+            onSaveAsk={requests.saveAsk}
+            serverRecordsActor={dataMode === "backend"}
+            lineKey={shownView.lineKey}
+            onBack={() => (activeView.name === "extraction" ? leaving(() => history.replaceView(behind ?? { name: "evidence" })) : goBack({ name: "evidence" }))}
+            backLabel={backLabel}
+            onOpenEvidence={() => leaving(() => setActiveView({ name: "evidence" }))}
+            onMissing={() => {
+              history.replaceView({ name: "evidence" });
+              setBackendError({ title: "Couldn't open that data point review", message: "That data point review is no longer in this engagement." });
+            }}
+            readings={reviewValuesView}
+            revision={treeNudge}
+            onOpenDocument={(documentId, valueId) => openExtraction(documentId, valueId, undefined, shownView.lineKey)}
+            onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}
+            onError={handleSessionEnded}
+          />
         ) : (
-          <GlossaryPage onBack={() => goBack(activeView.previous)} />
+          <GlossaryPage onBack={() => goBack(shownView.name === "glossary" ? shownView.previous : { name: "dashboard" })} />
         )}
         {uploadOpen ? (
           <UploadDialog
@@ -2793,6 +3105,22 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           />
         ) : null}
       </S1Chrome>
+      {openDocumentPanel()}
+      {requestFor ? (
+        <AddToRequestsModal
+          target={workspaceTarget(requestFor, engagement.reportingPeriod.start)}
+          engagement={engagementForUser}
+          serverRecordsActor={dataMode === "backend"}
+          onCancel={() => setRequestFor(null)}
+          onAdd={(draft) =>
+            andThen(requests.saveAsk(draft), () => {
+              setRequestFor(null);
+              flash("Added to requests · not yet sent");
+            })
+          }
+        />
+      ) : null}
+      {toast}
       </AssignTaskProvider>
     </main>
     </SignOffContext.Provider>
@@ -2800,11 +3128,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   );
 }
 
+/** As the server words it (`facility_list.NOT_SAVED`). */
+const FACILITIES_NOT_SAVED = "The facility list changed after you opened it, so your facility changes were not saved.";
+
 /** Upload is never blocked, but without a period and facilities documents cannot be placed or checked against the year. */
 export function setupGapWarning(config: EngagementConfig): string | null {
   const noPeriod = !config.reportingPeriod.start || !config.reportingPeriod.end;
   const noFacilities = config.facilities.length === 0;
   if (!noPeriod && !noFacilities) return null;
-  const missing = noPeriod && noFacilities ? "the reporting period and facilities" : noPeriod ? "the reporting period" : "facilities";
-  return `Add ${missing} first, so documents can be placed on facilities and checked against the year.`;
+  if (!noFacilities) return "Add the reporting period first, so documents can be checked against the year.";
+  return `${noPeriod ? "Add the reporting period, then upload" : "Upload"} the company's facility list${noPeriod ? " and" : ", then"} accept it on Methodology review.`;
 }

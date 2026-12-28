@@ -156,7 +156,7 @@ def test_the_latest_extraction_result_strips_the_model_from_the_facility_suggest
                         SimpleNamespace(list_extraction_results_by_document=lambda _id: [run]))
     monkeypatch.setattr(documents_api, "require_visible", lambda record, user, message: record)
     monkeypatch.setattr(documents_api, "visible", lambda records, user: records)
-    monkeypatch.setattr(documents_api, "mark_reread_items", lambda items, reviews: items)
+    monkeypatch.setattr(documents_api, "mark_reread_items", lambda items, reviews, canonical: items)
     monkeypatch.setattr(documents_api, "reviews_for_latest_type", lambda results, reviews: [])
     monkeypatch.setattr(reviews_api, "current_service", lambda: SimpleNamespace(list_by_document=lambda _id: []))
     shown = documents_api.latest_extraction_result("d", user("org_member"))

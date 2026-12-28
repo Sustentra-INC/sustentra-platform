@@ -126,12 +126,16 @@ PART_NAMES = {
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
 # input (a methodology decision), so sign-offs made under the old rules read "changed since signing". A sign-off
 # stored before this part existed has no "rules" and counts as the first version ("").
-# "blends-after-pro-112": PRO-117, a missing factor leaves the figure and its totals empty; PRO-112, a stationary line
-# whose accepted records net to 0 or less counts in no total, and a line takes its own GWP, share and conversion; and
-# PRO-126, PRO-127, blends count in the accepted GWP set and Scope 1 has one total; and PRO-124, a document's figures
-# count as one total. Neither side's own version, so sign-offs made between them read as changed as well. Before all of
-# these, 2026-12-24-full-quantity: every record counts in full, whatever the reporting period.
-CALCULATION_RULES_VERSION = "2026-12-27-blends-after-pro-112"
+# "carried-share": PRO-4, two facilities of one name no longer take a carried share by name, and one with another bracket
+# in its name keeps it. It comes after "facility-list-after-blends", which may be deployed before it.
+# "facility-list-after-blends": PRO-121, a facility's own grid region wins over an older choice, two facilities with one
+# name are worked apart, and what was entered for a facility stays with it. It comes after "blends-after-pro-112":
+# PRO-117, a missing factor leaves the figure and its totals empty; PRO-112, a stationary line whose accepted records net
+# to 0 or less counts in no total, and a line takes its own GWP, share and conversion; PRO-126, PRO-127, blends count in
+# the accepted GWP set and Scope 1 has one total; and PRO-124, a document's figures count as one total. No side's own
+# version, so sign-offs made between them read as changed as well. Before all of these, 2026-12-24-full-quantity: every
+# record counts in full, whatever the reporting period.
+CALCULATION_RULES_VERSION = "2026-12-28-carried-share"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

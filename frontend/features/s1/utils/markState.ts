@@ -12,6 +12,9 @@ export function markState(marks: Pick<PageMark, "reviewState">[]): ValueReviewSt
   return MOST_URGENT_FIRST.find((state) => marks.some((m) => m.reviewState === state)) ?? "to_review";
 }
 
+/** A highlight that holds only reference information: a dashed underline, no fill. */
+export const isReferenceMark = (marks: Pick<PageMark, "kind">[]): boolean => marks.length > 0 && marks.every((m) => m.kind === "reference");
+
 /** A state in words, as the value cards say it, so a highlight is never colour alone. */
 const STATE_WORD: Record<ValueReviewState, string> = {
   to_review: "to review",
