@@ -9,10 +9,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from openpyxl import load_workbook
 
 from backend.app.services.workpaper_export_service import build_workbook
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _gas, _own, _service
+from backend.tests.services.test_one_scope1_total import recalculate
 
 FIXTURE = Path(__file__).parents[3] / "frontend/features/s1/tests/fixtures/recalculationWaitingRegion.json"
 SCOPE2_GASES = [f"{scope}_{gas}" for scope in ("scope2", "scope2_market")
@@ -63,3 +65,24 @@ def test_the_screen_test_reads_the_states_the_server_sends() -> None:
         return {o["key"]: (o["status"], o["reason"], o["recalculated"] is None) for o in result["rollup"]["final_outputs"]}
 
     assert states(json.loads(FIXTURE.read_text())) == states(_result())
+
+
+@pytest.mark.parametrize("gases, entered, total, reason", [
+    (("R-402A",), {}, "figure", None),  # a blend with an HCFC and a hydrocarbon part that is not counted
+    (("R-22", "HFC-134a"), {}, "figure", None),
+    (("R-454B",), {"R-454B": 466}, "figure", None),  # make-up unknown: its HFC and PFC rows are empty, the scope is not
+    (("R-22",), {}, None, "no_evidence"),  # a Montreal Protocol gas alone: listed, never a counted 0
+    (("R-290 (propane)",), {"R-290 (propane)": 3}, None, "no_evidence"),  # outside the seven alone
+    (("R-22", "R-290 (propane)"), {}, None, "no_evidence"),
+    (("R-454B", "R-22"), {}, None, "awaiting_inputs"),  # still asks for the GWP
+])
+def test_a_scope_is_empty_only_when_no_refrigerant_on_it_counts(gases: tuple[str, ...], entered: dict[str, float],
+                                                                total: str | None, reason: str | None) -> None:
+    result = recalculate("AR5", None, gases=gases, entered=entered)
+    output = next(o for o in result["rollup"]["final_outputs"] if o["key"] == "scope1_total")
+    if total is None:
+        assert (output["recalculated"], output["status"], output["reason"]) == (None, "no_evidence", reason)
+        assert result["scope_totals"]["scope1"] is None
+    else:
+        assert output["recalculated"] > 0
+        assert output["recalculated"] == pytest.approx(result["scope_totals"]["scope1"]["total_co2e"], rel=1e-12)

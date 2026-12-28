@@ -24,7 +24,7 @@ for a line. The GWP, the consolidated share, the unit conversion and the grid re
 stationary line takes all of its fields (PRO-114): there a GWP, the share and the unit conversion entered on the line
 are used on that line only, and win over what the engagement has.
 A fugitive line (``calc_trace/fugitive``) takes its own decisions: a simplified material balance term or one record of
-it, and the GWP of a blend component the reference data lacks (``component_gwp.<name>``); it is worked by ``_fugitive``.
+it, and the GWP of a blend component (``component_gwp.<name>``); it is worked by ``_fugitive``.
 A steam line (``calc_trace/steam``) takes its bills, net enthalpy, steam conditions, the factors of its emission factor
 options and the option itself (``ef_option``); it is worked by ``_thermal``.
 
@@ -302,6 +302,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
                                               message="Not applied: this line mixes fuels or units. Move the other "
                                                       "records to their own line first."))
             continue
+        if _set_not_known(found, decision):
+            outcome.not_applied.append(_entry(
+                target, target_id, side, status=status, reason="gwp_set_changed",
+                message="Not applied: this component GWP was entered under another GWP set, or before the set was "
+                        "recorded with it. Enter it again to use it."))
+            continue
         stale = _stale(out, found, decision)
         if stale is not None:
             moved_source = (panel == "stationary" and target_id.startswith(("ef.", "ef2.")) and stale[0].get("source")
@@ -546,7 +552,9 @@ def _fugitive(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any]
         mass_t={gas: worked["emitted_t"]}, gas_co2e_t={gas: worked["co2e"]}, sum_co2e_t=worked["co2e"],
         total_co2e_t=worked["total"], biogenic_co2_t=0.0, activity=worked["emitted_t"],
         activity_total=worked["emitted"],
-        rows={gas: {"gwp": worked["gwp"], "emitted": worked["emitted"], "route": worked["route"]}})
+        rows={gas: {"gwp": worked["gwp"], "emitted": worked["emitted"], "route": worked["route"],
+                    **({"components": worked["components"], "excluded_per_t": worked["excluded_per_t"]}
+                       if any(i.startswith(fugitive.COMPONENT_GWP) for i in values) else {})}})
 
 
 def _thermal(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any], Mapping[str, Any]]],
@@ -710,6 +718,17 @@ def _same(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
+def _set_not_known(found: Any, decision: Mapping[str, Any]) -> bool:
+    """A component GWP typed while the set held none for it: nothing but the recorded set says which set it is a value
+    of, so it is used only under that one."""
+
+    then = _basis(decision)
+    if then is None or then.get("value") is not None or not str(found.id).startswith(fugitive.COMPONENT_GWP):
+        return False
+    now = re.search(r"\((AR\d), ", str(found.label))
+    return now is not None and then.get("gwp_set") != now.group(1)
+
+
 def _gwp_set(figure: Mapping[str, Any]) -> str | None:
     """The GWP set an automatic GWP was read from ("IPCC AR6"), as its citation names it."""
 
@@ -738,6 +757,9 @@ def _stale(trace: LineTrace, found: Any, decision: Mapping[str, Any]) -> tuple[d
     if then is None:
         return None
     side = found.recomputed
+    # A component GWP typed while the set held none for it: the set's value arriving later does not discard it.
+    if str(getattr(found, "id", "")).startswith(fugitive.COMPONENT_GWP) and then.get("value") is None:
+        return None
     grid = trace.inputs.get("grid_region")
     now = {"value": side.value if side else None, "unit": side.unit if side else None,
            "source": (side.source.citation[:200] if side and side.source and side.source.citation else None),

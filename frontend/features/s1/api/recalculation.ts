@@ -153,6 +153,7 @@ export interface RecalcNeedsInput {
     | "fuel_line"
     | "mobile"
     | "refrigerant_gwp"
+    | "refrigerant_gwp_not_used"
     | "vehicle_group"
     | "refrigerant_record"
     | "steam_heat_content"
@@ -165,6 +166,10 @@ export interface RecalcNeedsInput {
   /** Absent on a calculation_lines item (the lines could not be built at all). */
   key?: string;
   message?: string;
+  /** A refrigerant_gwp item: the GWP is asked because the reference data has none. */
+  not_in_reference?: boolean;
+  /** The record's document, on an item about one record. */
+  document_id?: string;
   /** possible_double_count: the finding's short label, id, trigger and documents (absent from an older backend). */
   title?: string;
   finding_id?: string;
@@ -190,6 +195,7 @@ export type ExcludedReason =
   | "duplicate"
   | "superseded"
   | "montreal_protocol_gas"
+  | "outside_seven_gases"
   | "purchased_cooling_not_calculated"
   | "not_on_a_calculation_line";
 
@@ -198,6 +204,7 @@ const EXCLUDED_LABEL: Record<ExcludedReason, string> = {
   duplicate: "marked as a duplicate",
   superseded: "superseded by a newer document",
   montreal_protocol_gas: "a CFC or HCFC, which Scope 1 leaves out",
+  outside_seven_gases: "not one of the seven gases",
   purchased_cooling_not_calculated: "purchased cooling, which is not calculated yet",
   not_on_a_calculation_line: "not on a calculation line",
 };
@@ -208,7 +215,7 @@ export interface ExcludedRecord {
   canonical_type_id: string;
   period: string;
   reason: ExcludedReason;
-  /** Refrigerant left out as a Montreal Protocol gas. */
+  /** The refrigerant left out as a Montreal Protocol gas, or as none of the seven gases. */
   gas?: string;
 }
 
@@ -224,6 +231,9 @@ export function leftOutMessage(item: { record: string; period: string; reason: E
   if (reason === "montreal_protocol_gas") {
     return `${item.record}: ${item.gas ?? "the refrigerant"} is a CFC or HCFC (a Montreal Protocol gas). The GHG ` +
       "Protocol reports these outside Scope 1, so it is not counted.";
+  }
+  if (reason === "outside_seven_gases") {
+    return `${item.record}: ${item.gas ?? "the refrigerant"} is not one of the seven gases, so it is not counted.`;
   }
   if (reason === "purchased_cooling_not_calculated") {
     return `${item.record}: purchased cooling (chilled water) is not calculated yet. The 2025 GHG Emission Factors Hub has no ` +
@@ -770,7 +780,8 @@ export interface RollupCategory {
     string,
     {
       /** `co2e_t` is null when the accepted GWP set cannot split the blend; `unsplit_co2e_t` then counts it. */
-      groups: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+      /** Both are null for a refrigerant whose make-up is unknown (HFCs and PFCs). */
+      groups: Partial<Record<GasGroup, { mass_t: number | null; co2e_t: number | null }>>;
       flags: string[];
       excluded: GasAmount;
       unsplit_co2e_t?: number;
@@ -817,7 +828,7 @@ export interface RollupNode {
   flags: string[];
   /** Category nodes: all 7 gases, each with its mass and CO2e. */
   /** A gas's `co2e_t` is null when the accepted GWP set cannot split a blend. */
-  gases?: Partial<Record<GasGroup, { mass_t: number; co2e_t: number | null }>>;
+  gases?: Partial<Record<GasGroup, { mass_t: number | null; co2e_t: number | null }>>;
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];
@@ -1700,12 +1711,19 @@ function refrigerantRule(result: Recalculation): CoverageRule {
   const category = result.categories.fugitive_refrigerants ?? null;
   const waiting = awaitingFor(result, "CT-S1-REFRSVC");
   const gwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp");
+  const unusedGwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp_not_used");
   const amounts = result.needs_input.filter((n) => n.kind === "quantity" && /refrigerant|equipment_capacity/.test(n.key ?? ""));
+  const unlisted = gwps.filter((g) => g.not_in_reference);
+  const otherGwps = gwps.filter((g) => !g.not_in_reference);
   const hcfcs = (result.excluded ?? []).filter((e) => e.reason === "montreal_protocol_gas");
-  const hcfcNote = hcfcs.length
+  const others = (result.excluded ?? []).filter((e) => e.reason === "outside_seven_gases");
+  const mixed = result.needs_input.filter((n) => n.kind === "refrigerant_record" && !n.document_id);
+  const hcfcNote = (hcfcs.length
     ? ` ${hcfcs.length} record(s) of CFCs or HCFCs (${listed(hcfcs.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
-    : "";
-  if (waiting.length || gwps.length || amounts.length) {
+    : "") + (others.length
+    ? ` ${others.length} record(s) of gases outside the seven (${listed(others.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
+    : "");
+  if (waiting.length || gwps.length || amounts.length || unusedGwps.length || mixed.length) {
     return {
       ...base,
       status: "inputs_missing",
@@ -1714,9 +1732,10 @@ function refrigerantRule(result: Recalculation): CoverageRule {
       reason: [
         category ? `Recalculated so far: ${category.lines.map((l) => l.key).join(", ")}` : "",
         waiting.length ? `${count(waiting.length, "record")} awaiting review (${listed(waiting)})` : "",
-        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
+        unlisted.length ? `GWP needed for ${listed(unlisted.map((g) => g.key ?? ""))} (not in GWP (Global-Warming-Potential) Values (August 2024))` : "",
+        otherGwps.length ? `GWP needed for ${listed(otherGwps.map((g) => g.key ?? ""))}` : "",
         amounts.length ? amounts.map((a) => a.message).join(" ") : "",
-      ].filter(Boolean).join(". ") + "." + hcfcNote,
+      ].filter(Boolean).join(". ") + "." + [...mixed, ...unusedGwps].map((n) => ` ${n.message}`).join("") + hcfcNote,
     };
   }
   if (category) {
@@ -1728,7 +1747,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
     };
   }
   const leftOut = (result.excluded ?? []).filter(
-    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && e.reason !== "montreal_protocol_gas"
+    (e) => e.canonical_type_id === "CT-S1-REFRSVC" && e.reason !== "montreal_protocol_gas" && e.reason !== "outside_seven_gases"
   );
   const nothing = nothingCounted(result, REFRIGERANT_SCOPE, "refrigerant", leftOut);
   return { ...base, ...nothing, reason: `${nothing.reason}${hcfcNote}` };

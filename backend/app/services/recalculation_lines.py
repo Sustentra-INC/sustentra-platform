@@ -32,7 +32,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
@@ -98,6 +98,8 @@ class DecidedLine:
     figures: Figures
     before: dict[str, Any] = field(default_factory=dict)
     source: str | None = None  # the emission factor source its run is on (stationary and mobile)
+    # a fugitive line's decisions worked again without its component GWPs, for when those are not counted
+    without_gwps: Callable[[], Decided] | None = None
 
     def write(self, tolerance: float) -> None:
         """The decided figures on the line: its results, the difference to the company and to the reported total,
@@ -169,8 +171,8 @@ class DecidedLine:
         if out["smb"].get("gwp") is None and "gwp" in worked:
             out["smb"]["decided_gwp"] = {"value": worked["gwp"], "source": "component GWPs decided for this line"}
         company = out.get("company")
-        if company is not None and company.get("counted") is False and "gwp" in worked:
-            # the company's emitted mass, now that the line has a GWP: the same GWP, as on every panel
+        if company is not None and "gwp" in worked:
+            # the company's emitted mass on the line's GWP, the one just worked: one GWP on a line, as on every panel
             tonnes = float(company["step2"]["result"]["quantity"])
             co2e = tonnes * float(worked["gwp"])
             share = float(out["consolidated_share_pct"])
@@ -713,10 +715,19 @@ class _Builder:
             if decided.figures is not None and sub is not None:
                 self.decided.append(DecidedLine(
                     out, family, sub, float(out["step2"]["result"]["quantity"]), decided, decided.figures,
-                    source=self.line_source(bucket)[0] if family in ("stationary", "mobile") else None))
+                    source=self.line_source(bucket)[0] if family in ("stationary", "mobile") else None,
+                    without_gwps=self._without_gwps(family, bucket, primary, out, records)))
         elif self.with_traces:  # opt-in: the default response carries no trace key at all
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
         return out
+
+    def _without_gwps(self, family: str, bucket: _Bucket, primary: _Sub | None, out: dict[str, Any],
+                      records: Mapping[str, Mapping[str, Any]]) -> Callable[[], Decided] | None:
+        others = {k: v for k, v in records.items() if not k.startswith(f"input|{fugitive.COMPONENT_GWP}")}
+        if family != "fugitive" or len(others) == len(records):
+            return None
+        return lambda: decided_trace(family, out, self._context(family, bucket, primary, out), others,
+                                     serialise=self.with_traces)
 
     def _fugitive_line(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         """One refrigerant's line: its records' terms, the balance, and the GWP the category counted it with."""

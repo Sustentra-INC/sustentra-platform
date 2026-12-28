@@ -25,10 +25,12 @@ from sqlalchemy.exc import DBAPIError
 from backend.app.repositories import s1_stores
 from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import category_lock, engagement_service, workpaper_item_service
+from backend.app.services import document_total as dt
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import (
+    DOCUMENT_TOTAL,
     added_candidates,
     added_record_numbers,
     items_with_added,
@@ -109,6 +111,44 @@ def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
         return str(runs[-1]["pipeline_run_id"]) if runs else None
     except Exception:
         return None
+
+
+COUNTED_IN_TOTAL_CODE = dt.COUNTED_IN_TOTAL
+COUNTED_IN_TOTAL_MESSAGE = "This value is counted in the document's total. Undo accept to change it."
+
+
+def refuse_counted_in_total(placing: dt.Placing, document: dict, results: list[dict], decisions: list[dict],
+                            candidates: list[dict]) -> None:
+    """409 ``counted_in_total`` for a decision on a value of a record counted in its document's accepted total, or on the
+    total's own value (PRO-124): the figure counts there, so it is changed in the record or by undoing the Accept.
+    ``decisions``: the document's, as read under its lock. ``placing``: ``placing_of``, read before the lock is taken:
+    nothing here may wait for the event loop, which would keep every other request of the document waiting."""
+
+    if not results or not any(d.get(DOCUMENT_TOTAL) for d in decisions):
+        return
+    found = dt.counted(document, str(results[-1].get("canonical_type_id") or ""), results[-1].get("items") or [],
+                       reviews_for_latest_type(results, decisions), placing)
+    if not found.in_total:
+        return
+    items = items_with_added(results[-1].get("items") or [], reviews_for_latest_type(results, decisions))
+    index_of = {i.get("candidate_id"): i.get("record_index") for i in items}
+    total = {i.get("candidate_id") for i, _ in found.total_items}
+    if any(c.get("candidate_id") in total or index_of.get(c.get("candidate_id"), c.get("record_index")) in found.in_total
+           for c in candidates):
+        raise HTTPException(status_code=409,
+                            detail={"code": COUNTED_IN_TOTAL_CODE, "message": COUNTED_IN_TOTAL_MESSAGE})
+
+
+def placing_of(db: AsyncSession, document: dict) -> dt.Placing:
+    """The Setup and the saved document decision that place this document's records, as they stand now. For a worker's
+    thread, before the document's lock is taken."""
+
+    from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+
+    engagement_id = document.get("engagement_id")
+    engagement = anyio.from_thread.run(engagement_service.get_engagement, db, str(engagement_id)) if engagement_id else None
+    saved = anyio.from_thread.run(_saved_decision, db, engagement, document) if engagement else None
+    return dt.Placing.of(engagement, {str(document.get("document_id")): saved or {}}, lambda: tree_api._service().reference)
 
 
 async def _locked_engagement(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> Any:
@@ -197,6 +237,9 @@ def review_field(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     refuse_archived_document(db, document)
+    if "::total-" in candidate_id:  # PRO-124: a value of the document's total is changed in the record, never on its own
+        raise HTTPException(status_code=409,
+                            detail={"code": COUNTED_IN_TOTAL_CODE, "message": COUNTED_IN_TOTAL_MESSAGE})
     if "::added-" in candidate_id:
         # B-1 phase 2: a value a reviewer added has no read candidate; the one the server built is used, never the client's
         stored = added_candidates(visible(_service.list_by_document(document_id), user)).get(candidate_id)
@@ -225,16 +268,20 @@ def review_field(
         # extracted value stays on record. Filling a field the read left empty keeps the note optional.
         raise HTTPException(status_code=422, detail="reason_required")
 
+    results = visible(current_pipeline_service().list_extraction_results_by_document(document_id), user)
+
+    placing = placing_of(db, document)
+
+    def plan(stored: list[dict]) -> list[dict]:
+        refuse_counted_in_total(placing, document, results, visible(stored, user), [candidate])
+        return [{"candidate": candidate, "decision": payload.decision, "reviewer_id": reviewer_id,
+                 "reviewed_value": reviewed_value, "reviewed_unit": reviewed_unit, "reviewer_note": note or None,
+                 "org_id": org_of(user)}]
+
     try:
-        return _service.submit_decision(
-            candidate=candidate,
-            decision=payload.decision,
-            reviewer_id=reviewer_id,
-            reviewed_value=reviewed_value,
-            reviewed_unit=reviewed_unit,
-            reviewer_note=note or None,
-            org_id=org_of(user),
-            audit=AuditContext(
+        return _service.submit_locked(
+            document_id, plan,
+            AuditContext(
                 org_id=org_of(user),
                 actor_user_id=user.id,
                 actor_role=user.role,
@@ -244,7 +291,7 @@ def review_field(
                 ip_address=request.client.host if request.client else None,
                 user_agent=request.headers.get("user-agent"),
             ),
-        )
+        )[0]
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except DBAPIError as exc:
@@ -278,7 +325,9 @@ def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> l
     out = []
     for d in decisions:
         shown = {"reviewed_location": None, "added_by_reviewer": False, "reviewer_entered": False,
-                 "retracts_review_decision_id": None, "added_record": None, "entered_group": None, **d, "live": str(d.get("review_decision_id")) in live}
+                 "retracts_review_decision_id": None, "added_record": None, "entered_group": None,
+                 "accept_id": None, "document_total": False, **{k: v for k, v in d.items() if k != "accept"},
+                 "live": str(d.get("review_decision_id")) in live}
         if str(d.get("review_decision_id")) in taken_back:
             shown["removed_by_decision_id"] = taken_back[str(d.get("review_decision_id"))]
         out.append(shown)

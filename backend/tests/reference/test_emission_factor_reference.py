@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.app.reference import emission_factor_loader as loader
 from backend.app.reference.emission_factor_loader import (
     AR6_LIBRARY_PATH,
     DEFAULT_PATH,
@@ -73,12 +74,10 @@ def test_gwp_sets(ref) -> None:
     assert ref.gwp("CH4", "AR6", BURNED).source == "GWP (Global-Warming-Potential) Values (August 2024), Methane \u2013 non-fossil (CH4), AR6"
     assert ref.gwp("R-410A").value == 1924  # Table 12 refrigerant blend
     assert [ref.gwp(g, "AR6", BURNED).value for g in ("CO2", "CH4", "N2O")] == [1, 27.0, 273]
-    with pytest.raises(EmissionFactorNotFoundError):
-        ref.gwp("SF6", "AR6")  # the AR6 library set covers combustion gases only
+    assert [ref.gwp(g, "AR6").value for g in ("SF6", "NF3")] == [24300, 17400]  # the GWP Values document
     assert [ref.gwp(g, "AR4", BURNED).value for g in ("CO2", "CH4", "N2O")] == [1, 25, 298]
     assert ref.gwp("CH4", "AR4", BURNED).source == "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR4"
-    with pytest.raises(EmissionFactorNotFoundError):
-        ref.gwp("SF6", "AR4")  # no AR4 values for the fluorinated gases: the reviewer enters them
+    assert [ref.gwp(g, "AR4").value for g in ("SF6", "NF3")] == [22800, 17200]
     with pytest.raises(EmissionFactorNotFoundError):
         ref.gwp("CH4", "AR3", BURNED)
 
@@ -143,11 +142,35 @@ def test_ar4_has_a_non_fossil_methane_value_and_no_fossil_one(ref) -> None:
             ref.methane_gwp("AR4", source)
 
 
-def test_a_blend_the_set_cannot_split_has_no_co2e_fractions(ref) -> None:
+def test_a_blend_the_set_cannot_split_has_no_co2e_fractions(ref, monkeypatch: pytest.MonkeyPatch) -> None:
+    for gwp_set in ("AR4", "AR6"):  # every component in the reference data has a value: each blend splits
+        assert None not in {v["co2e_fraction"] for v in ref.gas_groups("R-508A", gwp_set).values()}
+    monkeypatch.delitem(loader._blend_component_values(), "pfc-116")
     for gwp_set in ("AR4", "AR6"):
         assert {v["co2e_fraction"] for v in ref.gas_groups("R-508A", gwp_set).values()} == {None}
-        assert ref.gas_groups("R-401A", gwp_set)["HFCs"]["co2e_fraction"] is None  # HFC share of the whole unknown
         assert ref.gas_groups("R-410A", gwp_set)["HFCs"]["co2e_fraction"] == 1.0  # one gas group: nothing to divide
+
+
+def test_a_blend_gwp_under_ar4_and_ar6_counts_only_its_hfcs_and_pfcs(ref) -> None:
+    assert ref.gwp("R-402A", "AR6").value == pytest.approx(0.60 * 3740)  # 2,244
+    assert ref.gwp("R-401A", "AR4").value == pytest.approx(0.13 * 124)  # 16.12
+    assert ref.gwp("R-508A", "AR6").value == pytest.approx(0.39 * 14600 + 0.61 * 12400)
+    assert ref.gwp("R-448A", "AR6").value == pytest.approx(0.26 * 771 + 0.26 * 3740 + 0.21 * 1530)
+    assert ref.blend_gwp("R-402A", "AR6").excluded == pytest.approx(0.38 * 1960)  # propane is not in the document
+    assert ref.gwp("R-402A", "AR5").value == 1902  # AR5 stays the Hub's own figure
+
+
+def test_every_hfc_and_pfc_of_every_blend_has_a_value_in_every_set(ref) -> None:
+    blends = [row["ashrae"] for row in ref.data["gwp_refrigerant_blends"]] + ["R-448A"]
+    for gas in blends:
+        for gwp_set in ("AR4", "AR5", "AR6"):
+            assert ref.gwp(gas, gwp_set).value >= 0, (gas, gwp_set)
+
+
+def test_a_component_without_a_value_leaves_the_blend_without_one(ref, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(loader._blend_component_values(), "hfc-125")
+    with pytest.raises(EmissionFactorNotFoundError, match="HFC-125"):
+        ref.gwp("R-410A", "AR6")
 
 
 # --- reported gas groups (HFCs, PFCs, SF6, NF3, CO2...) ------------------------------------

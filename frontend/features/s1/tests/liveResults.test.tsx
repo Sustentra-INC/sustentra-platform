@@ -247,6 +247,18 @@ describe("a blend the accepted GWP set cannot split by gas", () => {
   });
 });
 
+describe("a refrigerant of unknown make-up", () => {
+  it("leaves the gas rows empty and says its gases are not known", () => {
+    const result = structuredClone(refrigerantExample) as unknown as Recalculation;
+    const hfcs = result.rollup!.final_outputs.find((o) => o.key === "scope1_hfcs")!;
+    Object.assign(hfcs, { status: "not_reported", reason: "gas_split_unknown", reported: null, recalculated: null });
+    const row = liveResultsFromRecalculation(result).gasRows.find((r) => r.key === "scope1_hfcs")!;
+    expect(row.recomputed).toBeNull();
+    expect(row.state?.label).toBe("No gas split");
+    expect(row.state?.detail).toContain("gases are not known");
+  });
+});
+
 describe("the calculation panel on live data", () => {
   const line = byId(LIVE);
   const text = (cells: { text: string }[]) => cells.map((c) => c.text).join("");

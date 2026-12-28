@@ -122,4 +122,15 @@ describe("coverage: an in-scope source with no documents is missing, not 'not ap
     expect(rule.status).toBe("inputs_missing");
     expect(rule.reason).toContain("R-22");
   });
+
+  it("names gases outside the seven as not counted, and says why a mixture cannot take one GWP", () => {
+    const rule = rulesOf({
+      ...BASE,
+      excluded: [{ ...leftOut("CT-S1-REFRSVC", "Propane service", "outside_seven_gases"), gas: "Propane" }],
+      needs_input: [{ kind: "refrigerant_record", key: "R-22/R-410A", message: "One GWP for the whole cannot be counted." }],
+    })[ids.refrigerant];
+    expect(rule.status).toBe("inputs_missing");
+    expect(rule.reason).toContain("gases outside the seven (Propane)");
+    expect(rule.reason).toContain("One GWP for the whole cannot be counted.");
+  });
 });

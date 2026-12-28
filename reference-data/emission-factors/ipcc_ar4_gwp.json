@@ -1,5 +1,5 @@
 {
-  "description": "IPCC Fourth Assessment Report (AR4) 100-year global warming potentials of the three combustion gases. The EPA Hub JSON and the AR6 library hold no AR4 values, so the recalculation reads them here. Like AR6, AR4 has no HFC, PFC, SF6 or NF3 values here: a reviewer enters those (refrigerant_gwps).",
+  "description": "IPCC Fourth Assessment Report (AR4) 100-year global warming potentials of the three combustion gases. The EPA Hub JSON and the AR6 library hold no AR4 values, so the recalculation reads them here. The HFCs and PFCs that are refrigerant blend components are in gwp_blend_components.json; a reviewer enters any other gas (refrigerant_gwps).",
   "gwp_set": "AR4",
   "horizon": "100-year",
   "source": "IPCC AR4 WG1 Table 2.14 (100-year)",
