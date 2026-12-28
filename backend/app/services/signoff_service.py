@@ -143,6 +143,7 @@ SETTINGS_NOT_COUNTED = frozenset({
     "boundaryApproach", "scopeBoundaryStatement", "methodology", "verifierEmail", "dataScope",
     "calculationLines",  # only its levels count (``compute_basis``): what was read or dismissed moves no number
     "retiredLineKeys",
+    "linesBefore0062",  # which lines an engagement already had: the migration that writes it moves no figure
 })
 
 # One query. Comments and request items are NOT part of it. A methodology row counts only once a reviewer

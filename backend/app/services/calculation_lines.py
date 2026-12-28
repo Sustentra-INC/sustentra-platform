@@ -61,7 +61,6 @@ SUPPORTING_UNASSIGNED = "supporting:unassigned"  # Block 3: Unassigned supportin
 CLIENT_UPLOADS = "supporting:client_uploads"  # BE-8: "Uploaded by client" (Supporting documents), like a General folder
 CLIENT_UPLOADS_LABEL = "Uploaded by client"
 ALL_PLACES = "*"  # a move's ``from`` that means every place the document is in (see ``apply_placements``)
-FROM_NO_LINE = "fromNoLine"  # a move: also applies to the Company-wide line the record has since been given
 
 SCOPES: tuple[tuple[str, str], ...] = (("s1", "Scope 1"), ("s2", "Scope 2"), ("biogenic", "Biogenic"))
 CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
@@ -738,7 +737,8 @@ def _on_line(read: RecordPlacement, record: ReviewedRecord, plan: LinePlan | Non
         return read
     split = planned_lines(category, level2, label, plan, facilities)
     if not split:
-        if _has_group(label, read.anchor_kind, vehicle_groups) or not _company_wide(category, level2, read.anchor_kind):
+        if _has_group(label, read.anchor_kind, vehicle_groups) \
+                or not _company_wide(category, level2, read.anchor_kind, plan):
             return read
         return replace(read, anchor_kind="company", anchor_id=COMPANY_ANCHOR)
     matches = [line for _, line in split if line.anchor_kind == "company"]
@@ -897,10 +897,12 @@ def planned_lines(category: str, level2: str, level2_label: str, plan: LinePlan 
     return found if len(set(linked)) == len(linked) else []
 
 
-def _company_wide(category: str, level2: str, anchor_kind: str) -> bool:
+def _company_wide(category: str, level2: str, anchor_kind: str, plan: LinePlan | None) -> bool:
     """Whether a Level 2 the plan does not split has one Company-wide line: all but those listed per facility
-    (``split_by_documents``), plus vehicle biofuel."""
+    (``split_by_documents``), plus vehicle biofuel, and never one that keeps the lines it had (``LinePlan.kept``)."""
 
+    if plan is not None and level2_id(category, level2) in plan.kept:
+        return False
     return split_by_documents(category, level2) or (
         category == "biogenic" and anchor_kind in ("vehicle_group", "company"))
 
@@ -928,7 +930,7 @@ def default_lines(placements: Iterable[RecordPlacement], facilities: list[dict[s
             found = [vehicle_group_line(category, level2, level2_label, anchor_id, group)
                      for anchor_id, group in vehicle_group_anchors(vehicle_groups)
                      if str(group.get("fuel", "")).strip().lower() == level2_label.lower()]
-        elif not found and _company_wide(category, level2, anchor_kind):
+        elif not found and _company_wide(category, level2, anchor_kind, plan):
             found = [make_line(category, level2, level2_label, "company", COMPANY_ANCHOR, COMPANY_LABEL,
                                created_by_user=False)]
         elif not found:
@@ -1051,10 +1053,6 @@ def apply_placements(slots: list[Slot], overrides: Any, known_lines: set[str] | 
             continue
         moving = list(out) if source == ALL_PLACES else [
             s for s in out if s.target == source or _effective(s, known) == source or source in s.aliases]
-        if not moving and move.get(FROM_NO_LINE):
-            # PRO-97: saved while the record had no line; it now has its Company-wide line (set by migration 0062)
-            moving = [s for s in out if s.target.endswith(f":{COMPANY_ANCHOR}")
-                      and (source == SUPPORTING_UNASSIGNED or general_target(s.target.split(":")[1]) == source)]
         if not moving and source == SUPPORTING_UNASSIGNED:
             # BE-15h: a move saved before General became the default still moves a document the system now files
             # there, but only when the document has no unassigned record of its own (those it never pulls along)

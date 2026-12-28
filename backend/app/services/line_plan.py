@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.app.services import calculation_lines as cl
@@ -56,6 +56,8 @@ class LinePlan:
     run_id: str | None = None
     read_documents: tuple[str, ...] = ()
     dismissed: tuple[str, ...] = ()
+    # Level 2s that keep the lines they had before the Company-wide default (``services/lines_before_0062``)
+    kept: frozenset[str] = frozenset()
 
     def lines_for(self, category: str, level2: str) -> tuple[PlannedLine, ...]:
         return self.levels.get(cl.level2_id(category, level2), ())
@@ -154,6 +156,12 @@ def _scalar(value: Any) -> str | None:
 
 
 def read_plan(settings: Any) -> LinePlan:
+    stored = settings.get("linesBefore0062") if isinstance(settings, dict) else None
+    kept = frozenset(k for k in stored if isinstance(k, str)) if isinstance(stored, list) else frozenset()
+    return replace(_read_plan(settings), kept=kept)
+
+
+def _read_plan(settings: Any) -> LinePlan:
     """The stored plan. Never raises: what fails a check is left out. A plan over the size cap keeps only when and
     which run it was, so it is never taken for a plan that has not run."""
 

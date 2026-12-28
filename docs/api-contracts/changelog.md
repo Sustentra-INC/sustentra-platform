@@ -1,5 +1,11 @@
 # Changelog
 
+## Existing engagements keep the lines that hold reviewer work (PRO-97, 27 Dec 2026)
+
+- Migration 0062 writes `settings.linesBefore0062` (a list of `<category>:<level2>`) on each existing engagement that has reviewer work: a company figure, a factor-source pick, a line decision, a sign-off, note, finding or request naming a line, a line a reviewer made or deleted, a chosen placement or facility, or an accepted or edited value (the fuel of that document). Server-owned: a settings save keeps it and cannot write it.
+- A Level 2 listed there keeps its lines (per facility or per vehicle group), so its keys, figures, counts and sign-offs do not change. A later line suggestion splits it like any other. Every other Level 2 has its Company-wide line.
+- Nothing saved is rewritten (this replaces the earlier plan to move saved document placements onto the company line).
+
 ## Two narrow cases after the second review (PRO-97, 27 Dec 2026)
 
 - A company-wide electricity line whose consumption, a 0% facility with no grid region included, adds up to 0 or less shows the `negative_activity_total` item instead of failing the recalculation. A market-based figure that cannot be calculated is an open item, never an error.
@@ -12,7 +18,7 @@
 - **Split Level 2s:** a facility line takes the records placed on its facility; a named line takes the records that name one of its members. A record that no line, or more than one, names is in Unassigned supporting evidence.
 - **Figures:** a record with no known facility, or a vehicle record no group uses, was in General or left out; it now counts on the company line (and so falls under its category's lock).
 - **Mobile lines on a facility** give their fuel type again.
-- **Migration `0062_company_wide_lines`:** saved document moves that name an old facility line now name the company line (the old moves are kept in `before0062`); `workpaper_items` takes the kind `line_plan`. Migrate, then swap containers. Sign-offs that depend on a rewritten document become stale.
+- **Migration `0062_company_wide_lines`:** `workpaper_items` takes the kind `line_plan`, and existing engagements keep their reviewer work (entry above). Migrate, then swap containers.
 
 ## Second fixes after review (PRO-97, 27 Dec 2026)
 

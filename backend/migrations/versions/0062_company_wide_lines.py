@@ -1,18 +1,13 @@
-"""PRO-97: the system calculation lines of a fuel or energy type become one Company-wide line.
+"""PRO-97: the default calculation line of a fuel or energy type becomes one Company-wide line.
 
 1. ``workpaper_items`` takes a new kind, ``line_plan`` (what Sustentra's AI read about the company's split: locations,
    stated totals and the check; settings are returned by GET engagement, so they cannot hold it).
-2. A reviewer's document moves (``placements`` of a ``document`` item) that name an old system facility line now name
-   that Level 2's company line. Without this the documents would fall to Unassigned supporting evidence and stop
-   counting. Lines a reviewer made, lines of a stored plan, Setup vehicle group lines (they stay while Setup has the
-   groups) and the lines still listed per facility (biogenic burned on site, steam, heat, cooling) are left as they are.
-   The note of who put the document there is kept and marked as that person's pick, so a fuel type a single-fuel line
-   gave the record is not lost. A move out of a General or unassigned folder is marked so that it still applies once
-   the record has its company line.
+2. An existing engagement keeps the lines of every Level 2 that holds reviewer work: its Level 2s are written to
+   ``settings.linesBefore0062`` (``services/lines_before_0062`` says what counts as work). Nothing a reviewer saved is
+   rewritten, so no key, figure or sign-off moves. Level 2s with no work have the Company-wide line.
 
-Nothing is deleted: the earlier moves are kept beside the new ones (``before0062``). The downgrade puts them back where
-the document has not been moved since, and is refused while any ``line_plan`` row exists. Deploy order is migrate, then
-swap containers. Sign-offs that depend on a rewritten document become stale, since its figures may change.
+The downgrade removes the setting and the kind, and is refused while any ``line_plan`` row exists. Running the upgrade
+again writes nothing where the setting is already there. Deploy order is migrate, then swap containers.
 
 Revision ID: 0062_company_wide_lines
 Revises: 0061_ai_read_progress_ai_first
@@ -22,7 +17,10 @@ Create Date: 2026-12-27
 from __future__ import annotations
 
 import json
+import sys
+from collections import defaultdict
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
@@ -37,126 +35,79 @@ depends_on: str | Sequence[str] | None = None
 OLD_KINDS = ("ask", "finding", "examination", "document", "methodology", "calc_line", "consolidation_map",
              "quality_resolution")
 NEW_KINDS = (*OLD_KINDS, "line_plan")
-BEFORE = "before0062"
-# anchors that are no facility's: a named line, a group of the company's split, a Setup vehicle group
-_NOT_SYSTEM = ("own-", "custom-", "country-", "entity-", "grid-", "vgrp-", "vg-", "vgid-")
-
-
-def company_key(key: str, kept: set[str], planned: set[str]) -> str:
-    """The company line an old system line's documents go to, or ``key`` when it is not one. Frozen here: a migration
-    must not change when the app does."""
-
-    parts = key.split(":")
-    if len(parts) != 4:
-        return key
-    scope, category, level2, anchor = parts
-    if key in kept or anchor == "company" or anchor.startswith(_NOT_SYSTEM) or f"{category}:{level2}" in planned:
-        return key
-    if category == "purchased_energy":
-        if level2 != "electricity":
-            return key
-    elif category not in ("stationary", "mobile", "fugitive", "process"):  # biogenic stays per facility
-        return key
-    return f"{scope}:{category}:{level2}:company"
-
-
-def kept_and_planned(settings: Any) -> tuple[set[str], set[str]]:
-    """The keys of the reviewers' own lines (made or deleted), and the Level 2s a stored plan splits."""
-
-    settings = settings if isinstance(settings, dict) else {}
-    lines = settings.get("evidenceLines")
-    kept = {str(line.get("key")) for line in lines if isinstance(line, dict)} if isinstance(lines, list) else set()
-    retired = settings.get("retiredLineKeys")
-    kept |= {key for key in retired if isinstance(key, str)} if isinstance(retired, list) else set()
-    plan = settings.get("calculationLines")
-    levels = plan.get("levels") if isinstance(plan, dict) else None
-    return kept, set(levels) if isinstance(levels, dict) else set()
-
-
-def rewritten(payload: dict[str, Any], kept: set[str], planned: set[str]) -> dict[str, Any] | None:
-    """A document item's payload with its moves on the new keys; None when no move names an old system line."""
-
-    moves = payload.get("placements")
-    if not isinstance(moves, list):
-        return None
-    new: list[Any] = []
-    picked: list[str] = []
-    changed = False
-    for move in moves:
-        source, target = (move.get("from"), move.get("to")) if isinstance(move, dict) else (None, None)
-        if not isinstance(source, str) or not isinstance(target, str):
-            new.append(move)
-            continue
-        source_now, target_now = company_key(source, kept, planned), company_key(target, kept, planned)
-        no_line = source == "supporting:unassigned" or source.endswith(":general")
-        if no_line:
-            move = {**move, "fromNoLine": True}
-        changed = changed or no_line or (source_now, target_now) != (source, target)
-        if target_now != target:
-            picked.append(target_now)
-        if source_now != target_now or source == target:
-            new.append({**move, "from": source_now, "to": target_now})
-    if not changed:
-        return None
-    noted = payload.get("placedOn")
-    notes = {company_key(str(key), kept, planned): note
-             for key, note in (noted.items() if isinstance(noted, dict) else [])}
-    for key in picked:  # the person put it on this line, also where the line is now the one the system would choose
-        notes[key] = {**(notes[key] if isinstance(notes.get(key), dict) else {}), "picked": True}
-    if not new and picked:  # an empty chain reads as "placed by the system": one move in place keeps the pick
-        new = [{"from": picked[-1], "to": picked[-1]}]
-    out = {**payload, "placements": new, BEFORE: {
-        "placements": moves, "placedOn": noted, "wrote": new}}
-    if notes:
-        out["placedOn"] = notes
-    return out
+SETTING = "linesBefore0062"
 
 
 def _check(kinds: Sequence[str]) -> str:
     return "kind IN (" + ", ".join(f"'{k}'" for k in kinds) + ")"
 
 
-def _rows(where: str) -> Any:
-    return op.get_bind().execute(sa.text(
-        "SELECT w.id, w.payload, e.settings FROM workpaper_items w JOIN engagements e ON e.id = w.engagement_id "
-        f"WHERE w.kind = 'document' AND {where}")).all()
+def _query(sql: str, **params: Any) -> list[Any]:
+    return list(op.get_bind().execute(sa.text(sql), params).all())
 
 
-def _save(item_id: Any, payload: dict[str, Any]) -> None:
-    op.get_bind().execute(sa.text("UPDATE workpaper_items SET payload = CAST(:payload AS jsonb) WHERE id = :id"),
-                          {"payload": json.dumps(payload), "id": item_id})
+def _by_document(table: str, ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    found: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for document_id, record in _query(
+            f"SELECT document_id, record FROM {table} WHERE document_id = ANY(:ids) ORDER BY seq", ids=ids):
+        found[document_id].append(record)
+    return found
+
+
+def _kept(engagement_id: Any, settings: dict[str, Any], company: str | None, ref: Any) -> list[str]:
+    # imported here so that a database with no engagement never loads the app
+    from backend.app.services import lines_before_0062
+
+    eid = str(engagement_id)
+    items = _query("SELECT kind, item_key, payload FROM workpaper_items WHERE engagement_id = CAST(:e AS uuid)", e=eid)
+    # (a calculation-line stream holding only a suggestion is no person's work: nobody decided anything on it)
+    work: list[Any] = [[key, payload] for kind, key, payload in items
+                       if kind != "calc_line" or (payload.get("record") or {}).get("decision")
+                       or (payload.get("record") or {}).get("history")]
+    for table in ("engagement_comments", "engagement_signoffs"):
+        work += [row[0] for row in _query(f"SELECT target_key FROM {table} WHERE engagement_id = CAST(:e AS uuid)", e=eid)]
+    decisions = {key: payload for kind, key, payload in items if kind == "document"}
+    documents = [(row[0], row[1]) for row in _query(
+        "SELECT document_id, record FROM s1_documents WHERE engagement_id = :e ORDER BY seq", e=eid)]
+    ids = [document_id for document_id, _ in documents]
+    results, reviews = _by_document("s1_extraction_results", ids), _by_document("s1_review_decisions", ids)
+    return lines_before_0062.levels_of_work(
+        settings, work, [(record, results[i], reviews[i], decisions.get(i)) for i, record in documents], ref, company)
 
 
 def upgrade() -> None:
-    op.execute("LOCK TABLE workpaper_items IN EXCLUSIVE MODE")  # no save from the old app lands between read and write
     op.drop_constraint("ck_workpaper_items_kind", "workpaper_items", type_="check")
     op.create_check_constraint("ck_workpaper_items_kind", "workpaper_items", _check(NEW_KINDS))
     # FORCE ROW LEVEL SECURITY applies to the owner too: without the provider flag no row would be seen.
     op.execute("SELECT set_config('app.is_provider', 'true', true)")
-    for item_id, payload, settings in _rows("jsonb_typeof(w.payload -> 'placements') = 'array'"):
-        found = rewritten(payload, *kept_and_planned(settings))
-        if found is not None:
-            _save(item_id, found)
+    engagements = _query("SELECT id, settings, client_name FROM engagements "
+                         f"WHERE NOT jsonb_exists(coalesce(settings, '{{}}'::jsonb), '{SETTING}')")
+    if engagements:
+        # the deploy runs alembic from backend/, so the directory holding the ``backend`` package is not on the path
+        root = str(Path(__file__).resolve().parents[3])
+        if root not in sys.path:
+            sys.path.append(root)
+        from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+
+        ref = default_emission_factor_reference()
+        for engagement_id, settings, company in engagements:
+            kept = _kept(engagement_id, settings or {}, company, ref)
+            if kept:
+                op.get_bind().execute(sa.text(
+                    f"UPDATE engagements SET settings = coalesce(settings, '{{}}'::jsonb) || "
+                    f"jsonb_build_object('{SETTING}', CAST(:kept AS jsonb)) WHERE id = :id"),
+                    {"kept": json.dumps(kept), "id": engagement_id})
     op.execute("SELECT set_config('app.is_provider', '', true)")
 
 
 def downgrade() -> None:
-    op.execute("LOCK TABLE workpaper_items IN EXCLUSIVE MODE")
     op.execute("SELECT set_config('app.is_provider', 'true', true)")
     found = op.get_bind().exec_driver_sql("SELECT count(*) FROM workpaper_items WHERE kind = 'line_plan'").scalar_one()
     if found:
         raise RuntimeError(
             f"Refusing to downgrade 0062_company_wide_lines: {found} line_plan row(s) exist in workpaper_items and the "
             "older schema cannot hold them. Export or remove them deliberately first.")
-    for item_id, payload, _settings in _rows(f"w.payload -> '{BEFORE}' IS NOT NULL"):
-        before = payload.pop(BEFORE)
-        if payload.get("placements") == before["wrote"]:  # not moved since: put the earlier moves back
-            payload["placements"] = before["placements"]
-            if before["placedOn"] is None:
-                payload.pop("placedOn", None)
-            else:
-                payload["placedOn"] = before["placedOn"]
-        _save(item_id, payload)
+    op.execute(f"UPDATE engagements SET settings = settings - '{SETTING}' WHERE jsonb_exists(settings, '{SETTING}')")
     op.execute("SELECT set_config('app.is_provider', '', true)")
     op.drop_constraint("ck_workpaper_items_kind", "workpaper_items", type_="check")
     op.create_check_constraint("ck_workpaper_items_kind", "workpaper_items", _check(OLD_KINDS))

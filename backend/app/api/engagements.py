@@ -91,11 +91,13 @@ SETTINGS_KEYS = frozenset(
         # PRO-97: the keys of deleted lines a reviewer had named, so none is given out again. Written only by the
         # Evidence actions.
         "retiredLineKeys",
+        # PRO-97: the Level 2s of an existing engagement that keep their lines. Written only by migration 0062.
+        "linesBefore0062",
     }
 )
 # Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories",
-                         "facilityShares", "facilityList", "calculationLines", "retiredLineKeys")
+                         "facilityShares", "facilityList", "calculationLines", "retiredLineKeys", "linesBefore0062")
 MAX_SETTINGS_BYTES = 64 * 1024
 # PRO-121: the facility list and the reviewer's edits of the suggested one each have their own cap, apart from the 64 KB.
 FACILITY_SETTINGS = ("facilities", facility_list.DRAFT_KEY)
