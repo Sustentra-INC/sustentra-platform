@@ -155,6 +155,7 @@ export interface RecalcNeedsInput {
     | "refrigerant_gwp"
     | "refrigerant_gwp_not_used"
     | "vehicle_group"
+    | "vehicle_data"
     | "refrigerant_record"
     | "steam_heat_content"
     | "thermal_type"
@@ -1114,7 +1115,7 @@ export const FLAG_NOTE: Record<string, string> = {
   ch4_n2o_need_vehicle_groups:
     "No usable vehicle group, so CH₄ and N₂O are not calculated.",
   ch4_n2o_need_vehicle_data:
-    "A record lacks its vehicle data, so its CH₄ and N₂O are not included.",
+    "CH₄ and N₂O are not calculated for some records.",
   model_year_newer_than_table:
     "A vehicle newer than the EPA table's latest model year uses that latest year's factor.",
   model_year_older_than_table:
@@ -1559,7 +1560,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       const vehicles = category.flags.includes("ch4_n2o_need_vehicle_groups")
         ? " CH4 and N2O are not included for every fuel: no usable vehicle group."
         : category.flags.includes("ch4_n2o_need_vehicle_data")
-          ? " CH4 and N2O need each record's vehicle data (type, model year, distance), so some are not included."
+          ? " CH4 and N2O are not calculated for some records."
           : "";
       rules.push({
         ruleId,

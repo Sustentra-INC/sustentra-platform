@@ -201,10 +201,16 @@ const ZERO_REASON: Partial<Record<MissingReason, string>> = {
 const GAP_WORDS: Partial<Record<MissingReason, string>> = {
   vehicle_groups_missing:
     "CH₄ and N₂O are not calculated: no usable vehicle group",
-  vehicle_data_missing:
-    "CH₄ and N₂O are missing for records without their vehicle data (vehicle type, model year, distance)",
   gas_split_unknown: "a refrigerant's gases are not known, so its split into the seven gases is open",
 };
+
+/** PRO-97: what is missing is named only where every vehicle open item is a record without its data; a total that was
+ * changed, or a line from before the update, has no CH₄ or N₂O although its records have the data. */
+function vehicleDataWords(asks: Recalculation["needs_input"]): string {
+  const open = asks.filter((a) => a.kind === "vehicle_data");
+  const lacking = open.length > 0 && open.every((a) => !/:(changed_total|earlier_lines)$/.test(a.key ?? ""));
+  return `CH₄ and N₂O are not calculated for some records${lacking ? " without their vehicle data (vehicle type, model year, distance)" : ""}`;
+}
 
 function listed(items: string[], max = 3): string {
   const unique = Array.from(new Set(items));
@@ -230,7 +236,7 @@ function openItems(result: Recalculation, sources: RollupSourceKey[]): string[] 
   return [
     awaiting.length ? `${awaiting.length} ${awaiting.length === 1 ? "record" : "records"} awaiting review (${listed(awaiting.map((a) => a.record))})` : "",
     ...asks.map((a) => (a.message ?? "").replace(/\.$/, "")),
-    ...gaps.map((g) => GAP_WORDS[g.gap] ?? g.gap.replace(/_/g, " ")),
+    ...gaps.map((g) => (g.gap === "vehicle_data_missing" ? vehicleDataWords(asks) : GAP_WORDS[g.gap] ?? g.gap.replace(/_/g, " "))),
   ].filter(Boolean);
 }
 

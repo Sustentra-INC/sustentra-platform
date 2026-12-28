@@ -38,4 +38,24 @@ describe("where a missing input is entered now", () => {
     expect(all.includes("Unit to confirm")).toBe(true);
     expect(all.match(/.{60}Recalculation inputs.{20}/g)).toBeNull();
   });
+
+  it("says why CH₄ and N₂O are missing only where every vehicle open item is a record without its data (PRO-97)", () => {
+    const words = (...keys: string[]) => {
+      const r = base();
+      r.rollup!.categories.mobile_combustion!.gaps = [{ gap: "vehicle_data_missing", gases: ["CH4", "N2O"], affects_total: true }] as
+        NonNullable<typeof r.rollup>["categories"]["mobile_combustion"] extends { gaps: infer G } | undefined ? G : never;
+      r.rollup!.nodes.scope1_total.status = "partial";
+      r.needs_input = keys.map((key) => ({ kind: "vehicle_data", key, category: "mobile_combustion", message: "Open." })) as typeof r.needs_input;
+      return JSON.stringify([liveResultsFromRecalculation(r), recalculationRows(r)]);
+    };
+    const neutral = "CH₄ and N₂O are not calculated for some records";
+    const listed = `${neutral} without their vehicle data (vehicle type, model year, distance)`;
+    expect(words("vehicle_data:diesel")).toContain(listed);
+    for (const keys of [["vehicle_data:diesel:changed_total"], ["vehicle_data:diesel:earlier_lines"],
+      ["vehicle_data:diesel", "vehicle_data:gasoline:changed_total"], []]) {
+      expect(words(...keys)).toContain(neutral);
+      expect(words(...keys)).not.toContain("without their vehicle data");
+    }
+    for (const note of [FLAG_NOTE.ch4_n2o_need_vehicle_data]) expect(note).toBe(`${neutral}.`);
+  });
 });
