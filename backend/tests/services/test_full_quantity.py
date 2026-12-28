@@ -5,6 +5,7 @@ screen. Expected values are worked by hand. Reporting period 2025-01-01 to 2025-
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,11 +138,12 @@ def test_a_sign_off_made_under_other_counting_rules_reads_changed_since_signing(
            "rules": so.CALCULATION_RULES_VERSION}
     signed = {"action": "signed", "target_type": "page", "target_key": "verification", "role": "reviewer", "name": "A",
               "initials": "A", "user_id": "u", "at": "t", "basis": {**now, "rules": "2026-12-09-period-share"}}
-    state = so._state(signed, now)
+    user = SimpleNamespace(id="u")
+    state = so._state([signed], now, user)
     assert state["stale"] is True and state["stale_parts"] == ["rules"] and state["stale_reason"] == "calculation rules"
-    assert so._state({**signed, "basis": now}, now)["stale"] is False
+    assert so._state([{**signed, "basis": now}], now, user)["stale"] is False
     # the methodology page does not depend on the counting rules
-    assert so._state({**signed, "target_key": "methodology_review"}, now)["stale"] is False
+    assert so._state([{**signed, "target_key": "methodology_review"}], now, user)["stale"] is False
 
 
 # --- a rejected service period is no service period, on every screen ------------------------------------------------
