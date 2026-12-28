@@ -118,7 +118,7 @@ def test_an_engagement_that_accepted_a_retired_source_still_calculates_on_it() -
     ("DESNZ UK conversion factors, October 2024", "", None),
     ("2025 GHG Emission Factors Hub", "", HUB25),
     ("EPA Hub 2025", "", HUB25),
-    ("EPA Hub 2025 (eGRID2023 rates)", "", None),  # eGRID beside the Hub is not a second source, but two years: not guessed
+    ("EPA Hub 2025 (eGRID2023 rates)", "", HUB25),  # eGRID describes the Hub, and its year is its own
     ("EPA Hub 2025 and DEFRA 2026", "", None),  # two sources: ambiguous
     ("Green-e and DESNZ", "", None),
     ("EPA GHG Emission Factors Hub", "2024", HUB24),  # as before
