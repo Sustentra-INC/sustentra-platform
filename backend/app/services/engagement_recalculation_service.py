@@ -116,9 +116,9 @@ NOT_ON_A_LINE_WHY = {
     "no_calculation_line": "no calculation line exists for it yet",
     "no_vehicle_group": "the document is not on a calculation line",
     "fuel_shared_by_vehicle_groups": "the document is not on a calculation line",
-    "facility_not_in_setup": "its facility is not in Setup",
-    "identifier_on_several_facilities": "the account or meter number is listed on more than one Setup facility",
-    "facility_ambiguous": "more than one Setup facility matches the name or address",
+    "facility_not_in_setup": "its facility is not in Methodology review",
+    "identifier_on_several_facilities": "the account or meter number is listed on more than one listed facility",
+    "facility_ambiguous": "more than one listed facility matches the name or address",
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
     "row_names_other_facility": "the whole document was placed on one facility, but the row names another",
 }
@@ -129,9 +129,9 @@ NOT_ON_A_LINE_HINT = {
     "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
     "no_vehicle_group": "Place {them} in Supporting documents.",
     "fuel_shared_by_vehicle_groups": "Place {them} in Supporting documents.",
-    "facility_not_in_setup": "Add {it} in Setup.",
+    "facility_not_in_setup": "Add {it} in Methodology review.",
     "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number is on "
-                                        "more than one facility in Setup).",
+                                        "more than one facility in Methodology review).",
     "facility_ambiguous": "Choose the facility in Supporting documents.",
     "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
     "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row names, "
@@ -151,7 +151,7 @@ def not_on_a_line_hint(reason: str, count: int) -> str:
 
 
 def _why_not_on_a_line(reason: str, names: Sequence[str] | None) -> str:
-    """Why, with the names behind it: "Reno Depot is not in Setup"."""
+    """Why, with the names behind it: "Reno Depot is not in Methodology review"."""
 
     said = [n if len(n) <= 80 else f"{n[:79].rstrip()}…" for n in names or [] if n]
     if not said:
@@ -159,7 +159,7 @@ def _why_not_on_a_line(reason: str, names: Sequence[str] | None) -> str:
     more = f" and {len(said) - 5} more" if len(said) > 5 else ""
     if reason == "facility_not_in_setup" and "" not in (names or []):  # each of the records gives a name
         listed = ", ".join(said[:5]) + more if more else " and ".join([", ".join(said[:-1]), said[-1]] if said[1:] else said)
-        return f"{listed} {'is' if len(said) == 1 else 'are'} not in Setup"
+        return f"{listed} {'is' if len(said) == 1 else 'are'} not in Methodology review"
     return f"{NOT_ON_A_LINE_WHY[reason]} ({', '.join(said[:5])}{more})"
 
 
