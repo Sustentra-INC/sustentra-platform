@@ -7,6 +7,10 @@ No migration, no new route, field or text. A record with no hand-added line unde
 - `POST …/record/accept`: a line added under a label the document type reads ("Facility or site name", "Meter number", …) now writes that field's review decision, so the calculation and the Evidence tree use it. See `supporting-documents.md`.
 - A record accepted before this has no such decision: Undo accept and Accept again.
 
+## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
+
+The calculation rules version is now `2026-12-28-egrid-and-green-e`. Verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.
+
 ## The 2025 Green-e residual mix is loaded (PRO-154, 28 Dec 2026)
 
 No migration, no new route, field or flag. **No figure moves for an engagement that has not accepted Green-e**, and no company wording names a different source than before.
