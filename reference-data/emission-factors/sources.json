@@ -19,10 +19,10 @@
     {
       "id": "green_e_residual_mix_2025",
       "name": "2025 Green-e Residual Mix Emissions Rates (2023 Data)",
-      "available": false,
+      "available": true,
       "retired": false,
       "default": false,
-      "data_file": null,
+      "data_file": "green_e_residual_mix_2025.json",
       "citation": "Green-e Residual Mix Emissions Rates, 2025 edition (2023 data)",
       "short_citation": "2025",
       "files": [

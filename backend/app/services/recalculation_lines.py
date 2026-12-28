@@ -470,7 +470,7 @@ class _Builder:
         if len(supplying) < 2 and self.line_pin(bucket) is None:
             return None
         options = []
-        for source_id in ef_source.SOURCE_IDS:
+        for source_id in ef_source.LINE_SOURCE_IDS:
             if scope == "s1" and source_id not in accepted \
                     and not any(source_supplies(source_id, t) for t in ef_source.SCOPE_TABLES[scope]):
                 continue  # a source of grid electricity only (eGRID2023) is no option for a fuel line

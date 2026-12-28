@@ -40,6 +40,9 @@ from backend.app.services import workpaper_item_service
 
 KIND = "methodology"
 SOURCE_IDS: tuple[str, ...] = tuple(SOURCE_PATHS)  # the sources whose values are loaded (retired ones included)
+# The loaded sources a calculation line can be calculated on. A residual mix (Green-e) is no line's source: it is read by
+# market-based electricity only, and only when accepted.
+LINE_SOURCE_IDS: tuple[str, ...] = tuple(s for s in SOURCE_IDS if source_catalog()[s]["supplies"] != ["electricity_residual"])
 # The sources a list offers (a scope's, a line's): loaded and not retired. The ids a stored decision may name are
 # ``KNOWN_SOURCE_IDS`` (they also hold the retired ones and those not loaded yet).
 OFFERED_IDS: tuple[str, ...] = OFFERED_SOURCE_IDS
@@ -92,7 +95,8 @@ _FAMILY_SOURCE = {"egrid": EGRID, "green_e": GREEN_E, "uk": UK_GOV}  # the famil
 def _families(text: str) -> set[str]:
     """Which families of source the text names, for the mapping: ``cfr``, ``hub``, ``egrid``, ``green_e``, ``uk``. Only a
     source whose values are loaded can make text ambiguous: a mention of a family that is not loaded yet beside a
-    loaded one is ignored, so text that mapped before still maps the same. An eGRID mention beside the Hub or Green-e
+    loaded one is ignored, so text that mapped before still maps the same, and so is a residual mix mention beside
+    another source. An eGRID mention beside the Hub or Green-e
     is not another source (both describe themselves by it)."""
 
     found = set()
@@ -107,6 +111,8 @@ def _families(text: str) -> set[str]:
     if _EGRID.search(text) and not found & {"hub", "green_e"}:
         found.add("egrid")
     loaded = {f for f in found if f not in _FAMILY_SOURCE or is_available(_FAMILY_SOURCE[f])}
+    if len(found) > 1:
+        loaded.discard("green_e")  # a residual mix beside another source supplies another table: it does not compete
     return loaded or found
 
 
@@ -119,7 +125,7 @@ def names_several(database: Any, edition: Any = None) -> bool:
 
 def normalise(database: Any, edition: Any = None) -> str | None:
     """The source id a Methodology row's free text names, or None when it names none of the listed sources, or more than
-    one. The id may be one that is not loaded yet (the Green-e residual mix, the DESNZ conversion factors):
+    one. The id may be one that is not loaded yet (the DESNZ conversion factors):
     ``scope_choice`` never uses such a source for a number.
 
     "40 CFR Part 98 Subpart C" is Subpart C whatever the year. The EPA Hub is read by its edition year: 2025 or 2024; any
@@ -247,7 +253,8 @@ def _table_source(accepted: list[str], table: str, scope: str) -> dict[str, Any]
     that has no such table competes for nothing; when none supplies it, a single accepted source still names the table
     (the calculation reports the missing table). Several: the reviewer picks on the line. Not loaded: nothing."""
 
-    supplying = [s for s in accepted if source_supplies(s, table)] or accepted
+    competing = [s for s in accepted if source_catalog()[s]["supplies"] != ["electricity_residual"]] or accepted
+    supplying = [s for s in competing if source_supplies(s, table)] or competing
     if len(supplying) != 1:
         return {"source_id": None, "origin": "methodology", "flag": SEVERAL, "message": several_message(scope)}
     if not is_available(supplying[0]):
@@ -362,7 +369,7 @@ def line_override(records: Mapping[str, Mapping[str, Any]] | None) -> str | None
     if not isinstance(decision, Mapping) or decision.get("status") not in ("accepted", "edited"):
         return None
     value = decision.get("value")
-    if not isinstance(value, str) or value not in SOURCE_IDS or not str(decision.get("reason") or "").strip():
+    if not isinstance(value, str) or value not in LINE_SOURCE_IDS or not str(decision.get("reason") or "").strip():
         return None
     return value
 

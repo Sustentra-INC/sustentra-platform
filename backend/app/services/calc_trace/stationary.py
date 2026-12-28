@@ -168,12 +168,12 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
         return None
     unit = str(to_unit or info.get("unit") or "MMBtu")
     options = []
-    for source_id in sources.SOURCE_IDS:
+    for source_id in sources.LINE_SOURCE_IDS:
         if not sources.source_supplies(source_id, "stationary") and source_id not in info.get("accepted", ()):
             continue  # a source of grid electricity only (eGRID2023) is no option for a fuel line
         found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
         why, code = found.why, None if found.available else sources.reason_of(found.missing)
-        if source_id not in info.get("accepted", sources.SOURCE_IDS):  # only an accepted source can be picked
+        if source_id not in info.get("accepted", sources.LINE_SOURCE_IDS):  # only an accepted source can be picked
             found = sources.Availability(False)
             why, code = sources.not_accepted_why(source_id), sources.NOT_ACCEPTED_FLAG
         options.append(ChoiceOption(

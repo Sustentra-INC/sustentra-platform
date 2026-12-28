@@ -57,17 +57,16 @@ def test_the_hub_workbook_digest_in_the_list_is_the_committed_workbook() -> None
     assert xlsx["sha256"] == hashlib.sha256(committed.read_bytes()).hexdigest()
 
 
-def test_the_hub_and_egrid_are_available_and_the_rest_list_the_tables_they_will_supply() -> None:
+def test_the_hub_egrid_and_green_e_are_available_and_desnz_lists_the_tables_it_will_supply() -> None:
     catalog = loader.source_catalog()
     assert {k: v["available"] for k, v in catalog.items() if not v["retired"]} == {
-        HUB25: True, EGRID: True, GREEN_E: False, DESNZ: False}
+        HUB25: True, EGRID: True, GREEN_E: True, DESNZ: False}
     assert catalog[HUB25]["supplies"] == ["stationary", "mobile", "steam_heat", "electricity_location"]
     assert catalog[EGRID]["supplies"] == ["electricity_location"]
     assert catalog[GREEN_E]["supplies"] == ["electricity_residual"]
     assert {"stationary", "steam_heat", "electricity_location"} <= set(catalog[DESNZ]["supplies"])
     assert all(t in loader.TABLES for s in catalog.values() for t in s["supplies"])
-    for source_id in (GREEN_E, DESNZ):
-        assert catalog[source_id]["data_file"] is None  # nothing loaded yet
+    assert catalog[DESNZ]["data_file"] is None  # nothing loaded yet
 
 
 def test_the_list_payload_keeps_a_deprecated_year_and_marks_availability() -> None:
@@ -86,7 +85,7 @@ def test_hub_2024_and_subpart_c_are_retired_still_load_and_are_not_offered() -> 
     assert {s["id"] for s in loader.emission_factor_sources()} == set(NAMES)
     assert loader.emission_factor_source(HUB24).dataset.endswith("Hub 2024")  # still loads
     assert loader.emission_factor_source(CFR).stationary_fuel_types()
-    assert ef_source.OFFERED_IDS == (HUB25, EGRID)
+    assert ef_source.OFFERED_IDS == (HUB25, GREEN_E, EGRID)
     assert HUB24 in ef_source.SOURCE_IDS and CFR in ef_source.SOURCE_IDS
 
 
@@ -159,7 +158,7 @@ def test_a_stored_edition_still_decides_which_source_an_accepted_row_named() -> 
 
 
 # --- an unavailable source never gives a number -----------------------------------------------------------------------
-@pytest.mark.parametrize("database", ["Green-e Residual Mix", "2026 Government GHG Conversion Factors"])
+@pytest.mark.parametrize("database", ["DESNZ", "2026 Government GHG Conversion Factors"])
 def test_a_scope_that_accepted_only_an_unavailable_source_has_no_source_and_says_so(database: str) -> None:
     for scope in ef_source.SCOPES:
         chosen = ef_source.scope_choice({f"{ef_source.ROW_PREFIX[scope]}:a": row({"database": database})}, scope)
@@ -176,7 +175,7 @@ def test_an_explicit_unavailable_source_id_is_never_replaced() -> None:
 
 
 def test_an_unavailable_source_cannot_be_loaded_or_picked_for_a_line() -> None:
-    for source_id in (GREEN_E, DESNZ):
+    for source_id in (DESNZ,):
         with pytest.raises(loader.EmissionFactorNotFoundError, match="not loaded yet"):
             loader.emission_factor_source(source_id)
         assert source_id not in ef_source.SOURCE_IDS and not loader.is_available(source_id)
@@ -218,7 +217,7 @@ def _figures(response: dict[str, Any]) -> Any:
 
 
 def test_accepting_only_listed_but_unloaded_sources_leaves_the_figures_empty() -> None:
-    for database in ("Green-e Residual Mix", "UK Government GHG Conversion Factors"):
+    for database in ("DESNZ", "UK Government GHG Conversion Factors"):
         records = {f"{prefix}:a": row({"database": database}) for prefix in ef_source.ROW_PREFIX.values()}
         response = _recalculate(ef_source.choice_from_records(records))
         assert all(v is None for v in response["scope_totals"].values()), database
@@ -325,14 +324,14 @@ def test_a_stored_row_and_a_read_that_joins_the_year_are_the_same_row() -> None:
 
 
 def test_an_accepted_source_that_is_not_loaded_is_an_open_item_and_flags_the_line() -> None:
-    only = ef_source.choice_from_records({"factor:scope2:a": row({"database": "Green-e Residual Mix"})})
+    only = ef_source.choice_from_records({"factor:scope2:a": row({"database": "DESNZ"})})
     items = ef_source.not_loaded_items(only)
-    assert [i["message"] for i in items] == [f"{NAMES[GREEN_E]} isn't available in Sustentra yet."]
+    assert [i["message"] for i in items] == [f"{NAMES[DESNZ]} isn't available in Sustentra yet."]
     assert ef_source.line_flag(only["s2"]["flag"]) == ef_source.NOT_LOADED_FLAG
     # an unloaded source beside a loaded one is still one of two accepted: the system does not pick the loaded one
-    after = ef_source.choice_from_records({"factor:scope1:a": row({"database": "Green-e Residual Mix"}),
+    after = ef_source.choice_from_records({"factor:scope1:a": row({"database": "DESNZ", "source_id": GREEN_E}),
                                            "factor:scope1:b": row({"database": "EPA Hub 2024"})})
-    assert after["s1"]["tables"]["stationary"]["source_id"] == HUB24  # Green-e has no stationary table
+    assert after["s1"]["tables"]["stationary"]["source_id"] == HUB24  # a residual mix has no stationary table
     assert after["s1"]["origin"] == "methodology"
     response = _recalculate(only)
     assert response["ef_sources"]["open_items"][0]["kind"] == "ef_source_not_loaded"
