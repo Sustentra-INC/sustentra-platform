@@ -333,7 +333,10 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
     heading: str | None = None  # the line directly above, notes aside
     at = 0  # its row
     last = 0
+    explains = _explanation_rows(grid, sheet, inventory)
     for number in grid.rows(sheet):
+        if number in explains:
+            continue
         row = grid.row(sheet, number)
         if last and number > last + 1:
             table = heading = None
@@ -413,12 +416,43 @@ def _plain_line(text: str, inventory: Inventory | None) -> bool:
     return _known_title(text, inventory) and (inventory is not None or not re.search(r"\d", _YEAR.sub("", said)))
 
 
+# "(office only, not a facility)" says what an address is, not what the list is limited to.
+_NOT_A_SITE_ASIDE = re.compile(r"\([^()]*\bnot a (?:facility|site)\b[^()]*\)")
+
+
+def _explanation_rows(grid: Grid, sheet: str, inventory: Inventory | None) -> set[int]:
+    """The plain sentences in one cell under a sheet's last table row, after a blank row: they explain, and are no row of
+    it. A line that could be a facility's (short, no sentence), that speaks of statuses, of what the list is limited to or
+    of another year, is not one. Only when whose list it is is known (never while recognising a file)."""
+
+    found: set[int] = set()
+    if inventory is None:
+        return found
+    numbers = list(grid.rows(sheet))
+    for at in range(len(numbers) - 1, 0, -1):
+        row = grid.row(sheet, numbers[at])
+        said = key_of(row[0].text)
+        meant = _NOT_A_SITE_ASIDE.sub(" ", said)
+        if not (len(row) == 1 and len(said.split()) >= 8 and said.endswith(".") and _SENTENCE.search(said)
+                and not _ABOUT_STATUS.search(meant) and not _LIMITS.search(meant)
+                and set(_YEAR.findall(said)) <= set(inventory.years)):
+            break
+        found.add(numbers[at])
+    if not found:
+        return found
+    first = numbers.index(min(found))
+    under_a_table = first > 0 and min(found) > numbers[first - 1] + 1 and len(grid.row(sheet, numbers[first - 1])) > 1
+    return found if under_a_table else set()
+
+
 def _limited(grid: Grid, inventory: Inventory) -> bool:
     """Whether another sheet or a line anywhere says what the statuses mean or what the file is limited to."""
 
     for sheet in grid.sheets:
         lines = [" ".join(c.text for c in grid.row(sheet, n)) for n in grid.rows(sheet)]
-        if any(len(grid.row(sheet, n)) <= 2 and _LIMITS.search(key_of(line)) for n, line in zip(grid.rows(sheet), lines)):
+        explains = _explanation_rows(grid, sheet, inventory)
+        if any(n not in explains and len(grid.row(sheet, n)) <= 2 and _LIMITS.search(key_of(line))
+               for n, line in zip(grid.rows(sheet), lines)):
             return True
         if _is_text_sheet(grid, sheet) and not all(_plain_line(line, inventory) for line in lines):
             return True
@@ -506,12 +540,14 @@ def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: In
             by = f" {_signed_by(rows[number][0].text)} " if len(rows[number]) == 1 and read.get(number) == HEADER else " "
             if by.strip() and any(by in name or name in by for name in names):
                 del read[number]
+        explains = _explanation_rows(grid, sheet, inventory) if any(s == sheet for s, _ in left_out) else set()
+        read.update({number: HEADER for number in explains})
         if is_list or read or _lists_sites(rows.values(), sheet) or any(
                 len(row) > 1 and any(_ADDRESS_HEADER.search(_label(c.text)) for c in row) for row in rows.values()):
             for number, row in rows.items():
                 out[(sheet, number)] = read.get(number) or [unread_row(", ".join(c.text for c in row), source)]
         # A title that says something we do not know can limit what the statuses are about: then they leave nobody out.
-        unclear = unclear or any(group == HEADER and len(rows[n]) == 1 and not _strict_columns(rows[n])
+        unclear = unclear or any(group == HEADER and n not in explains and len(rows[n]) == 1 and not _strict_columns(rows[n])
                                  and not _is_note(rows[n][0].text, inventory)
                                  and not _plain_line(rows[n][0].text, inventory) for n, group in read.items())
     for group in out.values() if unclear else ():

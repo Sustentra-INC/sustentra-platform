@@ -324,3 +324,29 @@ def test_a_helper_tab_beside_one_activity_sheet_is_no_second_source(
     _, typed, _ = _read(path)
 
     assert typed["primary_canonical_type_id"] != "CT-GHG-WORKBOOK"
+
+
+@pytest.mark.parametrize(("line", "left_out"), [
+    ("Birch Yard is leased to a tenant that runs it. The mailing address (office only, not a facility) is elsewhere.", True),
+    ("Cedar Depot", False),  # could be a facility's own row
+    ("This list is for the site visits of the spring only.", False),
+    ("Status here is what the last visit of the team has found.", False),
+])
+def test_a_plain_explanation_under_the_table_does_not_stop_a_site_being_left_out(
+    tmp_path: Path, line: str, left_out: bool,
+) -> None:
+    path = _workbook(tmp_path / "sites.xlsx", {"Facility List": [
+        ["Example Foundry Inc. Facility List"], [],
+        ["Facility name", "Address", "Status"],
+        ["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+        ["Birch Yard", "40 Birch Lane, Akron, OH 44308", "Out of scope"],
+        [], [line],
+    ]})
+    grid = facility_tables.grid_of(ParserService().parse_document(path, "DOC-1", "RUN-1"))
+    inventory = facility_tables.inventory_of("Example Foundry Inc.", date(2025, 1, 1), date(2025, 12, 31))
+
+    rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory)
+
+    found = {r["name"]: r["excluded"] for r in rows if not r.get("unread")}
+    assert found["Birch Yard"] is left_out and found["Elm Works"] is False
+    assert any(r.get("unread") for r in rows) is not left_out
