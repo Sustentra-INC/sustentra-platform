@@ -1429,7 +1429,7 @@ class EngagementRecalculationService:
         vehicle_data.blank_totals(response, categories)
         response["methodology_gate"] = {**gate.to_dict(), "categories": {
             k: {"reason": rollup.NO_FACTOR if k in lacking else methodology_gate.REASON,
-                "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v)}
+                "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v, gate.unread)}
             for k, v in gated.items()}}
         if gated:
             self._gate_response(response, gated, why_waits, lacking)
@@ -3172,7 +3172,8 @@ class EngagementRecalculationService:
         not recalculated, with the reason, never a 0. The rollup is emptied per scope: every node of a scope with a
         waiting category, and the inventory totals that add that scope; a scope with nothing waiting keeps its figures."""
 
-        text = " ".join(dict.fromkeys(reasons.get(k) or methodology_gate.message(v) for k, v in gated.items()))
+        unread = (response.get("methodology_gate") or {}).get("unread")
+        text = " ".join(dict.fromkeys(reasons.get(k) or methodology_gate.message(v, unread) for k, v in gated.items()))
 
         def code_of(names: tuple[str, ...]) -> str:
             held = [n for n in names if n in gated]
@@ -3282,7 +3283,7 @@ class EngagementRecalculationService:
             source["status"] = methodology_gate.AWAITING_STATUS
             source["reason"] = rollup.NO_FACTOR if all(n in lacking for n in names) else methodology_gate.REASON
             source["message"] = " ".join(dict.fromkeys(reasons[n] for n in names if n in reasons)) \
-                or methodology_gate.message(waiting)
+                or methodology_gate.message(waiting, (response.get("methodology_gate") or {}).get("unread"))
 
     @staticmethod
     def _scope_totals(categories: dict[str, calc.CategoryResult | None]) -> dict[str, Any]:

@@ -186,9 +186,9 @@ def test_a_methodology_choice_that_is_not_confirmed_or_not_mapped_names_no_sourc
     odd = {"factor:scope1:aaa111": {"decision": {"status": "accepted", "value": {
         "database": "DEFRA conversion factors", "edition": "2023"}}}}
     found = ef_source.choice_from_records(odd)["s1"]
-    # accepted, so it is no longer waiting for Accept: from Methodology review, with why it gives no number (flag 65)
-    assert found["source_id"] is None and found["flag"] == ef_source.UNMAPPED and found["origin"] == "methodology"
-    assert {t["source_id"] for t in found["tables"].values()} == {None}
+    assert found["source_id"] is None and found["flag"] == ef_source.UNMAPPED and found["origin"] == "none"
+    # accepted and unreadable: the gate stays closed, and the tables say why (flag 65)
+    assert all(t["message"] for t in found["tables"].values())
     assert found["text"] == "DEFRA conversion factors 2023"  # the company's words stay readable
 
 

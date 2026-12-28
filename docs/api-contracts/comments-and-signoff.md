@@ -35,6 +35,7 @@ Comment object:
   "body": "Check the unit on the March bill.",
   "author_user_id": "5d1c0000-0000-4000-8000-000000000001",
   "author_name": "Jane Doe",
+  "author_initials": "JD",
   "created_at": "2026-11-29T10:00:00Z",
   "edited": false,
   "edited_at": null,
@@ -44,7 +45,7 @@ Comment object:
 }
 ```
 
-`body` is `null` once deleted. `author_user_id` can be `null` if the author was erased.
+`body` is `null` once deleted. `author_user_id` can be `null` if the author was erased. `author_initials` are the initials the engagement's Setup team gives that name, as sign-off stamps have them (`""` when the name has no letter).
 
 ### GET /api/v1/engagements/{engagement_id}/comments  `[live on staging]`
 
