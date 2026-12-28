@@ -446,14 +446,21 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
 
 
 async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[dict[str, Any]]:
-    """The live notes on a section key that is not a box of the page now (the old combined ``scope2`` group): one
-    entry per key, ``{notes_key, notes_count, latest_note_at}``. They are never moved to another box: a note stays
-    on the key it was written under (ruling Q2). Empty when every note sits on a box."""
+    """The live notes the page has no line or box for: on a section key that is not a box now (the old combined
+    ``scope2`` group) and on an entity row, which no screen draws (PRO-4). One entry per key, ``{notes_key,
+    notes_count, latest_note_at}``; an entity row's also has ``target_type`` and ``label``. Notes are never moved: one
+    stays on the key it was written under (ruling Q2). Empty when every note sits on a box."""
+
+    def entry(key: str, n: int) -> dict[str, Any]:
+        latest = getattr(n, "latest", None)
+        return {"notes_key": key, "notes_count": int(n), "latest_note_at": latest.isoformat() if latest else None}
 
     counts = await comment_service.section_note_counts(db, engagement["id"])
-    return [{"notes_key": key, "notes_count": int(n),
-             "latest_note_at": getattr(n, "latest").isoformat() if getattr(n, "latest", None) is not None else None}
-            for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
+    out = [entry(key, n) for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
+    entities = await comment_service.entity_note_counts(db, engagement["id"])
+    out += [{**entry(key, n), "target_type": "methodology_field",
+             "label": f"{rules.BOX_LABELS['boundary']} › Entity"} for key, n in sorted(entities.items())]
+    return out
 
 
 # (document id, content hash, whose inventory, whether it is the facility list) -> the facility rows of a workbook, so a page load parses each file once.
@@ -593,7 +600,7 @@ async def get_methodology_review(
         # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
         "ef_sources": ef_source.choice_from_records(stored),
         # PRO-20: the Organizational boundary box's share column (one row per facility) and the list's one Accept
-        "facility_shares": await _facility_shares(db, engagement, stored),
+        "facility_shares": await _facility_shares(db, engagement, stored, suggestion),
         # PRO-121: the company's facility list as its documents give it, and whether it waits for Accept
         "facility_list": facility_list.view(suggestion, engagement.get("settings")),
         "ai": await ai_status(db, engagement, user),
@@ -693,12 +700,17 @@ async def reveal_field(
     return {"field_id": field_id, "shown": True}
 
 
-async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any]) -> dict[str, Any]:
+async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored: dict[str, Any],
+                           suggestion: dict[str, Any]) -> dict[str, Any]:
     basis = consolidation_basis.basis_from_records(stored)
     if basis is not None:  # the mapping feeds the pre-PRO-20 carry-over of an entity's equity %
         from backend.app.services import consolidation_mapping
         basis["mapping"] = await consolidation_mapping.current(db, engagement["id"])
-    return consolidation_basis.list_view((basis or {}).get("approach"), engagement.get("settings"), basis)
+    approach, settings = (basis or {}).get("approach"), engagement.get("settings") or {}
+    shown = (facility_list.waiting(suggestion, settings)[0]  # the list the box shows
+             if facility_list.state_of(suggestion, settings) == "pending" else settings.get("facilities"))
+    return {**consolidation_basis.list_view(approach, settings, basis),
+            "carried": consolidation_basis.carried_shares(approach, shown, basis)}
 
 
 def _list_changed() -> HTTPException:
@@ -784,6 +796,7 @@ async def accept_facility_shares(
         ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
         metadata={"approach": approach, "facilities": len(record["shares"])})  # ids and counts only, never a share
     return {**consolidation_basis.list_view(approach, settings, basis),
+            "carried": consolidation_basis.carried_shares(approach, settings.get("facilities"), basis),
             "facilities": settings.get("facilities") or [],
             "accepted_list": settings.get(facility_list.ACCEPTED_KEY),
             "recalculation": settings.get("recalculation") or {},  # its inputs by facility follow the list

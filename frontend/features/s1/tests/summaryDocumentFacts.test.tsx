@@ -217,3 +217,17 @@ describe("the summary document highlight state of an edit", () => {
     expect(reviewState(null)).toBe("to_review");
   });
 });
+
+describe("an entity row on a summary document (PRO-4)", () => {
+  it("is offered nowhere: no row, no highlight", async () => {
+    const data = review();
+    data.catalog.push({ group_label: "x", user_added: false, field_id: "entity:aaaa1111", group: "boundary", label: "Entity", kind: "entity" } as never);
+    data.fields.push({ field_id: "entity:aaaa1111", user_added: true, suggestion: sug("Larkspur Ltd", "Larkspur Ltd is 40% owned.", 2), decision: null, history: [] } as never);
+    mock.review = data;
+    mock.locations = [loc("consolidation_approach", 2, true), loc("entity:aaaa1111", 2, true)];
+    open();
+    await screen.findByText("Consolidation approach");
+    expect(screen.queryByText("Entity")).toBeNull();
+    expect(screen.getByTestId("marks")).not.toHaveTextContent("entity:aaaa1111");
+  });
+});

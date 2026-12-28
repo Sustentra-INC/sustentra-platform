@@ -143,6 +143,8 @@ export function FacilitiesEditor({
     onChange(pending ? { ...engagement, facilityDraft: { signature: list.signature, facilities: next, removed: gone } } : { ...engagement, facilities: next });
   // The new facility's name field takes the cursor.
   const [added, setAdded] = useState<string | null>(null);
+  // A share box the reviewer has emptied stays empty while they are in it; then a carried share shows again (it counts).
+  const [emptied, setEmptied] = useState<string | null>(null);
   const addFacility = () => {
     const facilityId = newFacilityId();
     setAdded(facilityId);
@@ -234,8 +236,10 @@ export function FacilitiesEditor({
                         max={100}
                         step="any"
                         aria-label={`${shareHeader}, ${f.name || "facility"}`}
-                        value={f.sharePct ?? ""}
+                        value={f.sharePct ?? (emptied === f.facilityId ? "" : shares?.carried?.[facilityAnchor(f)] ?? "")}
+                        onBlur={() => setEmptied(null)}
                         onChange={(e) => {
+                          setEmptied(e.target.value === "" ? f.facilityId : null);
                           const n = e.target.value === "" ? undefined : Number(e.target.value);
                           patchFacility(f.facilityId, { sharePct: n !== undefined && Number.isFinite(n) ? n : undefined });
                         }}

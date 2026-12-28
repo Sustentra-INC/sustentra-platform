@@ -6,6 +6,7 @@ import { userFacingApiError } from "../api/s1Backend";
 import {
   getDocumentLocations,
   getMethodologyReview,
+  isEntityRow,
   prefillMethodology,
   type MethodologyReviewData,
   type QuoteLocation,
@@ -127,7 +128,7 @@ export function useMethodologyFacts({
     try {
       const [review, found] = await Promise.all([getMethodologyReview(engagementId), getDocumentLocations(engagementId, documentId)]);
       setData(review);
-      setLocations(found);
+      setLocations(found.filter((l) => !isEntityRow(l.fieldId))); // entity rows are drawn nowhere (PRO-4)
       setLoadError(null);
     } catch (error) {
       if (onErrorRef.current?.(error)) return;
@@ -141,7 +142,7 @@ export function useMethodologyFacts({
       .then(([review, found]) => {
         if (!live) return;
         setData(review);
-        setLocations(found);
+        setLocations(found.filter((l) => !isEntityRow(l.fieldId))); // entity rows are drawn nowhere (PRO-4)
         setLoadError(null);
       })
       .catch((error: unknown) => {

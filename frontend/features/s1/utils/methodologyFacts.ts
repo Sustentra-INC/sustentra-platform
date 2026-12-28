@@ -1,4 +1,4 @@
-import type { MethodologyReviewData } from "../api/methodologyReview";
+import { isEntityRow, type MethodologyReviewData } from "../api/methodologyReview";
 
 /**
  * How many facts Methodology review has read from each document: the fields whose suggestion cites it, as its
@@ -9,7 +9,7 @@ export function factsReadByDocument(data: Pick<MethodologyReviewData, "fields">)
   const counts = new Map<string, number>();
   for (const record of data.fields) {
     const suggestion = record.suggestion;
-    if (!suggestion) continue;
+    if (!suggestion || isEntityRow(record.fieldId)) continue; // entity rows are drawn nowhere (PRO-4)
     const cited = new Set<string>();
     if (suggestion.document_id) cited.add(suggestion.document_id);
     for (const entry of suggestion.evidence ?? []) if (entry.document_id) cited.add(entry.document_id);

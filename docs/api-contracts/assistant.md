@@ -120,7 +120,7 @@ Everything Sustentra's AI suggested on the Methodology page, one line each, in t
 ```json
 {
   "suggestions": [
-    { "field_key": "gwp", "group": "GWP factors source", "field": "GWP set", "suggested_value": "AR5, 100-year", "review_status": "pending",
+    { "field_key": "gwp", "group": "GWP source", "field": "GWP set", "suggested_value": "AR5, 100-year", "review_status": "pending",
       "ref": "doc:document::7c3f…", "file": "ghg_report_2024.pdf", "location": "p. 12", "reason_recorded": true }
   ],
   "count": 12,
