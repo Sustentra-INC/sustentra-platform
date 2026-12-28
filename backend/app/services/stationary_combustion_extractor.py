@@ -825,7 +825,20 @@ _BROKEN_FIGURE_RE = re.compile(r"\s*[\d.,]+(?:\s+[\d.,]+)+\s*")
 _POINTER_RE = re.compile(r"\s*(?:see|refer)\b", re.IGNORECASE)
 # A dated line under a table that is about money ("Payment received"), not a reading with its quantity left out.
 _MONEY_LINE_RE = re.compile(r"\b(?:payments?|paid|balance|amount due|total due)\b", re.IGNORECASE)
-_NEXT_PERIOD_DAYS = 100  # a last row with no quantity is the table's own when it is no more than a quarter on
+# Under a Total: a line about money is no usage; a credit or an adjustment may or may not be, so it is named, not read.
+_NOT_USAGE_LINE_RE = re.compile(r"\b(?:payments?|paid|balance|amount due|total due|due|fees?|late|deposits?|refunds?|"
+                                r"interest|tax(?:es)?)\b", re.IGNORECASE)
+_ADJUSTMENT_LINE_RE = re.compile(r"\b(?:credits?|adj|adjust\w*|correct\w*|revers\w*|rebill\w*|charges?)\b", re.IGNORECASE)
+# In a table with no dates, a name cell that says the line is a heading of rates or a summary, not a meter or a site.
+_NOT_A_NAME_RE = re.compile(r"\b(?:rates?|tariffs?|tiers?|summary|history|totals?|subtotals?|charges?|payments?|balance|"
+                            r"schedule|notes?|amount|due|price|cost|factors?|average|budget|previous|prior|ytd)\b",
+                            re.IGNORECASE)
+_DATE_KEYS = ("start", "end", "date", "range", "label_period")
+_SERIES_SLACK_DAYS = 7  # months are not all one length
+
+
+def _places(text: str) -> int:
+    return len(text.strip().rsplit(".", 1)[1]) if re.search(r"\.\d", text) else 0
 
 
 @dataclass
@@ -4058,12 +4071,85 @@ class StationaryCombustionExtractor:
                 return position
         return -1
 
+    def _after_total(self, assigned: dict[int, Cell], columns: dict[str, int], day: str | None, value: float,
+                     filled: set[int] | None, texts_read: set[str], days_read: Sequence[str]) -> str:
+        """What a line with a number under a Total is: "read" (usage), "drop" (money) or "name" (it cannot be told, so
+        its quantity is left empty for a person). Usage is a line shaped like the ones read before the Total: every
+        column that names a row (date, unit, fuel, meter, site) is filled where they all filled it."""
+
+        quantity = columns["quantity"]
+        words = [c.text for i, c in assigned.items() if i != quantity and _norm(c.text) not in texts_read]
+        figure = assigned[quantity].text if quantity in assigned else ""
+        if re.search(r"[$€£]", figure) or any(_NOT_USAGE_LINE_RE.search(w) for w in words):
+            return "drop"
+        if value < 0 or any(_ADJUSTMENT_LINE_RE.search(w) for w in words):
+            return "name"
+        if filled is None:
+            return "read"
+        shape = filled & {i for k, i in columns.items() if k not in ("quantity", "tou_sum", "product_alt")}
+        dates = {columns[k] for k in _DATE_KEYS if k in columns}
+        if day is None or any(i not in assigned or not assigned[i].text.strip() for i in shape):
+            return "name"
+        if shape - dates:
+            return "read"
+        # Nothing but dates to tell a reading from any other dated line: it is one only when it is the next in step.
+        if len(days_read) >= 2:
+            last, before, this = (date.fromisoformat(d) for d in (days_read[-1], days_read[-2], day))
+            step = (last - before).days
+            if step and abs((this - last).days - step) <= _SERIES_SLACK_DAYS:
+                return "read"
+        return "name"
+
+    def _is_undated_row_without_quantity(self, rows: Sequence[Row], position: int, row: Row, assigned: dict[int, Cell],
+                                         header_cells: Sequence[Cell], columns: dict[str, int],
+                                         previous: UsageRecord | None, places: int | None) -> bool:
+        """The same for a table with no dates ("Meter | Usage", "Site | kWh"): the row names a meter or a site, and a
+        line of the same shape with a quantity follows it with no blank line between. A meter id shaped like the one
+        read before is enough for the table's last row; a site name is not, since a heading looks the same."""
+
+        at, quantity = columns.get("id", columns.get("site")), columns["quantity"]
+        if at is None or at == quantity or any(k in columns for k in _DATE_KEYS):
+            return False
+        by_id = "id" in columns
+
+        def name(cells: dict[int, Cell]) -> str:
+            text = cells[at].text.strip() if at in cells else ""
+            if (not text or _NOT_A_NAME_RE.search(_norm(text)) or parse_date(text) is not None
+                    or any(_MONEY_LINE_RE.search(c.text) for c in cells.values())
+                    or (quantity in cells and re.search(r"[$€£]", cells[quantity].text))):
+                return ""
+            return text
+
+        def alike(text: str, other: str) -> bool:
+            return not by_id or re.sub(r"\d+", "0", text).upper() == re.sub(r"\d+", "0", other).upper()
+
+        ident = name(assigned)
+        unit = assigned.get(columns["unit"]) if "unit" in columns else None
+        if (not ident or (quantity in assigned and len(assigned[quantity].text.split()) > 3)
+                or (unit is not None and unit.text.strip() and self._canonical_unit(unit.text) is None)
+                or (previous is not None and previous.hint and by_id and not alike(ident, previous.hint.strip()))):
+            return False
+        last = row
+        for later in rows[position:]:
+            if later.page != last.page or later.sheet != last.sheet or (
+                    later.sheet_row is not None and last.sheet_row is not None and later.sheet_row - last.sheet_row > 1):
+                break
+            cells = self._assign_columns(later, header_cells)
+            if not (other := name(cells)) or not alike(ident, other):
+                break
+            figure = cells.get(quantity)
+            if figure is not None and parse_number(figure.text, quantity=True) is not None:
+                return places is None or _places(figure.text) <= places  # a finer figure is a rate, not usage
+            last = later
+        return by_id and previous is not None
+
     def _is_row_without_quantity(self, row: Row, assigned: dict[int, Cell], header_cells: Sequence[Cell],
                                  columns: dict[str, int], document_year: int | None,
-                                 previous: UsageRecord | None, followed: Callable[[], bool]) -> bool:
+                                 previous: UsageRecord | None, filled: set[int] | None,
+                                 followed: Callable[[], bool]) -> bool:
         """Whether ``row``, with no quantity to read, is still a row of this table: it is dated in the table's date
         columns, holds no money and no figure in another quantity column, and either a dated row with a quantity
-        follows it, or it is the next period after the row read before it (the table's last row)."""
+        follows it, or it is shaped like the rows read before it (the table's last row)."""
 
         day = self._row_day(assigned, columns, document_year)
         qty = assigned.get(columns["quantity"])
@@ -4079,10 +4165,11 @@ class StationaryCombustionExtractor:
             return False
         if followed():
             return True
-        if previous is None or previous.quantity.row is None or (qty is not None and len(qty.text.split()) > 3):
+        if previous is None or (qty is not None and len(qty.text.split()) > 3):
             return False
-        before = self._row_day(self._assign_columns(previous.quantity.row, header_cells), columns, document_year)
-        return before is not None and 0 < abs((date.fromisoformat(day) - date.fromisoformat(before)).days) <= _NEXT_PERIOD_DAYS
+        shape = (filled or set()) & {i for k, i in columns.items()
+                                     if k not in ("quantity", "tou_sum", "product_alt", "unit")}
+        return all(i in assigned and assigned[i].text.strip() for i in shape)
 
     def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
@@ -4103,6 +4190,11 @@ class StationaryCombustionExtractor:
         last_read: UsageRecord | None = None  # the row read last, with or without a quantity
         leading_skips = 0
         last_quantity_row: int | None = None  # worked out once, when a row with no quantity first asks
+        past_total = False  # a Total line was passed over because dated lines follow it
+        filled: set[int] | None = None  # the columns every row read so far fills
+        texts_read: set[str] = set()  # their cells: a word every usage row carries says nothing about one line
+        days_read: list[str] = []
+        places: int | None = None  # the most decimals a quantity read so far has
         after_total = False
         skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
@@ -4150,7 +4242,7 @@ class StationaryCombustionExtractor:
                         widened = False
                         after_total = True
                 else:
-                    skip_undated = True
+                    skip_undated = past_total = True
                 continue
             if words_first is not None:
                 break
@@ -4213,8 +4305,16 @@ class StationaryCombustionExtractor:
             if not self.SKIP_QUANTITYLESS_DATED_ROWS and (qty_cell is None or number is None or broken):
                 if last_quantity_row is None:
                     last_quantity_row = self._last_quantity_row(rows, header_cells, columns, document_year)
-                no_quantity = self._is_row_without_quantity(row, assigned, header_cells, columns, document_year,
-                                                            last_read, lambda: last_quantity_row >= position)
+                no_quantity = (self._is_row_without_quantity(row, assigned, header_cells, columns, document_year,
+                                                             last_read, filled, lambda: last_quantity_row >= position)
+                               or self._is_undated_row_without_quantity(rows, position, row, assigned, header_cells,
+                                                                        columns, last_read, places))
+            elif past_total and not self.SKIP_QUANTITYLESS_DATED_ROWS and number is not None:
+                day = self._row_day(assigned, columns, document_year)
+                verdict = self._after_total(assigned, columns, day, number[0], filled, texts_read, days_read)
+                if verdict == "drop" or (verdict == "name" and day is None):
+                    continue
+                no_quantity = verdict == "name"
             if no_quantity:
                 number, qty_cells = (0.0, ""), []  # no figure: the empty text reads as no number, never as 0
             elif qty_cell is None or number is None:
@@ -4293,6 +4393,12 @@ class StationaryCombustionExtractor:
                 continue
             record.blank_before, blank = tuple(blank), []
             records.append(record)
+            here = {i for i, c in assigned.items() if c.text.strip()}
+            filled = here if filled is None else filled & here
+            texts_read.update(_norm(c.text) for c in row.cells)
+            places = max(places or 0, _places(number[1]))
+            if (day := self._row_day(assigned, columns, document_year)) is not None:
+                days_read.append(day)
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
         if (len(records) >= 2 and not _IDENTIFYING_COLUMNS & columns.keys()
@@ -5173,10 +5279,26 @@ class StationaryCombustionExtractor:
         # rows with neither, "30 450" may be days and usage: it keeps the first group, as before.
         grouped_ok = bool(unit_text) or (header is not None and self._quantity_header_score(_norm(header.text)) > 0)
         records: list[UsageRecord] = []
+        blank: list[UsageRecord] = []  # listed periods with no figure, until a read one follows them
+        previous_at = -2  # where the period listed before stands
         for row, label_cell, label, value_cell, value in listed:
             number = parse_number(value or "", quantity=grouped_ok)
-            if number is None or value_cell is None or (value or "").strip().startswith("$"):
+            at = position.get(id(row), -2)
+            if (value or "").strip().startswith("$"):
                 continue
+            if number is None or value_cell is None:
+                period = self._period_of_label(label, year)
+                if isinstance(period, tuple) and len(row.cells) <= 2 and (at - 1 == previous_at or not records):
+                    start = Located(period[0], [label_cell], row, CONF_INHERITED, label_cell, context=row.text)
+                    end = Located(period[1], [label_cell], row, CONF_INHERITED, label_cell, context=row.text)
+                    blank.append(UsageRecord(
+                        quantity=Located("", [], row, CONF_TABLE, label_cell, context=row.text), no_quantity=True,
+                        unit_raw=unit_text, hint=label, start=start, end=end,
+                        unit_located=(Located(unit_text, [unit_cell], header, CONF_NEXT_CELL)
+                                      if unit_text and unit_cell is not None and header is not None else None)))
+                    previous_at = at
+                continue
+            previous_at = at
             quantity = Located(number[1], [value_cell], row, CONF_TABLE, label_cell, context=row.text)
             unit_raw = None
             if value_cell is label_cell:  # inline list: the unit follows the last quarter ("... 27,900 gallons")
@@ -5190,7 +5312,11 @@ class StationaryCombustionExtractor:
             unit_located = (Located(unit_text, [unit_cell], header, CONF_NEXT_CELL)
                             if unit_text and unit_cell is not None and header is not None else None)
             records.append(UsageRecord(quantity=quantity, unit_raw=unit_raw or unit_text, unit_located=unit_located,
-                                       hint=label, start=start, end=end, quantity_cell=grouped_ok))
+                                       hint=label, start=start, end=end, quantity_cell=grouped_ok,
+                                       blank_before=tuple(blank)))
+            blank = []
+        if blank and records:
+            records[-1].blank_after = tuple(blank)
         if len(records) < 2:
             return []
         stated_numbers = [n[0] for n in (parse_number(t) for t in totals) if n is not None]
