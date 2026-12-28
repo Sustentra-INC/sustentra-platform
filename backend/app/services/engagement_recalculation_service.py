@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Any
+from typing import cast, Any
 
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import mass_unit, read_refrigerant
@@ -59,6 +59,7 @@ from backend.app.services import document_total as dt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import electricity as electricity_trace
+from backend.app.services.calc_trace import parts as calc_parts
 from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source, ef_sources_used, scope2_source
@@ -1000,6 +1001,7 @@ class EngagementRecalculationService:
         by_line: dict[str, dict[str, dict[str, Any]]] = {}
         for event in events:
             by_line.setdefault(str(event["line_key"]), {})[str(event.get("stream"))] = event.get("record") or {}
+        by_line = {key: cast("dict[str, dict[str, Any]]", calc_parts.as_saved(found)) for key, found in by_line.items()}
         # BE-11e: a line a reviewer moved to another emission factor source is calculated on it, in its category too
         overrides = {key: found for key, records_of in by_line.items()
                      if (found := ef_source.line_override(records_of)) is not None}
@@ -2091,9 +2093,10 @@ class EngagementRecalculationService:
             if source != DEFAULT_SOURCE_ID:
                 group = (str(self._line_of(record)), fuel, base, source)
                 if group not in line_hhv:
+                    mine = calc_parts.view(decisions.get(group[0]), (fuel, base))  # PRO-128: the part's own
                     line_hhv[group] = None if ef_source.hhv_is_anothers(
-                        (fuel, base), decisions.get(group[0])) else stationary_trace.matching_hhv(
-                        decisions.get(group[0]), source, fuel, base, on_line[group],
+                        (fuel, base), mine) else stationary_trace.matching_hhv(
+                        mine, source, fuel, base, on_line[group],
                         method_source.company_method_of_line(group[0]))
                 hhv = line_hhv[group]
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})

@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.services import ef_source
-from backend.tests.api.test_calculation_line_review import Rows, rows  # noqa: F401 - the fixtures
+from backend.tests.api.test_calculation_line_review import BASE, Rows, rows  # noqa: F401 - the fixtures
 from backend.tests.api.test_ef_source_choice import CFR, LINES, add_fuel, stationary
-from backend.tests.api.test_heat_content_box import OIL, _enter, _served, subpart_c  # noqa: F401
+from backend.tests.api.test_heat_content_box import OIL, _enter, _id, _served, subpart_c  # noqa: F401
 from backend.tests.api.test_recalculation import wired  # noqa: F401 - the fixture
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
@@ -66,12 +66,14 @@ def test_one_saved_before_can_be_taken_back_but_not_changed(subpart_c: FakeStore
         assert scope1 == (pytest.approx(22.2609) if beside else None)  # what it shows today: a deploy moves nothing
         said = [n["message"] for n in shown["decisions"]["not_applied"] if n["id"] == "hhv"]
         assert said == [WHY.format("38")]
-        assert shown["trace"]["inputs"]["hhv"]["decidable"]
+        box = next(i for i in shown["trace"]["inputs"] if i.startswith("hhv"))  # names its part beside another
+        assert shown["trace"]["inputs"][box]["decidable"]
 
-        refused = _enter(client, key, 40, "MMBtu/short_ton")
+        refused = client.post(f"{BASE}/{key}/inputs/{_id(client, key, 'hhv')}/recomputed", json={
+            "action": "edit", "value": 40, "unit": "MMBtu/short_ton", "reason": "supplier's certificate"})
         assert refused.status_code == 409 and refused.json()["detail"] == WHY.format("40"), refused.text
         assert rows.events == saved
-        assert client.post(f"/v1/engagements/ENG-1/calculation-lines/{key}/inputs/hhv/recomputed",
+        assert client.post(f"/v1/engagements/ENG-1/calculation-lines/{key}/inputs/{_id(client, key, 'hhv')}/recomputed",
                            json={"action": "revert"}).status_code == 200
         line, shown, scope1 = _served(client)
         assert scope1 is None and line["results"]["total_co2e_t"] is None and "hhv" not in shown["trace"]["inputs"]

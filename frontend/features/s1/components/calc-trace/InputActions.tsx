@@ -121,7 +121,7 @@ export function InputActions({
   const signed = operator === "−" ? -Math.abs(parsed) : parsed;
   const valueOk = numeric ? Number.isFinite(parsed) : value.trim() !== "";
   // The heat content's box is too narrow to read its hint inside the reason field: it wraps on its own line instead.
-  const hint = !company && input.id === "hhv" ? input.source_hint : null;
+  const hint = !company && input.id.split("#")[0] === "hhv" ? input.source_hint : null;
   const valueError = entered && "error" in entered ? entered.error : "";
 
   return (

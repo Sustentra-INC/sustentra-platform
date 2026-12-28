@@ -31,7 +31,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from collections.abc import Callable, Mapping
 
 from backend.app.domain import fuel_units
@@ -45,6 +45,7 @@ from backend.app.services import consolidation_basis as basis
 from backend.app.services import category_lock
 from backend.app.services import ef_source, line_plan, line_shares, scope2_source, vehicle_data
 from backend.app.services import emissions_calculator as calc
+from backend.app.services.calc_line_review import with_decisions
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
 )
@@ -53,6 +54,7 @@ from backend.app.services.calc_trace._line import normalise_unit, run_tag
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace.decisions import Figures, of_one_part
 from backend.app.services.calc_trace.panel_shape import share_adjusted
+from backend.app.services.calc_trace import parts
 from backend.app.services.calc_trace.two_parts import WorkingPart
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services.reviewed_evidence import ReviewedRecord, place_on_facility, to_date
@@ -105,6 +107,7 @@ class DecidedLine:
     runs: list[tuple[tuple[str, ...], dict[str, float], float]] = field(default_factory=list)
     # a fugitive line's decisions worked again without its component GWPs, for when those are not counted
     without_gwps: Callable[[], Decided] | None = None
+    finish: Callable[[dict[str, Any]], None] | None = None  # PRO-128: the line's parts, each as it was decided
 
     def write(self, tolerance: float) -> None:
         """The decided figures on the line: its results, the difference to the company and to the reported total,
@@ -174,6 +177,8 @@ class DecidedLine:
             steam.write_summary(out, figures.rows.get("steam") or {})
         if self.family != "stationary" or self.decided.applied:  # the company's own default is not a reviewer's decision
             out["flags"] = sorted({*out["flags"], "reviewer_decisions_applied"})
+        if self.finish is not None:
+            self.finish(out)
 
     def _write_fugitive(self, tolerance: float) -> None:
         """A fugitive line's decided figures: its refrigerant's mass and CO2e, Step 1's emitted total, Step 2's tonnes,
@@ -359,10 +364,13 @@ class _Builder:
                  proposal: Proposal | None = None) -> None:
         self.with_traces = with_traces
         self.proposal = proposal
-        self.line_decisions = line_decisions or {}
+        self.line_decisions = {key: cast("dict[str, dict[str, Any]]", parts.as_saved(records))
+                               for key, records in (line_decisions or {}).items()}
         self.decided: list[DecidedLine] = []
+        self._by_share: dict[tuple[str, ...], list[tuple[tuple[str, ...], dict[str, float], float, float]]] = {}
         self._forced_records: dict[str, dict[str, Any]] = {}  # a decision POST's heat content, as if stored
         self._saved_changes: dict[str, str] | None = None  # PRO-132: beside the heat content a decision POST saves
+        self._as_stored = False  # PRO-128: the line is being worked as staging would (``_as_before``)
         self._plain: list[tuple[dict[str, Any], dict[str, Any]]] | None = None  # ``_without_heat_content`` is at work
         self._forced_source: dict[str, str | None] = {}  # a decision POST's pick, worked in the run that checks it
         self.setup_facilities: dict[str, dict[str, Any]] = {}  # Setup facility by anchor id (electricity's ZIP code)
@@ -418,9 +426,10 @@ class _Builder:
 
         key = bucket.line.key if bucket.line is not None else None
         theirs = method_source.company_method_of_line(key)
-        if ef_source.hhv_is_anothers(sub, self.heat_records(bucket)):
+        records = parts.view(self.heat_records(bucket), sub)
+        if ef_source.hhv_is_anothers(sub, records):
             return None
-        return stationary.matching_hhv(self.heat_records(bucket), source, sub[0], sub[1],
+        return stationary.matching_hhv(records, source, sub[0], sub[1],
                                        [c for c in bucket.contribs if c.sub == sub], theirs)
 
     def line_pin(self, bucket: _Bucket) -> str | None:
@@ -840,14 +849,14 @@ class _Builder:
         if self._plain is not None:
             self._plain.append((out, self._context(family, bucket, primary, out)))
             return out
-        records = self.line_decisions.get(line.key) if line is not None else None
+        records: Mapping[str, Any] | None = self.line_decisions.get(line.key) if line is not None else None
         if self.proposal is not None and line is not None and line.key == self.proposal.line_key:
             made = self.proposal.offer(line.key, self._offered(family, out, bucket, primary, records))
             if made is not None:  # the decision POST's move, worked in as if it were stored
                 records = {**(records or {}), self.proposal.stream: made}
-                if family == "stationary" and self.proposal.stream in ("input|hhv|recomputed", HHV_SOURCE_STREAM) \
+                if family == "stationary" and parts.is_heat_stream(self.proposal.stream) \
                         and line.key not in self._forced_records \
-                        and (self.proposal.stream != HHV_SOURCE_STREAM or (out.get("ef_source") or {}).get("issue")):
+                        and (self.proposal.stream.startswith("input|") or (out.get("ef_source") or {}).get("issue")):
                     # a heat content moves a source's Eq. 2: the line is calculated again with it
                     self._forced_records[line.key] = {self.proposal.stream: made}
                     return self.assemble(bucket, float(out["consolidated_share_pct"]))
@@ -859,6 +868,36 @@ class _Builder:
                     self._forced_source[line.key] = ef_source.line_override({self.proposal.stream: made})
                     if self.line_source(bucket)[0] != before:
                         return self.assemble(bucket, float(out["consolidated_share_pct"]))
+        subs = self._part_subs(family, bucket) if line is not None else []
+        if records:
+            records = parts.as_saved(records) or None
+        new = {} if self._as_stored else {s: r for s, r in (records or {}).items() if parts.is_new(s, r)}
+        if subs:  # PRO-128: what was saved before is read as before; each part then takes its own
+            unnamed = {stream: r for stream, r in (records or {}).items() if stream not in new}
+            # the consolidated share is judged on the whole line, whose automatic share it replaced
+            shared = {parts.SHARE: new[parts.SHARE]} if parts.SHARE in new else {}
+            self._decide(family, out, bucket, primary, sub, {**unnamed, **shared})
+            if new:  # what was saved before counts, or does not, as it did before these
+                out["decisions"] = self._as_before(bucket, float(out["consolidated_share_pct"]), unnamed, new)
+            if self.with_traces or new:
+                self._by_part(family, out, bucket, subs, unnamed, new)
+            elif said := out.get("decisions"):
+                out["decisions"] = {**said, "not_applied": parts.enter_again(said["not_applied"])}
+            return out
+        others: dict[str, Any] = {}
+        if new and bucket.contribs:  # one part: its own records only, under the line's plain names
+            mine = parts.records_of(records or {}, (bucket.contribs[0].sub[0], bucket.contribs[0].sub[1]))
+            others = {stream: r for stream, r in new.items() if not any(r is kept for kept in mine.values())}
+            records = mine
+        self._decide(family, out, bucket, primary, sub, records)
+        if others:
+            said = out.setdefault("decisions", {"applied": [], "not_applied": []})
+            said["not_applied"] = [*said["not_applied"], *parts.left(others)]
+        return out
+
+    def _decide(self, family: str, out: dict[str, Any], bucket: _Bucket, primary: _Sub | None,
+                sub: tuple[str, ...] | None, records: Mapping[str, Mapping[str, Any]] | None) -> None:
+        line = bucket.line
         # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
         regrouped = self._other_fuel(bucket) not in (None, 0.0)  # PRO-97: other lines moved this group's fuel
         company_default = family == "stationary" and line is not None and any(
@@ -892,7 +931,283 @@ class _Builder:
                     without_gwps=self._without_gwps(family, bucket, primary, out, records)))
         elif self.with_traces:  # opt-in: the default response carries no trace key at all
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
-        return out
+
+
+    @staticmethod
+    def _part_subs(family: str, bucket: _Bucket) -> list[tuple[str, ...]]:
+        """PRO-128: the fuels and units of a line that holds more than one, in the order of its calculations."""
+
+        if family not in ("stationary", "mobile"):
+            return []
+        subs: list[tuple[str, ...]] = sorted({c.sub for c in bucket.contribs if len(c.sub) == 2}, key=run_order)
+        return subs if len(subs) > 1 else []
+
+    def _as_before(self, bucket: _Bucket, share_pct: float, unnamed: Mapping[str, Mapping[str, Any]],
+                   new: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+        """PRO-128: what the line says of the decisions saved before parts were named, with none saved since under a
+        part's own name (one saved since under a plain name is stored as it always was, and is read with them; nothing is
+        said of it here). Nothing of it is counted or asked."""
+
+        assert bucket.line is not None
+        plainly = {stream: r for stream, r in new.items() if not parts.tagged(parts.split(stream)[1])}
+        records = {**unnamed, **plainly}
+        held = (self.line_decisions, self.proposal, self._forced_records, self._plain, self.with_traces, bucket.share)
+        counted, asked = len(self.decided), len(self.needs_input)
+        self.line_decisions = {**held[0], bucket.line.key: cast("dict[str, dict[str, Any]]", records)}
+        self.proposal, self._forced_records, self._plain, self.with_traces = None, {}, None, False
+        nested, self._as_stored = self._as_stored, True
+        try:
+            line = self._worked(bucket, share_pct)
+        finally:
+            self.line_decisions, self.proposal, self._forced_records, self._plain, self.with_traces, bucket.share = held
+            self._as_stored = nested
+            del self.decided[counted:], self.needs_input[asked:]
+        for made in (self.parts, self.sources, self.run_shares, self.row_info):
+            made.pop(id(line), None)
+        said = line.get("decisions") or {"applied": [], "not_applied": []}
+        since = {(t, i, side) for t, i, side in map(parts.split, plainly)}
+        return {key: [e for e in said[key] if (e["target"], str(e["id"]), e.get("side") or "") not in since]
+                for key in ("applied", "not_applied")}
+
+    def _part(self, family: str, bucket: _Bucket, sub: tuple[str, ...], share_pct: float,
+              records: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """One part as a line of its own unit, calculated with its own records, and its context. Nothing of it is
+        counted or asked."""
+
+        assert bucket.line is not None
+        held = (self.line_decisions, self.proposal, self._forced_records, self._plain)
+        counted, asked = len(self.decided), len(self.needs_input)
+        inputs, key = self.inputs, bucket.line.key
+        # the company's activity and total are the whole line's: no part is compared with them
+        self.inputs = replace(inputs,
+                              reported_lines={k: v for k, v in inputs.reported_lines.items() if k != key},
+                              reported_activity={k: v for k, v in inputs.reported_activity.items() if k != key})
+        alone = replace(bucket, contribs=[c for c in bucket.contribs if c.sub == sub],
+                        groups={k: v for k, v in bucket.groups.items() if k == sub})
+        self.line_decisions = {**held[0], bucket.line.key: cast("dict[str, dict[str, Any]]", dict(records))}
+        self.proposal, self._forced_records, self._plain = None, {}, []
+        try:
+            self._worked(alone, share_pct)
+            made = self._plain[0] if self._plain else None
+        finally:
+            self.line_decisions, self.proposal, self._forced_records, self._plain = held
+            self.inputs = inputs
+            del self.decided[counted:], self.needs_input[asked:]
+        if made is not None:  # a mobile part's records at each share, for its gas masses (CH4 and N2O follow distance)
+            self._by_share[sub] = list(self.run_shares.get(id(made[0]), ()))
+            for kept in (self.parts, self.sources, self.run_shares, self.row_info):
+                kept.pop(id(made[0]), None)
+        return made
+
+    def _pieces(self, out: dict[str, Any], made: list[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]]
+                ) -> list[parts.Piece]:
+        calculated = [(r["fuel"], r["base_unit"]) for r in out["step1"].get("runs") or [] if r.get("calculated")]
+        found: list[parts.Piece] = []
+        for sub, _, trace in made:
+            if trace is None:
+                continue
+            tag = run_tag(sub[0], sub[1]) if len(calculated) > 1 or sub not in calculated else ""
+            first = calculated[0] == sub if calculated else not found
+            found.append(parts.Piece((sub[0], sub[1]), trace, tag, first))
+        return found
+
+    def _part_traces(self, family: str, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]]
+                     ) -> list[parts.Piece]:
+        """Each part's automatic working, as a decision on one of its inputs is made on it."""
+
+        assert bucket.line is not None
+        share = float(out["consolidated_share_pct"])
+        records = self.line_decisions.get(bucket.line.key) or {}  # as stored: not a move in the run that checks it
+        made = []
+        for sub in subs:
+            own = parts.records_of(records, (sub[0], sub[1]))
+            found = self._part(family, bucket, sub, share, own)
+            if found is not None:
+                made.append((sub, found[0], build_trace(family, found[0], found[1])))
+        return self._pieces(out, made)
+
+    def _old_by_part(self, family: str, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]],
+                     before: Mapping[str, Mapping[str, Any]], applied: list[dict[str, Any]]
+                     ) -> dict[tuple[str, str], dict[str, Mapping[str, Any]]]:
+        heat = self._heat_context(bucket, out) if family == "stationary" else None
+        return parts.assigned(before, applied, subs, (heat["fuel"], heat["unit"]) if heat else None)
+
+    @staticmethod
+    def _read_by(sub: tuple[str, ...], new: Mapping[str, Mapping[str, Any]],
+                 old: Mapping[tuple[str, str], Mapping[str, Mapping[str, Any]]], *, settle: bool = True
+                 ) -> dict[str, Mapping[str, Any]]:
+        own = parts.records_of(new, (sub[0], sub[1]))
+        for stream, record in old.get((sub[0], sub[1]), {}).items():
+            target, target_id, side = parts.split(stream)
+            own.setdefault(f"{target}|{parts.plain(target_id)[0]}|{side}",
+                           parts.settled(record, stream) if settle else record)
+        return own
+
+    def _at_each_share(self, sub: tuple[str, ...], pct: float) -> list[tuple[float, Callable[[str], float]]]:
+        """PRO-128: (share, that share's part of each gas) for one part of a line: one entry at the part's share,
+        except for a mobile part whose records count at different shares, where each gas follows its own records."""
+
+        runs = self._by_share.get(sub) or []
+        if len({run[3] for run in runs}) < 2:
+            return [(pct, lambda gas: 1.0)]
+        totals = {g: sum(run[1].get(g, 0.0) for run in runs) for g in calc.GASES}
+
+        def fraction(mass: Mapping[str, float], first: bool) -> Callable[[str], float]:
+            return lambda gas: mass.get(gas, 0.0) / totals[gas] if totals.get(gas) else float(first)
+
+        return [(run[3], fraction(run[1], index == 0)) for index, run in enumerate(runs)]
+
+    def _record_shares(self, bucket: _Bucket) -> list[float]:
+        return sorted({float(self.bill_shares.get(id(c.record), 100.0)) for c in bucket.contribs})
+
+    def _by_part(self, family: str, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]],
+                 before: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]]) -> None:
+        """PRO-128: the line's parts each worked as a line of its own unit with its own decisions, and added up.
+        ``before``: decisions saved before parts were named, which stay on the part they count on now (``_decide``
+        has just said which). Figures move only when the line holds a decision that names its part."""
+
+        assert bucket.line is not None
+        said = out.get("decisions") or {"applied": [], "not_applied": []}
+        earlier = parts.enter_again(said["not_applied"])
+        if said["not_applied"]:
+            said = out["decisions"] = {"applied": said["applied"], "not_applied": earlier}
+        share = float(out["consolidated_share_pct"])
+        old = self._old_by_part(family, out, bucket, subs, before, said["applied"])
+        if not new:  # display only: a heat content that counts on nothing keeps its box on its part
+            heat = self._heat_context(bucket, out) if family == "stationary" else None
+            old = parts.with_history(old, {k: r for k, r in before.items() if parts.is_heat_stream(k)},
+                                     (heat["fuel"], heat["unit"]) if heat else None)
+        if parts.SHARE in new:
+            new, stale = parts.judged_share(new, said["applied"], self._record_shares(bucket),
+                                            float(out["consolidated_share_pct"]))
+            if stale:
+                earlier = [e for e in earlier if e["id"] != "share"] + stale
+                said = out["decisions"] = {"applied": said["applied"], "not_applied": earlier}
+        worked: list[tuple[tuple[str, ...], dict[str, Any], Decided]] = []
+        read: set[int] = set()
+        shown: list[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]] = []
+        for sub in subs:
+            read.update(id(r) for r in parts.records_of(new, (sub[0], sub[1])).values())
+            own = self._read_by(sub, new, old)
+            found = self._part(family, bucket, sub, share, own)
+            if found is None:
+                return
+            if (found[0].get("results") or {}).get("total_co2e_t") is None:  # nothing to work the line's GWP into
+                own = {stream: r for stream, r in own.items() if not parts.is_gwp(stream)}
+            decided = decided_trace(family, found[0], found[1], own, serialise=self.with_traces)
+            worked.append((sub, found[0], decided))
+            if decided.trace is not None:  # who decided what, on the part's own inputs
+                shown.append((sub, found[0], with_decisions(decided.trace, own)))
+        if self.with_traces and out.get("trace"):
+            out["trace"] = parts.merge(out["trace"], self._pieces(out, shown))
+        if not new:
+            return
+        applied, not_applied = parts.outcomes([((s[0], s[1]), d.applied, d.not_applied) for s, _, d in worked])
+        missed = parts.left({k: r for k, r in new.items() if id(r) not in read and k != parts.SHARE})
+        # said by the part that read it: every other earlier "not applied" stays said
+        redone = {(t, i) for held in old.values() for t, i, _ in map(parts.split, held)}
+        if parts.SHARE in new:  # it stands
+            redone.add(("input", "share"))
+        out["decisions"] = {"applied": applied, "not_applied": [
+            *not_applied, *missed, *(e for e in earlier if (e["target"], str(e["id"])) not in redone)]}
+        self._add_parts(family, out, bucket, subs, worked, applied)
+
+    def _total_up(self, out: dict[str, Any]) -> None:
+        if self.with_traces and out.get("trace") and (out.get("results") or {}).get("total_co2e_t") is not None:
+            parts.total_up(out["trace"], out["results"], float(out["consolidated_share_pct"]))
+
+    def _add_parts(self, family: str, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]],
+                   worked: list[tuple[tuple[str, ...], dict[str, Any], Decided]], applied: list[dict[str, Any]]) -> None:
+        """The line's figures as its parts' added, for the totals to count (``line_totals``). Nothing where a part
+        has no figure: the line stays as calculated."""
+
+        held = {s: (mass, bio) for s, mass, bio in self.parts.get(id(out), [])}
+        runs = out["step1"].get("runs") or []
+        calculated = [(r["fuel"], r["base_unit"]) for r in runs if r.get("calculated")]
+        if out.get("results") is not None and len(calculated) == 1 and calculated[0] in subs:
+            # one part calculates: the line's own figures are that part's, decided
+            _, line, decided = worked[subs.index(calculated[0])]
+            if decided.figures is not None:
+                self.decided[:] = [d for d in self.decided if d.line is not out]
+                self.decided.append(DecidedLine(
+                    out, family, calculated[0], float(line["step2"]["result"]["quantity"]),
+                    Decided(out.get("trace"), applied, out["decisions"]["not_applied"], decided.figures,
+                            decided.default), decided.figures, source=self.line_source(bucket)[0]))
+            return
+        if out.get("results") is None or [tuple(s) for s in subs] != calculated or any(s not in held for s in subs):
+            return
+        given: list[dict[str, Any]] = []
+        lines: list[dict[str, Any]] = []
+        before: list[tuple[tuple[str, ...], dict[str, float], float]] = []
+        for index, (sub, line, decided) in enumerate(worked):
+            figures = decided.figures
+            automatic = float(line["step2"]["result"]["quantity"])  # before the part's decisions are written
+            if figures is not None:
+                DecidedLine(line, family, sub, float(line["step2"]["result"]["quantity"]), decided, figures,
+                            source=self.line_source(bucket)[0]).write(self.tolerance)
+            results = line.get("results")
+            if results is None or results.get("total_co2e_t") is None:
+                return
+            mine = [dict(e) for e in applied if e.get("side") != "company" and parts.belongs(e, (sub[0], sub[1]))]
+            rows = {}
+            for row in line["step3"]["gases"]:
+                entered = (figures.rows.get(row["gas"]) or {}) if figures is not None else {}
+                if "gwp" in entered:
+                    rows[row["gas"]] = {"gwp": entered["gwp"]}
+            for pct, fraction in self._at_each_share(sub, float(line["consolidated_share_pct"])):
+                given.append({
+                    "mass_t": {g: float(v) * fraction(g) for g, v in results["mass_t"].items()},
+                    "gas_co2e_t": {g: float(v) * fraction(g) for g, v in results["gas_co2e_t"].items()},
+                    "mwh": float(line["step2"]["result"]["quantity"]) * fraction("CO2"), "share": pct,
+                    "biogenic_co2_t": float(results.get("biogenic_co2_t") or 0.0) * fraction("CO2"),
+                    "biogenic_before": held[sub][1] * fraction("CO2"), "rows": rows, "applied": mine})
+                before.append((sub, {g: float(v) * fraction(g) for g, v in held[sub][0].items()},
+                               automatic * fraction("CO2")))
+            lines.append(line)
+        results = [ln["results"] for ln in lines]
+
+        def added(key: str) -> dict[str, float]:
+            return {g: sum(float(r[key].get(g, 0.0)) for r in results) for g in calc.GASES}
+
+        sum_co2e = sum(float(r["sum_co2e_t"]) for r in results)
+        total = sum(float(r["total_co2e_t"]) for r in results)
+        shares = [g["share"] for g in given]
+        pct = shares[0] if len(set(shares)) == 1 else (
+            sum(sum(g["gas_co2e_t"].values()) * g["share"] for g in given) / sum_co2e
+            if sum_co2e else float(out["consolidated_share_pct"]))
+        adjusted = [share_adjusted(g["mass_t"], g["gas_co2e_t"], g["share"], g["biogenic_co2_t"]) for g in given]
+        figures = Figures(
+            mass_t=added("mass_t"), gas_co2e_t=added("gas_co2e_t"), sum_co2e_t=sum_co2e, total_co2e_t=total,
+            biogenic_co2_t=sum(float(r.get("biogenic_co2_t") or 0.0) for r in results),
+            activity=float(lines[0]["step2"]["result"]["quantity"]),
+            activity_total=float(lines[0]["step1"]["total"]["quantity"]), runs=given,
+            row_share_pct=pct if pct != float(out["consolidated_share_pct"]) else None,
+            share_adjusted={"mass_t": {g: sum(a["mass_t"].get(g, 0.0) for a in adjusted) for g in calc.GASES},
+                            "co2e_t": {g: sum(a["co2e_t"].get(g, 0.0) for a in adjusted) for g in calc.GASES},
+                            "biogenic_co2_t": sum(a["biogenic_co2_t"] for a in adjusted)})
+
+        def finish(whole: dict[str, Any]) -> None:
+            gases: list[dict[str, Any]] = []
+            for index, line in enumerate(lines):
+                own = whole["step1"]["runs"][index]
+                own["total"] = {**own["total"], "quantity": line["step1"]["total"]["quantity"]}
+                if "runs" in whole["step2"]:  # a mobile line of two fuels in one unit has one conversion
+                    own = whole["step2"]["runs"][index]
+                    own["result"] = {**own["result"], "quantity": line["step2"]["result"]["quantity"]}
+                    own["activity"] = {**own["activity"],
+                                       "quantity": whole["step1"]["runs"][index]["total"]["quantity"]}
+                    own["factor"] = line["step2"]["factor"]
+                gases.extend(line["step3"]["gases"])
+                if any(str(e.get("id", "")).startswith("equation:") for e in given[index]["applied"]):  # a chosen one
+                    whole["method"]["equations"].update(line["method"]["equations"])
+            whole["step2"]["factor"] = lines[0]["step2"]["factor"]
+            whole["step3"]["gases"] = gases
+            self._total_up(whole)
+
+        self.decided[:] = [d for d in self.decided if d.line is not out]
+        outcome = Decided(out.get("trace"), applied, out["decisions"]["not_applied"], figures, worked[0][2].default)
+        self.decided.append(DecidedLine(out, family, subs[0], before[0][2], outcome, figures,
+                                        source=self.line_source(bucket)[0], runs=before, finish=finish))
 
     @staticmethod
     def _row_ids(out: dict[str, Any], bucket: _Bucket) -> list[tuple[str, Contribution]]:
@@ -981,21 +1296,47 @@ class _Builder:
 
         context = self._context(family, bucket, primary, out)
         trace = build_trace(family, out, context)
-        if trace is None or family != "stationary" or context.get("fuel") is None:
-            return trace
-        heat = context.get("heat_run")
-        if self.proposal is not None and self.proposal.stream == ef_source.HHV_STREAM and heat is not None and heat["tag"] \
+        subs = self._part_subs(family, bucket)
+        heat = context.get("heat_run") if family == "stationary" else None
+        if self.proposal is not None and parts.is_heat_stream(self.proposal.stream) and heat is not None and heat["tag"] \
                 and self._saved_changes is None:  # once: this is the line before the heat content is worked in
             said = decided_trace(family, out, context, records or {}, serialise=False).applied
             self._saved_changes = {}
             for entry in said:
                 stream = f"{entry['target']}|{entry['id']}|{entry.get('side') or ''}"
                 record = (records or {}).get(stream) or {}
-                if of_one_part(entry["target"], entry["id"]) and ef_source.part_of(record) is None:
+                if of_one_part(entry["target"], entry["id"]) and ef_source.part_of(record) is None \
+                        and not parts.is_named(record):
                     self._saved_changes[stream] = str((record.get("decision") or {}).get("at") or "")
-        return {**trace, "part": [context["fuel"], context["ef_source"]["unit"]],
+        if trace is not None and subs:  # PRO-128: each part's own inputs, under its own names
+            pieces = self._part_traces(family, out, bucket, subs)
+            records = parts.as_saved(records or {})
+            new = {stream: r for stream, r in records.items() if parts.is_new(stream, r)}
+            before = {stream: r for stream, r in records.items() if stream not in new}
+            applied = self._as_before(bucket, float(out["consolidated_share_pct"]), before, new)["applied"] \
+                if before else []
+            old = self._old_by_part(family, out, bucket, subs, before, applied)
+            return {**parts.merge(trace, pieces), "named": True, "shares": self._record_shares(bucket),
+                    "saved_changes": self._saved_changes or {},
+                    "parts": {run_tag(*p.part): list(p.part) for p in pieces},
+                    "held": parts.held(parts.with_history(
+                        {(s[0], s[1]): self._read_by(s, new, old, settle=False) for s in subs}, before,
+                        (heat["fuel"], heat["unit"]) if heat else None))}
+        if trace is None:
+            return trace
+        if family == "stationary" and context.get("fuel") is not None:
+            part = [context["fuel"], context["ef_source"]["unit"]]
+        elif family == "mobile" and bucket.contribs and len(bucket.contribs[0].sub) == 2:
+            part = list(bucket.contribs[0].sub)  # it stays that fuel's when another arrives
+        else:
+            return trace
+        return {**trace, "part": part, "named": True,
+                "shares": self._record_shares(bucket),
                 **({"heat_part": [heat["fuel"], heat["unit"]]} if heat is not None else {}),
-                "saved_changes": self._saved_changes or {}}
+                "saved_changes": self._saved_changes or {},
+                # a change saved while the line held another part too is under its part's name
+                "held": (parts.records_of(records or {}, bucket.contribs[0].sub)
+                         if bucket.contribs and len(bucket.contribs[0].sub) == 2 else {})}
 
     def _working_part(self, bucket: _Bucket, out: dict[str, Any], context: dict[str, Any],
                       records: Mapping[str, Mapping[str, Any]]) -> WorkingPart | None:

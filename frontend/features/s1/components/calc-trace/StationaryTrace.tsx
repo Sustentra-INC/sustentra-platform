@@ -496,20 +496,22 @@ const STEP2_HEADS = { activity: "Activity data", factor: "Unit conversion", conv
 /** One conversion, or one per unit or fuel on a line that mixes them. */
 function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[]; ctx: Ctx }) {
   const [block, ...others] = blocks;
-  const cols = blockCols(block, ctx, STEP2_HEADS);
-  const choice = block.choice_id ? (trace.choices ?? []).find((c) => c.id === block.choice_id) : undefined;
-  const input = ctx.inputs.unit_conversion;
-  const decision = input?.recomputed?.decision?.status;
-  // The unit conversion is a dropdown; a factor a reviewer typed instead is shown as typed (its menu reverts it).
-  const typed = decision === "edited" || decision === "accepted";
-  const withSelect =
-    choice && !typed
-      ? cols.map((c) => {
-          if (!c.key.includes(":factor:")) return c;
-          const select = <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} />;
-          return { ...c, recomputed: input ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
-        })
-      : cols;
+  // The unit conversion is a dropdown; a factor a reviewer typed instead is shown as typed (its menu reverts it). On a
+  // line of several parts each conversion has its own, on its own input.
+  const cols = (b: TraceBlock) => {
+    const choice = b.choice_id ? (trace.choices ?? []).find((c) => c.id === b.choice_id) : undefined;
+    const factor = b.recomputed?.terms.find((t) => t.operand.column === "factor")?.operand.input_id;
+    const input = ctx.inputs[factor ?? "unit_conversion"];
+    const decision = input?.recomputed?.decision?.status;
+    const typed = decision === "edited" || decision === "accepted";
+    const all = blockCols(b, ctx, STEP2_HEADS);
+    if (!choice || typed) return all;
+    return all.map((c) => {
+      if (!c.key.includes(":factor:")) return c;
+      const select = <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} />;
+      return { ...c, recomputed: input ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
+    });
+  };
   return (
     <Section
       title="Step 2 · Conversion"
@@ -522,9 +524,8 @@ function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[];
         </>
       }
     >
-      <EquationTable cols={withSelect} name="Step 2 · Conversion" />
-      {others.map((b) => (
-        <EquationTable key={b.id} cols={blockCols(b, ctx, STEP2_HEADS)} name="Step 2 · Conversion" />
+      {blocks.map((b) => (
+        <EquationTable key={b.id} cols={cols(b)} name="Step 2 · Conversion" />
       ))}
     </Section>
   );
@@ -532,16 +533,20 @@ function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[];
 
 /* ------------------------------------------ Step 3 ------------------------------------------ */
 
+/** The part of a mixed line an id names ("#natural-gas.scf"), or "". */
+const tagOf = (id: string) => (id.includes("#") ? id.slice(id.indexOf("#")) : "");
+
 /**
  * The heat content source is asked only where a reviewer has something to choose: a choice saved earlier (so it can be
  * reverted), a line with no heat content to be calculated from, or an Eq2 line on the source's typical value because
  * neither the company nor every bill gives one, while some bills do. Anywhere else it would repeat the value shown.
  */
 function asksHeatSource(trace: LineTrace, choice: TraceChoice): boolean {
+  const tag = tagOf(choice.id); // a line of several parts asks each on its own
   if ((choice.decision && choice.decision.status !== "pending") || choice.suggestion) return true;
   const usable = choice.options.filter((o) => o.available);
-  if (trace.state === "blocked") return usable.length > 0 && !isNumber(trace.inputs?.hhv?.recomputed?.value);
-  const eq2 = (trace.choices ?? []).some((c) => c.id.startsWith("equation:") && c.chosen === "eq_2");
+  if (trace.state === "blocked") return usable.length > 0 && !isNumber(trace.inputs?.[`hhv${tag}`]?.recomputed?.value);
+  const eq2 = (trace.choices ?? []).some((c) => c.id.startsWith("equation:") && c.id.endsWith(tag) && c.chosen === "eq_2");
   return eq2 && usable.length > 1 && choice.chosen === "default" && !choice.company;
 }
 
@@ -588,6 +593,8 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
   });
   const efChoice = (trace.choices ?? []).find((c) => c.id === "ef_source");
   const hhvChoice = (trace.choices ?? []).find((c) => c.id === "hhv_source");
+  // Of a line of several parts, each part's is asked beside its own emissions (the first gas).
+  const heatOf = (b: TraceBlock) => (trace.choices ?? []).find((c) => c.id === `hhv_source${tagOf(b.id)}` && tagOf(b.id) && asksHeatSource(trace, c));
   return (
     <Section
       title="Step 3 · Emissions by gas"
@@ -638,8 +645,15 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
             {runs.map((b, i) => {
               // A part of a mixed line that is worked on its own equation (it needs the heat content) has its own dropdown.
               const own = i > 0 && b.choice_id !== runs[0].choice_id ? equationOf(b) : undefined;
+              const heat = gas === gases[0] ? heatOf(b) : undefined;
               return (
               <Fragment key={b.id}>
+              {heat ? (
+                <div className="s1-sp-gas__head">
+                  <span className="s1-sp-pick__label">Heat content source</span>
+                  <ChoicePills choice={heat} compact as="select" onOpenDocument={ctx.onOpenDocument} />
+                </div>
+              ) : null}
               {own ? (
                 <div className="s1-sp-gas__head">
                   <span className="s1-sp-pick__label">Equation</span>

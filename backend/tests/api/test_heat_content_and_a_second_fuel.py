@@ -19,7 +19,7 @@ from backend.app.main import app
 from backend.tests.api.test_bill_hhv_choice import add_bills
 from backend.tests.api.test_calculation_line_review import BASE, Rows, rows  # noqa: F401 - the fixtures
 from backend.tests.api.test_ef_source_choice import LINES, add_fuel, stationary
-from backend.tests.api.test_heat_content_box import OIL, _box, _enter, _served, subpart_c  # noqa: F401
+from backend.tests.api.test_heat_content_box import OIL, _box, _enter, _id, _served, subpart_c  # noqa: F401
 from backend.tests.api.test_heat_content_keeps_changes import _as_saved_before, _change_ef
 from backend.tests.api.test_recalculation import wired  # noqa: F401 - the fixture
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
@@ -52,8 +52,11 @@ def _remove(store: FakeStore, document: str) -> None:
     store.documents[:] = [d for d in store.documents if d["document_id"] != document]
 
 
-def _revert(client: TestClient, key: str) -> Any:
-    return client.post(f"{BASE}/{key}/inputs/hhv/recomputed", json={"action": "revert"})
+GAL, KGAL = "#distillate-fuel-oil-no-2.gal", "#kerosene.gal"  # PRO-128: each part's inputs name it
+
+
+def _revert(client: TestClient, key: str, part: str = GAL) -> Any:
+    return client.post(f"{BASE}/{key}/inputs/{_id(client, key, 'hhv', part[1:])}/recomputed", json={"action": "revert"})
 
 
 def _emitted(found: dict[str, Any]) -> float:
@@ -81,27 +84,28 @@ def test_a_heat_content_is_never_used_for_the_fuel_that_replaces_its_own(line: F
         _remove(line, "OIL")
 
         found, shown, scope1 = _served(client)
-        tag = "#kerosene.gal"
+        tag = KGAL
         assert scope1 is None and found["results"]["total_co2e_t"] is None
         assert _emitted(found) == pytest.approx(ENERGY, rel=1e-12)
         terms, mass = _box(shown["trace"], f"emissions.CO2{tag}")
         assert terms[:3] == [("activity", 700.0), ("hhv", None), ("ef", 75.2)] and mass is None
-        assert _not_applied(shown) == [("hhv", "stale")] and (shown["decisions"]["applied"] == [])
+        assert _not_applied(shown) == [(f"hhv{GAL}", "not_on_this_line")] and (shown["decisions"]["applied"] == [])
         assert shown["decisions"]["not_applied"][0]["message"] == "This input is no longer part of the line's working."
-        box = shown["trace"]["inputs"]["hhv"]
+        box = shown["trace"]["inputs"][f"hhv{KGAL}"]
         assert box["recomputed"]["value"] is None and box["decidable"]
 
         assert _enter(client, key, 0.135).status_code == 200  # kerosene's own
         found, shown, scope1 = _served(client)
-        assert scope1 == pytest.approx(KERO + ENERGY, rel=1e-12) and _not_applied(shown) == []
+        gone = [(f"hhv{GAL}", "not_on_this_line")]  # the distillate's stays said, counted on nothing
+        assert scope1 == pytest.approx(KERO + ENERGY, rel=1e-12) and _not_applied(shown) == gone
         assert found["results"]["total_co2e_t"] == pytest.approx(KERO + ENERGY, rel=1e-12)
         terms, mass = _box(shown["trace"], f"emissions.CO2{tag}")
         assert terms[:3] == [("activity", 700.0), ("hhv", 0.135), ("ef", 75.2)]
         assert mass == pytest.approx(94.5 * 75.2e-3, rel=1e-12)
 
-        assert _revert(client, key).status_code == 200  # back to the distillate's: still not the kerosene's
+        assert _revert(client, key, KGAL).status_code == 200  # the distillate's is still not the kerosene's
         _, shown, scope1 = _served(client)
-        assert scope1 is None and _not_applied(shown) == [("hhv", "stale")]
+        assert scope1 is None and _not_applied(shown) == gone
 
 
 @pytest.mark.parametrize("energy", [True, False], ids=["with MMBtu", "gallons only"])
@@ -117,10 +121,10 @@ def test_a_heat_content_can_be_changed_and_taken_back_when_a_second_fuel_has_joi
         known = ENERGY if energy else 0.0
         found, shown, scope1 = _served(client)
         assert scope1 is None and _emitted(found) == pytest.approx(GALLONS + known, rel=1e-12)
-        assert shown["trace"]["inputs"]["hhv"]["decidable"]
+        assert shown["trace"]["inputs"][f"hhv{GAL}"]["decidable"]
 
         preview = client.post(f"{LINES}/lines/{key}/preview", json={"changes": [
-            {"target": "input", "id": "hhv", "side": "recomputed", "action": "edit", "value": 0.14, "unit": "MMBtu/gal",
+            {"target": "input", "id": f"hhv{GAL}", "side": "recomputed", "action": "edit", "value": 0.14, "unit": "MMBtu/gal",
              "reason": "supplier's certificate"}]})
         assert preview.status_code == 200, preview.text
         changed = _enter(client, key, 0.14)
@@ -128,14 +132,15 @@ def test_a_heat_content_can_be_changed_and_taken_back_when_a_second_fuel_has_joi
         found, shown, scope1 = _served(client)
         assert scope1 is None and _emitted(found) == pytest.approx(140 * DISTILLATE + known, rel=1e-12)
         assert preview.json()["trace"]["steps"] == shown["trace"]["steps"]
-        assert shown["trace"]["inputs"]["hhv"]["recomputed"]["value"] == 0.14
+        assert shown["trace"]["inputs"][f"hhv{GAL}"]["recomputed"]["value"] == 0.14
 
         assert _revert(client, key).status_code == 200
         assert _emitted(_served(client)[0]) == pytest.approx(GALLONS + known, rel=1e-12)
         assert _revert(client, key).status_code == 200
         found, shown, scope1 = _served(client)
         assert scope1 is None and _emitted(found) == pytest.approx(ENERGY if energy else 0.0, rel=1e-12)
-        assert "hhv" not in shown["trace"]["inputs"]  # two fuels need one now: neither can say whose it is
+        inputs = shown["trace"]["inputs"]  # two fuels need one now: each has its own box (PRO-128)
+        assert inputs[f"hhv{GAL}"]["recomputed"]["value"] is None and inputs[f"hhv{KGAL}"]["recomputed"]["value"] is None
 
 
 def test_a_heat_content_saved_before_the_deploy_stays_used_for_whatever_joins(line: FakeStore, rows: Rows) -> None:  # noqa: F811
@@ -170,7 +175,8 @@ def test_a_factor_saved_for_the_gallons_is_not_shown_or_used_on_a_later_part(lin
         terms, mass = _box(shown["trace"], "emissions.CO2")
         assert [t for t in terms if t[0] in ("activity", "ef")] == [("activity", 300.0), ("ef", 73.96)]
         assert mass == pytest.approx(300 * 73.96e-3, rel=1e-12)
-        assert _not_applied(shown) == [("ef.CO2", "line_mixes_runs")] and shown["decisions"]["applied"] == []
+        # PRO-128: it stays the gallons', which wait for their heat content
+        assert _not_applied(shown) == [(f"ef.CO2{GAL}", "line_has_no_working")] and shown["decisions"]["applied"] == []
 
 
 GAS = 412 * (53.06e-3 + 1e-6 * 28 + 0.1e-6 * 265)  # 4,000 ccf on the bills' 0.103 MMBtu/ccf

@@ -505,18 +505,13 @@ def hhv_is_anothers(run: tuple[str, ...], records: Mapping[str, Mapping[str, Any
 
 
 def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:
-    """G2: on a line several parts of which need a heat content none can be entered (the line has one, ``heat_run``), so the
-    open item for a per-MMBtu-only source says to move the bills in that unit to their own line first. Where no heat
-    content can be entered there either (``availability``), the move is for the rest of the line, which then calculates."""
+    """PRO-128: each part of a line takes its own heat content, so only a part that can take none (``why`` then ends by
+    asking for the quantity as energy) is told to move the bills in that unit to their own line."""
 
     units = plain_unit(printed) or "that unit"
     if why.endswith(f"{AS_ENERGY}."):
         return f"{why[:-1]}, or move the {units} bills of {fuel} to their own calculation line."
-    if HHV_HINT not in why:
-        return why
-    return why.replace(HHV_HINT, (f"move the {units} bills of {fuel} to their own calculation line and enter the fuel's "
-                                  "heat content (HHV) there to use Eq. 2, or choose another factor source for this "
-                                  "line."))
+    return why
 
 
 @dataclass(frozen=True)
