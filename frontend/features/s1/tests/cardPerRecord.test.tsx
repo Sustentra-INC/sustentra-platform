@@ -7,8 +7,11 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 
-import { ExtractionReview } from "../components/ExtractionReview";
+import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
+import { cardProvenance, ExtractionReview } from "../components/ExtractionReview";
 import { engagementConfig } from "../fixtures/engagementConfig";
+import type { EvidenceItem } from "../types";
+import type { ExtractedField } from "../types/extraction";
 import type { ReviewValue } from "../types/review";
 import { valueCards } from "../utils/valueCards";
 
@@ -123,5 +126,91 @@ describe("the first history line of a hand-added value", () => {
   it("is unchanged for a value the system read", () => {
     render(<Page initial={[value({ originalValue: "100" })]} />);
     expect(lines()[0]).toMatch(/^System read · Natural gas bill, page 1/);
+  });
+});
+
+const field = (record: number, name: string, extra: Partial<ExtractedField> = {}): ExtractedField =>
+  ({
+    fieldKey: `${record}-${name}-${Math.random()}`, documentId: "DOC-1", fieldLabel: name, canonicalTypeId: "CT-S1-FUELQTY",
+    value: null, unit: null, reviewStatus: "unreviewed", valueProperties: [], recordIndex: record,
+    reviewToken: `tok:${name}`, location: { kind: "page", page: 1 }, ...extra,
+  }) as unknown as ExtractedField;
+vi.mock("../adapters/fieldAdapter", async (original) => ({
+  ...(await original<object>()),
+  decodeReviewCandidateToken: (token: string) => ({ field_name: token.slice(4) }),
+}));
+const DOC = { documentId: "DOC-1", filename: "bill.pdf", format: "pdf", detectedType: "Natural gas bill" } as unknown as EvidenceItem;
+const keyed = (v: string) => ({ correctedValue: v, reviewStatus: "keyed_by_reviewer" as const });
+const month = (record: number, start: string, end: string) => [
+  field(record, "activity_quantity", keyed("8000")), field(record, "service_period_start", keyed(start)), field(record, "service_period_end", keyed(end)),
+];
+const periodsOf = (fields: ExtractedField[]) =>
+  reviewValuesFromFields(fields, [DOC]).filter((v) => v.methodologyFieldId === "activity_quantity").map((v) => v.recordPeriod);
+
+describe("each record's own period", () => {
+  const two = [...month(1, "2025-08-01", "2025-08-31"), ...month(2, "2025-09-01", "2025-09-30")];
+
+  it("is kept beside the document's when there are several records", () => {
+    expect(periodsOf(two)).toEqual(["2025-08-01 to 2025-08-31", "2025-09-01 to 2025-09-30"]);
+  });
+
+  it("is not set for a document of one record", () => {
+    expect(periodsOf(month(1, "2025-08-01", "2025-08-31"))).toEqual([undefined]);
+  });
+
+  it("takes the reviewer's date over the read one, whichever comes first", () => {
+    const read = field(1, "service_period_start", { value: "2025-07-01" });
+    expect(periodsOf([read, ...two])[0]).toBe("2025-08-01 to 2025-08-31");
+  });
+
+  it("leaves out a date the reviewer rejected or took out of the record", () => {
+    const fields = [
+      field(1, "activity_quantity", { value: "5" }),
+      field(1, "service_period_start", { value: "2025-07-01", reviewStatus: "rejected" }),
+      field(1, "service_period_end", { value: "2025-07-31", outsideRecord: "taken_out" }),
+      field(1, "transaction_date", keyed("2025-07-15")),
+      ...month(2, "2025-09-01", "2025-09-30"),
+    ];
+    expect(periodsOf(fields)[0]).toBe("2025-07-15");
+    expect(periodsOf(fields.filter((f) => f.fieldLabel !== "transaction_date"))[0]).toBeUndefined();
+  });
+
+  it("takes a date the reviewer entered over a period only read", () => {
+    const fields = [field(1, "activity_quantity", { value: "5" }), field(1, "service_period_start", { value: "2025-07-01" }),
+      field(1, "transaction_date", keyed("2025-07-15")), ...month(2, "2025-09-01", "2025-09-30")];
+    expect(periodsOf(fields)[0]).toBe("2025-07-15");
+  });
+
+  const cardPeriods = () => Array.from(document.querySelectorAll(".s1-xr-period")).map((el) => el.textContent);
+
+  it("shows on the card, and the document's where the card has none of its own", () => {
+    render(<Page initial={[value({ id: "aug", recordIndex: 2, period: "Q3 2025", recordPeriod: "2025-08-01 to 2025-08-31" }),
+      value({ id: "sep", recordIndex: 3, period: "Q3 2025" })]} />);
+    expect(cardPeriods()).toEqual(["Aug 2025", "Q3 2025"]);
+  });
+
+  it("is the document's on one card read for records of different periods", () => {
+    render(<Page initial={[value({ id: "one", recordIndex: 1, span: spot, recordPeriod: "2025-08-01 to 2025-08-31" }),
+      value({ id: "two", recordIndex: 2, span: spot, recordPeriod: "2025-09-01 to 2025-09-30" })]} />);
+    expect(cardPeriods()).toEqual(["Q3 2025"]);
+  });
+});
+
+describe("a keyed value says highlighted only when it was", () => {
+  const label = (extra: Partial<ReviewValue>) => {
+    const { container } = render(<div>{cardProvenance(value(extra), null)}</div>);
+    const text = container.textContent;
+    cleanup();
+    return text;
+  };
+
+  it("says no page for a value with no place", () => {
+    expect(label({})).toMatch(/^Keyed by M\. Osei/);
+    expect(label({})).not.toContain("highlighted");
+  });
+
+  it("names the page it was highlighted on", () => {
+    expect(label({ span: spot })).toContain("highlighted on page 1");
+    expect(label({ anchor: { kind: "line", line: 2 } })).toContain("highlighted on page 1");
   });
 });

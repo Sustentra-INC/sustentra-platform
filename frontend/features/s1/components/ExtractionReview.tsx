@@ -1453,7 +1453,8 @@ function ValueCard({
     >
       <div className="s1-xr-card__top">
         <span className="s1-xr-what">{v.whatItIs}</span>
-        <span className="s1-xr-period">{readablePeriod(v.period)}</span>
+        {/* The record's own period; a card read for records of different periods keeps the document's. */}
+        <span className="s1-xr-period">{readablePeriod((vs.every((x) => x.recordPeriod === v.recordPeriod) ? v.recordPeriod : undefined) ?? v.period)}</span>
         {done ? <span className={`s1-xr-badge s1-xr-badge--${v.reviewState}`}>{stateLabel}</span> : null}
       </div>
       <div className="s1-xr-card__value">
@@ -2077,7 +2078,7 @@ export function cardProvenance(v: ReviewValue, ask: Ask | null) {
     return v.originalValue ? (
       <ProvenanceLabel source="human" action="corrected" by={by} at={at} detail={wasText(v)} />
     ) : (
-      <ProvenanceLabel source="human" action="keyed" by={by} at={at} detail={`highlighted on page ${v.page}`} />
+      <ProvenanceLabel source="human" action="keyed" by={by} at={at} detail={v.span || v.anchor || v.docAnchor ? `highlighted on page ${v.page}` : undefined} />
     );
   }
   if (v.reviewState === "rejected") return <ProvenanceLabel source="human" action="rejected" by={by} at={at} />;
