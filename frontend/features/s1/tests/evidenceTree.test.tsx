@@ -1986,6 +1986,8 @@ describe("Block 1 folders", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for GHG workbook.xlsx" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
     dialog = screen.getByRole("dialog");
+    // PRO-67: the block is named by its plain name.
+    expect(optionsOf(within(dialog).getByLabelText("Folder"))).toContainEqual(expect.objectContaining({ value: "", label: "Summary documents and workbook" }));
     pickOption(within(dialog).getByLabelText("Folder"), "");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("workbook", null));

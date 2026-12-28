@@ -1712,7 +1712,7 @@ function FolderMoveDialog({
           disabled={busy}
           onChange={setTo}
           options={[
-            { value: "", label: "Top of Summary documents and workbook" },
+            { value: "", label: "Summary documents and workbook" },
             ...[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((f) => ({ value: f.folder_id, label: f.name })),
           ]}
         />
