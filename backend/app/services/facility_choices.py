@@ -118,7 +118,8 @@ def merged(settings: Mapping[str, Any], stored: Mapping[str, Any], shown: Collec
 
     A value the page was shown and sends back is not a choice: the stored one stays, whoever changed it since. Any other is
     what someone entered here and is taken, from an older page only under the id of a facility still in the list: a name may
-    be another site by now. One left out is removed when it is the one the page was shown and the list is the same."""
+    be another site by now. One left out was cleared here, and is removed while it is still the one the page
+    was shown: a colleague's newer value stays, and so does one that moved to the facility's id since."""
 
     sent, held = _inputs(settings), _inputs(stored)
     ids = {facility_anchor_id(dict(f)) for f in stored.get("facilities") or [] if isinstance(f, Mapping) and f.get("name")}
@@ -131,7 +132,7 @@ def merged(settings: Mapping[str, Any], stored: Mapping[str, Any], shown: Collec
         if field not in sent and field not in held:
             continue
         mine, theirs = sent.get(field, {}), held.get(field, {})
-        kept = {k: v for k, v in theirs.items() if k in mine or older or _mark(field, k, v) not in shown}
+        kept = {k: v for k, v in theirs.items() if k in mine or _mark(field, k, v) not in shown}
         # A page that shows no marks at all cannot be told from one that sends an old value back: only a gap is filled.
         kept.update({k: v for k, v in mine.items() if _mark(field, k, v) not in shown
                      and (not older or (k in ids and (shown or k not in theirs)))})

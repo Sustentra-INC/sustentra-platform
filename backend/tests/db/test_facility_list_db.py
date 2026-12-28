@@ -764,3 +764,32 @@ def test_an_input_is_removed_only_by_a_page_that_showed_it(monkeypatch: pytest.M
     assert inputs_of(eid)["steam_heat_content"] == {"facility-kent": 1100}
     saved(patch(eid, recalculation={"steam_heat_content": {}}))
     assert inputs_of(eid)["steam_heat_content"] == {}
+
+
+@pytest.mark.parametrize(("field", "mine", "theirs", "newer"), [("steam_heat_content", 1150, 1000, 1050), ("grid_regions", "NWPP", "SRMW", "RFCE")])
+def test_a_value_cleared_on_an_open_page_is_removed_whatever_a_colleague_changed_meanwhile(
+        monkeypatch: pytest.MonkeyPatch, field: str, mine: Any, theirs: Any, newer: Any) -> None:
+    documents_now(monkeypatch)
+    reno, boise = ({"facilityId": f"facility-{n.lower()}", "name": n, "added": True} for n in ("Reno", "Boise"))
+    eid = create(settings={"facilities": [reno, boise], "recalculation": {field: {"facility-reno": mine, "facility-boise": theirs}}})["id"]
+    first = rev(eid)
+    saved(patch(eid, facilities=[reno, {**boise, "address": "7 Elm St, Boise, ID 83702"}]))
+    saved(patch(eid, recalculation={field: {"facility-reno": mine, "facility-boise": newer}}))
+    saved(patch(eid, first, recalculation={field: {"facility-boise": theirs}}))  # Clear on Reno, from the page opened before
+    assert inputs_of(eid)[field] == {"facility-boise": newer}
+    saved(patch(eid, first, recalculation={field: {}}))  # it never showed Boise's newer value
+    assert inputs_of(eid)[field] == {"facility-boise": newer}
+
+
+def test_an_older_page_cannot_remove_a_value_that_moved_to_the_facilitys_id_and_one_with_no_version_removes_nothing(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    documents_now(monkeypatch)
+    depot = {"facilityId": "facility-depot", "name": "Depot", "added": True}
+    eid = create(settings={"facilities": [depot], "recalculation": {"steam_heat_content": {"Depot": 1100}}})["id"]
+    page = call("GET", f"{BASE}/{eid}", "a_member").json()
+    saved(patch(eid, facilities=[{**depot, "name": "Depot North"}]))
+    for left in ({"Depot": 1100}, {}):
+        saved(patch(eid, page["facilities_rev"], recalculation={"steam_heat_content": left}))
+        assert inputs_of(eid)["steam_heat_content"] == {"facility-depot": 1100}
+    saved(call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": {"recalculation": {"steam_heat_content": {}}}}))
+    assert inputs_of(eid)["steam_heat_content"] == {"facility-depot": 1100}
