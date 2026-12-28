@@ -324,8 +324,8 @@ export function lineTarget(line: NamedLine, year: string | null, engagement: Eng
     period,
     headerLine: name,
     defaultType: "clarify",
-    // The line's name often carries the facility already: it is not said twice.
-    prefill: `${[name, facility && name.includes(facility) ? null : facility, period].filter(Boolean).join(" · ")}: `,
+    // The title is the person's own sentence; the line, facility and period show under it.
+    prefill: "",
   };
 }
 

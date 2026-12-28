@@ -676,6 +676,7 @@ export function ExtractionReview({
     const v = vs[0];
     const facilityName = v.facilityId ? engagement.facilities.find((f) => f.facilityId === v.facilityId)?.name ?? null : null;
     const scope = scopeLabels(vs).join(" + ");
+    const { value, unit } = shown(v);
     setRequestIds(vs.map((x) => x.id));
     const facLabel = facilityName ?? (v.entityLevel ? "entity-level" : "not yet known");
     setModalTarget({
@@ -689,10 +690,9 @@ export function ExtractionReview({
       sourcePage: v.page,
       headerLine: `${v.filename} · page ${v.page} · ${v.whatItIs} · ${scope} · ${facLabel} · ${readablePeriod(v.period)}`,
       defaultType: v.requestPreselect ?? "clarify",
-      // pre-fill order: document, value, scope, facility, period, then a colon
-      // The words go to the client: the value as the bill prints it, the period as a person reads it.
-      // The request's own period (above) is saved as data.
-      prefill: `${v.filename} · ${shown(v).value} ${shown(v).unit} · ${scope} · ${facLabel} · ${readablePeriod(v.period)}: `,
+      // The request's title: a plain sentence with the value as the bill prints it. The file, facility and period are
+      // saved as data (above) and show under it.
+      prefill: value ? `Please confirm. We have "${[value, unit].filter(Boolean).join(" ")}".` : "",
     });
   }
 

@@ -1247,7 +1247,8 @@ function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequests
     arrival,
     headerLine: `${item.filename} · ${facility} · ${arrival} · ${formatDate(item.uploadedAt)}`,
     defaultType: preselectType(item, periodStart),
-    prefill: `${item.filename} · ${facility} · ${period}: `,
+    // The title is the person's own sentence; the file, facility and period show under it.
+    prefill: "",
   };
 }
 
