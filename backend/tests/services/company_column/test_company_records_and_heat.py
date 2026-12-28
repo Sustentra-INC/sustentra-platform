@@ -1,0 +1,119 @@
+"""The workbook's activity records stand beside the bill for the same period, never by position; a heat content keeps
+the unit its header prints; a lower heating value is never a higher one (review of 13371137, 28 Dec). Invented figures."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import pytest
+
+from backend.app.services.company_column import column, panel, periods, rules
+from backend.app.services.company_column import values as cv
+from backend.app.services.company_column.values import LineLocated
+from backend.tests.services.company_column.test_company_column_rules import grid_of
+
+KEY = "s1:stationary:propane:kc"
+LINE = rules.LineRef(KEY, "KC", ("Kansas City Plant",), "Propane", "gal")
+YEAR = (date(2025, 1, 1), date(2025, 12, 31))
+
+
+def read(rows: list[list[object]], reporting: periods.Span | None = YEAR, sheet: str = "Fuel") -> LineLocated:
+    return rules.locate(grid_of({sheet: rows}), [LINE], 2025, reporting).line(KEY)
+
+
+def shown(found: LineLocated) -> list[dict[str, Any]]:
+    record = column.located_record(found, document_id="WB", file_name="a.xlsx", at="t", by={}, ai="off", read_in_part=False,
+                                   level=cv.LINE)
+    return column.company_values({"located": record, "decisions": {}}, None, None, 0.0, levels=(cv.LINE,))
+
+
+def beside(found: LineLocated, *bills: tuple[str, str | None]) -> dict[Any, float]:
+    """{bill id (or the record's own printed period): the workbook's value on that row}."""
+
+    values = shown(found)
+    panel.pair_records({"inputs": {"activity.total": {"rows": [{"id": i, "period": p} for i, p in bills]}}}, values)
+    return {v.get("row_id") or ("own", (v.get("period") or {}).get("text")): v["suggestion"]["value"] for v in values
+            if v["id"].startswith("activity.record.")}
+
+
+BILLS = (("jan", "01/01/25 – 01/31/25"), ("feb", "02/01/25 – 02/28/25"), ("mar", "03/01/25 – 03/31/25"))
+HEAD = ["Site", "Fuel", "Month", "Quantity", "Unit"]
+
+
+def month(name: object, value: float) -> list[object]:
+    return ["Kansas City Plant", "Propane", name, value, "gal"]
+
+
+def test_a_record_stands_beside_the_bill_for_its_own_month_whatever_the_order() -> None:
+    found = read([HEAD, month("Mar", 200), month("Feb", 100), month("Jan", 85)])
+    assert beside(found, *BILLS) == {"jan": 85, "feb": 100, "mar": 200}
+
+
+def test_a_record_with_no_bill_or_no_period_is_on_its_own_row() -> None:
+    found = read([HEAD, month("Mar", 200), month("Apr", 40), month(None, 7), month("Feb", 100)])
+    assert beside(found, *BILLS) == {"mar": 200, ("own", "Apr"): 40, ("own", None): 7, "feb": 100}
+
+
+def test_a_different_or_doubtful_period_is_never_paired() -> None:
+    jan = [HEAD, month("Jan", 85), month("Feb", 100)]
+    # a bill that is not the calendar month, one with no date, two bills for one month
+    assert "x" not in beside(read(jan), ("x", "01/03/25 – 02/02/25"))
+    assert "x" not in beside(read(jan), ("x", None))
+    assert not {"x", "y"} & set(beside(read(jan), ("x", BILLS[0][1]), ("y", BILLS[0][1])))
+    twice = read([HEAD, month("Jan", 85), month("Jan", 15), month("Feb", 1)])  # two records for one bill: neither is chosen
+    assert beside(twice, *BILLS) == {("own", "Jan"): 15, "feb": 1} and len(shown(twice)) > 3
+    # a month without a year where the reporting period is not known
+    assert "jan" not in beside(read(jan, None), *BILLS)
+    assert beside(read([HEAD, month("Jan 2024", 85), month("Feb 2025", 1)]), *BILLS) == {("own", "Jan 2024"): 85, "feb": 1}
+
+
+def test_periods_from_dates_two_columns_month_columns_and_sheet_names() -> None:
+    dated = read([["Site", "Fuel", "Period start", "Period end", "Quantity", "Unit"],
+                  ["Kansas City Plant", "Propane", "2025-02-01", "2025-02-28", 100, "gal"],
+                  ["Kansas City Plant", "Propane", "2025-01-01T00:00:00", "2025-01-31T00:00:00", 85, "gal"]])
+    assert beside(dated, *BILLS) == {"feb": 100, "jan": 85}
+    across = read([["Site", "Fuel", "Unit", "Mar", "Feb", "Jan"], ["Kansas City Plant", "Propane", "gal", 200, 100, 85]])
+    assert beside(across, *BILLS) == {"jan": 85, "feb": 100, "mar": 200}
+    tab = read([["Site", "Fuel", "Quantity", "Unit"], ["Kansas City Plant", "Propane", 100, "gal"]], sheet="Feb-25")
+    assert beside(tab, *BILLS) == {"feb": 100}
+    invoiced = read([["Site", "Fuel", "Invoice date", "Quantity", "Unit"],
+                     ["Kansas City Plant", "Propane", "2025-01-31", 85, "gal"]])
+    assert beside(invoiced, ("x", "01/31/25")) == {("own", None): 85}  # when it was billed is not what it is for
+
+
+# --- heat contents ------------------------------------------------------------------------------------------------------
+def heat(header: str, value: float, note: str | None = None) -> LineLocated:
+    return read([["Site", "Fuel", "Annual quantity", "Unit", header, "Notes"],
+                 ["Kansas City Plant", "Propane", 385, "gal", value, note]])
+
+
+@pytest.mark.parametrize(("header", "value", "unit", "mmbtu_per_gal"), [
+    ("Heat content (Btu/gal)", 91000, "Btu/gal", 0.091), ("Heat content (MMBtu per unit)", 0.091, "MMBtu/gal", 0.091),
+    ("HHV (kBtu/gal)", 91, "kBtu/gal", 0.091), ("HHV (Btu per unit)", 91000, "Btu/gal", 0.091),
+    ("Heat content", 91000, None, None), ("Heat content per gallon", 91000, None, None),
+    ("Heat content (1,000 Btu/gal)", 91, None, None), ("HHV (MBtu/gal)", 91, "MBtu/gal", None),
+])
+def test_a_heat_content_has_the_unit_its_header_prints(header: str, value: float, unit: str | None,
+                                                      mmbtu_per_gal: float | None) -> None:
+    found = heat(header, value).found["hhv.1"]
+    assert (found.value, found.unit) == (value, unit)
+    converted = column.heat_mmbtu(value, unit, "gal") if unit else None
+    assert converted == (pytest.approx(mmbtu_per_gal, rel=1e-12) if mmbtu_per_gal else None)
+
+
+@pytest.mark.parametrize(("header", "note"), [
+    ("LHV (Btu/gal)", None), ("Net heating value (Btu/gal)", None), ("Lower heating value (Btu/gal)", None),
+    ("Heat content, net (Btu/gal)", None), ("Net calorific value (Btu/gal)", None), ("Heat content (Btu/gal)", "supplier, LHV"),
+])
+def test_a_lower_heating_value_is_only_ever_that(header: str, note: str | None) -> None:
+    found = heat(header, 84250, note).found
+    assert "hhv.1" not in found and (found["lhv.1"].value, found["lhv.1"].unit) == (84250, "Btu/gal")
+    value = next(v for v in shown(heat(header, 84250, note)) if v["id"] == "lhv.1")
+    assert value["label"] == "Heat content (LHV) 1"
+    assert panel.heat_contents({"lhv.1": value}) == []
+
+
+def test_a_btu_heat_content_is_compared_in_our_unit() -> None:
+    judged = column.compare(91000.0, "Btu/gal", [(0.091, "MMBtu/gal")], 5.0)
+    assert judged is not None and judged["company"] == pytest.approx(0.091) and judged["difference"] == pytest.approx(0)

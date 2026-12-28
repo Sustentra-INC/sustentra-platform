@@ -31,7 +31,9 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.services import document_parts as dp
 from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.grid import Cell, Grid, number_of, parse_a1
-from backend.app.services.company_column.rules import LineRef, _Decider, _header_above, classify, norm, output_unit
+from backend.app.services.company_column.rules import (
+    LineRef, _Decider, _header_above, _rate_unit, classify, is_lower_heating, norm, output_unit,
+)
 from backend.app.services.company_column.values import Found, Located
 
 logger = logging.getLogger("sustentra.company_column")
@@ -107,8 +109,8 @@ def system_prompt() -> str:
         "in the table that lists it.\n"
         "Value ids: identity (the cell naming the line's facility); activity.record.<n> (each activity record, n "
         "from 1); activity.total; unit_conversion (a fixed factor to MMBtu, e.g. 0.1 per therm); activity.converted "
-        "(the activity in MMBtu); hhv.<n> (heat content, per record or for the line; never a fixed unit "
-        "conversion); carbon_content; ef.<gas> (emission factor); mass.<gas> (mass, before the ownership share); "
+        "(the activity in MMBtu); hhv.<n> (higher heating value, per record or for the line; never a "
+        "lower or net one, never a fixed unit conversion); carbon_content; ef.<gas> (emission factor); mass.<gas> (mass, before the ownership share); "
         "co2e.<gas> (CO2e of one gas, before the share); sum_co2e (CO2e of the gases added, before the share); "
         "share (consolidated or equity share); total (the line's CO2e after the share); gwp.<gas>; ef_source (the "
         "text naming the emission factor database); category.stationary.co2e and category.stationary.<gas> (the "
@@ -168,6 +170,12 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
     head = value_id.split(".", 1)[0]
     if head == "ef":
         unit = _factor_unit(grid, cell, value_id.partition(".")[2])
+    if head == "hhv":
+        kind = classify(_header_and_label(grid, cell))
+        if is_lower_heating(_header_and_label(grid, cell)) or (kind is not None and kind.lower):
+            return "lower_heating_value"  # never taken for a higher one
+        if kind is not None and kind.name == "heat":
+            unit = _rate_unit(kind, None)
     if head in OUTPUTS or value_id in OUTPUTS:
         label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
         mass = output_unit(f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label}")
@@ -178,11 +186,15 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
                  "Sustentra's AI found it and the cell holds it")
 
 
+def _header_and_label(grid: Grid, cell: Cell) -> str:
+    label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
+    return f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label}"
+
+
 def _factor_unit(grid: Grid, cell: Cell, gas: str) -> str | None:
     """A factor's unit from its column header and row labels, only when they print both its mass and what it is per."""
 
-    label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
-    kind = classify(f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label} factor")
+    kind = classify(f"{_header_and_label(grid, cell)} factor")
     if kind is None or kind.name != "ef" or kind.gas != gas or kind.numerator is None or kind.per in (None, "ton", "tons"):
         return None
     return _Decider._ef_unit(gas, kind, None, None)  # noqa: SLF001 - the same parse the rules use

@@ -82,6 +82,13 @@ output. Nothing is guessed: a value is a cell or it is "not found".
 * A share needs share, ownership or equity wording and a value from 0 to 100; a bare "%" ("Change vs prior year (%)")
   is not a share. Money columns (USD, cost, spend) are never activity.
 
+* **A record keeps its own period** (`company_column/periods.py`): a period, month or quarter column, a start and an end
+  date, a month's column or a month-named sheet. It stands beside the Step 1 record for the same dates, one to one, and
+  otherwise on a row of its own. "Jan" is the calendar month: a bill for 01/03 to 02/02 is not that period.
+* **A heat content's unit is the one its header prints** (Btu, kBtu, MMBtu, therm, GJ ... per gallon, scf, ton, or the
+  row's unit), and empty when none is printed. "MBtu", "MJ" and a bare "ton" are shown but never converted. A lower or
+  net heating value (LHV, NCV) is `lhv.<n>`: shown as that, never used as an HHV.
+
 **How well it does.** On Claire's two samples the rules place 128 of 128 key values in each (0 wrong). That is an
 in-sample score: the rules were built while reading those two workbooks. On three invented workbooks laid out
 differently (a flat table with kg masses and a prior-year sheet, months as columns, facilities as columns) they place

@@ -1,5 +1,14 @@
 # Changelog
 
+## Company records by period, heat contents as printed (28 Dec 2026)
+
+No migration, no new route. **No recomputed figure moves.**
+
+- `trace.company_values[]`, activity records: new `period` (`{text, start?, end?}`, the workbook's own) and `row_id`, the Step 1 record for the **same period**. They are no longer paired by position. Without `row_id` (no period, no bill for it, or more than one) a record is shown on a row of its own.
+- `hhv.<n>`: the unit is the one its header prints (`Btu/gal`, `MMBtu/gal`, ...), and `null` when none is printed. It was always `MMBtu/...`. A comparison converts it.
+- New ids `lhv.<n>` ("Heat content (LHV)"): a lower or net heating value, never an `hhv.<n>`.
+- A workbook already read is read again by itself once, for these. What Sustentra's AI found and what reviewers decided stay.
+
 ## A stationary line starts from the company's method (28 Dec 2026)
 
 No migration, no new route or field. **Recomputed figures can move**, on one kind of line only: its fuel is measured by volume or mass, its workbook has a per-energy factor and one heat content (Eq. 2), and no reviewer has decided on or signed the line. It goes from Eq. 1 to Eq. 2 with the workbook's heat content. Example (sample workbook A, propane, 385 gal at 0.091 MMBtu/gal, 2025 Hub, AR6): 2.21021185 to 2.211163955 t CO2e. Its category, scope and `difference_t` follow. A company on Eq. 1 moves nothing.

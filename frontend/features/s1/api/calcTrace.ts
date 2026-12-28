@@ -305,6 +305,10 @@ export interface CompanyValue {
   /** An accepted or edited value linked to its workbook cell (absent for a typed value, `entered_by_reviewer`). */
   source?: TraceSourceRef;
   entered_by_reviewer?: boolean;
+  /** An activity record's own period: as printed, and its dates (ISO) where the workbook says one period. */
+  period?: { text: string; start?: string; end?: string };
+  /** An activity record: the Step 1 record for the same period. Absent: it is shown on a row of its own. */
+  row_id?: string;
   /** What the locator found; `value` is read from the workbook and is not counted until accepted. */
   suggestion?: { value?: number | string | null; unit?: string | null; source?: TraceSourceRef; [k: string]: unknown };
   decision?: { status: string; by: string; at: string; value?: number | string | null; unit?: string | null; reason?: string | null; document_id?: string; sheet?: string; cell?: string; kind?: string } | null;

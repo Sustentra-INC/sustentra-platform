@@ -20,6 +20,7 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import Any
 
 from backend.app.services.calc_trace import ops
@@ -95,6 +96,40 @@ def _difference(mine: dict[str, Any] | None, theirs: Mapping[str, Any]) -> None:
     if difference is None or not math.isfinite(difference):
         return
     mine["difference"], mine["differs"] = difference, ops.differs(difference, float(mine["value"]))
+
+
+def pair_records(trace: Mapping[str, Any], values: Iterable[dict[str, Any]]) -> None:
+    """Which of Step 1's records each activity record of the workbook stands beside (``row_id``): the one for the **same
+    period**, when one record on each side is for it. Never by position. A record with no period, or of a period no
+    single bill is for, has no ``row_id`` and is shown on a row of its own."""
+
+    bills: dict[tuple[str, str], list[str]] = {}
+    for key, item in (trace.get("inputs") or {}).items():
+        if key.split("#", 1)[0] != "activity.total":
+            continue
+        for row in item.get("rows") or []:
+            span = _span_of_row(row.get("period"))
+            if span is not None and row["id"] not in bills.setdefault(span, []):
+                bills[span].append(str(row["id"]))
+    mine: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for value in values:
+        period = value.get("period") or {}
+        if str(value.get("id")).startswith("activity.record.") and period.get("start") and period.get("end"):
+            mine.setdefault((period["start"], period["end"]), []).append(value)
+    for span, records in mine.items():
+        if len(records) == 1 and len(bills.get(span, [])) == 1:
+            records[0]["row_id"] = bills[span][0]
+
+
+def _span_of_row(text: Any) -> tuple[str, str] | None:
+    """A Step 1 record's "MM/DD/YY – MM/DD/YY" (or one date) as ISO dates."""
+
+    days = str(text or "").split(" – ")
+    try:
+        iso = [datetime.strptime(d, "%m/%d/%y").date().isoformat() for d in days]
+    except ValueError:
+        return None
+    return iso[0], iso[-1]
 
 
 def heat_contents(found: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:

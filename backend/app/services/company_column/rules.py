@@ -25,6 +25,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from backend.app.domain import fuel_units
+from backend.app.services.company_column import periods
 from backend.app.services.company_column.grid import Cell, Grid
 from backend.app.services.company_column.values import GASES, Found, LineLocated, Located
 
@@ -158,6 +159,54 @@ class Kind:
     numerator: str | None = None  # a factor's mass unit (kg, g, lb)
     per: str | None = None  # a rate's denominator as printed ("mmbtu", "unit", "gal")
     unit: str | None = None  # an output's mass unit as the header prints it (t, kg, g, lb, kt); None: not printed
+    energy: str | None = None  # a heat content's unit of energy as the header prints it (MMBtu, Btu, ...); None: not printed
+    lower: bool = False  # on a lower (net) heating value: never a higher one, nor a factor to use with one
+    role: str | None = None  # a period column's: "start", "end", "month"
+
+
+# Units of energy a heat content's header prints. "MBtu" is a thousand Btu or a million: shown as printed, never converted.
+_ENERGY_WORD = re.compile(r"(?<![a-z0-9])(mmbtus?|mm btus?|million btus?|kbtus?|thousand btus?|mbtus?|btus?|therms?|"
+                          r"dekatherms?|dth|gj|mj|mwh|kwh)(?![a-z0-9])")
+_ENERGY_NAME = {"mmbtu": "MMBtu", "mm btu": "MMBtu", "million btu": "MMBtu", "kbtu": "kBtu", "thousand btu": "kBtu",
+                "mbtu": "MBtu", "btu": "Btu", "therm": "therm", "dekatherm": "Dth", "dth": "Dth", "gj": "GJ", "mj": "MJ",
+                "mwh": "MWh", "kwh": "kWh"}
+_LOWER = re.compile(r"\b(?:lhv|ncv|lower heat\w*|lower calorific|net heat\w*|net calorific|net cv)\b")
+_PER = re.compile(r"(?:\bper\s+|/\s*)((?:short|metric|long) tons?|(?:standard )?cubic (?:feet|foot|meters?|metres?)|cu\.? ft|"
+                  r"us gal(?:lons?)?|\d[\d,.^]*|[a-z][a-z0-9]*)")
+
+
+def is_lower_heating(text: str | None) -> bool:
+    """The text says a lower (net) heating value ("LHV", "net calorific value")."""
+
+    return bool(text) and _LOWER.search(norm(str(text))) is not None
+
+
+def _energy(text: str) -> str | None:
+    """The one unit of energy a heat content's header prints; None when it prints none, or several."""
+
+    named = [(m.group(1).removesuffix("s"), text[:m.start()]) for m in _ENERGY_WORD.finditer(text)]
+    if any(re.search(r"\d\s*$", before) for _, before in named):  # "1,000 Btu": a multiple this does not read
+        return None
+    found = {_ENERGY_NAME[name] for name, before in named if not re.search(r"(?:per|/)\s*$", before)}
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _heat_per(text: str, energy: str | None) -> str | None:
+    """What a heat content is per, as printed: the first unit named after "per" or "/", else the word there."""
+
+    named = [m.group(1) for m in _PER.finditer(text)]
+    return next((p for p in named if _canonical(p) is not None), named[0] if named else "unit" if energy else None)
+
+
+def _period_role(text: str) -> str | None:
+    words = set(tokens(text))
+    if "date" in words and words & {"invoice", "bill", "billing", "due", "paid", "payment", "received", "entered"}:
+        return "issued"  # when the bill was made or paid, not the period it is for
+    if words & {"start", "starts", "begin", "beginning", "from"}:
+        return "start"
+    if words & {"end", "ends", "ending", "to", "through"}:
+        return "end"
+    return "month" if "month" in words else None
 
 
 _CO2E = re.compile(r"(?<![a-z0-9])(?:(?:t|mt|kt|kg|g|lbs?)\s?)?co2\s?-?\s?(?:e|eq|equivalents?)(?![a-z0-9])")
@@ -219,7 +268,7 @@ def classify(context: str) -> Kind | None:
         return Kind("ef_source") if ("emission" in words or "ef" in words or "factor" in words) and \
             "heat" not in words else None
     if _PERIOD_HEADER.search(text) and not gas:
-        return Kind("period")
+        return Kind("period", role=_period_role(text))
     if _MONTH_HEADER.match(text):
         return Kind("month")
     if set(words) <= _ANNUAL:
@@ -231,10 +280,13 @@ def classify(context: str) -> Kind | None:
     factor = "factor" in words or "factors" in words or "ef" in words or re.search(r"\b(kg|g|lb)\s*(per|/)", text)
     if factor and gas and not co2e:
         numerator = next((w for w in words if w in ("kg", "g", "lb", "lbs")), None)
-        return Kind("ef", gas, numerator=numerator, per=per_unit)
+        return Kind("ef", gas, numerator=numerator, per=per_unit, lower=is_lower_heating(text) or "net" in words)
     if "heat content" in text or "hhv" in words or "heating value" in text or "conversion" in words or \
+            "calorific" in text or "lhv" in words or "ncv" in words or "gcv" in words or \
             re.search(r"\b(mm)?btu per\b", text):
-        return Kind("heat", per=per_unit or ("unit" if "mmbtu" in words else None))
+        energy = _energy(text)
+        return Kind("heat", per=_heat_per(text, energy), energy=energy,
+                    lower=is_lower_heating(text) or "net" in words)
     unit = output_unit(text)
     if co2e:
         if share:
@@ -251,7 +303,7 @@ def classify(context: str) -> Kind | None:
     if share:
         return Kind("share")
     if "energy" in words or text in ("mmbtu", "(mmbtu)"):
-        return Kind("converted")
+        return Kind("converted", lower=is_lower_heating(text))
     if any(w in ("quantity", "qty", "consumption", "usage", "used", "volume", "activity", "delivered",
                  "purchased") for w in words):
         return Kind("activity")
@@ -267,6 +319,7 @@ class _Copy:
     cell: Cell
     kind: Kind
     unit: str | None = None  # the activity unit on the same row or column, canonical
+    period: tuple[str, str | None] | None = None  # the month column (or sheet) an activity record is in: (text, role)
 
 
 @dataclass
@@ -326,6 +379,7 @@ class _Reader:
                 self.by[(line.facility, line.family)].append(line)
         self.collected: dict[str, _Collected] = defaultdict(_Collected)
         self.line_cells: set[tuple[str, int]] = set()  # rows that are a calculation line (never a factor table)
+        self.month_heads: dict[tuple[str, int, int], str] = {}  # (sheet, header row, column) -> its own text
         self.skipped: set[str] = set()  # sheets of another year, a comparison, budget or plan: no line is read there
 
     def line_of(self, facility: str | None, family: str | None) -> LineRef | None:
@@ -351,6 +405,7 @@ class _Reader:
         for header, rows in blocks.items():
             heads = self._heads(sheet, header)
             kinds = {col: classify(text) for col, text in heads.items()}
+            self.month_heads = {(sheet, header, col): text.split("|")[-1].strip() for col, text in heads.items()}
             months = any(k is not None and k.name == "month" for k in kinds.values())
             kinds = {col: (Kind("activity") if k is not None and k.name == "annual" and months else
                            None if k is not None and k.name == "annual" else k) for col, k in kinds.items()}
@@ -399,6 +454,9 @@ class _Reader:
             ("scope", cells[c]) for c, k in kinds.items() if k is not None and k.name == "scope" and c in cells]
         copies = [_Copy(cells[c], k, unit) for c, k in kinds.items() if k is not None and c in cells
                   and c not in (fac.column, fuel.column)]
+        if any(c.number is None and is_lower_heating(c.text) for c in cells.values()):  # the row says so beside the number
+            copies = [replace(c, kind=replace(c.kind, lower=True)) if c.kind.name in ("heat", "ef", "converted") else c
+                      for c in copies]
         if unit_cell is not None and got.unit_text is None:
             got.unit_text = unit_cell.text
         if records:
@@ -406,6 +464,8 @@ class _Reader:
                 got.records_source = signature
             if got.records_source != signature:
                 return
+            if not any(c.kind.name == "period" for c in copies) and _MONTH.match(norm(sheet)):
+                copies = [replace(c, period=(sheet, None)) if c.kind.name == "activity" else c for c in copies]
             got.records.append(copies)
             if got.records_identity is None:
                 got.records_identity = identity
@@ -416,7 +476,8 @@ class _Reader:
         months = [c for c in copies if c.kind.name == "month"]
         if months and (got.records_source is None or got.records_source == signature):
             got.records_source = signature
-            got.records.extend([_Copy(c.cell, Kind("activity"), c.unit)] for c in months)
+            got.records.extend([_Copy(c.cell, Kind("activity"), c.unit, (self.month_heads[(table[0], table[1], c.cell.column)],
+                                                                         None))] for c in months)
         for copy in copies:
             if copy.kind.name != "month":
                 got.totals[copy.kind.name if copy.kind.gas is None else f"{copy.kind.name}.{copy.kind.gas}"].append(copy)
@@ -516,11 +577,15 @@ def _pick(copies: Sequence[_Copy]) -> tuple[_Copy | None, list[_Copy], bool]:
 
 
 def _rate_unit(kind: Kind, unit: str | None) -> str | None:
-    """A heat content's or conversion's unit: MMBtu (or Btu) per the activity unit, as the header says."""
+    """A heat content's unit as the header prints it ("Btu/gal"); "per unit" is the activity's own unit. None when the
+    header prints no unit of energy, or one per something that is no unit here: never assumed."""
 
-    per = None if kind.per in (None, "unit") else _canonical(kind.per)
-    per = per or unit
-    return f"MMBtu/{per}" if per else None
+    if kind.energy is None or kind.per is None:
+        return None
+    if kind.per in ("ton", "tons"):  # short or metric: not said
+        return f"{kind.energy}/ton"
+    per = unit if kind.per in ("unit", "units") else _canonical(kind.per)
+    return f"{kind.energy}/{per.replace('_', ' ')}" if per else None
 
 
 def _found(value_id: str, cell: Cell, reason: str, *, unit: str | None, others: Iterable[_Copy | Cell] = (),
@@ -542,8 +607,9 @@ _KIND_VALUE = {"activity": "activity.total", "converted": "activity.converted", 
 
 
 class _Decider:
-    def __init__(self, reader: _Reader) -> None:
+    def __init__(self, reader: _Reader, reporting: periods.Span | None = None) -> None:
         self.r = reader
+        self.reporting = reporting
         self.grid = reader.grid
 
     def line(self, line: LineRef, got: _Collected, out: LineLocated) -> None:
@@ -566,7 +632,9 @@ class _Decider:
         self._single(got, "activity", "activity.total", unit, out, "the line's activity total")
         self._records(got, unit, out)
         self._heat(got, unit, out)
-        self._single(got, "converted", "activity.converted", "MMBtu", out, "the line's converted activity")
+        lower = any(c.kind.lower for c in got.totals.get("converted", []))
+        self._single(got, "converted", "activity.converted", "MMBtu (LHV)" if lower else "MMBtu", out,
+                     "the line's converted activity")
         self._single(got, "carbon", "carbon_content", None, out, "the line's carbon content")
         for gas in GASES:
             self._ef(line, got, gas, unit, out)
@@ -616,25 +684,35 @@ class _Decider:
             out.found[value_id] = _found(value_id, picked.cell, reason, unit=unit, others=others)
 
     def _records(self, got: _Collected, unit: str | None, out: LineLocated) -> None:
-        cells = [c for record in got.records for c in record if c.kind.name == "activity" and c.cell.number is not None]
+        kept = [(record, c) for record in got.records for c in record
+                if c.kind.name == "activity" and c.cell.number is not None]
+        cells = [c for _, c in kept]
         total = out.found.get("activity.total")
         adds_up = isinstance(total, Found) and isinstance(total.value, float) and \
             _same(sum(c.cell.number or 0.0 for c in cells), total.value)
-        for n, copy in enumerate(cells, start=1):
+        for n, (record, copy) in enumerate(kept, start=1):
             record_unit = copy.unit or (unit if adds_up else None)
-            out.found[f"activity.record.{n}"] = _found(f"activity.record.{n}", copy.cell, "an activity record",
-                                                       unit=record_unit)
+            printed = [copy.period] if copy.period else [(c.cell.text, c.kind.role) for c in record if c.kind.name == "period"]
+            out.found[f"activity.record.{n}"] = replace(
+                _found(f"activity.record.{n}", copy.cell, "an activity record", unit=record_unit),
+                period=periods.of_record(printed, self.reporting))
 
     def _heat(self, got: _Collected, unit: str | None, out: LineLocated) -> None:
         line_level = [c for c in got.totals.get("heat", []) if c.cell.number is not None]
         per_record = [c for record in got.records for c in record if c.kind.name == "heat" and c.cell.number is not None]
+        lower = [c for c in (line_level or per_record) if c.kind.lower]
+        line_level, per_record = [c for c in line_level if not c.kind.lower], [c for c in per_record if not c.kind.lower]
+        for n, copy in enumerate(lower, start=1):
+            out.found[f"lhv.{n}"] = _found(f"lhv.{n}", copy.cell, "a lower (net) heating value",
+                                           unit=_rate_unit(copy.kind, copy.unit or unit))
         conversions: list[_Copy] = []
         hhvs: list[_Copy] = []
         for copy in line_level + per_record:
             copy_unit = copy.unit or unit
             fixed = None
             if copy_unit and fuel_units.dimension_of(copy_unit) == fuel_units.ENERGY:
-                fixed = fuel_units.convert_exact(1, copy_unit, "MMBtu")
+                into = fuel_units.canonical_unit(copy.kind.energy or "MMBtu")
+                fixed = fuel_units.convert_exact(1, copy_unit, into) if into else None
             if fixed is not None and _same(copy.cell.number or 0.0, fixed):
                 conversions.append(copy)
             elif copy_unit is None and any(_same(copy.cell.number or 0.0, v) for v in (0.1, 1.0, 1e-6, 0.001)):
@@ -646,9 +724,9 @@ class _Decider:
             if picked is not None:
                 out.found["unit_conversion"] = _found(
                     "unit_conversion", picked.cell, "the fixed conversion of the activity unit to MMBtu",
-                    unit=_rate_unit(picked.kind, picked.unit or unit), others=others)
+                    unit=f"{picked.kind.energy or 'MMBtu'}/{picked.unit or unit}", others=others)
         for n, copy in enumerate(hhvs, start=1):
-            rate = _rate_unit(copy.kind, copy.unit or unit) if copy.kind.per else None
+            rate = _rate_unit(copy.kind, copy.unit or unit)
             out.found[f"hhv.{n}"] = _found(f"hhv.{n}", copy.cell, "a heat content", unit=rate)
 
     def _ef(self, line: LineRef, got: _Collected, gas: str, unit: str | None, out: LineLocated) -> None:
@@ -671,6 +749,9 @@ class _Decider:
                 cell, row_basis = table
                 kind = picked.kind
                 header = classify(_header_above(self.grid, cell.sheet, cell.row, cell.column) + " factor")
+                if (header is not None and header.lower) or any(
+                        is_lower_heating(c.text) for c in self.grid.row(cell.sheet, cell.row)):
+                    kind = replace(kind, lower=True)
                 if kind.numerator is None and header is not None:  # the table's own header may print the mass
                     kind = replace(kind, numerator=header.numerator)
                 out.found[value_id] = _found(value_id, cell, "the factor table row this line's factor is copied from",
@@ -708,7 +789,8 @@ class _Decider:
             per = _canonical(kind.per) or ("MMBtu" if kind.per == "mmbtu" else None)
         if per is None and kind.per == "unit":
             per = unit
-        return f"{numerator}/{per}" if per else None
+        lower = " (LHV)" if kind.lower or is_lower_heating(basis) else ""  # not a factor to use with an HHV
+        return f"{numerator}/{per}{lower}" if per else None
 
     def _row_fuel(self, sheet: str, row: int) -> str | None:
         families = {f for c in self.grid.row(sheet, row) if c.number is None and (f := fuel_family(c.text))}
@@ -858,9 +940,10 @@ def skipped_sheets(grid: Grid, year: int | None = None) -> set[str]:
     return other
 
 
-def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None) -> Located:
+def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, reporting: periods.Span | None = None
+           ) -> Located:
     """Every company value the rules can place, per line and engagement-wide. Nothing is guessed. ``year``: the
-    engagement's reporting year, when known."""
+    engagement's reporting year, when known. ``reporting``: its reporting period, for a record's month without a year."""
 
     reader = _Reader(grid, lines)
     reader.skipped = skipped_sheets(grid, year)
@@ -870,7 +953,7 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None) -> Loc
     for sheet in grid.sheets:
         if sheet not in reader.skipped:
             reader.column_lines(sheet)
-    decider = _Decider(reader)
+    decider = _Decider(reader, reporting)
     located = Located()
     for line in lines:
         out = located.line(line.key)

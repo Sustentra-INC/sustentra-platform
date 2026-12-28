@@ -384,9 +384,10 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
   const input = ctx.inputs[`activity.total${tag}`] ?? (first && shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined) ?? (first ? ctx.inputs["activity.total"] : undefined);
   const rows: TraceInputRow[] = input?.rows ?? [];
   const column = block?.columns.find((c) => c.key === shape?.result.column);
-  const values = first ? (trace.company_values ?? []) : [];
-  const valueOf = (id: string) => values.find((v) => v.id === id);
-  const total = valueOf("activity.total");
+  const values = trace.company_values ?? [];
+  const total = first ? values.find((v) => v.id === "activity.total") : undefined;
+  // The workbook's records with no bill for the same period: each on a row of its own, never beside another period's bill.
+  const alone = first ? values.filter((v) => v.id.startsWith("activity.record.") && !v.row_id && (statedOf(v) || v.status === "rejected")) : [];
   // The trace's company total: the reviewer's own (accepted, or typed in Setup), else the workbook's.
   const theirs = hasValue(block?.company) ? block!.company!.result : first ? statedOf(total) : null;
   const companyTotal = theirs ? operandText({ column: column?.key ?? "", value: theirs.value, unit: theirs.unit }, column) : null;
@@ -440,7 +441,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
           </thead>
           <tbody>
             {input && rows.map((r, i) => {
-              const own = valueOf(`activity.record.${i + 1}`);
+              const own = values.find((v) => v.row_id === r.id);
               const said = statedOf(own);
               const co = said
                 ? operandText({ column: column?.key ?? "", value: said.value, unit: said.unit }, column)
@@ -475,6 +476,21 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
               );
             })}
             {leftOutAt((before) => before >= rows.length)}
+            {alone.map((v) => {
+              const said = statedOf(v);
+              const label = said ? operandText({ column: column?.key ?? "", value: said.value, unit: said.unit }, column ?? QUANTITY) : null;
+              return (
+                <tr key={v.id}>
+                  <td className="s1-sp-period">{(v.period?.start ? periodText(v.period.start, v.period.end ?? null) : v.period?.text) || DASH}</td>
+                  <td>
+                    {label ? <TraceSourceNote label={label} side="company" source={said?.source} onOpenDocument={ctx.onOpenDocument} /> : <Missing />}
+                    <div><CompanyValueControls value={v} inCell={Boolean(label)} /></div>
+                  </td>
+                  <td className="s1-sp-plus s1-sp-shade" />
+                  <td className="s1-sp-shade">{DASH}</td>
+                </tr>
+              );
+            })}
             <tr className="s1-sp-t1__total">
               <td>Total</td>
               <td>

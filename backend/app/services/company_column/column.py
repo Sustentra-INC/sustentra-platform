@@ -40,6 +40,7 @@ WORKBOOK_CELL, ENTERED = "workbook_cell", "entered"
 MAX_TEXT = 200
 MAX_NUMBER = 1e15
 MAX_ALSO_IN = 10
+READER = 2  # 2: a record's period, a heat content's unit as printed, lower heating values apart. An older read is redone
 MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
 
 
@@ -65,7 +66,7 @@ def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | 
     ids = [v[0] for v in (cv.LINE_VALUES if level == cv.LINE else cv.ENGAGEMENT_VALUES)]
     out: dict[str, Any] = {
         "document_id": document_id, "file_name": file_name, "located_at": at, "by": dict(by), "ai": ai,
-        "read_in_part": read_in_part, "found": kept,
+        "read_in_part": read_in_part, "reader": READER, "found": kept,
         "not_found": [v for v in ids if v not in kept and v not in found.ambiguous],
         "ambiguous": {k: [{"sheet": s, "cell": c} for s, c in cells[:MAX_ALSO_IN]]
                       for k, cells in sorted(found.ambiguous.items())},
@@ -73,6 +74,20 @@ def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | 
     if cut:
         out["records_cut"] = True
     return out
+
+
+def with_ai_answers(record: dict[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
+    """A workbook read again by the rules alone (they read more than when it was first read) keeps what Sustentra's AI had
+    found in it and the rules do not."""
+
+    for value_id, item in (before.get("found") or {}).items():
+        if item.get("origin") == "ai" and value_id not in record["found"] and value_id not in record["ambiguous"]:
+            if value_id.rsplit(".", 1)[0] in cv.MULTI and any(
+                    k.rsplit(".", 1)[0] == value_id.rsplit(".", 1)[0] for k in record["found"]):
+                continue  # the rules now have the line's records (or heat contents) themselves
+            record["found"][value_id] = dict(item)
+            record["not_found"] = [v for v in record["not_found"] if v != value_id]
+    return record
 
 
 def same_located(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> bool:
@@ -83,7 +98,7 @@ def same_located(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> bool:
 
     def plain(record: Mapping[str, Any]) -> Any:
         found = {k: {f: v for f, v in s.items() if f != "suggested_at"} for k, s in (record.get("found") or {}).items()}
-        return (record.get("document_id"), found, record.get("not_found"), record.get("ambiguous"))
+        return (record.get("document_id"), record.get("reader"), found, record.get("not_found"), record.get("ambiguous"))
 
     return plain(old) == plain(new)
 
@@ -187,6 +202,8 @@ def _converted(company: float, company_unit: str | None, mine_unit: Any) -> floa
     own_kg, mine_kg = _mass_kg(company_unit), _mass_kg(mine_unit)
     if own_kg is not None and mine_kg is not None:  # g and kt are not in the fuel table
         return float(Decimal(str(company)) * own_kg / mine_kg)
+    if "/" in company_unit and "/" in mine_unit:
+        return _heat_converted(company, company_unit, mine_unit)
     mine_canon, own_canon = fuel_units.canonical_unit(mine_unit), fuel_units.canonical_unit(company_unit)
     if mine_canon is None or own_canon is None:
         return None
@@ -194,6 +211,26 @@ def _converted(company: float, company_unit: str | None, mine_unit: Any) -> floa
         return fuel_units.convert_exact(company, own_canon, mine_canon)
     except fuel_units.UnitError:
         return None
+
+
+def heat_mmbtu(value: float, unit: str, to_unit: str) -> float | None:
+    """A heat content in the unit the workbook prints ("Btu/gal") as MMBtu per ``to_unit``, exactly; None where that unit is
+    not one that can be converted (none printed, "MBtu", a bare ton, a lower heating value)."""
+
+    energy, _, per = unit.partition("/")
+    own, base = fuel_units.canonical_unit(energy, thermal=True), fuel_units.canonical_unit(per)
+    if own is None or base is None or " ".join(per.lower().split()) in _BARE_TON:
+        return None
+    try:
+        return fuel_units.heat_content_mmbtu_per(value, own, base, to_unit)
+    except fuel_units.UnitError:
+        return None
+
+
+def _heat_converted(company: float, company_unit: str, mine_unit: str) -> float | None:
+    energy, _, per = mine_unit.partition("/")
+    base = fuel_units.canonical_unit(per)
+    return heat_mmbtu(company, company_unit, base) if base and fuel_units.canonical_unit(energy) == "MMBtu" else None
 
 
 def compare(value: Any, unit: str | None, recomputed: list[tuple[Any, Any]], tolerance_pct: float
@@ -293,6 +330,11 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
         if ambiguous:
             out["ambiguous"] = ambiguous
     out.update(status=status, value=value, unit=unit)
+    # an activity record's own period; a decided one's is that of the cell it was decided on
+    decided = status in (review_field.ACCEPTED, review_field.EDITED) and isinstance(record, Mapping)
+    own = (record or {}).get("suggestion") if decided else suggestion
+    if isinstance(own, Mapping) and own.get("period"):
+        out["period"] = dict(own["period"])
     if suggestion:
         out["suggestion"] = suggestion
     if isinstance(decision, Mapping):

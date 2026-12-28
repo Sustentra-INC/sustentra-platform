@@ -188,3 +188,23 @@ def test_which_workbook() -> None:
     assert auto.choose("HAND", ["A"], [], True) == "HAND"  # a reviewer read another spreadsheet: theirs stands
     assert auto.choose("OLD", ["NEW"], ["OLD"], True) == "NEW"  # a replaced workbook gives way to the new one
     assert auto.choose("GONE", ["A"], [], False) == "A"
+
+
+def test_a_workbook_read_by_older_rules_is_read_again_and_keeps_what_the_ai_found(act_as, company: Rows,  # noqa: ANN001, F811
+                                                                                 background: Background) -> None:
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        client.get(RECALCULATION)
+        background.run()
+        line = next(e for e in company.events if e["line_key"] == GAS_KC)
+        line["record"].pop("reader")
+        line["record"]["found"]["share"] = {"origin": "ai", "value": 1.0, "unit": "fraction", "source": {}}
+        something_changed()
+        client.get(RECALCULATION)
+        background.run()
+        now = [e for e in company.events if e["line_key"] == GAS_KC][-1]
+        assert now["seq"] == 2 and now["record"]["reader"] == 2 and now["record"]["found"]["share"]["origin"] == "ai"
+        something_changed()
+        client.get(RECALCULATION)
+        background.run()
+        assert len([e for e in company.events if e["line_key"] == GAS_KC]) == 2

@@ -462,6 +462,31 @@ describe("what the review of 27 December found", () => {
     expect(document.body.textContent).toMatch(/cell D5.*inventory\.xlsx.*Sheet: Calc/);
   });
 
+  it("puts a workbook record beside the bill for its own period, and one with no such bill on its own row", async () => {
+    const trace = traceOf("added");
+    const [bill] = rowsOf(trace);
+    const record = (n: number, value: number, period: object | undefined, row_id?: string) => ({
+      id: `activity.record.${n}`, level: "line" as const, step: "activity", label: `Record ${n}`, status: "suggested" as const, value: null, unit: null, period, row_id,
+      suggestion: { value, unit: "therm", source: { kind: "workbook_cell" as const, document_id: "WB", sheet: "Fuel", cell: `C${n}` } },
+    }) as NonNullable<LineTrace["company_values"]>[number];
+    trace.company_values = [
+      record(1, 200, { text: "Dec 2031", start: "2031-12-01", end: "2031-12-31" }),
+      record(2, 85, { text: "x" }, bill.id),
+      record(3, 7, { text: "Week 3" }),
+      record(4, 9, undefined),
+    ];
+    await open(trace);
+    const table = screen.getByRole("table", { name: "Step 1 · Activity data" });
+    const cells = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent ?? ""));
+    expect(cells[0][0]).toBe(bill.period);
+    expect(cells[0][1]).toContain("85");
+    const own = (value: string) => cells.find((c) => c[1].startsWith(value))!;
+    expect([own("200")[0], own("200")[3]]).toEqual(["12/01/31 – 12/31/31", "—"]);
+    expect(own("7")[0]).toBe("Week 3");
+    expect(own("9")[0]).toBe("—");
+    expect(cells.filter((c) => c[1].startsWith("200"))).toHaveLength(1);
+  });
+
   it("says a default the company's workbook gave is from the workbook, and no other default is", async () => {
     const trace = traceOf("added");
     const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));

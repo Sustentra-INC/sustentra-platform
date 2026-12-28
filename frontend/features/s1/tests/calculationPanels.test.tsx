@@ -863,7 +863,7 @@ describe("company workbook column on the stationary panel (placeholder controls)
   const decidePath = (id: string) => `${base}/values/${encodeURIComponent(id)}`;
   const cell = { kind: "workbook_cell", document_id: "DOC-WB", file_name: "company.xlsx", sheet: "Fuel", cell: "C4", quote: "640000" };
   const values = [
-    { id: "activity.record.1", level: "line", step: "activity", label: "Record 1", status: "suggested", value: null, unit: null, suggestion: { value: 640000, unit: "therm", source: cell } },
+    { id: "activity.record.1", level: "line", step: "activity", label: "Record 1", status: "suggested", value: null, unit: null, row_id: traceFixture.inputs["activity.total"].rows![0].id, suggestion: { value: 640000, unit: "therm", source: cell } },
     { id: "activity.total", level: "line", step: "activity", label: "Activity total", status: "accepted", value: 640000, unit: "therm", source: cell },
   ];
 

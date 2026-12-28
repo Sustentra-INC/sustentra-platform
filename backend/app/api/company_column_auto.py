@@ -9,8 +9,8 @@ It is the "Read workbook" button without Sustentra's AI: **the rules only, so no
 
 * it reads only the engagement's own inventory workbook, when there is exactly one (or the one last read, which may be
   one a reviewer chose); of several it chooses none;
-* it writes only lines that have nothing read from that workbook yet, so it can run any number of times, and what a
-  read with Sustentra's AI found is never replaced by the rules' lesser answer;
+* it writes only lines that have nothing read from that workbook yet (or read by an older version of the rules), so it
+  can run any number of times, and what a read with Sustentra's AI found is never replaced by the rules' lesser answer;
 * it writes suggestions, as the button does. What a reviewer accepted, typed or rejected is another record, never touched;
 * not on an archived engagement, a locked category, or where the organization switched automatic reading off.
 
@@ -131,20 +131,25 @@ async def read(sessions: Any, job: _Job) -> int:
         def read_from(key: str) -> str | None:
             return ((states.get(key) or {}).get("located") or {}).get("document_id")
 
+        def current(key: str) -> bool:
+            located = (states.get(key) or {}).get("located") or {}
+            return located.get("document_id") == document_id and located.get("reader") == column.READER
+
         last = read_from(cv.ENGAGEMENT_KEY)
         system = _system_user(job.org_id)
         stands = last is not None and await run_in_threadpool(_stands, last, system)
         document_id = choose(last, job.workbooks, job.set_aside, stands)
         if document_id is None:
             return 0
-        missing = {key for key in (*(ln.key for ln in job.lines), cv.ENGAGEMENT_KEY) if read_from(key) != document_id}
+        missing = {key for key in (*(ln.key for ln in job.lines), cv.ENGAGEMENT_KEY) if not current(key)}
         if not missing:
             return 0
 
         def rules() -> tuple[dict[str, Any], Any]:
             document, path = api._workbook(document_id, system, engagement)
             grid = locator.parse_workbook(path, document_id, document.get("mime_type"))
-            return document, locator.locate(grid, job.lines, year=api._reporting_year(engagement))
+            return document, locator.locate(grid, job.lines, year=api._reporting_year(engagement),
+                                              reporting=api._reporting_period(engagement))
 
         document, located = await run_in_threadpool(rules)
         async with review._short_transaction(sessions, job.org_id) as db:

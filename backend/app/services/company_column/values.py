@@ -7,6 +7,7 @@ A value id names one company value of a stationary calculation line (``activity.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 GASES = ("CO2", "CH4", "N2O")
@@ -37,9 +38,11 @@ _ENGAGEMENT: tuple[tuple[str, str, str], ...] = (
     ("scope1.co2e", "totals", "Scope 1 total (mtCO₂e)"),
 )
 # Values a line can have any number of (one per record): ``activity.record.<n>``, ``hhv.<n>``.
-MULTI = {"activity.record": ("activity", "Activity data: record {n}"), "hhv": ("emissions", "Heat content (HHV) {n}")}
+# ``lhv.<n>``: a lower (net) heating value, shown as what it is and never used as an HHV.
+MULTI = {"activity.record": ("activity", "Activity data: record {n}"), "hhv": ("emissions", "Heat content (HHV) {n}"),
+         "lhv": ("emissions", "Heat content (LHV) {n}")}
 TEXT_VALUES = frozenset({"identity", "ef_source"})
-_MULTI_ID = re.compile(r"^(activity\.record|hhv)\.([1-9][0-9]{0,3})$")
+_MULTI_ID = re.compile(r"^(activity\.record|hhv|lhv)\.([1-9][0-9]{0,3})$")
 
 
 def _expand(spec: tuple[tuple[str, str, str], ...]) -> list[tuple[str, str, str, str | None]]:
@@ -107,6 +110,7 @@ class Found:
     also_in: tuple[tuple[str, str], ...] = ()  # other cells holding the same value: (sheet, cell)
     parts: tuple[tuple[str, str, str], ...] = ()  # the identity's cells: (what, sheet, cell)
     unit_assumed: bool = False  # the unit holds a mass (or a kind of ton) the workbook does not print
+    period: Mapping[str, str] | None = None  # an activity record's own period: {text, start?, end?} (``periods``)
 
     def suggestion(self, document_id: str, file_name: str | None, at: str) -> dict[str, object]:
         """As stored and shown: the trace's ``Suggestion`` shape plus where else it is printed."""
@@ -119,6 +123,8 @@ class Found:
                                   "reason": self.reason, "quote": self.quote, "source": source, "suggested_at": at}
         if self.also_in:
             out["also_in"] = [{"sheet": s, "cell": c} for s, c in self.also_in]
+        if self.period:
+            out["period"] = dict(self.period)
         if self.unit_assumed:
             out["unit_assumed"] = True
         if self.parts:

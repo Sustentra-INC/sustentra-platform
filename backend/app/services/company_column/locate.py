@@ -12,6 +12,7 @@ from backend.app.domain import fuel_units
 from backend.app.services.company_column import grid as grids
 from backend.app.services.company_column import rules
 from backend.app.services.company_column.ai import AiLocator
+from backend.app.services.company_column.periods import Span
 from backend.app.services.company_column.values import Located
 
 STATIONARY = "stationary"  # the recalculation line's ``counts_toward``
@@ -60,11 +61,11 @@ def parse_workbook(path: Path, document_id: str, mime_type: str | None) -> grids
 
 def locate(grid: grids.Grid, lines: Sequence[rules.LineRef], *, ai: AiLocator | None = None,
            org_id: str | None = None, engagement_id: str | None = None, document_id: str | None = None,
-           year: int | None = None) -> Located:
+           year: int | None = None, reporting: Span | None = None) -> Located:
     """The rules, then (when ``ai`` is given and allowed) Sustentra's AI for what they left empty. ``year``: the
-    reporting year (sheets of other years are not read for lines)."""
+    reporting year (sheets of other years are not read for lines). ``reporting``: the reporting period."""
 
-    located = rules.locate(grid, lines, year)
+    located = rules.locate(grid, lines, year, reporting)
     if ai is None:
         located.ai = "off"
         return located

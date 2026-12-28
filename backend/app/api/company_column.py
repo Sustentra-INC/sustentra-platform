@@ -42,7 +42,7 @@ from backend.app.services import calc_line_review as line_store
 from backend.app.services import category_lock, reported_totals
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
-from backend.app.services.company_column import column, locate as locator, panel, values as cv
+from backend.app.services.company_column import column, locate as locator, panel, periods, values as cv
 from backend.app.services.company_column.ai import AiLocator
 from backend.app.services.company_column import method as company_method
 from backend.app.services.company_column.rules import LineRef
@@ -105,6 +105,10 @@ def _reporting_year(engagement: dict[str, Any]) -> int | None:
     return int(end[:4]) if len(end) >= 4 and end[:4].isdigit() else None
 
 
+def _reporting_period(engagement: dict[str, Any]) -> periods.Span | None:
+    return periods.span_of_reporting(engagement.get("reporting_period_start"), engagement.get("reporting_period_end"))
+
+
 def _workbook(document_id: str, user: CurrentUser, engagement: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     document, path = documents_api._stored_file(document_id, user)
     if str(document.get("engagement_id")) != str(engagement["id"]):
@@ -141,7 +145,7 @@ async def locate_company_values(
     located = await run_in_threadpool(partial(
         locator.locate, grid, lines, ai=current_ai(), org_id=str(engagement["org_id"]),
         engagement_id=str(engagement["id"]), document_id=str(document["document_id"]),
-        year=_reporting_year(engagement)))
+        year=_reporting_year(engagement), reporting=_reporting_period(engagement)))
     actor = actor_of(user)
     summary, written = await save_located(
         db, engagement, document, lines, located, by={"name": actor.name, "login": actor.login}, user_id=user.id,
@@ -177,7 +181,10 @@ async def save_located(db: AsyncSession, engagement: dict[str, Any], document: d
                        if e.get("stream") == column.LOCATED_STREAM), None)
         before = (stored or {}).get("record")
         record = company_method.carry(before, record) if level == cv.LINE else record
-        read_since = only is not None and (before or {}).get("document_id") == document_id
+        same_file = only is not None and (before or {}).get("document_id") == document_id
+        read_since = same_file and (before or {}).get("reader") == column.READER
+        if same_file and before and not read_since:
+            record = column.with_ai_answers(record, before)
         if not read_since and not column.same_located(before, record):
             with _refusals():
                 await line_store.append(
@@ -240,6 +247,7 @@ async def with_company_values(db: AsyncSession, engagement: dict[str, Any], line
 
     states = _states(await line_store.current(db, engagement["id"], company=True))
     values = column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace, tolerance_pct)
+    panel.pair_records(trace, values)
     return {**panel.fill(trace, values), "company_values": values}
 
 

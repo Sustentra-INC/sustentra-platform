@@ -303,7 +303,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "activity.total, activity.record.<n>, unit_conversion, activity.converted, hhv.<n>, carbon_content, ef.<gas>, mass.<gas>, co2e.<gas>, sum_co2e, share, mass_share.<gas>, total, identity; engagement-wide: gwp.<gas>, ef_source, category.stationary.co2e, category.stationary.<gas>, scope1.co2e"
+          "description": "activity.total, activity.record.<n>, unit_conversion, activity.converted, hhv.<n>, lhv.<n> (a lower heating value, never used as an HHV), carbon_content, ef.<gas>, mass.<gas>, co2e.<gas>, sum_co2e, share, mass_share.<gas>, total, identity; engagement-wide: gwp.<gas>, ef_source, category.stationary.co2e, category.stationary.<gas>, scope1.co2e"
         },
         "level": {
           "enum": [
@@ -367,9 +367,24 @@
             "type": "object"
           }
         },
+        "period": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text"],
+          "properties": {
+            "text": {"type": "string"},
+            "start": {"type": "string"},
+            "end": {"type": "string"}
+          },
+          "description": "An activity record's own period in the workbook: as printed, and its dates (ISO) where the text says one period."
+        },
+        "row_id": {
+          "type": "string",
+          "description": "An activity record only: the Step 1 record for the same period. Absent when no single one is: the record is shown on its own row."
+        },
         "suggestion": {
           "type": "object",
-          "description": "{origin: rules | ai, value, unit, reason, quote, source (workbook_cell), suggested_at, also_in?, parts?, unit_assumed?}"
+          "description": "{origin: rules | ai, value, unit, reason, quote, source (workbook_cell), suggested_at, period?, also_in?, parts?, unit_assumed?}"
         },
         "decision": {
           "type": "object"
