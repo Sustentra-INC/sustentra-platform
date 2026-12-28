@@ -69,21 +69,28 @@ export interface MethodologyFacts {
   viewerKey: string;
   /** Selects the fact a highlight belongs to (its row scrolls into view). */
   pick: (mark: PageMark) => void;
+  /** A fact's editor holds something typed that is not saved. */
+  typed: boolean;
   /** The rows (or the "Read with Sustentra's AI" offer when nothing was read). */
   panel: ReactNode;
 }
+
+/** Sends a decision on a fact. `isOpen`: whether its document is still on the screen, to say there that it failed. */
+export type SaveFact = (run: () => Promise<unknown>, isOpen: () => boolean) => Promise<unknown>;
 
 export function useMethodologyFacts({
   engagementId,
   documentId,
   at,
   onError,
+  onSave,
 }: {
   engagementId: string;
   documentId: string;
   /** Opened from a methodology source: the field and quote to select, and the page it cites. */
   at?: { fieldId?: string; entry?: number; page?: number };
   onError?: (error: unknown) => boolean;
+  onSave?: SaveFact;
 }): MethodologyFacts {
   const [data, setData] = useState<MethodologyReviewData | null>(null);
   const [locations, setLocations] = useState<QuoteLocation[] | null>(null);
@@ -94,7 +101,24 @@ export function useMethodologyFacts({
     at?.fieldId ? { fieldId: at.fieldId, entry: at.entry ?? null } : null
   );
   const [citedPage, setCitedPage] = useState<number | null>(at?.page ?? null);
+  const [typing, setTyping] = useState<ReadonlySet<string>>(() => new Set());
+  const onTyped = useCallback((id: string, typed: boolean) => {
+    setTyping((cur) => {
+      if (cur.has(id) === typed) return cur;
+      const next = new Set(cur);
+      if (typed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const prefillRunning = useRef(false);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
@@ -226,8 +250,9 @@ export function useMethodologyFacts({
                     def={def}
                     record={records.get(def.fieldId)!}
                     busy={busy}
+                    onTyped={onTyped}
                     entitiesNamed={false}
-                    onAct={(run) => void act(run)}
+                    onAct={(run) => void act(onSave ? () => onSave(run, () => shown.current) : run)}
                     onOpenDocument={(_id, source: SourceAt | undefined) => select(def.fieldId, source?.entry ?? first?.entry ?? null, source?.page)}
                     selected={sel?.fieldId === def.fieldId}
                     onSelect={() => {
@@ -249,6 +274,7 @@ export function useMethodologyFacts({
   return {
     ready,
     loadError,
+    typed: typing.size > 0,
     count: fieldIds.size,
     marks,
     selectedMarkIds,
@@ -271,48 +297,38 @@ export function useMethodologyFacts({
 export function SummaryDocumentReview({
   engagementId,
   documentId,
-  fileName,
   at,
-  backLabel,
-  onBack,
   onError,
+  onSave,
+  onTyped,
   renderViewer,
 }: {
   engagementId: string;
   documentId: string;
-  fileName?: string;
   at?: { fieldId?: string; entry?: number; page?: number };
-  backLabel: string;
-  onBack: () => void;
   onError?: (error: unknown) => boolean;
+  onSave?: SaveFact;
+  /** Told whether a fact holds something typed that is not saved. */
+  onTyped?: (typed: boolean) => void;
   renderViewer: (props: SummaryViewerProps) => ReactNode;
 }) {
-  const facts = useMethodologyFacts({ engagementId, documentId, at, onError });
+  const facts = useMethodologyFacts({ engagementId, documentId, at, onError, onSave });
+  useEffect(() => {
+    onTyped?.(facts.typed);
+  }, [facts.typed, onTyped]);
   if (!facts.ready) {
     return (
-      <section className="s1-content s1-xr">
-        <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
-          ‹ Back to {backLabel}
-        </button>
+      <section className="s1-content s1-xr s1-xr--plain">
         <p role={facts.loadError ? "alert" : "status"}>{facts.loadError ?? "Opening the document."}</p>
       </section>
     );
   }
-  // The same grid as every other document's review (ExtractionReview): navigator, the document in the
-  // middle, the values on the right (the stylesheet orders the panes; the document comes first in the markup).
+  // The same two panes as every other document's review: the document, and its values on the right.
   return (
     <section className="s1-content s1-xr">
       <div className="s1-xr-grid">
-        <aside className="s1-xr-nav" aria-label="Navigator">
-          <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
-            ‹ Back to {backLabel}
-          </button>
-        </aside>
         <aside className="s1-xr-source" aria-label="Source">
           <div className="s1-xr-src">
-            <div className="s1-xr-src-head">
-              <div className="s1-xr-src-fn">{fileName}</div>
-            </div>
             <div className="s1-xr-src-body">
               <div className="s1-xr-page s1-xr-realpage">
                 {renderViewer({
@@ -343,18 +359,20 @@ export function WithMethodologyFacts({
   documentId,
   at,
   onError,
+  onSave,
   children,
 }: {
   engagementId: string;
   documentId: string;
   at?: { fieldId?: string; entry?: number; page?: number };
   onError?: (error: unknown) => boolean;
+  onSave?: SaveFact;
   children: (facts: MethodologyFacts | undefined) => ReactNode;
 }) {
-  const facts = useMethodologyFacts({ engagementId, documentId, at, onError });
+  const facts = useMethodologyFacts({ engagementId, documentId, at, onError, onSave });
   if (!facts.ready && !facts.loadError) {
     return (
-      <section className="s1-content">
+      <section className="s1-content s1-xr s1-xr--plain">
         <p role="status">Opening the document.</p>
       </section>
     );

@@ -26,7 +26,7 @@ def _records(items: list[dict[str, Any]], reviews: list[dict[str, Any]] | None =
 
 
 def _base() -> list[dict[str, Any]]:
-    return [_item("quantity", "100"), _item("meter_id", ""), _item("account_number", "", flags=["field_not_found"])]
+    return [_item("activity_quantity", "100"), _item("meter_number", ""), _item("account_number", "", flags=["field_not_found"])]
 
 
 def test_found_empty_optional_and_empty_required_gives_two_values_two_to_review() -> None:
@@ -42,9 +42,9 @@ def test_entering_the_required_value_accepts_one_and_leaves_one() -> None:
 
 
 def test_an_ai_pending_value_counts_as_to_review() -> None:
-    items = [_item("quantity", "100"), _item("meter_id", "M-9", flags=["ai_suggested"])]
+    items = [_item("activity_quantity", "100"), _item("meter_number", "M-9", flags=["ai_suggested"])]
     (record,) = _records(items)
-    assert record.fields["meter_id"].ai_pending is True and record.fields["meter_id"].extracted is None
+    assert record.fields["meter_number"].ai_pending is True and record.fields["meter_number"].extracted is None
     assert cl.tally([record]) == {"values": 2, "accepted": 0, "to_review": 2, "issues": 0}
 
 
@@ -56,7 +56,7 @@ def test_a_rejected_empty_field_counts_as_an_issue() -> None:
 
 
 def test_an_empty_field_alone_is_no_value_and_the_percentage_follows() -> None:
-    items = [_item("quantity", "100"), _item("meter_id", ""), _item("rate_code", None)]
+    items = [_item("activity_quantity", "100"), _item("meter_number", ""), _item("supplier_name", None)]
     reviews = [_decision(items[0], "accepted", "100")]
     counts = cl.with_percentage(cl.tally(_records(items, reviews)))
     # Before: 1 of 3 = 33.3. After: 1 of 1 = 100.0.
@@ -64,15 +64,15 @@ def test_an_empty_field_alone_is_no_value_and_the_percentage_follows() -> None:
 
 
 def test_a_record_of_only_empty_fields_counts_nothing() -> None:
-    assert cl.tally(_records([_item("meter_id", ""), _item("rate_code", "  ")])) == {
+    assert cl.tally(_records([_item("meter_number", ""), _item("supplier_name", "  ")])) == {
         "values": 0, "accepted": 0, "to_review": 0, "issues": 0}
 
 
 def test_two_disagreeing_reviewed_candidates_still_count() -> None:
-    first, second = _item("quantity", "100"), {**_item("quantity", "120"), "candidate_id": "c-0-quantity-b"}
+    first, second = _item("activity_quantity", "100"), {**_item("activity_quantity", "120"), "candidate_id": "c-0-activity_quantity-b"}
     reviews = [_decision(first, "accepted", "100"), _decision(second, "accepted", "120")]
     (record,) = _records([first, second], reviews)
-    assert record.fields["quantity"].conflict is True
+    assert record.fields["activity_quantity"].conflict is True
     assert cl.tally([record]) == {"values": 1, "accepted": 0, "to_review": 1, "issues": 0}
 
 

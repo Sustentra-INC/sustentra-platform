@@ -16,9 +16,11 @@ import type { ReviewValue } from "../types/review";
  * request is sent; before that the card says the request is not sent.
  */
 function renderReview(documentId: string, valueId?: string) {
-  const live: { store: RequestsStore | null; values: ReviewValue[] } = { store: null, values: manufacturerValues };
+  // The panel hands the review one document's values.
+  const mine = manufacturerValues.filter((v) => v.documentId === documentId);
+  const live: { store: RequestsStore | null; values: ReviewValue[] } = { store: null, values: mine };
   function Harness() {
-    const [values, setValues] = useState(manufacturerValues);
+    const [values, setValues] = useState(mine);
     const store = useRequestsStore([]);
     live.store = store;
     live.values = values;
@@ -31,7 +33,6 @@ function renderReview(documentId: string, valueId?: string) {
         initialValueId={valueId}
         onSaveAsk={store.saveAsk}
         asks={store.asks}
-        onBack={vi.fn()}
         reviewerName="Thanishque"
       />
     );

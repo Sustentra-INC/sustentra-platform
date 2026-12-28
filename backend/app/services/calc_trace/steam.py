@@ -17,7 +17,7 @@ The net enthalpy (rulings for C9), first found of:
   temperature (``condensate_f``), from ``steam_saturated_iapws_if97.json`` (IAPWS-IF97, linear interpolation). With no
   condensate return stated the line takes none (32 °F, the gross enthalpy): the conservative choice, shown as an
   assumption until a reviewer confirms or changes it. Superheated steam is not in the table: enter its net enthalpy;
-* the heat content entered for the facility under Recalculation inputs (``steam_heat_content``), what the category has
+* the heat content entered for the facility on the Steam row (``steam_heat_content``), what the category has
   always used;
 * none: a line with steam billed by weight is blocked ("Awaiting review") and counts only its energy-billed steam.
 
@@ -51,14 +51,14 @@ NET_ENTHALPY, PRESSURE, CONDENSATE = "net_enthalpy", "pressure_psig", "condensat
 H_G, H_F = "steam_table.h_g", "steam_table.h_f"
 INPUTS = (MASS, ENERGY, NET_ENTHALPY, PRESSURE, CONDENSATE, *ef.INPUTS)  # what a line can decide
 NO_RETURN_F = 32.0  # condensate "returned" at 32 °F: none returned, the gross enthalpy
-ENTHALPY_RANGE = (500.0, 1600.0)  # Btu per lb, as the facility's heat content (Recalculation inputs)
+ENTHALPY_RANGE = (500.0, 1600.0)  # Btu per lb, as the facility's heat content on the Steam row
 MMBTU_PER_MLB_BTU_LB = 0.001  # 1,000 lb × Btu/lb = 1,000 Btu = 0.001 MMBtu
 CONVERSION_UNIT = "lb·MMBtu/Mlb·Btu"  # MMBtu per (Mlb × Btu/lb)
 ENTHALPY_FLAG = "steam_enthalpy_needed"
 METHOD = "location_based"
 EQUATION = "Emissions (t CO₂e) = Σ per gas [ Steam energy (MMBtu) × emission factor × GWP ]"
 ROUTE = "Location-based: steam energy (MMBtu) × emission factor, per gas, × GWP"
-HEAT_CONTENT_SOURCE = "Steam heat content entered under Recalculation inputs"
+HEAT_CONTENT_SOURCE = "Steam heat content entered in the inputs on the Steam row"
 DECIDED = ("accepted", "edited")
 KG_PER_T, G_PER_T = 1000.0, 1_000_000.0
 CONDITIONS_HINT = "supplier statement or steam conditions"  # where the enthalpy, pressure and return are read
@@ -538,7 +538,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
             f"condensate at {_g(from_tables[2])} °F" if condensate is not None else "no condensate return")
                       ) if from_tables is not None else (
             "as decided for this line" if NET_ENTHALPY in decided else
-            "heat content entered under Recalculation inputs" if steam.get("enthalpy") else "not stated yet")
+            "heat content entered in the inputs on the Steam row" if steam.get("enthalpy") else "not stated yet")
         mine = _single("h", enthalpy, "Btu/lb", input_id=NET_ENTHALPY)
         theirs_h = _single("h", their_enthalpy, "Btu/lb", input_id=NET_ENTHALPY) if their_enthalpy is not None \
             and stated is not None else None
@@ -806,7 +806,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
     if has_mass and enthalpy is None:
         blocking.append(Blocking(NET_ENTHALPY, (
             "the steam's net enthalpy. Enter it for this line (Btu per lb, from the supplier's statement), or the steam "
-            "pressure and condensate return, or the facility's heat content under Recalculation inputs.")))
+            "pressure and condensate return, or the facility's heat content in the inputs on the Steam row.")))
         flags.add(ENTHALPY_FLAG)
     else:
         flags.discard(ENTHALPY_FLAG)

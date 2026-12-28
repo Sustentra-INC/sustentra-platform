@@ -76,7 +76,7 @@ export interface EvidenceTreeProps {
   /** Ids of the open rows, or null to start from the default (scopes open). */
   openIds: string[] | null;
   onOpenIdsChange: (ids: string[]) => void;
-  onOpenExtraction: (documentId: string) => void;
+  onOpenExtraction: (documentId: string, lineKey?: string) => void;
   /** Opens the Add to requests window for a document. */
   onAddToRequest: (documentId: string) => void;
   /** Whether a document is already in a request; its menu then offers "View in requests". */
@@ -381,6 +381,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   function docRow(doc: TreeDocRow, section: string) {
     const id = `${section}|${doc.document_id}`;
     const from = doc.placement_from ?? section;
+    // The document opens for the calculation line its row sits on.
+    const open = () => props.onOpenExtraction(doc.document_id, lineMap.has(from) ? from : undefined);
     const period = doc.period_start && doc.period_end ? formatPeriod(doc.period_start, doc.period_end) : null;
     // This session's own state wins; else what the server kept (so a reload still shows it, and the way to try again).
     const local = props.rereads?.[doc.document_id];
@@ -426,7 +428,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         {section === BLOCK_SUMMARY ? null : (
           <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(doc.file_name)}`}>{fileExt(doc.file_name).toUpperCase()}</span>
         )}
-        <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(doc.document_id)}>
+        <button className="s1-doc-link" type="button" onClick={open}>
           {doc.file_name}
         </button>
         <span className="s1-et-doc__meta">
@@ -443,7 +445,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               quote={doc.facility_suggestion.quote}
               where={doc.facility_suggestion.where}
               explanation={doc.facility_suggestion.explanation}
-              onOpenDocument={props.onOpenExtraction}
+              onOpenDocument={open}
               disabled={!props.writesEnabled || !props.onPlaceOnFacility || placing === doc.document_id}
               onPlace={() => void placeOnFacility(doc.document_id, doc.facility_suggestion!.facility_id)}
             />

@@ -1111,7 +1111,7 @@ export const FLAG_NOTE: Record<string, string> = {
   service_period_reversed: "A bill's service period ends before it starts; all of it was counted.",
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
-    "CH₄ and N₂O are not included for a fuel without vehicle groups: add them under Recalculation inputs.",
+    "CH₄ and N₂O are not included for a fuel without vehicle groups: add them in Engagement setup.",
   model_year_newer_than_table:
     "A vehicle newer than the EPA table's latest model year uses that latest year's factor.",
   model_year_older_than_table:
@@ -1164,6 +1164,9 @@ const DATA_POINT_TYPE: Record<string, string> = {
   purchased_heating_total: "CT-S2-THERMAL",
 };
 
+/** The data points with a field of their own on Verification (NeededInputs); a scope's total and its gases have none. */
+const CATEGORY_TOTAL = /^(stationary_combustion|mobile_combustion|fugitive|purchased_(electricity|steam|heating|cooling))_total$/;
+
 function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: CheckOutcome; reason: string } {
   const tolerance = c.tolerance_pct ?? 5;
   if (c.status === "not_in_scope") {
@@ -1196,7 +1199,9 @@ function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: Chec
     };
   }
   if (c.status === "not_reported") {
-    return { outcome: "could_not_check", reason: "Enter the reported value under Recalculation inputs." };
+    return { outcome: "could_not_check", reason: CATEGORY_TOTAL.test(c.key)
+      ? "Enter the reported value in the inputs on its row on Verification."
+      : "Accept the client's reported total on its summary document in Supporting documents." };
   }
   const pct = c.difference_pct ?? 0;
   return c.status === "within_tolerance"

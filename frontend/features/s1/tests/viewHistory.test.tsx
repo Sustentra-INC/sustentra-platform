@@ -143,7 +143,7 @@ describe("workpaper browser history", () => {
   it("round-trips the URL of schedule and review views", () => {
     for (const view of [
       { name: "schedule", lineKey: "a b" } as const,
-      { name: "extraction", documentId: "D", mode: "snippet", valueId: "V", nodeKey: "F:x|T:y" } as const,
+      { name: "extraction", documentId: "D", mode: "snippet", valueId: "V" } as const,
     ]) {
       expect(parseViewFromSearch(viewToSearch(view, "E1"))).toEqual(view);
     }

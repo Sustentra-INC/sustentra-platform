@@ -16,6 +16,16 @@ No migration, no new route. Only `label` words change; field ids, group ids, box
 - Notes on an entity row are listed in `unplaced_notes`, with `target_type` and `label`.
 - The calculation rules version is raised (`2026-12-28-carried-share`, which replaces `2026-12-27-facility-list-after-blends`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 
+## A scope with nothing calculated has no figure; messages name where an input is (27 Dec 2026, PRO-130, V2)
+
+No migration, no new route.
+
+- `rollup.nodes`: when no category of a scope is calculated or confirmed absent, `<scope>_total` and its gas rows are `co2e_t: null`, `mass_t: null`, `status: "not_available"`, with `counted_as_zero: []` and `includes_counted_as_zero: false` (they were 0, `complete` or `partial`). `missing` still says what the scope waits for. A real 0 (a 0% share, a category confirmed absent) stays 0. Exception: when refrigerants are the only thing confirmed absent in Scope 1, the scope is still empty, because the fugitive category also holds purchased gases, which are not calculated.
+- `inventory_*_total` is null only when neither of its scopes has a figure. With one, it still names the other's categories in `counted_as_zero`.
+- `rollup.final_outputs` for those rows: `recalculated` is null, `status` is `no_evidence`, so a reported value is no longer compared with 0. When the scope waits for an input, `reason` is `awaiting_inputs` on the total and on the gas rows its waiting categories emit; a Scope 1 gas no waiting category emits stays `no_evidence`. The Scope 2 HFC, PFC, SF6 and NF3 rows take the reason of their scope's total.
+- The workpaper's outcome for a row that waits for an input reads "Waiting on inputs" (was "Could not check (no reviewed evidence)").
+- Wording only: messages and sources that named "Recalculation inputs" now name the input's place today (its row on Verification, the facility on Methodology review, or Engagement setup). A chosen grid region's source reads "chosen by a reviewer".
+
 ## A share under a control approach counts once it is chosen and accepted (PRO-121, 27 Dec 2026)
 
 No migration, no new route. **No figure moves on its own:** under Operational or Financial Control every facility stays at 100%, as before.
@@ -55,6 +65,27 @@ No migration, no route or shape change. **A figure moves only for a facility who
 - A region picked on a calculation line (`choices/grid_region`) works as before. One made while the line used the earlier choice reads `stale` when the facility's own region differs, as for any change of region.
 - `grid_region_source` is "set in Setup" when both are stored.
 - The calculation rules version is raised (`2026-12-27-facility-list-after-blends`, which replaces the value named in the entries below), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
+## The document's record says which records it holds, and leaves Block 1 alone (27 Dec 2026, PRO-101)
+
+No migration, no new route. Two fields added to every answer of `GET`, `PUT`, `POST record/accept` and `POST record/undo-accept` under `/engagements/{id}/documents/{document_id}/record`:
+
+- `other_records` (`[record_index]`): the document's records the record does not hold. The page no longer works this out from the values.
+- `quantity_gap` (`"units_differ" | "unit_missing" | "number_missing" | null`): why the total of several records is empty.
+
+`409 reference_document` is now answered by the record's writes only when every place of the document is Block 1, or the record itself is there (the rule of the entry below, `added_values._guard_writable(per_record=True)`). For a split document the record is the first one outside Block 1, and Accept and Undo accept touch only that one. A draft saved for a record that was then moved to Block 1 is not used for another record.
+
+## A value the document's record leaves out is not counted (27 Dec 2026, PRO-101)
+
+No migration, no new route. **This changes counts on purpose**: after Accept, a bill whose statement date was read said "10 of 11 accepted" for good.
+
+- For a document type that has a record, two kinds of value are no value to review: one the record has no place for (`no_place`, such as `statement_date`), decided or not, and one the reviewer took out of the record they accepted (`taken_out`), while that Accept stands and the read still says the same. They stay stored. They are in no `counts` of the Evidence tree, not in accept-all's `values`, `fields` or `skipped`, and accept-all does not accept them. One rule: `reviewed_evidence.outside_record`.
+- New optional field on an item of `GET /documents/{id}/extraction-result/latest`: `outside_record` (`"no_place"` or `"taken_out"`). Absent on every counted item.
+- New field on a review decision: `left_out` (`{field name: [values as read]}` or `null`), on the first decision an Accept of a record writes (a mobile record can hold a distance and no quantity).
+
+## The document panel uses the record routes (27 Dec 2026, PRO-100 to PRO-103, PRO-105)
+
+Front end only; no migration, no route or response change. Opening a document calls `GET .../documents/{document_id}/record`; edits `PUT` it, Accept posts `record/accept` and Undo accept posts `record/undo-accept`. `409 no_record_for_type` shows the value by value review in the same panel. `409 record_out_of_date` reloads the record and keeps what the reviewer typed. The Accepted values table reads `accepted_values` of the schedule.
 
 ## A record is reference only when it sits in Summary documents (27 Dec 2026, PRO-125)
 

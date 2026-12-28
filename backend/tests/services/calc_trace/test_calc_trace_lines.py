@@ -89,6 +89,9 @@ def _digest(response: dict) -> str:
     text = json.dumps(settled, sort_keys=True, separators=(",", ":"), default=str)
     # 17 Dec: the built-in natural gas folder is named "Natural gas" (was the EPA sheet's "Natural Gas"). A name only;
     # the recorded digests were made with the old one, so it is read back as it was.
+    # 27 Dec (V2): two sources no longer name the removed "Recalculation inputs" box. Wording only, read back the same way.
+    text = text.replace("chosen by a reviewer", "chosen under Recalculation inputs")
+    text = text.replace("distance entered in Engagement setup", "distance entered under Recalculation inputs")
     return hashlib.sha256(text.replace("Natural gas", "Natural Gas").encode()).hexdigest()
 
 

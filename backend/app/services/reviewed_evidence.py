@@ -797,6 +797,40 @@ def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = Fa
     return decided or not blank or ai_pending or conflict or reread_changed or not_found or name in MUST_ENTER_FIELDS
 
 
+# On the first decision an Accept writes on a record: the values the read has for the record that the accepted record
+# does not hold, {field name: [each value as read]}.
+LEFT_OUT = "left_out"
+
+
+NO_PLACE, TAKEN_OUT = "no_place", "taken_out"
+
+
+def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> list[str | None]:
+    """THE rule for what a document's record leaves out of the review counts, one answer per item: a value the record has
+    no place for (``no_place``: the bill's statement date), which nobody can decide there, and a value the reviewer took
+    out of the record they accepted (``taken_out``), while that Accept stands and the read still says the same. It stays stored and is no value to
+    review: the counts (``ReviewedField.counts_as_value``), Accept all and the review screen's items all ask this. A type
+    with no record is reviewed value by value, so nothing of it is left out."""
+
+    from backend.app.services.bill_alternate import BASIS_FIELD
+    from backend.app.services.document_record import TYPES, record_fields
+
+    if canonical_type_id not in TYPES:
+        return [None] * len(items)
+    places = {*record_fields(canonical_type_id), BASIS_FIELD, *MUST_ENTER_FIELDS}  # which of two quantities counts is a choice
+    resolved = list(resolved)
+    taken_out: dict[Any, dict[str, Any]] = {}
+    for item, found in zip(items, resolved):
+        if found.decision is not None and isinstance(found.decision.get(LEFT_OUT), dict):
+            taken_out.setdefault(item.get("record_index"), {}).update(found.decision[LEFT_OUT])
+    out: list[str | None] = []
+    for item, found in zip(items, resolved):
+        name, gone = str(item.get("field_name")), taken_out.get(item.get("record_index"), {})
+        taken = found.decision is None and name in gone and item.get("normalized_value") in gone[name]
+        out.append(NO_PLACE if name not in places else TAKEN_OUT if taken else None)
+    return out
+
+
 @dataclass
 class ReviewedField:
     name: str
@@ -832,6 +866,7 @@ class ReviewedField:
     # Display only: no calculation reads either.
     ai_check: str | None = None
     ai_alternative: dict[str, Any] | None = None
+    outside_record: bool = False  # the document's record leaves it out (``outside_record``): no value to review
     # The other candidates of this field when the read gave it several (Sustentra's AI read it too, ``ai_conflict``):
     # the field stands for one of them (``_one_field``), but each is a value on the review screen with its own
     # decision, so the counts go through ``each()``. Empty for a field with one candidate.
@@ -847,7 +882,7 @@ class ReviewedField:
         """Whether this candidate is a value in the review counts (values / accepted / to review / issues): see
         ``value_counts``."""
 
-        return value_counts(self.name, decided=self.status != "unreviewed", blank=_blank(self.extracted),
+        return not self.outside_record and value_counts(self.name, decided=self.status != "unreviewed", blank=_blank(self.extracted),
                             ai_pending=self.ai_pending, conflict=self.conflict, reread_changed=self.reread_changed,
                             not_found=self.not_found_required)
 
@@ -1560,14 +1595,19 @@ def reviews_for_latest_types(results: list[dict[str, Any]], reviews: list[dict[s
     return [d for d in reviews if id(d) in kept_ids or str(d.get("document_id")) not in by_document]
 
 
-def mark_reread_items(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+def mark_reread_items(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]],
+                      canonical_type_id: str = "") -> list[dict[str, Any]]:
     """Copies of the extracted items for the review screen. An item whose earlier decision no longer
     applies gets ``review_reread_changed: true`` (the screen says "Review it again"); an item whose
     edit or reject carried over although the value changed gets VALUE_CHANGED in ``validation_flags``.
-    Items nobody re-read come back unchanged."""
+    One the document's record leaves out of the counts (``outside_record``) gets ``outside_record``, saying which.
+    Every other item comes back unchanged."""
 
     out: list[dict[str, Any]] = []
-    for item, resolved in zip(items, resolve_decisions(items, reviews)):
+    decided = resolve_decisions(items, reviews)
+    for item, resolved, outside in zip(items, decided, outside_record(canonical_type_id, items, decided)):
+        if outside:
+            item = {**item, "outside_record": outside}
         if resolved.reread_changed:
             out.append({**item, "review_reread_changed": True})
         elif resolved.value_changed:
@@ -1648,9 +1688,11 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     reviews = list(reviews)
     items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
-    for item, resolved in zip(items, resolve_decisions(items, reviews)):
-        candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(
-            reviewed_field(item, resolved, with_history))
+    decided = resolve_decisions(items, reviews)
+    for item, resolved, outside in zip(items, decided, outside_record(canonical_type_id, items, decided)):
+        value = reviewed_field(item, resolved, with_history)
+        value.outside_record = outside is not None
+        candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(value)
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
@@ -1715,7 +1757,8 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
         chosen.siblings = [f for f in same if f is not chosen]
         return chosen
     return ReviewedField(name=first.name, extracted=None, unit=None, status="unreviewed", value=None,
-                         source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True)
+                         source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True,
+                         outside_record=first.outside_record)
 
 
 def _own_set_aside(decision: Any) -> str | None:

@@ -835,6 +835,7 @@ describe("Evidence waits for the server", () => {
     renderEvidence({ onSaveAsk: vi.fn(() => Promise.reject(new Error("Your role can view requests but not change them."))) });
     menuAction("Add to requests");
     const modal = screen.getByRole("dialog", { name: "Add to requests" });
+    fireEvent.change(within(modal).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(modal).getByRole("button", { name: "Add to requests" }));
 
     expect(await within(modal).findByRole("alert")).toHaveTextContent("Your role can view requests but not change them.");
@@ -848,6 +849,7 @@ describe("Evidence waits for the server", () => {
     renderEvidence({ onSaveAsk });
     menuAction("Add to requests");
     const modal = screen.getByRole("dialog", { name: "Add to requests" });
+    fireEvent.change(within(modal).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(modal).getByRole("button", { name: "Add to requests" }));
 
     fireEvent.click(within(modal).getByRole("button", { name: "Cancel" }));
@@ -863,6 +865,7 @@ describe("Evidence waits for the server", () => {
     renderEvidence({ onSaveAsk: vi.fn(() => saving.promise) });
     menuAction("Add to requests");
     const modal = screen.getByRole("dialog", { name: "Add to requests" });
+    fireEvent.change(within(modal).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(modal).getByRole("button", { name: "Add to requests" }));
 
     // The window cannot be closed by hand now, so the next file's is asked for from behind it.
@@ -882,6 +885,7 @@ describe("Evidence waits for the server", () => {
     menuAction("Add to requests");
     const modal = screen.getByRole("dialog", { name: "Add to requests" });
     expect(within(modal).queryByText("Raised by")).toBeNull();
+    fireEvent.change(within(modal).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(modal).getByRole("button", { name: "Add to requests" }));
     expect(screen.getByRole("dialog", { name: "Add to requests" })).toBe(modal);
 
@@ -913,7 +917,6 @@ describe("Extraction review waits for the server", () => {
           initialDocumentId={documentId}
           onSaveAsk={onSaveAsk}
           serverRecordsActor={serverRecordsActor}
-          onBack={vi.fn()}
           reviewerName="Thanishque"
         />
       );

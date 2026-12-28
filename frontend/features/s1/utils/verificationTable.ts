@@ -262,7 +262,9 @@ function scope1Order(rows: ResultRow[], lines: ResultLine[]): ResultRow[] {
     const absent = group.filter((r) => r.notReported);
     if (!present.length) {
       // A live category with nothing to show keeps its state (not in scope, not calculated yet).
-      unreported.push({ ...emptyRow(`scope1:${category}`, "", category, absent.find((r) => r.state)?.state ?? null) });
+      // It also keeps its line's id, so the inputs it waits for show on it.
+      const stated = absent.find((r) => r.state);
+      unreported.push({ ...emptyRow(stated?.key ?? `scope1:${category}`, "", category, stated?.state ?? null) });
       return;
     }
     [...present, ...absent].forEach((row, index) => reported.push({ ...row, categoryLabel: index === 0 ? category : null }));
@@ -274,11 +276,11 @@ function scope1Order(rows: ResultRow[], lines: ResultLine[]): ResultRow[] {
 function fixedOrder(key: Exclude<ResultBoxKey, "scope1">, rows: ResultRow[]): ResultRow[] {
   const present = rows.filter((r) => !r.notReported).sort(byMateriality);
   const named = new Set(present.map((r) => r.activity));
-  // A live line with nothing to show keeps its state (not in scope, not calculated yet).
-  const stated = new Map(rows.filter((r) => r.notReported && r.state).map((r) => [r.activity, r.state]));
+  // A live line with nothing to show keeps its state (not in scope, not calculated yet) and its id.
+  const stated = new Map(rows.filter((r) => r.notReported && r.state).map((r) => [r.activity, r]));
   const absent = FIXED_ROWS[key]
     .filter((name) => !named.has(name))
-    .map((name) => emptyRow(`${key}:${name}`, name, null, stated.get(name) ?? null));
+    .map((name) => emptyRow(stated.get(name)?.key ?? `${key}:${name}`, name, null, stated.get(name)?.state ?? null));
   return [...present, ...absent];
 }
 

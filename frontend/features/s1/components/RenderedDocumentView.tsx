@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import type { PageMark, ValueReviewState } from "../types/review";
-import { markName, markState } from "../utils/markState";
+import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
 
 /**
@@ -50,6 +50,38 @@ export function selectedLineHasBlock(rendered: RenderedDocument, marks: PageMark
   return !entry || entry.block !== null;
 }
 
+/** Words the reviewer selected in the layout: the line they start on, and where they are on the screen. */
+export interface LayoutSelection {
+  text: string;
+  line: number;
+  rect: () => { left: number; top: number; bottom: number } | null;
+}
+
+/** The selection in the file's own document, or null when there is none or no line holds it. */
+export function layoutSelection(frame: HTMLIFrameElement, rendered: RenderedDocument): LayoutSelection | null {
+  const selected = frame.contentDocument?.getSelection();
+  if (!selected || selected.isCollapsed || !selected.toString().trim()) return null;
+  const range = selected.getRangeAt(0);
+  const start = range.startContainer;
+  const block = (start.nodeType === 1 ? (start as Element) : start.parentElement)?.closest("[data-b]");
+  if (!block) return null;
+  const before = range.cloneRange();
+  before.selectNodeContents(block);
+  before.setEnd(range.startContainer, range.startOffset);
+  const at = before.toString().length;
+  const lines = rendered.line_map.filter((l) => l.block === Number(block.getAttribute("data-b")));
+  const line = lines.find((l) => (l.start ?? 0) <= at && at < (l.end ?? Infinity)) ?? lines[0];
+  if (!line) return null;
+  return {
+    text: selected.toString(),
+    line: line.line,
+    rect: () => {
+      const [box, outer] = [range.getBoundingClientRect(), frame.getBoundingClientRect()];
+      return { left: outer.left + box.left, top: outer.top + box.top, bottom: outer.top + box.bottom };
+    },
+  };
+}
+
 const SANDBOX = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
 const CSP = "default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
@@ -76,6 +108,7 @@ table{border-collapse:collapse}td,th{border:1px solid ${c.line};padding:4px 8px}
 mark{color:inherit;cursor:pointer;border-radius:3px;padding:0 1px}
 mark[data-state=to_review]{background:${c.to_review}}mark[data-state=accepted]{background:${c.accepted}}
 mark[data-state=corrected]{background:${c.corrected}}mark[data-state=requested]{background:${c.requested}}mark[data-state=rejected]{background:${c.rejected}}
+mark[data-kind=reference]{background:transparent;border-bottom:2px dashed ${c.ink}}
 mark[data-selected]{outline:2px solid ${c.selected}}`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><base target="_blank"><style>${style}</style></head><body>${html}</body></html>`;
 }
@@ -112,10 +145,12 @@ export function outlineMarks(
   rendered: RenderedDocument,
   marks: PageMark[],
   selectedId: string | null,
-  onPick: (ids: string[]) => void
+  onPick: (ids: string[]) => void,
+  selectedIds?: string[]
 ): HTMLElement | null {
   doc.querySelectorAll("mark[data-ids]").forEach((m) => m.replaceWith(...Array.from(m.childNodes)));
   doc.body.normalize();
+  const isSelected = (ids: string[]) => (selectedIds ? ids.some((id) => selectedIds.includes(id)) : Boolean(selectedId && ids.includes(selectedId)));
   let selectedMark: HTMLElement | null = null;
   for (const [line, lineMarks] of marksByLine(marks)) {
     const entry = rendered.line_map.find((e) => e.line === line);
@@ -126,14 +161,15 @@ export function outlineMarks(
     const made = wrapRange(block, entry.start, entry.end, () => {
       const mark = doc.createElement("mark");
       mark.dataset.ids = ids.join(" ");
-      mark.dataset.state = markState(lineMarks);
+      if (isReferenceMark(lineMarks)) mark.dataset.kind = "reference";
+      else mark.dataset.state = markState(lineMarks);
       mark.title = markName(lineMarks);
       mark.setAttribute("aria-label", `Select ${markName(lineMarks)}`);
-      if (selectedId && ids.includes(selectedId)) mark.dataset.selected = "true";
+      if (isSelected(ids)) mark.dataset.selected = "true";
       mark.addEventListener("click", () => onPick(ids));
       return mark;
     });
-    if (made && selectedId && ids.includes(selectedId)) selectedMark = made;
+    if (made && isSelected(ids)) selectedMark = made;
   }
   return selectedMark;
 }
@@ -142,28 +178,43 @@ export function RenderedDocumentView({
   rendered,
   marks,
   selectedId,
+  selectedIds,
   onPickAmong,
+  onSelect,
 }: {
   rendered: RenderedDocument;
   marks: PageMark[];
   selectedId: string | null;
+  selectedIds?: string[];
   onPickAmong?: (ids: string[]) => void;
+  /** Words were selected (null: the selection is gone). */
+  onSelect?: (selection: LayoutSelection | null) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const pick = useRef(onPickAmong);
+  const select = useRef(onSelect);
   const srcDoc = frameDocument(rendered.html);
 
   /** Outlines every value's line where the line map puts it, and brings the selected one into view. */
   const outline = () => {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
-    outlineMarks(doc, rendered, marks, selectedId, (ids) => pick.current?.(ids))?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
+    outlineMarks(doc, rendered, marks, selectedId, (ids) => pick.current?.(ids), selectedIds)?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
   };
 
   useEffect(() => {
     pick.current = onPickAmong;
+    select.current = onSelect;
   });
-  useEffect(outline, [marks, selectedId, rendered, srcDoc]);
+  useEffect(outline, [marks, selectedId, selectedIds, rendered, srcDoc]);
+
+  /** The file runs no script, so this page listens to its document for a selection. */
+  const listen = () => {
+    const doc = frame.current?.contentDocument;
+    const report = () => frame.current && select.current?.(layoutSelection(frame.current, rendered));
+    doc?.addEventListener("mouseup", report);
+    doc?.addEventListener("keyup", report);
+  };
 
   return (
     <iframe
@@ -172,7 +223,10 @@ export function RenderedDocumentView({
       title="The file in its original layout"
       sandbox={SANDBOX}
       srcDoc={srcDoc}
-      onLoad={outline}
+      onLoad={() => {
+        outline();
+        listen();
+      }}
     />
   );
 }

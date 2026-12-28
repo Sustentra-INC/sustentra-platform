@@ -68,7 +68,6 @@ describe("a bill that prints two quantities (E7)", () => {
           onValuesChange={setValues}
           initialDocumentId="DOC-GAS"
           onSaveAsk={vi.fn()}
-          onBack={vi.fn()}
           onPersistCorrect={onPersistCorrect}
         />
       );

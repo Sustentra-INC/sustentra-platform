@@ -847,15 +847,15 @@ def test_a_zip_with_several_subregions_asks_with_just_those() -> None:
     result = _service(store).recalculate(_engagement(**chosen), _own)
     assert result["needs_input"] == []
     source = result["categories"]["purchased_electricity_location_based"]["details"]["inputs"][0]["grid_region_source"]
-    assert source == "chosen under Recalculation inputs"
+    assert source == "chosen by a reviewer"
 
 
 @pytest.mark.parametrize("own, chosen, expected", [
     ("RFCE", "NYUP", ("RFCE", "set in Setup")),  # PRO-121: the facility's own wins over the choice saved earlier
     ("RFCE", None, ("RFCE", "set in Setup")),
     ("NYUP", "NYUP", ("NYUP", "set in Setup")),
-    (None, "NYUP", ("NYUP", "chosen under Recalculation inputs")),
-    ("", "NYUP", ("NYUP", "chosen under Recalculation inputs")),
+    (None, "NYUP", ("NYUP", "chosen by a reviewer")),
+    ("", "NYUP", ("NYUP", "chosen by a reviewer")),
     (None, None, None),
 ])
 def test_a_facility_has_one_grid_region_its_own_before_a_choice_saved_earlier(
@@ -911,7 +911,7 @@ def test_a_region_is_saved_by_facility_and_an_old_one_by_name_only_counts_for_on
     def regions(saved: dict[str, str]) -> tuple[dict[str, str], list[str]]:
         result = _two_with_one_name(True, addresses=False, regions=False, recalculation={"grid_regions": saved})
         location = result["categories"]["purchased_electricity_location_based"]
-        return {i["fuel"]: i["grid_region"] for i in location["details"]["inputs"] if i["grid_region_source"] == "chosen under Recalculation inputs"}, [
+        return {i["fuel"]: i["grid_region"] for i in location["details"]["inputs"] if i["grid_region_source"] == "chosen by a reviewer"}, [
             n["key"] for n in result["needs_input"]]
 
     assert regions({"F2": "SRMW", "F1": "NWPP"}) == ({"Warehouse (1)": "NWPP", "Warehouse (2)": "SRMW"}, [])

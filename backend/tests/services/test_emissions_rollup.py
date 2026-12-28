@@ -151,11 +151,55 @@ def test_missing_categories_are_not_available_and_count_as_zero() -> None:
                         "fugitive_purchased_gases": "not_built", "agricultural_sources": "not_built",
                         "purchased_electricity": "calculated", "purchased_steam": "no_evidence",
                         "purchased_heating": "no_evidence", "purchased_cooling": "not_built"}
-    # With no evidence at all, every total and every gas row is still produced: 0.
-    nothing = _rollup({})["nodes"]
+
+
+def test_a_scope_with_nothing_calculated_has_no_figure_and_is_never_0() -> None:
+    # PRO-130: its total and its gases are empty, as a category's are; nothing in them is "counted as 0".
+    result = _rollup({}, open_items={"purchased_electricity": 1}, reported={"scope1_total": 100, "scope2_location_total": 9})
+    nothing = result["nodes"]
     for key in ("scope1_total", "scope2_location_total", "scope2_market_total", "inventory_location_total",
                 "inventory_market_total", "scope1_co2", "scope2_market_nf3"):
-        assert (nothing[key]["co2e_t"], nothing[key]["status"]) == (0.0, "complete"), key
+        assert (nothing[key]["co2e_t"], nothing[key]["status"]) == (None, "not_available"), key
+        assert (nothing[key]["counted_as_zero"], nothing[key]["includes_counted_as_zero"]) == ([], False), key
+        assert nothing[key].get("mass_t") is None, key
+    # What it waits for is still said, and a reported value is not judged against a 0.
+    assert nothing["scope2_location_total"]["missing"] == [{"source": "purchased_electricity", "reason": "awaiting_inputs"}]
+    one, two = _out(result, "scope1_total"), _out(result, "scope2_location_total")
+    assert (one["status"], one["reason"], one["recalculated"], one["difference"]) == ("no_evidence", "no_evidence", None, None)
+    assert (two["status"], two["reason"], two["recalculated"]) == ("no_evidence", "awaiting_inputs", None)
+    assert result["checks"] == []
+
+
+def test_a_scope_with_one_calculated_category_keeps_its_figure_beside_an_empty_scope() -> None:
+    nodes = _rollup({"stationary_combustion": _stationary()})["nodes"]
+    scope1 = nodes["scope1_total"]["co2e_t"]
+    assert scope1 == pytest.approx(53.1145) and nodes["scope1_ch4"]["mass_t"] > 0 and nodes["scope1_sf6"]["co2e_t"] == 0.0
+    assert nodes["scope2_location_total"]["co2e_t"] is None
+    inventory = nodes["inventory_location_total"]
+    assert (inventory["co2e_t"], inventory["status"]) == (scope1, "complete")
+    # The inventory has a figure, so it still names every category it counts as 0, the empty scope's included.
+    assert {"purchased_electricity", "mobile_combustion"} <= {m["source"] for m in inventory["counted_as_zero"]}
+
+
+def test_the_workpaper_shows_no_figure_for_a_scope_with_nothing_calculated() -> None:
+    result = _rollup({"stationary_combustion": _stationary()}, reported={"scope2_location_total": 9})
+    book = Workbook()
+    workpaper_export_service._rollup_sheets(book, result, lambda _key: None)
+    line = {row[1].value: row for row in book["Roll-up"].iter_rows()}
+    final = {row[1].value: row for row in book["Final outputs"].iter_rows()}
+    empty = [label for label in line if str(label).startswith("Scope 2") and "Total" in str(label)]
+    assert len(empty) == 2
+    for label in empty:
+        assert (line[label][2].value, line[label][4].value) == (None, "Not available"), label
+        assert (final[label][5].value, final[label][6].value) == (None, None), label  # Recalculated, Difference
+    assert line["Scope 1 (Total)"][2].value == pytest.approx(53.1145)
+
+
+def test_a_real_0_is_still_0() -> None:
+    absent = _rollup({}, absent={"mobile_combustion": "None at this company"})["nodes"]
+    assert (absent["scope1_total"]["co2e_t"], absent["scope1_co2"]["co2e_t"]) == (0.0, 0.0)
+    worked = _rollup({"stationary_combustion": _stationary(0)})["nodes"]  # a 0% share, or a 0 on the bill
+    assert (worked["scope1_total"]["co2e_t"], worked["scope1_total"]["status"]) == (0.0, "complete")
 
 
 def test_a_partial_total_is_never_within_tolerance_but_can_exceed_as_a_lower_bound() -> None:
@@ -383,7 +427,7 @@ def test_scope2_keeps_a_placeholder_for_every_gas_under_both_bases() -> None:
     assert _out(result, "scope2_market_nf3")["status"] == "within_tolerance"
     assert _out(result, "scope2_market_co2")["recalculated"] == pytest.approx(
         result["nodes"]["scope2_market_co2"]["mass_t"])
-    nothing = _rollup({}, absent={})
+    nothing = _rollup({}, absent={"purchased_steam": "None at this company"})  # the scope has a figure, and it is 0
     assert (nothing["nodes"]["scope2_hfcs"]["co2e_t"], nothing["nodes"]["scope2_market_sf6"]["co2e_t"]) == (0.0, 0.0)
 
 

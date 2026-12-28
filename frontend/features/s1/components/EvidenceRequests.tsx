@@ -72,7 +72,7 @@ import {
   type ThreadMessage,
 } from "../requests/threads";
 import { avatarTone, initials } from "../utils/personAvatar";
-import { requestSubject, requestWords } from "../requests/requestText";
+import { messageWords, requestSubject, requestWords } from "../requests/requestText";
 import { whoActed } from "../requests/whoActed";
 import type { EngagementConfig } from "../types";
 import type { Ask, AskState, RequestType } from "../types/requests";
@@ -1608,7 +1608,7 @@ function coverageTarget(rule: CoverageRule, engagement: EngagementConfig): AddTo
     period: year ? `FY ${year}` : null,
     headerLine: `${rule.assertion} · ${rule.reason}`,
     defaultType: "missing_document",
-    prefill: `${points}: ${rule.reason}`,
+    prefill: rule.reason,
   };
 }
 
@@ -2283,8 +2283,7 @@ function lineFromAsks(asks: Ask[], facility: string): AssembledLine {
 
 /** Plain-language sentence for a client — reason text, or a type fallback. No ids. */
 function reasonSentence(ask: Ask): string {
-  const idx = ask.whatIsNeeded.indexOf(": ");
-  const tail = idx >= 0 ? ask.whatIsNeeded.slice(idx + 2).trim() : ask.whatIsNeeded.trim();
+  const tail = messageWords(ask);
   const reason = tail || fallbackByType(ask);
   const period = ask.source.period && ask.source.period !== "period not yet known" ? ` (${readablePeriod(ask.source.period)})` : "";
   return capitalize(reason.endsWith(".") ? reason.slice(0, -1) : reason) + period + ".";

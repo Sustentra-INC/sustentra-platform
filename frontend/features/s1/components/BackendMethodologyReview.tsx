@@ -54,6 +54,7 @@ import { NoteButton } from "./Notes";
 import { FacilitiesEditor } from "./FacilitiesEditor";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
+import { useTyped } from "../document-panel/leave";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -276,6 +277,7 @@ function ValueEditor({
   busy,
   maxYear,
   error,
+  onTyped,
 }: {
   def: CatalogField;
   start: MethodologyValue;
@@ -286,6 +288,8 @@ function ValueEditor({
   maxYear: number;
   /** The server's sentence when it refused the last save (a 422): the editor stays open under it. */
   error?: string | null;
+  /** Told whether the editor holds something not saved. */
+  onTyped?: (id: string, typed: boolean) => void;
 }) {
   const current = start !== null && typeof start === "object" && !Array.isArray(start) ? start : {};
   // A part flagged show_if_present (operational control as quoted) is shown, and kept, only when the value has it.
@@ -350,6 +354,10 @@ function ValueEditor({
       : []
   );
   const [dates, setDates] = useState({ start: typeof current.start === "string" ? current.start : "", end: typeof current.end === "string" ? current.end : "" });
+
+  const held = JSON.stringify([draft, single, url, picks, ownOption, entries, dates]);
+  const [opened] = useState(held);
+  useTyped(def.fieldId, held !== opened, onTyped);
 
   function save() {
     setProblem(null);
@@ -621,6 +629,7 @@ export function FieldRow({
   layout = "list",
   maxYear = new Date().getFullYear(),
   skipReason,
+  onTyped,
 }: {
   /** How the row is drawn: a list item (the document page's side panel), or a table body, or a factor or GWP table. */
   layout?: "list" | "table" | "factor" | "gwp";
@@ -628,6 +637,8 @@ export function FieldRow({
   maxYear?: number;
   /** The server's sentence for why the last whole-box Accept left this row alone. */
   skipReason?: string;
+  /** Told whether this row's editor or its reason holds something not saved. */
+  onTyped?: (id: string, typed: boolean) => void;
   /** PRO-121: facilities the company lists as out of scope that the boundary exclusions item does not name yet. */
   /** On a document's own page: this row is the one whose quote is highlighted, and a click on the row selects it. */
   selected?: boolean;
@@ -650,6 +661,7 @@ export function FieldRow({
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
   const [reason, setReason] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
+  useTyped(`${def.fieldId}:reason`, mode === "reject" && Boolean(reason.trim()), onTyped);
   const { suggestion, decision } = record;
   const status = decision?.status ?? "pending";
   const pendingStatus = status === "pending";
@@ -907,6 +919,7 @@ export function FieldRow({
             busy={busy}
             maxYear={maxYear}
             error={editError}
+            onTyped={onTyped}
             onCancel={() => {
               setMode("view");
               setEditError(null);

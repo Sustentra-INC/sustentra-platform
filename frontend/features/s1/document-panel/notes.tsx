@@ -1,0 +1,306 @@
+"use client";
+
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { acceptAllCode, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview } from "../api/acceptAll";
+import { AiTypeNote } from "../components/AiTypeNote";
+import { AiValueNote, EstimatedReadNote } from "../components/AiValueNote";
+import { BLOCKED, leftFor } from "../components/ExtractionReview";
+import { FoldedList } from "../components/FindingLine";
+import { RereadNote } from "../components/RereadNote";
+import { REJECT } from "../constants/copy";
+import type { EvidenceItem } from "../types";
+import type { ReviewValue } from "../types/review";
+import { TWO_QUANTITIES, warningWords } from "../utils/valueWarnings";
+import { fieldOfReading, indexOf } from "./highlights";
+import type { RecordFields } from "./recordClient";
+import { partText, readDate, showDate, type RecordForm } from "./recordForm";
+
+/**
+ * What the read says about a value, under the field that holds it: the notes and warnings of the value's own card, in the
+ * same words (components/AiValueNote, RereadNote, utils/valueWarnings). Each shows only while it is true of what the box
+ * holds. One about a value the record has no box for is at the top of the Record box, with the value it is about.
+ */
+
+/** Said by a note of its own, so not again in the warning words. */
+const HAS_A_NOTE: ReadonlySet<string> = new Set(["estimated_read", "ai_disagrees", "two_quantities", "extracted_value_changed_since_review"]);
+
+const DATES = ["service_period_start", "service_period_end", "transaction_date"];
+const plain = (text: string) => text.toLowerCase().replace(/[\s,_]+/g, " ").trim();
+const shown = (v: ReviewValue) => v.asPrinted ?? { value: v.value, unit: v.unit };
+const textOf = (v: ReviewValue) => {
+  if (DATES.includes(v.methodologyFieldId ?? "")) return showDate(v.value) || v.value;
+  const { value, unit } = shown(v);
+  return [value, unit].filter(Boolean).join(" ");
+};
+
+/** What the record's box for this value holds now; null: there is no such box. */
+function boxText(v: ReviewValue, field: string | null, form: RecordForm): string | null {
+  switch (v.methodologyFieldId) {
+    case "service_period_start":
+      return form.dateKind === "period" ? form.start : null;
+    case "service_period_end":
+      return form.dateKind === "period" ? form.end : null;
+    case "transaction_date":
+      return form.dateKind === "date" ? form.date : null;
+    case "activity_unit":
+      return form.quantity.unit;
+    case "activity_quantity":
+      return form.quantity.number;
+    case "alternate_quantity":
+      return form.second ? form.second.number : null;
+    default:
+      return field === null ? null : partText(field, form);
+  }
+}
+
+function sameText(v: ReviewValue, value: string, box: string): boolean {
+  if (DATES.includes(v.methodologyFieldId ?? "")) return (readDate(value) ?? value) === (readDate(box) ?? box);
+  const [a, b] = [plain(value), plain(box)];
+  // "1,284" and "1284", "1,036 Btu/scf" and "1036".
+  return a === b || a.replace(/ /g, "") === b.replace(/ /g, "") || b.startsWith(`${a} `) || a.startsWith(`${b} `);
+}
+
+const onSeveral = (v: ReviewValue, readings: ReviewValue[]) => (indexOf(readings).records.get(v.methodologyFieldId ?? "") ?? 0) > 1;
+
+/** Whether a reading can have a note at all: most of a long list has none. */
+const hasNote = (v: ReviewValue) =>
+  Boolean(v.missing || v.warnings?.length || v.asPrinted?.converted || v.ai || v.estimatedRead || v.rereadChanged || v.valueChangedSinceReview) ||
+  v.reviewState === "corrected" || v.reviewState === "rejected";
+
+/** Whether the box still holds what was read. Several records are added up (or listed), so their boxes hold no one read. */
+function holds(v: ReviewValue, field: string | null, form: RecordForm, readings: ReviewValue[]): boolean {
+  const box = boxText(v, field, form);
+  if (box === null || field === "fuel") return true;
+  return onSeveral(v, readings) || sameText(v, shown(v).value, box) || sameText(v, v.value, box) || Boolean(v.rawText && sameText(v, v.rawText, box));
+}
+
+interface Note {
+  key: string;
+  /** Drawn only when shown: a document of 1,000 records has as many notes, and five are on the screen. */
+  node: () => ReactNode;
+  /** The part of a field of two values it is about; none when it is said of both. */
+  of?: string;
+}
+
+/** The second value of its field, or one of its two dates: the field's label does not say which is meant. */
+const ONE_OF_TWO = ["service_period_start", "service_period_end", "activity_unit"];
+
+/** One reading's notes, or null. `key` is the same for two that say the same, so it is said once. */
+function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings: ReviewValue[], accepted: boolean): Note | null {
+  // The reviewer took it out of the record: what was said of it is about nothing on the screen.
+  if (v.outsideRecord === "taken_out") return null;
+  if (field === null && !v.outsideRecord && !v.missing && v.reviewState !== "rejected") return null;
+  // The record has no place for it, so nothing is missing from the record.
+  if (v.missing && v.outsideRecord) return null;
+  // A value with no box is never decided itself: the document's Accept ends its warning, as it does the others'.
+  const waiting = v.reviewState === "to_review" && !(accepted && v.outsideRecord);
+  const box = boxText(v, field, form);
+  const held = holds(v, field, form, readings);
+  const parts: [string, () => ReactNode][] = [];
+  if (v.missing) {
+    if (waiting && !box?.trim()) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
+  } else {
+    const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")) : [];
+    if (v.asPrinted?.converted && held && v.methodologyFieldId !== "activity_unit" && !onSeveral(v, readings)) parts.push([`${v.value} ${v.unit}`, () => <div key="converted">{`= ${v.value}${v.unit ? ` ${v.unit}` : ""}, used in the calculation`}</div>]);
+    if (v.reviewState === "corrected") {
+      const was = v.originalValue ? showDate(v.originalValue) || v.originalValue : null;
+      parts.push([`was ${was}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
+    }
+    if (v.reviewState === "rejected") parts.push(["rejected", () => <div key="rejected">{REJECT.notUsed}</div>]);
+    if (v.estimatedRead && held) parts.push(["estimated", () => <EstimatedReadNote key="estimated" value={v} />]);
+    if (v.rereadChanged || v.valueChangedSinceReview) parts.push([`reread ${v.rereadChanged} ${waiting}`, () => <RereadNote key="reread" value={v} />]);
+    // The AI's own reading is no news once the box holds it; two readings that differ stay in question until decided.
+    const ai = v.ai && {
+      ...(v.ai.suggested && held ? { suggested: true } : {}),
+      ...(v.ai.conflict ? { conflict: true } : {}),
+      ...(v.ai.disagrees && !(box !== null && sameText(v, v.ai.disagrees.value, box)) ? { disagrees: v.ai.disagrees } : {}),
+    };
+    if (ai && ((waiting && (ai.suggested || ai.conflict)) || ai.disagrees)) {
+      parts.push([JSON.stringify([ai, v.snippet, v.page]), () => <AiValueNote key="ai" value={{ ...v, ai }} />]);
+      // The other of two readings is in no box: what it reads.
+      if (ai.conflict && !held) parts.push([textOf(v), () => <div key="other">{`${textOf(v)}${v.snippet ? ` · “${v.snippet}”` : ""}${v.page ? ` · page ${v.page}` : ""}`}</div>]);
+    }
+    if (words.length) parts.push([words.join(), () => <div key="words" className="s1-dp-note__words">{words.join(", ")}</div>]);
+  }
+  if (!parts.length) return null;
+  // One with no box is named.
+  const name = field === null ? [v.whatItIs, v.missing ? "" : textOf(v)].filter(Boolean).join(": ") : null;
+  return { key: [name !== null && `${v.whatItIs} ${textOf(v)}`, ...parts.map(([key]) => key)].join("|"),
+    node: () => [name === null ? null : <div key="name">{name}</div>, ...parts.map(([, node]) => node())],
+    ...(field !== null && ONE_OF_TWO.includes(v.methodologyFieldId ?? "") ? { of: v.whatItIs } : {}) };
+}
+
+const Notes = createContext<(field: string) => ReactNode>(() => null);
+
+/** The notes under one field of the record. */
+export function FieldNotes({ field }: { field: string }) {
+  return useContext(Notes)(field);
+}
+
+const TOP = "top";
+
+function NoteList({ notes }: { notes: Note[] }) {
+  if (!notes.length) return null;
+  return (
+    <div className="s1-dp-notes s1-muted">
+      <FoldedList items={notes} render={(n) => <li key={n.key}>
+        {n.of ? <div>{n.of}</div> : null}
+        {n.node()}
+      </li>} />
+    </div>
+  );
+}
+
+/** What the app gives the notes that is not on the readings. */
+export interface NoteSources {
+  /** The document's type as read, for what Sustentra's AI said about it. */
+  typeItem?: Pick<EvidenceItem, "aiType" | "detectedType" | "typeConfirmed">;
+  /** What the server holds back on this document, and why (the accept-all preview). */
+  check?: () => Promise<AcceptAllPreview>;
+  /** A bill with two quantities: the one that counts. Absent: it can only be looked at. */
+  onChooseQuantity?: ChooseQuantity;
+}
+
+export function RecordNotes({
+  form,
+  fields,
+  readings,
+  accepted,
+  typeItem,
+  check,
+  onChooseQuantity,
+  children,
+}: {
+  form: RecordForm;
+  fields: RecordFields;
+  readings: ReviewValue[];
+  accepted: boolean;
+  children: ReactNode;
+} & NoteSources) {
+  const byField = useMemo(() => {
+    const out = new Map<string, Map<string, Note>>();
+    for (const v of readings) {
+      if (v.withdrawn || v.methodologyFieldId === "quantity_basis" || !hasNote(v)) continue;
+      const field = fieldOfReading(v, form, fields, readings);
+      const note = noteOf(v, field, form, readings, accepted);
+      if (!note) continue;
+      const list = out.get(field ?? TOP) ?? new Map<string, Note>();
+      out.set(field ?? TOP, list);
+      const same = list.get(note.key);
+      if (!same) list.set(note.key, note);
+      else if (same.of !== note.of) same.of = undefined;
+    }
+    return out;
+  }, [readings, form, fields, accepted]);
+  const basis = readings.find((v) => v.methodologyFieldId === "quantity_basis" && !v.withdrawn);
+  const held = useHeldBack(readings, accepted, check);
+
+  const of = (field: string): ReactNode => {
+    const list = <NoteList notes={[...(byField.get(field)?.values() ?? [])]} />;
+    if (field === TOP)
+      return (
+        <>
+          {typeItem ? <AiTypeNote item={typeItem} /> : null}
+          {held ? <div className="s1-dp-notes s1-muted">{held}</div> : null}
+          {list}
+        </>
+      );
+    if (field !== "quantity_second" || !basis) return list;
+    return (
+      <>
+        {list}
+        <QuantityToCount basis={basis} texts={{ primary: partText("quantity", form), alternate: partText("quantity_second", form) }} open={!accepted} onChoose={onChooseQuantity} />
+      </>
+    );
+  };
+  return <Notes.Provider value={of}>{children}</Notes.Provider>;
+}
+
+/** What is said of the whole document or of a value with no box, at the top of the Record box. */
+export function TopNotes() {
+  return <FieldNotes field={TOP} />;
+}
+
+/** `isOpen`: whether the buttons it was chosen with are still on the screen, to say there that it failed. */
+export type ChooseQuantity = (value: ReviewValue, basis: "primary" | "alternate", isOpen: () => boolean) => Promise<void>;
+
+/** E7: a bill that prints one usage in two quantities, and which of them counts. */
+function QuantityToCount({ basis, texts, open, onChoose }: {
+  basis: ReviewValue;
+  texts: Record<"primary" | "alternate", string>;
+  open: boolean;
+  onChoose?: ChooseQuantity;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+  const choose = async (next: "primary" | "alternate") => {
+    if (!onChoose) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await onChoose(basis, next, () => shown.current);
+    } catch (error) {
+      setProblem(`Not saved: ${error instanceof Error ? error.message : "Try again."}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="s1-dp-notes s1-muted">
+      {open && basis.reviewState === "to_review" && basis.warnings?.includes("two_quantities") ? <div>{TWO_QUANTITIES}</div> : null}
+      <div className="s1-ws-factabs" role="group" aria-label="Quantity to count">
+        {(["primary", "alternate"] as const).map((one) => (
+          <button key={one} type="button" className={`s1-ws-factab${basis.value === one ? " is-on" : ""}`} aria-pressed={basis.value === one}
+            disabled={busy || !onChoose || basis.value === one} onClick={() => void choose(one)}>
+            {texts[one]}
+          </button>
+        ))}
+      </div>
+      {problem ? (
+        <p className="s1-field-error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Why the server holds values of this document back, where no field's own note says it: "Left for you: 6 from a read that
+ *  stopped partway.", or that the document or engagement takes no Accept. */
+function useHeldBack(readings: ReviewValue[], accepted: boolean, check?: () => Promise<AcceptAllPreview>): string | null {
+  const [text, setText] = useState<string | null>(null);
+  const asked = useMemo(() => readings.map((v) => `${v.id} ${v.value} ${v.reviewState}`).join("|"), [readings]);
+  useEffect(() => {
+    if (!check || accepted) return;
+    let live = true;
+    const values = new Map(readings.map((v) => [candidateIdOf(v), v]));
+    check()
+      .then((preview) => {
+        const left = preview.skipped.filter(({ field, reason }) => {
+          const v = values.get(field);
+          if (!v || !NEEDS_A_LOOK.has(reason) || ["ai_reading", "ai_disagrees", "empty"].includes(reason)) return false;
+          return reason !== "flagged" || !v.warnings?.length;
+        });
+        if (live) setText(left.length ? leftFor(left.map((s) => s.reason), []) : null);
+      })
+      .catch((error: unknown) => {
+        const code = acceptAllCode(error);
+        // Still being read: the panel says that itself.
+        if (live) setText(code && code !== "document_processing" ? BLOCKED[code] ?? null : null);
+      });
+    return () => {
+      live = false;
+    };
+    // Asked for when the values change; `check` is a new function on every render of the app.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, accepted]);
+  return accepted ? null : text;
+}

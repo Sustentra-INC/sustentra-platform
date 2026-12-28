@@ -12,7 +12,7 @@ conversion to metric tons, Step 3 the GWP. The lb to metric ton factor is the on
 The GWP (rulings for C4, Q1):
 
 * A refrigerant the category counted uses the category's GWP: 2025 GHG Emission Factors Hub, Table 12 for a blend (R-404A 3,943), Table 11 for
-  a single gas, or the GWP entered for the engagement under Recalculation inputs. That is the value that counts.
+  a single gas, or the GWP entered in the inputs on the Fugitive emissions row. That is the value that counts.
 * Under AR4 and AR6, and for a blend Table 12 does not list, the blend's GWP is Σ share × GWP of its HFCs and PFCs, each
   from the accepted set. HCFCs, hydrocarbons and HFOs never count (Claire, Q7); their CO2e is the excluded part.
 * A blend's split into its components (Table 12's composition, each component's Table 11 GWP) is shown beside it for
@@ -1199,8 +1199,8 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
             flags.add(COMPONENTS_FLAG)
         else:
             blocking.append(Blocking(gwp_id, (
-                f"the {gas} GWP. Sustentra's reference data has no {gwp_set} GWP for {gas}: enter it under "
-                "Recalculation inputs.")))
+                f"the {gas} GWP. Sustentra's reference data has no {gwp_set} GWP for {gas}: enter it in "
+                "the inputs on the Fugitive emissions row.")))
     else:
         flags.discard(NO_GWP_FLAG)
         flags.discard(COMPONENTS_FLAG)

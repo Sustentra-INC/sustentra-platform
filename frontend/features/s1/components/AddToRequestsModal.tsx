@@ -26,6 +26,8 @@ export interface AddToRequestsTarget {
   itemLabel: string;
   facilityName: string | null;
   period: string | null;
+  /** The scope of the value it is about, in words. */
+  scope?: string;
   arrival?: string | null;
   sourcePage?: number | null;
   lineKey?: string | null;
@@ -71,6 +73,7 @@ export function AddToRequestsModal({
 
   const about: [string, string][] = [
     ["Item", target.itemLabel],
+    ...(target.scope ? ([["Scope", target.scope]] as [string, string][]) : []),
     ["Facility", target.facilityName ?? "Not yet known"],
     ["Period", target.period ? readablePeriod(target.period) : "Not stated"],
     ...(target.sourcePage ? ([["Page", String(target.sourcePage)]] as [string, string][]) : []),

@@ -167,7 +167,7 @@
     "source": {
      "kind": "derived",
      "from": [
-      "Vehicle group distance entered under Recalculation inputs"
+      "Vehicle group distance entered in Engagement setup"
      ]
     }
    },

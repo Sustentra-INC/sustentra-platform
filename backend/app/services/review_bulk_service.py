@@ -25,12 +25,14 @@ from backend.app.services.ai_extraction import AI_DISAGREES, alternative_agrees
 # AI's quote for a value is not on the document (no place to check it against), or only the rules read the value (it
 # may repeat a record Sustentra's AI read another way): a person decides each one
 from backend.app.services.ai_first_extraction import AI_DID_NOT_READ, AI_QUOTE_NOT_FOUND, AI_RULES_CONTRADICT
+from backend.app.services.bill_alternate import BASIS_FIELD, TWO_QUANTITIES_FLAG
 from backend.app.services.document_total import COUNTED_IN_TOTAL, Placing, counted
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
     items_with_added,
+    outside_record,
     resolve_decisions,
     reviews_for_latest_type,
     value_counts,
@@ -200,8 +202,10 @@ def plan_accept_all(
                     placing or Placing(default_emission_factor_reference))
     undated = {r.record_index for r in found.records if r.date_missing} if canonical in DATED_TYPES else set()
     seen: set[str] = set()
-    pairs = [*zip(items, resolve_decisions(items, applying)), *found.total_items]
-    for number, (item, resolved) in enumerate(pairs):
+    decided = resolve_decisions(items, applying)
+    pairs = [*zip(items, decided), *found.total_items]
+    outsides = [*outside_record(canonical, items, decided), *([None] * len(found.total_items))]
+    for number, ((item, resolved), outside) in enumerate(zip(pairs, outsides)):
         key = str(item.get("candidate_id") or "")
         summary = item.get("record_index") in reference  # Block 1: only a value asked for by name is answered
         if key in seen or (summary and (wanted is None or key not in wanted)):  # a repeated id: one value per id
@@ -213,6 +217,11 @@ def plan_accept_all(
             continue
         seen.add(key)
         flags = flag_codes(item.get("validation_flags"))
+        # the document's record leaves it out: no value to review, so neither accepted nor held back. Nobody clears the
+        # choice between a bill's two quantities from a record, and it decides what counts: unflagged, it is still settled
+        # here (every read of the product flags it, which leaves it to a person)
+        if outside and (item.get("field_name") != BASIS_FIELD or TWO_QUANTITIES_FLAG in flags):
+            continue
         if not value_counts(str(item.get("field_name") or ""), decided=resolved.decision is not None,
                             blank=is_empty(item.get("normalized_value")),
                             ai_pending=AI_SUGGESTED in flags and not is_empty(item.get("normalized_value")),
