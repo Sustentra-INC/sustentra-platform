@@ -32,10 +32,11 @@ describe("who accepted a Methodology fact", () => {
     ["a member with initials in Setup", { name: "Tara Hill", login: "tara@acme.test" }, "TXH"],
     ["a member without them", { name: "Sam Park", login: "sam@acme.test" }, "SP"],
     ["a removed member", { name: "Gone Person", login: "gone.person@acme.test" }, "GP"],
+    ["a removed member with a blank name", { name: "", login: "gone.person@acme.test" }, "a reviewer"],
   ])("shows initials for %s", (_case, by, initials) => {
     show(by);
     expect(screen.getByText(new RegExp(`Accepted by ${initials}\\b`))).toBeInTheDocument();
-    expect(screen.queryByText(new RegExp(by.name))).toBeNull();
+    if (by.name) expect(screen.queryByText(new RegExp(by.name))).toBeNull();
     cleanup();
     show(by, "table", "edited"); // the Methodology review page: who is in the "Edited" mark's tooltip
     expect(screen.getByText("Edited")).toHaveAttribute("title", expect.stringContaining(`Edited by ${initials} ·`));

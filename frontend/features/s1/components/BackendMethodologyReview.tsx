@@ -622,7 +622,7 @@ function useSignedBy() {
   const team = useContext(SignerTeamContext);
   return (by: { name: string; login: string }) => {
     const known = team.some((m) => m.login === by.login || m.email === by.login);
-    return signerInitials(known ? by.login : by.name, undefined, team);
+    return signerInitials(known ? by.login : by.name, undefined, team) || "a reviewer";
   };
 }
 
