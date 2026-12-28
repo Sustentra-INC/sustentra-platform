@@ -199,7 +199,7 @@ BOXES = (
 BOX_LABELS = dict(BOXES)
 _PURCHASED = ("electricity", "heating", "steam", "cooling")
 BOX_FIELDS: dict[str, tuple[str, ...]] = {
-    # sheet rows 3, 4, (5: the facility list, a later change; today's entity sentence stands in its place), 6, 7, 8, 10
+    # sheet rows 3, 4, (5: the facility list, drawn from ``services/facility_list``; the entity sentence is its field), 6, 7, 8, 10
     "boundary": ("reporting_period", "consolidation_approach", "boundary:entities", "exclusion:boundary",
                  "boundary:acquisitions", "boundary:leased_space", "scopes:covered"),
     "gases": tuple(f"gas:{key}" for key, _ in GASES),  # row 9
@@ -330,7 +330,8 @@ def _static_fields() -> list[dict[str, Any]]:
     fields.append(_field("category:biogenic:direct", "biogenic", "Direct Biogenic", "enum", list(INCLUSIONS)))
     fields.append(_field("category:biogenic:indirect", "biogenic", "Indirect Biogenic", "enum", list(INCLUSIONS)))
     fields += [
-        _field("exclusion:boundary", "exclusions", "Excluded from organizational boundary", "text"),
+        _field("exclusion:boundary", "exclusions", "Regions or specific facilities excluded from organizational boundary",
+               "text"),
         _field("exclusion:inventory", "exclusions",
                "Facilities, operations and/or emissions sources excluded from this inventory", "text"),
         _field("exclusion:materiality", "exclusions", "Sources excluded based on the materiality threshold", "text"),

@@ -468,7 +468,7 @@ here and cannot be deleted).
 **Anchors are checked (422, a plain sentence in `detail`).** When an Evidence action adds a line, it must sit on a facility of the same `settings.facilities`
 (`facilityId`, or `name-<slug>` when it has none), a vehicle group of the same
 `settings.recalculation.vehicle_groups` (its `group_id`), or the company (`company`, contractual
-instruments only; a contractual line may also sit on a facility). A facility line on an engagement with no facilities is refused: "Add a facility in Setup first". A fuel or energy name with no letters or
+instruments only; a contractual line may also sit on a facility). A facility line on an engagement with no facilities is refused: "Accept the company's facility list in Methodology review first". A fuel or energy name with no letters or
 numbers is refused: "Use letters or numbers in the name". A facility removed from Setup later never
 blocks anything: the Evidence tree still shows the line with its documents.
 
@@ -842,8 +842,8 @@ anchor. The downgrade removes the ids again only when that moves nothing: if any
 older code would give it (a group was deleted or reordered, or added, since the upgrade) it refuses with an error
 naming the engagement, and rewrites nothing.
 
-AR4 (IPCC AR4 WG1 Table 2.14: CO2 1, CH4 25, N2O 298) has no HFC, PFC, SF6 or NF3 values, like AR6:
-a refrigerant gas needs `refrigerant_gwps` under AR4 (an open `needs_input` item says so).
+AR4 (IPCC AR4 WG1 Table 2.14: CO2 1, CH4 25, N2O 298) and AR6 also hold the HFCs and PFCs that are refrigerant
+blend components; SF6, NF3 and any other gas need `refrigerant_gwps` (an open `needs_input` item says so).
 
 The recalculation response carries no traces (Results, the dashboard and the Evidence tree all fetch it).
 `GET /v1/engagements/{engagement_id}/recalculation/lines/{line_key}/trace` returns

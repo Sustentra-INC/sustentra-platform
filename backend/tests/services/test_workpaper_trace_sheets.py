@@ -136,7 +136,7 @@ def test_method_shows_what_the_reviewer_decided_and_what_is_only_suggested() -> 
     assert pending["Status"] == "Pending" and not pending["Decided by"] and not pending["Decided at"]
     assert pending["Answer"].startswith("Suggested by Sustentra's AI, not decided")
     assert rows["Gas: SF6"]["Answer"].startswith("Suggested by Sustentra's rules, not decided")
-    assert rows["Excluded from organizational boundary"]["Status"] == "Pending"
+    assert rows["Regions or specific facilities excluded from organizational boundary"]["Status"] == "Pending"
 
 
 def test_method_leaves_out_removed_rows_the_meta_row_and_payloads_it_cannot_read() -> None:

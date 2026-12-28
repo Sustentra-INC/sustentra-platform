@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from collections.abc import Mapping
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
@@ -36,6 +36,9 @@ AI_SUGGESTED = "ai_suggested"  # validation flag of a value Claude read (service
 VALUE_CHANGED = "extracted_value_changed_since_review"
 # The review screen's words for a decision that no longer applies to the re-read value.
 REREAD_NOTE = "The document was re-read and this value changed. Review it again."
+# PRO-124: on the decisions of a document's accepted total (``services/document_total``), which are on candidates of the
+# total itself and on no value of the read.
+DOCUMENT_TOTAL = "document_total"
 PERIOD_FIELDS = ("service_period_start", "service_period_end")
 # The document types whose records carry a date (a service period, transaction date or service date): only they
 # can be ``date_missing`` (BE-15d). A document of any other type has no date to miss.
@@ -184,13 +187,26 @@ _GENERIC_SITE_WORDS = frozenset({
     "north", "south", "east", "west", "main", "central", "unit", "shop", "lab", "restaurant", "clinic", "hub"})
 
 
+def with_address(name: str, address: str) -> str:
+    """The name a facility is listed under when another one has the same name (PRO-121)."""
+
+    return f"{name} ({address})"
+
+
+def without_address(name: Any, address: Any) -> str:
+    """The name as the company writes it, without what ``with_address`` added."""
+
+    text, end = " ".join(str(name or "").split()), f" ({' '.join(str(address or '').split())})"
+    return text[:-len(end)] if len(end) > 3 and text.casefold().endswith(end.casefold()) else text
+
+
 def _setup_names(facility: dict[str, Any], company: Any) -> set[str]:
     """What a Setup facility may be called on a bill: its name, and its name without the words it shares with the
     engagement's company at the front ("Brannock Dairy Fresno Distribution Center" of "Brannock Dairy Foods Inc." is
     also "Fresno Distribution Center", the way the bill's own site line writes it)."""
 
-    full = _norm_text(facility.get("name"))
-    names = {full} - {""}
+    full = _norm_text(without_address(facility.get("name"), facility.get("address")))
+    names = {full, _norm_text(facility.get("name"))} - {""}
     company_words = _company_key(company).split()
     words = full.split()
     shared = 0
@@ -315,6 +331,54 @@ _US_STATES = {
     "wv": "West Virginia", "wi": "Wisconsin", "wy": "Wyoming",
 }
 _STATE_BY_NAME = {name.lower(): code for code, name in _US_STATES.items()}
+
+
+class Place(NamedTuple):
+    """An address in the parts that are compared, each spelled one way; "" where it is not given."""
+
+    street: str
+    unit: str
+    city: str
+    state: str
+    postal_code: str
+    country: str
+
+
+_US = (["united", "states", "of", "america"], ["united", "states"], ["usa"], ["us"])
+
+
+def place_of(address: Any) -> Place:
+    found = _Address(address)
+    words = list(found.rest) if found.street is not None else [w for seg in found.full for w in seg]
+    country = next((name for name in _US if words[-len(name):] == name), [])
+    words = words[:len(words) - len(country)]
+    postal = ""
+    if len(words) > 1 and re.fullmatch(r"\d{4}", words[-1]) and re.fullmatch(r"\d{5}", words[-2]):  # ZIP+4
+        words.pop()
+    if words and re.fullmatch(r"\d{5}", words[-1]):
+        postal = words.pop()
+    state = ""
+    for size in (2, 1):
+        name = " ".join(words[-size:]) if len(words) >= size else ""
+        if code := _STATE_BY_NAME.get(name) or (name if name in _US_STATES else ""):
+            state, words = code, words[:-size]
+            break
+    return Place(" ".join(found.street or []), found.unit or "", " ".join(words), state, postal, "us" if country else "")
+
+
+def same_address(one: Any, other: Any) -> bool:
+    """Whether two addresses are one place: the same street (or none in either), every part both give is the same, and one
+    of them only leaves parts out ("2 B Rd, 98032" may not be in "2 B Rd, Reno"), unless street and city are the same. With
+    no street the city must be in both. A US country says nothing the other parts do not."""
+
+    a, b = place_of(one), place_of(other)
+    if not any(a) or not any(b):
+        return False
+    street, city = a.street == b.street, bool(a.city) and a.city == b.city
+    parts = list(zip(a, b))[:-1]
+    shorter = any(all(x or not y for x, y in pairs) for pairs in (parts, [(y, x) for x, y in parts]))
+    return a == b or (street and (bool(a.street) or city) and all(x == y for x, y in zip(a, b) if x and y)
+                      and (shorter or (bool(a.street) and city)))
 
 
 _NOT_THE_SITE = re.compile(
@@ -818,6 +882,18 @@ class ReviewedRecord:
     # two or more Setup facilities, a facility chosen for the whole document never moves a record whose own row names
     # another one.
     document_places: DocumentPlaces | None = None
+    # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
+    holds_total: bool = False
+    # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
+    # them). The data quality checks and the months of a line look at these, so a total hides nothing they would show.
+    parts: list["ReviewedRecord"] = field(default_factory=list, repr=False, compare=False)
+
+    @property
+    def period_dated(self) -> bool:
+        """A mobile record holding a total over several purchases is dated by its service period, not by one
+        purchase's transaction date."""
+
+        return self.holds_total and self.canonical_type_id == MOBILE and "transaction_date" not in self.fields
 
     @property
     def has_alternate(self) -> bool:
@@ -836,6 +912,9 @@ class ReviewedRecord:
         if unit is not None:
             self.fields["activity_unit"], self.other_unit = shown, unit
         self.swapped = not self.swapped
+        for part in self.parts:  # a total counts in its other unit: so do the records it adds up
+            if part.has_alternate:
+                part.swap_alternate()
 
     def may_swap_to_alternate(self, explicit: bool) -> bool:
         """Whether the other quantity may count instead. Never one a person rejected (or asked for more evidence on):
@@ -907,7 +986,7 @@ class ReviewedRecord:
         period lists the other side only; it is not ``date_missing``."""
 
         names: tuple[str, ...]
-        if self.canonical_type_id == MOBILE:
+        if self.canonical_type_id == MOBILE and not self.period_dated:
             names = ("transaction_date",)
         elif self.canonical_type_id == REFRIGERANT:
             names = ("service_date",)
@@ -1340,17 +1419,20 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
     that identifies one record of the read. Decisions are matched within their own document only.
     The latest decision that applies wins."""
 
-    decisions = without_retracted(reviews)  # B-1: a value a reviewer added and removed is as if never added
+    # B-1: a value a reviewer added and removed is as if never added. A document's total (PRO-124) is no decision on any
+    # value of the read: only ``document_total`` reads it.
+    decisions = [d for d in without_retracted(reviews) if not d.get(DOCUMENT_TOTAL)]
+    decided_keys = [_decision_key(decisions, i) for i in range(len(decisions))]
     by_id: dict[str, list[int]] = {}
-    by_field: dict[tuple[str, str], list[int]] = {}
+    by_record: dict[tuple[str, str, str | None], list[int]] = {}  # the decisions on a field of a record, by its identity
     for i, d in enumerate(decisions):
         by_id.setdefault(str(d.get("candidate_id")), []).append(i)
         snap = d.get("candidate_snapshot")
         named = snap.get("field_name") if isinstance(snap, dict) else None
-        by_field.setdefault((_doc_of(d), str(named or d.get("field_name"))), []).append(i)
+        by_record.setdefault((_doc_of(d), str(named or d.get("field_name")), record_identity(decided_keys[i])),
+                             []).append(i)
     periods = item_periods(items)
     read_keys = _keys_by_record(items)
-    decided_keys = [_decision_key(decisions, i) for i in range(len(decisions))]
     decided_periods: dict[int, tuple[Any, Any]] = {}
     item_key_of = [record_key_of(i) or read_keys.get((_doc_of(i), i.get("record_index"))) for i in items]
     identities = Counter((_doc_of(i), str(i.get("field_name")), record_identity(k))
@@ -1362,8 +1444,7 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
         twin = bool(read_id) and identities[(_doc_of(item), str(item.get("field_name")), read_id)] > 1
         moved: list[int] = []
         if read_id and not twin:
-            moved = [i for i in by_field.get((_doc_of(item), str(item.get("field_name"))), [])
-                     if i not in direct and record_identity(decided_keys[i]) == read_id]
+            moved = [i for i in by_record.get((_doc_of(item), str(item.get("field_name")), read_id), []) if i not in direct]
         considered = sorted(set(direct) | set(moved))
         applying: list[tuple[int, EffectiveDecision]] = []
         history: list[dict] = []
@@ -1517,51 +1598,59 @@ def mark_review_targets(items: list[dict[str, Any]], reviews: Iterable[dict[str,
     return out
 
 
+def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: bool = False) -> ReviewedField:
+    """One extracted value with the review decision that applies to it."""
+
+    review = resolved.decision
+    status = str(review.get("decision")) if review else "unreviewed"
+    value = None
+    ai_reads: list[Any] = []
+    ai_pending = False
+    ai_value: Any = None
+    extracted = item.get("normalized_value")
+    unit = item.get("unit")
+    if review and status in REVIEWED:
+        value = review.get("reviewed_value")
+        unit = review.get("reviewed_unit") or unit
+    elif AI_SUGGESTED in (item.get("validation_flags") or []):
+        # Claude's suggestion is not evidence until a reviewer accepts or edits it: nothing
+        # downstream (best(), unit_of(), the calculation) may read it before then.
+        if status == "unreviewed" and str(item.get("field_name")) in AI_IDENTIFIER_FIELDS:
+            ai_reads = [extracted]  # shown under Source identifiers only, labelled as Claude's reading
+        ai_pending = status == "unreviewed" and not _blank(extracted)
+        ai_value = extracted if ai_pending else None
+        extracted, unit = None, None
+    return ReviewedField(
+        name=str(item.get("field_name")), extracted=extracted, unit=unit,
+        status=status, value=value, source_reference=item.get("source_reference"),
+        candidate_id=None if item.get("candidate_id") is None else str(item.get("candidate_id")),
+        reviewer=review.get("reviewer_id") if review else None,
+        reviewed_at=review.get("reviewed_at") if review else None,
+        decision_id=str(review["review_decision_id"]) if review and review.get("review_decision_id") else None,
+        reviewed_location=review.get("reviewed_location") if review and isinstance(review.get("reviewed_location"), dict) else None,
+        history=list(resolved.history) if with_history else [],
+        reread_changed=resolved.reread_changed,
+        flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
+        ai_pending=ai_pending, ai_value=ai_value,
+        not_found_required="field_not_found" in (item.get("validation_flags") or []),
+        ai_check=_ai_check_state(item),
+        ai_alternative=dict(item["ai_alternative"]) if isinstance(item.get("ai_alternative"), dict) else None)
+
+
 def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, items: list[dict[str, Any]],
                            reviews: Iterable[dict[str, Any]], with_history: bool = False) -> list[ReviewedRecord]:
     """One document's extracted items grouped into records (by ``record_index``), each field
     carrying the review decision that applies to it (and, with ``with_history``, every decision on it).
-    ``reviews``: the document's stored decisions, oldest first."""
+    ``reviews``: the document's stored decisions, oldest first. These are the records the read made and reviewers
+    added; which of them count when the document has an accepted total is ``document_total.counted``'s answer."""
 
     document_id = str(document.get("document_id"))
     reviews = list(reviews)
     items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
     for item, resolved in zip(items, resolve_decisions(items, reviews)):
-        review = resolved.decision
-        status = str(review.get("decision")) if review else "unreviewed"
-        value = None
-        ai_reads: list[Any] = []
-        ai_pending = False
-        ai_value: Any = None
-        extracted = item.get("normalized_value")
-        unit = item.get("unit")
-        if review and status in REVIEWED:
-            value = review.get("reviewed_value")
-            unit = review.get("reviewed_unit") or unit
-        elif AI_SUGGESTED in (item.get("validation_flags") or []):
-            # Claude's suggestion is not evidence until a reviewer accepts or edits it: nothing
-            # downstream (best(), unit_of(), the calculation) may read it before then.
-            if status == "unreviewed" and str(item.get("field_name")) in AI_IDENTIFIER_FIELDS:
-                ai_reads = [extracted]  # shown under Source identifiers only, labelled as Claude's reading
-            ai_pending = status == "unreviewed" and not _blank(extracted)
-            ai_value = extracted if ai_pending else None
-            extracted, unit = None, None
-        candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(ReviewedField(
-            name=str(item.get("field_name")), extracted=extracted, unit=unit,
-            status=status, value=value, source_reference=item.get("source_reference"),
-            candidate_id=None if item.get("candidate_id") is None else str(item.get("candidate_id")),
-            reviewer=review.get("reviewer_id") if review else None,
-            reviewed_at=review.get("reviewed_at") if review else None,
-            decision_id=str(review["review_decision_id"]) if review and review.get("review_decision_id") else None,
-            reviewed_location=review.get("reviewed_location") if review and isinstance(review.get("reviewed_location"), dict) else None,
-            history=list(resolved.history) if with_history else [],
-            reread_changed=resolved.reread_changed,
-            flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
-            ai_pending=ai_pending, ai_value=ai_value,
-            not_found_required="field_not_found" in (item.get("validation_flags") or []),
-            ai_check=_ai_check_state(item),
-            ai_alternative=dict(item["ai_alternative"]) if isinstance(item.get("ai_alternative"), dict) else None))
+        candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(
+            reviewed_field(item, resolved, with_history))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)

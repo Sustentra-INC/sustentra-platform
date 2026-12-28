@@ -13,12 +13,14 @@ import pytest
 from backend.app.services import methodology_review as rules
 from backend.app.services.request_service import Actor
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
+    BASE,
     _admin,
+    call,
     create,
     pytestmark,
     seeded,
 )
-from backend.tests.db.test_facility_shares_db import FACILITIES, accept, approach, shares_of
+from backend.tests.db.test_facility_shares_db import FACILITIES, approach, shares_of
 from backend.tests.db.test_methodology_box_actions_db import accept_box, sug
 from backend.tests.db.test_methodology_review import act, no_known_values, record, review, suggest  # noqa: F401 - autouse
 
@@ -36,6 +38,16 @@ def put(eid: str, field_id: str, payload: dict[str, Any]) -> None:
         eid, field_id, json.dumps(payload)))
 
 
+def accept_shown(eid: str) -> Any:
+    """The list's Accept as the page sends it. A pending entity row's facility names can leave the list waiting
+    (PRO-121), and then the Accept must say which list was shown."""
+
+    shown = review(eid).json()["facility_list"]
+    facilities = [{k: v for k, v in f.items() if k != "source"} for f in shown["facilities"]]
+    body = {"signature": shown["signature"], "facilities": facilities} if shown["state"] == "pending" else None
+    return call("POST", f"{BASE}/{eid}/methodology-review/facility-shares/accept", "a_member", body)
+
+
 def kent(eid: str) -> Any:
     return next(r for r in shares_of(eid)["rows"] if r["facility_id"] == "F1")
 
@@ -50,7 +62,7 @@ def test_an_ai_suggested_equity_share_is_not_accepted_with_the_box_and_the_facil
     assert done.json()["accepted"] == ["consolidation_approach"]
     assert ROW not in {s["field_id"] for s in done.json()["skipped"]}
     assert record(eid, ROW)["decision"] is None
-    refused = accept(eid)
+    refused = accept_shown(eid)
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "facility_share_missing"
 
 

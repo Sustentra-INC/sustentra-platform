@@ -1,3 +1,5 @@
+import type { FacilityOption } from "../types";
+import type { AcceptedFacilityList, RecalculationSettings } from "../types/engagement";
 import { api } from "../../../lib/api";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
@@ -281,7 +283,30 @@ export interface FacilityShares {
   rows: FacilityShareRow[];
 }
 
+/** One facility of the company's list, with where the documents name it. */
+export type SuggestedFacility = FacilityOption & { source: { documentId: string; fileName: string; quote: string } };
+
+/** The company's facility list as its documents give it (PRO-121). "pending": it waits for the box's Accept. */
+export interface FacilityList {
+  state: "pending" | "accepted" | "none";
+  signature: string;
+  facilities: SuggestedFacility[];
+  /** Facilities the company lists as out of scope: not in the list. */
+  excluded: { name: string }[];
+  /** The names (`listKey`) of the company's facilities a reviewer removed: they stay out of the list. */
+  removed?: string[];
+  /** How many rows could not be read as a facility; while there is one, no facility is left out. */
+  unread?: number;
+  /** Those rows by file (null: an entry of the exclusions field), each with the text of its first ones. */
+  unread_rows?: { file_name: string | null; count: number; rows: string[] }[];
+  /** Workbooks that could not be read at all, by file name. */
+  unread_documents?: string[];
+  /** Of an accepted list: the unreadable workbooks that hold back an updated one. */
+  blocked_by?: string[];
+}
+
 export interface MethodologyReviewData {
+  facilityList?: FacilityList;
   /** The facility share list (PRO-20). Absent on a server that does not send it. */
   facilityShares?: FacilityShares;
   /** The page's boxes, in order. Empty only on a server that does not send them. */
@@ -353,9 +378,42 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
   };
 }
 
-/** The one Accept for the whole facility share list. A 409 (no approach accepted, a share missing) throws an ApiError with the server's sentence. */
-export async function acceptFacilityShares(engagementId: string): Promise<FacilityShares> {
-  return readFacilityShares(await api<WireFacilityShares>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: {} }));
+type WireSource = { document_id?: string | null; file_name?: string | null; quote?: string | null };
+type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities: (FacilityOption & { source: WireSource })[] };
+
+function readFacilityList(wire: WireFacilityList): FacilityList {
+  return {
+    ...wire,
+    facilities: wire.facilities.map((f) => ({ ...f, source: { documentId: f.source.document_id ?? "", fileName: f.source.file_name ?? "", quote: f.source.quote ?? "" } })),
+  };
+}
+
+/** The facility list after an Accept, the server's record of which list it is, and the engagement it leaves. */
+export interface AcceptedFacilities {
+  facilities?: FacilityOption[];
+  facilityList?: AcceptedFacilityList;
+  /** The recalculation inputs as they follow the list: what was saved for a facility goes by its id. */
+  recalculation?: RecalculationSettings;
+  rev?: string;
+  updatedAt?: string;
+}
+
+/** The one Accept for the whole facility list, as the page shows it. A suggested one takes over the facility list (the
+ *  answer's `facilities`). A 409 (no approach accepted, a share missing, the server's list is another) throws an ApiError
+ *  with the server's sentence. */
+export async function acceptFacilityShares(
+  engagementId: string,
+  shown: { signature: string; facilities: FacilityOption[] }
+): Promise<FacilityShares & AcceptedFacilities> {
+  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; recalculation?: RecalculationSettings; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
+  return {
+    ...readFacilityShares(wire),
+    ...(wire.facilities ? { facilities: wire.facilities } : {}),
+    ...(wire.accepted_list ? { facilityList: wire.accepted_list } : {}),
+    ...(wire.recalculation ? { recalculation: wire.recalculation } : {}),
+    rev: wire.facilities_rev,
+    updatedAt: wire.updated_at,
+  };
 }
 
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */
@@ -370,9 +428,11 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     boxes?: WireBox[];
     unplaced_notes?: WireUnplaced[];
     facility_shares?: WireFacilityShares;
+    facility_list?: WireFacilityList;
   }>(base(engagementId));
   return {
     ...(wire.facility_shares ? { facilityShares: readFacilityShares(wire.facility_shares) } : {}),
+    ...(wire.facility_list ? { facilityList: readFacilityList(wire.facility_list) } : {}),
     boxes: (wire.boxes ?? []).map(readBox),
     unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null })),
     autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };

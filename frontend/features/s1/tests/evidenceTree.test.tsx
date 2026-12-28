@@ -850,7 +850,7 @@ describe("the blocks match the design", () => {
     expect(screen.getByText("Not yet on a calculation line")).toBeInTheDocument();
   });
 
-  const NOTE = /No calculation lines yet\. Add your facilities in Methodology review and each fuel gets one line per facility\./;
+  const NOTE = /Upload the company's facility list, then accept it on Methodology review\./;
   const noFacilities: TreeData = {
     blocks: {
       summary_counts: counts(0, 0, 0),
@@ -865,23 +865,23 @@ describe("the blocks match the design", () => {
     set_aside: [],
   };
 
-  it("says why there are no lines when the engagement has no facilities, and opens Setup", async () => {
+  it("says why there are no lines when the engagement has no facilities, and opens Methodology review", async () => {
     mocks.byPath = { [TREE_PATH]: noFacilities };
-    const onOpenSetup = vi.fn();
-    render(<Harness onOpenSetup={onOpenSetup} />);
+    const onOpenMethodology = vi.fn();
+    render(<Harness onOpenMethodology={onOpenMethodology} />);
     const note = await screen.findByText(NOTE);
     // Helper text: the small, regular-weight text style of the other empty states, not a state chip.
     expect(note).toHaveClass("s1-et-none");
     expect(note).not.toHaveClass("s1-chip");
-    fireEvent.click(within(note).getByRole("button", { name: "Open Engagement setup" }));
-    expect(onOpenSetup).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(note).getByRole("button", { name: "Open Methodology review" }));
+    expect(onOpenMethodology).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the note without a button when the page cannot open Setup", async () => {
+  it("shows the note without a button when the page cannot open Methodology review", async () => {
     mocks.byPath = { [TREE_PATH]: noFacilities };
     render(<Harness />);
     expect(await screen.findByText(NOTE)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Open Engagement setup" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Methodology review" })).toBeNull();
   });
 
   it("hides the note once there is one facility, including a non-ASCII or CJK name", async () => {

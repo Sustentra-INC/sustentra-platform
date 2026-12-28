@@ -199,7 +199,8 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
         line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
         refused = next((n for n in ((line or {}).get("decisions") or {}).get("not_applied", [])
                         if n.get("target") == target and n.get("id") == target_id and n.get("side") == side), None)
-        if refused is not None:
+        # a component GWP waiting for the refrigerant's other lines is saved: each line is decided on its own
+        if refused is not None and refused.get("reason") != "gwp_waits_for_other_lines":
             raise _Refused(CODES.get(str(refused.get("reason")), "not_counted"), str(refused.get("message")))
     await rules.lock(db, engagement["id"], line_key)
     now_stored = next((e for e in await rules.current(db, engagement["id"], line_key) if e["stream"] == stream), None)

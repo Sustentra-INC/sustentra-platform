@@ -16,6 +16,7 @@ import {
   editField,
   getMethodologyReview,
   acceptFacilityShares,
+  type AcceptedFacilities,
   autoReadActive,
   rejectField,
   revealField,
@@ -627,6 +628,7 @@ export function FieldRow({
   maxYear?: number;
   /** The server's sentence for why the last whole-box Accept left this row alone. */
   skipReason?: string;
+  /** PRO-121: facilities the company lists as out of scope that the boundary exclusions item does not name yet. */
   /** On a document's own page: this row is the one whose quote is highlighted, and a click on the row selects it. */
   selected?: boolean;
   onSelect?: () => void;
@@ -1159,8 +1161,13 @@ export function BackendMethodologyReview({
     onChange: (next: EngagementConfig) => void;
     gridRegions?: { code: string; name: string }[];
     lookupZip?: (zip: string) => Promise<string[]>;
-    foundFacilities?: { name: string; address: string | null }[];
     readOnly?: boolean;
+    /** Waits for the page's saves to finish; false when the facilities on the page are not what the server has. */
+    settle?: () => Promise<boolean>;
+    /** The list the server put in place on Accept: the page's copy, and any save still waiting, take it. */
+    onAccepted?: (done: AcceptedFacilities) => void;
+    /** The Accept was refused: the page reads the engagement again (someone else may have accepted the list). */
+    onRefused?: () => void;
     /** Whether the facility edits are saved, and why not: the same line Engagement setup showed. */
     save?: SetupSaveInfo;
   };
@@ -1212,6 +1219,7 @@ export function BackendMethodologyReview({
   }, [facilitiesSavedAt]);
 
   useEffect(() => {
+    if (!engagementId) return; // nothing to ask for until the engagement is known
     let live = true;
     getMethodologyReview(engagementId)
       .then((next) => {
@@ -1306,6 +1314,15 @@ export function BackendMethodologyReview({
   // Optional rows with nothing on them stay off the page until "Add an item" brings one on.
   const hiddenOptional = (data?.catalog ?? []).filter((d) => records.get(d.fieldId)?.shown === false);
 
+  if (!engagementId) {
+    return (
+      <section className="s1-content">
+        <div className="s1-ws-empty">
+          <p>Pick or create an engagement in Engagement setup to see its methodology review.</p>
+        </div>
+      </section>
+    );
+  }
   if (!data) {
     return (
       <section className="s1-content">
@@ -1407,10 +1424,23 @@ export function BackendMethodologyReview({
                   onChange={facilities.onChange}
                   gridRegions={facilities.gridRegions}
                   lookupZip={facilities.lookupZip}
-                  foundFacilities={facilities.foundFacilities}
                   readOnly={facilities.readOnly}
                   shares={data?.facilityShares}
-                  onAcceptShares={() => void act(() => acceptFacilityShares(engagementId))}
+                  list={data?.facilityList}
+                  busy={busy}
+                  onOpenDocument={onOpenDocument}
+                  onAccept={(shown) =>
+                    void act(async () => {
+                      const settled = (await facilities.settle?.()) ?? true;
+                      // What is accepted is what this page shows and the server has.
+                      if (!settled) throw new Error("Your facility changes aren't saved, so the list was not accepted.");
+                      const done = await acceptFacilityShares(engagementId, shown).catch((error: unknown) => {
+                        facilities.onRefused?.();
+                        throw error;
+                      });
+                      facilities.onAccepted?.(done);
+                    })
+                  }
                 />
               )
             : null}
