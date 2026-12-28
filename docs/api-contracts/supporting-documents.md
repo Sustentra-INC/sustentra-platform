@@ -602,6 +602,8 @@ Record shape (GET answer `record`, and the PUT body; unknown fields rejected):
 
   Reference information is one list for every category (`fields.reference_labels`): Supplier, utility, contractor or landlord name; Facility or site name; Service, delivery or site address; Account number (including the supplier's account number on unbundled bills); Meter number; Invoice, statement, ticket or work order number; Vehicle or unit ID (fuel card records); Generator or equipment ID; Registry and serial range (certificate retirement statements); Beneficiary (certificate retirement statements). The read fills supplier, facility, address, account and meter number (stationary, electricity) and supplier, facility, account number and vehicle or unit ID (mobile).
 
+  A line the reviewer adds under the label of one of those fields for the document's type (case and spaces aside) is that field's value: Accept writes its decision as for a line the read filled, so placement (facility name, service address, account and meter number) uses it, and editing, clearing and Undo accept follow. The read's own line, where it holds a value, stays the field. Two added lines under one label with different values give the field neither. Labels the type has no field for are kept with the record only.
+
   Every category also offers Other (value) and Other (value + unit), and the second quantity ("<activity quantity> (second)").
 
 ### GET /api/v1/engagements/{engagement_id}/documents/{document_id}/record  `[merging: PRO-101]`
