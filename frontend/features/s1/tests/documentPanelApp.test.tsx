@@ -46,7 +46,10 @@ const RECORD = {
 };
 const FIELDS = { category: "stationary", quantity_label: "Fuel quantity", quantity_second_label: null, level2: true, reference_labels: [], add_a_value: [] };
 
-const server = { summary: [] as string[], whole: false, alone: false, record: true, signedOut: false, puts: 0, logout: 0 };
+const server = { summary: [] as string[], whole: false, alone: false, record: true, signedOut: false, puts: 0, logout: 0,
+  accepted: false,
+  /** What the next Accept, Undo accept or decision on a value answers, once let go. */
+  slow: null as { until: Promise<void>; status: number; body: unknown } | null };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = String(input).replace(/^\/api\/v1/, "");
@@ -57,12 +60,18 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   }
   if (path === "/auth/me") return json(200, { email: USER.email, role: USER.role });
   if (path === "/engagements") return json(200, { items: [engagement("ENG-1", "Acme"), engagement("ENG-2", "Bolt")] });
+  if (server.slow && method !== "GET" && /\/(accept|undo-accept|review|accept-all)$/.test(path)) {
+    const { until, status, body } = server.slow;
+    await until;
+    return json(status, body);
+  }
+  if (path.endsWith("/accept-all/preview")) return json(200, { would_accept: 1, fields: ["jan-q"], skipped: [] });
   const record = /^\/engagements\/ENG-1\/documents\/(\w+)\/record$/.exec(path);
   if (record) {
     if (server.signedOut) return json(401, { detail: "Not authenticated" });
     if (!server.record) return json(409, { detail: "no_record_for_type" });
     if (method === "PUT") server.puts += 1;
-    return json(200, { document_id: record[1], record: RECORD, accepted: null, can_undo_accept: false, counted_in_total: [], other_records: [], quantity_gap: null, version: "1", fields: FIELDS });
+    return json(200, { document_id: record[1], record: RECORD, accepted: server.accepted ? { by: "Casey Quinn", at: "2026-12-27T14:41:00" } : null, can_undo_accept: server.accepted, counted_in_total: [], other_records: [], quantity_gap: null, version: "1", fields: FIELDS });
   }
   const m = /^\/engagements\/(ENG-[12])(.*)$/.exec(path);
   if (m) {
@@ -99,7 +108,7 @@ const answer = async (name: string) => {
 const view = () => new URLSearchParams(window.location.search).get("view");
 
 beforeEach(() => {
-  Object.assign(server, { summary: [], whole: false, alone: false, record: true, signedOut: false, puts: 0, logout: 0 });
+  Object.assign(server, { summary: [], whole: false, alone: false, record: true, signedOut: false, puts: 0, logout: 0, accepted: false, slow: null });
   clearKeptEdits();
   window.localStorage.clear();
   vi.stubGlobal("fetch", fetchMock);
@@ -189,6 +198,111 @@ describe("a document split between Block 1 and a line", () => {
     await settle();
     expect(new URLSearchParams(window.location.search).get("doc")).toBe("jan");
     expect(await quantity()).toHaveValue("1284");
+  });
+});
+
+describe("something sent that fails after its document was left", () => {
+  const banner = async (title: string) => (await screen.findByText(title)).closest<HTMLElement>('[role="alert"]')!;
+  const answers = (status: number, body: unknown) => {
+    let go = () => undefined as void;
+    server.slow = { until: new Promise((r) => (go = r)), status, body };
+    return async () => {
+      go();
+      await settle();
+    };
+  };
+  const close = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Close document view" }));
+    await settle();
+    expect(view()).not.toBe("review");
+  };
+
+  it("Back straight after typing, the session already ended: the page says it wasn't saved", async () => {
+    window.history.replaceState(null, "", "/?view=evidence&e=ENG-1");
+    render(<S1WorkpaperApp user={USER} />);
+    await settle();
+    fireEvent.click(screen.getAllByRole("button", { name: /jan\.pdf/ })[0]);
+    fireEvent.change(await quantity(), { target: { value: "1,300" } });
+    server.signedOut = true;
+    act(() => window.history.back());
+    expect(await screen.findByText("Your last change wasn't saved.", undefined, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("a correction is said to be lost, by its document's name", async () => {
+    server.record = false;
+    await openDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Correct" }));
+    const boxes = within(document.querySelector<HTMLFormElement>(".s1-xr-edit")!).getAllByRole("textbox");
+    fireEvent.change(boxes[0], { target: { value: "412" } });
+    fireEvent.change(boxes[boxes.length - 1], { target: { value: "Read wrong" } });
+    const fail = answers(500, { detail: "Internal" });
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    await close();
+    await fail();
+    expect(await banner("Your changes to jan.pdf weren't saved")).toHaveTextContent("Something went wrong on our side. Try again.");
+  });
+
+  it("so are an Accept, a rejection and an Accept all in the review of the values one by one", async () => {
+    server.record = false;
+    for (const send of [
+      () => fireEvent.click(screen.getByRole("button", { name: "Accept" })),
+      async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+        fireEvent.change(within(document.querySelector<HTMLFormElement>(".s1-xr-edit")!).getByRole("textbox"), { target: { value: "Not ours" } });
+        fireEvent.submit(document.querySelector<HTMLFormElement>(".s1-xr-edit")!);
+      },
+      async () => {
+        fireEvent.click(await screen.findByRole("button", { name: /^Accept all/ }));
+        await settle();
+        fireEvent.click(within(screen.getByRole("dialog", { name: /Accept/ })).getByRole("button", { name: /^Accept/ }));
+      },
+    ]) {
+      server.slow = null;
+      await openDocument();
+      const fail = answers(500, { detail: "Internal" });
+      await send();
+      await settle();
+      await close();
+      expect(screen.queryByText("Your changes to jan.pdf weren't saved")).toBeNull();
+      await fail();
+      await banner("Your changes to jan.pdf weren't saved");
+      cleanup();
+    }
+  });
+
+  it("nothing is said twice when the document is still open", async () => {
+    server.record = false;
+    await openDocument();
+    const fail = answers(500, { detail: "Internal" });
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await fail();
+    expect(screen.queryByText("Your changes to jan.pdf weren't saved")).toBeNull();
+  });
+
+  it.each([
+    ["a colleague's change", 409, { detail: "record_out_of_date", fields: [] }, "The document changed. Open it and accept again."],
+    ["an empty field", 422, { detail: "record_incomplete", missing: ["period_end"] }, "A required field is empty."],
+  ])("an Accept refused for %s is said", async (_why, status, body, says) => {
+    await openDocument();
+    await quantity();
+    const fail = answers(status, body);
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await settle();
+    await close();
+    await fail();
+    expect(await banner("jan.pdf wasn't accepted")).toHaveTextContent(says);
+  });
+
+  it("an Undo accept is said", async () => {
+    server.accepted = true;
+    await openDocument();
+    await quantity();
+    const fail = answers(409, { detail: "busy_try_again" });
+    fireEvent.click(screen.getByRole("button", { name: "Undo accept" }));
+    await settle();
+    await close();
+    await fail();
+    expect(await banner("Your changes to jan.pdf weren't saved")).toHaveTextContent("The server was busy. Try again.");
   });
 });
 

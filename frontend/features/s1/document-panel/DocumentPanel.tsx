@@ -96,6 +96,8 @@ export function DocumentReview({
   onGuard,
   onChanged,
   onLost,
+  onRefused,
+  onSending,
   onError,
 }: {
   engagementId: string;
@@ -117,6 +119,8 @@ export function DocumentReview({
   onGuard: (guard: LeaveGuard | null) => void;
   onChanged?: (what: "saved" | "accepted") => void;
   onLost?: (message: string) => void;
+  onRefused?: Parameters<typeof useDocumentRecord>[0]["onRefused"];
+  onSending?: Parameters<typeof useDocumentRecord>[0]["onSending"];
   onError?: (error: unknown) => boolean;
 }) {
   // What the reviewer picked here, until the document opens at another value.
@@ -189,7 +193,7 @@ export function DocumentReview({
   const record = (
     <RecordBody
       key={file.documentId}
-      {...{ engagementId, file, revision, valueId, readOnly, notes, onAddToRequest, onChanged, onLost, onError }}
+      {...{ engagementId, file, revision, valueId, readOnly, notes, onAddToRequest, onChanged, onLost, onRefused, onSending, onError }}
       readings={readings}
       onGuard={setGuard}
       onOthers={onOthers}
@@ -287,6 +291,8 @@ function RecordBody({
   onGuard,
   onChanged,
   onLost,
+  onRefused,
+  onSending,
   onError,
   onRecordless,
   onOthers,
@@ -302,12 +308,14 @@ function RecordBody({
   onGuard: (guard: LeaveGuard | null) => void;
   onChanged?: (what: "saved" | "accepted") => void;
   onLost?: (message: string) => void;
+  onRefused?: Parameters<typeof useDocumentRecord>[0]["onRefused"];
+  onSending?: Parameters<typeof useDocumentRecord>[0]["onSending"];
   onError?: (error: unknown) => boolean;
   onRecordless: () => void;
   /** The document's records its record does not hold. */
   onOthers: (answer: RecordAnswer) => void;
 }) {
-  const state = useDocumentRecord({ engagementId, documentId: file.documentId, readings, revision, onChanged, onLost, onError });
+  const state = useDocumentRecord({ engagementId, documentId: file.documentId, readings, revision, onChanged, onLost, onRefused, onSending, onError });
   const { dirty, flush, discard } = state;
   const { answer } = state;
   const mine = useMemo(() => readingsOfRecord(readings, answer), [readings, answer]);

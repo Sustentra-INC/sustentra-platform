@@ -415,6 +415,21 @@ export function partLabel(key: string, form: RecordForm, fields: RecordFields): 
 
 const pairText = (p: FormPair | null) => (p ? [p.number, p.unit].filter(Boolean).join(" ") : "");
 
+/** The fields a refused Accept names that have no box on the screen, by name: nothing there could turn red. */
+export function withoutBox(missing: string[], form: RecordForm, fields: RecordFields): string[] {
+  const noQuantity = blank(form.quantity.number) && blank(form.quantity.unit) && form.others.some((o) => o.type === "distance");
+  const out = missing.flatMap((key) => {
+    if (key === "fuel") return fields.level2 ? [] : ["Level 2"];
+    if (key.startsWith("period_")) return form.dateKind === "period" ? [] : ["Period"];
+    if (key === "date") return form.dateKind === "date" ? [] : ["Date"];
+    if (key.startsWith("quantity_second.")) return form.second ? [] : [fields.quantity_second_label ?? "Second quantity"];
+    if (key.startsWith("quantity.")) return noQuantity ? [fields.quantity_label] : [];
+    const id = /^other_values\.(.+)\.[a-z]+$/.exec(key)?.[1];
+    return id && form.others.some((o) => o.id === id) ? [] : ["Other"];
+  });
+  return [...new Set(out)];
+}
+
 /** What a part holds, in words. */
 export function partText(key: string, form: RecordForm): string {
   if (key === "fuel") return form.level2;

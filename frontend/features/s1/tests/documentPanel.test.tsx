@@ -268,6 +268,15 @@ describe("the record card (PRO-101, PRO-103)", () => {
     expect(screen.queryByText(/^Accepted by/)).toBeNull();
   });
 
+  it("says so when the empty field has no box here", async () => {
+    server.fields = { ...FIELDS, level2: false };
+    server.refuse.accept = { status: 422, body: { detail: "record_incomplete", missing: ["fuel"] } };
+    await openPanel();
+    await ready();
+    press("Accept");
+    expect(await screen.findByText("A required field is empty: Level 2.")).toBeInTheDocument();
+  });
+
   it("an edit un-accepts at once and saves by itself, keeping what was typed", async () => {
     server.accepted = { by: "Casey Quinn", at: "2026-12-27T14:41:00" };
     await openPanel();

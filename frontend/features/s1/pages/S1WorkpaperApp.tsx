@@ -73,6 +73,7 @@ import { useToast } from "../components/Toast";
 import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
 import { TypedGuard } from "../document-panel/leave";
+import { recordMessage } from "../document-panel/recordClient";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import { linesOfDocuments, type DocumentLine } from "../document-panel/lines";
 import type { SourceAt } from "../api/methodologyReview";
@@ -144,7 +145,7 @@ import {
 } from "../demo-backend/state";
 import { DEMO_ORG_ID } from "../demo-backend/engagement";
 import { setDemoReviewView } from "../demo-backend/state";
-import { postAcceptAll, previewAcceptAll } from "../api/acceptAll";
+import { acceptAllCode, postAcceptAll, previewAcceptAll } from "../api/acceptAll";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -310,8 +311,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       if (savesPending.current === 0) setTreeNudge((n) => n + 1);
     }
   }, []);
-  // Decisions on their way: a correction's form closes as it is sent, so a session that ends then loses what it held.
-  const decisionsSending = useRef(0);
+  // What a document sent and is not answered yet (saves, Accepts, their Undo), wherever the reviewer is by then: a
+  // session that ends meanwhile loses it.
+  const unanswered = useRef(0);
+  const sending = useCallback((call: Promise<unknown>) => {
+    unanswered.current += 1;
+    const answered = () => {
+      unanswered.current -= 1;
+    };
+    call.then(answered, answered);
+  }, []);
+  // Documents whose Accept all met a busy server and is sent once more: said only when that fails too.
+  const acceptAllAgain = useRef(new Set<string>());
   const [auditIntents, setAuditIntents] = useState<SessionAuditEntry[]>([]);
   const [demoState, setDemoState] = useState<ContainerState>(dataMode === "backend" ? "loading" : "populated");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>(
@@ -384,7 +395,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [endedUnsaved, setEndedUnsaved] = useState<{ signIn: string | null } | null>(null);
   const ended = useRef(false);
   // Edits a document could not save when it went away. Said on every screen, as the reviewer may be on any.
-  const [lostEdit, setLostEdit] = useState<WorkspaceProblem | null>(null);
+  const [lostEdits, setLostEdits] = useState<WorkspaceProblem[]>([]);
+  const addLostEdit = useCallback((lost: WorkspaceProblem) => setLostEdits((cur) => [...cur.filter((l) => l.title !== lost.title), lost]), []);
   const verification = useVerificationStore(
     persisted?.examinations ?? (dataMode === "fixture" ? seedExaminations : {}),
     persisted?.findings ?? [],
@@ -414,6 +426,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // `goBack` returns to the screen the user came from, and `backLabel` names it.
   const history = useViewHistory(engagement.engagementId);
   const { view: activeView, previous: previousView } = history;
+  // The document on the screen, for the answer to a call made from it.
+  const openDocumentId = useRef<string | null>(null);
+  useEffect(() => {
+    openDocumentId.current = activeView.name === "extraction" ? activeView.documentId : null;
+  });
   // The open document's say before it goes away: what is typed and not saved is the reviewer's to keep or drop.
   const leaveGuard = useRef<LeaveGuard | null>(null);
   const setLeaveGuard = useCallback((guard: LeaveGuard | null) => {
@@ -755,7 +772,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     ended.current = true;
     const path = signInAgainPath(window.location.pathname + window.location.search);
     // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
-    const unsaved = decisionsSending.current > 0 || (leaveGuard.current?.unsaved() ?? false);
+    const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false);
     clearKeptEdits();
     if (unsaved) setEndedUnsaved({ signIn: path });
     setSessionEnded(true);
@@ -763,16 +780,28 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return true;
   }
 
+  /** Makes a call from a document's review. When it fails and that review has gone from the screen, the app says so,
+   *  naming the document; the error is thrown all the same. `again`: it is about to be sent once more. */
+  function saveSaid<T>(save: () => Promise<T>, from: { isOpen: () => boolean; lost: (message: string) => void; again?: (error: unknown) => boolean }): Promise<T> {
+    const call = (async () => {
+      try {
+        return await save();
+      } catch (error) {
+        if (!from.again?.(error) && !handleSessionEnded(error) && !from.isOpen()) from.lost(recordMessage(error));
+        throw error;
+      }
+    })();
+    sending(call);
+    return call;
+  }
+
   /** Saves a decision on one value; a failure is thrown in words for the card, unless the session ended. */
-  async function saveDecision(review: Parameters<typeof submitFieldReview>[0]): Promise<void> {
-    decisionsSending.current += 1;
+  async function saveDecision(review: Parameters<typeof submitFieldReview>[0], from: Parameters<typeof saveSaid>[1]): Promise<void> {
     try {
-      await countedSave(submitFieldReview(review));
+      await saveSaid(() => countedSave(submitFieldReview(review)), from);
     } catch (error) {
       if (handleSessionEnded(error)) return;
       throw error instanceof ApiError ? new Error(userFacingApiError(error)) : error;
-    } finally {
-      decisionsSending.current -= 1;
     }
   }
 
@@ -2255,15 +2284,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onForbidden: () => setSignoffsForbidden(true),
   };
 
-  const lostEditBanner = lostEdit ? (
-    <div className="s1-system-banner" role="alert">
+  const lostEditBanner = lostEdits.map((lostEdit) => (
+    <div className="s1-system-banner" role="alert" key={lostEdit.title}>
       <strong>{lostEdit.title}</strong>
       <span>{lostEdit.message} </span>
-      <button className="s1-button" type="button" onClick={() => setLostEdit(null)}>
+      <button className="s1-button" type="button" onClick={() => setLostEdits((cur) => cur.filter((l) => l !== lostEdit))}>
         Dismiss
       </button>
     </div>
-  ) : null;
+  ));
 
   /** The document open in the panel, or null. */
   function openDocumentPanel(): ReactNode {
@@ -2273,24 +2302,26 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const format = evidenceItems.find((e) => e.documentId === documentId)?.format ?? "";
     const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
-    const lost = (message: string) => setLostEdit({ title: `Your changes to ${item?.filename ?? "the document"} weren't saved`, message });
+    const fileName = item?.filename ?? "the document";
+    const lost = (message: string) => addLostEdit({ title: `Your changes to ${fileName} weren't saved`, message });
+    const stillHere = () => openDocumentId.current === documentId;
 
-    const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason?: string) =>
+    const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason?: string, isOpen: () => boolean = stillHere) =>
       saveDecision({
         field: { reviewToken: value.reviewToken },
         decision: "edited",
         reviewedValue: next.value,
         reviewedUnit: next.unit && next.unit !== value.unit ? next.unit : null,
         reviewerNote: reason,
-      });
+      }, { isOpen, lost });
 
     /** Today's review of a document's values one by one, for a type that has no record; `line`: only that calculation line's records. */
     const fieldReview = (line: { label?: string; records: number[] } | null, onGuard: (guard: LeaveGuard | null) => void = setLeaveGuard, facts?: MethodologyFacts) => {
       const records = line?.records ?? null;
       const values = records ? documentValues.filter((v) => v.recordIndex == null || records.includes(v.recordIndex)) : documentValues;
       return (
-        <TypedGuard onGuard={onGuard} onLost={lost}>
-        {(onTyped) => (
+        <TypedGuard key={`${activeView.documentId}:${activeView.valueId ?? ""}`} onGuard={onGuard} onLost={lost}>
+        {(onTyped, isOpen) => (
           <ExtractionReview
             onTyped={onTyped}
             facts={facts}
@@ -2314,15 +2345,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               dataMode === "backend"
                 ? async (base, entry) => {
                     try {
-                      if (!entry.fieldName) throw new Error("Choose what the value is.");
-                      await postAddedValue(base.documentId, {
-                        field_name: entry.fieldName,
+                      const { fieldName } = entry;
+                      if (!fieldName) throw new Error("Choose what the value is.");
+                      await saveSaid(() => postAddedValue(base.documentId, {
+                        field_name: fieldName,
                         record_index: entry.newRecord ? "new" : (base.recordIndex ?? null),
                         value: entry.value,
                         ...(entry.unit ? { unit: entry.unit } : {}),
                         location: entry.place ?? null,
                         ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
-                      });
+                      }), { isOpen, lost });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw new Error(error instanceof ApiError ? addedValueMessage(error) : error instanceof Error ? error.message : addedValueMessage(error));
@@ -2336,7 +2368,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               dataMode === "backend"
                 ? async (value) => {
                     try {
-                      if (value.addedDecisionId) await deleteAddedValue(value.documentId, value.addedDecisionId);
+                      const { addedDecisionId } = value;
+                      if (addedDecisionId) await saveSaid(() => deleteAddedValue(value.documentId, addedDecisionId), { isOpen, lost });
                     } catch (error) {
                       if (handleSessionEnded(error)) return;
                       throw new Error(addedValueMessage(error));
@@ -2364,7 +2397,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             onPersistAccept={
               dataMode === "backend"
-                ? (value) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "accepted" })
+                ? (value) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "accepted" }, { isOpen, lost })
                 : undefined
             }
             acceptAll={
@@ -2373,7 +2406,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 ? undefined
                 : {
                     preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
-                    accept: (documentId, expectedCount) => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount)),
+                    accept: (documentId, expectedCount) =>
+                      saveSaid(() => countedSave(postAcceptAll(engagement.engagementId, documentId, expectedCount)), {
+                        isOpen,
+                        lost,
+                        again: (error) => {
+                          const busy = acceptAllCode(error) === "busy_try_again" && !acceptAllAgain.current.has(documentId);
+                          if (busy) acceptAllAgain.current.add(documentId);
+                          else acceptAllAgain.current.delete(documentId);
+                          return busy;
+                        },
+                      }).then((result) => {
+                        acceptAllAgain.current.delete(documentId);
+                        return result;
+                      }),
                   }
             }
             onAcceptedAll={() => {
@@ -2382,11 +2428,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             onPersistReject={
               dataMode === "backend"
-                ? (value, reason) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason })
+                ? (value, reason) => saveDecision({ field: { reviewToken: value.reviewToken }, decision: "rejected", reviewerNote: reason }, { isOpen, lost })
                 : undefined
             }
             onPersistCorrect={
-              dataMode === "backend" ? correctValue : undefined
+              dataMode === "backend" ? (value, next, reason) => correctValue(value, next, reason, isOpen) : undefined
             }
             drawnWhole={(id) =>
               dataMode === "fixture" && reviewValuesView.some((v) => v.documentId === id)
@@ -2539,6 +2585,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             void refreshBackendWorkspace();
           }}
           onLost={lost}
+          onRefused={(what, message) => (what === "accept" ? addLostEdit({ title: `${fileName} wasn't accepted`, message }) : lost(message))}
+          onSending={sending}
           onError={handleSessionEnded}
         />
       );

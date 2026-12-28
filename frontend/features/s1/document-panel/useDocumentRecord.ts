@@ -7,7 +7,7 @@ import {
   acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
   type RecordAnswer,
 } from "./recordClient";
-import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, type RecordForm } from "./recordForm";
+import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, withoutBox, type RecordForm } from "./recordForm";
 
 /**
  * One document's record while it is open: the boxes, undo and redo, saving, and Accept.
@@ -60,6 +60,9 @@ interface Model {
   acting: boolean;
   actProblem: string | null;
 }
+
+const DOCUMENT_CHANGED = "The document changed. Open it and accept again.";
+const emptyField = (names: string[]) => (names.length ? `A required field is empty: ${names.join(", ")}.` : "A required field is empty.");
 
 const START: Model = {
   status: "loading", message: null, answer: null, base: null, form: null, past: [], future: [], lastEdit: null, showMissing: false, refused: [],
@@ -137,6 +140,8 @@ export function useDocumentRecord({
   revision,
   onChanged,
   onLost,
+  onRefused,
+  onSending,
   onError,
 }: {
   engagementId: string;
@@ -149,6 +154,10 @@ export function useDocumentRecord({
   onChanged?: (what: "saved" | "accepted") => void;
   /** The panel is gone and its last edits could not be saved; they are kept for when the document opens again. */
   onLost?: (message: string) => void;
+  /** The panel is gone and the Accept (or its Undo) it was waiting for was not made. */
+  onRefused?: (what: "accept" | "undo", message: string) => void;
+  /** An Accept, an Undo accept or the last save of a panel that is going away, until it is answered. */
+  onSending?: (call: Promise<unknown>) => void;
   /** Gives the app a chance to handle an ended session; true when it did. */
   onError?: (error: unknown) => boolean;
 }): DocumentRecordState {
@@ -158,9 +167,9 @@ export function useDocumentRecord({
   const live = useRef(true);
   // The session ended: its page says the edits are lost, and nothing of them is kept.
   const ended = useRef(false);
-  const outside = useRef({ readings, onChanged, onLost, onError });
+  const outside = useRef({ readings, onChanged, onLost, onRefused, onSending, onError });
   useEffect(() => {
-    outside.current = { readings, onChanged, onLost, onError };
+    outside.current = { readings, onChanged, onLost, onRefused, onSending, onError };
   });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // One call at a time: a save never overtakes the one before it, and Accept waits for both.
@@ -334,13 +343,14 @@ export function useDocumentRecord({
       live.current = false;
       if (timer.current) clearTimeout(timer.current);
       if (!isDirty(model.current)) return;
-      void flush().then((ok) => {
+      const last = flush().then((ok) => {
         const { answer, form, saveProblem } = model.current;
         // Saved, or on the screen again (React's development double run): nothing is left behind.
         if (ok || live.current || ended.current || !answer || !form) return;
         kept.set(keptKey, { answer, form });
         outside.current.onLost?.(saveProblem ?? "Open it to check them.");
       });
+      outside.current.onSending?.(last);
     };
   }, [flush, keptKey]);
 
@@ -372,7 +382,12 @@ export function useDocumentRecord({
     [later, set]
   );
 
-  const accept = useCallback(async () => {
+  /** Says that the Accept or its Undo was not made, when no panel is left to show it. */
+  const refuse = useCallback((what: "accept" | "undo", message: string) => {
+    if (!live.current) outside.current.onRefused?.(what, message);
+  }, []);
+
+  const acceptNow = useCallback(async () => {
     const { form, answer, acting } = model.current;
     if (!form || !answer || acting) return;
     if (emptyRequired(form, answer.fields).length) {
@@ -385,14 +400,14 @@ export function useDocumentRecord({
     try {
       if (!(await flush())) return;
       // Saving took in a change of someone else's: it shows first, and Accept is the reviewer's to press again.
-      if (model.current.notice && model.current.notice !== seen) return;
+      if (model.current.notice && model.current.notice !== seen) return refuse("accept", DOCUMENT_CHANGED);
       await inTurn(async () => {
         const before = model.current.answer!;
         const fresh = await getRecord(engagementId, documentId);
         // Never accept figures the reviewer has not seen: they show first, and Accept is theirs to press again.
         if (!sameAnswer(fresh, before)) {
           takeIn(fresh);
-          if ((model.current.notice && model.current.notice !== seen) || fresh.accepted) return;
+          if ((model.current.notice && model.current.notice !== seen) || fresh.accepted) return refuse("accept", DOCUMENT_CHANGED);
         }
         const done = await acceptRecord(engagementId, documentId, fresh.version);
         set({ answer: done, showMissing: false, notice: null });
@@ -401,19 +416,27 @@ export function useDocumentRecord({
     } catch (error) {
       if (outside.current.onError?.(error)) return;
       const refused = missingFields(error);
-      if (refused) set({ showMissing: true, refused });
+      if (refused) {
+        const unseen = withoutBox(refused, form, answer.fields);
+        set({ showMissing: true, refused, actProblem: unseen.length || !refused.length ? emptyField(unseen) : null });
+        refuse("accept", emptyField([]));
+      }
       else if (isOutOfDate(error)) {
         const fresh = await getRecord(engagementId, documentId).catch(() => null);
         if (fresh) takeIn(fresh);
         // Nothing the boxes show moved, yet the document did: say so all the same.
         if (!model.current.notice) set({ notice: { kind: "changed", changes: [] } });
-      } else set({ actProblem: recordMessage(error) });
+        refuse("accept", DOCUMENT_CHANGED);
+      } else {
+        set({ actProblem: recordMessage(error) });
+        refuse("accept", recordMessage(error));
+      }
     } finally {
       set({ acting: false });
     }
-  }, [documentId, engagementId, flush, inTurn, set, takeIn]);
+  }, [documentId, engagementId, flush, inTurn, refuse, set, takeIn]);
 
-  const undoAccept = useCallback(async () => {
+  const undoNow = useCallback(async () => {
     if (model.current.acting) return;
     set({ acting: true, actProblem: null });
     try {
@@ -422,11 +445,20 @@ export function useDocumentRecord({
         outside.current.onChanged?.("accepted");
       });
     } catch (error) {
-      if (!outside.current.onError?.(error)) set({ actProblem: recordMessage(error) });
+      if (outside.current.onError?.(error)) return;
+      set({ actProblem: recordMessage(error) });
+      refuse("undo", recordMessage(error));
     } finally {
       set({ acting: false });
     }
-  }, [documentId, engagementId, inTurn, set, takeIn]);
+  }, [documentId, engagementId, inTurn, refuse, set, takeIn]);
+
+  const sent = useCallback((call: Promise<void>) => {
+    outside.current.onSending?.(call);
+    return call;
+  }, []);
+  const accept = useCallback(() => sent(acceptNow()), [acceptNow, sent]);
+  const undoAccept = useCallback(() => sent(undoNow()), [sent, undoNow]);
 
   const choose = useCallback(
     (mine: boolean) => {

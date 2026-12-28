@@ -12,6 +12,9 @@ export interface LeaveGuard {
   unsaved: () => boolean;
 }
 
+/** `isOpen`: whether the review is still on the screen, for the answer to something sent from it. */
+type TypedChildren = (onTyped: (typed: boolean) => void, isOpen: () => boolean) => ReactNode;
+
 /** Asks the reviewer whether to leave with something typed that is not saved. */
 export function UnsavedDialog({ why, onAnswer }: { why: string; onAnswer: (leave: boolean) => void }) {
   return (
@@ -36,9 +39,10 @@ export function UnsavedDialog({ why, onAnswer }: { why: string; onAnswer: (leave
 export function TypedGuard({ onGuard, onLost, children }: {
   onGuard: (guard: LeaveGuard | null) => void;
   onLost?: (message: string) => void;
-  children: (onTyped: (typed: boolean) => void) => ReactNode;
+  children: TypedChildren;
 }) {
   const typed = useRef(false);
+  const open = useRef(false);
   const lost = useRef(onLost);
   const [leaving, setLeaving] = useState<{ answer: (leave: boolean) => void } | null>(null);
   useEffect(() => {
@@ -55,8 +59,10 @@ export function TypedGuard({ onGuard, onLost, children }: {
     const warn = (e: BeforeUnloadEvent) => {
       if (typed.current) e.preventDefault();
     };
+    open.current = true;
     window.addEventListener("beforeunload", warn);
     return () => {
+      open.current = false;
       window.removeEventListener("beforeunload", warn);
       if (typed.current) lost.current?.("Type it again.");
     };
@@ -64,9 +70,10 @@ export function TypedGuard({ onGuard, onLost, children }: {
   const onTyped = useCallback((now: boolean) => {
     typed.current = now;
   }, []);
+  const isOpen = useCallback(() => open.current, []);
   return (
     <>
-      <Draw onTyped={onTyped}>{children}</Draw>
+      <Draw onTyped={onTyped} isOpen={isOpen}>{children}</Draw>
       {leaving ? (
         <UnsavedDialog
           why="Save what you typed, or close without it."
@@ -81,6 +88,6 @@ export function TypedGuard({ onGuard, onLost, children }: {
   );
 }
 
-function Draw({ onTyped, children }: { onTyped: (typed: boolean) => void; children: (onTyped: (typed: boolean) => void) => ReactNode }) {
-  return children(onTyped);
+function Draw({ onTyped, isOpen, children }: { onTyped: (typed: boolean) => void; isOpen: () => boolean; children: TypedChildren }) {
+  return children(onTyped, isOpen);
 }
