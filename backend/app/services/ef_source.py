@@ -80,6 +80,10 @@ _EGRID = re.compile(r"\begrid", re.I)
 _GREEN_E = re.compile(r"\bgreen[\s-]*e\b|\bresidual\s+mix\b", re.I)
 _UK = re.compile(r"\b(desnz|beis|defra)\b|\buk\s+gov(ernment)?\b|\bgovernment\s+(ghg\s+)?conversion\s+factors\b", re.I)
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
+_NO_PARTICULAR_SOURCE = re.compile(
+    r"(?=.*\b(epa|environmental\s+protection\s+agency|emission\s+factors?)\b)"
+    r"(?:\b(?:the|u\.?s\.?|united\s+states|epa(?:['’]s)?|environmental\s+protection\s+agency|ghg|greenhouse\s+gas|"
+    r"emissions?|factors?|database|20\d\d)\b|[\s,.()\-])+", re.I)
 
 # Sources with one loaded edition: the id and the years the free text may carry for it.
 EGRID, GREEN_E, UK_GOV = "egrid_2023", "green_e_residual_mix_2025", "desnz_ghg_conversion_2026"
@@ -225,13 +229,36 @@ def not_accepted_why(source_id: str) -> str:
     return f"{label_of(source_id)} isn't an accepted source on Methodology review."
 
 
-def unknown_message(names: list[str]) -> str:
-    """An accepted row whose words name no source Sustentra lists: said as that, never as something left to accept."""
+def _unread_because(words: str) -> str:
+    """Why an accepted row's words name no source: ``which`` (only "EPA" or "emission factors": no source is meant in
+    particular), ``year`` (the source is known, its year is missing or there are two) or ``unknown``."""
 
-    said = ", ".join(f"“{n if len(n) <= 80 else n[:79].rstrip() + '…'}”" for n in dict.fromkeys(names))
-    if len(set(names)) == 1:
-        return f"The accepted source {said} isn't one Sustentra has."
-    return f"The accepted sources {said} aren't ones Sustentra has."
+    families = _families(words)
+    if not families:
+        return "which" if _NO_PARTICULAR_SOURCE.fullmatch(words) else "unknown"
+    years = set(_YEAR.findall(words))
+    if families == {"hub"}:
+        # the year written on "eGRID2023" is eGRID's, so a Hub beside it may have none of its own
+        years = set(_YEAR.findall(re.sub(r"\begrid\s*20\d\d", " ", words, flags=re.I)))
+        return "year" if len(years) != 1 else "unknown"
+    return "year" if len(years) > 1 else "unknown"
+
+
+def unknown_message(names: list[str]) -> str:
+    """An accepted row whose words name no source Sustentra can read: said as why, never as something left to accept."""
+
+    said: dict[str, list[str]] = {}
+    for name in dict.fromkeys(names):
+        quoted = f"“{name if len(name) <= 80 else name[:79].rstrip() + '…'}”"
+        said.setdefault(_unread_because(name), []).append(quoted)
+    out = [f"The year of the accepted source {name} is unclear." for name in said.get("year", [])]
+    out += [f"It isn't clear which source the accepted “{name[1:-1]}” means." for name in said.get("which", [])]
+    unknown = said.get("unknown", [])
+    if len(unknown) == 1:
+        out.append(f"The accepted source {unknown[0]} isn't one Sustentra has.")
+    elif unknown:
+        out.append(f"The accepted sources {', '.join(unknown)} aren't ones Sustentra has.")
+    return " ".join(out)
 
 
 def several_message(scope: str) -> str:
