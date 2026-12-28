@@ -203,6 +203,7 @@ class Piece:
     box_tag: str
     first: bool
     alone: bool  # the line's one calculated part, which the company's figures are compared with
+    heading: str | None = None  # the fuel and unit Step 2 names, on a mobile line of more than one fuel
 
 
 def _compared(mine: Mapping[str, Any] | None, theirs: Mapping[str, Any]) -> None:
@@ -293,6 +294,8 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
             for block in step["blocks"]:
                 made = {**block, "id": boxes[block["id"]],
                         "recomputed": _renamed(block.get("recomputed"), tag, boxes)}
+                if piece.heading and block["id"] == "conversion":
+                    made["label"] = f"Conversion ({piece.heading})"
                 if block.get("choice_id"):
                     made["choice_id"] = f"{block['choice_id']}{tag}"
                 at = next((i for i, b in enumerate(held) if b["id"] == made["id"]), None)
@@ -300,7 +303,7 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
                     held.append({k: v for k, v in made.items() if k != "company"})
                     continue
                 own = held[at]
-                made["label"] = own["label"]
+                made["label"] = made["label"] if piece.heading and block["id"] == "conversion" else own["label"]
                 made["company"] = _renamed(own.get("company"), tag, {})
                 if made["company"] is None:
                     del made["company"]

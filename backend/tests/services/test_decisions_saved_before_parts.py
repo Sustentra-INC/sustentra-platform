@@ -366,7 +366,12 @@ def test_saved_decisions_hold_before_and_after_any_change(shape: str, start: int
                 check({**after, "said": _others(after["said"], move)},
                       {**before, "said": _others(before["said"], move)}, f"{what} (as it was)")
             else:
-                if _others(after["said"], move) != _others(before["said"], move) and not before.get("unbuilt"):
+                # a − on a part's record can leave the line uncounted either way: what is said then follows the
+                # working, as staging's did; only that nothing drops out of it is asked
+                said = (_others(after["said"], move), _others(before["said"], move))
+                if move.get("side") == "operator" and before["figures"]["line"] is None:
+                    said = tuple(sorted(s.split(" ", 1)[1] for s in held) for held in said)
+                if said[0] != said[1] and not before.get("unbuilt"):
                     wrong.append(f"{what}: {sorted(set(_others(after['said'], move)) ^ set(_others(before['said'], move)))}")
                 tag = move["id"].split("/")[0].partition("#")[2]
                 if tag:  # the other part's emissions stay
@@ -376,3 +381,50 @@ def test_saved_decisions_hold_before_and_after_any_change(shape: str, start: int
             if line.decide(move, "revert"):
                 check(line.shown(), before, f"{what}, taken back")
     assert not wrong, f"{len(wrong)} of {len(cases)} cases:\n" + "\n".join(wrong[:25])
+
+
+def _stored(stream: str, value: float, unit: str, at: str, was: float | None, source: str | None) -> dict[str, Any]:
+    """A distillate change as staging stored it, its part in the basis."""
+
+    target, target_id, side = stream.split("|")
+    basis = {"value": was, "unit": unit, "source": source, "grid_region": None, "part": [OIL, "gal"]}
+    by = {"name": "Rev Iewer", "login": "rev@example.com"}
+    decision = {"status": "edited", "value": value, "kind": "reviewer_entered", "unit": unit, "reason": "checked",
+                "basis": json.dumps(basis), "by": by, "at": at}
+    return {"line_key": DIESEL_LINE, "stream": stream, "target": target, "target_id": target_id, "side": side, "seq": 1,
+            "record": {"field_id": stream, "suggestion": None, "decision": decision, "history": []}}
+
+
+def test_an_old_change_stays_on_its_part_when_both_fuels_need_a_heat_content() -> None:
+    """Distillate's heat content and CH4 factor, saved by staging; Kerosene in gallons is moved onto the line and gets
+    its own heat content. Each fuel is worked with its own, before and after Distillate's is entered again."""
+
+    line = Line("oil, one part", events=[
+        _stored("input|hhv|recomputed", 0.14, "MMBtu/gal", "2026-11-01T00:01:00.000Z", None, None),
+        _stored("input|ef.CH4|recomputed", 2.7, "g/MMBtu", "2026-11-01T00:02:00.000Z", 3.0,
+                "EPA 40 CFR Part 98 Subpart C (eCFR as of 2026-11-25), Table C-2, row 3")])
+    line.store = FakeStore()
+    for name, fuel in (("G", OIL), ("K", "Kerosene")):
+        line.store.add_document(name, "CT-S1-FUELQTY", [_bill(1000, "gal", fuel, STL)])
+    line.moves = {"K": {"placements": [{"from": "s1:stationary:kerosene:company", "to": line.key}]}}
+    expected = pytest.approx((1000 * 0.14 * 2.7 + 1000 * 0.135 * 3.0) / 1e6)
+    for part, value in (("kerosene", 0.135), ("distillate", 0.14)):
+        input_id = next(i for i in line.trace()["inputs"] if i.startswith("hhv#") and part in i)
+        assert line.decide({"target": "input", "id": input_id, "side": "recomputed", "value": value,
+                            "unit": "MMBtu/gal"})
+        shown = line.shown()
+        assert shown["figures"]["mass.CH4"] == expected
+        assert not [s for s in shown["said"] if s.startswith("not_applied")]
+
+
+def test_a_choice_whose_parts_bills_leave_the_working_is_still_said() -> None:
+    """The MMBtu record taken off leaves the line uncounted and the scf calculation gone from it: the equation chosen
+    for that calculation is said to be not applied, not dropped."""
+
+    case = next(c for c in _cases() if c["shape"] == "gas by Subpart C, shares 40 and 100" and len(c["events"]) == 1
+                and c["events"][0]["stream"] == "choice|equation:CO2#natural-gas.scf|"
+                and c["events"][0]["record"]["decision"]["status"] == "edited")
+    line = Line("gas by Subpart C, shares 40 and 100", events=case["events"])
+    line.clock += timedelta(days=1)
+    assert line.decide(next(m for m in moves(line.trace()) if m.get("side") == "operator"))
+    assert "not_applied choice equation:CO2 " in line.shown()["said"]
