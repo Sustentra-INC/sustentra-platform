@@ -4,7 +4,7 @@
 
 No migration, no new route, field or flag. A document already read keeps what is stored until it is read again.
 
-- A record only Sustentra's AI found, with no meter of its own, whose quantity is exactly the sum of two or more records of its site (or of the whole account) with the same end date, is the document's printed total: it is not a record. The records it adds up carry no `possible_double_count` for sharing its days.
+- A record only Sustentra's AI found, with no meter of its own, whose quantity is exactly the sum of two or more records of its site (or of the whole account) with the same end date, is the document's printed total when the document also prints that figure on a total line (total words, or the site's name with "usage" or "consumption", and nothing else but a unit, energy word or money): it is not a record, and the read's summary names it. The records it adds up then carry no `possible_double_count` for sharing its days, unless another record still holds the figure.
 - It stays when a reviewer has decided on it, and when the sum is not exact or neither the site nor one account is known: then the records it may repeat are flagged `possible_double_count`.
 - A record missing its start or its end overlaps a period its one date falls in.
 

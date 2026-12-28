@@ -208,6 +208,8 @@ METERED = [("both", "Cedar Works", "QA-1", 12.0), ("both", "Cedar Works", "QA-2"
 @pytest.mark.parametrize("line", [
     "Total 20,000 kWh", "Subtotal | 20,000", "All meters 20,000", "Cedar Works usage 20,000",
     "Cedar Works consumption (kWh) 20,000", "Cedar Works usage: 20,000 kWh", "Total (MWh) 20",
+    "Sub-total: 20,000 kWh", "Grand total 20,000", "Sum | 20,000", "Cedar Works | Total | 20,000",
+    "Both meters 20,000 kWh $47,378.76", "Total electricity used 20,000 kWh ($1,234.50)", "Cedar Works billed usage 20,000",
 ])
 def test_a_figure_printed_as_a_total_is_left_out(line: str) -> None:
     assert combined(METERED, [line])["record_count"] == 2
@@ -216,6 +218,10 @@ def test_a_figure_printed_as_a_total_is_left_out(line: str) -> None:
 @pytest.mark.parametrize("line", [
     "Cedar Works | 20,000 kWh", "Cedar Works yard lights 20,000 kWh", "QA-2 total 20,000 kWh", "Total due $20,000",
     "Total amount 20,000", "Cedar Works usage charge 20,000 kWh at 0.1", "Birch Yard usage 20,000", "Total 120,000",
+    "Total Logistics yard lights 20,000 kWh", "Yard lights total usage 20,000 kWh", "Birch Yard total 20,000 kWh",
+    "Prior year total 20,000", "Total days billed 30 | 20,000", "Total charges | 20,000", "Total tax 30% 20,000",
+    "Total 20,000.00", "Total last month 20,000", "Total line loss 20,000", "All meters except yard lights 20,000 kWh",
+    "Cedar Works 20,000", "Usage 20,000 kWh", "06/30/2025 total 20,000",
 ])
 def test_a_figure_not_printed_as_a_total_keeps_the_record_flagged(line: str) -> None:
     result = combined(METERED, [line])
@@ -335,3 +341,49 @@ def test_a_label_under_generator_is_no_generator(tmp_path: Any) -> None:
                if t["field_id"] == "generating_facility"]
     found = ExtractionCandidateService().generate_candidates(parsed, targets, evidence_id="E")
     assert [c["raw_value"] for c in found] == [None]
+
+
+@pytest.mark.parametrize("line", [
+    "Total days billed 30", "Total | 30.00", "Total charges | 30.00", "Total tax 30%", "Total rate 0.30",
+    "Total number of days in period: 30",
+])
+def test_a_small_figure_is_no_total_for_a_line_that_counts_something_else(line: str) -> None:
+    records: list[tuple[str, str | None, str | None, float]] = [
+        ("both", "Cedar Works", "QA-1", 0.012), ("both", "Cedar Works", "QA-2", 0.018), ("ai", "Cedar Works", None, 0.03)]
+    assert combined(records, ["Pool heater 30 kWh", line])["left_out"] == []
+
+
+def test_a_site_with_total_in_its_name() -> None:
+    records = [(who, "Total Logistics" if site else None, meter, q) for who, site, meter, q in METERED]
+    assert combined(records, ["Total Logistics usage 20,000"])["record_count"] == 2
+    assert combined(records, ["Total Logistics total 20,000"])["record_count"] == 2
+    for line in ("Total Logistics 20,000", "Total Logistics yard lights 20,000 kWh", "Total Logistics | flat rate | 20,000"):
+        assert combined(records, [line])["left_out"] == [], line
+
+
+@pytest.mark.parametrize("label", ["Total Logistics yard lights {} kWh", "Yard lights total usage {} kWh",
+                                   "Yard lights | Total | {}", "{} total yard lighting", "Total days 30 | {}"])
+def test_random_bills_with_an_unmetered_line_that_prints_its_own_total_lose_no_line(label: str) -> None:
+    import random
+
+    for seed in range(600):
+        draw = random.Random(seed)
+        lines: list[tuple[str, str | None, str | None, float]] = []
+        printed: list[str] = []
+        for site in ["Total Logistics", "Cedar Works", "Birch Yard"][:draw.randint(1, 3)]:
+            for n in range(draw.randint(2, 3)):
+                lines.append(("both", site, f"{site[0]}M-{n}", float(draw.randint(1, 8))))
+            if draw.random() < 0.7:
+                quantity = float(draw.randint(2, 16))
+                lines.append(("ai", site, None, quantity))
+                printed.append(label.format(f"{round(quantity * 1000):,}"))
+        assert combined(lines, printed)["left_out"] == [], seed
+
+
+@pytest.mark.parametrize("holder", ["Cedar Works", "Cedar Works usage", None])
+def test_lines_keep_their_flags_while_another_record_holds_the_totals_figure(holder: str | None) -> None:
+    records: list[tuple[str, str | None, str | None, float]] = [
+        ("rule", "Cedar Works", "QA-1", 12.0), ("rule", "Cedar Works", "QA-2", 8.0),
+        ("ai", "Cedar Works", None, 20.0), ("rule", holder, "QA-3", 20.0)]
+    result = combined(records, ["Cedar Works usage 20,000"])
+    assert all(flag for _, flag in shown(result))

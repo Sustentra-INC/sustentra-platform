@@ -1815,15 +1815,14 @@ def _quantity_cells(ai: AiRecord | None, rule: Mapping[str, Mapping[str, Any]] |
 
 # How the reviewers' decisions reach ``combine``: the list, a way to read it, or None (it could not be read).
 Decisions = Sequence[Mapping[str, Any]] | Callable[[], Sequence[Mapping[str, Any]] | None] | None
-_TOTAL_WORDS = re.compile(r"\b(?:sub[ -]?)?totals?\b|\ball\s+(?:locations?|sites?|meters?|accounts?|facilities)\b",
-                          re.IGNORECASE)
-_MONEY = re.compile(r"[$€£]\s*-?[\d.,]+")
-_MONEY_WORDS = re.compile(r"\b(?:due|balance|payments?|amount)\b", re.IGNORECASE)
-_UNIT_WORD = r"(?:kwh|mwh|gwh|therms?|ccf|mcf|mmbtu|dth|gj|mlbs?|klbs?|lbs?|ton[- ]?hours?|gallons?|gal|lit(?:re|er)s?|m3|scf)"
-_UNIT_TAIL = re.compile(rf"\s*{_UNIT_WORD}?\s*\.?\s*", re.IGNORECASE)
-_UNIT_HEADING = re.compile(rf"\(\s*{_UNIT_WORD}\s*\)", re.IGNORECASE)
-
-
+_MONEY = re.compile(r"[$€£]\s*\(?\s*-?\s*\d[\d.,]*\)?")
+_UNIT_WORD = (r"(?:kwh|mwh|gwh|therms?|ccf|mcf|mmbtu|dth|dekatherms?|gj|mlbs?|klbs?|lbs?|ton[- ]?hours?|gallons?|gal|"
+              r"lit(?:re|er)s?|m3|scf)")
+# Every word a line that prints a total may carry beside the figure and the total's own site.
+_TOTAL_WORDS = re.compile(r"\b(?:grand total|sub[ -]?totals?|totals?|sum|(?:all|both) (?:locations|sites|meters|accounts))\b")
+_USAGE_WORDS = re.compile(r"\b(?:billed usage|usage|consumption|used)\b")
+_ENERGY_WORDS = re.compile(rf"\b(?:{_UNIT_WORD}|electric(?:ity)?|energy|natural gas|gas|steam|chilled water|hot water|"
+                           r"propane|diesel)\b")
 def _figure(ai: AiRecord | None, spec: TypeSpec) -> str:
     """A left-out record's quantity, as printed and as stored, with its site."""
 
@@ -1833,31 +1832,61 @@ def _figure(ai: AiRecord | None, spec: TypeSpec) -> str:
     return f"{value.raw} ({value.normalized} {value.unit})" + (f", {site}" if site else "")
 
 
-def _printed_as_total(value: Value, sites: Sequence[str], meters: Sequence[str], printed: Sequence[str]) -> bool:
-    """The document itself prints this figure as a total: on a line that says total, subtotal or "all locations /
-    sites / meters / accounts", or on a line that is only a site's name, "usage" or "consumption" and the figure. A line
-    with a meter number on it is never a total; an amount of money is not the figure."""
+def _words(text: str) -> list[str]:
+    """The words, numbers and percent signs of a line; other punctuation says nothing."""
+
+    return re.findall(r"[^\W_]+|%", text.lower())
+
+
+def _without(words: list[str], name: list[str]) -> tuple[list[str], bool]:
+    """``words`` with each run of ``name`` taken out, and whether there was one."""
+
+    out: list[str] = []
+    at, found = 0, False
+    while at < len(words):
+        if name and words[at:at + len(name)] == name:
+            at, found = at + len(name), True
+        else:
+            out.append(words[at])
+            at += 1
+    return out, found
+
+
+def _printed_as_total(value: Value, own: Sequence[str], others: Sequence[str], printed: Sequence[str]) -> bool:
+    """The document itself prints this figure as a total. Beside the figure such a line carries only total words, usage
+    or consumption, "all / both locations, sites, meters, accounts", a unit or energy word, punctuation, amounts with a
+    currency sign, and the total's own site (``own``; none for a grand total). It says it is a total, or names that site
+    with its usage. Any other word, another site's name (``others``), a percent or another number: not proof."""
 
     decimal_comma = pn.document_convention(printed)
     figure = pn.read_number(str(value.raw), decimal_comma)
     if figure is None:
         return False
-    stored = Decimal(str(value.normalized))
-    unit = _code(value.unit)
+    stored, unit = Decimal(str(value.normalized)), _code(value.unit)
+    point = "," if decimal_comma else "."
+
+    def places(text: str) -> int:
+        return len(re.sub(r"\D", "", text.rpartition(point)[2])) if point in text else 0
+
     for line in printed:
-        if any(meter in _code(line) for meter in meters) or _MONEY_WORDS.search(line):
-            continue
         text = _MONEY.sub(" ", line)
-        for token in pn.tokens(text):
+        for match in pn.TOKEN.finditer(text):
+            token = match.group(0)
             number = pn.read_number(token, decimal_comma)
-            # as the AI copied it, or in the stored unit where the line names that unit
-            if number != figure and not (number == stored and unit and unit in _code(text)):
+            # as the AI copied it (the same decimals: "30.00" is not the usage "30"), or in the stored unit where the
+            # line names that unit
+            copied = number == figure and places(token) == places(str(value.raw))
+            if not (copied or (number == stored and unit and unit in _code(text))):
                 continue
-            if _TOTAL_WORDS.search(text):
-                return True
-            head, _, tail = text.partition(token)
-            name = _code(_UNIT_HEADING.sub(" ", head))
-            if _UNIT_TAIL.fullmatch(tail) and any(name in (f"{site}usage", f"{site}consumption") for site in sites):
+            words, named = _words(f"{text[:match.start()]} {text[match.end():]}"), False
+            for name in sorted(own, key=len, reverse=True):
+                words, found = _without(words, _words(name))
+                named = named or found
+            if any(_without(words, _words(name))[1] for name in others):
+                continue
+            rest, totals = _TOTAL_WORDS.subn(" ", " ".join(words))
+            rest, usage = _USAGE_WORDS.subn(" ", rest)
+            if not _ENERGY_WORDS.sub(" ", rest).strip() and (totals or (named and usage)):
                 return True
     return False
 
@@ -1908,7 +1937,7 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
     every = range(len(rows))
     one_account = len({_code(a) for a in accounts}
                       | {_code(a) for p in every if (a := get(p)("account_number"))}) == 1
-    meters = [code for p in every if (code := _code(get(p)(spec.meter_field)))]
+    names = {str(name) for p in every if (name := get(p)(spec.facility_field))}
     loose = [p for p, (ai, j) in enumerate(rows)
              if ai is not None and j is None and not ai.get(spec.meter_field) and quantity(p) is not None]
     totals: set[int] = set()
@@ -1934,8 +1963,9 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
             and all(unit == own[1] for _, unit in figures) and sum((n for n, _ in figures), Decimal(0)) == own[0]
         ai = rows[position][0]
         assert ai is not None
-        sites = [_code(name) for p in ([position, *same]) if (name := get(p)(spec.facility_field))] if where else []
-        total = adds_up and len(same) >= 2 and _printed_as_total(ai.values["activity_quantity"], sites, meters, printed)
+        mine = {name for name in names if _code(name) == where} if where else set()
+        total = adds_up and len(same) >= 2 and _printed_as_total(
+            ai.values["activity_quantity"], sorted(mine), sorted(names - mine), printed)
         if total and not _decided(position, rows, rules, spec, standing):
             totals.add(position)
             parts.update(same)
@@ -1947,7 +1977,18 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
             # The doubtful record is flagged; a record both readers agree on only when its own period is not whole.
             unsure.add(position)
             unsure.update(p for p in others if agreed(p) and not all(period(p)))
-    return totals, parts - totals, unsure - totals
+    # A record that still holds a left-out total's figure (the rules read the printed row as a record too, perhaps with
+    # "usage" in the site's name): the lines keep their flags, and that record is flagged when no meter is its own.
+    held: set[int] = set()
+    for position in totals:
+        own, where = quantity(position), site(position)
+        assert own is not None
+        holders = [p for p in every if p not in totals and (not where or where in site(p) or site(p) in where)
+                   and (q := quantity(p)) is not None and q[0] == own[0]]
+        if holders:
+            held.update(p for p in every if not where or site(p) == where)
+            unsure.update(p for p in holders if not get(p)(spec.meter_field))
+    return totals, parts - totals - held, unsure - totals
 
 
 def _decided(position: int, rows: Sequence[tuple[AiRecord | None, int | None]],
