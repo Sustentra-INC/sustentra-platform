@@ -801,8 +801,11 @@ def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = Fa
 # On the first decision an Accept writes on a record: the values the read has for the record that the accepted record
 # does not hold, {field name: [each value as read]}.
 LEFT_OUT = "left_out"
-# A date an Accept left out of the record is gone for every reader of it
+# A date an Accept left out of the record is gone for every reader of it, also when a later read gives it another
+# value: the reviewer gave the record its date
 DATE_FIELDS = (*PERIOD_FIELDS, "transaction_date")
+# What that date rests on: the date the record kept, and the quantity
+_DATED_ON = ("service_period_start", "transaction_date", "activity_quantity", "activity_unit")
 
 
 NO_PLACE, TAKEN_OUT = "no_place", "taken_out"
@@ -826,10 +829,14 @@ def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved
     for item, found in zip(items, resolved):
         if found.decision is not None and isinstance(found.decision.get(LEFT_OUT), dict):
             taken_out.setdefault(item.get("record_index"), {}).update(found.decision[LEFT_OUT])
+    moved = {item.get("record_index") for item, found in zip(items, resolved)
+             if (found.value_changed or found.reread_changed) and item.get("field_name") in _DATED_ON}
     out: list[str | None] = []
     for item, found in zip(items, resolved):
         name, gone = str(item.get("field_name")), taken_out.get(item.get("record_index"), {})
-        taken = found.decision is None and name in gone and item.get("normalized_value") in gone[name]
+        taken = found.decision is None and name in gone and (
+            item.get("normalized_value") in gone[name]
+            or (name in DATE_FIELDS and item.get("record_index") not in moved))
         out.append(NO_PLACE if name not in places else TAKEN_OUT if taken else None)
     return out
 

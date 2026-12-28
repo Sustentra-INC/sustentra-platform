@@ -86,18 +86,29 @@ def test_the_tree_the_schedule_and_the_checks_read_the_one_date(store: Any, date
 ])
 def test_after_a_reread_ends_an_accept_the_dates_are_the_reads(
         store: Any, new_end: str, shown: tuple[str, str]) -> None:
-    """The reviewer's one date and the end the read now gives were never one period."""
+    """The quantity changed too, so the Accept ends. The reviewer's one date and the end the read now gives were never
+    one period."""
 
     engagement_id = make_engagement()
     add_document(store, engagement_id)
     accept_date(engagement_id, "2025-03-10")
-    reread(store, service_period_end=new_end)
+    reread(store, service_period_end=new_end, activity_quantity=140)
     assert co2(store, engagement_id) == 0  # the Accept no longer counts
     rows, values = shown_dates(engagement_id)
     assert rows == [shown] and values in ([shown], [])
     assert call("POST", url(engagement_id, "/undo-accept"), "a_member", {}).status_code == 200  # as on staging
     accept_date(engagement_id, "2025-03-10")
-    assert shown_dates(engagement_id)[0] == [("2025-03-10", "2025-03-10")] and co2(store, engagement_id) == total_co2(100)
+    assert shown_dates(engagement_id)[0] == [("2025-03-10", "2025-03-10")] and co2(store, engagement_id) == total_co2(140)
+
+
+@pytest.mark.parametrize("new_end", ["2025-02-02", "2024-12-01"])
+def test_a_reread_with_another_end_date_leaves_the_accept(store: Any, new_end: str) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    accept_date(engagement_id, "2025-01-15")
+    reread(store, service_period_end=new_end)
+    assert record_of(engagement_id)["accepted"] and co2(store, engagement_id) == total_co2(100)
+    assert shown_dates(engagement_id)[0] == [("2025-01-15", "2025-01-15")]
 
 
 @pytest.mark.parametrize("lost", [("service_period_end",), ("service_period_start", "service_period_end")])
@@ -111,7 +122,8 @@ def test_a_reread_that_finds_no_date_leaves_the_accepted_date_shown(store: Any, 
     assert co2(store, engagement_id) == total_co2(100)
     rows, values = shown_dates(engagement_id)
     assert rows == [("2025-03-10", "2025-03-10")] and values == rows
-    said = " ".join(n["message"] for n in recalculated(store, engagement_id)["needs_input"])
+    found = recalculated(store, engagement_id)
+    said = " ".join(n["message"] for n in [*found["needs_input"], *found["quality_checks"]])
     assert "no accepted service period" not in said, said
 
 
