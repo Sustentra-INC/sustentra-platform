@@ -1,5 +1,9 @@
 # Changelog
 
+## Disagreeing facility lines place a record nowhere (PRO-157, 28 Dec 2026)
+
+No migration, route, field or new text. When the accepted record has no facility line from the read and the typed "Facility or site name" lines disagree, the record has no facility from the document (not the line the reviewer deleted, its address, or its account or meter number) until one is chosen or the lines agree.
+
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
 No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.

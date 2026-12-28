@@ -700,6 +700,8 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                              f"{own_site.get('name')}.", conflict=True, row_names=own_site)
                 return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
                                          reason=chosen_sentence(facility.get("name")))
+    if getattr(record, "facility_lines_disagree", False):
+        return FacilityPlacement()  # nothing else on the record places it either: the reviewer chooses
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
     if getattr(record, "canonical_type_id", None) == MOBILE and _norm_text(name):
         # A mobile record's facility column can hold a supplier's depot ("Boise Depot"): only the facility's exact full
@@ -960,6 +962,8 @@ class ReviewedRecord:
     document_places: DocumentPlaces | None = None
     # An Accept left a date out of this record and the read now gives that date otherwise (``shown_date``)
     date_returned: bool = False
+    # The accepted record names two different facilities: neither counts, nor the one the reviewer deleted
+    facility_lines_disagree: bool = False
     # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
     # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
@@ -1040,7 +1044,8 @@ class ReviewedRecord:
         """Reviewed value when there is one, else the extracted value (descriptive fields)."""
 
         item = self.fields.get(name)
-        if item is None or (item.outside_record and name in DATE_FIELDS):
+        if item is None or (item.outside_record and name in DATE_FIELDS) or (
+                self.facility_lines_disagree and name == "facility_name"):
             return None
         return item.value if item.status in REVIEWED else item.extracted
 
@@ -1953,6 +1958,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
                     and to_date(f.extracted) is not None  # a date the read no longer gives has not come back
                     for n in names)
             for d, names in left)
+        record.facility_lines_disagree = accepted_lines_disagree(canonical_type_id, record.record_index, reviews)
         if record.has_alternate:
             _apply_basis(record)
     pairs: dict[tuple[str, str], tuple[Any, Any]] = {}  # each distinct place once (a 5,000-row log names a few)
@@ -1964,6 +1970,20 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     for record in records:
         record.document_places = places
     return records
+
+
+def accepted_lines_disagree(canonical_type_id: str, record_index: int | None, reviews: list[dict]) -> bool:
+    """Whether the standing Accept of this record (or of the document's total) was of a record whose facility lines
+    disagree (``document_record.facility_lines_disagree``)."""
+
+    from backend.app.services.document_record import TYPES, facility_lines_disagree
+
+    if canonical_type_id not in TYPES:
+        return False
+    return any(
+        facility_lines_disagree(canonical_type_id, accepted["record"]) for d in without_retracted(reviews)
+        if isinstance(accepted := d.get("accept"), dict) and isinstance(accepted.get("record"), dict)
+        and (d.get("document_total") or _index_of(d) == record_index))
 
 
 def _ai_check_state(item: dict[str, Any]) -> str | None:

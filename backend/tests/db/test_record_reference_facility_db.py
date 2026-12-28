@@ -194,3 +194,59 @@ def test_a_typed_facility_places_a_document_total_too(store: Any) -> None:
     assert facility_values() == ["Missoula Plant"]
     value, asked = calculated(store, engagement_id)
     assert value > 0 and asked == []
+
+
+def named(name: str) -> list[dict[str, Any]]:
+    """The bill, with the facility name the read found, and the meter number of the Missoula Plant."""
+
+    return [item("facility_name", name, None) if one["field_name"] == "facility_name" else one
+            for one in bill()] + [item("meter_number", "BL-730266", None)]
+
+
+def retype(engagement_id: str, *values: str) -> None:
+    """Delete the record's facility line and type ``values`` as facility lines."""
+
+    record = record_of(engagement_id)["record"]
+    record["reference"] = [p for p in record["reference"] if p["label"] != NAME]
+    record["reference"] += [{"label": NAME, "value": value} for value in values]
+    assert put(engagement_id, record).status_code == 200
+
+
+def test_a_deleted_facility_does_not_count_when_the_typed_lines_disagree(store: Any) -> None:
+    engagement_id = set_up(store, named("Toledo Plant"))
+    accept(engagement_id)
+    at_toledo = calculated(store, engagement_id)[0]
+    assert at_toledo > 0
+
+    retype(engagement_id, "Missoula Plant", "Toledo Plant")
+    accept(engagement_id)
+    nowhere, asked = calculated(store, engagement_id)
+    assert nowhere == 0 and "Unnamed facility" in asked[0]  # nor by the meter number, nor under the deleted name
+    assert facility_values() == []
+    assert calculated(store, engagement_id, chosen="F-T")[0] == pytest.approx(at_toledo)
+
+    read_again(store, named("Toledo Plant"))
+    assert calculated(store, engagement_id)[0] == 0
+
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+    accept_one = record_of(engagement_id)["record"]
+    accept_one["reference"] = [p for p in accept_one["reference"] if p["value"] != "Toledo Plant"]
+    assert put(engagement_id, accept_one).status_code == 200
+    accept(engagement_id)
+    placed, asked = calculated(store, engagement_id)
+    assert facility_values() == ["Missoula Plant"] and asked == [] and 0 < placed != pytest.approx(at_toledo)
+
+
+def test_disagreeing_lines_place_a_document_total_nowhere(store: Any) -> None:
+    items = []
+    for index, month in ((1, "04"), (2, "05")):
+        for one in named("Toledo Plant"):
+            name = one["field_name"]
+            value = f"2025-{month}-01" if name == "service_period_start" else \
+                f"2025-{month}-28" if name == "service_period_end" else one["normalized_value"]
+            items.append(item(name, value, one["unit"], record_index=index))
+    engagement_id = set_up(store, items)
+    retype(engagement_id, "Missoula Plant", "Toledo Plant")
+    accept(engagement_id)
+    value, asked = calculated(store, engagement_id)
+    assert value == 0 and "Unnamed facility" in asked[0]

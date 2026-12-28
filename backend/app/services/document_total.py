@@ -42,6 +42,7 @@ from backend.app.services.reviewed_evidence import (
     DocumentPlaces,
     Resolution,
     ReviewedRecord,
+    accepted_lines_disagree,
     group_reviewed_records,
     items_with_added,
     record_identity,
@@ -349,7 +350,8 @@ def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[
     pairs = [(dict(d["candidate_snapshot"]), Resolution(d, history=[d])) for d in total.values]
     fields = {f.name: f for f in (reviewed_field(item, resolved, with_history) for item, resolved in pairs)}
     record = ReviewedRecord(str(document.get("document_id")), document.get("file_name"), canonical_type_id, None, fields,
-                            basis_decided=total.basis_decided, holds_total=True, parts=parts)
+                            basis_decided=total.basis_decided, holds_total=True, parts=parts,
+                            facility_lines_disagree=accepted_lines_disagree(canonical_type_id, None, total.values))
     named = (record.for_placement("facility_name"), record.for_placement("service_address"))
     record.document_places = DocumentPlaces((named,) if any(named) else (), mobile=canonical_type_id == MOBILE)
     return Counted([record, *waiting], total, frozenset(r.record_index for r in records) - apart,
