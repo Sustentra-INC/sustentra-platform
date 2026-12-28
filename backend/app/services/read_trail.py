@@ -131,8 +131,8 @@ def match_records(old: Records, new: Records) -> dict[Any, Any]:
         identity = record_identity(key)
         if identity and len(old_named[identity]) == 1 and len(new_named.get(identity, ())) == 1:
             told[index] = named_now[new_named[identity][0]]
-        elif len(old) == 1 and len(new) == 1:
-            told[index] = next(iter(new))
+        elif len(old) == 1 and len(new) == 1 and not _disagree(was[index], now[next(iter(new))]):
+            told[index] = next(iter(new))  # unless the file now names another meter or account, for another period
         elif len(same := [j for j in new if j not in taken and _same_figures(old[index], new[j])]) == 1:
             told[index] = same[0]
     claimed = list(told.values())
