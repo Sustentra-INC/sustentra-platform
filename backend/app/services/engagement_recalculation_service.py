@@ -670,6 +670,20 @@ def record_key_of(record: ReviewedRecord) -> str:
     return f"{record.document_id}:{0 if record.record_index is None else record.record_index}"
 
 
+def company_dimension(inputs: RecalculationInputs, line_key: str | None) -> str | None:
+    """The dimension of the unit a line's company counts in (``company_units``, else its reported activity's unit),
+    None when neither names one Sustentra reads."""
+
+    unit = inputs.company_units.get(str(line_key)) or (inputs.reported_activity.get(str(line_key)) or {}).get("unit")
+    canonical = fuel_units.canonical_unit(str(unit)) if unit else None
+    if canonical is None:
+        return None
+    try:
+        return fuel_units.dimension_of(canonical)
+    except fuel_units.UnitError:
+        return None
+
+
 class EngagementRecalculationService:
     def __init__(self, upload_service: Any, pipeline_service: Any, review_service: Any,
                  reference: EmissionFactorReference | None = None) -> None:
@@ -2121,14 +2135,9 @@ class EngagementRecalculationService:
         for record in records:
             if not record.has_alternate:
                 continue
-            key = self._line_of(record)
-            unit = inputs.company_units.get(str(key)) or (inputs.reported_activity.get(str(key)) or {}).get("unit")
-            canonical = fuel_units.canonical_unit(str(unit)) if unit else None
-            if canonical is not None:
-                try:
-                    record.count_dimension(fuel_units.dimension_of(canonical))
-                except fuel_units.UnitError:
-                    continue
+            dimension = company_dimension(inputs, self._line_of(record))
+            if dimension is not None:
+                record.count_dimension(dimension)
 
     def _line_of(self, record: ReviewedRecord) -> str | None:
         filing = getattr(self, "_filing", None)

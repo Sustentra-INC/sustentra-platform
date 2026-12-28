@@ -17,6 +17,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
+from backend.app.services.document_record import turned_over
 from backend.tests.added_values_support import item
 
 DOC = "DOC-HL"
@@ -351,6 +352,12 @@ class Model:
             unit = first.unit if entry is None else str(entry.value)
         return value, unit
 
+    def turned(self) -> bool:
+        """One meter's own record with its second quantity counting has that one in the main box (PRO-131). A total is
+        added up with the counting quantity first."""
+
+        return not self.is_total() and bool(self.meters) and self.counting(self.meters[0]) == "second"
+
     def shown_second(self) -> bool:
         """Whether the first meter's own record holds its second quantity. One saved or accepted without it (it was turned
         down then) stays without it until something is decided on that value."""
@@ -470,6 +477,9 @@ def check(model: Model, driver: Driver, where: str) -> None:
     assert {k: sorted(v) for k, v in rows.items() if v} == {k: sorted(v) for k, v in wanted.items()}, \
         f"{where}: the Accepted values show {rows}, not {wanted}"
     value, unit = model.shown()
+    if not model.is_total():
+        assert shown["second_in_main"] == model.turned(), f"{where}: which quantity is in the main box"
+    shown["record"] = turned_over(shown["record"]) if model.turned() else shown["record"]
     pair = shown["record"]["quantity"]
     assert close(pair["number"], value) and (value is None or pair["unit"] == unit), f"{where}: shows {pair}, not {value} {unit}"
     if not model.is_total():
@@ -565,12 +575,14 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
     if move in ("save", "type"):
         shown = driver.show()
         record, (value, unit), has_second = shown["record"], model.shown(), model.shown_second()
+        turned = model.turned()
+        record = turned_over(record) if turned else record  # the model keeps each quantity where the read has it
         record["description"] = f"note {len(done)}"
         if move == "type":
             value, unit = rng.choice([155, 12.5, 100.1, 150.3]), unit or "MMBtu"
             record["quantity"] = {**record["quantity"], "number": value, "unit": unit}
         takes_back = model.total is not None or bool(model.replaceable())
-        status, body = driver.save(record, shown["version"])
+        status, body = driver.save(turned_over(record) if turned else record, shown["version"])
         if takes_back and lost:
             assert status == 503, (where, body)
             if fault == "after":

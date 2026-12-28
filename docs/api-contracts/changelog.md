@@ -1,5 +1,13 @@
 # Changelog
 
+## A bill's main quantity box holds the quantity that counts (28 Dec 2026, PRO-131)
+
+No migration, no new route. **No counted figure changes**, including records accepted earlier.
+
+- `GET/PUT .../documents/{id}/record` (and accept, undo-accept): on a bill with two quantities, `record.quantity` is the one that counts and `record.quantity_second` the other; they were the read's first and second. An edit of `quantity` now changes what counts. New `second_in_main`.
+- A record accepted earlier shows the same way. Where a reviewer had edited the box that did not count, the value stays on that quantity, now in the second box.
+- `GET /documents/{id}/extraction-result/latest` (and the engagement's review-state batch): a converted `alternate_quantity` item has `printed_unit` ("Therms"), so the page shows "1,037 Therms" as printed, not "103.7 MMBtu".
+
 ## A scope with nothing calculated has no figure; messages name where an input is (27 Dec 2026, PRO-130, V2)
 
 No migration, no new route.

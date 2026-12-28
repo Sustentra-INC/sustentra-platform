@@ -44,11 +44,11 @@ function boxText(v: ReviewValue, field: string | null, form: RecordForm): string
     case "transaction_date":
       return form.dateKind === "date" ? form.date : null;
     case "activity_unit":
-      return form.quantity.unit;
+      return (form.secondInMain ? form.second : form.quantity)?.unit ?? null;
     case "activity_quantity":
-      return form.quantity.number;
+      return (form.secondInMain ? form.second : form.quantity)?.number ?? null;
     case "alternate_quantity":
-      return form.second ? form.second.number : null;
+      return (form.secondInMain ? form.quantity : form.second)?.number ?? null;
     default:
       return field === null ? null : partText(field, form);
   }
@@ -162,6 +162,12 @@ export interface NoteSources {
   onChooseQuantity?: ChooseQuantity;
 }
 
+/** What the boxes hold of the read's first quantity and of its second, for the choice of which one counts. */
+function quantityTexts(form: RecordForm): Record<"primary" | "alternate", string> {
+  const [main, other] = [partText("quantity", form), partText("quantity_second", form)];
+  return form.secondInMain ? { primary: other, alternate: main } : { primary: main, alternate: other };
+}
+
 export function RecordNotes({
   form,
   fields,
@@ -210,7 +216,7 @@ export function RecordNotes({
     return (
       <>
         {list}
-        <QuantityToCount basis={basis} texts={{ primary: partText("quantity", form), alternate: partText("quantity_second", form) }} open={!accepted} onChoose={onChooseQuantity} />
+        <QuantityToCount basis={basis} texts={quantityTexts(form)} open={!accepted} onChoose={onChooseQuantity} />
       </>
     );
   };

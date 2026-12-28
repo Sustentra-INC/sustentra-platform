@@ -38,6 +38,8 @@ export interface RecordForm {
   dateLocation: RecordLocation | null;
   quantity: FormPair;
   second: FormPair | null;
+  /** The answer's `second_in_main`. */
+  secondInMain?: boolean;
   others: FormOther[];
   /** null: no description (the button that adds one shows). */
   description: string | null;
@@ -131,6 +133,9 @@ const SLOT_OF_FIELD: Record<string, string> = {
   distance: "distance",
 };
 
+/** The two quantities of a bill change places with what counts, so a box of one can print as either read. */
+const family = (slot: string) => (slot === "second" ? "quantity" : slot);
+
 /** The readings of the records the document's record holds. */
 export function readingsOfRecord(readings: ReviewValue[], answer: Pick<RecordAnswer, "other_records"> | null): ReviewValue[] {
   const others = new Set(answer?.other_records ?? []);
@@ -147,7 +152,7 @@ export function creditsOf(record: DocumentRecord, readings: ReviewValue[]): Set<
   for (const o of record.other_values) if (negative(o.number)) out.add(o.type);
   for (const v of readings) {
     const slot = SLOT_OF_FIELD[v.methodologyFieldId ?? ""];
-    if (slot && !v.missing && negative(v.value)) out.add(slot);
+    if (slot && !v.missing && negative(v.value)) (family(slot) === "quantity" ? ["quantity", "second"] : [slot]).forEach((s) => out.add(s));
   }
   return out;
 }
@@ -175,7 +180,7 @@ function grouped(number: string): string {
 function showPair(slot: string, pair: RecordPair, printed: PrintedPair[]): FormPair {
   const number = pair.number === null ? "" : String(pair.number);
   const unit = pair.unit ?? "";
-  const as = printed.find((p) => p.slot === slot && sameNumber(p.value, toNumber(number)) && sameWord(p.unit, unit));
+  const as = printed.find((p) => family(p.slot) === family(slot) && sameNumber(p.value, toNumber(number)) && sameWord(p.unit, unit));
   return { number: as?.number ?? (slot || unit ? grouped(number) : number), unit: as?.printedUnit ?? unit, numberLocation: pair.number_location, unitLocation: pair.unit_location };
 }
 
@@ -186,7 +191,7 @@ export function asPrinted(field: string, number: string, unit: string, readings:
 }
 
 function sendPair(slot: string, pair: FormPair, printed: PrintedPair[]): RecordPair {
-  const as = printed.find((p) => p.slot === slot && p.number === pair.number.trim() && p.printedUnit === pair.unit.trim());
+  const as = printed.find((p) => family(p.slot) === family(slot) && p.number === pair.number.trim() && p.printedUnit === pair.unit.trim());
   return {
     number: as ? as.value : pair.number.trim() || null,
     unit: as ? as.unit || null : pair.unit.trim() || null,
@@ -200,7 +205,7 @@ function sendPair(slot: string, pair: FormPair, printed: PrintedPair[]): RecordP
 const pairSlot = (type: OtherValueType) => (type === "other_value_unit" ? "" : type);
 
 /** `readings`: the values read from the document, for how it prints them. */
-export function toForm(record: DocumentRecord, readings: ReviewValue[]): RecordForm {
+export function toForm(record: DocumentRecord, readings: ReviewValue[], secondInMain?: boolean): RecordForm {
   const printed = printedPairs(readings);
   return {
     level2: record.fuel ?? "",
@@ -213,6 +218,7 @@ export function toForm(record: DocumentRecord, readings: ReviewValue[]): RecordF
     dateLocation: record.date_location,
     quantity: showPair("quantity", record.quantity, printed),
     second: record.quantity_second ? showPair("second", record.quantity_second, printed) : null,
+    ...(secondInMain ? { secondInMain: true } : {}),
     others: record.other_values.map((o) => ({
       ...(HAS_UNIT.has(o.type) ? showPair(pairSlot(o.type), o, printed) : emptyPair()),
       id: o.id,
@@ -364,12 +370,21 @@ export function changedParts(a: RecordForm, b: RecordForm): string[] {
 
 export const sameForm = (a: RecordForm, b: RecordForm) => changedParts(a, b).length === 0;
 
+function turnedLike(form: RecordForm, other: RecordForm): RecordForm {
+  if (Boolean(form.secondInMain) === Boolean(other.secondInMain)) return form;
+  const { secondInMain: _, ...rest } = form;
+  const first = form.quantity;
+  return { ...rest, quantity: form.second ?? emptyPair(), second: first.number || first.unit ? first : null, ...(other.secondInMain ? { secondInMain: true } : {}) };
+}
+
 /**
  * What happened on the server since (`before` to `theirs`) put under the reviewer's edits (`base` to `mine`). A part only
  * the server changed is taken from there; every other part stays as it is in the boxes. One both changed, and differently,
  * is in `conflicts`, and `form` holds the reviewer's.
  */
 export function mergeForms(base: RecordForm, mine: RecordForm, before: RecordForm, theirs: RecordForm): { form: RecordForm; conflicts: string[] } {
+  // What counts changed, so the two quantities changed places: an edit stays with the quantity it was made on.
+  [base, mine, before] = [base, mine, before].map((form) => turnedLike(form, theirs));
   const edited = new Set(changedParts(base, mine));
   const moved = new Set(changedParts(before, theirs));
   const conflicts = changedParts(mine, theirs).filter((k) => edited.has(k) && moved.has(k));
@@ -394,6 +409,7 @@ export function mergeForms(base: RecordForm, mine: RecordForm, before: RecordFor
       dateLocation: dates.dateLocation,
       quantity: take("quantity") ? theirs.quantity : mine.quantity,
       second: take("quantity_second") ? theirs.second : mine.second,
+      ...(theirs.secondInMain ? { secondInMain: true } : {}),
       others: list("other", mine.others, theirs.others),
       description: take("description") ? theirs.description : mine.description,
       references: list("ref", mine.references, theirs.references),

@@ -2045,7 +2045,7 @@ def test_a_decision_taken_back_in_block_1_does_not_refuse_the_accept(monkeypatch
 
 
 @pytest.mark.parametrize(("counts", "edit", "mmbtu"), [
-    ("alternate", None, 103.7), ("alternate", {"quantity_second": {"number": "104", "unit": "MMBtu"}}, 104.0),
+    ("alternate", None, 103.7), ("alternate", {"quantity": {"number": "104", "unit": "MMBtu"}}, 104.0),
     ("primary", None, None), ("primary", {"quantity": {"number": "1,040", "unit": "ccf"}}, None)])
 def test_each_quantity_of_a_bill_with_two_counts_as_it_is_shown(
         store: FakeStore, counts: str, edit: dict[str, Any] | None, mmbtu: float | None) -> None:
@@ -2055,8 +2055,9 @@ def test_each_quantity_of_a_bill_with_two_counts_as_it_is_shown(
     rows_of(store, engagement_id, [{**meter(1000, "GM-1", unit="ccf"), "alternate_quantity": (103.7, "MMBtu"),
                                     "quantity_basis": counts}])
     record = record_of(engagement_id)["record"]
-    assert (record["quantity"]["number"], record["quantity"]["unit"]) == (1000, "ccf")
-    assert (record["quantity_second"]["number"], record["quantity_second"]["unit"]) == (103.7, "MMBtu")
+    shown = [(1000, "ccf"), (103.7, "MMBtu")]  # the one that counts is the main box's (PRO-131)
+    assert [(record[n]["number"], record[n]["unit"]) for n in ("quantity", "quantity_second")] \
+        == (shown[::-1] if counts == "alternate" else shown)
     if edit:
         assert put(engagement_id, {**record, **edit}).status_code == 200
     accept(engagement_id)

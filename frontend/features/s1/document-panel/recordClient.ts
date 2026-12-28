@@ -79,6 +79,8 @@ export interface RecordFields {
 export interface RecordAnswer {
   document_id: string;
   record: DocumentRecord;
+  /** A bill with two quantities: the main box (`record.quantity`) holds the read's second one, the one that counts. */
+  second_in_main?: boolean;
   accepted: { by: string; at: string } | null;
   /** An Accept can be taken back: the record is accepted, or an earlier Accept that no longer holds is still kept. */
   can_undo_accept: boolean;

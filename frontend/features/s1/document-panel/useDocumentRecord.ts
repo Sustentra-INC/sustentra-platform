@@ -182,7 +182,7 @@ export function useDocumentRecord({
     model.current = { ...model.current, ...next };
     if (live.current) setM(model.current);
   }, []);
-  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer)), []);
+  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main), []);
   const invalidIn = useCallback(
     (form: RecordForm, answer: RecordAnswer) => invalidFields(form, creditsOf(answer.record, readingsOfRecord(outside.current.readings, answer))),
     []
@@ -199,7 +199,7 @@ export function useDocumentRecord({
       if (!now.accepted) return false;
       const read = readingsOfRecord(outside.current.readings, now);
       // Both written the server's way: "1,300" typed is the 1300 it keeps.
-      return sameForm(toForm(toRecord(saw, now.fields, read), read), toForm(now.record, read));
+      return sameForm(toForm(toRecord(saw, now.fields, read), read, now.second_in_main), toForm(now.record, read, now.second_in_main));
     },
     []
   );
