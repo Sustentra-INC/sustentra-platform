@@ -1,5 +1,11 @@
 # Changelog
 
+## Screens for Company-wide lines, and vehicle groups leave the screens (PRO-97, PRO-113, 28 Dec 2026)
+
+- Supporting documents: a "Company-wide" line is its own row (contractual instruments still sit under the instrument type). "New calculation line" offers Company-wide, the facilities or a typed name (`custom`, sent without `anchor_id`); biogenic, steam, heat and cooling offer the facilities only.
+- When the tree has `line_suggestion: {state: "ask"}`, a writer is asked once: Yes calls `.../evidence-lines/suggest`, Not now `.../suggest/dismiss`.
+- No screen adds, edits or removes vehicle groups any more. The API still accepts `recalculation.vehicle_groups`; groups already saved are sent back unchanged.
+
 ## Calculation line suggestions run (PRO-97, 27 Dec 2026)
 
 - New: `POST .../evidence-lines/suggest` and `.../evidence-lines/suggest/dismiss`; `GET .../evidence-tree` has `line_suggestion: {state: "ask"}` when there is something to ask (absent otherwise). See supporting-documents.md.
