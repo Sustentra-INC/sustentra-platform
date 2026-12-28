@@ -260,6 +260,7 @@ REMIT_LABELS: tuple[tuple[str, ...], ...] = (
 # single plant (the golden set's SC-03 and SC-05). Set False to leave such a document with no facility,
 # so it waits in Unassigned supporting evidence until a reviewer picks one.
 BILL_TO_NAME_IS_LAST_RESORT_FACILITY = True
+_BILL_NUMBER_LINE = re.compile(r"\s*(?:invoice|account)\b", re.IGNORECASE)
 ADDRESS_LABELS: tuple[tuple[str, ...], ...] = (
     ("service address", "service location", "premises address", "site address", "facility address",
      "delivery address", "delivered to", "deliver to", "ship to", "service at"),
@@ -3236,7 +3237,9 @@ class StationaryCombustionExtractor:
         under_heading = self._service_address_block(rows)
         if under_heading is not None and under_heading[1] is not None:
             return under_heading[1]
-        return (self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
+        return (self._find_labeled(rows, ADDRESS_LABELS,
+                                   # the column beside a "Service location" heading may hold the bill's own numbers
+                                   accept=lambda v: bool(re.search(r"\d", v)) and not _BILL_NUMBER_LINE.match(v),
                                    accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
                                    inline_gap=True) or self._service_block(rows)[1]
                 or self._point_address(rows))
