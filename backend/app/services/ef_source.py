@@ -440,6 +440,7 @@ def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
     return None
 
 
+AS_ENERGY = "Enter the quantity as energy (MMBtu)"
 HHV_HINT = "enter the fuel's heat content (HHV) on this line to use Eq. 2, or choose another factor source for this line."
 
 
@@ -450,7 +451,7 @@ def no_unit_factor_why(source_id: str, fuel: str, unit: str) -> str | None:
     if source_id == DEFAULT_SOURCE_ID or source_id not in SOURCE_IDS:
         return None
     why = str(availability(source_id, fuel, unit).why or "")
-    return why.split(" Enter the quantity", 1)[0] if HHV_HINT in why else None
+    return why.split(f" {AS_ENERGY}", 1)[0] if AS_ENERGY in why else None
 
 
 HHV_STREAM = "input|hhv|recomputed"
@@ -505,11 +506,14 @@ def hhv_is_anothers(run: tuple[str, ...], records: Mapping[str, Mapping[str, Any
 
 def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:
     """G2: on a line several parts of which need a heat content none can be entered (the line has one, ``heat_run``), so the
-    open item for a per-MMBtu-only source says to move the bills in that unit to their own line first."""
+    open item for a per-MMBtu-only source says to move the bills in that unit to their own line first. Where no heat
+    content can be entered there either (``availability``), the move is for the rest of the line, which then calculates."""
 
+    units = plain_unit(printed) or "that unit"
+    if why.endswith(f"{AS_ENERGY}."):
+        return f"{why[:-1]}, or move the {units} bills of {fuel} to their own calculation line."
     if HHV_HINT not in why:
         return why
-    units = printed or "that unit"
     return why.replace(HHV_HINT, (f"move the {units} bills of {fuel} to their own calculation line and enter the fuel's "
                                   "heat content (HHV) there to use Eq. 2, or choose another factor source for this "
                                   "line."))
@@ -556,9 +560,11 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
                 return Availability(False, "hhv", wrong)
             return Availability(True, basis="per_energy_eq2")
         if not per_unit:
+            # with no EPA heat content in this unit none can be entered (``heat_run``), and no other source has a factor
+            # for it either: only what the reviewer can do is said
+            todo = f"{AS_ENERGY}, {HHV_HINT}" if hhv_range(fuel, unit) is not None else f"{AS_ENERGY}."
             return Availability(False, "unit", (
-                f"{name} has no per-{_unit_name(unit)} factor for {fuel}: it publishes per-MMBtu factors only. "
-                f"Enter the quantity as energy (MMBtu), {HHV_HINT}"))
+                f"{name} has no per-{_unit_name(unit)} factor for {fuel}: it publishes per-MMBtu factors only. {todo}"))
         epa_unit = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"}.get(str(per_unit.get("unit")))
         if epa_unit is None or fuel_units.dimension_of(epa_unit) != dimension:
             return Availability(False, "unit", (

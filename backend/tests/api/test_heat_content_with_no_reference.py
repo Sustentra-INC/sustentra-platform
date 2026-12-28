@@ -29,9 +29,14 @@ def test_a_heat_content_that_cannot_be_checked_is_refused(subpart_c: FakeStore, 
     with TestClient(app) as client:
         key = stationary(client, "distillate")["key"]
         before = _served(client)
+        printed = unit.replace("_", " ")
         line, shown, scope1 = before
         assert scope1 is None and line["results"]["total_co2e_t"] is None
-        assert "has no per-short ton factor for Distillate Fuel Oil No. 2" in shown["trace"]["blocking"][0]["message"]
+        assert [b["message"] for b in shown["trace"]["blocking"]] == [
+            f"{OIL} in {printed}: {NO_FACTOR}, or move the {printed} bills of {OIL} to their own calculation line."
+            if beside else f"{NO_FACTOR}."]
+        asked = [i["message"] for i in client.get(LINES).json()["needs_input"] if i["kind"] == "ef_source_choice"]
+        assert asked and all("heat content" not in m and "short_ton" not in m for m in asked)
 
         refused = _enter(client, key, 38, "MMBtu/short_ton")
         assert refused.status_code in (404, 409), refused.text
@@ -72,6 +77,9 @@ def test_one_saved_before_can_be_taken_back_but_not_changed(subpart_c: FakeStore
         assert scope1 is None and line["results"]["total_co2e_t"] is None and "hhv" not in shown["trace"]["inputs"]
 
 
+# what the line says to do is what can be done: no heat content to enter, and no other source has a factor for it
+NO_FACTOR = ("40 CFR Part 98 Subpart C (Tables C-1 and C-2) has no per-short ton factor for Distillate Fuel Oil No. 2: it "
+             "publishes per-MMBtu factors only. Enter the quantity as energy (MMBtu)")
 WHY = "Not applied: no reference heat content for Distillate Fuel Oil No. 2 per short ton to check {} against."
 
 
@@ -79,3 +87,17 @@ def test_the_part_a_heat_content_is_offered_for_has_one_to_check_it_against() ->
     assert ef_source.heat_run(CFR, [(OIL, "short_ton")], None) is None
     assert ef_source.heat_run(CFR, [(OIL, "short_ton"), (OIL, "MMBtu")], None) is None
     assert ef_source.heat_run(CFR, [(OIL, "gal"), (OIL, "MMBtu")], None) == (OIL, "gal")
+
+
+def test_no_other_source_has_a_factor_where_none_can_be_entered() -> None:
+    """Why that message no longer says to choose another source: true of every fuel and unit it is shown for."""
+
+    seen = 0
+    for source in ef_source.SOURCE_IDS:
+        for key in ef_source.emission_factor_source(source).stationary_fuel_keys():
+            fuel = ef_source.emission_factor_source(source).stationary_fuel_by_key(key)["fuel_type"]
+            for unit in ("gal", "scf", "short_ton"):
+                if ef_source.no_unit_factor_why(source, fuel, unit) and ef_source.hhv_range(fuel, unit) is None:
+                    seen += 1
+                    assert not [s for s in ef_source.SOURCE_IDS if ef_source.availability(s, fuel, unit).available]
+    assert seen

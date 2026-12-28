@@ -622,7 +622,7 @@ class _Builder:
             except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError) as exc:
                 flags.add("calculation_failed")  # the line stays, with what could be calculated
                 printed = ", ".join(sorted({c.unit for c in mine}))
-                where = f"{sub[0]} in {printed or sub[-1]}" if len(sub) > 1 else "This line"
+                where = f"{sub[0]} in {ef_source.plain_unit(printed or sub[-1])}" if len(sub) > 1 else "This line"
                 why = f"{where} could not be calculated and is not in the line's total."
                 missing: str | None = None
                 if family == "stationary" and source != DEFAULT_SOURCE_ID:
