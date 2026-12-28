@@ -61,13 +61,10 @@ describe("a document opened with no values", () => {
         values={manufacturerValues}
         onValuesChange={vi.fn()}
         initialDocumentId={meter.documentId}
-        initialDocumentName={meter.filename}
-        initialNodeKey={`F:${meter.facilityId}|T:${meter.detectedType}`}
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
       />
     );
-    expect(screen.getByRole("status").textContent).toContain("No values were read from kent_meter_mar.jpg");
+    expect(screen.getByRole("status").textContent).toContain("No values were read from this document");
     expect(container.querySelector(".s1-xr-card.is-sel")).toBeNull();
   });
 });

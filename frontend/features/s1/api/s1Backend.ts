@@ -68,6 +68,8 @@ export interface BackendReviewDecision {
   added_record?: string | null;
   /** The record's number to show. */
   record_index_now?: number | null;
+  /** On the document's accepted total (PRO-124): a record of its own, not a value that was read. */
+  document_total?: boolean;
   /** True only for the latest decision that applies to its candidate (a taking back or a re-read leaves it false). */
   live?: boolean;
   candidate_snapshot?: BackendExtractionCandidateLike | null;
@@ -114,7 +116,8 @@ export function fieldsFromExtraction(
   const latestReviewByCandidate = new Map<string, BackendReviewDecision>();
   for (const review of reviews) {
     // A taking back is a marker, not a decision; a decision that is not live (replaced, taken back) draws nothing.
-    if (review.decision === "retracted" || review.live === false) continue;
+    // The accepted total's decisions are the record's (document-panel), never a card's.
+    if (review.decision === "retracted" || review.live === false || review.document_total) continue;
     // A decision the re-read left on no value stays in the history only: it decides nothing here.
     const target = review.applies_to_candidate_id === undefined ? review.candidate_id : review.applies_to_candidate_id;
     if (target) latestReviewByCandidate.set(target, review);
@@ -160,7 +163,7 @@ export function fieldsFromExtraction(
 export function handAddedFields(reviews: BackendReviewDecision[], canonicalTypeId: string | null): ExtractedField[] {
   const out: ExtractedField[] = [];
   for (const review of reviews) {
-    if (review.decision === "retracted" || !review.live || !review.reviewer_entered || !review.added_by_reviewer) continue;
+    if (review.decision === "retracted" || review.document_total || !review.live || !review.reviewer_entered || !review.added_by_reviewer) continue;
     const snapshot = review.candidate_snapshot;
     if (!snapshot || review.reviewed_value === null || review.reviewed_value === undefined) continue;
     const base = mapBackendCandidateToExtractedField({ ...snapshot, candidate_id: review.candidate_id }, canonicalTypeId);

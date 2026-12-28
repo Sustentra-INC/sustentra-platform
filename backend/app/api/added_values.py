@@ -580,7 +580,8 @@ def _refuse_if_filed_in_summary_block(place: Place | None, document: dict[str, A
                for n, e in enumerate(entries)]
     records = tree_api._service().summary_block_records(place.engagement, document, results, [*decisions, *planned],
                                                         place.decision)
-    saving = {str(e["candidate"]["candidate_id"]) for e in entries}
+    # a decision taken back is not saved there: its candidate may have moved to Block 1 with a re-read
+    saving = {str(e["candidate"]["candidate_id"]) for e in entries if e["decision"] != "retracted"}
     if any(v.candidate_id in saving for r in records for f in r.fields.values() for v in f.each()):
         raise _refuse(409, "reference_document")
 

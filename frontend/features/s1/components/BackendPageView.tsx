@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Dropdown } from "./Dropdown";
 import type { AddedEntry } from "./ExtractionReview";
 
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark, ReviewSpan } from "../types/review";
-import { markName, markState } from "../utils/markState";
+import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
 
 /**
@@ -30,6 +30,8 @@ export function BackendPageView({
   highlighting = false,
   onAddValue,
   fields,
+  goTo,
+  overlay,
 }: {
   documentId: string;
   span: ReviewSpan | null;
@@ -47,12 +49,24 @@ export function BackendPageView({
   onAddValue?: (entry: AddedEntry) => Promise<void> | void;
   /** The fields of the document's type the figure can be saved as. */
   fields?: { fieldName: string; label: string; hasValue?: boolean }[];
+  /** A new object turns to its page (when it names one) and brings the selected highlight into view, keeping the zoom. */
+  goTo?: { page: number | null } | null;
+  /** Drawn over the page image and its highlights: the text a reviewer can select. */
+  overlay?: (page: number) => ReactNode;
 }) {
   const [pages, setPages] = useState<number | null>(null);
   const [page, setPage] = useState(span?.page ?? openPage ?? 1);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(0);
   const mark = useRef<HTMLElement | null>(null);
+  const [went, setWent] = useState(goTo);
+  if (went !== goTo) {
+    setWent(goTo);
+    if (goTo?.page) setPage(goTo.page);
+  }
+  useEffect(() => {
+    if (goTo) mark.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
+  }, [goTo]);
   const sheet = useRef<HTMLDivElement>(null);
   // The box being drawn, then the box drawn, as fractions of the page image.
   const [drag, setDrag] = useState<{ x: number; y: number; x2: number; y2: number } | null>(null);
@@ -222,7 +236,7 @@ export function BackendPageView({
                 key={first.id}
                 ref={selected ? keepMark : undefined}
                 type="button"
-                className={`s1-pv__box s1-pv__box--${markState(group)}${selected ? " is-sel" : ""}`}
+                className={`s1-pv__box s1-pv__box--${isReferenceMark(group) ? "reference" : markState(group)}${selected ? " is-sel" : ""}`}
                 style={place(first.span)}
                 title={name}
                 aria-label={`Select ${name}`}
@@ -231,6 +245,7 @@ export function BackendPageView({
               />
             );
           })}
+          {overlay?.(page)}
           {drawing ? (
             <div
               className="s1-pv__draw"
@@ -268,7 +283,7 @@ export function BackendPageView({
           ) : null}
         </div>
       </div>
-      {!span && !pageNote ? <p className="s1-muted s1-pv__note">The value&rsquo;s position was not recorded; check it on the page.</p> : null}
+      {!span && !pageNote && !selectedMarkIds ? <p className="s1-muted s1-pv__note">The value&rsquo;s position was not recorded; check it on the page.</p> : null}
     </div>
   );
 }

@@ -1,0 +1,140 @@
+/* The document view: a panel from the right with the document and its record (PRO-100 to PRO-103).
+   Structure from Claire's "document review" sheet and mockup; values are the design tokens only. */
+
+.s1-dp {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 70; box-sizing: border-box;
+  width: min(max(var(--dp-w), var(--dp-w-min)), 100vw);
+  display: flex; flex-direction: column; background: var(--sf-page); box-shadow: var(--shadow-modal);
+  transition: transform 0.28s var(--ease-out);
+}
+@starting-style { .s1-dp { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .s1-dp { transition: none; } }
+
+.s1-dp-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); background: var(--sf-card); border-bottom: var(--border-hairline);
+}
+.s1-dp-head h2 { margin: 0; min-width: 0; font-size: var(--text-md); font-weight: var(--weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s1-dp-head h2:focus { outline: none; }
+.s1-dp-head .s1-button { flex: none; }
+
+.s1-dp-lines { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4) 0; }
+.s1-dp-lines__pick { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.s1-dp-lines__one { font-size: var(--text-base); color: var(--ink-2); }
+.s1-dp-problem { margin: var(--sp-4); }
+
+/* The document and the boxes scroll on their own, so Accept stays in reach on a long document. */
+.s1-dp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--dp-card-w); gap: var(--sp-4); padding: var(--sp-4); }
+.s1-dp-source { min-width: 0; min-height: 0; overflow: auto; }
+.s1-dp-source .s1-pv__bar { position: sticky; top: 0; z-index: 2; padding-bottom: var(--sp-2); background: var(--sf-page); }
+
+/* Text laid over the page picture: see-through, selectable. */
+.s1-dp-text { position: absolute; inset: 0; overflow: hidden; container-type: size; cursor: crosshair; touch-action: none; user-select: none; }
+.s1-dp-word { position: absolute; line-height: 1; white-space: pre; color: transparent; transform-origin: 0 0; cursor: text; user-select: text; font-family: var(--font-sans); }
+.s1-dp-word::selection { background: var(--hl-selected-pulse); }
+.s1-dp-content .s1-cv__mark { user-select: text; }
+
+/* Reference information on the document: a grey dashed underline, no fill. */
+.s1-pv__box.s1-pv__box--reference, .s1-cv__mark.s1-cv__mark--reference { background: transparent; box-shadow: none; border-bottom: 0.125rem dashed var(--hl-reference-line); border-radius: 0; }
+.s1-pv__box.s1-pv__box--reference:hover, .s1-cv__mark.s1-cv__mark--reference:hover { background: var(--hl-requested); }
+.s1-pv__box.s1-pv__box--reference.is-sel, .s1-cv__mark.s1-cv__mark--reference.s1-cv__mark--selected { box-shadow: 0 0 0 0.15rem var(--accent-solid); }
+
+/* The boxes. */
+.s1-dp-card {
+  box-sizing: border-box; min-height: 0; overflow-y: auto; scroll-padding: calc(var(--sp-7) + var(--sp-5)) 0 var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3);
+  padding: 0 var(--sp-3) var(--sp-3); background: var(--sf-card); border: 0.125rem solid var(--dot-warning); border-radius: var(--r-card);
+}
+.s1-dp-card.is-accepted { border-color: var(--dot-success); }
+.s1-dp-card__top { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) 0 var(--sp-1); background: var(--sf-card); }
+.s1-dp-card__actions { display: flex; align-items: center; gap: var(--sp-2); }
+.s1-dp-card__gap { flex: 1; }
+.s1-dp-card__actions .s1-button { padding: 0 var(--sp-3); }
+.s1-dp-card__actions .s1-button--icon { flex: none; padding: 0; font-size: var(--text-title); }
+.s1-dp-stamp { margin: 0; text-align: right; font-size: var(--text-xs); color: var(--ink-3); }
+.s1-dp-card .s1-field-error { margin: 0; }
+
+.s1-dp-notice { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--state-open-bg); color: var(--ink); font-size: var(--text-sm); }
+.s1-dp-notice p { margin: 0; overflow-wrap: anywhere; }
+.s1-dp-notice__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+
+.s1-dp-box { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); border: var(--border-hairline); border-radius: var(--r-card-sm); background: var(--sf-sunken); }
+.s1-dp-box--record { background: color-mix(in srgb, var(--hl-to-review) 16%, var(--sf-card)); border-color: var(--hl-to-review); }
+.s1-dp-box h3 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-strong); }
+
+.s1-dp-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; }
+.s1-dp-field > * { grid-column: 1 / -1; min-width: 0; }
+.s1-dp-field > .s1-dp-field__head:has(~ .s1-dp-del) { grid-column: 1; }
+/* Beside the label, yet after the boxes for the keyboard. */
+.s1-dp-field > .s1-dp-del { grid-area: 1 / 2; }
+.s1-dp-field__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: var(--icon-btn-quiet-size); }
+.s1-dp-label { font-size: var(--text-sm); color: var(--ink-3); overflow-wrap: anywhere; }
+.s1-dp-boxwrap { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; flex: 1; }
+.s1-dp-input.s1-input { height: var(--button-h); padding: 0 var(--sp-2); border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
+/* Red and thicker: not by colour alone. */
+.s1-dp-input.s1-input.is-wrong, .s1-dp-field.is-sel .s1-dp-input.s1-input.is-wrong, .s1-dp-input.s1-input.is-wrong:focus { border: 0.125rem solid var(--dot-danger); }
+.s1-dp-textarea.s1-textarea { min-height: 0; padding: var(--sp-2); border-radius: var(--r-sm); font-size: var(--text-md); resize: vertical; }
+
+.s1-dp-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+.s1-dp-boxwrap--number .s1-dp-input.s1-input { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.s1-dp-boxwrap--unit .s1-dp-input.s1-input { border-top-left-radius: 0; border-bottom-left-radius: 0; background: var(--sf-sunken); }
+.s1-dp-boxwrap--unit .s1-dp-input.s1-input:not(.is-wrong) { border-left: 0; }
+.s1-dp-dates { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--sp-2); align-items: start; }
+.s1-dp-dates__to { font-size: var(--text-sm); color: var(--ink-3); line-height: var(--button-h); }
+
+.s1-dp-seg { display: inline-flex; flex: none; border: var(--border-strong); border-radius: var(--r-sm); overflow: hidden; }
+.s1-dp-seg__opt { padding: var(--sp-1) var(--sp-2-5); border: 0; background: var(--sf-card); color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; }
+.s1-dp-seg__opt[aria-pressed="true"] { background: var(--accent-solid); color: var(--on-brand); }
+.s1-dp-seg__opt:focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--focus-offset) * -1); }
+
+/* Delete shows on hover, and to the keyboard; always where there is no hover. */
+.s1-dp-del {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--icon-btn-quiet-size); height: var(--icon-btn-quiet-size);
+  padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-2); font-size: var(--text-title); line-height: 1; cursor: pointer; opacity: 0;
+}
+.s1-dp-del:hover { background: var(--sf-inset); color: var(--ink); }
+.s1-dp-del:focus-visible { opacity: 1; outline: var(--focus-ring); }
+.s1-dp-field:hover .s1-dp-del, .s1-dp-field:focus-within .s1-dp-del { opacity: 1; }
+@media (hover: none) { .s1-dp-del { opacity: 1; } }
+
+.s1-dp-add {
+  min-height: var(--button-h); padding: var(--sp-1) var(--sp-3); border: var(--border-dashed); border-radius: var(--r-sm); background: transparent;
+  color: var(--accent); font-size: var(--text-base); font-weight: var(--weight-medium); text-align: left; cursor: pointer;
+}
+.s1-dp-add:hover { background: var(--accent-softer); }
+.s1-dp-add:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-dp-add--plain { min-height: var(--button-h-sm); padding: 0; border: 0; align-self: flex-start; }
+.s1-dp-add--plain:hover { background: transparent; text-decoration: underline; }
+
+/* What the read says about a value, quietly under its box. */
+.s1-dp-notes { font-size: var(--text-sm); line-height: var(--leading-body); overflow-wrap: anywhere; }
+.s1-dp-notes ul { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.s1-dp-notes .s1-ws-factabs { margin-top: var(--sp-1); }
+/* Quiet: the state's dot and words, lined up with the text around them, with no pill behind. */
+.s1-dp-notes .s1-state { padding: 0; background: none; }
+.s1-dp-note__words::first-letter { text-transform: uppercase; }
+
+/* The field whose highlight is circled on the document. */
+.s1-dp-field.is-sel .s1-dp-input { border-color: var(--accent-solid); }
+
+/* The toolbar over selected text. */
+.s1-dp-sel { position: fixed; z-index: 80; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--r-sm); background: var(--ink); box-shadow: var(--shadow-pop); white-space: nowrap; }
+.s1-dp-sel__top, .s1-dp-sel__row { position: relative; }
+/* Placed on the screen from its own size (SelectionToolbar.tsx); a long label wraps and a long list scrolls. */
+.s1-dp-sel__menu {
+  position: fixed; box-sizing: border-box; display: flex; flex-direction: column; max-width: min(var(--menu-max-width), calc(100vw - var(--sp-4))); padding: var(--sp-1);
+  overflow-y: auto; overscroll-behavior: contain; border-radius: var(--r-sm); background: var(--ink); box-shadow: var(--shadow-pop); white-space: normal; overflow-wrap: anywhere;
+}
+.s1-dp-sel__menu[data-menu] { min-width: var(--menu-min-width); }
+.s1-dp-sel__item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); width: 100%; padding: var(--sp-1-5) var(--sp-2);
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--on-brand); font-size: var(--text-sm); text-align: left; cursor: pointer;
+}
+.s1-dp-sel__item:hover, .s1-dp-sel__item[aria-expanded="true"] { background: var(--ink-2); }
+.s1-dp-sel__item:focus-visible { outline: 0.125rem solid var(--on-brand); outline-offset: calc(var(--focus-offset) * -1); }
+.s1-dp-sel__group { display: block; padding: var(--sp-1-5) var(--sp-2) var(--sp-half); font-size: var(--text-xs); font-weight: var(--weight-strong); letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-brand-muted); }
+.s1-dp-sel__key { flex: none; width: var(--sp-2-5); height: var(--sp-2-5); border-radius: var(--sp-half); background: var(--hl-to-review-hover); }
+.s1-dp-sel__key--reference { width: var(--sp-3); height: 0; border-radius: 0; background: none; border-bottom: 0.125rem dashed var(--on-brand-muted); }
+
+/* The value counts of today's review, narrower here than on a full page: no label is cut. */
+.s1-dp .s1-xr-filters { gap: var(--sp-1); }
+.s1-dp .s1-xr-filter { padding-inline: var(--sp-1); align-items: center; }

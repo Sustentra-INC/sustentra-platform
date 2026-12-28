@@ -38,6 +38,8 @@ export interface PageMark {
   /** What the value is, for the box's tooltip and screen readers. */
   label: string;
   reviewState: ValueReviewState;
+  /** Reference information has a dashed underline in place of the fill of a value. */
+  kind?: "record" | "reference";
 }
 
 /** Normalized 0..1 rectangle over the rendered page — ready for real geometry. */
@@ -124,6 +126,9 @@ export interface ReviewValue {
   warnings?: string[];
   /** The document was re-read and an earlier decision on this value no longer applies (the card is to review). */
   rereadChanged?: boolean;
+  /** Backend values: the document's record leaves this value out (it has no box there, or the reviewer took it out of the
+   *  record they accepted), so it is no value to review and no count holds it. */
+  outsideRecord?: "no_place" | "taken_out";
   /** A correction or rejection carried over a re-read although the extracted value changed. */
   valueChangedSinceReview?: boolean;
   /**

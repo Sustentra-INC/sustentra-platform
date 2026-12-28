@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FacilitiesEditor } from "../components/FacilitiesEditor";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -16,6 +16,9 @@ import {
   sharedNumbers,
   splitPasted,
 } from "../utils/facilityNumbers";
+
+/** The numbers are hidden (SHOW_FACILITY_ADDRESS_AND_NUMBERS): their fields still work when they are shown. */
+vi.mock("../constants/features", async (original) => ({ ...(await original<typeof import("../constants/features")>()), SHOW_FACILITY_ADDRESS_AND_NUMBERS: true }));
 
 /** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {
@@ -112,6 +115,14 @@ describe("facility numbers: matching", () => {
   it("changes nothing for an old facility with no numbers", () => {
     expect(matchByIdentifier("4417-2290-31", "E-1", [KC, STL]).facility).toBeNull();
     expect(sharedNumbers([KC, STL])).toEqual([]);
+  });
+
+  it("finds a shared number however it is spaced, in a list of 500 facilities, without comparing every pair", () => {
+    const list = Array.from({ length: 500 }, (_, i) => ({ ...KC, facilityId: `F${i}`, accountNumbers: Array.from({ length: 6 }, (_, n) => `4417-${i}-${n}00`) }));
+    list[499].accountNumbers = ["4417 0 000", "44170100"];
+    const started = performance.now();
+    expect(sharedNumbers(list).map((s) => [s.value, s.facilityIds])).toEqual([["4417-0-000", ["F0", "F499"]], ["4417-0-100", ["F0", "F499"]]]);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });
 

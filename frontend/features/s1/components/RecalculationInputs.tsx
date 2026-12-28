@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { gwpLabel, leftOutMessage, reportedSourceWords, type Recalculation, type RecalculationReference, type ReportedSource } from "../api/recalculation";
 import type { RecalculationCertificate, RecalculationSettings } from "../types";
+import { facilitySavedAs, facilityShown } from "../utils/facilityInputs";
 import { Dropdown } from "./Dropdown";
 import { FindingLine, FoldedList } from "./FindingLine";
 import { draftProblem, draftsFrom, settingsFrom, VehicleGroupsFieldset, withSavedIds, type VehicleGroupDraft } from "./VehicleGroupsFieldset";
@@ -80,7 +81,7 @@ export function RecalculationInputs({
   const facilities = Array.from(
     new Set([
       ...asks.filter((a) => a.kind === "grid_region").map((a) => a.key),
-      ...(result.categories.purchased_electricity_location_based?.lines.map((l) => l.key) ?? []),
+      ...(result.categories.purchased_electricity_location_based?.lines.map((l) => facilitySavedAs(result, l.key)) ?? []),
       ...Object.keys(draft.grid_regions ?? {}),
     ])
   );
@@ -218,11 +219,11 @@ export function RecalculationInputs({
                   return (
                     <label key={facility} className="s1-rc__field">
                       <span>
-                        {facility}
+                        {facilityShown(result, facility)}
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <Dropdown
-                        ariaLabel={`Grid region: ${facility}`}
+                        ariaLabel={`Grid region: ${facilityShown(result, facility)}`}
                         value={draft.grid_regions?.[facility] ?? ""}
                         onChange={(next) => setRegion(facility, next)}
                         options={[{ value: "", label: "Choose a subregion" }, ...choices.map((r) => ({ value: r.egrid_subregion, label: `${r.egrid_subregion} · ${r.name}` }))]}
@@ -305,7 +306,7 @@ export function RecalculationInputs({
                   return (
                     <label key={site} className="s1-rc__field">
                       <span>
-                        {site}
+                        {facilityShown(result, site)}
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <input

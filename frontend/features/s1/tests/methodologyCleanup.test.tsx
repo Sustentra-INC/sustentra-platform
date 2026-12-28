@@ -223,7 +223,7 @@ describe("Methodology review after the staging cleanup", () => {
     await waitFor(() => expect(calls().some(([path]) => String(path) === `${BASE}/gas%3Aco2/revert`)).toBe(true));
   });
 
-  it("keeps the facility list in the boundary box, every field editable, with its save state", async () => {
+  it("keeps the facility list in the boundary box, its name and grid region editable and the rest kept but not shown, with its save state", async () => {
     const onChange = vi.fn();
     const save = { state: "error", savedAt: null, problems: { facilities: "the server refused the address." }, message: null, onSaveNow: vi.fn(), canRetry: false } as never;
     await open(fixture(), { facilities: { engagement: facilityEngagement, onChange, gridRegions: [{ code: "NWPP", name: "WECC Northwest" }], save } });
@@ -231,29 +231,10 @@ describe("Methodology review after the staging cleanup", () => {
     expect(within(boundary).getByText("Facilities in the organizational boundary")).toBeTruthy();
     expect(within(boundary).getByText("Not saved: the server refused the address.")).toBeTruthy();
     fireEvent.change(within(boundary).getByRole("textbox", { name: "Facility name" }), { target: { value: "Boise Plant" } });
-    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ facilities: [expect.objectContaining({ name: "Boise Plant" })] }));
-    expect(within(boundary).getByRole("textbox", { name: "Street address" })).toBeTruthy();
-    expect(within(boundary).getByRole("button", { name: /Grid region|NWPP/ })).toBeTruthy();
-    expect(within(boundary).getByLabelText("Add account number")).toBeTruthy();
-    expect(within(boundary).getByLabelText("Add meter number")).toBeTruthy();
-  });
-
-  it("keeps the Entities table, with the facilities of each entity edited in the row", async () => {
-    const data = fixture();
-    data.boxes = (data.boxes as { box: string; field_ids: string[]; row_groups?: string[] }[]).map((b) => (b.box === "boundary" ? { ...b, field_ids: [...b.field_ids, "entity:1"], row_groups: ["entities"] } : b));
-    (data as { row_groups: string[] }).row_groups = ["entities"];
-    (data.catalog as unknown[]).push({ ...def, field_id: "entity:1", group: "boundary", box: "boundary", label: "Entity row", kind: "entity", userAdded: true, user_added: true, allowed: { operational_control: [] }, parts: [{ key: "name", label: "Name", kind: "text" }, { key: "facilities", label: "Facilities", kind: "list" }] });
-    (data.fields as unknown[]).push({ field_id: "entity:1", user_added: true, suggestion: null, decision: { status: "accepted", value: { name: "Acme Cold", facilities: ["Boise Depot"], equity_share_pct: 51, included: "Yes" }, by, at: "2026-11-02T10:00:00Z" }, history: [] });
-    await open(data);
-    const boundary = card("Organizational boundary");
-    expect(within(boundary).getByRole("columnheader", { name: "Equity %" })).toBeTruthy();
-    expect(within(boundary).queryByRole("columnheader", { name: /Review/ })).toBeNull();
-    const facilities = within(boundary).getByRole("textbox", { name: "Facilities: Entity row" }) as HTMLInputElement;
-    expect(facilities.value).toBe("Boise Depot");
-    fireEvent.change(facilities, { target: { value: "Boise Depot, Fresno DC" } });
-    fireEvent.blur(facilities);
-    await waitFor(() => expect(calls().some(([path]) => String(path) === `${BASE}/entity%3A1/edit`)).toBe(true));
-    const sent = calls().find(([path]) => String(path) === `${BASE}/entity%3A1/edit`)![1] as { body: { value: { facilities: string[] } } };
-    expect(sent.body.value.facilities).toEqual(["Boise Depot", "Fresno DC"]);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ facilities: [{ ...facilityEngagement.facilities[0], name: "Boise Plant" }] }));
+    expect(within(boundary).getByRole("button", { name: /Grid region/ }).textContent).toBe("NWPP · WECC Northwest");
+    expect(within(boundary).queryByRole("textbox", { name: "Street address" })).toBeNull();
+    expect(within(boundary).queryByLabelText("Add account number")).toBeNull();
+    expect(within(boundary).queryByLabelText("Add meter number")).toBeNull();
   });
 });

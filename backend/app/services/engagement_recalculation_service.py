@@ -26,7 +26,7 @@ import logging
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -57,6 +57,7 @@ from backend.app.services.halt_text import document_halt
 from backend.app.services import document_total as dt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
+from backend.app.services.calc_trace import electricity as electricity_trace
 from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source, ef_sources_used, scope2_source
@@ -65,6 +66,7 @@ from backend.app.services.company_column import company_side
 from backend.app.services.methodology_gwp import GwpChoice, no_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
+from backend.app.services import facility_choices
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
 from backend.app.services.calculation_lines import GROUP_ID, LINE_KEY, facility_anchor_id
 from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported: callers import them here
@@ -90,6 +92,7 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     superseded_ids,
     to_date as _date,
     to_number as _number,
+    with_address,
 )
 from backend.app.services.facility_identifiers import clean_account, validate_numbers
 from backend.app.services.refrigerant_extractor import DISPOSAL, INSTALLATION, service_type_of
@@ -143,6 +146,19 @@ def not_on_a_line_hint(reason: str, count: int) -> str:
     one = count == 1
     return NOT_ON_A_LINE_HINT[reason].format(it="it" if one else "them", them="it" if one else "them",
                                              its="its" if one else "their")
+
+
+def _why_not_on_a_line(reason: str, names: Sequence[str] | None) -> str:
+    """Why, with the names behind it: "Reno Depot is not in Setup"."""
+
+    said = [n if len(n) <= 80 else f"{n[:79].rstrip()}…" for n in names or [] if n]
+    if not said:
+        return NOT_ON_A_LINE_WHY[reason]
+    more = f" and {len(said) - 5} more" if len(said) > 5 else ""
+    if reason == "facility_not_in_setup" and "" not in (names or []):  # each of the records gives a name
+        listed = ", ".join(said[:5]) + more if more else " and ".join([", ".join(said[:-1]), said[-1]] if said[1:] else said)
+        return f"{listed} {'is' if len(said) == 1 else 'are'} not in Setup"
+    return f"{NOT_ON_A_LINE_WHY[reason]} ({', '.join(said[:5])}{more})"
 
 
 THERMAL_SOURCE = {"steam": "purchased_steam", "hot_water": "purchased_heating", "chilled_water": "purchased_cooling"}
@@ -292,7 +308,8 @@ class RecalculationInputs:
     # BE-11e: each scope's emission factor source(s), from the Methodology review (``ef_source.scope_choice``)
     ef_choice: dict[str, dict[str, Any]] = field(default_factory=ef_source.no_choice)
     refrigerant_gwp_set: str | None = None  # Q5 (Claire, 16 Dec): always the one set, ``gwp_set``
-    grid_regions: dict[str, str] = field(default_factory=dict)  # facility key -> eGRID subregion
+    # Saved by facility id (``facility_choices``); by the label its bills are added up under once a recalculation starts.
+    grid_regions: dict[str, str] = field(default_factory=dict)  # facility -> eGRID subregion
     fuel_choices: dict[str, str] = field(default_factory=dict)  # "stationary:fuel_oil" -> EPA name
     certificates: list[dict[str, Any]] = field(default_factory=list)  # [{label, mwh}]
     reported: dict[str, float] = field(default_factory=dict)  # data point key -> value
@@ -525,12 +542,44 @@ def validate_facilities(value: Any) -> None:
         if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
                                   or not math.isfinite(share) or not 0 <= share <= 100):
             raise ValueError(f"facility {facility.get('name')!r}: the share must be a number from 0 to 100")
+        chosen = facility.get("controlShare")  # PRO-121: chosen under a control approach, counts once accepted under it
+        if chosen is not None:
+            pct = chosen.get("pct") if isinstance(chosen, dict) else None
+            if not isinstance(chosen, dict) or set(chosen) != {"approach", "pct"} or (
+                    chosen["approach"] not in consolidation_basis.CONTROL or consolidation_basis.share_pct(pct) is None):
+                raise ValueError(f"facility {facility.get('name')!r}: the share under a control approach is not valid")
+        jv = facility.get("jointVenturePct")  # PRO-121: read under Financial Control only
+        if jv is not None and (isinstance(jv, bool) or not isinstance(jv, (int, float))
+                               or not math.isfinite(jv) or not 0 <= jv <= 100):
+            raise ValueError(f"facility {facility.get('name')!r}: the joint venture share must be a number from 0 to 100")
         region = facility.get("gridRegion")
         if region:
             try:
                 ref.electricity(str(region))
             except EmissionFactorNotFoundError as exc:
                 raise ValueError(f"facility {facility.get('name')!r}: unknown eGRID subregion {region!r}") from exc
+
+
+def facility_labels(facilities: list[dict[str, Any]]) -> dict[str, str]:
+    """One label for each facility, by its id: the name, and for facilities that share one the name with the address, or a
+    number when that does not tell them apart. Figures are added up by it, so two facilities are never one."""
+
+    def key(text: Any) -> str:
+        return " ".join(str(text or "").split()).casefold()
+
+    shared = Counter(key(f["name"]) for f in facilities)
+    taken = set(shared)
+    out: dict[str, str] = {}
+    for facility in facilities:
+        name, address = str(facility["name"]), str(facility.get("address") or "").strip()
+        label, n = name, 1
+        if shared[key(name)] > 1:
+            label = with_address(name, address) if address else name
+            while key(label) in taken:
+                label, n = f"{name} ({n})", n + 1
+            taken.add(key(label))
+        out[facility_anchor_id(facility)] = label
+    return out
 
 
 def setup_facilities(settings: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -649,6 +698,7 @@ class EngagementRecalculationService:
         self._reference = reference
         # Set per recalculation: the engagement's Setup facilities and document decisions.
         self._facilities: list[dict[str, Any]] = []
+        self._labels: dict[str, str] = {}
         self._company: str | None = None
         self._decisions: dict[str, dict[str, Any]] = {}
         # Set per recalculation, for the calculation lines.
@@ -881,6 +931,9 @@ class EngagementRecalculationService:
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
         self._facilities = setup_facilities(engagement.get("settings"))
+        self._labels = facility_labels(self._facilities)
+        inputs.grid_regions = facility_choices.by_label(inputs.grid_regions, self._facilities, self._labels)
+        inputs.steam_heat_content = facility_choices.by_label(inputs.steam_heat_content, self._facilities, self._labels)
         self._company = engagement.get("client_name")
         self._decisions = decisions
         self._ledger = Ledger()
@@ -1022,9 +1075,7 @@ class EngagementRecalculationService:
                 "kind": "not_on_a_line", "key": f"not_on_a_line:{category}:{reason}",
                 **({"category": category} if category != "None" else {}),
                 "message": f"{count} accepted {'record' if count == 1 else 'records'} not counted in this category: "
-                           f"{NOT_ON_A_LINE_WHY[reason]}"
-                           + (f" ({', '.join(names[:5])}{f' and {len(names) - 5} more' if len(names) > 5 else ''})" if names else "")
-                           + f". {not_on_a_line_hint(reason, count)}"})
+                           f"{_why_not_on_a_line(reason, names)}. {not_on_a_line_hint(reason, count)}"})
 
         # Possible duplicates and overlaps (formula library Q-003, Q-004), over every document that exists, placed or
         # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
@@ -1180,9 +1231,9 @@ class EngagementRecalculationService:
                              if "steam" in ln and steam_trace.ENTHALPY_FLAG in ln["flags"]}
             answered_steam = {item.sub[0] for item in built.decided if item.family == "steam"
                               and "reviewer_decisions_applied" in item.line["flags"]} - waiting_steam
-            if any(n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam for n in needs_input):
+            if any(n.get("kind") == "steam_heat_content" and n.get("facility") in answered_steam for n in needs_input):
                 needs_input[:] = [n for n in needs_input
-                                  if not (n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam)]
+                                  if not (n.get("kind") == "steam_heat_content" and n.get("facility") in answered_steam)]
                 open_items = count_open()
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
@@ -1304,6 +1355,7 @@ class EngagementRecalculationService:
             "tolerance_pct": tolerance,
             "comparisons": self._comparisons(inputs, totals, categories, incomplete, tolerance, not_in_scope),
             "needs_input": needs_input,
+            "facility_labels": self._labels,  # facility id -> what its figures are shown under
             "awaiting_review": awaiting,
             **({"fuel_type_notes": notes} if (notes := self._fuel_type_notes()) else {}),  # B-11: only when there are any
             # MVP-437: only when shares are still typed in Setup (deprecated, never read): a plain notice, no figure moves
@@ -1525,6 +1577,11 @@ class EngagementRecalculationService:
                 continue
             category = str(rollup_category(record.canonical_type_id, record.best("energy_type")))
             by_category[(category, reason)] += 1
+            if reason == "facility_not_in_setup":  # the message names it as the bill does ("": it gives no name)
+                name = " ".join(_text_of(record.for_placement("facility_name")).split())
+                known = general_documents.setdefault((category, reason), set())
+                if name.casefold() not in {n.casefold() for n in known}:
+                    known.add(name)
             if reason == ROW_NAMES_OTHER_FACILITY:  # the message names the facility the rows point at
                 named = place_on_facility(self._facilities, decisions, record.document_id, record, self._company).row_names
                 if named is not None:
@@ -2337,7 +2394,7 @@ class EngagementRecalculationService:
             quantity, unit = amount
             mwh = quantity / 1000 if unit == "kWh" else quantity
             setup = self._setup_facility(record)
-            key = setup["name"] if setup else " ".join(
+            key = self._label_of(setup) if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
             picked = self._source_for(record, "electricity", "purchased_electricity", inputs)
             entry = facilities.setdefault(key, {"mwh": 0.0, "documents": [], "address": record.best("service_address"),
@@ -2367,17 +2424,10 @@ class EngagementRecalculationService:
                 if not any(n.get("key") == "scope2_ef_source:purchased_electricity" for n in needs_input):
                     needs_input.append(self._scope2_item("purchased_electricity", scope2_source.ELECTRICITY, factor_source))
                 continue
-            # A choice on the results screen wins, then the facility's region from Setup, then
-            # its ZIP code when EPA maps that ZIP code to a single subregion.
-            region = inputs.grid_regions.get(key)
-            source = "chosen under Recalculation inputs"
-            if not region and entry.get("setup_region"):
-                region, source = entry["setup_region"], "set in Setup"
-            if region:
-                try:
-                    self.reference.electricity(region)
-                except EmissionFactorNotFoundError:
-                    region = None
+            # PRO-121: the facility's own region wins, then a choice saved earlier under Recalculation inputs, then its
+            # ZIP code when EPA maps that ZIP code to a single subregion.
+            region, source = electricity_trace.facility_region(
+                entry.get("setup_region"), inputs.grid_regions.get(key), self.reference) or (None, "")
             zip_code = egrid_zip.zip_from_address(entry.get("setup_address")) or egrid_zip.zip_from_address(
                 entry.get("address"))
             candidates = egrid_zip.subregions_for_zip(zip_code)
@@ -2391,7 +2441,7 @@ class EngagementRecalculationService:
                 else:
                     message = f"Choose the eGRID subregion for {key}{where}."
                 needs_input.append({
-                    "kind": "grid_region", "key": key, "message": message,
+                    "kind": "grid_region", "key": self._saved_as(key), "facility": key, "message": message,
                     "options": candidates if len(candidates) > 1 else [
                         r["egrid_subregion"] for r in self.reference.egrid_subregions()],
                 })
@@ -2473,7 +2523,7 @@ class EngagementRecalculationService:
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
                 lacking[source] = factor_source
             setup = self._setup_facility(record)
-            facility = setup["name"] if setup else " ".join(
+            facility = self._label_of(setup) if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
             amount = self._quantity(record, thermal=True)
             if amount is None:
@@ -2491,9 +2541,9 @@ class EngagementRecalculationService:
             if fuel_units.dimension_of(unit) == fuel_units.MASS:
                 btu_per_lb = inputs.steam_heat_content.get(facility)
                 if btu_per_lb is None:
-                    if not any(i.get("kind") == "steam_heat_content" and i.get("key") == facility for i in needs_input):
+                    if not any(i.get("kind") == "steam_heat_content" and i.get("facility") == facility for i in needs_input):
                         needs_input.append({
-                            "kind": "steam_heat_content", "key": facility, "category": source,
+                            "kind": "steam_heat_content", "key": self._saved_as(facility), "facility": facility, "category": source,
                             "message": f"{facility}: steam is billed by weight ({unit}). Enter its heat content "
                             "in Btu per lb from the supplier (often 1,000 to 1,200).",
                         })
@@ -2823,7 +2873,7 @@ class EngagementRecalculationService:
             return None
         setup = self._setup_facility(record)
         if setup:
-            facility = setup["name"]
+            facility = self._label_of(setup)
         elif record.best("facility_name"):
             facility = " ".join(str(record.best("facility_name")).split())
         elif record.best("service_address"):  # no site name: the address says where, and Setup does not list it
@@ -2863,7 +2913,7 @@ class EngagementRecalculationService:
                 meter, meter_kind = found, "other"
         return EvidenceRecord(category=category, document_id=record.document_id,
                               file_name=record.file_name or record.document_id, label=record.label,
-                              facility=facility, item=item, account=clean_account(account) or None if account else None,
+                              facility=facility, site=facility_anchor_id(setup) if setup else "", item=item, account=clean_account(account) or None if account else None,
                               start=start, end=end, amounts=amounts, unit=unit, periodic=periodic, date_missing=record.date_missing,
                               revises=str(record.best("supersedes_reference") or "") or None,
                               revises_key=_source_value(record, "supersedes_reference", "reference_key"),
@@ -2880,6 +2930,16 @@ class EngagementRecalculationService:
                               rejected=(counted_field in record.fields
                                         and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
 
+    def _label_of(self, setup: dict[str, Any]) -> str:
+        """What a facility's bills are added up under: its name, or for one that shares its name its own label."""
+
+        return self._labels.get(facility_anchor_id(setup)) or str(setup["name"])
+
+    def _saved_as(self, label: str) -> str:
+        """The key an input for this facility is saved under: its id, or the name on the bills of one not in the list."""
+
+        return next((anchor for anchor, its in self._labels.items() if its == label), label)
+
     def _counted_through(self, total: ReviewedRecord, whole: EvidenceRecord) -> list[EvidenceRecord]:
         """The records a document's accepted total counts, as the data quality checks see them: what each one says, counted
         as the total is, so a warning about them (a statement printed twice, a missing month) is there before and after
@@ -2893,6 +2953,7 @@ class EngagementRecalculationService:
         changed: dict[str, Any] = {}
         if edited("facility_name", "service_address", "account_number", "meter_number"):
             changed["facility"] = whole.facility
+            changed["site"] = whole.site
         if edited("fuel_type"):
             changed["item"] = whole.item
         out = []

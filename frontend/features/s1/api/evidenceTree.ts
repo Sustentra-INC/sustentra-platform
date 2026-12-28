@@ -240,6 +240,8 @@ export interface LineSchedule {
   /** The ordered column set; Date and Activity quantity first, then only the extras the line has. */
   columns: ScheduleColumn[];
   activity_quantity_note?: string | null;
+  /** One row per accepted record (the document's record while its Accept stands), sorted by date. */
+  accepted_values?: { columns: string[]; rows: AcceptedValuesRow[] };
   identifier_groups: IdentifierGroup[];
 }
 
@@ -261,6 +263,18 @@ export interface ScheduleHistoryEntry {
   documents?: number | null;
   /** Present (true) only when a re-read made this decision void; it is kept in the history. */
   superseded_by_reread?: boolean;
+}
+
+export interface AcceptedValuesRow {
+  /** "MM/DD/YY" or "MM/DD/YY – MM/DD/YY". */
+  period_date: string | null;
+  /** The quantity, then the second quantity when there is one. */
+  activity_quantity: { number: number | string | null; unit: string | null }[];
+  /** A pair has number and unit, a single value has value. */
+  other_values: { label: string; number: number | string | null; unit: string | null; value: string | null }[];
+  description: string | null;
+  source: { document_id: string; file_name: string; candidate_id: string | null };
+  accepted_by: { name: string; at: string } | null;
 }
 
 export interface ScheduleColumn {

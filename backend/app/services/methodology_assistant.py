@@ -40,6 +40,8 @@ def _field(field_id: str) -> dict[str, Any] | None:
 
 
 def _item(field: Mapping[str, Any], record: Mapping[str, Any]) -> dict[str, Any] | None:
+    if rules.is_hidden_waiting(str(field["field_id"]), record):
+        return None
     suggestion = record.get("suggestion")
     shown = ex.explain(field, suggestion)
     if shown is None or not isinstance(suggestion, Mapping):

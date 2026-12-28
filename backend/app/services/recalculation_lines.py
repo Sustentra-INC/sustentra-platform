@@ -67,7 +67,7 @@ FAMILY_CATEGORIES = {"stationary": {"stationary", "biogenic"}, "mobile": {"mobil
 ELECTRICITY_LEVEL2 = "Electricity"
 STEAM_LEVEL2 = "Steam"
 UNIT_SOURCE = "fuel_units conversion table"
-DISTANCE_SOURCE = "Vehicle group distance entered under Recalculation inputs"
+DISTANCE_SOURCE = "Vehicle group distance entered in Engagement setup"
 BIOGENIC_FLAG = "biogenic_co2_reported_separately"
 PERIOD_FLAGS_OF_COUNTED_RECORDS = frozenset({"counted_outside_reporting_period", "crosses_reporting_period"})
 log = logging.getLogger(__name__)
@@ -466,14 +466,9 @@ class _Builder:
         return _Sub(sub, rows, result, to_unit, float(first["activity"]["value"]) if first else 0.0)
 
     def _region_of(self, bucket: _Bucket, name: str) -> str | None:
-        found = self.inputs.grid_regions.get(name) or (bucket.facility or {}).get("gridRegion")
-        if not found:
-            return None
-        try:
-            self.ref.electricity(str(found))
-        except EmissionFactorNotFoundError:
-            return None
-        return str(found)
+        found = electricity.facility_region((bucket.facility or {}).get("gridRegion"), self.inputs.grid_regions.get(name),
+                                            self.ref)
+        return found[0] if found else None
 
     # --- a whole line --------------------------------------------------------------------------
     def _scope2_lacks(self, family: str) -> bool:

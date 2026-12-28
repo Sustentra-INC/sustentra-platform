@@ -7,7 +7,7 @@ fuel economy is an input (``fuel_economy``, mi/gal) a reviewer can decide for th
 Where the distance comes from, in order (Q5):
 
 1. a fuel economy a reviewer accepted or entered for the line: distance = the line's fuel x that fuel economy;
-2. otherwise the distance entered for the vehicle group under Recalculation inputs (the fuel economy shown is then
+2. otherwise the distance entered for the vehicle group in Engagement setup (the fuel economy shown is then
    what that distance implies: distance / fuel, source ``derived``);
 3. an odometer reading would come last, but none is read from the evidence yet (the mobile extractor leaves
    distance out), so there is no third source today.
@@ -159,7 +159,7 @@ def work_distance(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[st
     """The distance the line's decisions give, worked into the ``distance`` input and Step 2's distance block
     (``decisions._rework`` calls this for a mobile line, after Step 2: ``fuel`` is its converted quantity, in the
     factor's unit). Returns ``(distance, decision, record)`` for the Step 3 operands, or None when no decision gives
-    the distance (they stay on the distance entered under Recalculation inputs).
+    the distance (they stay on the distance entered in Engagement setup).
 
     A decided fuel economy gives distance = fuel x fuel economy. Otherwise a decided distance stands and the fuel
     economy shown is what it implies. A decided fuel (activity) with neither keeps the distance as entered, and the

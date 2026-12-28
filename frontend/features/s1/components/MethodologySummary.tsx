@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import type { CatalogField, MethodologyRecord, MethodologyReviewData, MethodologyValue, PrefillResult } from "../api/methodologyReview";
+import { isEntityRow, type CatalogField, type MethodologyRecord, type MethodologyReviewData, type MethodologyValue, type PrefillResult } from "../api/methodologyReview";
 import { dropReasonWords, itemLabel, valueText } from "../utils/methodologyText";
 
 /**
@@ -31,7 +31,7 @@ export function needsAccept(r: MethodologyRecord): boolean {
 
 /** Rows waiting for a reviewer. The page header shows it. */
 export function waitingForReview(data: MethodologyReviewData): number {
-  return data.fields.filter(needsAccept).length;
+  return data.fields.filter((r) => !isEntityRow(r.fieldId) && needsAccept(r)).length;
 }
 
 const list = (items: string[], and = "and") => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${and} ${items[items.length - 1]}`);

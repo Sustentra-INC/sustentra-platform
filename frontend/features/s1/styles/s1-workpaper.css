@@ -973,28 +973,6 @@ select:focus-visible,
    all values resolve to existing tokens (no raw px in this file).
    ========================================================================== */
 .s1-xr { padding: 0; }
-.s1-xr-grid {
-  display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr) 21rem;
-  height: 78vh; min-height: 32rem; border: var(--border-hairline); border-radius: var(--radius-card);
-  overflow: hidden; background: var(--sf-card);
-}
-.s1-xr-nav { border-right: var(--border-hairline); overflow-y: auto; padding: var(--sp-2) 0; }
-.s1-xr-back { display: block; padding: var(--sp-2) var(--sp-4); }
-.s1-xr-navgroup { display: flex; flex-direction: column; }
-.s1-xr-node {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%; text-align: left;
-  background: none; border: none; cursor: pointer; color: var(--ink); font: inherit;
-  font-size: var(--text-sm); padding: var(--sp-1) var(--sp-4);
-}
-.s1-xr-node:hover { background: var(--sf-sunken); }
-.s1-xr-node--root { font-weight: var(--weight-strong); }
-.s1-xr-node--child { padding-left: var(--sp-6); color: var(--ink-2); }
-.s1-xr-node.is-on { background: var(--state-active-bg); box-shadow: inset var(--nav-current-marker-width) 0 0 var(--state-active-fg); }
-.s1-xr-node.is-dim { color: var(--ink-3); }
-.s1-xr-caret { width: var(--sp-3); color: var(--ink-3); font-size: var(--text-sm); }
-.s1-xr-node__label { flex: 1; }
-.s1-xr-node__count { font-variant-numeric: tabular-nums; color: var(--ink-3); font-size: var(--text-sm); }
-.s1-xr-node.is-dim .s1-xr-node__count { color: var(--state-resolved-fg); }
 
 .s1-xr-values { overflow-y: auto; padding: 0 var(--sp-4) var(--sp-5); }
 .s1-xr-vhead { position: sticky; top: 0; background: var(--sf-card); padding: var(--sp-3) 0; border-bottom: var(--border-hairline); z-index: 2; }
@@ -1010,7 +988,6 @@ select:focus-visible,
 
 .s1-xr-group { margin-top: var(--sp-3); }
 .s1-xr-doc { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-2) 0; font-size: var(--text-sm); border-bottom: var(--border-hairline); }
-.s1-xr-doc__fn { font-weight: var(--weight-strong); }
 
 .s1-xr-card {
   display: grid; grid-template-columns: 2.2rem 1fr; margin-top: var(--sp-2);
@@ -1228,10 +1205,6 @@ select:focus-visible,
 .s1-table td { padding: var(--sp-3); }
 
 /* ---- Extraction Review: the hero. Give every pane real space. ---- */
-.s1-xr-grid { grid-template-columns: 17rem minmax(0, 1fr) 27rem; height: 80vh; min-height: 40rem; border-radius: 0.9rem; }
-.s1-xr-nav { padding: var(--sp-3) 0; }
-.s1-xr-node { padding: var(--sp-2) var(--sp-4); }
-.s1-xr-node--child { padding-left: var(--sp-6); }
 .s1-xr-values { padding: 0 var(--sp-5) var(--sp-6); }
 .s1-xr-vhead { padding: var(--sp-4) 0; }
 .s1-xr-vhead h2 { font-size: var(--text-md); }
@@ -1252,7 +1225,6 @@ select:focus-visible,
 .s1-band { border-radius: 0.75rem; padding: var(--sp-5); }
 
 /* Polish tweaks: rebalance Extraction columns, keep card actions on one line */
-.s1-xr-grid { grid-template-columns: 16rem minmax(0, 1fr) 25rem; }
 .s1-xr-actions .s1-button { padding: var(--sp-1) var(--sp-3); }
 /* Card actions wrap inside the card instead of spilling over its edge. */
 .s1-xr-actions { flex-wrap: wrap; align-items: center; }
@@ -1399,7 +1371,6 @@ select:focus-visible,
   .s1-table-wrap { overflow-x: auto; }
   .s1-table { table-layout: auto; min-width: 44rem; }  /* scroll the table, not the page */
   .s1-button, .s1-tab, .s1-ws-factab, .s1-cr-filter, .s1-actlog__kind, .s1-cv__tab { min-height: 2.75rem; }
-  .s1-xr-grid { grid-template-columns: 1fr; height: auto; }
   .s1-setup-grid { grid-template-columns: 1fr; }
   .s1-setup-inline { flex-wrap: wrap; }
 }
@@ -1413,16 +1384,9 @@ select:focus-visible,
    Check coverage — professional line icons + status tiles (no emoji).
    ========================================================================== */
 
-/* ===================================================================
-   Full-screen Extraction Review — document centre stage, matching on the
-   right, navigator on the left. Runs outside the rail/nav chrome.
-   ========================================================================== */
-/* Keep the process nav on top so extraction is part of the flow, not a dead end */
-
-/* Reorder panes: navigator (1) · document (2) · matching (3) */
-.s1-xr-nav { order: 1; }
-.s1-xr-source { order: 2; }
-.s1-xr-values { order: 3; }
+/* Document review one value at a time: the document (1), its values (2). */
+.s1-xr-source { order: 1; }
+.s1-xr-values { order: 2; }
 
 /* Document pane — the PDF, centre stage on its own light ground */
 .s1-xr-source {
@@ -1636,22 +1600,6 @@ html { font-size: 82%; }
 /* activity feed */
 
 /* ===================================================================
-   Extraction inside the chrome — document centre, matching right, navigator
-   left. The rail and the step-header stay exactly where they are on every
-   other screen, so entering/leaving extraction never shifts the layout.
-   ========================================================================== */
-.s1-xr-grid {
-  grid-template-columns: 17rem minmax(0, 1fr) 26rem;
-  height: calc(100vh - 9rem); min-height: 34rem;
-  border: var(--border-hairline); border-radius: var(--radius-card); overflow: hidden;
-}
-
-/* Extraction stacks on a phone (must come after the grid rule above). */
-@media (max-width: 48rem) {
-  .s1-xr-grid { grid-template-columns: 1fr; height: auto; min-height: 0; overflow: visible; }
-}
-
-/* ===================================================================
    Vivian feedback: collapsible rail, un-cut table headers, real modal backdrop.
    ========================================================================== */
 
@@ -1733,21 +1681,43 @@ html { font-size: 82%; }
 .s1-rc__awaitrow > :first-child { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 /* Setup facilities: flex rows with icon, name, address, optional grid region. */
 .s1-fac { display: flex; flex-direction: column; gap: var(--sp-2-5); }
-.s1-fac__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2-5); padding: var(--sp-2-5); border-radius: var(--r-card); background: var(--sf-sunken); }
+/* One grid for the head and every row, so name, grid region, share and remove line up. */
+.s1-fac__head, .s1-fac__row { display: grid; grid-template-columns: var(--button-h) minmax(0, 1fr) var(--fac-region-w) var(--fac-share-w) var(--button-h); align-items: start; gap: var(--sp-2-5); padding: var(--sp-2-5); }
+.s1-fac__head { align-items: end; padding-block: var(--sp-2-5) 0; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); }
+.s1-fac__head-region { grid-column: 3; }
+.s1-fac__head-share { grid-column: 4; }
+.s1-fac__row { border-radius: var(--r-card); background: var(--sf-sunken); }
+.s1-fac__source, .s1-fac__address-wrap { grid-column: 1 / -1; }
+.s1-fac__source { font-size: var(--text-xs); }
 .s1-fac__icon { flex: none; width: var(--button-h); height: var(--button-h); border-radius: var(--r-md); background: var(--accent-soft); color: var(--brand-dark); display: inline-flex; align-items: center; justify-content: center; }
-.s1-fac__name { flex: 1 1 var(--fac-name-min); min-width: var(--fac-name-min); }
-.s1-fac__address-wrap { flex: 2 1 var(--fac-addr-min); min-width: var(--fac-addr-min); box-sizing: border-box; display: flex; align-items: center; gap: var(--sp-2); height: var(--input-h); padding: 0 var(--sp-3); border-radius: var(--r-md); border: var(--border-strong); background: var(--sf-card); }
+.s1-fac__name { grid-column: 2; min-width: 0; }
+.s1-fac__region-wrap { grid-column: 3; min-width: 0; }
+.s1-fac__address-wrap { box-sizing: border-box; display: flex; align-items: center; gap: var(--sp-2); height: var(--input-h); padding: 0 var(--sp-3); border-radius: var(--r-md); border: var(--border-strong); background: var(--sf-card); }
 .s1-fac__address-wrap:has(:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-fac__hint { flex: 1 1 100%; margin: 0; font-size: var(--text-sm); color: var(--ink-3); }
+.s1-fac__hint { grid-column: 1 / -1; margin: 0; font-size: var(--text-sm); color: var(--ink-3); }
 /* Trash button at the end of a Setup row (facilities, client contacts, team). */
-.s1-fac__found { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-2); }
-.s1-fac__found-label { font-size: var(--text-xs); font-weight: var(--weight-strong); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
-.s1-fac__found ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1-5); }
-.s1-fac__found-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2-5); border-radius: var(--r-card-sm); background: var(--sf-card); box-shadow: var(--shadow-inset); }
 /* PRO-20 facility share column: a plain placeholder for Debo to restyle. */
-.s1-fac__share-head { font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); }
-.s1-fac__share { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-md); }
+.s1-fac__share { grid-column: 4; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-md); }
+.s1-fac__share > span:first-child { line-height: var(--input-h); }
+.s1-fac__row .s1-dd, .s1-fac__share .s1-input { display: block; width: 100%; }
+.s1-fac__remove { grid-column: 5; }
+.s1-fac__row > .s1-fac__icon, .s1-fac__row > .s1-fac__remove { margin-top: calc((var(--input-h) - var(--button-h)) / 2); }
 .s1-fac__share-state { font-size: var(--text-sm); color: var(--ink-2); }
+@media (max-width: 75rem) { /* narrow: the rows drop their icon, as in Setup */
+  .s1-fac__icon { display: none; }
+  .s1-fac__head, .s1-fac__row { grid-template-columns: minmax(0, 1fr) var(--fac-region-w) var(--fac-share-w) var(--button-h); }
+  .s1-fac__name { grid-column: 1; }
+  .s1-fac__region-wrap, .s1-fac__head-region { grid-column: 2; }
+  .s1-fac__share, .s1-fac__head-share { grid-column: 3; }
+  .s1-fac__remove { grid-column: 4; }
+}
+@media (max-width: 62.5rem) { /* the name on a line of its own, above its grid region and share */
+  .s1-fac__head, .s1-fac__row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) var(--button-h); }
+  .s1-fac__name { grid-column: 1 / 3; }
+  .s1-fac__remove { grid-column: 3; grid-row: 1; }
+  .s1-fac__region-wrap, .s1-fac__head-region { grid-column: 1; }
+  .s1-fac__share, .s1-fac__head-share { grid-column: 2; }
+}
 .s1-relate { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); padding: var(--sp-2) 0; }
 .s1-relate label { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); min-width: 0; }
 .s1-relate select { font: inherit; font-size: var(--text-sm); color: var(--ink); background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input); padding: var(--sp-1) var(--sp-2); max-width: 100%; }
@@ -2170,6 +2140,7 @@ html, body { margin: 0; padding: 0; }
 .s1-vw-row.is-selected td { background: var(--accent-soft); }
 .s1-vw-row.is-selected td:first-child { box-shadow: inset var(--active-row-marker-width) 0 0 var(--accent); }
 .s1-vw-row.is-unreported { cursor: default; }
+.s1-vw-row.is-unreported.is-openable { cursor: pointer; }
 .s1-vw-row.is-unreported td { color: var(--ink-3); font-style: italic; }
 .s1-vw-total td { font-weight: var(--weight-strong); color: var(--ink); background: var(--sf-page); border-top: var(--border-strong); border-bottom: 0; }
 .s1-vw-normalized td { font-style: italic; color: var(--ink-3); border-bottom: 0; }
@@ -2295,7 +2266,7 @@ html, body { margin: 0; padding: 0; }
 
 @media (hover: hover) and (pointer: fine) {
   .s1-vw-row:hover td { background: var(--accent-softer); }
-  .s1-vw-row.is-unreported:hover td { background: none; }
+  .s1-vw-row.is-unreported:not(.is-openable):hover td { background: none; }
   .s1-vw-row:hover .s1-vw-rowbtn__go { opacity: 1; transform: none; }
   .s1-vw-box__head:hover { background: var(--sf-page); }
   .s1-vw-input:hover { background: var(--accent-soft); }
@@ -2983,10 +2954,8 @@ html, body { margin: 0; padding: 0; }
    Setup clean-up: info-tips instead of grey paragraphs, one grid for every row.
    ========================================================================== */
 .s1-setup-card h2 { display: inline-flex; align-items: center; gap: var(--sp-1-5); }
-/* Facility rows: flex overrides. Width/height resets for inputs inside .s1-fac__row. */
 .s1-fac { margin: 0; }
-.s1-fac__row .s1-fac__name { width: auto; }
-.s1-fac__region-wrap { flex: 1 1 var(--tooltip-min-width); min-width: 0; }
+.s1-fac__row .s1-fac__name { width: 100%; }
 .s1-sr-only { position: absolute; overflow: hidden; white-space: nowrap; width: var(--sp-half); height: var(--sp-half); clip-path: inset(50%); padding: 0; margin: 0; }
 .s1-heading-count { color: var(--ink-3); font-weight: var(--weight-medium); }
 /* Team picker (backend mode): picks the team from the company's people, or invites one. */
@@ -3545,7 +3514,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-xr-filter__label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--ink-3); }
 
 .s1-xr-doc { flex-wrap: nowrap; align-items: center; min-width: 0; padding: var(--sp-2) 0; }
-.s1-xr-doc__fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s1-xr-doc > .s1-muted { flex: none; white-space: nowrap; }
 /* The note on why values are left out of Accept all can be long: it wraps inside the row. */
 .s1-xr-doc > .s1-xr-skipnote { flex: 0 1 auto; min-width: 0; white-space: normal; }
@@ -3600,7 +3568,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-xr-key { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-3); padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); color: var(--ink-2); background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input); }
 .s1-xr-key__count { font-size: var(--text-sm); color: var(--ink-2); }
 .s1-xr-key__count strong { color: var(--ink); font-weight: var(--weight-strong); }
-.s1-xr-key__keys { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
 .s1-xr-key__top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .s1-xr-key__pick { flex: none; }
 
@@ -3718,6 +3685,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-col-actions { width: 22rem; }
 .s1-mb-table th.s1-mb-item { font-size: var(--text-md); font-weight: var(--weight-regular); letter-spacing: normal; text-transform: none; color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .s1-mb-valuecell { min-width: 0; overflow-wrap: anywhere; }
+.s1-mb-line { display: block; }
 .s1-mb-actionscell .s1-mr-actions { justify-content: flex-end; }
 .s1-mb-tbody[data-selected] { background: var(--sf-card); box-shadow: inset 0.2rem 0 0 var(--state-active-line); }
 .s1-mb-table .s1-mr-editrow td { padding: var(--sp-3); }
@@ -3733,26 +3701,14 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-quote { font-size: var(--text-sm); color: var(--ink-3); }
 .s1-mb-part { display: flex; flex-direction: column; gap: var(--sp-1); }
 
-/* Calculation panels (Verification results, backend mode): one fold per category, steps as tabs. */
+/* Calculation lines in the Verification panel (backend mode). */
 .s1-cp { display: flex; flex-direction: column; gap: var(--sp-3); }
 .s1-cp-cat { --vw-tone: var(--chart-3); }
-.s1-cp-head { display: grid; grid-template-columns: auto minmax(10rem, 1fr) auto; align-items: center; gap: var(--sp-3); width: 100%; padding: var(--sp-3) var(--sp-4); font: inherit; text-align: left; color: var(--ink); background: var(--sf-card); border: 0; cursor: pointer; }
-.s1-cp-head:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
-.s1-cp-cat.is-open .s1-vw-box__chev { transform: rotate(90deg); }
-.s1-cp-figures { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2) var(--sp-4); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-/* Below 64rem wide (1024 CSS pixels) the figures and the Difference chip take their own line under the title, so the
-   title row holds the title and the header's actions only. */
-@media (max-width: 64rem) {
-  .s1-cp-head { grid-template-columns: auto minmax(0, 1fr); row-gap: var(--sp-2); }
-  .s1-cp-figures { grid-column: 2; justify-content: flex-start; }
-  .s1-vw-box__headrow:has(> .s1-cp-head) { align-items: flex-start; }
-  .s1-vw-box__headrow:has(> .s1-cp-head) > .s1-notebtn { margin-block-start: var(--sp-1-5); }
-}
+.s1-cp-cat__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-2); }
+.s1-cp-cat__head h3 { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-cp-scroll { max-height: 32rem; overflow: auto; }
 .s1-cp-lines th { position: sticky; top: 0; z-index: 1; background: var(--sf-card); }
 .s1-cp-expanded > td { padding: 0; background: var(--sf-page); }
-/* The list's cells carry the box's side padding, which pushed the open line's cell, and the Difference column with it, past the edge. */
-.s1-vw-box .s1-vw-table .s1-cp-expanded > td { padding-inline: 0; }
 .s1-cp-detail { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-cp-route { margin: 0; color: var(--ink-2); }
 .s1-cp-gwp { padding: var(--sp-2) var(--sp-3) 0; display: flex; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); color: var(--ink-3); }
@@ -3760,7 +3716,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-cp-src { padding: 0; font: inherit; color: inherit; background: none; border: 0; border-bottom: var(--hairline-width) dotted var(--ink-3); cursor: pointer; font-variant-numeric: tabular-nums; }
 .s1-cp-src:hover { color: var(--accent); border-bottom-color: var(--accent); }
 .s1-cp-src:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-cp-pop { position: absolute; z-index: 2; min-width: 14rem; max-width: 22rem; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); text-align: left; white-space: normal; color: var(--ink); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-input); }
+.s1-cp-pop { position: absolute; z-index: 65; min-width: 14rem; max-width: 22rem; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); text-align: left; white-space: normal; color: var(--ink); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-input); }
 .s1-cp-line-title { margin: 0; font-size: var(--text-md); font-weight: var(--weight-strong); }
 .s1-cp-flags { margin: 0; }
 .s1-cp-step { background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-input); }
@@ -3993,8 +3949,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sch-head__open { height: var(--page-action-h); gap: var(--sp-1-5); border-radius: var(--r-card-sm); font-size: var(--text-md); font-weight: var(--weight-strong); }
 .s1-sch-head__open { padding: 0 var(--sp-4); }
 
-.s1-sch-top { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: stretch; }
-.s1-sch-top .s1-panel, .s1-sch .s1-panel { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
+.s1-sch .s1-panel { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-sch .s1-panel { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-sch .s1-panel h2 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-strong); }
 /* Accepted values: one row per record; pending rows tinted with a state pill. */
@@ -4004,39 +3959,34 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-sch-vals__note { margin: 0; font-size: var(--text-sm); color: var(--ink-3); }
 .s1-sch-vals__empty { margin: 0; padding: var(--card-pad-lg); font-size: var(--text-base); color: var(--ink-3); }
 .s1-sch-values { overflow-x: auto; }
-.s1-sch-values .s1-table { min-width: var(--sch-table-min-w); table-layout: fixed; border-collapse: collapse; }
+.s1-sch-values .s1-table { table-layout: auto; min-width: var(--sch-table-min-w); border-collapse: collapse; }
 .s1-sch-values .s1-table th {
-  position: static; height: auto; padding: var(--sp-2) var(--sp-1-5); background: var(--sf-sunken); border-bottom: 0;
+  position: static; height: auto; padding: var(--sp-2) var(--sp-3); background: var(--sf-sunken); border-bottom: 0; text-align: left; white-space: nowrap;
   font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); text-transform: none; letter-spacing: 0;
 }
 .s1-sch-values .s1-table td {
-  height: var(--table-row-h-lg); padding: 0 var(--sp-1-5); vertical-align: middle;
+  height: var(--table-row-h-lg); padding: var(--sp-2) var(--sp-3); vertical-align: middle;
   border-bottom: 0; border-top: var(--hairline-width) solid var(--sf-inset);
-  font-size: var(--text-base); color: var(--ink);
+  font-size: var(--text-base); font-weight: var(--weight-regular); color: var(--ink); font-variant-numeric: tabular-nums;
 }
 .s1-sch-values .s1-table th:first-child, .s1-sch-values .s1-table td:first-child { padding-left: var(--card-pad-lg); }
 .s1-sch-values .s1-table th:last-child, .s1-sch-values .s1-table td:last-child { padding-right: var(--card-pad-lg); }
-.s1-sch-values .s1-table th.s1-num, .s1-sch-values .s1-table td.s1-num { text-align: right; }
 .s1-sch-values .s1-table tbody tr:hover { background: var(--accent-softer); }
-.s1-sch-values .s1-table tr.s1-sch-row--pending td { background: var(--ws-gr-warn-bg); }
-.s1-sch-values__days { width: var(--sch-col-days); }
-.s1-sch-values .s1-table td.s1-sch-values__days { color: var(--ink-2); }
-.s1-sch-values__doc { width: var(--sch-col-doc); }
-.s1-sch-values__period { font-weight: var(--weight-medium); }
-/* Service period never squeezes: a floor, otherwise its 1.4 share of the flexible columns. */
-.s1-sch-values .s1-table th.s1-sch-values__period { width: max(var(--sch-col-period-min), 24%); }
-.s1-sch-values__period > span:first-child { margin-right: var(--sp-2); white-space: nowrap; }
+.s1-sch-values__line { display: block; line-height: var(--leading-body); white-space: nowrap; }
+.s1-sch-values__line--long { white-space: normal; overflow-wrap: anywhere; }
+.s1-sch-values__period > .s1-linklike, .s1-sch-values__period > span:first-child { white-space: nowrap; }
+.s1-sch-values__period > * { margin-right: var(--sp-2); }
 .s1-sch-values__period .s1-state { vertical-align: middle; }
-.s1-sch-values__qty { font-size: var(--text-md); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; }
-.s1-sch-values__unit { font-weight: var(--weight-medium); color: var(--ink-3); }
+.s1-sch-values__text { white-space: pre-line; overflow-wrap: anywhere; }
+/* Source and Accepted by: icons, narrow, at the far right. */
+.s1-sch-values .s1-table th.s1-sch-values__icon, .s1-sch-values .s1-table td.s1-sch-values__icon { width: var(--sch-col-icon); text-align: center; }
+.s1-sch-values__btn { display: inline-flex; align-items: center; justify-content: center; width: var(--icon-btn-quiet-size); height: var(--icon-btn-quiet-size); padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-2); }
+button.s1-sch-values__btn { color: var(--accent); cursor: pointer; }
+button.s1-sch-values__btn:hover { background: var(--accent-soft); }
+.s1-sch-values__btn:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-sch-values__tip { position: fixed; z-index: 90; margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-xs); background: var(--ink); color: var(--on-brand); font-size: var(--text-sm); white-space: nowrap; pointer-events: none; }
 .s1-sch-row__flag { font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-3); }
-.s1-sch-who { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--ink-2); }
-.s1-sch-who__at { color: var(--ink-3); }
-/* The file name in the values table: the shared document link, with its icon and one clipped line. */
-.s1-sch-doclink { display: inline-flex; align-items: center; gap: var(--sp-1-5); max-width: 100%; min-width: 0; }
-.s1-sch-doclink svg { flex: none; }
-.s1-sch-doclink span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Line history: folded by default; who, what, when per event. */
+.s1-sch-values .s1-linklike { font-size: inherit; text-align: left; }
 .s1-sch-hist { padding: var(--sp-4-5) var(--card-pad-lg); border-radius: var(--r-lg); background: var(--sf-card); box-shadow: var(--shadow-card-soft); }
 .s1-sch-hist summary { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; list-style: none; border-radius: var(--r-sm); }
 .s1-sch-hist summary::-webkit-details-marker { display: none; }
@@ -4056,10 +4006,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Staging additions on the data point review: the waiting notice, values that open their page, and a header that stays
    while the windowed table scrolls. */
 .s1-sch-waiting { margin: 0; font-size: var(--text-sm); }
-.s1-sch-nopage { font-size: var(--text-sm); }
-.s1-sch-values .s1-linklike { font-size: inherit; text-align: right; }
-.s1-sch-values { max-height: 22rem; overflow: auto; }
-.s1-sch-values .s1-table thead th { position: sticky; top: 0; z-index: 1; }
 .s1-chip { display: inline-block; padding: 0 var(--sp-2); font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-2); background: var(--sf-sunken); border: var(--border-hairline); border-radius: var(--radius-chip); white-space: nowrap; }
 .s1-et-bar { align-items: center; justify-content: space-between; }
 .s1-et-bar__fold { display: inline-flex; gap: var(--sp-1); }
@@ -4091,13 +4037,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 
 
 
-/* Extraction review navigator: group titles strong, counts regular small figures on the right. */
-.s1-xr-node { align-items: baseline; padding: var(--sp-2) var(--sp-4); font-size: var(--text-md); line-height: var(--leading-tight); }
-.s1-xr-node--root { font-weight: var(--weight-strong); }
-.s1-xr-node--child { padding-left: calc(var(--sp-4) + var(--sp-3) + var(--sp-2)); font-weight: var(--weight-regular); }
-.s1-xr-node__label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.s1-xr-node__count, .s1-xr-node--root .s1-xr-node__count { flex: none; min-width: var(--sp-5); font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
-.s1-xr-node.is-dim .s1-xr-node__count { color: var(--state-resolved-fg); }
 
 /* Document column: the page uses the column. A sheet fills it (and scrolls inside itself when
    wider); a page or image scales to it up to a sensible limit. No empty gutters. */
@@ -4173,8 +4112,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-groupbody { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); }
 .s1-mb-block { display: flex; flex-direction: column; border: var(--border-hairline); border-radius: var(--radius-card); overflow: hidden; }
 .s1-mb-subhead { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: var(--border-hairline); }
-.s1-mb-col-name { width: 20rem; }
-.s1-mb-col-pct { width: 7rem; }
 .s1-mb-item > .s1-mr-muted, .s1-mb-item > .s1-mr-chip { margin-left: var(--sp-1); }
 
 .s1-mb-expand { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem; padding: 0; color: var(--ink-3); background: none; border: 0; border-radius: var(--radius-input); cursor: pointer; }
@@ -4205,7 +4142,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 }
 
 .s1-mb-select { width: 100%; max-width: 12rem; }
-.s1-mb-nameinput { width: 100%; max-width: 100%; }
 
 /* Calculation trace panel (components/calc-trace) */
 .s1-cp-trace { display: flex; flex-direction: column; gap: var(--sp-3); width: 0; min-width: 100%; }
@@ -4269,7 +4205,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-cp-scroll.is-expanded { max-height: none; }
 .s1-cp-lines td:nth-child(2) .s1-vw-rowbtn { white-space: nowrap; }
 .s1-cp-lines td:nth-child(2) { min-width: 12rem; }
-.s1-cp--bare .s1-cp-scroll { border-top: var(--border-hairline); }
+.s1-cp .s1-cp-scroll { border-top: var(--border-hairline); }
 .s1-cp-lines td:first-child { white-space: nowrap; }
 
 /* Provenance label (design standard section 7): who read, checked or decided, in words and an icon. */
@@ -4468,20 +4404,15 @@ button.s1-ai__ref:active { transform: scale(0.97); }
    Document view — frame, icon rail, navigator (Ticket 7, sections 2–5)
    ========================================================================== */
 
-/* Step 2 — Page frame: extraction takes the full shell main area, no page scroll */
-.s1-shell > .s1-main:has(.s1-xr) { padding: 0; display: flex; flex-direction: column; overflow: hidden; height: 100vh; }
-/* The document view fills the window: the top row and context bar keep the same gutter as its panels. */
-.s1-shell > .s1-main:has(.s1-xr) > .s1-toprow { flex: none; margin: var(--sp-3) var(--sp-3) var(--sp-3) 0; }
-.s1-shell > .s1-main:has(.s1-xr) > .s1-ctx { flex: none; margin: 0 var(--sp-3) 0 0; }
+/* Step 2 — The document view's panel holds it: the document, and its values on the right. */
 .s1-xr { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+/* A document with no values to list: the reason, then the document. */
+.s1-xr.s1-xr--plain { flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); overflow: auto; }
+.s1-xr--plain > * { flex: none; }
+.s1-xr--plain > .s1-xr-unread { margin: 0; }
 .s1-xr-grid {
-  flex: 1; min-width: 0; display: grid;
-  grid-template-columns: clamp(var(--xr-nav-min), 18vw, var(--xr-nav-w)) minmax(0, 1fr) clamp(var(--xr-panel-min), 28vw, var(--xr-panel-w));
-  column-gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-3) var(--sp-3) 0;
-  /* As tall as the space left under the top rows, padding included: nothing hangs below the window. */
-  height: auto; min-height: 0; box-sizing: border-box;
-  border: none; border-radius: 0; background: transparent; overflow: hidden;
+  flex: 1; min-width: 0; min-height: 0; box-sizing: border-box; display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(var(--xr-panel-w), 1fr); column-gap: var(--sp-4); padding: var(--sp-4); overflow: hidden;
 }
 
 /* Step 3 — Collapsed icon rail: 72 px, centered 44 px items */
@@ -4494,30 +4425,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   width: var(--icon-btn-lg); height: var(--icon-btn-lg);
   padding: 0; border-radius: var(--r-card-sm); margin: 0 auto;
 }
-
-/* Step 4 — Document navigator: 240 px card panel */
-.s1-xr-nav {
-  border-right: none; overflow-y: auto;
-  background: var(--sf-card); border-radius: var(--r-lg);
-  box-shadow: var(--shadow-card-soft);
-}
-.s1-xr-back {
-  display: inline-flex; align-items: center; gap: var(--sp-1-5);
-  height: var(--button-h-sm); padding: 0 var(--sp-2-5) 0 var(--sp-1-5);
-  border-radius: var(--r-seg); background: var(--sf-page);
-  color: var(--ink-2); font-size: var(--text-base); font-weight: var(--weight-strong);
-  margin: var(--sp-3) var(--sp-3) var(--sp-2);
-  text-decoration: none; border: 0; cursor: pointer;
-}
-.s1-xr-back:hover { background: var(--accent-softer); color: var(--ink); }
-.s1-xr-node {
-  min-height: var(--row-height-compact);
-  padding: var(--sp-1-5) var(--sp-2-5);
-  border-radius: var(--r-seg);
-  font-size: var(--text-base);
-}
-.s1-xr-node--child { padding-left: var(--sp-5); }
-.s1-xr-node__count { font-size: var(--text-sm); font-weight: var(--weight-strong); }
 
 /* Step 5 — Document viewer shell */
 .s1-xr-source {
@@ -4532,11 +4439,10 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   box-shadow: var(--shadow-card-soft);
 }
 
-/* Mobile: flatten extraction when shell stacks to vertical */
+/* Mobile: the document over its values */
 @media (max-width: 48rem) {
-  .s1-shell > .s1-main:has(.s1-xr) { height: auto; overflow: visible; }
-  .s1-xr { flex-direction: column; overflow: visible; }
-  .s1-xr-grid { grid-template-columns: 1fr; min-height: 0; overflow: visible; padding: var(--sp-3); row-gap: var(--sp-3); column-gap: 0; }
+  .s1-xr { overflow: auto; }
+  .s1-xr-grid { grid-template-columns: 1fr; row-gap: var(--sp-3); column-gap: 0; padding: var(--sp-3); overflow: visible; }
 }
 
 /* ============================================================
@@ -4589,7 +4495,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   height: auto;
   min-height: 0;
   padding: var(--sp-half) var(--sp-2);
-  margin: 0 calc(-1 * var(--sp-2));
+  margin: 0; /* the chip's own padding is the cell's: its words line up with the cells round it */
   border-radius: var(--r-xs);
 }
 
@@ -4696,7 +4602,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 
 /* -- List header -- */
 .s1-xr-doc { font-size: var(--text-base); justify-content: space-between; gap: var(--sp-2); }
-.s1-xr-doc__fn { font-size: var(--text-base); font-weight: var(--weight-strong); }
 
 /* -- Value card -- */
 .s1-xr-card {
@@ -4820,7 +4725,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-atr__foot .s1-modal__note { flex: 1 1 14rem; }
 /* Internal notes on Methodology review and Verification (W-09): the note icon and its popover. */
 .s1-vw-box__headrow { display: flex; align-items: center; gap: var(--sp-2); padding-inline-end: var(--sp-3); background: var(--sf-card); transition: background-color 160ms ease; }
-.s1-vw-box__headrow > .s1-vw-box__head, .s1-vw-box__headrow > .s1-cp-head { flex: 1; min-width: 0; background: transparent; }
+.s1-vw-box__headrow > .s1-vw-box__head { flex: 1; min-width: 0; background: transparent; }
 .s1-vw-box__headrow:has(> .s1-vw-box__head:hover) { background: var(--accent-softer); }
 /* The icon sits on the row's centre line without making the row taller. */
 .s1-mr-card__notes, .s1-mb-notes { display: flex; align-items: center; height: 0; margin-inline-start: auto; }
@@ -4958,18 +4863,9 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 
 
 /* ===================================================================
-   Document review (9 Dec): the list and the review panel fold to their edge, and
-   the header over the cards (counts, key, card) sits on one grid.
+   Document review, one value at a time: the header over the cards (counts, key, card) sits on one grid.
    ========================================================================== */
-.s1-xr-pane-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding-right: var(--sp-2); }
-.s1-xr-pane-bar--end { justify-content: flex-end; padding: var(--sp-2) 0 0; }
-.s1-xr-pane-bar .s1-xr-back { flex: 1; min-width: 0; }
-.s1-xr-pane-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--button-h-sm); height: var(--button-h-sm); padding: 0; color: var(--ink-3); background: none; border: 0; border-radius: var(--r-sm); cursor: pointer; }
-.s1-xr-pane-toggle:hover { color: var(--accent); background: var(--accent-softer); }
-.s1-xr-pane-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-xr-vhead__tools { display: flex; align-items: center; gap: var(--sp-2); }
-.s1-xr-edge { display: none; }
-.s1-xr-edge__back { padding: 0; font-size: var(--text-md); }
 
 /* Header over the cards: one column, one gap, every box the full width of the panel. */
 .s1-xr-vhead { display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -4981,18 +4877,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-xr-vhead .s1-explain__btn { padding: 0; font-weight: var(--weight-strong); color: var(--accent); text-align: left; background: none; border: 0; }
 .s1-xr-vhead .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 
-@media (min-width: 48.01rem) {
-  .s1-xr-grid--list-folded { grid-template-columns: calc(var(--icon-btn-lg) + var(--sp-2)) minmax(0, 1fr) clamp(var(--xr-panel-min), 28vw, var(--xr-panel-w)); }
-  .s1-xr-grid--panel-folded { grid-template-columns: clamp(var(--xr-nav-min), 18vw, var(--xr-nav-w)) minmax(0, 1fr) calc(var(--icon-btn-lg) + var(--sp-2)); }
-  .s1-xr-grid--list-folded.s1-xr-grid--panel-folded { grid-template-columns: calc(var(--icon-btn-lg) + var(--sp-2)) minmax(0, 1fr) calc(var(--icon-btn-lg) + var(--sp-2)); }
-  .s1-xr-grid--list-folded > .s1-xr-nav, .s1-xr-grid--panel-folded > .s1-xr-values { display: none; }
-  .s1-xr-edge { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding-top: var(--sp-2); background: var(--sf-card); border-radius: var(--r-card); }
-  .s1-xr-edge--list { order: 1; }
-  .s1-xr-edge--panel { order: 3; }
-}
-@media (max-width: 48rem) {
-  .s1-xr-pane-toggle, .s1-xr-edge { display: none; }
-}
 /* Methodology review, box by box: the header's buttons, the box's history, the marker on an edited field. */
 .s1-mb-boxhead { justify-content: space-between; }
 .s1-mb-boxactions { justify-content: flex-end; }
@@ -5016,12 +4900,11 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-issuerow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .s1-mb-col-issue { width: auto; }
 .s1-mb-col-horizon { width: 8rem; }
-.s1-mb-col-actions-sm { width: 15rem; }
+.s1-mb-col-actions-sm { width: 28rem; } /* a GWP row with an issue, a note and Remove row keeps its buttons on one line at 1280 (PRO-82) */
 .s1-mb-tbody[data-issue] .s1-mr-actions, .s1-mb-tbody[data-issue] .s1-mb-actionscell .s1-mr-actions { flex-wrap: wrap; }
 .s1-mb-tbody[data-issue] td, .s1-mb-tbody[data-issue] th { background: color-mix(in srgb, var(--state-blocking-bg) 70%, var(--sf-card)); }
 .s1-mb-issue { display: flex; flex-direction: column; gap: var(--sp-half); padding: var(--sp-1-5) var(--sp-2-5); border: var(--hairline-width) solid var(--state-blocking-line); border-radius: var(--radius-input); background: var(--state-blocking-bg); color: var(--state-blocking-fg); font-size: var(--text-sm); }
 .s1-mb-issue__word { font-weight: var(--weight-strong); }
-.s1-mb-issue__text { overflow-wrap: anywhere; }
 .s1-mb-skip { display: block; }
 .s1-mb-unplaced__list { display: flex; flex-direction: column; margin: 0; padding: var(--sp-3) var(--sp-5); list-style: none; }
 .s1-mb-unplaced__row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); padding: var(--sp-1-5) 0; }
@@ -5033,7 +4916,9 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mb-boxhead { padding-block: var(--sp-3); }
 .s1-mb-table th.s1-mb-item { width: 22%; }
 .s1-mb-subhead--end { justify-content: flex-end; border-bottom: 0; }
-.s1-mb-section { margin: var(--sp-3) 0 0; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); }
+.s1-mb-section { margin: var(--sp-3) 0 0; font-size: var(--text-lg); font-weight: var(--weight-strong); color: var(--ink); }
+/* PRO-86: section, box and row read as three levels. */
+.s1-mb .s1-mr-card__head .s1-mr-card__title { font-size: var(--text-title); }
 
 /* Engagement picker: the right column stacks the picker row and the new-engagement form. */
 .s1-setup-card__stack { display: flex; flex-direction: column; gap: var(--sp-3); }

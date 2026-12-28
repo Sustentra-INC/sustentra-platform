@@ -354,7 +354,7 @@ export function newLineProblem(engagement: EngagementConfig, lines: EvidenceLine
     if (e.anchor_kind === "company" && e.category !== "contractual") {
       return "Only contractual instruments can apply to the whole company.";
     }
-    if (e.anchor_kind === "facility" && !facilities.length) return "Add a facility in Methodology review first, then add the line.";
+    if (e.anchor_kind === "facility" && !facilities.length) return "Accept the company's facility list in Methodology review first, then add the line.";
     if (e.anchor_kind === "facility" && !facilityIds.has(e.anchor_id)) {
       return "That facility isn't in Methodology review. Pick a facility from the list, or add it in Methodology review first.";
     }

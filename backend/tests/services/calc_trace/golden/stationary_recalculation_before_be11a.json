@@ -10715,7 +10715,7 @@
        ],
        "fuel": "Kansas City Plant",
        "grid_region": "NYUP",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 1200.0,
        "unit": "MWh"
       },
@@ -10731,7 +10731,7 @@
        ],
        "fuel": "St Louis Plant",
        "grid_region": "RFCE",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 800.0,
        "unit": "MWh"
       }
@@ -11166,7 +11166,7 @@
        ],
        "fuel": "Kansas City Plant",
        "grid_region": "NYUP",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 1200.0,
        "unit": "MWh"
       },
@@ -11182,7 +11182,7 @@
        ],
        "fuel": "St Louis Plant",
        "grid_region": "RFCE",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 800.0,
        "unit": "MWh"
       }
@@ -18563,7 +18563,7 @@
        ],
        "fuel": "Kansas City Plant",
        "grid_region": "NYUP",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 1200.0,
        "unit": "MWh"
       },
@@ -18579,7 +18579,7 @@
        ],
        "fuel": "St Louis Plant",
        "grid_region": "RFCE",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 800.0,
        "unit": "MWh"
       }
@@ -19014,7 +19014,7 @@
        ],
        "fuel": "Kansas City Plant",
        "grid_region": "NYUP",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 1200.0,
        "unit": "MWh"
       },
@@ -19030,7 +19030,7 @@
        ],
        "fuel": "St Louis Plant",
        "grid_region": "RFCE",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 800.0,
        "unit": "MWh"
       }
@@ -26553,7 +26553,7 @@
        ],
        "fuel": "Kansas City Plant",
        "grid_region": "NYUP",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 1200.0,
        "unit": "MWh"
       },
@@ -26569,7 +26569,7 @@
        ],
        "fuel": "St Louis Plant",
        "grid_region": "RFCE",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 800.0,
        "unit": "MWh"
       }
@@ -27059,7 +27059,7 @@
        ],
        "fuel": "Kansas City Plant",
        "grid_region": "NYUP",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 1200.0,
        "unit": "MWh"
       },
@@ -27075,7 +27075,7 @@
        ],
        "fuel": "St Louis Plant",
        "grid_region": "RFCE",
-       "grid_region_source": "chosen under Recalculation inputs",
+       "grid_region_source": "chosen by a reviewer",
        "quantity": 800.0,
        "unit": "MWh"
       }

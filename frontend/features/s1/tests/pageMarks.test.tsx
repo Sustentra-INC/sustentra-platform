@@ -58,7 +58,6 @@ describe("document to value", () => {
         onValuesChange={() => {}}
         initialDocumentId="DOC"
         onSaveAsk={() => {}}
-        onBack={() => {}}
         renderPage={(_doc, _span, onPickBox, marks) => (
           <div>
             {(marks ?? []).map((m) => (
@@ -110,7 +109,6 @@ describe("a document with no page to draw", () => {
         onValuesChange={() => {}}
         initialDocumentId="DOC"
         onSaveAsk={() => {}}
-        onBack={() => {}}
         renderPage={() => null}
       />
     );

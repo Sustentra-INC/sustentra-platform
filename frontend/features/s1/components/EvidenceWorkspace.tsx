@@ -105,7 +105,7 @@ interface EvidenceWorkspaceProps {
   /** Lifts manual edits (set type/facility, note, withdraw, mark relationship)
    *  to app state so they survive navigation. Same pattern as the other stores. */
   onEvidenceChange: (updater: (cur: EvidenceItem[]) => EvidenceItem[]) => void;
-  onOpenExtraction: (documentId: string) => void;
+  onOpenExtraction: (documentId: string, lineKey?: string) => void;
   onOpenRequests?: () => void;
   onOpenSetup?: () => void;
   onOpenMethodology?: () => void;
@@ -858,7 +858,7 @@ function FacilityFilterStrip({
   return (
     <div className="s1-ws-factabs" role="group" aria-label="Filter by facility">
       <FacilityTab label="All facilities" n={total} on={active === null} onClick={() => onSelect(null)} />
-      {engagement.facilities.map((f) => (
+      {engagement.facilities.filter((f) => f.name.trim()).map((f) => (
         <FacilityTab
           key={f.facilityId}
           label={f.name}
@@ -967,7 +967,7 @@ function WorkspaceRow(props: {
             value={item.facilityId ?? ""}
             placeholder="Choose facility"
             onChange={(next) => props.onSetFacility(item.documentId, next)}
-            options={engagement.facilities.map((f) => ({ value: f.facilityId, label: f.name }))}
+            options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
           />
         ) : (
           <FacilityCell item={item} />
@@ -1234,7 +1234,7 @@ function RowMenu({
 
 /* ======================= Add to requests target ======================= */
 
-function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
+export function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
   const facility = facilityLabel(item);
   const period = periodLabel(item);
   const arrival = item.answeredRequestNumber != null ? `Answered request ${item.answeredRequestNumber}` : "Uploaded";
@@ -1247,7 +1247,8 @@ function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequests
     arrival,
     headerLine: `${item.filename} · ${facility} · ${arrival} · ${formatDate(item.uploadedAt)}`,
     defaultType: preselectType(item, periodStart),
-    prefill: `${item.filename} · ${facility} · ${period}: `,
+    // The title is the person's own sentence; the file, facility and period show under it.
+    prefill: "",
   };
 }
 

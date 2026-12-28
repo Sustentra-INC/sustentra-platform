@@ -148,6 +148,27 @@ describe("the note icon and its popover", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says Note beside the icon in a header or a foot, and is the icon alone in a table or on a calculation box", () => {
+    render(
+      <WithNotes>
+        <NoteButton target={{ type: "verification_block", key: "scope1" }} name="Scope 1" />
+        <NoteButton target={{ type: "calc_line", key: "a" }} name="Foot" />
+        <NoteButton target={{ type: "calc_box", key: "b" }} name="Step 1" />
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <NoteButton target={{ type: "calc_line", key: "c" }} name="Row" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </WithNotes>
+    );
+    const text = (name: string) => screen.getByRole("button", { name: `Add a note on ${name}` }).textContent;
+    expect(["Scope 1", "Foot", "Step 1", "Row"].map(text)).toEqual(["Note", "Note", "", ""]);
+  });
+
   it("adds a note with Cmd+Enter; the count comes from the summary; Escape closes and gives focus back", async () => {
     render(
       <WithNotes>
@@ -285,12 +306,16 @@ describe("notes on Verification", () => {
       </WithNotes>
     );
     const scope1 = await screen.findByRole("button", { name: "Add a note on Scope 1" });
-    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂", "Scope 1 › Stationary combustion"]) {
+    for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"]) {
       expect(screen.getByRole("button", { name: `Add a note on ${name}` })).toBeInTheDocument();
     }
     // A line's notes sit in the row of the panels that keep a lines table (Stationary's are inside its line, at the end).
-    const region = screen.getByRole("region", { name: "Calculation by line" });
-    fireEvent.click(within(region).getByRole("button", { name: /^Scope 2 › Purchased electricity/ }));
+    const boxes = within(screen.getByRole("region", { name: "Reported vs recomputed" }));
+    fireEvent.click(boxes.getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!);
+    fireEvent.click(boxes.getAllByRole("button", { name: "Electricity" })[0]);
+    // The category's own notes are in the panel's header.
+    expect(screen.getByRole("button", { name: "Add a note on Scope 2 › Purchased electricity" })).toBeInTheDocument();
+    const region = screen.getByRole("region", { name: "Scope 2 › Purchased electricity by line" });
     const lineIcons = within(region).getAllByRole("button", { name: /^Add a note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 

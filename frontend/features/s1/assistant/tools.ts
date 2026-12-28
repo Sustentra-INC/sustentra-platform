@@ -251,7 +251,7 @@ const REFERENCE: Record<string, string> = {
     "GHG Protocol Corporate Standard. Scope 1: direct emissions from sources the company owns or controls (fuel burned on " +
     "site, company vehicles, refrigerant leaks, process emissions). Scope 2: indirect emissions from purchased electricity, " +
     "steam, heating and cooling. Scope 3: other indirect emissions in the value chain. Biogenic CO2 is reported separately, " +
-    "outside the scopes. The boundary follows a consolidation approach: operational control, financial control or equity share.",
+    "outside the scopes. The organizational boundary approach is operational control, financial control or equity share.",
   scope2_methods:
     "Scope 2 is reported two ways. Location-based: grid-average factors for where the electricity is used (in the US, the " +
     "eGRID subregion). Market-based: factors from the contracts and instruments the company chose (renewable energy " +

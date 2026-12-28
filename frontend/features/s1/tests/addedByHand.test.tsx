@@ -143,7 +143,6 @@ describe("Add a value", () => {
         onValuesChange={vi.fn()}
         initialDocumentId={first.documentId}
         onSaveAsk={vi.fn()}
-        onBack={vi.fn()}
         onPersistAdd={onPersistAdd}
       />
     );
@@ -161,7 +160,7 @@ describe("Add a value", () => {
     const onPersistAdd = vi.fn().mockRejectedValue(new Error("This replaces a value, so it needs a reason."));
     const values = manufacturerValues.map((v) => ({ ...v, methodologyFieldId: v.methodologyFieldId ?? "activity_quantity" }));
     render(
-      <ExtractionReview engagement={engagementConfig} values={values} onValuesChange={vi.fn()} initialDocumentId={values[0].documentId} onSaveAsk={vi.fn()} onBack={vi.fn()} onPersistAdd={onPersistAdd} />
+      <ExtractionReview engagement={engagementConfig} values={values} onValuesChange={vi.fn()} initialDocumentId={values[0].documentId} onSaveAsk={vi.fn()} onPersistAdd={onPersistAdd} />
     );
     fireEvent.click(screen.getByRole("button", { name: "Add a value" }));
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "80" } });
@@ -174,7 +173,7 @@ describe("Add a value", () => {
 describe("the reason for a value that replaces one", () => {
   const render1 = (onPersistAdd: NonNullable<React.ComponentProps<typeof ExtractionReview>["onPersistAdd"]>, missing = false) => {
     const values = manufacturerValues.map((v) => ({ ...v, methodologyFieldId: "activity_quantity", missing, value: missing ? "" : v.value, recordIndex: null }));
-    render(<ExtractionReview engagement={engagementConfig} values={values} onValuesChange={vi.fn()} initialDocumentId={values[0].documentId} onSaveAsk={vi.fn()} onBack={vi.fn()} onPersistAdd={onPersistAdd} />);
+    render(<ExtractionReview engagement={engagementConfig} values={values} onValuesChange={vi.fn()} initialDocumentId={values[0].documentId} onSaveAsk={vi.fn()} onPersistAdd={onPersistAdd} />);
     fireEvent.click(screen.getByRole("button", { name: "Add a value" }));
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "80" } });
   };

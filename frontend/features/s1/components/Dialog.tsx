@@ -111,7 +111,7 @@ export function Dialog({
 }
 
 /** What opened the dialog: the focused element and, for a row menu's entry, that menu's trigger and the trigger's row. */
-function openerOf(): { element: HTMLElement | null; menuTrigger: HTMLElement | null; row: HTMLElement | null } {
+export function openerOf(): { element: HTMLElement | null; menuTrigger: HTMLElement | null; row: HTMLElement | null } {
   const element = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const menu = element?.closest<HTMLElement>('[role="menu"][id]');
   const menuTrigger = menu

@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 const FEATURES = join(process.cwd(), "features");
 const FOLDERS = ["s1", "auth", "admin", "tasks"];
-const STYLES = ["sustentra-tokens.css", "s1-workpaper.css", "s1-demo-documents.css"].map((name) => join(FEATURES, "s1", "styles", name));
+const STYLES = ["sustentra-tokens.css", "s1-workpaper.css", "s1-document-panel.css", "s1-demo-documents.css"].map((name) => join(FEATURES, "s1", "styles", name));
 
 function tsxFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -131,10 +131,8 @@ describe("every control is a shared part", () => {
     "s1-mr-group__head": "a Methodology group header that folds the group",
     "s1-mb-expand": "the chevron that opens a Methodology row",
     "s1-mb-boxtoggle": "a Methodology box title that folds the box",
-    "s1-cp-head": "a calculation panel header that folds the panel",
     "s1-rc__head": "a recalculation section header that folds the section",
     "s1-rc__awaithead": "the values-awaiting-review line on Verification that folds its list of documents",
-    "s1-xr-pane-toggle": "the arrow that folds the document list or the review panel to its edge, and the one at the edge that brings it back",
     "s1-vw-box__head": "a Verification box header that folds the box",
     "s1-et-fold-btn": "expand all and collapse all at the top of the evidence tree",
     "s1-et-toggle": "the chevron that folds an evidence tree node",
@@ -146,7 +144,6 @@ describe("every control is a shared part", () => {
     "s1-stage-card": "a dashboard stage card: the whole card opens its screen",
     "s1-queue__row": "a dashboard queue row: the whole row opens its work",
     "s1-vw-rowbtn": "a Verification table row: the whole row opens its working",
-    "s1-xr-node": "a node in the document review tree",
     "s1-filepop__opt": "a row in the reply-file placement list",
     "s1-filepop__suggest": "the suggested placement card in the reply-file list",
     "s1-ai__sug": "a suggested question in the assistant: the whole row asks it",
@@ -161,6 +158,12 @@ describe("every control is a shared part", () => {
     "s1-dd-hl": "a highlight on a demo document",
     "s1-dd-fig": "a figure on a demo document that opens its value",
     "s1-dd-pick": "the pick-on-the-document toggle",
+    "s1-sch-values__btn": "the file icon in the accepted values table that opens the row's document",
+    // The document panel (Claire's document review design).
+    "s1-dp-add": "the dashed row that adds a description or reference information",
+    "s1-dp-del": "the × that deletes a value or a pair",
+    "s1-dp-seg__opt": "Period or Date on the period field",
+    "s1-dp-sel__item": "an item in the menus over selected text",
     // A chip that filters or jumps.
     "s1-ws-count": "a status count that filters the By document type list",
     "s1-xr-filter": "a state filter chip in document review",

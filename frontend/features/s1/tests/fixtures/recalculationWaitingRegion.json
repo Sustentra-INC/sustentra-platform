@@ -1,0 +1,4143 @@
+{
+ "engagement_id": "ENG-1",
+ "gwp_set": "AR5",
+ "gwp_row": "gwp",
+ "gwp_refrigerant_set": "AR5",
+ "gwp_refrigerant_row": "gwp",
+ "gwp_info": [],
+ "gwp_horizon": "100-year",
+ "gwp_label": "AR5 · 100-year (Methodology review)",
+ "gwp_source": "methodology",
+ "gwp_blocked": null,
+ "ef_sources": {
+  "scopes": {
+   "s1": {
+    "scope": "s1",
+    "source_id": "epa_ghg_hub_2025",
+    "origin": "methodology",
+    "flag": null,
+    "row": "factor:scope1:epa_ghg_hub_2025",
+    "label": "2025 GHG Emission Factors Hub",
+    "text": "2025 GHG Emission Factors Hub",
+    "accepted_source_ids": [
+     "epa_ghg_hub_2025"
+    ],
+    "other_source_ids": [],
+    "unmapped_text": [],
+    "not_loaded": [],
+    "tables": {
+     "stationary": {
+      "source_id": "epa_ghg_hub_2025",
+      "origin": "methodology",
+      "flag": null,
+      "message": null
+     },
+     "mobile": {
+      "source_id": "epa_ghg_hub_2025",
+      "origin": "methodology",
+      "flag": null,
+      "message": null
+     }
+    }
+   },
+   "s2": {
+    "scope": "s2",
+    "source_id": "epa_ghg_hub_2025",
+    "origin": "methodology",
+    "flag": null,
+    "row": "factor:scope2:epa_ghg_hub_2025",
+    "label": "2025 GHG Emission Factors Hub",
+    "text": "2025 GHG Emission Factors Hub",
+    "accepted_source_ids": [
+     "epa_ghg_hub_2025"
+    ],
+    "other_source_ids": [],
+    "unmapped_text": [],
+    "not_loaded": [],
+    "tables": {
+     "electricity_location": {
+      "source_id": "epa_ghg_hub_2025",
+      "origin": "methodology",
+      "flag": null,
+      "message": null
+     },
+     "steam_heat": {
+      "source_id": "epa_ghg_hub_2025",
+      "origin": "methodology",
+      "flag": null,
+      "message": null
+     }
+    }
+   }
+  },
+  "options": [
+   {
+    "id": "epa_ghg_hub_2025",
+    "label": "2025 GHG Emission Factors Hub",
+    "edition": "2025"
+   }
+  ],
+  "open_items": []
+ },
+ "ef_sources_used": {
+  "scopes": {
+   "scope1": [
+    {
+     "id": "epa_ghg_hub_2025",
+     "label": "2025 GHG Emission Factors Hub",
+     "edition": "2025"
+    }
+   ],
+   "scope2_location": [],
+   "scope2_market": []
+  },
+  "categories": {
+   "stationary_combustion": [
+    {
+     "id": "epa_ghg_hub_2025",
+     "label": "2025 GHG Emission Factors Hub",
+     "edition": "2025"
+    }
+   ],
+   "mobile_combustion": [],
+   "fugitive_refrigerants": [],
+   "purchased_electricity_location_based": [],
+   "purchased_electricity_market_based": []
+  }
+ },
+ "period_blocked": null,
+ "reporting_period": {
+  "start": "2025-01-01",
+  "end": "2025-12-31"
+ },
+ "categories": {
+  "stationary_combustion": {
+   "category": "stationary_combustion",
+   "lines": [
+    {
+     "key": "Natural Gas",
+     "equations": {
+      "CO2": "Eq 1",
+      "CH4": "Eq 1",
+      "N2O": "Eq 1"
+     },
+     "mass_t": {
+      "CH4": 0.001,
+      "N2O": 0.0001,
+      "CO2": 53.06
+     },
+     "steps": [
+      {
+       "label": "CO2 (Eq 1)",
+       "formula": "Fuel (mmBtu) x EF1",
+       "inputs": {
+        "fuel energy": {
+         "value": 1000.0,
+         "unit": "mmBtu",
+         "source": null
+        },
+        "EF": {
+         "value": 53.06,
+         "unit": "kg CO2 per mmBtu",
+         "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
+        }
+       },
+       "result": 53.06,
+       "result_unit": "t"
+      },
+      {
+       "label": "CH4 (Eq 1)",
+       "formula": "Fuel (mmBtu) x EF1",
+       "inputs": {
+        "fuel energy": {
+         "value": 1000.0,
+         "unit": "mmBtu",
+         "source": null
+        },
+        "EF": {
+         "value": 1.0,
+         "unit": "g CH4 per mmBtu",
+         "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
+        }
+       },
+       "result": 0.001,
+       "result_unit": "t"
+      },
+      {
+       "label": "N2O (Eq 1)",
+       "formula": "Fuel (mmBtu) x EF1",
+       "inputs": {
+        "fuel energy": {
+         "value": 1000.0,
+         "unit": "mmBtu",
+         "source": null
+        },
+        "EF": {
+         "value": 0.1,
+         "unit": "g N2O per mmBtu",
+         "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
+        }
+       },
+       "result": 0.0001,
+       "result_unit": "t"
+      }
+     ],
+     "flags": [
+      "fuel_auto_matched"
+     ],
+     "biogenic_co2_t": 0.0
+    }
+   ],
+   "total_mass_t": {
+    "CO2": 53.06,
+    "CH4": 0.001,
+    "N2O": 0.0001
+   },
+   "total_co2e_t": {
+    "CO2": 53.06,
+    "CH4": 0.028,
+    "N2O": 0.026500000000000003
+   },
+   "total_co2e": 53.1145,
+   "gwp": {
+    "CO2": {
+     "value": 1.0,
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
+    },
+    "CH4": {
+     "value": 28.0,
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
+    },
+    "N2O": {
+     "value": 265.0,
+     "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
+    }
+   },
+   "biogenic_co2_t": 0.0,
+   "steps": [
+    {
+     "label": "Total CO2 emissions, in mass",
+     "formula": "sum of all CO2 outputs",
+     "inputs": {
+      "Natural Gas": {
+       "value": 53.06,
+       "unit": "t",
+       "source": null
+      }
+     },
+     "result": 53.06,
+     "result_unit": "t"
+    },
+    {
+     "label": "Total CO2 emissions, in CO2e",
+     "formula": "total CO2 mass x GWP",
+     "inputs": {
+      "mass": {
+       "value": 53.06,
+       "unit": "t",
+       "source": null
+      },
+      "GWP": {
+       "value": 1.0,
+       "unit": "",
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
+      }
+     },
+     "result": 53.06,
+     "result_unit": "t CO2e"
+    },
+    {
+     "label": "Total CH4 emissions, in mass",
+     "formula": "sum of all CH4 outputs",
+     "inputs": {
+      "Natural Gas": {
+       "value": 0.001,
+       "unit": "t",
+       "source": null
+      }
+     },
+     "result": 0.001,
+     "result_unit": "t"
+    },
+    {
+     "label": "Total CH4 emissions, in CO2e",
+     "formula": "total CH4 mass x GWP",
+     "inputs": {
+      "mass": {
+       "value": 0.001,
+       "unit": "t",
+       "source": null
+      },
+      "GWP": {
+       "value": 28.0,
+       "unit": "",
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
+      }
+     },
+     "result": 0.028,
+     "result_unit": "t CO2e"
+    },
+    {
+     "label": "Total N2O emissions, in mass",
+     "formula": "sum of all N2O outputs",
+     "inputs": {
+      "Natural Gas": {
+       "value": 0.0001,
+       "unit": "t",
+       "source": null
+      }
+     },
+     "result": 0.0001,
+     "result_unit": "t"
+    },
+    {
+     "label": "Total N2O emissions, in CO2e",
+     "formula": "total N2O mass x GWP",
+     "inputs": {
+      "mass": {
+       "value": 0.0001,
+       "unit": "t",
+       "source": null
+      },
+      "GWP": {
+       "value": 265.0,
+       "unit": "",
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
+      }
+     },
+     "result": 0.026500000000000003,
+     "result_unit": "t CO2e"
+    },
+    {
+     "label": "Total stationary combustion emissions, in CO2e",
+     "formula": "CO2 in CO2e + CH4 in CO2e + N2O in CO2e",
+     "inputs": {
+      "CO2": {
+       "value": 53.06,
+       "unit": "t CO2e",
+       "source": null
+      },
+      "CH4": {
+       "value": 0.028,
+       "unit": "t CO2e",
+       "source": null
+      },
+      "N2O": {
+       "value": 0.026500000000000003,
+       "unit": "t CO2e",
+       "source": null
+      }
+     },
+     "result": 53.1145,
+     "result_unit": "t CO2e"
+    }
+   ],
+   "flags": [
+    "fuel_auto_matched"
+   ],
+   "details": {
+    "inputs": [
+     {
+      "fuel": "Natural Gas",
+      "unit": "MMBtu",
+      "quantity": 1000.0,
+      "documents": [
+       {
+        "document_id": "GAS-1",
+        "record": "GAS-1.pdf",
+        "quantity": 1000.0,
+        "unit": "MMBtu",
+        "share_in_period": 1.0
+       }
+      ]
+     }
+    ]
+   },
+   "gwp_set": "AR5"
+  },
+  "mobile_combustion": null,
+  "fugitive_refrigerants": null,
+  "purchased_electricity_location_based": null,
+  "purchased_electricity_market_based": null
+ },
+ "scope_totals": {
+  "scope1": {
+   "total_co2e": 53.1145,
+   "mass_t": {
+    "CO2": 53.06,
+    "CH4": 0.001,
+    "N2O": 0.0001
+   },
+   "co2e_t": {
+    "CO2": 53.06,
+    "CH4": 0.028,
+    "N2O": 0.026500000000000003
+   },
+   "biogenic_co2_t": 0.0,
+   "categories": [
+    "stationary_combustion"
+   ],
+   "includes_counted_as_zero": true,
+   "counted_as_zero": [
+    {
+     "source": "mobile_combustion",
+     "reason": "no_evidence",
+     "label": "Mobile combustion"
+    },
+    {
+     "source": "process_sources",
+     "reason": "not_built",
+     "label": "Process sources"
+    },
+    {
+     "source": "fugitive_refrigerants",
+     "reason": "no_evidence",
+     "label": "Fugitive: refrigeration, AC and fire suppression"
+    },
+    {
+     "source": "fugitive_purchased_gases",
+     "reason": "not_built",
+     "label": "Fugitive: purchased industrial gases"
+    },
+    {
+     "source": "agricultural_sources",
+     "reason": "not_built",
+     "label": "Agricultural sources"
+    }
+   ]
+  },
+  "scope2_location": null,
+  "scope2_market": null
+ },
+ "share_basis": "share_adjusted",
+ "consolidation_approach": null,
+ "tolerance_pct": 5.0,
+ "comparisons": [
+  {
+   "data_point": "Scope 1 (Total)",
+   "reported": 53.0,
+   "recalculated": 53.1145,
+   "difference": 0.1144999999999996,
+   "difference_pct": 0.21603773584905586,
+   "status": "within_tolerance",
+   "tolerance_pct": 5.0,
+   "key": "scope1_total",
+   "workbook_row": 22,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 1 CO2",
+   "reported": null,
+   "recalculated": 53.06,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_reported",
+   "key": "scope1_co2",
+   "workbook_row": 23,
+   "unit": "t",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 1 CH4",
+   "reported": null,
+   "recalculated": 0.001,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_reported",
+   "key": "scope1_ch4",
+   "workbook_row": 24,
+   "unit": "t",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 1 N2O",
+   "reported": null,
+   "recalculated": 0.0001,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_reported",
+   "key": "scope1_n2o",
+   "workbook_row": 25,
+   "unit": "t",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 1 HFCs",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_recalculated",
+   "key": "scope1_hfcs",
+   "workbook_row": 26,
+   "unit": "t",
+   "inputs_incomplete": false
+  },
+  {
+   "data_point": "Scope 1 PFCs",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_recalculated",
+   "key": "scope1_pfcs",
+   "workbook_row": 27,
+   "unit": "t",
+   "inputs_incomplete": false
+  },
+  {
+   "data_point": "Scope 1 SF6",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_recalculated",
+   "key": "scope1_sf6",
+   "workbook_row": 28,
+   "unit": "t",
+   "inputs_incomplete": false
+  },
+  {
+   "data_point": "Scope 2 (Total), location-based",
+   "reported": 170.0,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "scope2_location_total",
+   "workbook_row": 30,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 2 (Total), market-based",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "scope2_market_total",
+   "workbook_row": 30,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 2 CO2 (location-based)",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "scope2_co2",
+   "workbook_row": 31,
+   "unit": "t",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 2 CH4 (location-based)",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "scope2_ch4",
+   "workbook_row": 32,
+   "unit": "t",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Scope 2 N2O (location-based)",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "scope2_n2o",
+   "workbook_row": 33,
+   "unit": "t",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "CO2 emissions from biogenic combustion",
+   "reported": null,
+   "recalculated": 0.0,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_reported",
+   "key": "biogenic_co2",
+   "workbook_row": 38,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Direct emissions from stationary combustion",
+   "reported": null,
+   "recalculated": 53.1145,
+   "difference": null,
+   "difference_pct": null,
+   "status": "not_reported",
+   "key": "stationary_combustion_total",
+   "workbook_row": 43,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Direct emissions from mobile combustion",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "mobile_combustion_total",
+   "workbook_row": 44,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Direct emissions from fugitive sources",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "fugitive_total",
+   "workbook_row": 46,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Indirect emissions from purchased electricity (location-based)",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "purchased_electricity_total",
+   "workbook_row": 48,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Indirect emissions from purchased steam",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "purchased_steam_total",
+   "workbook_row": 49,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  },
+  {
+   "data_point": "Indirect emissions from purchased heating",
+   "reported": null,
+   "recalculated": null,
+   "difference": null,
+   "difference_pct": null,
+   "status": "no_evidence",
+   "key": "purchased_heating_total",
+   "workbook_row": 50,
+   "unit": "t CO2e",
+   "inputs_incomplete": true
+  }
+ ],
+ "needs_input": [
+  {
+   "kind": "grid_region",
+   "key": "Facility A",
+   "message": "Choose the eGRID subregion for Facility A (Albany, NY).",
+   "options": [
+    "AKGD",
+    "AKMS",
+    "AZNM",
+    "CAMX",
+    "ERCT",
+    "FRCC",
+    "HIMS",
+    "HIOA",
+    "MROE",
+    "MROW",
+    "NEWE",
+    "NWPP",
+    "NYCW",
+    "NYLI",
+    "NYUP",
+    "PRMS",
+    "RFCE",
+    "RFCM",
+    "RFCW",
+    "RMPA",
+    "SPNO",
+    "SPSO",
+    "SRMV",
+    "SRMW",
+    "SRSO",
+    "SRTV",
+    "SRVC",
+    "US Average"
+   ],
+   "category": "purchased_electricity"
+  }
+ ],
+ "awaiting_review": [],
+ "outside_period_items": [],
+ "excluded": [],
+ "not_recalculated": [
+  "Scope 1 fugitive sources other than refrigerants and fire suppression",
+  "Scope 1 process sources",
+  "Scope 2 cooling"
+ ],
+ "documents_considered": 2,
+ "uncounted_values": {
+  "accepted_records": 0,
+  "documents": []
+ },
+ "documents_reviewed": 2,
+ "quality_checks": [
+  {
+   "id": "eb9e3dba813dcd65c9dc",
+   "check": "Q-001",
+   "trigger": "missing_month",
+   "severity": "warning",
+   "category": "stationary_combustion",
+   "facility": "Plant 1",
+   "documents": [
+    "GAS-1"
+   ],
+   "records": [
+    "GAS-1.pdf"
+   ],
+   "record_refs": [
+    {
+     "document_id": "GAS-1",
+     "record_key": "GAS-1:0",
+     "label": "GAS-1.pdf"
+    }
+   ],
+   "title": "Missing months",
+   "document_refs": [],
+   "message": "Plant 1 fuel (natural gas): no bill covers Feb 2025, Mar 2025, Apr 2025, May 2025, Jun 2025, Jul 2025, Aug 2025, Sep 2025, Oct 2025, Nov 2025, Dec 2025 (8.5% of the reporting period is covered). Request the missing bills, or record why there was no use.",
+   "detail": {
+    "missing_months": [
+     "Feb 2025",
+     "Mar 2025",
+     "Apr 2025",
+     "May 2025",
+     "Jun 2025",
+     "Jul 2025",
+     "Aug 2025",
+     "Sep 2025",
+     "Oct 2025",
+     "Nov 2025",
+     "Dec 2025"
+    ],
+    "coverage_percent": 8.5
+   },
+   "summary": "Feb, Mar, Apr, May +7"
+  }
+ ],
+ "rollup": {
+  "version": 2,
+  "gwp_set": "AR5",
+  "tolerance_pct": 5.0,
+  "gas_groups": [
+   "CO2",
+   "CH4",
+   "N2O",
+   "HFCs",
+   "PFCs",
+   "SF6",
+   "NF3"
+  ],
+  "steps": [
+   {
+    "key": "step_1a",
+    "label": "Step 1a · Category results to Scope 1",
+    "order": 1,
+    "after": [],
+    "node_keys": [
+     "stationary_combustion_total",
+     "mobile_combustion_total",
+     "process_total",
+     "fugitive_total",
+     "agricultural_total",
+     "scope1_co2",
+     "scope1_ch4",
+     "scope1_n2o",
+     "scope1_hfcs",
+     "scope1_pfcs",
+     "scope1_sf6",
+     "scope1_nf3",
+     "scope1_total",
+     "biogenic_co2"
+    ]
+   },
+   {
+    "key": "step_1b",
+    "label": "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "order": 2,
+    "after": [],
+    "node_keys": [
+     "purchased_electricity_total",
+     "purchased_steam_total",
+     "purchased_heating_total",
+     "purchased_cooling_total",
+     "scope2_location_total",
+     "scope2_co2",
+     "scope2_ch4",
+     "scope2_n2o",
+     "scope2_hfcs",
+     "scope2_pfcs",
+     "scope2_sf6",
+     "scope2_nf3",
+     "purchased_electricity_market_total",
+     "purchased_steam_market_total",
+     "purchased_heating_market_total",
+     "purchased_cooling_market_total",
+     "scope2_market_total",
+     "scope2_market_co2",
+     "scope2_market_ch4",
+     "scope2_market_n2o",
+     "scope2_market_hfcs",
+     "scope2_market_pfcs",
+     "scope2_market_sf6",
+     "scope2_market_nf3"
+    ]
+   },
+   {
+    "key": "step_2",
+    "label": "Step 2 · Inventory totals",
+    "order": 3,
+    "after": [
+     "step_1a",
+     "step_1b"
+    ],
+    "node_keys": [
+     "inventory_location_total",
+     "inventory_market_total"
+    ]
+   }
+  ],
+  "categories": {
+   "stationary_combustion": {
+    "label": "Stationary combustion",
+    "scope": "scope1",
+    "workbook_row": 43,
+    "built": true,
+    "backend_categories": {
+     "location": "stationary_combustion"
+    },
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O"
+    ],
+    "status": "calculated",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "mobile_combustion": {
+    "label": "Mobile combustion",
+    "scope": "scope1",
+    "workbook_row": 44,
+    "built": true,
+    "backend_categories": {
+     "location": "mobile_combustion"
+    },
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O"
+    ],
+    "status": "no_evidence",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "process_sources": {
+    "label": "Process sources",
+    "scope": "scope1",
+    "workbook_row": 45,
+    "built": false,
+    "backend_categories": {},
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O",
+     "HFCs",
+     "PFCs",
+     "SF6",
+     "NF3"
+    ],
+    "status": "not_built",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "fugitive_refrigerants": {
+    "label": "Fugitive: refrigeration, AC and fire suppression",
+    "scope": "scope1",
+    "workbook_row": 46,
+    "built": true,
+    "backend_categories": {
+     "location": "fugitive_refrigerants"
+    },
+    "gases": [
+     "CO2",
+     "HFCs",
+     "PFCs",
+     "SF6",
+     "NF3"
+    ],
+    "status": "no_evidence",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "fugitive_purchased_gases": {
+    "label": "Fugitive: purchased industrial gases",
+    "scope": "scope1",
+    "workbook_row": 46,
+    "built": false,
+    "backend_categories": {},
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O",
+     "HFCs",
+     "PFCs",
+     "SF6",
+     "NF3"
+    ],
+    "status": "not_built",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "agricultural_sources": {
+    "label": "Agricultural sources",
+    "scope": "scope1",
+    "workbook_row": 47,
+    "built": false,
+    "backend_categories": {},
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O"
+    ],
+    "status": "not_built",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "purchased_electricity": {
+    "label": "Purchased electricity",
+    "scope": "scope2",
+    "workbook_row": 48,
+    "built": true,
+    "backend_categories": {
+     "location": "purchased_electricity_location_based",
+     "market": "purchased_electricity_market_based"
+    },
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O"
+    ],
+    "status": "awaiting_inputs",
+    "open_items": 1,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "purchased_steam": {
+    "label": "Purchased steam",
+    "scope": "scope2",
+    "workbook_row": 49,
+    "built": true,
+    "backend_categories": {
+     "location": "purchased_steam_location_based",
+     "market": "purchased_steam_market_based"
+    },
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O"
+    ],
+    "status": "no_evidence",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "purchased_heating": {
+    "label": "Purchased heating",
+    "scope": "scope2",
+    "workbook_row": 50,
+    "built": true,
+    "backend_categories": {
+     "location": "purchased_heating_location_based",
+     "market": "purchased_heating_market_based"
+    },
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O"
+    ],
+    "status": "no_evidence",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   },
+   "purchased_cooling": {
+    "label": "Purchased cooling",
+    "scope": "scope2",
+    "workbook_row": 51,
+    "built": false,
+    "backend_categories": {},
+    "gases": [
+     "CO2",
+     "CH4",
+     "N2O"
+    ],
+    "status": "not_built",
+    "open_items": 0,
+    "gaps": [],
+    "absent_reason": null,
+    "flags": []
+   }
+  },
+  "nodes": {
+   "stationary_combustion_total": {
+    "step": "step_1a",
+    "label": "Direct emissions from stationary combustion",
+    "kind": "category",
+    "scope": "scope1",
+    "unit": "t CO2e",
+    "formula": "stationary_combustion",
+    "co2e_t": 53.1145,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:stationary_combustion",
+      "co2e_t": 53.1145,
+      "status": "calculated"
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gases": {
+     "CO2": {
+      "mass_t": 53.06,
+      "co2e_t": 53.06
+     },
+     "CH4": {
+      "mass_t": 0.001,
+      "co2e_t": 0.028
+     },
+     "N2O": {
+      "mass_t": 0.0001,
+      "co2e_t": 0.026500000000000003
+     },
+     "HFCs": {
+      "mass_t": 0.0,
+      "co2e_t": 0.0
+     },
+     "PFCs": {
+      "mass_t": 0.0,
+      "co2e_t": 0.0
+     },
+     "SF6": {
+      "mass_t": 0.0,
+      "co2e_t": 0.0
+     },
+     "NF3": {
+      "mass_t": 0.0,
+      "co2e_t": 0.0
+     }
+    },
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "mobile_combustion_total": {
+    "step": "step_1a",
+    "label": "Direct emissions from mobile combustion",
+    "kind": "category",
+    "scope": "scope1",
+    "unit": "t CO2e",
+    "formula": "mobile_combustion",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:mobile_combustion",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "process_total": {
+    "step": "step_1a",
+    "label": "Direct emissions from process sources",
+    "kind": "category",
+    "scope": "scope1",
+    "unit": "t CO2e",
+    "formula": "process_sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "fugitive_total": {
+    "step": "step_1a",
+    "label": "Direct emissions from fugitive sources",
+    "kind": "category",
+    "scope": "scope1",
+    "unit": "t CO2e",
+    "formula": "fugitive_refrigerants + fugitive_purchased_gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:fugitive_refrigerants",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "agricultural_total": {
+    "step": "step_1a",
+    "label": "Direct emissions from agricultural sources",
+    "kind": "category",
+    "scope": "scope1",
+    "unit": "t CO2e",
+    "formula": "agricultural_sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:agricultural_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_co2": {
+    "step": "step_1a",
+    "label": "Scope 1 CO2",
+    "kind": "gas",
+    "scope": "scope1",
+    "unit": "t and t CO2e",
+    "formula": "sum of CO2 over Scope 1 sources",
+    "co2e_t": 53.06,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:stationary_combustion",
+      "co2e_t": 53.06,
+      "status": "calculated",
+      "mass_t": 53.06
+     },
+     {
+      "ref": "category:mobile_combustion",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_refrigerants",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:agricultural_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "CO2",
+    "mass_t": 53.06,
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_ch4": {
+    "step": "step_1a",
+    "label": "Scope 1 CH4",
+    "kind": "gas",
+    "scope": "scope1",
+    "unit": "t and t CO2e",
+    "formula": "sum of CH4 over Scope 1 sources",
+    "co2e_t": 0.028,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:stationary_combustion",
+      "co2e_t": 0.028,
+      "status": "calculated",
+      "mass_t": 0.001
+     },
+     {
+      "ref": "category:mobile_combustion",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:agricultural_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "CH4",
+    "mass_t": 0.001,
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_n2o": {
+    "step": "step_1a",
+    "label": "Scope 1 N2O",
+    "kind": "gas",
+    "scope": "scope1",
+    "unit": "t and t CO2e",
+    "formula": "sum of N2O over Scope 1 sources",
+    "co2e_t": 0.026500000000000003,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:stationary_combustion",
+      "co2e_t": 0.026500000000000003,
+      "status": "calculated",
+      "mass_t": 0.0001
+     },
+     {
+      "ref": "category:mobile_combustion",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:agricultural_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "N2O",
+    "mass_t": 0.0001,
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_hfcs": {
+    "step": "step_1a",
+    "label": "Scope 1 HFCs",
+    "kind": "gas",
+    "scope": "scope1",
+    "unit": "t and t CO2e",
+    "formula": "sum of HFCs over Scope 1 sources",
+    "co2e_t": 0,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_refrigerants",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "HFCs",
+    "mass_t": 0,
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_pfcs": {
+    "step": "step_1a",
+    "label": "Scope 1 PFCs",
+    "kind": "gas",
+    "scope": "scope1",
+    "unit": "t and t CO2e",
+    "formula": "sum of PFCs over Scope 1 sources",
+    "co2e_t": 0,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_refrigerants",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "PFCs",
+    "mass_t": 0,
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_sf6": {
+    "step": "step_1a",
+    "label": "Scope 1 SF6",
+    "kind": "gas",
+    "scope": "scope1",
+    "unit": "t and t CO2e",
+    "formula": "sum of SF6 over Scope 1 sources",
+    "co2e_t": 0,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_refrigerants",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "SF6",
+    "mass_t": 0,
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_nf3": {
+    "step": "step_1a",
+    "label": "Scope 1 NF3",
+    "kind": "gas",
+    "scope": "scope1",
+    "unit": "t and t CO2e",
+    "formula": "sum of NF3 over Scope 1 sources",
+    "co2e_t": 0,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "category:process_sources",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_refrigerants",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:fugitive_purchased_gases",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "NF3",
+    "mass_t": 0,
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope1_total": {
+    "step": "step_1a",
+    "label": "Scope 1 (Total)",
+    "kind": "total",
+    "scope": "scope1",
+    "unit": "t CO2e",
+    "formula": "stationary_combustion_total + mobile_combustion_total + process_total + fugitive_total + agricultural_total",
+    "co2e_t": 53.1145,
+    "status": "complete",
+    "terms": [
+     {
+      "ref": "node:stationary_combustion_total",
+      "co2e_t": 53.1145,
+      "status": "complete"
+     },
+     {
+      "ref": "node:mobile_combustion_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:process_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:fugitive_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:agricultural_total",
+      "co2e_t": null,
+      "status": "not_available"
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "biogenic_co2": {
+    "step": "step_1a",
+    "label": "CO2 emissions from biogenic combustion",
+    "kind": "memo",
+    "scope": "scope1",
+    "unit": "t CO2e",
+    "formula": "biogenic CO2 of stationary + mobile combustion (reported separately, in no total; a placeholder until its calculation is agreed)",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "biogenic_combustion",
+      "reason": "not_built"
+     }
+    ],
+    "lower_bound": true,
+    "flags": []
+   },
+   "purchased_electricity_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased electricity (location-based)",
+    "kind": "category",
+    "scope": "scope2_location",
+    "unit": "t CO2e",
+    "formula": "purchased_electricity",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "purchased_steam_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased steam",
+    "kind": "category",
+    "scope": "scope2_location",
+    "unit": "t CO2e",
+    "formula": "purchased_steam",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_steam",
+      "reason": "no_evidence"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "purchased_heating_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased heating",
+    "kind": "category",
+    "scope": "scope2_location",
+    "unit": "t CO2e",
+    "formula": "purchased_heating",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_heating",
+      "reason": "no_evidence"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "purchased_cooling_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased cooling",
+    "kind": "category",
+    "scope": "scope2_location",
+    "unit": "t CO2e",
+    "formula": "purchased_cooling",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_cooling",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope2_location_total": {
+    "step": "step_1b",
+    "label": "Scope 2 (Total), location-based",
+    "kind": "total",
+    "scope": "scope2_location",
+    "unit": "t CO2e",
+    "formula": "purchased_electricity_total + purchased_steam_total + purchased_heating_total + purchased_cooling_total",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "node:purchased_electricity_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:purchased_steam_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:purchased_heating_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:purchased_cooling_total",
+      "co2e_t": null,
+      "status": "not_available"
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_co2": {
+    "step": "step_1b",
+    "label": "Scope 2 CO2 (location-based)",
+    "kind": "gas",
+    "scope": "scope2_location",
+    "unit": "t and t CO2e",
+    "formula": "sum of CO2 over Scope 2 sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "CO2",
+    "mass_t": null,
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_ch4": {
+    "step": "step_1b",
+    "label": "Scope 2 CH4 (location-based)",
+    "kind": "gas",
+    "scope": "scope2_location",
+    "unit": "t and t CO2e",
+    "formula": "sum of CH4 over Scope 2 sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "CH4",
+    "mass_t": null,
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_n2o": {
+    "step": "step_1b",
+    "label": "Scope 2 N2O (location-based)",
+    "kind": "gas",
+    "scope": "scope2_location",
+    "unit": "t and t CO2e",
+    "formula": "sum of N2O over Scope 2 sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "N2O",
+    "mass_t": null,
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_hfcs": {
+    "step": "step_1b",
+    "label": "Scope 2 HFCs (location-based)",
+    "kind": "gas",
+    "scope": "scope2_location",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "HFCs",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_pfcs": {
+    "step": "step_1b",
+    "label": "Scope 2 PFCs (location-based)",
+    "kind": "gas",
+    "scope": "scope2_location",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "PFCs",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_sf6": {
+    "step": "step_1b",
+    "label": "Scope 2 SF6 (location-based)",
+    "kind": "gas",
+    "scope": "scope2_location",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "SF6",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_nf3": {
+    "step": "step_1b",
+    "label": "Scope 2 NF3 (location-based)",
+    "kind": "gas",
+    "scope": "scope2_location",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "NF3",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "purchased_electricity_market_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased electricity (market-based)",
+    "kind": "category",
+    "scope": "scope2_market",
+    "unit": "t CO2e",
+    "formula": "purchased_electricity",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "purchased_steam_market_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased steam (market-based)",
+    "kind": "category",
+    "scope": "scope2_market",
+    "unit": "t CO2e",
+    "formula": "purchased_steam",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_steam",
+      "reason": "no_evidence"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "purchased_heating_market_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased heating (market-based)",
+    "kind": "category",
+    "scope": "scope2_market",
+    "unit": "t CO2e",
+    "formula": "purchased_heating",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_heating",
+      "reason": "no_evidence"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "purchased_cooling_market_total": {
+    "step": "step_1b",
+    "label": "Indirect emissions from purchased cooling (market-based)",
+    "kind": "category",
+    "scope": "scope2_market",
+    "unit": "t CO2e",
+    "formula": "purchased_cooling",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_cooling",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "scope2_market_total": {
+    "step": "step_1b",
+    "label": "Scope 2 (Total), market-based",
+    "kind": "total",
+    "scope": "scope2_market",
+    "unit": "t CO2e",
+    "formula": "purchased_electricity_market_total + purchased_steam_market_total + purchased_heating_market_total + purchased_cooling_market_total",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "node:purchased_electricity_market_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:purchased_steam_market_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:purchased_heating_market_total",
+      "co2e_t": null,
+      "status": "not_available"
+     },
+     {
+      "ref": "node:purchased_cooling_market_total",
+      "co2e_t": null,
+      "status": "not_available"
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_market_co2": {
+    "step": "step_1b",
+    "label": "Scope 2 CO2 (market-based)",
+    "kind": "gas",
+    "scope": "scope2_market",
+    "unit": "t and t CO2e",
+    "formula": "sum of CO2 over Scope 2 sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "CO2",
+    "mass_t": null,
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_market_ch4": {
+    "step": "step_1b",
+    "label": "Scope 2 CH4 (market-based)",
+    "kind": "gas",
+    "scope": "scope2_market",
+    "unit": "t and t CO2e",
+    "formula": "sum of CH4 over Scope 2 sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "CH4",
+    "mass_t": null,
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_market_n2o": {
+    "step": "step_1b",
+    "label": "Scope 2 N2O (market-based)",
+    "kind": "gas",
+    "scope": "scope2_market",
+    "unit": "t and t CO2e",
+    "formula": "sum of N2O over Scope 2 sources",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [
+     {
+      "ref": "category:purchased_electricity",
+      "co2e_t": null,
+      "status": "awaiting_inputs",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_steam",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_heating",
+      "co2e_t": null,
+      "status": "no_evidence",
+      "mass_t": null,
+      "counted_as_zero": true
+     },
+     {
+      "ref": "category:purchased_cooling",
+      "co2e_t": null,
+      "status": "not_built",
+      "mass_t": null,
+      "counted_as_zero": true
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "N2O",
+    "mass_t": null,
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_market_hfcs": {
+    "step": "step_1b",
+    "label": "Scope 2 HFCs (market-based)",
+    "kind": "gas",
+    "scope": "scope2_market",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "HFCs",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_market_pfcs": {
+    "step": "step_1b",
+    "label": "Scope 2 PFCs (market-based)",
+    "kind": "gas",
+    "scope": "scope2_market",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "PFCs",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_market_sf6": {
+    "step": "step_1b",
+    "label": "Scope 2 SF6 (market-based)",
+    "kind": "gas",
+    "scope": "scope2_market",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "SF6",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "scope2_market_nf3": {
+    "step": "step_1b",
+    "label": "Scope 2 NF3 (market-based)",
+    "kind": "gas",
+    "scope": "scope2_market",
+    "unit": "t and t CO2e",
+    "formula": "0: no Scope 2 method emits fluorinated gases",
+    "co2e_t": null,
+    "status": "not_available",
+    "terms": [],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "gas": "NF3",
+    "mass_t": null,
+    "basis": "structural_zero",
+    "counted_as_zero": [],
+    "includes_counted_as_zero": false
+   },
+   "inventory_location_total": {
+    "step": "step_2",
+    "label": "Inventory total, location-based (Scope 1 + Scope 2)",
+    "kind": "total",
+    "scope": "inventory_location",
+    "unit": "t CO2e",
+    "formula": "scope1_total + scope2_location_total",
+    "co2e_t": 53.1145,
+    "status": "partial",
+    "terms": [
+     {
+      "ref": "node:scope1_total",
+      "co2e_t": 53.1145,
+      "status": "complete"
+     },
+     {
+      "ref": "node:scope2_location_total",
+      "co2e_t": null,
+      "status": "not_available"
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "purchased_steam",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "purchased_heating",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "purchased_cooling",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   },
+   "inventory_market_total": {
+    "step": "step_2",
+    "label": "Inventory total, market-based (Scope 1 + Scope 2)",
+    "kind": "total",
+    "scope": "inventory_market",
+    "unit": "t CO2e",
+    "formula": "scope1_total + scope2_market_total",
+    "co2e_t": 53.1145,
+    "status": "partial",
+    "terms": [
+     {
+      "ref": "node:scope1_total",
+      "co2e_t": 53.1145,
+      "status": "complete"
+     },
+     {
+      "ref": "node:scope2_market_total",
+      "co2e_t": null,
+      "status": "not_available"
+     }
+    ],
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "lower_bound": true,
+    "flags": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "purchased_steam",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "purchased_heating",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "purchased_cooling",
+      "reason": "not_built"
+     }
+    ],
+    "includes_counted_as_zero": true
+   }
+  },
+  "final_outputs": [
+   {
+    "key": "scope1_total",
+    "label": "Scope 1 (Total)",
+    "workbook_row": 22,
+    "requirement": "Required",
+    "unit": "t CO2e",
+    "node": "scope1_total",
+    "measure": "co2e_t",
+    "reported": 53.0,
+    "reported_unit": null,
+    "recalculated": 53.1145,
+    "difference": 0.1144999999999996,
+    "difference_pct": 0.21603773584905586,
+    "tolerance_pct": 5.0,
+    "within_threshold": true,
+    "status": "within_tolerance",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   },
+   {
+    "key": "scope1_co2",
+    "label": "Scope 1 CO2",
+    "workbook_row": 23,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope1_co2",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 53.06,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true,
+    "candidates": {
+     "mass_t": 53.06,
+     "co2e_t": 53.06
+    }
+   },
+   {
+    "key": "scope1_ch4",
+    "label": "Scope 1 CH4",
+    "workbook_row": 24,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope1_ch4",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 0.001,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true,
+    "candidates": {
+     "mass_t": 0.001,
+     "co2e_t": 0.028
+    }
+   },
+   {
+    "key": "scope1_n2o",
+    "label": "Scope 1 N2O",
+    "workbook_row": 25,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope1_n2o",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 0.0001,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     },
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true,
+    "candidates": {
+     "mass_t": 0.0001,
+     "co2e_t": 0.026500000000000003
+    }
+   },
+   {
+    "key": "scope1_hfcs",
+    "label": "Scope 1 HFCs",
+    "workbook_row": 26,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope1_hfcs",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 0,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true,
+    "candidates": {
+     "mass_t": 0,
+     "co2e_t": 0
+    }
+   },
+   {
+    "key": "scope1_pfcs",
+    "label": "Scope 1 PFCs",
+    "workbook_row": 27,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope1_pfcs",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 0,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true,
+    "candidates": {
+     "mass_t": 0,
+     "co2e_t": 0
+    }
+   },
+   {
+    "key": "scope1_sf6",
+    "label": "Scope 1 SF6",
+    "workbook_row": 28,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope1_sf6",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 0,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true,
+    "candidates": {
+     "mass_t": 0,
+     "co2e_t": 0
+    }
+   },
+   {
+    "key": "scope1_nf3",
+    "label": "Scope 1 NF3",
+    "workbook_row": 29,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope1_nf3",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 0,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     },
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true,
+    "candidates": {
+     "mass_t": 0,
+     "co2e_t": 0
+    }
+   },
+   {
+    "key": "scope2_location_total",
+    "label": "Scope 2 (Total), location-based",
+    "workbook_row": 30,
+    "requirement": "Required",
+    "unit": "t CO2e",
+    "node": "scope2_location_total",
+    "measure": "co2e_t",
+    "reported": 170.0,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false
+   },
+   {
+    "key": "scope2_market_total",
+    "label": "Scope 2 (Total), market-based",
+    "workbook_row": 30,
+    "requirement": "Required",
+    "unit": "t CO2e",
+    "node": "scope2_market_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false
+   },
+   {
+    "key": "scope2_co2",
+    "label": "Scope 2 CO2 (location-based)",
+    "workbook_row": 31,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_co2",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_ch4",
+    "label": "Scope 2 CH4 (location-based)",
+    "workbook_row": 32,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_ch4",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_n2o",
+    "label": "Scope 2 N2O (location-based)",
+    "workbook_row": 33,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_n2o",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_hfcs",
+    "label": "Scope 2 HFCs (location-based)",
+    "workbook_row": 34,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_hfcs",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_pfcs",
+    "label": "Scope 2 PFCs (location-based)",
+    "workbook_row": 35,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_pfcs",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_sf6",
+    "label": "Scope 2 SF6 (location-based)",
+    "workbook_row": 36,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_sf6",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_nf3",
+    "label": "Scope 2 NF3 (location-based)",
+    "workbook_row": 37,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_nf3",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_market_co2",
+    "label": "Scope 2 CO2 (market-based)",
+    "workbook_row": 31,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_market_co2",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_market_ch4",
+    "label": "Scope 2 CH4 (market-based)",
+    "workbook_row": 32,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_market_ch4",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_market_n2o",
+    "label": "Scope 2 N2O (market-based)",
+    "workbook_row": 33,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_market_n2o",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_market_hfcs",
+    "label": "Scope 2 HFCs (market-based)",
+    "workbook_row": 34,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_market_hfcs",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_market_pfcs",
+    "label": "Scope 2 PFCs (market-based)",
+    "workbook_row": 35,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_market_pfcs",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_market_sf6",
+    "label": "Scope 2 SF6 (market-based)",
+    "workbook_row": 36,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_market_sf6",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "scope2_market_nf3",
+    "label": "Scope 2 NF3 (market-based)",
+    "workbook_row": 37,
+    "requirement": "Required",
+    "unit": "t",
+    "node": "scope2_market_nf3",
+    "measure": "mass_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false,
+    "candidates": {
+     "mass_t": null,
+     "co2e_t": null
+    }
+   },
+   {
+    "key": "biogenic_co2",
+    "label": "CO2 emissions from biogenic combustion",
+    "workbook_row": 38,
+    "requirement": "Required",
+    "unit": "t CO2e",
+    "node": "biogenic_co2",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_recalculated",
+    "reason": "not_built",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "biogenic_combustion",
+      "reason": "not_built"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false
+   },
+   {
+    "key": "stationary_combustion_total",
+    "label": "Direct emissions from stationary combustion",
+    "workbook_row": 43,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "stationary_combustion_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": 53.1145,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_reported",
+    "reason": null,
+    "completeness": "complete",
+    "missing": [],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false
+   },
+   {
+    "key": "mobile_combustion_total",
+    "label": "Direct emissions from mobile combustion",
+    "workbook_row": 44,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "mobile_combustion_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "no_evidence",
+    "completeness": "not_available",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "mobile_combustion",
+      "reason": "no_evidence"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   },
+   {
+    "key": "process_total",
+    "label": "Direct emissions from process sources",
+    "workbook_row": 45,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "process_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_recalculated",
+    "reason": "not_built",
+    "completeness": "not_available",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "process_sources",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   },
+   {
+    "key": "fugitive_total",
+    "label": "Direct emissions from fugitive sources",
+    "workbook_row": 46,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "fugitive_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "no_evidence",
+    "completeness": "not_available",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "fugitive_refrigerants",
+      "reason": "no_evidence"
+     },
+     {
+      "source": "fugitive_purchased_gases",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   },
+   {
+    "key": "agricultural_total",
+    "label": "Direct emissions from agricultural sources",
+    "workbook_row": 47,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "agricultural_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_recalculated",
+    "reason": "not_built",
+    "completeness": "not_available",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "agricultural_sources",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   },
+   {
+    "key": "purchased_electricity_total",
+    "label": "Indirect emissions from purchased electricity (location-based)",
+    "workbook_row": 48,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "purchased_electricity_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "awaiting_inputs",
+    "completeness": "not_available",
+    "missing": [
+     {
+      "source": "purchased_electricity",
+      "reason": "awaiting_inputs"
+     }
+    ],
+    "counted_as_zero": [],
+    "flags": [],
+    "includes_counted_as_zero": false
+   },
+   {
+    "key": "purchased_steam_total",
+    "label": "Indirect emissions from purchased steam",
+    "workbook_row": 49,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "purchased_steam_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "no_evidence",
+    "completeness": "not_available",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_steam",
+      "reason": "no_evidence"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   },
+   {
+    "key": "purchased_heating_total",
+    "label": "Indirect emissions from purchased heating",
+    "workbook_row": 50,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "purchased_heating_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "no_evidence",
+    "reason": "no_evidence",
+    "completeness": "not_available",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_heating",
+      "reason": "no_evidence"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   },
+   {
+    "key": "purchased_cooling_total",
+    "label": "Indirect emissions from purchased cooling",
+    "workbook_row": 51,
+    "requirement": "Optional",
+    "unit": "t CO2e",
+    "node": "purchased_cooling_total",
+    "measure": "co2e_t",
+    "reported": null,
+    "reported_unit": null,
+    "recalculated": null,
+    "difference": null,
+    "difference_pct": null,
+    "tolerance_pct": 5.0,
+    "within_threshold": null,
+    "status": "not_recalculated",
+    "reason": "not_built",
+    "completeness": "not_available",
+    "missing": [],
+    "counted_as_zero": [
+     {
+      "source": "purchased_cooling",
+      "reason": "not_built"
+     }
+    ],
+    "flags": [],
+    "includes_counted_as_zero": true
+   }
+  ],
+  "checks": [
+   {
+    "key": "scope1_total_equals_gas_sum",
+    "total": 53.1145,
+    "sum": 53.1145,
+    "ok": true
+   },
+   {
+    "key": "inventory_location_equals_scope_sum",
+    "total": 53.1145,
+    "sum": 53.1145,
+    "ok": true
+   },
+   {
+    "key": "inventory_market_equals_scope_sum",
+    "total": 53.1145,
+    "sum": 53.1145,
+    "ok": true
+   },
+   {
+    "key": "stationary_combustion_total_equals_gas_sum",
+    "total": 53.1145,
+    "sum": 53.1145,
+    "ok": true
+   }
+  ]
+ },
+ "methodology_gate": {
+  "gwp_set_accepted": true,
+  "ef_source_accepted": {
+   "s1": true,
+   "s2": true
+  },
+  "awaiting": [],
+  "messages": [],
+  "categories": {}
+ },
+ "totals_counted_as_zero": {
+  "scope1": {
+   "includes_counted_as_zero": true,
+   "counted_as_zero": [
+    {
+     "source": "mobile_combustion",
+     "reason": "no_evidence",
+     "label": "Mobile combustion"
+    },
+    {
+     "source": "process_sources",
+     "reason": "not_built",
+     "label": "Process sources"
+    },
+    {
+     "source": "fugitive_refrigerants",
+     "reason": "no_evidence",
+     "label": "Fugitive: refrigeration, AC and fire suppression"
+    },
+    {
+     "source": "fugitive_purchased_gases",
+     "reason": "not_built",
+     "label": "Fugitive: purchased industrial gases"
+    },
+    {
+     "source": "agricultural_sources",
+     "reason": "not_built",
+     "label": "Agricultural sources"
+    }
+   ]
+  },
+  "scope2_location": {
+   "includes_counted_as_zero": false,
+   "counted_as_zero": []
+  },
+  "scope2_market": {
+   "includes_counted_as_zero": false,
+   "counted_as_zero": []
+  },
+  "inventory_location": {
+   "includes_counted_as_zero": true,
+   "counted_as_zero": [
+    {
+     "source": "mobile_combustion",
+     "reason": "no_evidence",
+     "label": "Mobile combustion"
+    },
+    {
+     "source": "process_sources",
+     "reason": "not_built",
+     "label": "Process sources"
+    },
+    {
+     "source": "fugitive_refrigerants",
+     "reason": "no_evidence",
+     "label": "Fugitive: refrigeration, AC and fire suppression"
+    },
+    {
+     "source": "fugitive_purchased_gases",
+     "reason": "not_built",
+     "label": "Fugitive: purchased industrial gases"
+    },
+    {
+     "source": "agricultural_sources",
+     "reason": "not_built",
+     "label": "Agricultural sources"
+    },
+    {
+     "source": "purchased_steam",
+     "reason": "no_evidence",
+     "label": "Purchased steam"
+    },
+    {
+     "source": "purchased_heating",
+     "reason": "no_evidence",
+     "label": "Purchased heating"
+    },
+    {
+     "source": "purchased_cooling",
+     "reason": "not_built",
+     "label": "Purchased cooling"
+    }
+   ]
+  },
+  "inventory_market": {
+   "includes_counted_as_zero": true,
+   "counted_as_zero": [
+    {
+     "source": "mobile_combustion",
+     "reason": "no_evidence",
+     "label": "Mobile combustion"
+    },
+    {
+     "source": "process_sources",
+     "reason": "not_built",
+     "label": "Process sources"
+    },
+    {
+     "source": "fugitive_refrigerants",
+     "reason": "no_evidence",
+     "label": "Fugitive: refrigeration, AC and fire suppression"
+    },
+    {
+     "source": "fugitive_purchased_gases",
+     "reason": "not_built",
+     "label": "Fugitive: purchased industrial gases"
+    },
+    {
+     "source": "agricultural_sources",
+     "reason": "not_built",
+     "label": "Agricultural sources"
+    },
+    {
+     "source": "purchased_steam",
+     "reason": "no_evidence",
+     "label": "Purchased steam"
+    },
+    {
+     "source": "purchased_heating",
+     "reason": "no_evidence",
+     "label": "Purchased heating"
+    },
+    {
+     "source": "purchased_cooling",
+     "reason": "not_built",
+     "label": "Purchased cooling"
+    }
+   ]
+  }
+ },
+ "calculation_lines": [
+  {
+   "key": "s1:stationary:natural-gas:fac-plant-1",
+   "scope": "s1",
+   "category": "stationary",
+   "counts_toward": "stationary",
+   "level2": "Natural gas",
+   "level2_key": "natural-gas",
+   "label": "Plant 1",
+   "facility_id": "fac-plant-1",
+   "consolidated_share_pct": 100.0,
+   "consolidated_share_source": {
+    "kind": "default",
+    "field": "consolidation_approach"
+   },
+   "excluded_from_boundary": false,
+   "share_unmapped": false,
+   "method": {
+    "route": "Energy content × per-MMBtu factor (Eq. 1)",
+    "equations": {
+     "CO2": "Eq. 1",
+     "CH4": "Eq. 1",
+     "N2O": "Eq. 1"
+    }
+   },
+   "step1": {
+    "rows": [
+     {
+      "period_start": "2025-01-01",
+      "period_end": "2025-01-31",
+      "document_id": "GAS-1",
+      "evidence_code": null,
+      "file_name": "GAS-1.pdf",
+      "candidate_id": "GAS-1:1:activity_quantity",
+      "review": "accepted",
+      "quantity": 1000.0,
+      "unit": "MMBtu",
+      "share_in_period": 1.0,
+      "counted_quantity": 1000.0,
+      "counted_in_base": 1000.0,
+      "run": 1,
+      "counted_in_run": 1000.0,
+      "operator": "+",
+      "date_missing": false,
+      "crosses_period": false,
+      "outside_period": false,
+      "period_boundary": null
+     }
+    ],
+    "total": {
+     "quantity": 1000.0,
+     "unit": "MMBtu"
+    },
+    "runs": [
+     {
+      "run": 1,
+      "fuel": "Natural Gas",
+      "base_unit": "MMBtu",
+      "total": {
+       "quantity": 1000.0,
+       "unit": "MMBtu"
+      },
+      "calculated": true
+     }
+    ]
+   },
+   "step2": {
+    "from_unit": "MMBtu",
+    "to_unit": "MMBtu",
+    "factor": 1.0,
+    "source": null,
+    "result": {
+     "quantity": 1000.0,
+     "unit": "MMBtu"
+    },
+    "distance": null,
+    "implied_fuel_economy": null
+   },
+   "step3": {
+    "gases": [
+     {
+      "gas": "CO2",
+      "activity": {
+       "value": 1000.0,
+       "unit": "MMBtu"
+      },
+      "ef": {
+       "value": 53.06,
+       "unit": "kg CO2 per MMBtu",
+       "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
+      },
+      "unit_conversion": 0.001,
+      "mass_t": 53.06,
+      "gwp": {
+       "value": 1.0,
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Carbon dioxide (CO2), AR5"
+      },
+      "co2e_t": 53.06,
+      "biogenic": false
+     },
+     {
+      "gas": "CH4",
+      "activity": {
+       "value": 1000.0,
+       "unit": "MMBtu"
+      },
+      "ef": {
+       "value": 1.0,
+       "unit": "g CH4 per MMBtu",
+       "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
+      },
+      "unit_conversion": 1e-06,
+      "mass_t": 0.001,
+      "gwp": {
+       "value": 28.0,
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Methane – non-fossil (CH4), AR5"
+      },
+      "co2e_t": 0.028,
+      "biogenic": false
+     },
+     {
+      "gas": "N2O",
+      "activity": {
+       "value": 1000.0,
+       "unit": "MMBtu"
+      },
+      "ef": {
+       "value": 0.1,
+       "unit": "g N2O per MMBtu",
+       "source": "2025 GHG Emission Factors Hub, Table 1, row 38"
+      },
+      "unit_conversion": 1e-06,
+      "mass_t": 0.0001,
+      "gwp": {
+       "value": 265.0,
+       "source": "GWP (Global-Warming-Potential) Values (August 2024), Nitrous oxide (N2O), AR5"
+      },
+      "co2e_t": 0.026500000000000003,
+      "biogenic": false
+     }
+    ]
+   },
+   "results": {
+    "mass_t": {
+     "CO2": 53.06,
+     "CH4": 0.001,
+     "N2O": 0.0001
+    },
+    "gas_co2e_t": {
+     "CO2": 53.06,
+     "CH4": 0.028,
+     "N2O": 0.026500000000000003
+    },
+    "sum_co2e_t": 53.1145,
+    "total_co2e_t": 53.1145,
+    "biogenic_co2_t": 0.0,
+    "share_adjusted": {
+     "mass_t": {
+      "CO2": 53.06,
+      "CH4": 0.001,
+      "N2O": 0.0001
+     },
+     "co2e_t": {
+      "CO2": 53.06,
+      "CH4": 0.028,
+      "N2O": 0.026500000000000003
+     },
+     "biogenic_co2_t": 0.0
+    }
+   },
+   "company": null,
+   "reported_total_co2e_t": null,
+   "difference_t": null,
+   "difference_pct_of_base": null,
+   "status": "not_reported",
+   "inputs_incomplete": false,
+   "flags": [
+    "fuel_auto_matched"
+   ],
+   "ef_source": {
+    "id": "epa_ghg_hub_2025",
+    "scope_default": "epa_ghg_hub_2025",
+    "chosen_by": "default"
+   },
+   "company_source": null,
+   "locked": false
+  }
+ ],
+ "calculation_unplaced": [],
+ "calculation_line_inputs": {
+  "consolidated_shares": {},
+  "consolidation_approach": null,
+  "unknown_line_keys": [],
+  "unknown_facility_ids": []
+ },
+ "partly_read_documents": [],
+ "reported_sources": {},
+ "reported_only": []
+}
