@@ -80,7 +80,7 @@ describe("the live recalculation as Verification results lines", () => {
   it("says why a number is missing or partial, from the roll-up's per-source status", () => {
     expect(line["s1-stationary"].state).toMatchObject({ tone: "open", label: "Partial · 1 open" });
     expect(line["s1-stationary"].state?.detail).toContain("GAS-APR.pdf");
-    expect(line["s1-mobile"].state?.detail).toContain("vehicle groups");
+    expect(line["s1-mobile"].state?.detail).toContain("no usable vehicle group");
     expect(line["s1-process"]).toMatchObject({ facilities: null, state: { tone: "na", label: "Not calculated yet" } });
     expect(line["s1-agricultural"]).toMatchObject({ facilities: null, state: { tone: "na", label: "Not in scope" } });
     expect(line["s2l-heating"]).toMatchObject({ facilities: null, state: { tone: "unverifiable", label: "No reviewed evidence" } });

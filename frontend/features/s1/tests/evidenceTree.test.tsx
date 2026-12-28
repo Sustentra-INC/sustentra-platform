@@ -448,7 +448,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
+    pickOption(within(dialog).getByLabelText("Calculation line"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     await waitFor(() =>
       expect(onCreateLine).toHaveBeenCalledWith({
@@ -463,7 +463,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
+    pickOption(within(dialog).getByLabelText("Calculation line"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The system already creates this line.");
   });
@@ -593,7 +593,7 @@ describe("the Evidence tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "New fuel" }));
     const dialog = screen.getByRole("dialog", { name: "New fuel" });
     fireEvent.change(within(dialog).getByLabelText("Fuel name"), { target: { value: "Biodiesel" } });
-    pickOption(within(dialog).getByLabelText("Facility"), "custom");
+    pickOption(within(dialog).getByLabelText("Calculation line"), "custom");
     expect(within(dialog).getByRole("button", { name: "Add fuel" })).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText("Line name"), { target: { value: "Delivery trucks" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add fuel" }));

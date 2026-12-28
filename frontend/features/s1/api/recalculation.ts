@@ -1112,7 +1112,7 @@ export const FLAG_NOTE: Record<string, string> = {
   service_period_reversed: "A bill's service period ends before it starts; all of it was counted.",
   biogenic_co2_reported_separately: "Biomass CO₂ is reported separately as biogenic, not in the total.",
   ch4_n2o_need_vehicle_groups:
-    "CH₄ and N₂O are not included for a fuel without vehicle groups.",
+    "No usable vehicle group, so CH₄ and N₂O are not calculated.",
   ch4_n2o_need_vehicle_data:
     "A record lacks its vehicle data, so its CH₄ and N₂O are not included.",
   model_year_newer_than_table:
@@ -1557,7 +1557,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
     } else if (category) {
       const docs = (category.details.inputs ?? []).reduce((n, i) => n + i.documents.length, 0);
       const vehicles = category.flags.includes("ch4_n2o_need_vehicle_groups")
-        ? " CH4 and N2O need vehicle groups (type, model year, distance), so they are not included for every fuel yet."
+        ? " CH4 and N2O are not included for every fuel: no usable vehicle group."
         : category.flags.includes("ch4_n2o_need_vehicle_data")
           ? " CH4 and N2O need each record's vehicle data (type, model year, distance), so some are not included."
           : "";

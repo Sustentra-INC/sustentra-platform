@@ -1835,9 +1835,9 @@ function NewLineDialog({
       ) : null}
       {company ? null : (
         <label className="s1-modal__field">
-          <span>Facility</span>
+          <span>{anyLine ? "Calculation line" : "Facility"}</span>
           <Dropdown
-            ariaLabel="Facility"
+            ariaLabel={anyLine ? "Calculation line" : "Facility"}
             value={anchor}
             onChange={setAnchor}
             options={[{ value: "", label: "Choose one" }, ...anchors.map((a) => ({ value: a.id, label: a.label }))]}
@@ -1853,7 +1853,7 @@ function NewLineDialog({
       )}
       {exists ? (
         <p className="s1-modal__note" role="alert">
-          That line already exists. Pick another facility.
+          That line already exists.{chosen?.kind === "company" ? null : " Pick another facility."}
         </p>
       ) : null}
       {error ? (

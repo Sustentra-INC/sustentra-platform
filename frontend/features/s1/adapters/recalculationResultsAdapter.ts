@@ -200,7 +200,7 @@ const ZERO_REASON: Partial<Record<MissingReason, string>> = {
 
 const GAP_WORDS: Partial<Record<MissingReason, string>> = {
   vehicle_groups_missing:
-    "CH₄ and N₂O need vehicle groups (vehicle type, model year, distance) in Engagement setup",
+    "CH₄ and N₂O are not calculated: no usable vehicle group",
   vehicle_data_missing:
     "CH₄ and N₂O are missing for records without their vehicle data (vehicle type, model year, distance)",
   gas_split_unknown: "a refrigerant's gases are not known, so its split into the seven gases is open",

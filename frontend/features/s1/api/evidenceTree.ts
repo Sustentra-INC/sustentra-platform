@@ -507,9 +507,10 @@ export function lineTitle(line: CalculationLine): string {
   return line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.level2_label} · ${line.label}`;
 }
 
-/** The line's name on Supporting documents: a company-wide (contractual instrument) line has no Level 3 there, so it is
- *  its instrument type alone. */
-export const treeLineTitle = (line: CalculationLine): string => (line.anchor_kind === "company" ? line.level2_label : lineTitle(line));
+/** The line's name on Supporting documents: a contractual instrument's line has no Level 3 there, so it is its
+ *  instrument type alone. */
+export const treeLineTitle = (line: CalculationLine): string =>
+  line.category === "contractual" && line.anchor_kind === "company" ? line.level2_label : lineTitle(line);
 
 /** What a line action answers: the engagement's reviewer lines as they now stand (the client keeps
  *  them, so a later Setup save sends the same list), plus the line or the count the action concerns. */

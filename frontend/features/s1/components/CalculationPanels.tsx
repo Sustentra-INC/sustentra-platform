@@ -65,7 +65,7 @@ interface PanelDef {
 
 const FIXED_PANELS: PanelDef[] = [
   { id: "stationary", noteKey: "stationary", title: "Scope 1 › Stationary combustion", comparisonKey: "stationary_combustion_total", category: "stationary", anchor: "Facility", firstColumn: "Fuel" },
-  { id: "mobile", noteKey: "mobile", title: "Scope 1 › Mobile combustion", comparisonKey: "mobile_combustion_total", category: "mobile", anchor: "Vehicle group", firstColumn: "Fuel" },
+  { id: "mobile", noteKey: "mobile", title: "Scope 1 › Mobile combustion", comparisonKey: "mobile_combustion_total", category: "mobile", anchor: "Facility", firstColumn: "Fuel" },
   { id: "fugitive", noteKey: "fugitive", title: "Scope 1 › Fugitive › Refrigerants", comparisonKey: "fugitive_total", category: "fugitive", anchor: "Facility", firstColumn: "Refrigerant" },
 ];
 
@@ -134,7 +134,7 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   unknown_line: "Filed on a line that no longer exists.",
   moved_to_another_place: "A reviewer filed it somewhere else.",
   fuel_shared_by_vehicle_groups: "Two or more vehicle groups use this fuel, so it can't go on one.",
-  no_vehicle_group: "No vehicle group uses this fuel. Add one in Engagement setup.",
+  no_vehicle_group: "No vehicle group uses this fuel.",
   no_facility_match: "No facility in Methodology review matches it.",
   identifier_on_two_facilities: "Its account or meter number points at more than one facility in Methodology review, so it is not placed.",
   row_names_other_facility: "The whole document was placed on one facility, but this row names another.",
