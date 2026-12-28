@@ -551,3 +551,25 @@ def test_no_facility_row_is_lost_when_a_note_speaks_of_an_excluded_site(tmp_path
         rows = facility_tables.from_grid(grid, "DOC-1", path.name, inventory, ghg_workbook=ghg_workbook)
 
         assert [r["name"] for r in rows if not r.get("unread")] == [row[0] for row in table[1:]]
+
+
+def _diesel_rows(tmp_path: Path, site: str, activity: str) -> list[dict[str, Any]]:
+    table = [["Elm Works", "12 Elm Row, Dayton, OH 45402", "In scope"],
+             [site, "40 Birch Lane, Akron, OH 44308", "Out of scope"]]
+    return _listed(tmp_path, table, extra={"Diesel": [
+        ["Generator fuel from site logs."], [], FIGURES, [activity, 120, 10.2, 1.2]]})
+
+
+@pytest.mark.parametrize(("site", "activity"), [
+    ("Example Foundry Annex", "Annex generator, 120 gallons"),
+    ("Plant 2", "Plant No. 2 generator"), ("Plant No. 2", "Plant 2 generator"), ("Plant 2", "Plant #2 generator"),
+    ("Plant 1", "Plants 1 and 2 generators"), ("Plant 2", "Plants 1 and 2 generators"),
+])
+def test_a_site_named_for_the_company_or_a_number_is_still_found(tmp_path: Path, site: str, activity: str) -> None:
+    rows = _diesel_rows(tmp_path, site, activity)
+
+    assert _excluded(rows) == [] and site in _kept(rows) and any(r.get("unread") for r in rows)
+
+
+def test_plant_20_is_not_plant_2(tmp_path: Path) -> None:
+    assert _excluded(_diesel_rows(tmp_path, "Plant 2", "Plant 20 generator")) == ["Plant 2"]

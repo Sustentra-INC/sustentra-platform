@@ -523,6 +523,27 @@ def _calculation_doubts(grid: Grid, sheet: str, inventory: Inventory) -> list[in
     return found
 
 
+_NUMBER_WORD = r"(?:(?:no\.?|number|#)\s*)?"  # "Plant No. 2" and "Plant #2" are "Plant 2"
+
+
+def _full_names(name: str, inventory: Inventory) -> list[str]:
+    """Patterns of a name with no word of its own: whole, and without the company's name ("Annex"). A numbered one is
+    also found as "Plant No. 2", and in "Plants 1 and 2"."""
+
+    company = set(re.findall(r"[a-z]{3,}", key_of(inventory.company)))
+    whole = [w for w in re.sub(r"\bno\.|\bnumber\b|#", " ", key_of(name)).split() if w != "no"]
+    forms = {tuple(whole), tuple(w for w in whole if w not in company)} - {()}
+    patterns = []
+    for form in sorted(forms):
+        words = [re.escape(w) for w in form]
+        if form[-1].isdigit():
+            if len(words) > 1:
+                words[-2] += "s?"
+            words[-1] = rf"(?:{_NUMBER_WORD}\d+\s*(?:,|and|&)\s*)*{_NUMBER_WORD}{words[-1]}"
+        patterns.append(r"\s+".join(words))
+    return patterns
+
+
 def _mentions(grid: Grid, name: str, marked_out: set[tuple[str, int]], sites: Mapping[tuple[str, int], str],
               inventory: Inventory) -> list[tuple[str, int]]:
     """The rows, besides those marking it out and those explaining why, that name a site: activity for it, a scenario, a
@@ -530,7 +551,7 @@ def _mentions(grid: Grid, name: str, marked_out: set[tuple[str, int]], sites: Ma
 
     words = set(re.findall(r"[a-z]{3,}", key_of(name))) - _SITE_KIND_WORDS
     words -= set(re.findall(r"[a-z]{3,}", key_of(inventory.company)))  # the company's name is no site's
-    named = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(words) or [key_of(name)])) + r")\b")
+    named = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(words)) if words else _full_names(name, inventory)) + r")\b")
     found = []
     for sheet in grid.sheets:
         for number in grid.rows(sheet):
