@@ -433,9 +433,6 @@ def _unread_because(words: str) -> str:
     # the year written on "eGRID2023" is eGRID's, so a Hub beside it may have none of its own
     if families == {"hub"} and len(set(_YEAR.findall(_EGRID_YEAR.sub(" ", words)))) != 1:
         return "year"
-    outside = _EGRID_ASIDE.sub(" ", words)  # "(eGRID2023)" describes the source before it
-    if sum(bool(p.search(outside)) for p in (_CFR, _HUB, _EGRID, _GREEN_E, _UK)) > 1:
-        return "which"
     if families == {"egrid"} and years and not _EGRID_YEAR.search(words):
         return "year"  # "EPA eGRID (June 2025)": a date, not the edition
     return "year" if len(years) > 1 else "unknown"

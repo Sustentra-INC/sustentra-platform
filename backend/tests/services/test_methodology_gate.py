@@ -373,7 +373,7 @@ def test_an_accepted_source_sustentra_does_not_have_says_so_and_calculates_nothi
         "EPA Hub 2024 and 2025", "EPA Hub (eGRID2023)", "EPA eGRID (June 2025)")],
     *[(name, f"It isn't clear which source the accepted “{name}” means.") for name in (
         "EPA", "EPA Emission Factors", "U.S. EPA emission factors 2025", "Emission factors",
-        "EPA Hub 2025 and eGRID2023", "Hub 2025 and 40 CFR 98")],
+        "EPA Hub 2025 or eGRID2023", "Hub 2025 or 40 CFR 98")],
     *[(name, f"The accepted source “{name}” isn't one Sustentra has.") for name in (
         "EPA GHG Emission Factors Hub 2023", "DEFRA conversion factors 2023", "Our own factors",
         "EPA AP-42", "IPCC Emission Factor Database", "eGRID2021")],

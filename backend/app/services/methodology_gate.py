@@ -114,9 +114,11 @@ def gate_of(gwp_choice: GwpChoice, ef_choice: Mapping[str, Mapping[str, Any]]) -
     if not methodology_gwp.accepted(gwp_choice):
         missing.add(GWP)
     for scope, code in (("s1", EF_S1), ("s2", EF_S2)):
-        if str((ef_choice.get(scope) or {}).get("origin")) != "methodology":
+        choice = ef_choice.get(scope) or {}
+        # accepted is a source that was read, never only an accepted row
+        if str(choice.get("origin")) != "methodology" or not choice.get("accepted_source_ids"):
             missing.add(code)
-            tables = (ef_choice.get(scope) or {}).get("tables") or {}
+            tables = choice.get("tables") or {}
             if said := next((t["message"] for t in tables.values() if t.get("message")), None):
                 unread[code] = said
     return Gate(missing, unread)
