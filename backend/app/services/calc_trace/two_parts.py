@@ -21,10 +21,12 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from backend.app.services import ef_source as sources
+from backend.app.services import line_gwp
 from backend.app.services.calc_trace import decisions, ops
 from backend.app.services.calc_trace.decisions import Figures, Outcome
 from backend.app.services.calc_trace.model import LineTrace, Term, TraceResult
 from backend.app.services.calc_trace.panel_shape import share_adjusted
+from backend.app.services.calc_trace.parts import WHOLE_CHOICES
 
 GASES = ("CO2", "CH4", "N2O")
 SHARE_STREAM = "input|share|recomputed"
@@ -58,15 +60,15 @@ def apply(trace: LineTrace, before: LineTrace, records: Mapping[str, Mapping[str
 
     part: WorkingPart = context["working_part"]
     kept = list(sources.basis_of_decision(records.get(sources.HHV_STREAM)).get("kept") or [])
-    whole = {k: v for k, v in records.items() if k in (sources.HHV_STREAM, sources.STREAM)}
+    whole = {k: v for k, v in records.items() if k in (sources.HHV_STREAM, sources.STREAM, line_gwp.STREAM)}
     known = {k: v for k, v in records.items() if k != sources.HHV_STREAM and _is_known(k, v, part, kept)}
     rest = {k: v for k, v in records.items() if k not in known}
     _whole_share(trace, before, records.get(SHARE_STREAM))
     # the whole line takes the heat content and the source, and says why any change of unknown part is not used
     out, outcome, _ = decisions.apply(trace, {**rest, **whole}, "stationary", context)
     before, own, figures = decisions.apply(before, known, "stationary", part.context)
-    outcome.applied.extend(e for e in own.applied if e["id"] != sources.CHOICE_ID)
-    outcome.not_applied.extend(e for e in own.not_applied if e["id"] != sources.CHOICE_ID)
+    outcome.applied.extend(e for e in own.applied if e["id"] not in WHOLE_CHOICES)
+    outcome.not_applied.extend(e for e in own.not_applied if e["id"] not in WHOLE_CHOICES)
     _show(out, before, part.tag)
     if figures is None:
         return out, outcome, None

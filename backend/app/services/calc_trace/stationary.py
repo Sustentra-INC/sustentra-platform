@@ -29,6 +29,7 @@ from backend.app.reference.emission_factor_loader import (
     emission_factor_source, fuel_key,
 )
 from backend.app.services import ef_source as sources
+from backend.app.services import line_gwp
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import company_method as company
 from backend.app.services.calc_trace import ops
@@ -181,7 +182,7 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
         else:
             found = sources.Availability(False)
             why, code = sources.not_available(source_id), sources.NOT_LOADED_FLAG
-        if source_id not in info.get("accepted", sources.LINE_SOURCE_IDS):  # only an accepted source can be picked
+        if not sources.pickable(source_id, "stationary", info.get("accepted", sources.LINE_SOURCE_IDS)):
             found = sources.Availability(False)
             why, code = sources.not_accepted_why(source_id), sources.NOT_ACCEPTED_FLAG
         options.append(ChoiceOption(
@@ -194,6 +195,21 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
     accepted = info.get("accepted", ())
     only = accepted[0] if len(accepted) == 1 and not sources.is_available(accepted[0]) else ""
     return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]) or only)
+
+
+def gwp_set_choice(context: dict[str, Any]) -> Choice | None:
+    """The line's GWP set: the one accepted on Methodology review, by default. As ``source_choice``, a reviewer's pick is
+    read into the line before its figures are built and marked here by ``decisions``."""
+
+    info = context.get("gwp_set")
+    if info is None:
+        return None
+    default = info.get("default")
+    options = []
+    for gwp_set in line_gwp.OPTIONS:
+        why = line_gwp.why_not(gwp_set, default)
+        options.append(ChoiceOption(gwp_set, line_gwp.label_of(gwp_set), available=why is None, why_unavailable=why))
+    return Choice(line_gwp.CHOICE_ID, "GWP set", options, chosen=str(default or ""))
 
 
 def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None, blocked: bool = False) -> Choice:
@@ -239,6 +255,9 @@ def _choices(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] 
     picker = source_choice(context or {}, shape.to_unit if shape is not None else None)
     if picker is not None:
         out.append(picker)
+    gwp_set = gwp_set_choice(context or {})
+    if gwp_set is not None:
+        out.append(gwp_set)
     conversion = unit_source.choice(line, context or {}, (context or {}).get("company_method"))
     if conversion is not None:  # BE-11g: Step 2's unit conversion (last, so every other choice keeps its place)
         out.append(conversion)

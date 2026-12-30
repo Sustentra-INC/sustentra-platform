@@ -12,7 +12,7 @@ import {
   getRecalculation,
   efSourceLabels,
   efSourceRows,
-  gwpLabel,
+  gwpBasis,
   type Recalculation,
 } from "../api/recalculation";
 import { userFacingApiError } from "../api/s1Backend";
@@ -132,7 +132,7 @@ export function liveOutputFrom(
       // The demo's fixed file is not a kept download: no list there.
       savedCopiesFor: process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? undefined : result.engagement_id,
       boundaryApproach: result.consolidation_approach ?? null,
-      gwpBasis: gwpLabel(result),
+      gwpBasis: gwpBasis(result),
       efSources: efSourceLabels(result),
       efSourceRows: efSourceRows(result),
       blocked: result.gwp_blocked ?? null,

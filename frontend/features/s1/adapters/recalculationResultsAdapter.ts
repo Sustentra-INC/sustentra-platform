@@ -371,15 +371,22 @@ function uniqueIds(names: string[]): string[] {
   });
 }
 
+/** What calculation lines on their own GWP set add to this category line's CO₂e; 0 when none has one. */
+function ownSetCo2e(category: RecalcCategory, line: RecalcLine): number {
+  const at = category.lines.indexOf(line);
+  return (category.details.line_gwp ?? []).filter((e) => e.gwp_set && e.category_line === at).reduce((sum, e) => sum + e.co2e_t, 0);
+}
+
 /** A line's CO₂e as the totals count it: the roll-up's split into the 7 gases, else mass × GWP. */
 function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCategory | undefined): number | null {
   const split = rollup?.gas_split?.[line.key];
   if (split) return Object.values(split.groups).reduce((sum, g) => sum + (g?.co2e_t ?? 0), split.unsplit_co2e_t ?? 0);
-  return sumOrNull(
+  const worked = sumOrNull(
     Object.entries(line.mass_t)
       .filter(([gas, mass]) => !(mass === null && notWorked(line, gas)))
       .map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0)))
   );
+  return worked === null ? null : worked + ownSetCo2e(category, line);
 }
 
 /** A vehicle line's CH₄ or N₂O that no record gave: empty, and the line's CO₂e is what was worked. A gas with a
@@ -633,6 +640,8 @@ function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryI
     );
     return term;
   });
+  const own = ownSetCo2e(category, line);
+  if (own) how.push({ text: ` ${own < 0 ? "−" : "+"} ${inputAmount(Math.abs(own), "t CO2e")} for lines on their own GWP set` });
   steps.push({ step: "Total CO₂e", how, reported: null, recomputed: { text: amount(co2e, "t CO2e") }, total: true });
   return steps;
 }

@@ -3,7 +3,7 @@ import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-l
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ trace: null as unknown, posts: [] as { path: string; body: unknown }[] }));
+const server = vi.hoisted(() => ({ trace: null as unknown, posts: [] as { path: string; body: unknown }[], reads: 0, fail: "" }));
 vi.mock("../../../lib/api", async (importActual) => {
   const actual = await importActual<typeof import("../../../lib/api")>();
   return {
@@ -11,8 +11,10 @@ vi.mock("../../../lib/api", async (importActual) => {
     api: vi.fn(async (path: string, options?: { method?: string; body?: unknown }) => {
       if (options?.method === "POST") {
         server.posts.push({ path, body: options.body });
+        if (server.fail && path.includes(server.fail)) throw new actual.ApiError(500, "boom", null, null);
         return {};
       }
+      if (path.endsWith("/trace")) server.reads += 1;
       return path.endsWith("/trace") ? { line_key: "k", trace: server.trace } : { items: [] };
     }),
   };
@@ -20,6 +22,7 @@ vi.mock("../../../lib/api", async (importActual) => {
 
 import type { LineTrace } from "../api/calcTrace";
 import { SourceBoxContext } from "../components/calc-trace/panelEditing";
+import { besideField } from "../components/calc-trace/TraceSourceNote";
 import { TraceSection } from "../components/calc-trace/TraceSection";
 import { VerificationSource } from "../components/VerificationSource";
 import type { TraceSource } from "../types/verificationResults";
@@ -31,7 +34,7 @@ import real from "./fixtures/stationaryPanelTraces.json";
 
 type Name = keyof typeof real.traces;
 const traceOf = (name: Name) => structuredClone(real.traces[name]) as unknown as LineTrace;
-const shownSource = vi.fn<(source: TraceSource | null) => void>();
+const shownSource = vi.fn<(source: TraceSource | null) => boolean>(() => false);
 async function open(trace: LineTrace, props: { canDecide?: boolean; gwpSet?: string | null } = {}) {
   server.trace = trace;
   const store = renderHook(() => useVerificationStore()).result.current;
@@ -50,6 +53,7 @@ const last = (name: string) => rows(name)[2].at(-1);
 
 beforeEach(() => {
   server.posts = [];
+  server.fail = "";
   shownSource.mockClear();
 });
 afterEach(cleanup);
@@ -159,8 +163,157 @@ describe("the equation of each gas is a template", () => {
   });
 });
 
+describe("the source of a value while it is edited", () => {
+  const EF = "Edit CH₄ emission factor";
+  const beside = () => document.querySelector(".s1-cp-pop");
+
+  it("stands beside the field when the box is off screen, and takes neither the focus nor what is typed", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("eq2"));
+    await user.click(step3().getByTitle(EF));
+    const field = screen.getByLabelText<HTMLInputElement>("Value: CH₄ emission factor");
+    expect(beside()?.textContent).toMatch(/Citation: \S/);
+    expect(document.activeElement).toBe(field);
+    await user.clear(field);
+    await user.type(field, "300");
+    await user.click(beside()!);
+    window.dispatchEvent(new Event("scroll"));
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("300");
+    expect(beside()).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(beside()).toBeNull();
+  });
+
+  it("is placed on every opening, not only the first", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("eq2"));
+    for (const title of [EF, "Edit N₂O emission factor", EF]) {
+      await user.click(step3().getByTitle(title));
+      expect((beside() as HTMLElement).style.top).not.toBe("");
+      await user.keyboard("{Escape}");
+    }
+  });
+
+  it("is said once: not beside the field too when the box is on screen", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("eq2"));
+    shownSource.mockReturnValueOnce(true);
+    await user.click(step3().getByTitle(EF));
+    expect(screen.getByLabelText("Value: CH₄ emission factor")).toBeTruthy();
+    expect(beside()).toBeNull();
+  });
+
+  it("goes under the field, over the value at the foot of the window, and never past its edges", () => {
+    const rect = (left: number, top: number, width: number, height: number) => new DOMRect(left, top, width, height);
+    const [pop, view] = [{ width: 300, height: 100 }, { width: 1280, height: 900 }];
+    expect(besideField(rect(500, 440, 400, 130), rect(500, 420, 400, 150), pop, view)).toEqual({ top: 574, left: 500 });
+    expect(besideField(rect(1100, 740, 100, 140), rect(1100, 720, 100, 160), pop, view)).toEqual({ top: 616, left: 976 });
+  });
+
+  it("a value the line does not have empties the box: the last number's source is not its own", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("eq2"));
+    choose(equation("CO2"), "eq_3");
+    await user.click(step3().getByTitle(EF));
+    await user.keyboard("{Escape}");
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^Edit .*carbon content/i }));
+    expect(shownSource).toHaveBeenLastCalledWith(null);
+    expect(beside()).toBeNull();
+  });
+});
+
+describe("what is on screen is what is saved and signed", () => {
+  async function typeCarbon(user: ReturnType<typeof userEvent.setup>, value: string) {
+    choose(equation("CO2"), "eq_3");
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^Edit .*carbon content/i }));
+    await user.type(screen.getByLabelText(/^Value: .*carbon content/i), value);
+    await user.type(screen.getByLabelText(/^Reason: .*carbon content/i), "Lab report");
+  }
+
+  it("says the value was saved when only the equation was not, and reads the line again", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("eq2"));
+    const reads = server.reads;
+    server.fail = "/choices/";
+    await typeCarbon(user, "75");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/^Carbon content was saved\. The equation was not changed\./)).toBeTruthy();
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    await waitFor(() => expect(server.reads).toBeGreaterThan(reads));
+  });
+
+  it("can't be accepted while an equation it is not calculated on is shown", async () => {
+    await open(traceOf("eq2"));
+    const accept = () => screen.getByRole<HTMLButtonElement>("button", { name: "Accept Coal" });
+    expect(accept().disabled).toBe(false);
+    choose(equation("CO2"), "eq_3");
+    expect(accept().disabled).toBe(true);
+    choose(equation("CO2"), "eq_2");
+    expect(accept().disabled).toBe(false);
+  });
+
+  it("writes 44/12 in both rows, and the activity with the decimals of the calculated row", async () => {
+    await open(traceOf("eq2"));
+    const activity = rows("Step 3 · CO₂")[2][1];
+    choose(equation("CO2"), "eq_3");
+    expect(rows("Step 3 · CO₂")[1][5]).toBe("44/12");
+    expect(rows("Step 3 · CO₂")[2][5]).toBe("44/12");
+    expect(rows("Step 3 · CO₂")[2][1]).toBe(activity);
+  });
+
+  it("stops a negative value in the field", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("eq2"));
+    await typeCarbon(user, "-5");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    expect(screen.getByText("Enter a number that is not negative")).toBeTruthy();
+  });
+});
+
+describe("Step 2's conversion", () => {
+  it("keeps a typed factor possible beside its dropdown", async () => {
+    const user = userEvent.setup();
+    await open(traceOf("eq2"));
+    const step2 = within(screen.getByRole("region", { name: "Step 2 · Conversion" }));
+    await user.click(step2.getByRole("button", { name: "Actions for Unit conversion" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    const field = screen.getByLabelText("Value: Unit conversion");
+    await user.clear(field);
+    await user.type(field, "1.02");
+    await user.type(screen.getByLabelText("Reason: Unit conversion"), "Supplier's own factor");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.posts).toEqual([{ path: expect.stringContaining("/inputs/unit_conversion/recomputed"), body: expect.objectContaining({ action: "edit", value: 1.02 }) }]));
+  });
+});
+
 describe("the GWP set", () => {
-  it("is a dropdown on the engagement's accepted set; another can't be picked on a line", async () => {
+  const set = (more: Partial<LineTrace["choices"][number]> = {}) => ({ id: "gwp_set", label: "GWP set", chosen: "AR5", chosen_by: "default", options: ["AR6", "AR5", "AR4"].map((id) => ({ id, label: `IPCC ${id}`, available: true })), ...more }) as LineTrace["choices"][number];
+
+  it("is picked for the line, every gas at once, with a reason", async () => {
+    const user = userEvent.setup();
+    const trace = traceOf("eq2");
+    trace.choices.push(set());
+    await open(trace);
+    const field = step3().getByRole("button", { name: "GWP set" });
+    expect(shownIn(field)).toBe("IPCC AR5");
+    expect(optionsOf(field).map((o) => [o.label, o.disabled])).toEqual([["IPCC AR6", false], ["IPCC AR5", false], ["IPCC AR4", false]]);
+    choose(field, "AR6");
+    await user.type(screen.getByLabelText("Reason: GWP set"), "The company reports on AR6");
+    await user.click(screen.getByRole("button", { name: "Use IPCC AR6" }));
+    await waitFor(() => expect(server.posts).toEqual([{ path: expect.stringContaining("/choices/gwp_set"), body: { action: "choose", option_id: "AR6", reason: "The company reports on AR6" } }]));
+  });
+
+  it("a line's own set can be taken back", async () => {
+    const user = userEvent.setup();
+    const trace = traceOf("eq2");
+    trace.choices.push(set({ chosen: "AR6", chosen_by: "reviewer", decision: { status: "edited", value: "AR6", by: "Dana", at: "2026-12-20T10:00:00Z", reason: "x" } as never }));
+    await open(trace);
+    await user.click(step3().getByRole("button", { name: "Revert: GWP set" }));
+    await waitFor(() => expect(server.posts).toEqual([{ path: expect.stringContaining("/choices/gwp_set"), body: { action: "revert" } }]));
+  });
+
+  it("shows the accepted set where the working carries no choice of it", async () => {
     await open(traceOf("eq2"));
     const field = step3().getByRole("button", { name: "GWP set" });
     expect(shownIn(field)).toBe("IPCC AR5");

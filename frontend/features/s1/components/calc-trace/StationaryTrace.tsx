@@ -168,12 +168,13 @@ function BoxNotes({ box, name, onlyWithNotes }: { box: { notes_key?: string | nu
 
 /* ------------------------------------------ a block as columns ------------------------------------------ */
 
+const CARBON_RATIO = "44/12";
 const HEADS: Record<string, string> = {
   activity: "Activity data (unit converted)",
   ef: "Emission factor",
   hhv: "Heat content (HHV)",
   cc: "Carbon content (CC)",
-  co2_per_c: "44/12",
+  co2_per_c: CARBON_RATIO,
   conversion: "Unit conversion",
   mass: "Mass (mt)",
   gwp: "GWP",
@@ -239,13 +240,14 @@ function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = 
     return isResult ? block[opposite]?.result : sides[opposite].terms.find((t) => t.operand.column === key)?.operand;
   };
   const cell = (side: Side, key: string, operand: TraceOperand | undefined, isResult: boolean): ReactNode => {
+    if (key === "co2_per_c") return CARBON_RATIO; // the equation's own constant, the same in both rows
     if (!operand) return side === "recomputed" ? (known[key] ?? DASH) : DASH;
     const { from } = sides[side];
     if (key === "conversion" && from) return side === "recomputed" ? <MassConversion from={from} name={`Unit conversion · ${block.label}`} /> : MASS_CONVERSION.find((m) => m.value === from)?.label;
     return (
       <OperandValue
         operand={shownOperand(operand)}
-        text={key === "factor" ? conversionText(operand) : key === "co2_per_c" ? "44/12" : undefined}
+        text={key === "factor" ? conversionText(operand) : undefined}
         column={alignedColumn(columns.get(operand.column), operand, other(side, key, isResult))}
         side={side}
         inputs={ctx.inputs}
@@ -498,7 +500,7 @@ function emptyCols(terms: string[], result: string, heads: Record<string, string
   return [...terms, result].map((key, i) => ({
     key,
     head: heads[key] ?? key,
-    company: DASH,
+    company: key === "co2_per_c" ? CARBON_RATIO : DASH,
     recomputed: known[key] ?? DASH,
     op: i === terms.length ? undefined : i === terms.length - 1 ? "=" : "×",
     result: i === terms.length,
@@ -524,7 +526,7 @@ function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[];
     return all.map((c) => {
       if (!c.key.includes(":factor:")) return c;
       const select = <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} />;
-      return { ...c, recomputed: input ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
+      return { ...c, recomputed: input ? <InputActions input={input} editInMenu onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
     });
   };
   return (
@@ -591,10 +593,13 @@ function TemplateInput({ choice, option, ctx, onUsed }: { choice: TraceChoice; o
     <InputActions
       input={input}
       onOpenDocument={ctx.onOpenDocument}
-      afterEdit={async (reason) => {
-        if (!actions) return;
-        await decideChoice(actions.engagementId, actions.lineKey, choice.id, { action: "choose", option_id: option, reason });
-        onUsed();
+      afterEdit={{
+        failed: "The equation was not changed.",
+        run: async (reason) => {
+          if (!actions) return;
+          await decideChoice(actions.engagementId, actions.lineKey, choice.id, { action: "choose", option_id: option, reason });
+          onUsed();
+        },
       }}
     >
       {text === null ? <EmptyValue>{DASH}</EmptyValue> : <TraceSourceNote label={text} source={side.source} onOpenDocument={ctx.onOpenDocument} />}
@@ -612,7 +617,7 @@ function templateCols(gas: string, option: string, ctx: Ctx, values: { activity?
     ef: own(ef, "ef"),
     hhv: values.waitsFor,
     cc: values.waitsFor,
-    co2_per_c: "44/12",
+    co2_per_c: CARBON_RATIO,
     conversion: from ? <MassConversion from={from} name={`Unit conversion · ${GAS_LABEL[gas] ?? gas}`} /> : undefined,
   };
   const mass = emptyCols(TEMPLATE_TERMS[option], "mass", HEADS, known);
@@ -627,10 +632,21 @@ const templateOf = (choice: TraceChoice | undefined, templates: Templates) => {
   return option && !option.available ? option : undefined;
 };
 
+/** The activity a gas is worked on, written as its own working writes it (its template has the same decimals). */
+const activityOf = (block: TraceBlock): string | undefined => {
+  const operand = block.recomputed?.terms.find((t) => t.operand.column === "activity")?.operand;
+  return (operand && operandText(operand, block.columns.find((c) => c.key === "activity"))) || undefined;
+};
+
 /** The GWP sets of Claire's sheet (row 14). */
 const GWP_SETS = ["IPCC AR6", "IPCC AR5", "IPCC AR4"];
-/** The line's GWP set: the one accepted for the whole engagement, so another can be read here and not picked. */
-function GwpSet({ value }: { value: string | null }) {
+/** The line's GWP set: the one accepted on Methodology review unless another is picked for the line, every gas at once. */
+function GwpSet({ value, choice, ctx }: { value: string | null; choice: TraceChoice | undefined; ctx: Ctx }) {
+  return choice ? <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} /> : <GwpSetShown value={value} />;
+}
+
+/** The set of a line whose working carries no choice of it. */
+function GwpSetShown({ value }: { value: string | null }) {
   const actions = useTraceActions();
   const sets = value && !GWP_SETS.includes(value) ? [value, ...GWP_SETS] : GWP_SETS;
   return (
@@ -717,7 +733,7 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, templates, onTemplate }: 
             </span>
           ) : null}
           <span className="s1-sp-pick">
-            <span className="s1-sp-pick__label">GWP set</span> <GwpSet value={gwpSet} />
+            <span className="s1-sp-pick__label">GWP set</span> <GwpSet value={gwpSet} choice={(trace.choices ?? []).find((c) => c.id === "gwp_set")} ctx={ctx} />
           </span>
           <BoxNotes box={trace.box_notes?.step3} name="Step 3" />
         </>
@@ -764,7 +780,7 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, templates, onTemplate }: 
                 </div>
               ) : null}
               {own ? waitingNote(own) : null}
-              <EquationTable cols={equation && template ? templateCols(gas, template.id, ctx, { activity: converted[i], unit: unitOf[i], tag: tagOf(b.id), waitsFor: <TemplateInput choice={equation} option={template.id} ctx={ctx} onUsed={() => onTemplate(equation.id, null)} /> }) : gasCols(gas, b, gwpOf(b), ctx, converted[i])} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
+              <EquationTable cols={equation && template ? templateCols(gas, template.id, ctx, { activity: activityOf(b) ?? converted[i], unit: unitOf[i], tag: tagOf(b.id), waitsFor: <TemplateInput choice={equation} option={template.id} ctx={ctx} onUsed={() => onTemplate(equation.id, null)} /> }) : gasCols(gas, b, gwpOf(b), ctx, converted[i])} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
               </Fragment>
               );
             })}
@@ -931,7 +947,7 @@ export interface StationaryExtras {
  * Accept: records the examination (the line, and the Results box's fuel row once all its lines are) and signs the line
  * off. Once accepted it shows who and when, and Undo takes the examination back; a signed line keeps its sign-off pill.
  */
-function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: { type: "calc_line"; key: string }; name: string }) {
+function AcceptButton({ accept, target, name, unsaved }: { accept: AcceptProps; target: { type: "calc_line"; key: string }; name: string; unsaved: boolean }) {
   const sign = useContext(SignOffContext);
   const [problem, setProblem] = useState<string | null>(null);
   const examined = isExamined(accept.store.examinations[accept.key]);
@@ -1004,7 +1020,7 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
     <>
       {signed ? <SignOffControl target={target} name={name} statusOnly /> : null}
       {accept.readOnly || (signed && !stale && (examined || theirs)) ? null : (
-        <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} disabled={saving} onClick={() => void run()}>
+        <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} disabled={saving || unsaved} title={unsaved ? "The equation shown is not saved yet" : undefined} onClick={() => void run()}>
           Accept
         </button>
       )}
@@ -1023,10 +1039,10 @@ function AcceptButton({ accept, target, name }: { accept: AcceptProps; target: {
 }
 
 /** Accept, Add to request, Notes, then Register finding: the foot of a stationary panel (the trace's and the summary's). */
-export function StationaryFoot({ extras, lineKey }: { extras: StationaryExtras; lineKey: string }) {
+export function StationaryFoot({ extras, lineKey, unsaved = false }: { extras: StationaryExtras; lineKey: string; /** An equation is shown that the line is not calculated on: what Accept would sign is not on screen. */ unsaved?: boolean }) {
   return (
     <div className="s1-sp-foot">
-      <AcceptButton accept={extras.accept} target={{ type: "calc_line", key: lineKey }} name={extras.name} />
+      <AcceptButton accept={extras.accept} target={{ type: "calc_line", key: lineKey }} name={extras.name} unsaved={unsaved} />
       {extras.addToRequest ? (
         <button className="s1-button" type="button" onClick={extras.addToRequest}>
           Add to request
@@ -1064,7 +1080,7 @@ export function StationaryTrace({
   const { gwpSet, noFactor = [] } = extras;
   // The Source box holds a value of this working: a new one empties it, so it never shows where a changed value was from.
   const showSource = useContext(SourceBoxContext);
-  useEffect(() => showSource?.(null), [trace, showSource]);
+  useEffect(() => void showSource?.(null), [trace, showSource]);
   const [templates, setTemplates] = useState<Templates>({});
   const ctx: Ctx = { inputs: trace.inputs ?? {}, onOpenDocument, onOpenRecords: extras.openRecords, partial: Boolean(extras.leftOut?.length), noFactor: noFactor.length > 0 };
   const blocks = (trace.steps ?? []).flatMap((s) => s.blocks ?? []);
@@ -1077,6 +1093,9 @@ export function StationaryTrace({
   const choices = trace.choices ?? [];
   const here = (e: { target: string; id: string }) => (e.target === "choice" ? choices.some((c) => c.id === e.id) : Boolean(trace.inputs?.[e.id.split("/")[0]]));
   const onLine = notApplied.filter((e) => !here(e) || e.side === "company");
+
+  // The gases shown as the template of an equation they are not calculated on.
+  const waiting = new Set(choices.filter((c) => c.id.startsWith("equation:") && templateOf(c, templates)).map((c) => c.id.slice("equation:".length).split("#")[0]));
 
   return (
     <NotAppliedProvider entries={notApplied}>
@@ -1101,11 +1120,11 @@ export function StationaryTrace({
         <EditModeContext.Provider value="click">
         <Step2 trace={trace} blocks={step2} ctx={ctx} />
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} templates={templates} onTemplate={(id, option) => setTemplates((now) => ({ ...now, [id]: option ?? "" }))} />
-        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} name={extras.totalName} waiting={new Set(choices.filter((c) => c.id.startsWith("equation:") && templateOf(c, templates)).map((c) => c.id.slice("equation:".length).split("#")[0]))} />
+        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} name={extras.totalName} waiting={waiting} />
         </EditModeContext.Provider>
 
         {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} trace={trace} /> : null}
-        <StationaryFoot extras={extras} lineKey={lineKey} />
+        <StationaryFoot extras={extras} lineKey={lineKey} unsaved={waiting.size > 0} />
       </div>
     </NotAppliedProvider>
   );

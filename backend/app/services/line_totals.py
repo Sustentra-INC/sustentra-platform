@@ -42,7 +42,7 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services.calc_trace.parts import plain
 from backend.app.services import ef_source, scope2_source
 from backend.app.services import emissions_calculator as calc
-from backend.app.services.recalculation_lines import DecidedLine
+from backend.app.services.recalculation_lines import Built, DecidedLine
 from backend.app.services.share_totals import scaled
 
 FAMILY_CATEGORY = {"stationary": "stationary_combustion", "mobile": "mobile_combustion",
@@ -261,6 +261,69 @@ def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[
                     entry["share_pct"] = item.figures.runs[0]["share"]
                 out.append(entry)
     return out
+
+
+def count_line_sets(categories: dict[str, calc.CategoryResult | None], built: Built, *, ref: EmissionFactorReference
+                    ) -> list[dict[str, Any]]:
+    """The stationary category with each line on its own GWP set (``line_gwp``) counted on that set, in place: what the
+    line's set gives over the engagement's is added to the gas's CO2e, by line, as for a GWP typed on a line. Runs after
+    ``apply`` (on the decided masses) and before the consolidated shares, which each entry then takes. A gas with a GWP typed
+    on the line is counted already. Returns the open item when the category's lines do not add up to it."""
+
+    name = FAMILY_CATEGORY["stationary"]
+    category = categories.get(name)
+    own = [line for line in built.lines if line.get("gwp_set") and line.get("results") is not None
+           and id(line) not in built.unfigured]
+    if category is None or not own:
+        return []
+    every = [*built.lines, *built.unplaced]
+    if not adds_up(line_sums(every, COUNTS_TOWARD["stationary"], after_share=False), category):
+        return [line_set_item("Its calculation lines do not add up to it. Check the lines marked as not calculated.")]
+    decided = {id(item.line): item for item in built.decided if FLAG in item.line.get("flags", [])}
+    entries: list[dict[str, Any]] = []
+    for line in own:
+        gwp_set = str(line["gwp_set"]["id"])
+        for sub, mass, share, typed in _runs_of(line, decided.get(id(line)), built):
+            position = _position(category, "stationary", sub, built.sources.get(id(line)))
+            for gas in calc.GASES:
+                value = float(ref.gwp(gas, gwp_set, source="combustion").value)
+                extra = mass.get(gas, 0.0) * (value - float(category.gwp[gas]["value"]))
+                if gas not in typed and extra != 0.0:
+                    entries.append({"line_key": str(line["key"]), "gas": gas, "gwp": value, "gwp_set": gwp_set,
+                                    "co2e_t": extra, **({"category_line": position} if position is not None else {}),
+                                    **({"share_pct": share} if share is not None else {})})
+    if entries:
+        details = {**category.details, calc.LINE_GWP: [*category.details.get(calc.LINE_GWP, []), *entries]}
+        categories[name] = calc.retotal(replace(category, details=details), category.lines, ref)
+    return []
+
+
+def line_set_item(why: str) -> dict[str, Any]:
+    return {"kind": "line_gwp_set", "key": "line_gwp_set:stationary", "category": "stationary_combustion",
+            "message": f"A GWP set chosen on a calculation line could not be counted in this category's total. {why}"}
+
+
+def _runs_of(line: Mapping[str, Any], item: DecidedLine | None, built: Built
+             ) -> list[tuple[tuple[str, ...], Mapping[str, float], float | None, set[str]]]:
+    """A line as its category counts it: (fuel and unit, mass by gas, its share when it is not the line's, the gases with a
+    GWP typed on the line) for each calculation of it."""
+
+    def typed(rows: Mapping[str, Mapping[str, Any]]) -> set[str]:
+        return {gas for gas, row in rows.items() if "gwp" in row}
+
+    if item is not None and item.figures.runs:
+        return [(sub, run["mass_t"], run["share"], typed(run.get("rows", item.figures.rows)))
+                for (sub, *_), run in zip(item.runs, item.figures.runs, strict=True)]
+    mass = {gas: float(line["results"]["mass_t"].get(gas) or 0.0) for gas in calc.GASES}
+    if item is not None and item.figures.part is not None:
+        part = item.figures.part
+        return [(item.sub, part.mass_t, part.row_share_pct, typed(item.figures.rows)),
+                *((sub, held, item.figures.other_share_pct, set()) for sub, held, _ in built.parts[id(line)] if sub != item.sub)]
+    if item is not None:
+        return [(item.sub, mass, None, typed(item.figures.rows))]
+    if runs := built.run_shares.get(id(line)):
+        return [(sub, held, share, set()) for sub, held, _, share in runs]
+    return [(sub, held, None, set()) for sub, held, _ in built.parts[id(line)]]
 
 
 def _shift(line: calc.LineResult, item: DecidedLine) -> None:

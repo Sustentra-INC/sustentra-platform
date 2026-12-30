@@ -162,7 +162,9 @@ PART_NAMES = {
 # after "heat-content-after-sf6".
 # "egrid-and-green-e": PRO-151, PRO-154, eGRID2023 and the 2025 Green-e residual mix have factors, so electricity on
 # either is worked where it was empty before. It comes after "lines-company-wide".
-CALCULATION_RULES_VERSION = "2026-12-28-plain-residual-mix"
+# "line-source-and-gwp-set": PRO-162, a stationary line moved earlier to a source Methodology no longer accepts was empty
+# and is worked on it again when it is one of the panel's three. It comes after "plain-residual-mix".
+CALCULATION_RULES_VERSION = "2026-12-29-line-source-and-gwp-set"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

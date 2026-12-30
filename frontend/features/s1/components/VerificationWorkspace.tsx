@@ -211,16 +211,18 @@ export function VerificationWorkspace({
 
   // A value of a line's working fills the Source box; one opened to be edited leaves the panel as it is.
   const { setMaximized } = panelSize;
+  const sourcePane = useRef<HTMLElement | null>(null);
   const showSource = useCallback(
     (next: TraceSource | null) => {
       if (next && !next.quiet) setMaximized(false);
       setSource(next);
+      const box = sourcePane.current?.getBoundingClientRect();
+      return Boolean(box && box.height > 0 && box.top >= 0 && box.top + SOURCE_READ_HEIGHT <= window.innerHeight);
     },
     [setMaximized]
   );
 
   // On narrow screens Source stacks under Calculation: bring an opened document into view.
-  const sourcePane = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (source && !(source.kind === "trace" && source.quiet)) sourcePane.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [source]);
@@ -1276,6 +1278,9 @@ function CalculationPane({
     </div>
   );
 }
+
+/** What a value's source takes of the box, in px (its title, kind, file and words): less than this on screen can't be read. */
+const SOURCE_READ_HEIGHT = 240;
 
 const SOURCE_ICON: Record<SourceRef["kind"], LucideIcon> = {
   trace: FileText,

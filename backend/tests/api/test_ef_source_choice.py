@@ -70,7 +70,7 @@ def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as
         pick = next(c for c in trace["choices"] if c["id"] == "ef_source")
         assert pick["chosen"] == HUB25 and pick["chosen_by"] == "reviewer"
         assert [o["id"] for o in pick["options"]] == [HUB25, HUB24, CFR]
-        assert [o["available"] for o in pick["options"]] == [True, False, True]  # only the accepted ones
+        assert [o["available"] for o in pick["options"]] == [True, True, True]  # PRO-162: accepted or not
         before_ch4 = line["results"]["mass_t"]["CH4"]
         assert before_ch4 == pytest.approx(0.032, rel=1e-12)
 
@@ -116,10 +116,10 @@ def test_a_source_with_no_factor_for_the_line_is_refused_up_front_and_writes_not
         key = stationary(client, "distillate")["key"]
         trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
         options = {o["id"]: o for c in trace["choices"] if c["id"] == "ef_source" for o in c["options"]}
-        assert options[HUB25]["available"] and not options[CFR]["available"]  # not accepted
+        assert options[HUB25]["available"] and not options[CFR]["available"]  # no per-gallon factor
         refused = client.post(f"{BASE}/{key}/choices/ef_source",
                               json={"action": "choose", "option_id": CFR, "reason": "company database"})
-        assert refused.status_code == 409 and "isn't an accepted source" in refused.json()["detail"], refused.text
+        assert refused.status_code == 409 and "no per-gallon factor" in refused.json()["detail"], refused.text
         unknown = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": "ipcc_2006",
                                                                           "reason": "x"})
         assert unknown.status_code == 422
@@ -134,7 +134,7 @@ def test_a_scope_on_subpart_c_asks_for_a_choice_on_a_gallon_line_and_the_pick_re
     with TestClient(app) as client:
         body = client.get(LINES).json()
         asked = [n for n in body["needs_input"] if n["kind"] == "ef_source_choice"]
-        assert len(asked) == 1 and asked[0]["reason"] == "no_factor_in_source" and asked[0]["options"] == [HUB25]  # Hub 2024 is retired: not offered
+        assert len(asked) == 1 and asked[0]["reason"] == "no_factor_in_source" and asked[0]["options"] == [HUB25, HUB24]
         key = asked[0]["line_keys"][0]
         assert body["categories"]["stationary_combustion"] is None  # nothing counted from another source
         accepted(monkeypatch, CFR, HUB25)  # Methodology accepts the Hub beside it; the reviewer picks it here

@@ -27,6 +27,7 @@ const CHOICE_KIND: Record<string, string> = {
   method: "Calculation method",
   equation: "Equation",
   ef_source: "Emission factor source",
+  gwp_set: "GWP set",
   hhv_source: "Heat content source",
   unit_conversion: "Unit conversion",
 };
@@ -34,7 +35,7 @@ const tagOf = (id: string) => /#[^/]*/.exec(id)?.[0] ?? "";
 const words = (slug: string) => slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
 /** About the whole line, not one of its parts (``is_parts_own`` in the backend's calc_trace/parts.py). */
-const isWhole = (id: string) => ["share", "grid_region", "ef_source"].includes(id.split("/")[0]) || (id.startsWith("gwp.") && !id.includes("#"));
+const isWhole = (id: string) => ["share", "grid_region", "ef_source", "gwp_set"].includes(id.split("/")[0]) || (id.startsWith("gwp.") && !id.includes("#"));
 
 /**
  * " (ccf)" where the line has several parts: what the part's Step 1 and Step 2 headings add, else the unit (and the fuel,
@@ -84,6 +85,7 @@ function nameOf(e: LineHistoryEntry, trace: LineTrace): string {
 /** A value as the panel prints it: a chosen option by its name, a GWP with no unit. */
 function shown(e: LineHistoryEntry, value: number | string | null, unit: string | null, trace: LineTrace): string {
   if (value === null || value === undefined) return "none";
+  if (value === "follow_scope") return "Methodology review"; // the line follows what is accepted there
   if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? String(value);
   return `${value}${unit && !e.id.startsWith("gwp.") ? ` ${prettyUnit(unit)}` : ""}`;
 }

@@ -903,7 +903,7 @@ function LineDetail({
         engagementId={engagementId}
         lineKey={line.key}
         revision={revision}
-        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
+        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${line.gwp_set?.id ?? gwpSet}`}
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}

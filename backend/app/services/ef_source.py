@@ -10,14 +10,15 @@ accepted on Methodology review, and the system never picks or switches one (prod
   the free text maps to (``normalise``). Each table of a scope (``SCOPE_TABLES``) is calculated on the only accepted
   source that supplies it. Nothing accepted, a source that is not loaded yet, or several to choose between leave the
   figures that need a factor empty, with why.
-* **Per line.** A line's ``ef_source`` choice (a decision on the line) picks one of the accepted sources: every gas of
-  the line, and with it the line, its category and its scope totals. A pick of a source that is not accepted leaves the
-  line empty.
+* **Per line.** A line's ``ef_source`` choice (a decision on the line) picks another source for it: every gas of the
+  line, and with it the line, its category and its scope totals. A stationary line can be moved to any of
+  ``STATIONARY_SOURCE_IDS`` once a source is accepted (Claire's calculation panel spec, 28 Dec 2026); every other line
+  to an accepted source only, and a pick of one that is not leaves the line empty.
 * **Matching.** A factor row is found by emission category, then fuel, then gas, then unit (``availability``). A source
   with no row for the fuel, no value for a gas, or no factor in the unit the line is measured in gives no factor:
   the line is never calculated from another source in its place (``NO_FACTOR``).
 
-The GWP set is engagement-wide (Methodology) and is not touched here.
+The GWP set is not touched here (a stationary line's own: ``line_gwp``).
 """
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ SOURCE_IDS: tuple[str, ...] = tuple(SOURCE_PATHS)  # the sources whose values ar
 # The loaded sources a calculation line can be calculated on. A residual mix (Green-e) is no line's source: it is read by
 # market-based electricity only, and only when accepted.
 LINE_SOURCE_IDS: tuple[str, ...] = tuple(s for s in SOURCE_IDS if source_catalog()[s]["supplies"] != ["electricity_residual"])
+# The sources of the calculation panel's dropdown (Claire's spec, rows 13 and 41), accepted on Methodology review or not.
+STATIONARY_SOURCE_IDS: tuple[str, ...] = ("epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c")
 # The sources a list offers (a scope's, a line's): loaded and not retired. The ids a stored decision may name are
 # ``KNOWN_SOURCE_IDS`` (they also hold the retired ones and those not loaded yet).
 OFFERED_IDS: tuple[str, ...] = OFFERED_SOURCE_IDS
@@ -338,15 +341,23 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
             "unmapped_text": unmapped, "not_loaded": [s for s in accepted if not is_available(s)], "tables": tables, **unread_mix}
 
 
+def pickable(source_id: str, table: str, accepted: Iterable[str]) -> bool:
+    """Whether a line reading ``table`` can be moved to the source, once its scope has an accepted one."""
+
+    accepted = tuple(accepted)
+    return source_id in accepted or (bool(accepted) and table == "stationary" and source_id in STATIONARY_SOURCE_IDS)
+
+
 def table_source(choice: Mapping[str, Any], table: str, pin: str | None = None) -> tuple[str, str | None, str | None]:
     """(source id, flag, message) a line reading ``table`` of this scope is calculated on: ``NO_SOURCE`` with why when
-    it has none. A reviewer's pin on the line counts only when it is one of the accepted sources."""
+    it has none. A reviewer's pin on the line counts when a source is accepted for the scope and the pin is one of them,
+    or, on a stationary line, one of the panel's (``pickable``)."""
 
     accepted = choice.get("accepted_source_ids") or []
     if choice.get("origin") != "methodology" or not accepted:
         return NO_SOURCE, str(choice.get("flag") or NO_DECISION), None
     if pin is not None:
-        if pin not in accepted:
+        if not pickable(pin, table, accepted):
             return NO_SOURCE, NOT_ACCEPTED_FLAG, (f"{label_of(pin)} isn't an accepted source for "
                                                   f"{SCOPE_LABEL[str(choice['scope'])]}. Choose an accepted one.")
         return (pin, None, None) if is_available(pin) else (NO_SOURCE, NOT_LOADED, not_available(pin))
@@ -625,4 +636,4 @@ def issue(source_id: str, fuel: str, unit: str, why: str, missing: str, hhv: flo
     if found is not None:
         extra["expected_range"] = [found[0], found[1]]
     return {**extra, "reason": reason_of(missing), "missing": missing, "ef_source": source_id, "fuel": fuel, "unit": unit, "message": why,
-            "options": [s for s in OFFERED_IDS if s != source_id and availability(s, fuel, unit, hhv=hhv).available]}
+            "options": [s for s in dict.fromkeys((*OFFERED_IDS, *STATIONARY_SOURCE_IDS)) if s != source_id and availability(s, fuel, unit, hhv=hhv).available]}

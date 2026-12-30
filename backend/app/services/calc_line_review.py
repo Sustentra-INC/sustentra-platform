@@ -463,7 +463,8 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
     label = str(choice.get("label") or choice["id"])
     options = {str(o["id"]): o for o in choice.get("options") or []}
 
-    follows = str(choice.get("id")) == "ef_source"  # BE-11e: a line's source can be left to follow its scope's
+    # BE-11e: a line's source and its GWP set can be left to follow what is accepted on Methodology review
+    follows = str(choice.get("id")) in ("ef_source", "gwp_set")
 
     def validate(value: Any) -> str:
         if follows and value == FOLLOW_SCOPE:

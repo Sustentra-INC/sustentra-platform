@@ -12,9 +12,19 @@ import { EditModeContext, SourceBoxContext, ValueEditContext } from "./panelEdit
  * SourceNote). The trigger is a button, so Tab reaches it and Enter or Space opens it; Escape, a click
  * elsewhere or a scroll closes it. A source the trace does not carry says "Not available".
  *
- * On the stationary panel the page's Source box shows it instead, and there is no pop-up. A value that can be changed by
- * clicking it (`ValueEditContext`) opens its field with the same click.
+ * On the stationary panel the page's Source box shows it instead. A value that can be changed by clicking it
+ * (`ValueEditContext`) opens its field with the same click; where the box is not on screen beside that field, the pop-up
+ * stands by the field until it closes, and never takes the keyboard from it.
  */
+
+const GAP = 4;
+/** Where the pop-up goes, in page px: under the field, over the value where there is no room, always inside the window. */
+export function besideField(field: DOMRect, value: DOMRect, pop: { width: number; height: number }, view: { width: number; height: number }): { top: number; left: number } {
+  const under = field.bottom + GAP;
+  const over = value.top - GAP - pop.height;
+  const top = under + pop.height <= view.height ? under : over >= 0 ? over : Math.max(0, view.height - pop.height);
+  return { top, left: Math.max(GAP, Math.min(field.left, view.width - pop.width - GAP)) };
+}
 
 const REFERENCE_KIND = (citation: string): string => {
   if (/^GWP \(Global/i.test(citation)) return "GWP (Global-Warming-Potential) Values (August 2024)";
@@ -135,9 +145,44 @@ export function TraceSourceNote({
   }, [at]);
 
   const boxed = stationary && showInBox !== null;
+  const [besideEdit, setBesideEdit] = useState(false);
+  const editing = Boolean(edit?.editing) && besideEdit;
+  const form = edit?.form;
+  const isOpen = Boolean(edit?.editing);
+  // The whole field is brought on screen (the focus only brings its first box), before the pop-up is placed by it.
+  useEffect(() => {
+    if (isOpen) form?.current?.scrollIntoView?.({ block: "nearest" });
+  }, [isOpen, form]);
+  // The pop-up follows its field: the panel scrolls under it, and what is typed stays. Not a layout effect: the field comes
+  // after its value on the page, so its ref is not set yet when those run.
+  useEffect(() => {
+    if (!editing) return;
+    const place = () => {
+      const [field, box] = [form?.current, pop.current];
+      if (!field || !box) return;
+      const value = field.parentElement ?? field;
+      const at = besideField(field.getBoundingClientRect(), value.getBoundingClientRect(), box.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
+      box.style.top = `${at.top + window.scrollY}px`;
+      box.style.left = `${at.left + window.scrollX}px`;
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    const grown = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    if (form?.current) grown?.observe(form.current);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+      grown?.disconnect();
+    };
+  }, [editing, form]);
+
   function toggle() {
-    if (boxed) showInBox({ kind: "trace", source, side, open: onOpenDocument && openable(source) ? () => onOpenDocument(source.document_id, source.candidate_id) : undefined, quiet: Boolean(edit) });
-    if (edit) return edit.open();
+    const onScreen = boxed && showInBox({ kind: "trace", source, side, open: onOpenDocument && openable(source) ? () => onOpenDocument(source.document_id, source.candidate_id) : undefined, quiet: Boolean(edit) });
+    if (edit) {
+      setBesideEdit(!onScreen);
+      return edit.open();
+    }
     if (boxed) return;
     if (at) return setAt(null);
     const rect = button.current?.getBoundingClientRect();
@@ -149,9 +194,16 @@ export function TraceSourceNote({
       <button ref={edit ? edit.attach : button} className="s1-cp-src" type="button" title={edit ? `Edit ${edit.label}` : undefined} aria-expanded={edit ? edit.editing : boxed ? undefined : Boolean(at)} onClick={toggle}>
         {label}
       </button>
-      {at
+      {at || editing
         ? createPortal(
-            <div ref={pop} className="s1-cp-pop" role="dialog" aria-label={`Source of ${label}`} style={{ top: at.top, left: at.left }}>
+            <div
+              ref={pop}
+              className="s1-cp-pop"
+              role={editing ? "note" : "dialog"}
+              aria-label={`Source of ${label}`}
+              style={at ? { top: at.top, left: at.left } : undefined}
+              onMouseDown={editing ? (e) => e.preventDefault() : undefined}
+            >
               <SourceBody source={source} side={side} />
               {onOpenDocument && openable(source) ? (
                 <button
@@ -159,7 +211,7 @@ export function TraceSourceNote({
                   type="button"
                   onClick={() => {
                     setAt(null);
-                    button.current?.focus(); // where the keyboard goes back to when the document closes
+                    if (!editing) button.current?.focus(); // where the keyboard goes back to when the document closes
                     onOpenDocument(source.document_id, source.candidate_id);
                   }}
                 >
@@ -177,10 +229,14 @@ export function TraceSourceNote({
 /** A value the line does not have yet, where it can be typed: the dash is the button that opens its field. */
 export function EmptyValue({ children }: { children: ReactNode }) {
   const edit = useContext(ValueEditContext);
+  const showInBox = useContext(SourceBoxContext);
   if (!edit) return <>{children}</>;
   const { attach, label, editing, open } = edit;
   return (
-    <button ref={attach} className="s1-cp-src" type="button" aria-label={`Edit ${label}`} aria-expanded={editing} onClick={open}>
+    <button ref={attach} className="s1-cp-src" type="button" aria-label={`Edit ${label}`} aria-expanded={editing} onClick={() => {
+      showInBox?.(null); // it has no source: the one of the value looked at before is not its own
+      open();
+    }}>
       {children}
     </button>
   );

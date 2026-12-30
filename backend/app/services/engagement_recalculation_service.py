@@ -738,9 +738,12 @@ class EngagementRecalculationService:
 
     @staticmethod
     def _ef_source_options(ef_choice: Mapping[str, Mapping[str, Any]]) -> list[str]:
-        """The sources a line can be moved to: those a scope accepted whose values are loaded."""
+        """The sources a line can be moved to: those a scope accepted whose values are loaded, and the panel's own for a
+        stationary line once Scope 1 has an accepted one."""
 
         accepted = {str(s) for c in ef_choice.values() for s in c.get("accepted_source_ids") or []}
+        if ef_choice["s1"].get("accepted_source_ids"):
+            accepted |= set(ef_source.STATIONARY_SOURCE_IDS)
         return [s for s in ef_source.LINE_SOURCE_IDS if s in accepted]
 
     def _base_reference(self) -> EmissionFactorReference:
@@ -1276,6 +1279,17 @@ class EngagementRecalculationService:
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        try:
+            unset = line_totals.count_line_sets(categories, built, ref=self.reference)
+        except Exception as exc:  # noqa: BLE001 - as the decisions and the shares: said, never half counted
+            log.warning("the lines' GWP sets could not be counted: %s", type(exc).__name__)
+            unset = [line_totals.line_set_item("Try again, and report it if it persists.")]
+        if unset:
+            needs_input.extend(unset)
+            open_items = count_open()
+            for ln in built.lines:
+                if ln.get("counts_toward") == "stationary":
+                    ln["inputs_incomplete"] = True
         # A GWP entered for a whole blend and not counted is said once the lines' decisions are in: what the blend
         # counts is what they left it with.
         if unused := self._unused_gwp_items(categories.get("fugitive_refrigerants")):

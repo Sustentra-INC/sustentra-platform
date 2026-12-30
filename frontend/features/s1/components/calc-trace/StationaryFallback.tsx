@@ -197,7 +197,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
               <span className="s1-sp-pick__label">Emission factor source</span> {line.step3?.gases[0]?.ef.source ?? DASH}
             </span>
             <span className="s1-sp-pick">
-              <span className="s1-sp-pick__label">GWP set</span> {extras.gwpSet ?? DASH}
+              <span className="s1-sp-pick__label">GWP set</span> {line.gwp_set ? `IPCC ${line.gwp_set.id}` : (extras.gwpSet ?? DASH)}
             </span>
           </>
         }
