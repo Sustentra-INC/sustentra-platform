@@ -11,6 +11,7 @@ from typing import Any
 from backend.app.domain import fuel_units
 from backend.app.services.company_column import grid as grids
 from backend.app.services.company_column import rules
+from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.ai import AiLocator
 from backend.app.services.company_column.periods import Span
 from backend.app.services.company_column.values import Located
@@ -78,4 +79,7 @@ def locate(grid: grids.Grid, lines: Sequence[rules.LineRef], *, ai: AiLocator | 
         located.ai = "off"
         return located
     ai.fill(grid, lines, located, org_id=org_id, engagement_id=engagement_id, document_id=document_id)
+    for line in located.lines.values():  # the AI's records hold the rules' total to their tab, and the reverse
+        for value_id in cv.totals_off_the_records_tab({k: (v.sheet, v.value) for k, v in line.found.items()}):
+            del line.found[value_id]
     return located

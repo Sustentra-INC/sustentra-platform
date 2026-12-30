@@ -41,8 +41,8 @@ WORKBOOK_CELL, ENTERED = "workbook_cell", "entered"
 MAX_TEXT = 200
 MAX_NUMBER = 1e15
 MAX_ALSO_IN = 10
-READER = 4  # 4: a tab per fuel or site, what a table is about by its structure, no total of a part. An older read is redone
-HEAT_READER = 4  # the first that tells a lower heating value from a higher one: no method is read from an older read
+READER = 5  # 5: a line with records takes its total from their tab only. An older read is redone
+HEAT_READER = 5  # 5: a line with records takes its total from their tab only. An older read is redone
 SUPERSEDED = "superseded_lower"  # on a ``hhv.<n>`` record whose cell now reads as a lower value: not used, not shown
 MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
 
@@ -107,6 +107,9 @@ def with_ai_answers(record: dict[str, Any], before: Mapping[str, Any],
                 continue  # the rules now have the line's records (or heat contents) themselves
             record["found"][value_id] = dict(item)
             record["not_found"] = [v for v in record["not_found"] if v != value_id]
+    for value_id in cv.totals_off_the_records_tab(_places(record["found"])):
+        del record["found"][value_id]
+        record["not_found"].append(value_id)
     return record
 
 
@@ -434,14 +437,21 @@ def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -
     Restoring the document brings everything back: nothing stored is changed.
 
     A heat content offered, accepted or typed over while its cell was read as a higher value is not one once the line's
-    latest read says that cell is a lower value: the earlier suggestion is gone and the record is marked ``SUPERSEDED``."""
+    latest read says that cell is a lower value: the earlier suggestion is gone and the record is marked ``SUPERSEDED``.
+
+    So is a total taken as it was suggested from a workbook whose latest read no longer supports it
+    (``_no_longer_read``)."""
 
     events = list(events)
-    lower = _lower_cells(events)
+    reads = _latest_reads(events)
+    lower = _lower_cells(reads)
     out: list[dict[str, Any]] = []
     for event in events:
         record = event.get("record")
         cells = lower.get(str(event.get("line_key")))
+        if event.get("target") == TARGET and event.get("target_id") != LOCATED and isinstance(record, Mapping) \
+                and _no_longer_read(str(event.get("target_id")), record, reads.get(str(event.get("line_key")))):
+            record = {**record, SUPERSEDED: True}
         if cells and event.get("target") == TARGET and isinstance(record, Mapping):
             if event.get("target_id") == LOCATED:
                 record = {**record, "found": {k: v for k, v in (record.get("found") or {}).items()
@@ -462,15 +472,47 @@ def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -
     return out
 
 
-def _lower_cells(events: Iterable[Mapping[str, Any]]) -> dict[str, set[tuple[str, str, str]]]:
-    """``{line key: the cells its latest read calls a lower heating value}``."""
+def _places(found: Mapping[str, Any]) -> dict[str, tuple[Any, Any]]:
+    """``{value id: (sheet, value)}`` of a stored read's figures."""
+
+    return {k: ((v.get("source") or {}).get("sheet"), v.get("value")) for k, v in found.items()}
+
+
+def _latest_reads(events: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """``{line key: its latest located record}``."""
 
     latest: dict[str, Mapping[str, Any]] = {}
     for event in sorted(events, key=lambda e: int(e.get("seq") or 0)):
         if event.get("target") == TARGET and event.get("target_id") == LOCATED:
             latest[str(event.get("line_key"))] = event.get("record") or {}
+    return latest
+
+
+def _no_longer_read(value_id: str, record: Mapping[str, Any], read: Mapping[str, Any] | None) -> bool:
+    """A line total a reviewer took as suggested (the figure, not one of their own or a cell they picked) that this
+    reader, on the same workbook, gives elsewhere with another figure, or no longer gives. One Sustentra's AI found
+    goes only when it is off the tab the line's records are on: a later read need not repeat it."""
+
+    decision, suggestion = record.get("decision") or {}, record.get("suggestion") or {}
+    cell = _cell_of(suggestion.get("source"))
+    if not cv.is_line_total(value_id) or cell is None or read is None or read.get("reader") != READER \
+            or read.get("document_id") != cell[0] or decision.get("value") != suggestion.get("value") \
+            or (decision.get("kind") == WORKBOOK_CELL and _cell_of(decision) != cell):
+        return False
+    found = read.get("found") or {}
+    now = found.get(value_id)
+    if now is not None and (_cell_of(now.get("source")) == cell or now.get("value") == suggestion.get("value")):
+        return False
+    if suggestion.get("origin") != "ai":
+        return True
+    return value_id in cv.totals_off_the_records_tab({**_places(found), value_id: (cell[1], suggestion.get("value"))})
+
+
+def _lower_cells(reads: Mapping[str, Mapping[str, Any]]) -> dict[str, set[tuple[str, str, str]]]:
+    """``{line key: the cells its latest read calls a lower heating value}``."""
+
     return {key: {cell for k, v in (record.get("found") or {}).items()
-                  if k.startswith("lhv.") and (cell := _cell_of(v.get("source")))} for key, record in latest.items()}
+                  if k.startswith("lhv.") and (cell := _cell_of(v.get("source")))} for key, record in reads.items()}
 
 
 def _decided_cell(record: Mapping[str, Any]) -> tuple[str, str, str] | None:

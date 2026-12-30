@@ -98,6 +98,8 @@ output. Nothing is guessed: a value is a cell or it is "not found".
 * **A word nobody knows is read**, as a suggestion a person accepts, unless something else points to vehicles: a vehicle
   row or column in that table, a table of vehicles elsewhere that could be the same fuel, or a second table of the line.
   So a table of vehicles that is alone in its workbook, under a word the reader does not know, is suggested.
+* **A line with records takes its totals from their tab and table**, or from a table whose activity total the records
+  add up to. A total accepted as suggested that the latest read of the same workbook no longer supports stops counting.
 * **A total with vehicles in it is not the line's.** Where rows of the line in a table are about vehicles, a total row
   stands only when it is the sum of the rows kept (to the printed rounding). Otherwise there is no total; several rows
   kept are records.

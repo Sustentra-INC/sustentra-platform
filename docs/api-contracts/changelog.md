@@ -8,6 +8,14 @@ No migration. **A line whose workbook heat content (a higher one) was already ac
 - **A lower (net) value accepted or edited earlier as a heat content is not used on any line**, signed or decided on included: the recomputed figure and a valid sign-off stay as they were. It shows once, as `lhv.<n>` (no Accept); the earlier `hhv.<n>` entry is no longer sent. The stored decision is kept. This is judged by its workbook cell; a value typed over such a suggestion counts as that cell's.
 - A heat content is `lhv.<n>`, never `hhv.<n>`, when its column header or row says so ("low", "lower", "inferior" or "net" beside heat, heating or calorific, LHV, NCV, LCV), or a note does: one on its sheet, or one for the whole workbook (a note on a tab without figures, or a sentence saying "all", that names no facility and quotes no figure). A column whose own header says HHV, higher or gross is not affected by a note or by an LHV table.
 
+## The company workbook: a line's totals come from its records' tab (30 Dec 2026)
+
+No migration, no new route or field. **No recomputed figure moves**; the company's side of a line can.
+
+- A line with activity records takes its totals (activity, converted activity, masses, CO2e) from their tab and table, or from a table whose activity total is what those records add up to (a year's table over monthly logs). Otherwise none is offered.
+- A total accepted as suggested, which a new read of the same workbook gives elsewhere with another figure or no longer gives, stops counting: `company_values[]` shows it `suggested` (the new figure) or `not_found`. A figure the reviewer typed, or a cell they picked, stays. The stored decision is kept.
+- A workbook already read is read again by itself once.
+
 ## The company workbook: what a table is about is read from its structure (29 Dec 2026)
 
 No migration, no new route or field. **No recomputed figure moves by itself**, apart from the accepted heat contents above; the company's side of a stationary line can.
