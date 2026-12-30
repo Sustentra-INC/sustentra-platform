@@ -273,3 +273,11 @@ def test_the_choice_of_counting_quantity_stays_as_after_an_ordinary_undo(store) 
     before = len(decisions())
     assert call("POST", url(eid, "/undo-accept"), "a_member").status_code == 200
     assert BASIS_FIELD not in {d["field_name"] for d in decisions()[before:]}
+
+
+def test_accept_all_after_an_edit_does_not_bring_the_old_values_back(store) -> None:  # noqa: ANN001, F811
+    eid, _items = _bill(store)
+    _save_quantity(eid, 15000)
+    done = call("POST", f"{BASE}/{eid}/documents/{DOC}/accept-all", "a_member", {})
+    assert done.status_code == 200, done.text
+    assert co2(store, eid) == 0 and record_of(eid)["accepted_by_values"] is None
