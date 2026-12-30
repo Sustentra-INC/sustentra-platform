@@ -1276,11 +1276,36 @@ def _without_model(suggestion: Any) -> Any:
 _UPGRADED = (SCOPES_ID, INSTRUMENTS_ID, PROCESS_ID)
 
 
+def _with_accepted(record: Mapping[str, Any]) -> Any:
+    """The decision as the API returns it. One accepted before ``accepted`` was kept gets it from the record's own
+    history, only where that is certain (PRO-172): an ``accept`` event by the same person at exactly the decision's time,
+    and no Revert since (a Revert moves the decision's ``by`` and ``at`` to whoever reverted). Read only: nothing is
+    written to the stored record."""
+
+    decision = record.get("decision")
+    if not isinstance(decision, Mapping) or decision.get("status") != review_field.ACCEPTED or "accepted" in decision:
+        return decision
+    by, at = decision.get("by"), decision.get("at")
+    if not isinstance(by, Mapping) or not at:
+        return decision
+
+    def who(person: Any) -> Any:
+        return (person.get("login") or person.get("name")) if isinstance(person, Mapping) else None
+
+    moves = [e for e in record.get("history") or [] if isinstance(e, Mapping)
+             and e.get("action") in ("accept", "edit", "reject", "revert")]
+    if not moves or moves[-1]["action"] == "revert" or not who(by):
+        return decision
+    if not any(e["action"] == "accept" and e.get("at") == at and who(e.get("by")) == who(by) for e in moves):
+        return decision
+    return {**decision, "accepted": {"by": dict(by), "at": at}}
+
+
 def public(record: Mapping[str, Any]) -> dict[str, Any]:
     """A stored record as the API returns it."""
 
     out = {"field_id": record["field_id"], "suggestion": _without_model(record.get("suggestion")),
-           "decision": record.get("decision"), "history": record.get("history", []),
+           "decision": _with_accepted(record), "history": record.get("history", []),
            "value_history": record.get("value_history", []),
            "user_added": bool(record.get("user_added"))}
     field_id = str(record["field_id"])

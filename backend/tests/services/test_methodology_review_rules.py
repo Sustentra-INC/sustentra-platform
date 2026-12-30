@@ -777,3 +777,46 @@ def test_undo_accept_drops_the_person_and_the_next_accept_names_its_own() -> Non
         assert record["decision"] is None or "accepted" not in record["decision"]
         again = m.accept(record, f, CAROL, _at(10))
         assert _who(again) == ("Carol Person", "2026-12-30T10:00:00.000Z")
+
+
+def _as_saved_before(record: dict) -> dict:
+    """A record as staging holds it today: the same events, no ``accepted`` on any decision."""
+
+    out = copy.deepcopy(record)
+    for decision in [out.get("decision"), *out.get("value_history", [])]:
+        if decision:
+            decision.pop("accepted", None)
+    return out
+
+
+def _read(record: dict) -> tuple[str, str] | None:
+    before = copy.deepcopy(record)
+    out = m.public(record)
+    assert record == before  # read only
+    return _who(out)
+
+
+def test_a_plain_accept_saved_before_the_person_was_kept_is_read_from_its_history() -> None:
+    a, f = _accepted_by_alice()
+    old = _as_saved_before(a)
+    assert "accepted" not in old["decision"] and _read(old) == ALICE_AT_9
+    edited_first = m.accept(m.edit(m.new_record(f["field_id"]), f, "Spend-based", BOB, _at(8)), f, ALICE, _at(9))
+    assert _read(_as_saved_before(edited_first)) == ALICE_AT_9
+
+
+def test_an_old_record_that_was_reverted_names_nobody() -> None:
+    a, f = _accepted_by_alice()
+    once = m.revert(m.edit(a, f, "Spend-based", BOB, _at(10)), f, BOB, _at(11))
+    assert m.status_of(once) == "accepted" and _read(_as_saved_before(once)) is None
+    c = m.accept(m.edit(a, f, "Spend-based", BOB, _at(10)), f, CAROL, _at(11))
+    twice = m.revert(m.revert(c, f, BOB, _at(12)), f, BOB, _at(13))
+    assert m.status_of(twice) == "accepted" and _read(_as_saved_before(twice)) is None
+
+
+def test_an_old_record_whose_history_does_not_show_the_accept_names_nobody() -> None:
+    a = _as_saved_before(_accepted_by_alice()[0])
+    event = a["history"][-1]
+    for history in ([], [{**event, "at": "2026-12-30T09:00:00.001Z"}], [{**event, "by": {"name": "x", "login": "x@y.z"}}],
+                    [{**event, "action": "edit"}]):
+        assert _read({**a, "history": history}) is None
+

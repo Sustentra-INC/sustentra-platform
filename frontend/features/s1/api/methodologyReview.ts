@@ -149,7 +149,7 @@ export interface MethodologyDecision {
   by: { name: string; login: string };
   at: string;
   /** Who accepted it and when (PRO-172). `by` and `at` are the last change, which a Revert moves to whoever reverted;
-   *  this stays with the Accept. A decision accepted before it was kept has none. */
+   *  this stays with the Accept. For a decision saved before it was kept, the read sends it where the history proves it. */
   accepted?: { by: { name: string; login: string }; at: string };
 }
 
