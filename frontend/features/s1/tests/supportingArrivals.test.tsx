@@ -230,7 +230,7 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
   it("returns the row to normal and clears the dots once the server says nothing waits", async () => {
     mocks.tree = replaced("accepted");
     renderTree(null);
-    expect(await screen.findByText("Supporting evidence")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Supporting evidence" })).toBeInTheDocument();
     expect(screen.queryAllByRole("img", { name: /values waiting/ })).toHaveLength(0);
     expect(screen.queryByText("New from request")).toBeNull();
   });
