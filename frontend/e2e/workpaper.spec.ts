@@ -116,20 +116,21 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     await approach.click();
     await page.getByRole("option", { name: "Operational Control", exact: true }).click();
     await expect(approach).toHaveText("Operational Control");
-    await boundary.getByRole("button", { name: "Accept: Organizational boundary", exact: true }).click();
-    await expect(boundary.getByText("Share (Operational Control)")).toBeVisible();
-
-    const listAccepted = page.waitForResponse(
-      (res) => res.request().method() === "POST" && new URL(res.url()).pathname.endsWith("/methodology-review/facility-shares/accept"),
+    // The box's own Accept takes the approach and the list over together (PRO-159).
+    const boxAccepted = page.waitForResponse(
+      (res) => res.request().method() === "POST" && new URL(res.url()).pathname.endsWith("/methodology-review/boxes/boundary/accept"),
       { timeout: 30_000 }
     );
-    await acceptList.click();
-    const accepted = await listAccepted;
-    expect(accepted.ok(), "the Accept of the facility list succeeded").toBe(true);
-    methodologyUrl = accepted.url().replace(/\/facility-shares\/accept.*$/, "");
-    const list = (await accepted.json()) as { facilities: { name: string; address?: string }[] };
-    expect(list.facilities.map((f) => [f.name, f.address]), "the address is kept").toEqual([[FACILITY, ADDRESS]]);
+    await boundary.getByRole("button", { name: "Accept: Organizational boundary", exact: true }).click();
+    const accepted = await boxAccepted;
+    expect(accepted.ok(), "the Accept of the box succeeded").toBe(true);
+    methodologyUrl = accepted.url().replace(/\/boxes\/boundary\/accept.*$/, "");
+    const answer = (await accepted.json()) as { facility_shares: { facilities: { name: string; address?: string }[] }; list_refused?: string };
+    expect(answer.list_refused, "the facility list was not refused").toBeFalsy();
+    expect(answer.facility_shares.facilities.map((f) => [f.name, f.address]), "the address is kept").toEqual([[FACILITY, ADDRESS]]);
     // The accepted list stands: the same facility, and nothing to accept.
+    await expect(boundary.getByText("Share (Operational Control)")).toBeVisible();
+    await expect(boundary.getByRole("button", { name: "Undo accept: Organizational boundary", exact: true })).toBeVisible();
     await expect(acceptList).toHaveCount(0);
     await expect(boundary.getByLabel("Facility name")).toHaveValue(FACILITY);
   });
