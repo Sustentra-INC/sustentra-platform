@@ -3754,7 +3754,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-supp__leg-item--accepted::before { background: var(--accent-solid); }
 .s1-et-supp__leg-item--review::before   { background: var(--dot-warning); }
 .s1-et-supp__leg-item--blocked::before  { background: var(--dot-danger); }
-/* Column header row */
 /* Data-point review button: indigo tint icon button (--sp-6 wide/tall) */
 /* Line document rows: 3-col grid inside supporting tree */
 .s1-et-doc-tag {

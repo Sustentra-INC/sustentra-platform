@@ -148,6 +148,9 @@ export interface MethodologyDecision {
   edited?: true;
   by: { name: string; login: string };
   at: string;
+  /** Who accepted it and when (PRO-172). `by` and `at` are the last change, which a Revert moves to whoever reverted;
+   *  this stays with the Accept. A decision accepted before it was kept has none. */
+  accepted?: { by: { name: string; login: string }; at: string };
 }
 
 /** A line the reviewer must look at before it can be accepted: an emission factor or GWP row (red box). */

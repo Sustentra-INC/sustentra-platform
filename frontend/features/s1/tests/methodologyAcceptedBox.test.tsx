@@ -23,7 +23,7 @@ import { formatStampTime } from "../document-panel/stamp";
 
 const by = { name: "M. Osei", login: "mosei" };
 const at = "2026-12-17T10:00:00Z";
-const accepted = (value: unknown, edited = false) => ({ status: "accepted", value, by, at, ...(edited ? { edited: true } : {}) });
+const accepted = (value: unknown, edited = false) => ({ status: "accepted", value, by, at, accepted: { by, at }, ...(edited ? { edited: true } : {}) });
 const edited = (value: unknown) => ({ status: "edited", edited: true, value, by, at });
 const suggestion = (value: unknown) => ({ value, quote: null, document_id: "d1", file_name: "GHG report.pdf", source_reference: null, origin: "ai", request_id: "r", suggested_at: at });
 
@@ -120,22 +120,50 @@ describe("an accepted Methodology box (PRO-45)", () => {
     expect(await shows("Undo accept")).toBeInTheDocument();
   });
 
+  const alice = { by: { name: "Alice Ng", login: "alice@example.com" }, at: "2026-12-30T09:00:00Z" };
+  const bob = { name: "Bob Byrne", login: "bob@example.com" };
+  const carol = { by: { name: "Carol Cruz", login: "carol@example.com" }, at: "2026-12-30T11:00:00Z" };
+  const acceptedBy = (who: typeof alice, changed = who) => ({ status: "accepted", value: "v", ...changed, accepted: who });
+  const stampText = async (lines: Record<string, Line>) => {
+    cleanup();
+    await open(page(lines));
+    return card().querySelector(".s1-mb-boxhead .s1-dp-stamp")?.textContent ?? null;
+  };
+  const says = (initials: string, when: string) => `Accepted by ${initials} · ${formatStampTime(when)}`;
+
   it("says who accepted it and when, from its latest Accept, and nothing while it waits (PRO-172)", async () => {
-    const later = { status: "accepted", value: "Five percent", by: { name: "Sky Cheng", login: "sky@example.com" }, at: "2026-12-30T10:03:00Z" };
-    await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { decision: later } }));
-    await shows("Undo accept");
-    expect(card().querySelector(".s1-mb-boxhead .s1-dp-stamp")).toHaveTextContent(`Accepted by SC · ${formatStampTime(later.at)}`);
-    expect(card().textContent).not.toContain("sky@example.com");
-    cleanup();
-    await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { suggestion: suggestion("Five percent") } }));
-    expect(card().querySelector(".s1-dp-stamp")).toBeNull();
-    cleanup();
-    await open(page({ "base_year:year": { decision: { status: "accepted", value: 2019 } } }));
-    expect(card().querySelector(".s1-dp-stamp")).toBeNull();
+    expect(await stampText({ "base_year:year": { decision: acceptedBy(alice) }, "base_year:policy": { decision: acceptedBy(carol) } })).toBe(says("CC", carol.at));
+    expect(card().textContent).not.toContain("carol@example.com");
+    expect(await stampText({ "base_year:year": { decision: acceptedBy(alice) }, "base_year:policy": { suggestion: suggestion("Five percent") } })).toBeNull();
+  });
+
+  it("names who accepted, not who reverted, also after two reverts past a later Accept", async () => {
+    const reverted = acceptedBy(alice, { by: bob, at: "2026-12-30T13:00:00Z" });
+    const history = [{ action: "accept", ...alice }, { action: "edit", by: bob, at: "2026-12-30T10:00:00Z" }, { action: "accept", ...carol }, { action: "revert", by: bob, at: "2026-12-30T12:00:00Z" }, { action: "revert", by: bob, at: "2026-12-30T13:00:00Z" }];
+    expect(await stampText({ "base_year:year": { decision: reverted, history } as Line })).toBe(says("AN", alice.at));
+  });
+
+  it("names nobody where a Revert leaves a line unaccepted, or the person was not kept", async () => {
+    expect(await stampText({ "base_year:year": { decision: { status: "edited", edited: true, value: 2020, by: bob, at: carol.at } } })).toBeNull();
+    expect(await stampText({ "base_year:year": { decision: { status: "accepted", value: 2019, by: bob, at: carol.at } } })).toBeNull();
+    // a line with no person kept, changed after the latest one that has: which Accept was last is not known
+    expect(await stampText({ "base_year:year": { decision: acceptedBy(alice) }, "base_year:policy": { decision: { status: "accepted", value: "v", by: bob, at: carol.at } } })).toBeNull();
+    // changed before it: the kept Accept is the latest
+    expect(await stampText({ "base_year:year": { decision: acceptedBy(carol) }, "base_year:policy": { decision: { status: "accepted", value: "v", by: bob, at } } })).toBe(says("CC", carol.at));
+  });
+
+  it("names whoever accepted again after an Undo accept", async () => {
+    expect(await stampText({ "base_year:year": { decision: acceptedBy(carol), history: [{ action: "accept", ...alice }, { action: "accept", ...carol }] } as Line })).toBe(says("CC", carol.at));
+  });
+
+  it("never takes the name from an entity row, which no screen draws", () => {
+    const line = { fieldId: "base_year:year", decision: acceptedBy(alice) } as unknown as MethodologyRecord;
+    const row = { fieldId: "entity:ab12cd34", decision: acceptedBy(carol) } as unknown as MethodologyRecord;
+    expect(boxAcceptance([line, row])).toEqual(alice);
   });
 
   it("takes the facility list's Accept where that is later, and names nobody for one with no name stored", () => {
-    const lines = [{ decision: accepted(2019) } as unknown as MethodologyRecord];
+    const lines = [{ fieldId: "reporting_period", decision: accepted(2019) } as unknown as MethodologyRecord];
     const list = { approach: "Operational Control", state: "accepted" as const, rows: [], acceptedAt: "2026-12-30T10:00:00Z" };
     expect(boxAcceptance(lines, { ...list, acceptedBy: { name: "Sky Cheng", login: "s" } })).toEqual({ by: { name: "Sky Cheng", login: "s" }, at: list.acceptedAt });
     expect(boxAcceptance(lines, list)).toBeNull();

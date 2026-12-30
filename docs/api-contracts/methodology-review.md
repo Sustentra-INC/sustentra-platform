@@ -31,7 +31,7 @@ Conventions:
 }
 ```
 
-  `suggestion` is `null` or the object above (no `model` key is returned, here or in `explanation`: the UI says "Sustentra's AI"). `decision` is `null` (pending) or `{status: "pending" | "accepted" | "edited" | "rejected", value, reason?, edited?: true, by: {name, login}, at}`; a rejected decision has `value: null`. `history` is the newest 50 events (`action`: `accept`, `edit`, `reject`, `revert`, `add_row`, `remove_row`). `value_history` holds the decisions before the current one (oldest first, at most 10), for Revert. `user_added` is true for rows the reviewer added (only those can be deleted).
+  `suggestion` is `null` or the object above (no `model` key is returned, here or in `explanation`: the UI says "Sustentra's AI"). `decision` is `null` (pending) or `{status: "pending" | "accepted" | "edited" | "rejected", value, reason?, edited?: true, by: {name, login}, at, accepted?: {by: {name, login}, at}}`; a rejected decision has `value: null`. `[PRO-172]` `by` and `at` are the decision's last change (a Revert moves them to whoever reverted). `accepted` is who accepted it and when: it comes back with a Revert to an accepted decision, and a decision accepted before it was kept has none (the page then shows no name). `history` is the newest 50 events (`action`: `accept`, `edit`, `reject`, `revert`, `add_row`, `remove_row`). `value_history` holds the decisions before the current one (oldest first, at most 10), for Revert. `user_added` is true for rows the reviewer added (only those can be deleted).
 - **Allowed moves** (anything else is `409`):
 
 | From \ action | accept | edit | reject | revert |

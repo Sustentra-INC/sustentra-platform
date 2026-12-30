@@ -31,6 +31,7 @@ import {
   revertField,
   resolveField,
   openIssue,
+  isEntityRow,
   ISSUE_WORD,
   explanationOf,
   sourceLocation,
@@ -38,7 +39,6 @@ import {
   type BoxHistoryEntry,
   type BoxSkipped,
   type MethodologyBox,
-  type MethodologyDecision,
   type AiStatus,
   type CatalogField,
   type MethodologyRecord,
@@ -651,18 +651,25 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
 
 /**
  * Who accepted a box, and when (PRO-172): the latest Accept among its lines, or the facility list's where that is later.
- * Null where that Accept kept no person or time: nothing is shown rather than someone else's.
+ * A line says it in `decision.accepted`; its `by` and `at` are never read for this (a Revert moves them). Null wherever
+ * the latest Accept is not certain: no person kept for it, or a line with none that was changed after it.
  */
 export function boxAcceptance(records: (MethodologyRecord | undefined)[], shares?: FacilityShares): { by: { name: string; login: string }; at: string } | null {
   const time = (at?: string) => Date.parse(at ?? "") || 0;
-  let latest: MethodologyDecision | undefined;
+  let latest: { by?: { name: string; login: string }; at: string } | undefined;
+  /** The latest change to an accepted line that keeps no Accept: it was accepted some time up to then. */
+  let unsure = 0;
   for (const record of records) {
-    const decision = record?.decision;
-    if (decision?.status === "accepted" && (!latest || time(decision.at) > time(latest.at))) latest = decision;
+    if (!record || isEntityRow(record.fieldId)) continue; // PRO-4: no screen draws one
+    const decision = record.decision;
+    if (decision?.status !== "accepted") continue;
+    const kept = decision.accepted;
+    if (!kept?.by?.name || !time(kept.at)) unsure = Math.max(unsure, time(decision.at) || Infinity);
+    else if (!latest || time(kept.at) > time(latest.at)) latest = kept;
   }
   const list = shares?.state === "accepted" ? shares : undefined;
-  if (list?.acceptedAt && time(list.acceptedAt) > time(latest?.at)) return list.acceptedBy ? { by: list.acceptedBy, at: list.acceptedAt } : null;
-  return latest?.by?.name && time(latest.at) ? { by: latest.by, at: latest.at } : null;
+  if (list?.acceptedAt && time(list.acceptedAt) > time(latest?.at)) latest = { by: list.acceptedBy, at: list.acceptedAt };
+  return latest?.by && unsure <= time(latest.at) ? { by: latest.by, at: latest.at } : null;
 }
 
 /** Engagement setup's team, for the initials beside a decision. */
