@@ -120,6 +120,42 @@ def test_the_sign_off_needs_the_accept_and_goes_stale_when_it_changes(store: Fak
     assert post(engagement_id).json()["stale"] is False
 
 
+def fact(engagement_id: str, field_id: str, decision: dict[str, Any] | None, *documents: str) -> None:
+    """A Methodology fact quoted from the documents, with the reviewer's decision on it."""
+
+    suggestion = {"value": "AR5", "quote": "AR5", "documents": [{"document_id": d} for d in documents]}
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+        "VALUES ($1, $2::uuid, 'methodology', $3, $4::jsonb) ON CONFLICT (engagement_id, kind, item_key) "
+        "DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()",
+        ORG_A, engagement_id, field_id,
+        json.dumps({"field_id": field_id, "suggestion": suggestion, "decision": decision, "history": []})))
+
+
+def test_an_edit_takes_the_accept_back_and_marks_the_sign_off(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    fact(engagement_id, "gwp:set", None, SUMMARY)
+    accept(engagement_id)
+    post(engagement_id)
+
+    for untouched in ({"status": "accepted", "value": "AR5"}, None):
+        fact(engagement_id, "gwp:set", untouched, SUMMARY)
+        assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"] and states(engagement_id)[0]["stale"] is False
+    fact(engagement_id, "gwp:other", {"status": "edited", "value": "AR6"}, "another-document")
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"]
+
+    for changed in ({"status": "edited", "value": "AR6"}, {"status": "rejected", "value": None}):
+        fact(engagement_id, "gwp:set", changed, SUMMARY)
+        assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"] is None
+        assert states(engagement_id)[0]["stale_parts"] == ["accept"]
+        assert post(engagement_id, token="a_admin").json()["detail"] == "document_not_accepted"
+
+    assert accept(engagement_id).status_code == 201  # accepted as it now reads; the earlier review is not current
+    assert states(engagement_id)[0]["stale_parts"] == ["accept"]
+    assert post(engagement_id, "cancel").status_code == 201
+    assert post(engagement_id).json()["stale"] is False
+
+
 def test_read_again_takes_the_accept_back_and_marks_the_sign_off(store: FakeStore) -> None:
     engagement_id = engagement(store)
     accept(engagement_id)
@@ -144,6 +180,18 @@ def test_moved_out_and_back_withdrawn_and_restored_keep_both(store: FakeStore) -
         item(engagement_id, {})
         assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"]["initials"] == "M"
         assert states(engagement_id)[0]["stale"] is False
+
+
+def test_an_edited_value_takes_the_accept_back_and_accepting_one_does_not(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    accept(engagement_id)
+    [one] = [i for i in store.results[SUMMARY][-1]["items"] if i["field_name"] == "activity_quantity"]
+    decided = {"candidate_id": one.get("candidate_id"), "org_id": str(ORG_A), "decision": "accepted",
+               "reviewed_value": one["normalized_value"], "reviewed_unit": None, "reviewer": "a", "reviewed_at": "2026-12-28"}
+    for decision, value, held in (("accepted", one["normalized_value"], True), ("edited", 250, False)):
+        store.reviews[SUMMARY] = [{**decided, "decision": decision, "reviewed_value": value}]
+        store.changed = getattr(store, "changed", 0) + 1
+        assert bool(rows(engagement_id)[SUMMARY]["accepted_by_preparer"]) is held
 
 
 def test_a_replacement_starts_with_neither(store: FakeStore) -> None:

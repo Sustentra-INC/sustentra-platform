@@ -260,8 +260,9 @@ async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: 
 
 
 async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
-    """The documents of "Summary documents and workbook" this user sees, by id: the file name, and a fingerprint of
-    what the document's own reading gave (its type and the values as read, whatever was decided on them since)."""
+    """The documents of "Summary documents and workbook" this user sees, by id: the file name, a fingerprint of what
+    the document's own reading gave (its type and the values as read, whatever was decided on them since), and one of
+    what a reviewer has since changed (``edits``, PRO-163)."""
 
     from backend.app.api import evidence_tree  # lazy: the api package imports services
     from backend.app.services import calculation_lines as cl
@@ -269,21 +270,71 @@ async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], use
     service = evidence_tree._service()
     stamp = await service.cache_stamp(db, dict(engagement), fresh=True)
     loaded, _ = await evidence_tree.loaded_for(db, dict(engagement), user, service, stamp)
+    facts = await _edited_facts(db, engagement["id"])
     out: dict[str, dict[str, Any]] = {}
     for doc in loaded.docs:
         if any(slot.target == cl.BLOCK_SUMMARY for slot in doc.slots):
             read = sorted(json.dumps([record.record_index, name, v.extracted], default=str)
                           for record in doc.records for name, item in record.fields.items() for v in item.each())
             out[doc.document_id] = {"file_name": doc.document.get("file_name"),
-                                    "reading": evidence_cache.digest([doc.canonical_type_id, read])}
+                                    "reading": evidence_cache.digest([doc.canonical_type_id, read]),
+                                    "edits": evidence_cache.digest(
+                                        _edited_values(doc) + facts.get(doc.document_id, []))}
+    return out
+
+
+def _edited_values(doc: Any) -> list[str]:
+    """The document's values a reviewer rejected or changed. Accepting a value as read is no edit."""
+
+    def plain(value: Any) -> str:
+        try:
+            return str(float(str(value).replace(",", "")))
+        except ValueError:
+            return str(value)
+
+    return sorted(json.dumps([record.record_index, name, v.status == "rejected", None if v.value is None else plain(v.value)])
+                  for record in doc.records for name, item in record.fields.items() for v in item.each()
+                  if v.status in ("edited", "rejected")
+                  or (v.status == "accepted" and v.value is not None and plain(v.value) != plain(v.extracted)))
+
+
+def _cited(found: Any) -> set[str]:
+    """Every document a suggestion quotes."""
+
+    if isinstance(found, Mapping):
+        own = {found["document_id"]} if isinstance(found.get("document_id"), str) else set()
+        return own.union(*(_cited(v) for v in found.values()))
+    return set().union(*(_cited(v) for v in found)) if isinstance(found, list) else set()
+
+
+async def _edited_facts(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, list[str]]:
+    """The Methodology facts a reviewer rejected or changed, under each document they were read from. Accepting an
+    edited value again leaves the entry as it was."""
+
+    rows = (await db.execute(
+        text("SELECT item_key, payload FROM workpaper_items WHERE engagement_id = :eid AND kind = 'methodology' "
+             "ORDER BY item_key"), {"eid": engagement_id})).mappings().all()
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        payload = row["payload"] if isinstance(row["payload"], Mapping) else json.loads(row["payload"] or "{}")
+        decision = payload.get("decision") or {}
+        rejected = decision.get("status") == "rejected"
+        if not (rejected or decision.get("status") == "edited" or decision.get("edited")):
+            continue
+        entry = json.dumps([row["item_key"], rejected, decision.get("value")], sort_keys=True, default=str)
+        for document_id in _cited(payload.get("suggestion")):
+            out.setdefault(document_id, []).append(entry)
     return out
 
 
 def _holding(accept: Mapping[str, Any] | None, document: Mapping[str, Any] | None) -> bool:
-    """An Accept that stands: not undone, and the document reads as it did then."""
+    """An Accept that stands: not undone, the document reads as it did then, and nothing of it was edited since. An
+    Accept given before edits were recorded holds whatever was edited."""
 
-    return bool(accept and accept["action"] == "signed" and document
-                and (accept.get("basis") or {}).get("reading") == document["reading"])
+    if not (accept and accept["action"] == "signed" and document):
+        return False
+    basis = accept.get("basis") or {}
+    return basis.get("reading") == document["reading"] and basis.get("edits", document["edits"]) == document["edits"]
 
 
 def _document_basis(document: Mapping[str, Any] | None, accept: Mapping[str, Any] | None) -> dict[str, str]:
@@ -515,7 +566,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     async def basis_now() -> dict[str, str]:
         if kind == SUMMARY_DOCUMENT:
             if role == ACCEPT_ROLE:
-                return {"reading": document["reading"] if document else ""}
+                return ({"reading": document["reading"], "edits": document["edits"]} if document
+                        else {"reading": "", "edits": ""})
             return _document_basis(document, accept)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)

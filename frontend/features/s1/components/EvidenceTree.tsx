@@ -41,6 +41,7 @@ import { factsReadByDocument } from "../utils/methodologyFacts";
 import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
+import { rowClick } from "../utils/rowClick";
 import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { SummaryAccept } from "./SummaryAccept";
@@ -507,7 +508,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // PRO-62: a summary document is accepted and signed off on its row (an older server sends no Accept).
     const signable = section === BLOCK_SUMMARY && doc.accepted_by_preparer !== undefined;
     const row = (
-      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}${signable ? " s1-et-doc--checked" : ""}`}>
+      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}${signable ? " s1-et-doc--checked" : ""}`} onClick={rowClick(open)}>
         {/* The demo's file-type tag: a look only, hidden from assistive tech (the name says the type). */}
         {section === BLOCK_SUMMARY ? null : (
           <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(doc.file_name)}`}>{fileExt(doc.file_name).toUpperCase()}</span>
@@ -609,13 +610,14 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   function supersededRow(row: TreeDocRow, section: string) {
     // The same grid and indent as the document row above it (docRow), so it lines up with its neighbours.
     const summary = section === BLOCK_SUMMARY;
+    const open = () => props.onOpenExtraction(row.document_id);
     return (
-      <div key={`${section}|superseded|${row.document_id}`} className={`s1-et-doc s1-et-doc--superseded${summary ? " s1-et-doc--summary" : " s1-et-doc--tagged"}`}>
+      <div key={`${section}|superseded|${row.document_id}`} className={`s1-et-doc s1-et-doc--superseded${summary ? " s1-et-doc--summary" : " s1-et-doc--tagged"}`} onClick={rowClick(open)}>
         {summary ? null : (
           <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(row.file_name)}`}>{fileExt(row.file_name).toUpperCase()}</span>
         )}
         <span className="s1-et-doc__main">
-          {docName(row.document_id, row.file_name, () => props.onOpenExtraction(row.document_id), " s1-arrival__old")}
+          {docName(row.document_id, row.file_name, open, " s1-arrival__old")}
           <span className="s1-et-doc__meta">
             <SupersededMeta />
             {props.docDetails?.superseded(row.document_id)}
@@ -1093,7 +1095,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               const panel = props.docDetails?.panel(d.document_id, id);
               return (
                 <Fragment key={d.document_id}>
-                  <div className="s1-et-doc s1-et-doc--aside">
+                  <div className="s1-et-doc s1-et-doc--aside" onClick={rowClick(() => props.onOpenExtraction(d.document_id))}>
                     <span className="s1-et-doc__main">
                       {docName(d.document_id, fileName, () => props.onOpenExtraction(d.document_id))}
                       <span className="s1-et-doc__meta">
@@ -1461,7 +1463,7 @@ function Fold({
 }) {
   return (
     <section className={`s1-et-node s1-et-node--d${depth}${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}>
-      <div className={`s1-et-head${countOnly && counts && !locked ? " s1-et-head--count" : ""}`}>
+      <div className={`s1-et-head${countOnly && counts && !locked ? " s1-et-head--count" : ""}`} onClick={rowClick(() => onToggle(id))}>
         <div className="s1-et-lead">
           <button className="s1-et-toggle" type="button" aria-expanded={open} onClick={() => onToggle(id)}>
             <ChevronRight className="s1-et-caret" aria-hidden />

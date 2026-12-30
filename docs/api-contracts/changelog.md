@@ -1,5 +1,9 @@
 # Changelog
 
+## An edit takes a summary document's Accept back (PRO-163, 28 Dec 2026)
+
+No migration, no new route or field. `accepted_by_preparer` turns `null`, and each sign-off on that document reads stale (`stale_parts` `["accept"]`), once a reviewer edits or rejects one of its values, or a Methodology fact quoted from it. Accepting a value or fact as read changes nothing. `sign` with role `reviewer` is then `409 document_not_accepted` until the document is accepted again. Undoing the edit brings the earlier Accept back, as a reading that changes back does. An Accept given before this holds whatever was edited.
+
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
 No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.
