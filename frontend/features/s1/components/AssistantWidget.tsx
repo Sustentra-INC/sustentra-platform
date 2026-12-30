@@ -96,8 +96,8 @@ export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[
   dashboard: {
     title: "The dashboard shows this engagement as it stands.",
     points: [
-      "Evidence intake, Review and Assessment show how far this engagement has got, from its own records; Opinion says Not issued.",
-      "Below them is what needs you and the requests waiting on the client, each with a link to its page.",
+      "It shows the key figures for Requests, Supporting documents, Methodology review, Verification and Blocking intake.",
+      "Each section opens its page.",
     ],
   },
   setup: {

@@ -114,6 +114,7 @@ export function VerificationWorkspace({
   detailHead,
   opens,
   focus,
+  focusBox,
   readOnly = false,
   rowExtras,
 }: {
@@ -125,6 +126,8 @@ export function VerificationWorkspace({
   opens?: ReadonlySet<string>;
   /** Live results: the row a link opens (`key` is what the link points at, so another link opens again). */
   focus?: { row: string; key: string };
+  /** The box a Dashboard link points at: unfolded and in view when the page opens. */
+  focusBox?: ResultBoxKey;
   /** A compact line under a row's name (an input or open flag that row needs). */
   rowExtras?: Record<string, RowExtra>;
   /** Live results: what a line's drawer shows in place of its facility table; null keeps the table. */
@@ -151,7 +154,7 @@ export function VerificationWorkspace({
   const panelRef = useRef<HTMLElement | null>(null);
   const [openBoxes, setOpenBoxes] = useState<Set<ResultBoxKey>>(() => {
     const linked = lines.find((l) => l.id === focus?.row)?.box;
-    return new Set<ResultBoxKey>(linked ? ["scope1", linked] : ["scope1"]);
+    return new Set<ResultBoxKey>(["scope1", ...(linked ? [linked] : []), ...(focusBox ? [focusBox] : [])]);
   });
   const isExamined = (lineId: string, facilityId: string) =>
     examinedOn(store.examinations[examinationKey(lineId, facilityId)]);
@@ -183,6 +186,9 @@ export function VerificationWorkspace({
     if (focus) select(focus.row);
   }
   const boxesRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (focusBox) boxesRef.current?.querySelector(`.s1-vw-tone--${focusBox}`)?.scrollIntoView?.({ block: "start" });
+  }, [focusBox]);
   const close = useCallback(() => {
     // The keyboard goes back to the row the panel was opened from, unless it is already somewhere else on the page.
     const at = document.activeElement;

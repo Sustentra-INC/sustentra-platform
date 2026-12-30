@@ -2,23 +2,25 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getEngagementDocuments, getExaminations, type DashboardReads } from "../api/dashboard";
+import type { DashboardReads } from "../api/dashboard";
 import { getEvidenceTree } from "../api/evidenceTree";
+import { getMethodologyReview } from "../api/methodologyReview";
 import { isActiveRun, listProcessingRuns } from "../api/processingRuns";
 import { getRecalculation } from "../api/recalculation";
 import { getRequestTree } from "../api/requestTree";
+import { getSignoffs } from "../api/signoffs";
 
-/** The dashboard's reads (screens.md §5), each loaded on its own: one failing never blanks the page. */
-export type DashboardRead = "documents" | "runs" | "tree" | "recalculation" | "examinations" | "requests";
+/** The dashboard's reads, each one the read its target page makes, loaded on its own: one failing never blanks the page. */
+export type DashboardRead = "runs" | "tree" | "methodology" | "recalculation" | "signoffs" | "requests";
 
 const READS: Record<DashboardRead, (id: string) => Promise<DashboardReads[keyof DashboardReads]>> = {
-  documents: (id) => getEngagementDocuments(id),
   runs: (id) => listProcessingRuns(id),
   tree: (id) => getEvidenceTree(id),
+  methodology: (id) => getMethodologyReview(id),
   recalculation: (id) => getRecalculation(id),
-  examinations: (id) => getExaminations(id),
-  // One tree read: its tabCounts carry all three sub-tabs, summed by the figures (a server without them: that tab only).
-  requests: (id) => getRequestTree(id, "documents").then((tree) => (tree.tabCounts ? Object.values(tree.tabCounts) : [tree])),
+  signoffs: (id) => getSignoffs(id).then((answer) => answer.items),
+  // All three sub-tabs' trees: each request's From and status.
+  requests: (id) => Promise.all((["documents", "methodology", "verification"] as const).map((tab) => getRequestTree(id, tab))),
 };
 
 const ALL = Object.keys(READS) as DashboardRead[];
@@ -86,8 +88,8 @@ export function useDashboardReads(engagementId: string, refreshKey: string, onEr
     for (const read of ALL) load(read);
   }, [load, refreshKey]);
 
-  // Poll processing-runs only while a read is in flight; when the last one finishes, read the documents and the tree
-  // once more (their statuses and values changed).
+  // Poll processing-runs only while a read is in flight; when the last one finishes, read the tree once more (its
+  // documents and values changed).
   const runs = state.id === engagementId ? state.reads.runs : undefined;
   const active = Boolean(runs?.some(isActiveRun));
   const wasActive = useRef(false);
@@ -95,7 +97,6 @@ export function useDashboardReads(engagementId: string, refreshKey: string, onEr
     if (!active) {
       if (wasActive.current) {
         wasActive.current = false;
-        load("documents");
         load("tree");
       }
       return;

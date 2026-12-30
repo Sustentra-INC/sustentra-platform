@@ -11,6 +11,8 @@
  * standard History API is used, with a state object of our own.
  */
 
+import type { ResultBoxKey } from "../types/verificationResults";
+import { RESULT_BOXES } from "./verificationTable";
 import type { OpenedPlace } from "./sourceAnchor";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -21,7 +23,7 @@ export type WorkpaperView =
   | { name: "requests" }
   | { name: "coverage" }
   | { name: "methodology" }
-  | { name: "results"; lineKey?: string }
+  | { name: "results"; lineKey?: string; box?: ResultBoxKey }
   | { name: "output" }
   | { name: "schedule"; lineKey: string }
   | {
@@ -64,6 +66,7 @@ export function viewToSearch(view: WorkpaperView, engagementId = ""): string {
   if (engagementId) p.set("e", engagementId);
   if (view.name === "schedule") p.set("line", view.lineKey);
   if (view.name === "results" && view.lineKey) p.set("line", view.lineKey);
+  if (view.name === "results" && view.box) p.set("box", view.box);
   if (view.name === "extraction") {
     p.set("doc", view.documentId);
     if (view.valueId) p.set("value", view.valueId);
@@ -107,7 +110,8 @@ export function parseViewFromSearch(search: string): WorkpaperView | null {
     }
     // The screen is called Verification; its view is named "results". Both open it.
     case "results": case "verification":
-      return p.get("line") ? { name: "results", lineKey: p.get("line") as string } : { name: "results" };
+      if (p.get("line")) return { name: "results", lineKey: p.get("line") as string };
+      return RESULT_BOXES.some((b) => b.key === p.get("box")) ? { name: "results", box: p.get("box") as ResultBoxKey } : { name: "results" };
     case "glossary":
       return { name: "glossary", previous: { name: "dashboard" } };
     case "dashboard": case "evidence": case "setup": case "requests":
