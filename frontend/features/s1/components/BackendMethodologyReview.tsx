@@ -513,7 +513,10 @@ function ValueEditor({
         <input className="s1-input" type="number" min={YEAR_MIN} max={maxYear} step={1} aria-label={`Value: ${def.label}`} value={single} onChange={(e) => setSingle(e.target.value)} />
       ) : parts
         ? parts.map((p) => {
-            const options = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            const offered = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            // A row holding a retired factor source lists it too, so it reads as chosen; other rows are not offered it.
+            const held = p.key === "source_id" ? valueText(current[p.key] as MethodologyValue) : "";
+            const options = offered && held && !offered.includes(held) ? [...offered, held] : offered;
             return (
               <label key={p.key} className="s1-mb-part">
                 <span className="s1-mr-muted">{p.label}</span>

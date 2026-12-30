@@ -37,7 +37,7 @@ ACCOUNT = "account"
 METER = "meter"
 # kind -> (settings key on a facility, label used in sentences)
 KINDS: dict[str, tuple[str, str]] = {ACCOUNT: ("accountNumbers", "Account"), METER: ("meterNumbers", "Meter")}
-REASON = "Account or meter number in Setup"  # how a bill placed by its number is described, everywhere
+REASON = "Account or meter number in Methodology review"  # how a bill placed by its number is described, everywhere
 
 _SEPARATORS = re.compile(r"[\s.\-‐-―−]+")  # whitespace, dots, hyphens and the Unicode dashes
 _INVISIBLE = re.compile(r"[﻿​-‍⁠]")  # BOM, zero-width characters

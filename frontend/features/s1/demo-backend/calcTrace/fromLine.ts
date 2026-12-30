@@ -82,7 +82,7 @@ function period(start: string | null, end: string | null, fallback: string): str
 const SET_ELSEWHERE: Record<string, string> = {
   unit_conversion: "the unit conversion comes from the conversion table",
   share: "the consolidated share is set under Recalculation inputs",
-  grid_region: "the grid region is set under Recalculation inputs or in Setup",
+  grid_region: "the grid region is set under Recalculation inputs or in Methodology review",
 };
 
 /** `decidable` and `why_not` on each input, by the backend's rule (calc_trace/decisions.py `not_decidable`). */
