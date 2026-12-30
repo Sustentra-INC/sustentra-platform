@@ -183,7 +183,29 @@ def _net_wording(parser_output: Any) -> bool:
     return False
 
 
+# A greenhouse gas, and the words for what was emitted: a mass under one of these is what a fuel gave off, never the fuel
+# ("methane" by volume is a fuel and stays one; "emission unit" is a piece of equipment).
+_GAS = (r"(?:co[2₂](?:[ -]?e(?:q(?:uiv(?:alent)?)?)?)?|ch[4₄]|n[2₂]o|carbon dioxide(?: equivalents?)?|nitrous oxide|methane|"
+        r"ghgs?|greenhouse gas(?:es)?|emissions?(?! (?:units?|source|point)\b))")
+_GAS_WORD = re.compile(rf"(?<![a-z0-9]){_GAS}(?![a-z0-9])", re.IGNORECASE)
+# a cell that is only the gas: "CH4", "CO2e (kg)", "Biogenic CO2", "Total GHG emissions"
+_GAS_NAME = re.compile(rf"(?:(?:total|biogenic|fossil|direct) )*{_GAS}(?: (?:emissions?|total|mass))*(?: ?\([^()]{{0,20}}\))?"
+                       r"(?: (?:kg|t|mt|lbs?|tonnes?|metric tons?|short tons?))?", re.IGNORECASE)
+
+
+def _is_gas_name(text: str) -> bool:
+    return _GAS_NAME.fullmatch(_norm(text.replace("_", " ")).strip(" :;,.*")) is not None
+
+
+def _burns(unit: str | None) -> bool:
+    """A unit a fuel is measured in and a gas given off is not: a volume or an energy."""
+
+    return unit is not None and fuel_units.dimension_of(unit) != "mass"
+
+
 def _not_usage_header(text: str) -> bool:
+    if _GAS_WORD.search(text.replace("_", " ")) and not _burns(fuel_units.find_unit(text)):
+        return True
     return bool(_NOT_USAGE_STRONG.search(text) or (_NOT_USAGE_WEAK.search(text) and not _USAGE_WORD.search(text)))
 
 
@@ -1159,6 +1181,8 @@ def _is_a_site_name(value: str) -> bool:
 
     name = " ".join(value.split()).strip(" :;,.")
     head = name.split(",")[0].strip(" :;,.")
+    if _is_gas_name(name):
+        return False
     return _has_letters(value) and not _NOT_A_SITE.match(head) and not _NOT_A_SITE.match(name)
 
 
@@ -5260,8 +5284,22 @@ class StationaryCombustionExtractor:
         return self._finish_records(records, rows)
 
     def _finish_records(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
+        records = self._without_gas_lines(records)
         return self._without_days_and_usage(
             self._without_context_conflicts(self._without_purchased_thermal(self._without_quarter_subtotals(records)), rows), rows)
+
+    def _without_gas_lines(self, records: list[UsageRecord]) -> list[UsageRecord]:
+        """``records`` without the lines of a table of emissions ("CH4 | 0.98" under "Mass (kg)"): a line that names a
+        gas in a cell of its own, with a figure that is not a volume or an energy."""
+
+        def emitted(record: UsageRecord) -> bool:
+            row = record.quantity.row
+            if row is None or _burns(self._canonical_unit(record.unit_raw or "") or self._find_unit(record.quantity_header or "")):
+                return False
+            figure = {id(c) for c in record.quantity.cells}
+            return any(id(c) not in figure and _is_gas_name(c.text) for c in row.cells)
+
+        return [r for r in records if not emitted(r)]
 
     # --- one check for every format: what the title, the header and the row label of a table say -------------------------------
     _YEAR_ONLY_RE = re.compile(r"^(?:19|20)\d{2}$")
