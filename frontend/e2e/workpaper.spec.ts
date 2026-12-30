@@ -153,14 +153,14 @@ test("create an engagement -> accept the company's facility list -> upload a bil
     await expect(panel.getByRole("textbox", { name: "Start date" })).toHaveValue("01/03/24");
     await expect(panel.getByRole("textbox", { name: "End date" })).toHaveValue("02/01/24");
     await expect(panel.getByRole("textbox", { name: "Fuel quantity", exact: true })).toHaveValue("1,284");
-    await expect(panel.getByRole("textbox", { name: "Fuel quantity unit" })).toHaveValue("therm");
-    await expect(panel.getByRole("button", { name: "Select Fuel quantity: 1,284 therm, to review" }).first()).toBeVisible();
+    await expect(panel.getByRole("textbox", { name: "Fuel quantity unit" })).toHaveValue("therms");
+    await expect(panel.getByRole("button", { name: "Select Fuel quantity: 1,284 therms, to review" }).first()).toBeVisible();
   });
 
   await test.step("one Accept signs the record off, with initials and the time", async () => {
     await panel.getByRole("button", { name: "Accept", exact: true }).click();
     await expect(stamp).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Select Fuel quantity: 1,284 therm, accepted" }).first()).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Select Fuel quantity: 1,284 therms, accepted" }).first()).toBeVisible();
   });
 
   await test.step("after a reload the record still reads accepted", async () => {
