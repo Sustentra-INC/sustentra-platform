@@ -349,6 +349,7 @@ function Box({
         placeholder={placeholder}
         maxLength={maxLength}
         onFocus={onFocus}
+        onClick={onFocus}
         onBlur={onBlur}
         onChange={(e) => onChange(e.target.value)}
       />

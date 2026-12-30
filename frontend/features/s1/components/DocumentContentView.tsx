@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type K
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
+import { inSight, revealCell } from "../utils/revealCell";
 import { scrollBehavior } from "../utils/motion";
 import { RenderedDocumentView, selectedLineHasBlock, type LayoutSelection, type RenderedDocument } from "./RenderedDocumentView";
 import { columnLetter, findInLine, sameText, type OpenedPlace } from "../utils/sourceAnchor";
@@ -16,7 +17,7 @@ import { columnLetter, findInLine, sameText, type OpenedPlace } from "../utils/s
  *
  * Clicking a mark selects its value; a spot holding several values (a date range read as
  * both the start and the end) selects the next of them on each click. The selected value is
- * scrolled into view.
+ * scrolled into view. With `reveal`, one of those marks' cells is kept in sight instead: on opening, and when asked again.
  */
 export interface SheetContent {
   name: string | null;
@@ -130,11 +131,15 @@ export function DocumentContentView({
   onLayoutSelect,
   goTo,
   place,
+  reveal,
 }: {
   /** A quote that is not located: the sheet and cell its link names, opened and brought into view, nothing marked. */
   place?: { sheet: string; cell: string } | null;
   /** A new object shows the selected value's sheet again and brings it into view. */
   goTo?: object | null;
+  /** Workbooks and CSVs: the marks that hold the number to keep in sight, the first one first. Brought into view when the
+   *  file opens and when the value is asked for again, unless one already shows. */
+  reveal?: string[];
   documentId: string;
   /** A Word or email file: its original layout is offered (B-9), with the lines as the other view. */
   layout?: boolean;
@@ -218,12 +223,36 @@ export function DocumentContentView({
   const stateOf = (ids: string[]) => (isReferenceMark(marksOf(ids)) ? "reference" : markState(marksOf(ids)));
   const labelOf = (ids: string[]) => markName(marksOf(ids));
 
+  // A source link or a quote has its own place to show.
+  const wanted = useMemo(
+    () => (reveal && !link.selectedIds && !place && content?.kind === "sheets" ? reveal.flatMap((id) => [...spots.values()].filter((e) => e.ids.includes(id)).map((e) => e.spot)) : []),
+    [reveal, link.selectedIds, place, content, spots]
+  );
+  const wantedKey = wanted.map((spot) => spot.key).join(" ");
+  // The sheet the file opened on for that number, kept when nothing else says which sheet to show.
+  const [home, setHome] = useState<number | null>(null);
+  if (home === null && askedId === null && wanted.length) setHome(wanted[0].sheet);
   // The selected value's sheet opens unless the reviewer picked another tab for it.
   const named = !selectedSpot && place && content?.kind === "sheets" ? content.sheets.findIndex((x) => x.name === place.sheet) : -1;
-  const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? Math.max(named, 0);
+  const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? home ?? Math.max(named, 0);
   useEffect(() => {
+    if (wantedKey) return;
     selectedRef.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
-  }, [selectedSpot, content, sheet, again, place]);
+  }, [selectedSpot, content, sheet, again, place, wantedKey]);
+  const grid = useRef<HTMLDivElement>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    // With nothing selected this is the opening, done once: the reviewer's own scrolling is left alone after it.
+    if (!wantedKey || (askedId === null && shown.current)) return;
+    shown.current = true;
+    const cells = wanted.flatMap((spot) => {
+      if (spot.sheet !== sheet) return [];
+      const at = spot.column === null ? null : grid.current?.querySelector<HTMLElement>(`[data-cell="${columnLetter(spot.column)}${spot.row}"]`);
+      return at ? [at] : [];
+    });
+    if (cells.length && !cells.some(inSight)) revealCell(cells[0]);
+    // `wanted` is what `wantedKey` names: typing redraws the marks without moving them, and must not scroll.
+  }, [sheet, again, askedId, wantedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const showNamed = (node: HTMLElement | null) => {
     if (node) selectedRef.current = node;
@@ -345,7 +374,7 @@ export function DocumentContentView({
           onOpen={(i) => setSheetChoice({ forId: selectedId, again, sheet: i })}
         />
       ) : null}
-      <div className="s1-cv__scroll">
+      <div ref={grid} className="s1-cv__scroll">
         <table className="s1-cv__grid" data-sheet={current.name ?? ""}>
           <thead>
             <tr>
