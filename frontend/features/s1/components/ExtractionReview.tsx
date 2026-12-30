@@ -1440,8 +1440,9 @@ function ValueCard({
     refocusReject.current = true;
     setRejecting(false);
   };
-  const [draftValue, setDraftValue] = useState(v.value);
-  const [draftUnit, setDraftUnit] = useState(v.unit);
+  const own = toCorrect(v);
+  const [draftValue, setDraftValue] = useState(own.value);
+  const [draftUnit, setDraftUnit] = useState(own.unit);
   const [draftReason, setDraftReason] = useState("");
   const [reasonError, setReasonError] = useState<string | null>(null);
   // A value the reading missed keeps the reason optional; replacing one that is there needs it.
@@ -1453,13 +1454,13 @@ function ValueCard({
   };
   const startEditing = () => {
     setRejecting(false);
-    setDraftValue(v.value);
-    setDraftUnit(v.unit);
+    setDraftValue(own.value);
+    setDraftUnit(own.unit);
     setDraftReason("");
     setReasonError(null);
     setEditing(true);
   };
-  const changed = draftValue.trim() !== v.value || draftUnit.trim() !== v.unit;
+  const changed = draftUnit.trim() !== own.unit || (draftValue.trim() !== own.value && !(own !== v && sameNumber(draftValue, own.value)));
   const needsUnit = hasUnit(v.methodologyFieldId, v.readUnit ?? v.unit);
   const canSave = Boolean(draftValue.trim()) && changed && !(needsUnit && !draftUnit.trim()) && !(hasValue && !draftReason.trim());
   useTyped(v.id, (editing && (changed || Boolean(draftReason.trim()))) || (rejecting && Boolean(reason.trim())), onTyped);
@@ -1489,12 +1490,6 @@ function ValueCard({
           <>
             <span className="s1-xr-val">{shown(v).value}</span>
             {shown(v).unit ? <span className="s1-xr-unit">{shown(v).unit}</span> : null}
-            {v.asPrinted?.converted ? (
-              <span className="s1-xr-conv">
-                = {v.value}
-                {v.unit ? ` ${v.unit}` : ""}, used in the calculation
-              </span>
-            ) : null}
           </>
         )}
         {v.reviewState === "corrected" ? (
@@ -1720,6 +1715,16 @@ function ValueCard({
 function shown(v: ReviewValue): { value: string; unit: string } {
   return v.asPrinted ?? { value: v.value, unit: v.unit };
 }
+
+/** The read's names for a quantity and a heat content: corrected in the unit the document prints, which the server converts. */
+const IN_PRINTED_UNIT = new Set(["activity_quantity", "alternate_quantity", "heat_content"]);
+
+/** What a correction opens with: a quantity or heat content stored in another unit as its card shows it, anything else as stored. */
+function toCorrect(v: ReviewValue): { value: string; unit: string } {
+  return v.asPrinted?.converted && IN_PRINTED_UNIT.has(v.methodologyFieldId ?? "") ? v.asPrinted : v;
+}
+
+const sameNumber = (a: string, b: string) => a.trim() !== "" && Number(a.replace(/,/g, "")) === Number(b.replace(/,/g, ""));
 
 /** "was 103.7 MMBtu": the read's value in the read's unit, as printed where the untouched card shows it as printed. */
 function wasText(v: ReviewValue): string {

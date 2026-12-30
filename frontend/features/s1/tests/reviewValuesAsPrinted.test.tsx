@@ -183,9 +183,9 @@ describe("backend values as printed", () => {
 });
 
 describe("a backend card as printed", () => {
-  function renderBill(onPersistAccept = vi.fn(() => Promise.resolve()), onSaveAsk = vi.fn()) {
+  function renderBill(onPersistAccept = vi.fn(() => Promise.resolve()), onSaveAsk = vi.fn(), read: () => ReviewValue[] = bill, onPersistCorrect = vi.fn(() => Promise.resolve())) {
     function Harness() {
-      const [values, setValues] = useState<ReviewValue[]>(bill);
+      const [values, setValues] = useState<ReviewValue[]>(read);
       return (
         <ExtractionReview
           engagement={engagementConfig}
@@ -195,33 +195,55 @@ describe("a backend card as printed", () => {
           initialValueId={values[0].id}
           onSaveAsk={onSaveAsk}
           onPersistAccept={onPersistAccept}
-          onPersistCorrect={() => Promise.resolve()}
+          onPersistCorrect={onPersistCorrect}
         />
       );
     }
     const { container } = render(<Harness />);
     const card = () => container.querySelector<HTMLElement>(".s1-xr-card.is-sel")!;
-    return { container, card, onPersistAccept };
+    return { container, card, onPersistAccept, onPersistCorrect };
   }
 
   it("reads 182,400 kWh under a Feb 2025 header, and accepts the value recorded", () => {
     const { container, card, onPersistAccept } = renderBill();
     expect(container.querySelector(".s1-xr-doc")?.textContent).toContain("Feb 2025");
-    expect(card().querySelector(".s1-xr-card__value")?.textContent).toBe("182,400kWh= 182.4 MWh, used in the calculation");
+    expect(card().querySelector(".s1-xr-card__value")?.textContent).toBe("182,400kWh");
     fireEvent.click(within(card()).getByRole("button", { name: "Accept" }));
     expect(onPersistAccept).toHaveBeenCalledWith(expect.objectContaining({ value: "182.4", unit: "MWh" }));
   });
 
-  it("corrects the recorded value and then shows the correction as typed", () => {
-    const { container, card } = renderBill();
+  const gas = (name: string, raw: string, stored: number, unit: string, printedUnit?: string) => () =>
+    reviewValuesFromFields([
+      field(candidate(name, raw, stored, { unit, ...(printedUnit ? { validation_flags: ["unit_converted"] } : {}) }), printedUnit ? { printedUnit } : {}),
+    ], [DOC]);
+
+  it.each([
+    ["a quantity", bill, "182,400", "kWh", "182400", "182,500"],
+    ["a second quantity", gas("alternate_quantity", "9,781", 978.1, "MMBtu", "therms"), "9,781", "therms", "9781", "9,800"],
+    ["a heat content", gas("heat_content", "1.0370", 0.001037, "MMBtu/scf", "therms/CCF"), "1.0370", "therms/CCF", "1.037", "1.05"],
+  ])("opens the correction of %s in the unit it is printed in, and saves it in that unit", (_, read, value, unit, same, typed) => {
+    const { container, card, onPersistCorrect } = renderBill(undefined, undefined, read);
+    expect(card().querySelector(".s1-xr-card__value")?.textContent).toBe(`${value}${unit}`);
     fireEvent.click(within(card()).getByRole("button", { name: "Correct" }));
-    expect(screen.getByLabelText("Value")).toHaveValue("182.4");
-    expect(screen.getByLabelText("Unit")).toHaveValue("MWh");
-    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "182.5" } });
+    expect(screen.getByLabelText("Value")).toHaveValue(value);
+    expect(screen.getByLabelText("Unit")).toHaveValue(unit);
+    // Unchanged, or the same number written another way, there is nothing to save: the stored figure stays.
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Typo in the read" } });
+    expect(screen.getByRole("button", { name: "Save correction" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: same } });
+    expect(screen.getByRole("button", { name: "Save correction" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: typed } });
     fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    expect(onPersistCorrect).toHaveBeenCalledWith(expect.anything(), { value: typed, unit }, "Typo in the read");
     const corrected = container.querySelector<HTMLElement>(".s1-xr-card--corrected")!;
-    expect(corrected.querySelector(".s1-xr-card__value")?.textContent).toBe("182.5MWhwas 182,400 kWh");
+    expect(corrected.querySelector(".s1-xr-card__value")?.textContent).toBe(`${typed}${unit}was ${value} ${unit}`);
+  });
+
+  it("opens the correction of a value stored as it is printed, or with no printed unit, as before", () => {
+    const { card } = renderBill(undefined, undefined, gas("heat_content", "0.001037", 0.001037, "MMBtu/scf"));
+    fireEvent.click(within(card()).getByRole("button", { name: "Correct" }));
+    expect(screen.getByLabelText("Value")).toHaveValue("0.001037");
+    expect(screen.getByLabelText("Unit")).toHaveValue("MMBtu/scf");
   });
 
   it("asks the client in words that quote the bill, and saves the request's period as data", () => {

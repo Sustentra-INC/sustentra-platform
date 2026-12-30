@@ -5,15 +5,14 @@ import { decodeReviewCandidateToken } from "./fieldAdapter";
 
 /*
  * A backend value as the document prints it (ReviewValue.asPrinted), for Extraction review's
- * cards. Display only: the value Accept and Correct record is the normalised one.
+ * cards. Accept records the normalised value; a quantity or heat content is corrected in the printed unit.
  */
 
 /**
  * The value as the document prints it, for the card, when it reads differently from the value
  * recorded (`value`, which Accept and Correct send): dates as a bill prints them ("01 Feb
  * 2025"), quantities with their thousands separators ("1,250.5"), and a quantity converted for
- * the calculation (kWh read, MWh recorded) as read, "182,400" kWh, with `converted` set so the
- * card also shows what the calculation uses.
+ * the calculation (kWh read, MWh recorded) as read, "182,400" kWh, with `converted` set.
  */
 export function asPrinted(
   field: ExtractedField,

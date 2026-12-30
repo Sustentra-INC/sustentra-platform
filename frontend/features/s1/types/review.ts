@@ -123,8 +123,8 @@ export interface ReviewValue {
   /**
    * Backend values: the value as the document prints it, when that reads differently from
    * `value` ("01 Feb 2025" for 2025-02-01, "182,400" kWh for 182.4 MWh). The card shows it;
-   * `value` and `unit` stay what Accept and Correct record. `converted`: the unit was converted
-   * for the calculation, so the card also shows the value the calculation uses.
+   * `value` and `unit` stay what Accept records. `converted`: the unit was converted for the
+   * calculation, so a quantity or heat content is corrected in the printed unit.
    */
   asPrinted?: { value: string; unit: string; converted?: boolean };
   /** The bill says this reading was estimated by the utility, not read from the meter (backend flag `estimated_read`). The value is as printed. */
