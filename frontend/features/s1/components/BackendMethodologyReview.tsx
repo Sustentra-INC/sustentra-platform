@@ -124,6 +124,8 @@ const ADD_ROW_LABEL: Record<string, string> = {
 /** Options that stand alone (the server's STANDALONE_OPTIONS): the explicit answer when nothing is named. */
 const STANDALONE = ["None", "Not stated"];
 const isStandalone = (option: string) => STANDALONE.includes(option);
+/** Scopes covered is chosen from a drop-down (PRO-85); the other multiselects are tick boxes. */
+const SCOPES_FIELD = "scopes:covered";
 
 /** "Mark for client follow-up": what a row needs from the page that mounts it (the same request store as Add to requests). */
 export interface FollowUpSupport {
@@ -422,7 +424,19 @@ function ValueEditor({
 
   return (
     <div className="s1-mb-edit">
-      {multi ? (
+      {multi && def.fieldId === SCOPES_FIELD ? (
+        <Dropdown
+          ariaLabel={`Value: ${def.label}`}
+          value=""
+          values={picks.map((p) => p.option)}
+          onChange={toggle}
+          placeholder="Choose"
+          // A value saved before the list changed stays in the menu, so unticking it can be undone.
+          options={[...new Set([...listedOptions, ...(Array.isArray(start) ? start.map((e) => (e !== null && typeof e === "object" && !Array.isArray(e) ? valueText(e.option as MethodologyValue) : "")) : []), ...picks.map((p) => p.option)])]
+            .filter(Boolean)
+            .map((o) => ({ value: o, label: o }))}
+        />
+      ) : multi ? (
         <div className="s1-mb-list-edit">
           {[...listedOptions, ...picks.map((p) => p.option).filter((o) => !listedOptions.includes(o))].map((option) => {
             const pick = picks.find((p) => p.option === option);

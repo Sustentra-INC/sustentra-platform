@@ -254,4 +254,6 @@ export interface ResultLine {
   calculatedLines?: number;
   /** Live results: how many of those differ, by the rule of the line table (``differs``). */
   differingLines?: number;
+  /** Live results: \`calculatedLines\` counts sites, not calculation lines, so the box says no "N differ". */
+  countsSites?: boolean;
 }
