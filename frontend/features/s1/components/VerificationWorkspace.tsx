@@ -61,6 +61,7 @@ import {
 import type { VerificationStore } from "../verification/verificationStore";
 import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
+import { rowClick } from "../utils/rowClick";
 import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
 
@@ -820,7 +821,7 @@ function ReportedRow({
     );
   return (
     <>
-    <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
+    <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={rowClick(select)}>
       {scope1 ? (
         <>
           <td className="s1-vw-category">
@@ -907,7 +908,7 @@ function UnreportedRow({
   if (row.state) {
     return (
       <>
-        <tr className={`s1-vw-row is-unreported is-stated${select ? " is-openable" : ""}${selected ? " is-selected" : ""}`} onClick={select}>
+        <tr className={`s1-vw-row is-unreported is-stated${select ? " is-openable" : ""}${selected ? " is-selected" : ""}`} onClick={select ? rowClick(select) : undefined}>
           <td className={scope1 ? "s1-vw-category" : undefined}>{name}</td>
           <td colSpan={scope1 ? 8 : 7}>
             <span className="s1-vw-named">
@@ -1196,7 +1197,7 @@ function CalculationPane({
                 <Fragment key={facility.facilityId}>
                   <tr
                     className={`s1-vw-row${differs(diff) ? " is-different" : ""}${open ? " is-open" : ""}`}
-                    onClick={() => setOpenId(open ? null : facility.facilityId)}
+                    onClick={rowClick(() => setOpenId(open ? null : facility.facilityId))}
                   >
                     <td>{facility.activity ?? line.activity}</td>
                     <td>

@@ -40,18 +40,25 @@ export function SummaryAccept({ doc, canWrite, onChanged }: { doc: TreeDocRow; c
           Accepted by {accepted.initials || stampInitials(accepted.by)} · {formatStampTime(accepted.at)}
         </span>
       ) : null}
-      {writable ? (
-        <button
-          type="button"
-          className={`s1-button s1-button--compact${accepted ? "" : " s1-button--pri"}`}
-          aria-label={`${accepted ? "Undo accept on" : "Accept"} ${doc.file_name}`}
-          disabled={busy}
-          onClick={() => void act(accepted ? "cancel" : "sign")}
-        >
-          {accepted ? "Undo accept" : "Accept"}
-        </button>
-      ) : null}
-      <SignOffControl target={target} name={doc.file_name} canSign={Boolean(accepted)} compact />
+      <SignOffControl
+        target={target}
+        name={doc.file_name}
+        canSign={Boolean(accepted)}
+        compact
+        lead={
+          writable ? (
+            <button
+              type="button"
+              className={`s1-button s1-button--compact${accepted ? "" : " s1-button--pri"}`}
+              aria-label={`${accepted ? "Undo accept on" : "Accept"} ${doc.file_name}`}
+              disabled={busy}
+              onClick={() => void act(accepted ? "cancel" : "sign")}
+            >
+              {accepted ? "Undo accept" : "Accept"}
+            </button>
+          ) : null
+        }
+      />
       {problem ? (
         <span className="s1-muted" role="alert">
           {problem}
