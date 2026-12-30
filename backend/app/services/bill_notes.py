@@ -19,6 +19,7 @@ Pure functions over the extractor's rows (``cells`` with ``text``, ``block_id``)
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
@@ -159,6 +160,18 @@ _BASE = (r"(?:ccf|mcf|cf|scf|cubic\s+f(?:ee|oo)t|hundred\s+cubic\s+f(?:ee|oo)t|m
 _FACTOR = re.compile(rf"\d(?:[.,]\d+)?\s*{_ENERGY}\s*(?:per|/)\s*(?:1\s*|one\s+)?{_BASE}\b", re.I)
 # "1,000 CCF x 1.05 = 1,050 therms", "(500 x 1.05 = 525.0)": the conversion worked out on the bill.
 _DERIVATION = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:[a-z³]+\s*)?[x×*]\s*\d+\.\d+\s*=\s*\d", re.I)
+
+
+# "2,380 CCF x 1.0250 therms per CCF = 2,440 therms": what a worked conversion comes to, and its unit.
+_WORKED = re.compile(
+    r"[x×*]\s*\d+\.\d+[^=]{0,40}=\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(therms?|dth|decatherms?|mmbtu)\b", re.I)
+
+
+def worked_out(rows: Sequence[Any]) -> set[tuple[Decimal, str]]:
+    """The energy figures the bill works out itself, each with its unit as written. Such a figure's unit is stated."""
+
+    return {(Decimal(number.replace(",", "")), unit) for row in rows for cell in row.cells
+            for number, unit in _WORKED.findall(" ".join(cell.text.split()))}
 
 
 def prints_conversion(rows: Sequence[Any]) -> bool:
