@@ -1,5 +1,12 @@
 # Changelog
 
+## A record whose values were all accepted one at a time reads as accepted (28 Dec 2026)
+
+No migration. No figure moves; opening a document writes nothing.
+
+- Every answer of the record routes has a new `accepted_by_values` (`{ "by", "at", "initials" }` or null; `initials` lists everyone whose decision counts, e.g. "TH, MO"). `accepted` and `can_undo_accept` are unchanged.
+- New `POST …/documents/{document_id}/record/undo-value-accepts` (optional `{ "version" }`). See `supporting-documents.md`.
+
 ## 2026-12-29: Undo accept on a Methodology box (PRO-159)
 
 No migration, no AI call, no calculation change.
