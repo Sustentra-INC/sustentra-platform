@@ -69,7 +69,6 @@ from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
 from backend.app.services import calculation_lines, facility_choices, facility_list, facility_tables, facility_undo
-from backend.app.services import calc_line_review as line_store
 from backend.app.services.engagement_recalculation_service import validate_facilities
 from backend.app.services import methodology_issues as issues
 from backend.app.services.company_column import column as company_column

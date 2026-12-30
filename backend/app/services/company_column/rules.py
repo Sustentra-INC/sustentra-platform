@@ -1452,6 +1452,7 @@ class _Decider:
         lower = any(c.kind.lower for c in got.totals.get("converted", []))
         self._single(got, "converted", "activity.converted", "MMBtu (LHV)" if lower else "MMBtu", out,
                      "the line's converted activity")
+        self._converted_as_printed(out)
         self._single(got, "carbon", "carbon_content", None, out, "the line's carbon content")
         self._stated_conversion(unit, out)
         for gas in GASES:
@@ -1581,6 +1582,18 @@ class _Decider:
             out.ambiguous[value_id] = [(c.cell.sheet, c.cell.ref) for c in others]
         elif picked is not None:
             out.found[value_id] = _found(value_id, picked.cell, reason, unit=unit, others=others)
+
+    def _converted_as_printed(self, out: LineLocated) -> None:
+        """MMBtu is this reader's own word for a converted activity: marked assumed where no header or row prints it."""
+
+        found = out.found.get("activity.converted")
+        place = parse_a1(found.cell) if found else None
+        if found is None or place is None:
+            return
+        texts = [_header_above(self.grid, found.sheet, *place, depth=place[0])]  # a long log: the whole column
+        texts += [c.text for c in self.grid.row(found.sheet, place[0]) if c.number is None]
+        if not any(fuel_units.unit_named(t) == "MMBtu" for t in texts if t):
+            out.found["activity.converted"] = replace(found, unit_assumed=True)
 
     def _records(self, got: _Collected, unit: str | None, out: LineLocated) -> None:
         if len(got.titled) > 1:

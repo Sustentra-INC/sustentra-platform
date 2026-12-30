@@ -58,3 +58,11 @@ def test_a_lower_heating_value_is_not_put_on_the_screen() -> None:
         {"id": "activity.total", "status": "suggested", "unit": "gal"}]
     shown = company_column.shown(values)
     assert [(v["id"], v["unit"]) for v in shown] == [("ef.CH4", "g/MMBtu"), ("activity.total", "gal")]
+
+
+def test_a_converted_activity_whose_unit_is_not_printed_is_left_empty() -> None:
+    def book(head: str) -> dict[str, list[list[object]]]:
+        return {"Calc": [["Facility", "Fuel", "Gallons", head], ["Company-wide", "Diesel total", 1000, 138]]}
+
+    assert "activity.converted" not in read(book("Energy")).found
+    assert read(book("Energy (MMBtu)")).found["activity.converted"].unit == "MMBtu"
