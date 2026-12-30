@@ -77,8 +77,22 @@ describe("LoginFlow", () => {
     expect(verifyMock).not.toHaveBeenCalled();
     fireEvent.paste(digit1, { clipboardData: { getData: () => "123456" } });
 
-    await waitFor(() => expect(verifyMock).toHaveBeenCalledWith("ch_1", "123456"));
+    await waitFor(() => expect(verifyMock).toHaveBeenCalledWith("ch_1", "123456", true));
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith("/"));
+  });
+
+  it.each([
+    ["ticked, as it starts", 0, true],
+    ["unticked", 1, false],
+  ])("tells the server whether to keep the person signed in: %s", async (_, clicks, keep) => {
+    loginMock.mockResolvedValueOnce({ challenge_id: "ch_1" });
+    verifyMock.mockResolvedValueOnce(undefined);
+    render(<LoginFlow realm={{ kind: "org", slug: "acme" }} onAuthenticated={vi.fn()} />);
+    fillCredentials();
+    for (let n = 0; n < clicks; n++) fireEvent.click(screen.getByRole("checkbox", { name: "Keep me signed in" }));
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+    fireEvent.paste(await screen.findByLabelText("Digit 1"), { clipboardData: { getData: () => "123456" } });
+    await waitFor(() => expect(verifyMock).toHaveBeenCalledWith("ch_1", "123456", keep));
   });
 
   it("returns to a same-origin ?next= path after login (FE-007)", async () => {

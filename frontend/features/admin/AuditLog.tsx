@@ -205,7 +205,6 @@ export function AuditLog({ orgId }: { orgId: string }) {
       <div className={styles.header}>
         <div>
           <h1 className={styles.title}>Audit log</h1>
-          <p className={styles.subtitle}>Every action taken in this organization.</p>
         </div>
       </div>
 

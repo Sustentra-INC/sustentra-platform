@@ -168,10 +168,13 @@ PART_NAMES = {
 # "plain-residual-mix": Green-e is read only from the residual mix's own name. It comes after "egrid-and-green-e".
 # "zero-site": a site or fuel that nets to exactly 0 counts 0 and no longer takes the figure from the rest of its line.
 # "several-sources-and-zero-site" (29 Dec): the two together, on top of "plain-residual-mix", so later than all of them.
+# "taken-out-places": PRO-157, a facility, address, account or meter line the reviewer deleted from an accepted record
+# places it no longer, and disagreeing typed facility lines place it nowhere. It comes after
+# "several-sources-and-zero-site".
 # "line-source-gwp-and-printed": PRO-162, a stationary line moved earlier to a source Methodology no longer accepts was
 # empty and is worked on it again when it is one of the panel's three; with PRO-161, the values as printed. It comes
 # after "several-sources-and-zero-site".
-CALCULATION_RULES_VERSION = "2026-12-29-line-source-gwp-and-printed"
+CALCULATION_RULES_VERSION = "2026-12-30-line-source-gwp-and-printed"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

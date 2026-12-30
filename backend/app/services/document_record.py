@@ -43,6 +43,7 @@ from backend.app.services.reviewed_evidence import (
     STATIONARY,
     Resolution,
     ReviewedRecord,
+    _norm_text,
     group_reviewed_records,
     resolve_decisions,
     to_date,
@@ -959,19 +960,39 @@ def decision_values(canonical_type_id: str, record: dict[str, Any],
     return out
 
 
-def _typed_reference(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """(field name, pair) for each Reference line the reviewer added under the label of a field the document type reads
-    ("Facility or site name"): its value is that field's. Two such lines that disagree give the field neither: which one
-    is meant is never guessed. A line the read filled (``ref-``) is not one of these."""
+def _typed_lines(canonical_type_id: str, record: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """The Reference lines the reviewer added under the label of a field the document type reads, by field name. A line
+    the read filled (``ref-``) is not one of these."""
 
     fields = {" ".join(label.casefold().split()): name for name, label in _reference_of(canonical_type_id)}
     found: dict[str, list[dict[str, Any]]] = {}
     for pair in record["reference"]:
         name = fields.get(" ".join(str(pair.get("label") or "").casefold().split()))
         if name and pair["value"] is not None and not str(pair["id"]).startswith("ref-"):
-            found.setdefault(name, []).append(pair)
-    return [(name, pairs[0]) for name, pairs in found.items()
-            if len({" ".join(str(p["value"]).casefold().split()) for p in pairs}) == 1]
+            if name != "facility_name" or _norm_text(pair["value"]):  # a blank or "-" line names no facility
+                found.setdefault(name, []).append(pair)
+    return found
+
+
+def _agree(name: str, pairs: list[dict[str, Any]]) -> bool:
+    same = _norm_text if name == "facility_name" else lambda value: " ".join(str(value).casefold().split())
+    return len({same(p["value"]) for p in pairs}) == 1
+
+
+def _typed_reference(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """(field name, pair) for each field the reviewer typed a Reference line for ("Facility or site name"): its value is
+    that field's. Two such lines that disagree give the field neither: which one is meant is never guessed."""
+
+    return [(name, pairs[0]) for name, pairs in _typed_lines(canonical_type_id, record).items() if _agree(name, pairs)]
+
+
+def typed_facility_names(canonical_type_id: str, record: dict[str, Any]) -> list[str]:
+    """The facility names of the typed lines, for a record that names its facility only by them (the read's own line,
+    where it still holds a value, is the one that counts)."""
+
+    if any(pair["id"] == "ref-facility_name" and pair["value"] is not None for pair in record["reference"]):
+        return []
+    return [str(p["value"]) for p in _typed_lines(canonical_type_id, record).get("facility_name") or []]
 
 
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")

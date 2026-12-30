@@ -234,14 +234,14 @@ describe("what is on screen is what is saved and signed", () => {
     await user.type(screen.getByLabelText(/^Reason: .*carbon content/i), "Lab report");
   }
 
-  it("gives the usual save error when only the equation was not saved, and reads the line again", async () => {
+  it("gives the error alone when only the equation was not saved, and reads the line again", async () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
     const reads = server.reads;
     server.fail = "/choices/";
     await typeCarbon(user, "75");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/^Not saved\. /);
+    expect((await screen.findByRole("alert")).textContent).not.toMatch(/not saved/i);
     expect(document.body.textContent).not.toMatch(/was saved|was not changed/);
     await waitFor(() => expect(server.reads).toBeGreaterThan(reads));
   });

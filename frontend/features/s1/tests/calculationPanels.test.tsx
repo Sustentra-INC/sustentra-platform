@@ -603,6 +603,8 @@ describe("calculation panels in Verification results", () => {
     await panel("Scope 2 › Purchased electricity");
     expand(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
     fireEvent.click(screen.getByRole("button", { name: "Record examination" }));
+    // The box is its buttons alone: no help line under them.
+    expect(screen.getByRole("group", { name: /^Record examination/ }).textContent).not.toMatch(/Saves examiner/);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(store.current.examinations["vr:calc:" + ELECTRICITY]).toMatchObject({ examinationState: "examined_no_exceptions" });
   });

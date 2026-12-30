@@ -73,7 +73,7 @@ def test_each_blend_counts_one_gwp_in_each_set(gas: str) -> None:
 
 
 def test_the_rules_version_names_this_change() -> None:
-    assert CALCULATION_RULES_VERSION == "2026-12-29-line-source-gwp-and-printed"
+    assert CALCULATION_RULES_VERSION == "2026-12-30-line-source-gwp-and-printed"
 
 
 def run(*records: tuple[str, str], gwp_set: str = "AR6", line_decisions: list[dict] | None = None,

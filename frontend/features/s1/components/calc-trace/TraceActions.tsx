@@ -89,7 +89,7 @@ export function useTraceDecisions(engagementId: string, lineKey: string, onSaved
       return null;
     } catch (error) {
       if (error instanceof PartlySaved) {
-        setNotice({ kind: "error", text: `Not saved. ${userFacingApiError(error.failure)}` });
+        setNotice({ kind: "error", text: userFacingApiError(error.failure) });
         saved.current();
         return null;
       }
