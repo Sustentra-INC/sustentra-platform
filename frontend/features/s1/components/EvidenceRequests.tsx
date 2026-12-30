@@ -140,6 +140,9 @@ export interface RequestTreeApi {
   loadNow?: (tab: RequestTab) => RequestTreeResponse;
 }
 
+/** A scope's node, on Supporting documents ("scope:s1") and on Verification ("verification:scope:s1"). */
+const isScopeKey = (key: string) => /^(verification:)?scope:/.test(key);
+
 /** The routes of requests.md for one engagement. */
 export function apiRequestTree(engagementId: string): RequestTreeApi {
   return {
@@ -786,10 +789,17 @@ function RequestsView({
         : []),
       ...(user ? [{ label: "Delete", action: () => setDeleteFor(user), icon: <IconTrash size={16} />, danger: true, separator: true }] : []),
     ];
+    // The level a row ranks at. A scope with a request of its own draws as a folder, and the categories of the
+    // Verification tab have nothing under them: both still look like what they are.
+    const scope = isScopeKey(n.key);
+    const nameLevel = scope ? " s1-reqtree-name--strong s1-reqtree-name--scope"
+      : n.kind === "line" ? " s1-reqtree-name--line"
+      : (n.kind === "fuel" || n.kind === "general") && !(n.parent && isScopeKey(n.parent)) ? ""
+      : " s1-reqtree-name--strong";
     const rows: ReactNode[] = [
       <tr
         key={n.key}
-        className={`s1-reqtree-group${dropOn === n.key ? " is-drop" : ""}`}
+        className={`s1-reqtree-group${scope ? " s1-reqtree-scope" : ""}${dropOn === n.key ? " is-drop" : ""}`}
         onDragOver={(e) => {
           // A category not in scope is not a place to move to.
           if (!dragging || n.locked) return;
@@ -823,7 +833,7 @@ function RequestsView({
               <>
                 <button className="s1-reqtree-toggle" type="button" aria-expanded={open} onClick={() => toggle(n)}>
                   <IconChevronRight size={14} className="s1-et-caret" aria-hidden />
-                  <span className={n.kind === "fuel" || n.kind === "general" || n.kind === "line" ? "s1-reqtree-name" : "s1-reqtree-name s1-reqtree-name--strong"}>
+                  <span className={`s1-reqtree-name${nameLevel}`}>
                     {n.label}
                   </span>
                 </button>

@@ -842,8 +842,9 @@ def decision_values(canonical_type_id: str, record: dict[str, Any],
     """(field name, value, unit, place) for each value of the record the read has a field for: what Accept decides on.
     ``place`` is the highlight location the record holds for that value (the decision's ``reviewed_location``), or None:
     a pair's number is on its own field, the unit of the activity quantity on ``activity_unit``. Other values and pairs
-    the reviewer made have no field, and the description has none: they are kept with the record. ``fuel``: the value of
-    the read's fuel field (the fuel of the record's Level 2, or for electricity the energy type as it stands)."""
+    the reviewer made have no field (but see below), and the description has none: they are kept with the record. ``fuel``: the value of
+    the read's fuel field (the fuel of the record's Level 2, or for electricity the energy type as it stands). A Reference
+    line the reviewer added under a known label is a value of that field where the read's own line holds none."""
 
     config = TYPES[canonical_type_id]
     out: list[tuple[str, Any, str | None, dict[str, Any] | None]] = []
@@ -870,11 +871,30 @@ def decision_values(canonical_type_id: str, record: dict[str, Any],
         elif field and one["type"] in VALUE_ONLY and one["value"] is not None:
             out.append((field, one["value"], None, to_place(one.get("location"))))
     named = dict(_reference_of(canonical_type_id))
+    filled: set[str] = set()
     for pair in record["reference"]:
         name = str(pair["id"]).removeprefix("ref-") if str(pair["id"]).startswith("ref-") else ""
         if name in named and pair["value"] is not None:
+            filled.add(name)
             out.append((name, pair["value"], None, to_place(pair.get("location"))))
+    out += [(name, pair["value"], None, to_place(pair.get("location")))
+            for name, pair in _typed_reference(canonical_type_id, record) if name not in filled]
     return out
+
+
+def _typed_reference(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """(field name, pair) for each Reference line the reviewer added under the label of a field the document type reads
+    ("Facility or site name"): its value is that field's. Two such lines that disagree give the field neither: which one
+    is meant is never guessed. A line the read filled (``ref-``) is not one of these."""
+
+    fields = {" ".join(label.casefold().split()): name for name, label in _reference_of(canonical_type_id)}
+    found: dict[str, list[dict[str, Any]]] = {}
+    for pair in record["reference"]:
+        name = fields.get(" ".join(str(pair.get("label") or "").casefold().split()))
+        if name and pair["value"] is not None and not str(pair["id"]).startswith("ref-"):
+            found.setdefault(name, []).append(pair)
+    return [(name, pairs[0]) for name, pairs in found.items()
+            if len({" ".join(str(p["value"]).casefold().split()) for p in pairs}) == 1]
 
 
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")

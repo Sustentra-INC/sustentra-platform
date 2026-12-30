@@ -376,7 +376,8 @@ def _market(market: calc.CategoryResult | None, location_lines: list[calc.LineRe
                        and e.get("moves_totals") and e.get("id") == "grid_region"})
     # a residual mix goes by the subregion the electricity is consumed in, so it follows the one chosen
     facilities = [replace(f, residual=scope2_source.residual_factors(ef_source.SOURCE_IDS, picked[f.facility]))
-                  if f.residual is not None and f.facility in picked else f for f in facilities]
+                  if f.residual is not None and f.facility in picked and not market.details.get("residual_unread") else f
+                  for f in facilities]
     try:
         rerun = calc.electricity_market_based(
             [replace(f, consumption=calc.Measure(mwh[f.facility], "MWh", f.consumption.source)) for f in facilities],

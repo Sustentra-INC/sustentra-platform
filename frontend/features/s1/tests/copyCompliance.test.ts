@@ -39,7 +39,7 @@ describe("copy compliance", () => {
 
   it("maps backend halt details to exact halt reasons only", () => {
     const rendered = [
-      mapHaltReason({ noExtractionTargets: true, details: ["Parser stage returned failed status."] }),
+      mapHaltReason({ noExtractionTargets: true, typed: true, details: ["Parser stage returned failed status."] }),
       mapHaltReason({
         noExtractionTargets: false,
         details: ["No confident canonical_type_id available; target planning skipped."],
@@ -103,6 +103,16 @@ describe("copy compliance", () => {
     expect(haltReasonFromCode("document_too_long")).toBe(HALT_REASONS.documentTooLong);
     expect(haltReasonFromCode("scan_limit_reached")).toBe("Not read: this month's AI and scan limit is reached. It can be read later.");
     expect(haltReasonFromCode("scan_limit_unchecked")).toBe("Not read: the scan limit could not be checked. It will be retried.");
+  });
+
+  it("says why nothing was read in words the reviewer can act on", () => {
+    const read = (extra: Record<string, unknown>) =>
+      mapBackendDocumentToEvidenceItem(doc, { status: "partial", candidate_count: 0, target_count: 0, ...extra }).haltReason;
+
+    expect(read({})).toBe(HALT_REASONS.typeUnknown);
+    expect(read({ canonical_type_id: "CT-S1-FUELQTY" })).toBe("No values could be read from this document type yet.");
+    const split = "The attachments of this email were added as documents of their own.";
+    expect(read({ halt_reason: { code: "split_into_documents", message: split } })).toBe(split);
   });
 
   it("shows the page ranges a chunked read could not read, as the server wrote them", () => {

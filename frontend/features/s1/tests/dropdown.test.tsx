@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { Dropdown } from "../components/Dropdown";
 
@@ -94,5 +94,24 @@ describe("Dropdown", () => {
     fireEvent.click(screen.getByLabelText("Pick one"));
     expect(screen.getByRole("option", { name: "Beta" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("option", { name: "Alpha" })).toHaveAttribute("aria-selected", "false");
+  });
+});
+
+describe("Dropdown with several choices", () => {
+  it("places the menu again when the choices change, as the field may have wrapped", async () => {
+    let top = 600;
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      () => ({ top, bottom: top + 40, left: 0, width: 300 }) as DOMRect
+    );
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+    const field = (values: string[]) => <Dropdown ariaLabel="Many" value="" values={values} onChange={vi.fn()} options={OPTIONS} />;
+    const { rerender } = render(field(["a"]));
+    fireEvent.click(screen.getByRole("combobox", { name: "Many" }));
+    await waitFor(() => expect(screen.getByRole("listbox").style.top).toBe("396px")); // above the field
+    top = 589;
+    rerender(field(["a", "b"]));
+    await waitFor(() => expect(screen.getByRole("listbox").style.top).toBe("385px"));
+    box.mockRestore();
+    height.mockRestore();
   });
 });

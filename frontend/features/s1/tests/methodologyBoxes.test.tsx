@@ -201,8 +201,8 @@ describe("the fields", () => {
   it("offers the three scope options and no others", async () => {
     await open();
     fireEvent.click(within(card("Organizational boundary")).getByRole("button", { name: "Edit: Scopes covered" }));
-    for (const s of SCOPES) expect(screen.getByLabelText(`${s}: Scopes covered`)).toBeTruthy();
-    expect(screen.queryByLabelText("Scope 3: Scopes covered")).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "Value: Scopes covered" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(SCOPES);
   });
 
   it("edits the base year in a number input from 1990 to the year the period ends, and sends a number", async () => {

@@ -425,6 +425,43 @@ def test_undo_accept_takes_the_decisions_back_and_keeps_the_record(store: FakeSt
     assert [d["decision"] for d in decisions()].count("retracted") == 6  # nothing deleted: the history keeps it all
 
 
+def test_the_activity_list_shows_an_undo_accept_as_one_line_and_the_export_keeps_every_event(
+        store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    feed_url = f"{BASE}/{engagement_id}/activity"
+    added = call("POST", f"/api/v1/documents/{DOC}/added-values", "a_member", {
+        "field_name": "heat_content", "value": 1.03, "unit": "MMBtu/Mcf", "note": "checked"})
+    assert added.status_code == 201, added.text
+    assert call("DELETE", f"/api/v1/documents/{DOC}/added-values/{added.json()['review_decision_id']}",
+                "a_member").status_code == 200  # removed by hand: keeps its own line
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    assert call("POST", url(engagement_id, "/undo-accept"), "a_member").status_code == 200
+
+    def listed(query: str) -> list[dict]:
+        out, cursor = [], ""
+        while True:
+            page = call("GET", f"{feed_url}{query}{cursor}", "a_member").json()
+            out += page["items"]
+            if not page["next_cursor"]:
+                return out
+            assert len(page["items"]) == 2  # a page is full after the taken-back rows are left out
+            cursor = f"&cursor={page['next_cursor']}"
+
+    stored = asyncio.run(_admin("SELECT count(*) AS n FROM audit_logs WHERE engagement_id = $1::uuid "
+                                "AND event_type = 'review_value_removed'", engagement_id))[0]["n"]
+    assert stored == 7  # the one by hand and six written by the Undo, all still stored
+    shown = listed("?limit=2")
+    assert [i["id"] for i in shown] == [i["id"] for i in listed("?limit=200")]
+    assert shown[0]["summary"].endswith("undid the Accept of the record of bill.pdf")
+    assert [i["event_type"] for i in shown].count("review_value_removed") == 1
+    assert [i["event_type"] for i in listed("?limit=2&types=review_value_removed")] == ["review_value_removed"]
+    assert [i["summary"] for i in listed(f"?limit=200&target_type=document&target_id={DOC}")] == [
+        i["summary"] for i in shown if i["target"]["type"] == "document"]
+    exported = call("GET", f"{feed_url}/export.csv", "a_member").text
+    assert exported.count("removed an added value") == 7 and "undid the Accept of the record" in exported
+
+
 # --- who may, and where ----------------------------------------------------------------------------------------------
 def test_another_org_a_reader_and_an_unread_or_unsupported_document(store: FakeStore) -> None:
     engagement_id = make_engagement()

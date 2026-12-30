@@ -93,6 +93,9 @@ export function mapBackendDocumentToEvidenceItem(
       : document.processing_status === "failed" || noExtractionTargets
         ? mapHaltReason({
             noExtractionTargets,
+            typed: hasType,
+            // An email or PDF divided into other documents says so itself (backend document_split).
+            splitMessage: summary?.halt_reason?.code === "split_into_documents" ? summary.halt_reason.message : null,
             details: [...(summary?.errors ?? []), ...summaryWarnings],
           })
         : null,
@@ -216,12 +219,16 @@ export function haltReasonFromCode(code: string | null | undefined, message?: st
 
 export function mapHaltReason({
   noExtractionTargets,
+  typed,
+  splitMessage,
   details,
 }: {
   noExtractionTargets: boolean;
+  typed?: boolean;
+  splitMessage?: string | null;
   details: string[];
 }): string {
-  if (noExtractionTargets) return HALT_REASONS.noTemplate;
+  if (noExtractionTargets) return splitMessage?.trim() || (typed ? HALT_REASONS.noTemplate : HALT_REASONS.typeUnknown);
 
   const detail = details.find(Boolean)?.toLowerCase() ?? "";
   if (detail.includes("unsupported") || detail.includes("format")) {
