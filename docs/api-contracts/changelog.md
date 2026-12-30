@@ -7,6 +7,28 @@ No migration. No figure moves; opening a document writes nothing.
 - Every answer of the record routes has a new `accepted_by_values` (`{ "by", "at", "initials" }` or null; `initials` lists everyone whose decision counts, e.g. "TH, MO"). `accepted` and `can_undo_accept` are unchanged.
 - New `POST …/documents/{document_id}/record/undo-value-accepts` (optional `{ "version" }`). See `supporting-documents.md`.
 
+## 2026-12-29: Undo accept on a Methodology box (PRO-159)
+
+No migration, no AI call, no calculation change.
+
+- New `POST .../methodology-review/boxes/{box}/undo-accept` `{ version }`; `GET .../methodology-review` adds `boxes[].version`.
+- `POST .../boxes/boundary/accept` takes an optional `{ signature, facilities }` and then accepts the facility list too; the response adds `facility_shares` and `list_refused`.
+- `settings.facilityShares` keeps the Accept before it under `previous`, and under `changed` what it changed in the facility list, its saved edits, the accepted-list record and the recalculation inputs; Undo accept gives these back wherever nothing was saved since.
+- `GET .../methodology-review` adds `facility_shares.emptied`.
+- A factor field's `database_source_id` is replaced by `database_sources` (`[{ id, name }]`, every source the calculation reads the value as).
+- New audit event `methodology_box_accept_undone`.
+
+## The record and the calculation show quantities as the document prints them (PRO-161, 28 Dec 2026)
+
+No migration, no re-read, no new route. **No calculated figure changes, and no Accept is undone:** records are stored, accepted and calculated in the same units as before, and the printed number and unit are served beside them.
+
+- `GET …/record` (and every answer that returns the record): `printed`, `printed_totals` (a list, at most one for each quantity) and `fields.units` are new. See `supporting-documents.md`, "As the document prints it".
+- `POST …/record/accept` refuses nothing it accepted before: a heat content in "MMBtu" alone, or one the document prints no unit for, is accepted as it was.
+- `printed_unit` on an extracted item: now also on a converted `activity_quantity` and `heat_content` (`""` when the bill prints no unit for the heat content), not only `alternate_quantity`.
+- Line trace, stationary: `as_printed` is new; a Step 1 record or total, and the Step 2 factor, can be edited in the unit they are shown in. `calculation_lines[].step1.rows[].printed` (`{ quantity, unit }`) is new. See `verification.md`.
+- `printed_totals` of a document read before this are looked up in its stored text when the record is served: nothing is read again or written. One with no stored text shows its months as before.
+- Schedule: `accepted_values.rows[].activity_quantity[]` and `.other_values[]` have `printed` (`{ number, unit }`), only on a figure stored in another unit than the document prints.
+
 ## A site at 0 no longer empties its line (28 Dec 2026)
 
 No migration, no new route, field or wording.

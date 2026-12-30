@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { getLineHistory, type LineHistoryEntry, type LineTrace } from "../../api/calcTrace";
 import { formatSavedAt } from "../../utils/formatSavedAt";
-import { prettyUnit } from "./format";
+import { asShown, prettyUnit } from "./format";
 
 // PLACEHOLDER — Debo replaces with Claire's design. It only wires GET .../calculation-lines/{line_key}/history:
 // a plain list of who did what and when, newest first. No design decisions here.
@@ -85,7 +85,8 @@ function nameOf(e: LineHistoryEntry, trace: LineTrace): string {
 function shown(e: LineHistoryEntry, value: number | string | null, unit: string | null, trace: LineTrace): string {
   if (value === null || value === undefined) return "none";
   if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? String(value);
-  return `${value}${unit && !e.id.startsWith("gwp.") ? ` ${prettyUnit(unit)}` : ""}`;
+  const [number, own] = e.side === "company" || e.target === "company" ? [value, unit] : asShown(trace, e.id, value, unit);
+  return `${number}${own && !e.id.startsWith("gwp.") ? ` ${prettyUnit(own)}` : ""}`;
 }
 
 /** `version` changes when a decision is saved (the trace is fetched again), so an open list stays current. */

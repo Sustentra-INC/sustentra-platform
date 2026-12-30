@@ -33,12 +33,15 @@ from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import line_plan
-from backend.app.services.bill_alternate import BASIS_FIELD
+from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
+from backend.app.services.printed_values import Figure
+from backend.app.services.printed_values import total as printed_total
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DOCUMENT_TOTAL,
     MOBILE,
     RETRACTED,
+    REVIEWED,
     DocumentPlaces,
     Resolution,
     ReviewedRecord,
@@ -341,6 +344,22 @@ def accepts_on(accepts: Iterable[Accept], items: list[dict[str, Any]], reviews: 
     return out
 
 
+def _printed_sums(fields: dict[str, Any], parts: list[ReviewedRecord]) -> None:
+    """What the document prints for the total's quantities (PRO-161): the sum of its records' as printed, where that is
+    the figure that was accepted."""
+
+    for name in ("activity_quantity", ALTERNATE_FIELD):
+        total = fields.get(name)
+        if total is None:
+            continue
+        for of in ("activity_quantity", ALTERNATE_FIELD):  # which of a bill's two counts can have changed since
+            read = [p.fields.get(of) for p in parts]
+            figures = [Figure(to_number(f.value if f.status in REVIEWED else f.extracted), f.unit, f.printed)
+                       for f in read if f is not None]
+            if len(figures) == len(parts) and total.printed is None:
+                total.printed = printed_total(figures, to_number(total.value), total.unit)
+
+
 def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[ReviewedRecord],
                 parts: list[ReviewedRecord], total: Accept, with_history: bool) -> Counted:
     waiting = [r for r in records if rec.is_turned_down(r) and rec.has_another_figure(r)]
@@ -348,6 +367,7 @@ def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[
     parts = [p for p in parts if p.record_index not in apart]
     pairs = [(dict(d["candidate_snapshot"]), Resolution(d, history=[d])) for d in total.values]
     fields = {f.name: f for f in (reviewed_field(item, resolved, with_history) for item, resolved in pairs)}
+    _printed_sums(fields, [p for p in parts if not rec.is_turned_down(p)])
     record = ReviewedRecord(str(document.get("document_id")), document.get("file_name"), canonical_type_id, None, fields,
                             basis_decided=total.basis_decided, holds_total=True, parts=parts)
     named = (record.for_placement("facility_name"), record.for_placement("service_address"))

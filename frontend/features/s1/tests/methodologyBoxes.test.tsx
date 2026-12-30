@@ -263,12 +263,15 @@ describe("a box's header", () => {
     expect(draft).toMatchObject({ origin: "methodology_row", fieldKey: "box:scope2_location", itemLabel: "Scope 2 location-based" });
   });
 
-  it("accepts a box and shows why each skipped row was left", async () => {
+  it("accepts a box and shows why each waiting row was left, not that others were accepted before", async () => {
     mock.answers[`POST ${BASE}/boxes/boundary/accept`] = {
       box: "boundary",
       label: "Organizational boundary",
       accepted: ["consolidation_approach"],
-      skipped: [{ field_id: "reporting_period", label: "Reporting period", code: "already_decided", reason: "Reporting period is already accepted." }],
+      skipped: [
+        { field_id: "reporting_period", label: "Reporting period", code: "nothing_to_accept", reason: "There is nothing to accept for 'Reporting period'." },
+        { field_id: "consolidation_approach", label: "Organizational boundary approach", code: "already_decided", reason: "'Organizational boundary approach' is already accepted." },
+      ],
       fields: [],
     };
     await open();
@@ -276,10 +279,11 @@ describe("a box's header", () => {
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/boxes/boundary/accept`, expect.objectContaining({ method: "POST" })]));
     const period = await waitFor(() => {
       const r = rowOf(card("Organizational boundary"), "Reporting period");
-      expect(within(r).getByText("Reporting period is already accepted.")).toBeTruthy();
+      expect(within(r).getByText("There is nothing to accept for 'Reporting period'.")).toBeTruthy();
       return r;
     });
     expect(period).toBeTruthy();
+    expect(screen.queryByText(/is already accepted/)).toBeNull();
   });
 
   it("shows the server's message when nothing in the box could be accepted", async () => {
@@ -320,9 +324,9 @@ describe("a box's header", () => {
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText("Consolidation approach")).toBeTruthy();
     expect(within(rows[0]).getByText("Equity Share → Operational Control")).toBeTruthy();
-    expect(within(rows[0]).getByText("M. Osei")).toBeTruthy();
+    expect(within(rows[0]).getByText("MO").getAttribute("title")).toBe("M. Osei"); // initials, the name on hover
     expect(within(rows[1]).getByText("Reporting period")).toBeTruthy();
-    expect(within(rows[1]).getByText("A. Admin")).toBeTruthy();
+    expect(within(rows[1]).getByText("AA")).toBeTruthy();
   });
 });
 

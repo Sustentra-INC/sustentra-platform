@@ -68,6 +68,39 @@ export interface AddValueOption {
   has_unit: boolean;
 }
 
+/** A unit the calculation reads, in its standard spelling, with the other ways it is written. */
+export interface UnitWord {
+  unit: string;
+  names: string[];
+}
+
+/** What the document prints for a stored figure of the record: "43,067" therms for 4306.7 MMBtu. */
+export interface PrintedFigure {
+  field: "quantity" | "heat_content";
+  number: number;
+  unit: string;
+  printed_number: string;
+  /** Null: the document prints the number and nothing on it says its unit. */
+  printed_unit: string | null;
+}
+
+/** The total the document's table prints under the figures the record adds up. */
+export interface PrintedTotal {
+  field: "quantity" | "quantity_second";
+  number: string;
+  /** The figures added up, as printed. */
+  sum: string;
+  unit: string;
+  matches: boolean;
+  place: {
+    page_number: number | null;
+    sheet_name: string | null;
+    cell_or_range: string | null;
+    bounding_box: { x: number; y: number; width: number; height: number } | null;
+    parser_block_ids: string[] | null;
+  };
+}
+
 /** The document's category as the boxes render it. */
 export interface RecordFields {
   category: string;
@@ -76,6 +109,8 @@ export interface RecordFields {
   add_a_value: AddValueOption[];
   reference_labels: string[];
   level2: boolean;
+  /** The units a quantity and a heat content can be in. */
+  units?: { quantity: UnitWord[]; heat_content: { energy: UnitWord[]; per: UnitWord[] } };
 }
 
 export interface RecordAnswer {
@@ -94,6 +129,10 @@ export interface RecordAnswer {
   other_records: number[];
   /** Why the quantity is empty, when the records it is made of say so. */
   quantity_gap: "units_differ" | "unit_missing" | "number_missing" | null;
+  /** What the document prints for the stored figures. Display only: the record is saved and accepted in the stored units. */
+  printed?: PrintedFigure[];
+  /** At most one for each quantity. */
+  printed_totals?: PrintedTotal[];
   /** Sent with every save and Accept: the server refuses when the document's values changed since. */
   version: string;
   fields: RecordFields;
