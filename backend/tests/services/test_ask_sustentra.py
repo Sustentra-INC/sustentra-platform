@@ -99,7 +99,7 @@ def test_a_rounded_display_of_a_returned_number_is_still_grounded() -> None:
 
 def test_saying_the_data_does_not_answer_needs_no_source_and_is_returned_as_no_data() -> None:
     out = go(Script(LOOKUP, step(answerable=False, answer="No bill for September is held on this engagement.")))
-    assert out.status == "no_data" and out.citations == [] and "September" in out.answer
+    assert out.status == "no_data" and out.citations == [] and out.answer == ask.NO_DATA_NOTE
 
 
 def test_a_decline_without_any_lookup_is_allowed_only_as_not_answerable() -> None:
@@ -388,9 +388,9 @@ def test_a_reply_that_stays_unusable_ends_as_unverified() -> None:
     "No data answers that [doc:D1#p1].",
     "No bill for 2031 is held.",
 ])
-def test_a_no_data_reply_that_claims_anything_else_is_refused(claim: str) -> None:
+def test_a_claim_in_a_no_data_reply_is_never_shown(claim: str) -> None:
     out = go(Script(LOOKUP, *[step(answerable=False, answer=claim)] * 3))
-    assert out.status == "unverified" and claim not in out.answer
+    assert out.status == "no_data" and out.answer == ask.NO_DATA_NOTE
 
 
 def test_a_short_no_data_reply_goes_out() -> None:
@@ -431,12 +431,6 @@ def test_names_with_one_digit_and_true_numbers_after_letters_are_fine() -> None:
 
 # --- more state words, and addresses in drafts (review optional) ------------------------------------------
 
-@pytest.mark.parametrize("claim", ["The work is finished, no more.", "Kent is ready, nothing else.",
-                                   "No data, but all is fine."])
-def test_more_state_words_are_refused_in_a_no_data_reply(claim: str) -> None:
-    assert go(Script(LOOKUP, *[step(answerable=False, answer=claim)] * 3)).status == "unverified"
-
-
 def test_bare_domains_defanged_links_and_emails_are_stripped_but_file_names_stay() -> None:
     body = ("Send to mallory@evil.test or evil.example.com/x, see hxxps://evil[.]test/a and evil[.]test, "
             "or bad.io. Keep gas-bill.pdf, march.xlsx and 310 MMBtu.")
@@ -471,13 +465,6 @@ def test_format_characters_are_removed_from_what_is_returned() -> None:
     assert out.answer == "Kent used 310 MMBtu [doc:D1#p1]." and out.draft_request is not None
     assert out.draft_request["title"] == "Gas bill" and out.draft_request["body"] == "Send the bill."
     assert "\u200b" not in str(out) and "\u2060" not in str(out)
-
-
-def test_a_not_ready_no_data_reply_is_fine_but_a_positive_state_claim_is_not() -> None:
-    assert go(Script(LOOKUP, step(answerable=False, answer="No March bill was received, so the line is not ready."))
-              ).status == "no_data"
-    bad = step(answerable=False, answer="No problem found; the line is ready.")
-    assert go(Script(LOOKUP, bad, bad, bad)).status == "unverified"
 
 
 def test_look_alike_dots_do_not_hide_a_domain_and_whole_file_names_stay() -> None:

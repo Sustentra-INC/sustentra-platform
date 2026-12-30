@@ -33,7 +33,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from backend.app.services import ask_general
+from backend.app.services import ask_claims, ask_general
 from backend.app.services.ask_general import INSTRUCTIONS as GENERAL_INSTRUCTIONS
 
 FEATURE = "ask_sustentra"
@@ -266,6 +266,8 @@ class Evidence:
     excluded: dict[str, str] = field(default_factory=dict)  # Methodology exclusions: ref -> the text that names them
     figures: dict[str, Figure] = field(default_factory=dict)  # by "ref|key", what calculate may use
     incomplete: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)  # result ref -> (figure, gaps)
+    facts: list[ask_claims.Fact] = field(default_factory=list)  # each figure with its unit, labels and source
+    compared: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)  # worked difference: reported, recalculated
     chars: int = 0
 
     def add_ref(self, ref: Ref) -> str:
@@ -275,6 +277,10 @@ class Evidence:
 
     def take(self, text: str) -> None:
         self.numbers |= numbers_in(text)
+        try:
+            self.facts += ask_claims.facts_of(json.loads(text))
+        except ValueError:
+            pass  # not JSON: its numbers are held, with no unit or source
         self.chars += len(text)
 
 
@@ -668,15 +674,11 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
         return [], ["The answer is empty."]
     cited = list(dict.fromkeys([*MARKER.findall(answer), *step.cited]))
     unknown = [r for r in cited if r not in evidence.refs]
-    if unknown:
+    if unknown and step.answerable:
         problems.append("These refs were not returned by any lookup of this question: "
                         + ", ".join(unknown[:8]) + ". Cite only refs the lookups gave you.")
     valid = [r for r in cited if r in evidence.refs]
-    if not step.answerable:
-        problems.extend(_no_data_problems(answer, cited))
-        if ask_general.LINK.search(MARKER.sub(" ", _FILE.sub(" ", answer))):
-            problems.append("Give no link or web address.")
-    if ask_general.MODEL_TALK.search(answer):
+    if step.answerable and ask_general.MODEL_TALK.search(answer):
         problems.append("Say Sustentra's AI, never the name of a model or a company that made it.")
     if step.answerable:
         if not looked_up:
@@ -684,35 +686,33 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
         elif not valid:
             problems.append("The answer cites no source. Cite each claim with a ref from a lookup, or set answerable "
                             "to false if the lookups do not answer the question.")
-    raw = step.answer + " " + " ".join(_draft_text(d) for d in step.draft_request)
+    said = answer if step.answerable else ""  # a no-data reply's own words are not shown
+    raw = (step.answer if step.answerable else "") + " " + " ".join(_draft_text(d) for d in step.draft_request)
     if hides_digits(raw):
         problems.append("The text has invisible characters next to digits, so its numbers cannot be checked. Write "
                         "numbers plainly.")
-    bad = ungrounded_numbers(answer + " " + " ".join(_draft_text(d) for d in step.draft_request), evidence.numbers, evidence.shown)
+    bad = ungrounded_numbers(said + " " + " ".join(_draft_text(d) for d in step.draft_request), evidence.numbers, evidence.shown)
     if bad:
         problems.append("These numbers are not in any lookup result: " + ", ".join(bad[:8])
                         + ". State only numbers the lookups returned, exactly as returned; do not compute.")
+    if answer:
+        facts = [*evidence.facts, *ask_claims.facts_of_figures(evidence.figures)]
+        rules: dict[str, Any] = {"marker": MARKER, "number": _NUMBER, "exempt": _EXEMPT, "grounded": grounded}
+        if step.answerable:
+            problems.extend(ask_claims.problems(answer, valid, facts, worked=evidence.compared, **rules))
+        for draft in step.draft_request:
+            problems.extend(ask_claims.problems(_draft_text(draft), (), facts, sources=False, **rules))
     return valid, problems
 
 
-_NEGATION = re.compile(r"\b(?:no|not|none|nothing|cannot|can't|couldn't|doesn't|does not|don't|do not|unable|without|"
-                       r"only answer|isn't|is not|aren't|are not)\b", re.IGNORECASE)
-_STATE_WORDS = re.compile(
-    r"\b(?<!not )(?<!n't )(?<!no )(?:verified|accepted|approved|complete[d]?|finished|ready|fine|confirmed|signed|"
-    r"all clear|reviewed|sound)\b", re.IGNORECASE)
+def _as_returned(answer: str, results: Sequence[str]) -> str:
+    """A "the data does not answer" reply: the server's own sentence. The model's words cannot be checked, so only a
+    sentence a lookup itself returned, word for word, is kept."""
 
-
-def _no_data_problems(answer: str, cited: Sequence[str]) -> list[str]:
-    """A reply that says the data does not answer has no source to check, so it may say only that: short, no
-    citations, no figures (checked with the answer's numbers), a negation, and no claim about the engagement's state."""
-
-    out: list[str] = []
-    if len(answer) > MAX_NO_DATA or cited or _STATE_WORDS.search(answer) or not _NEGATION.search(answer):
-        out.append("When answerable is false, say only, in one or two short sentences (at most "
-                   f"{MAX_NO_DATA} characters, no refs), that the data does not answer the question or what is missing. "
-                   "Make no statement about the engagement's state (verified, accepted, complete) and none about "
-                   "anything else.")
-    return out
+    held = [" ".join(result.split()).casefold() for result in results]
+    kept = [s for s in re.split(r"(?<=[.!?])\s+", " ".join(answer.split()))
+            if len(s) > 20 and any(f'"{s.casefold()}"' in r for r in held)]
+    return " ".join(kept) or NO_DATA_NOTE
 
 
 _FILE_ENDINGS = "pdf|xlsx?|csv|docx?|png|jpe?g|tiff?|heic|txt|eml|msg|zip|xlsm"
@@ -886,10 +886,13 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         else:
             valid, problems = check_answer(step, evidence, looked_up=looked_up)
             problems += _denial_problems(step, clean_answer(step.answer), evidence, question)
-        if not rejected:
+        if not rejected and step.answerable:
             problems += _wording_problems(clean_answer(step.answer))
         if not problems:
-            answer = _not_complete(clean_answer(step.answer), valid, evidence)
+            if step.answerable:
+                answer = _not_complete(clean_answer(step.answer), valid, evidence)
+            else:
+                answer, valid = _as_returned(clean_answer(step.answer), [result for _, result in done]), []
             draft = next((d for d in (normalise_draft(x, contacts, category_ok) for x in step.draft_request[:1])
                           if d is not None), None)
             return Outcome(

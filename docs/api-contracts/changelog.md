@@ -20,6 +20,7 @@ After review, same day:
 - Figures that overlap, mix bases or have no known identity are not combined; "Not complete" comes from the total's own status.
 - The server decides whether an answer is general, and refuses when in doubt. A false "not in the data" reply never goes out.
 - A general answer comes from a separate call that is sent only the question. Summary documents and workbooks, values left out of the totals and flagged duplicates are not added to other values.
+- A figure must fit its unit, its cited source and the words around it. A `no_data` answer is the server's own sentence.
 - Rounding is once, from the unrounded figure; ties round away from zero; times of day are left out; company-wide line labels name the fuel.
 
 ## 2026-12-29: Undo accept on a Methodology box (PRO-159)

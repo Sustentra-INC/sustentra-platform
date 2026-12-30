@@ -477,7 +477,7 @@ def test_a_no_data_reply_names_no_model_and_holds_no_link(monkeypatch: pytest.Mo
         methodology(monkeypatch, {})
         reply = step(answerable=False, answer=text)
         out = _run(monkeypatch, "Who are you?", reply, reply, reply)
-        assert out.status == "unverified"
+        assert out.status == "no_data" and out.answer == ask.NO_DATA_NOTE
 
 
 # --- also: names, exclusions and the second false reply --------------------------------------------------------

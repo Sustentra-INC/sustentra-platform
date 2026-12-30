@@ -34,7 +34,7 @@ from backend.app.core.db import set_tenant
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_general import GLOSSARY
 from backend.app.services import calculation_lines as cl
-from backend.app.services import category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
+from backend.app.services import ask_claims, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
@@ -1213,6 +1213,9 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
         "covers": frozenset().union(*(f.covers for f in figures)), "standing": figures[0].standing,
         "records": frozenset().union(*(f.records for f in figures)),
         "duplicates": frozenset().union(*(f.duplicates for f in figures))}
+    sides = {f.side: f.value for f in figures}
+    if operation == "difference" and set(sides) == {"reported", "recalculated"}:
+        evidence.compared[ref] = (sides["reported"], sides["recalculated"])
     evidence.figures[f"{ref}|result"] = Figure(result, unit, words, missing, pending=pending, **identity)
     if missing:
         evidence.incomplete[ref] = (ask.dump(shown), missing)
@@ -1298,6 +1301,7 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     evidence.numbers |= found | raws
     evidence.chars += len(text)
     evidence.numbers |= years
+    evidence.facts += ask_claims.facts_of(shown_dates(result), rounded)
     for row in result.get("exclusions") or []:
         if row["ref"] in evidence.refs:
             evidence.excluded[row["ref"]] = row["excluded"]

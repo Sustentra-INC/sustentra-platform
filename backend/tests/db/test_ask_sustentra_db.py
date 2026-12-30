@@ -263,7 +263,7 @@ def test_a_question_the_data_cannot_answer_is_answered_plainly_without_inventing
                       {"answerable": False, "answer": "No September document is held on this engagement."})
     use(monkeypatch, model)
     body = ask_it(eid, "What was the September gas bill?").json()
-    assert body["status"] == "no_data" and "No September document" in body["answer"] and body["citations"] == []
+    assert body["status"] == "no_data" and body["answer"] == ask.NO_DATA_NOTE and body["citations"] == []
     assert '"documents":[]' in model.contents[1] and '"count":0' in model.contents[1]  # the data really was empty
 
 
