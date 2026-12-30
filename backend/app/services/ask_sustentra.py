@@ -55,6 +55,8 @@ CALL_SECONDS = 30  # a model call starts only with at least this much of MAX_SEC
 REQUEST_TYPES = ("missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate")
 
 NO_DATA_NOTE = "Sustentra's AI found nothing on this engagement that answers that."
+GENERAL_NOTE = "General answer, not from this engagement's data."
+MAX_GENERAL = 900  # a general answer is short
 UNVERIFIED = ("I could not back an answer to that with this engagement's data, so I am not giving one. "
               "Try naming a document, a line or a request, or ask what is missing.")
 LIMIT_REACHED = ("This month's limit on Sustentra's AI has been reached, so it cannot answer questions right now. "
@@ -66,7 +68,7 @@ TIMEOUT = "Sustentra's AI took too long to answer that. Try a narrower question.
 MISCONFIGURED = "Sustentra's AI couldn't process this request (configuration). Contact support."
 
 TOOL_NAMES = ("get_engagement", "list_documents", "get_document_values", "get_evidence_tree", "get_line_schedule",
-              "get_recalculation", "list_requests", "get_methodology", "list_request_categories", "get_attention")
+              "get_recalculation", "list_requests", "get_methodology", "list_request_categories", "get_attention", "get_glossary")
 # The words of the machinery: a reviewer cannot use them.
 _JARGON = re.compile(r"\b(?:lookups?|truncated|evidence tree|stored methodology|tool_calls|JSON)\b", re.IGNORECASE)
 
@@ -100,6 +102,7 @@ TOOL_HELP: dict[str, tuple[str, str]] = {
                                 "none"),
     "get_attention": ("What needs someone's attention now: the Dashboard's own list, in its order (documents that cannot "
                       "be read, documents that need a type or facility, values to review, requests and so on).", "none"),
+    "get_glossary": ("The app's Glossary: its terms and what each means.", "none"),
 }
 
 
@@ -156,6 +159,7 @@ class Step(_Strict):
     answer: str
     cited: list[str]  # the refs the answer relies on, exactly as the lookups gave them
     draft_request: list[DraftRequest]  # empty, or one
+    general: bool  # True: a general question about greenhouse-gas accounting, answered without engagement data
 
     @model_validator(mode="before")
     @classmethod
@@ -164,7 +168,7 @@ class Step(_Strict):
             return data
         out = dict(data)
         for name, default in (("tool_calls", []), ("answerable", True), ("answer", ""), ("cited", []),
-                              ("draft_request", [])):
+                              ("draft_request", []), ("general", False)):
             if out.get(name) is None:
                 out[name] = default
         return out
@@ -464,6 +468,11 @@ def system_prompt() -> str:
         "suggestion, tool or JSON. The page with the filed documents is Supporting documents. When part of a list was "
         "not shown to you, say how many there are and how many you read.",
         "- Plain text only: no Markdown, so no asterisks for bold, no headings, no tables.",
+        "- A general question about greenhouse-gas accounting or verification (what a term means, how two methods "
+        "differ) that asks nothing about this engagement: set general to true and answer shortly and plainly, with no "
+        "refs, no figures, no factors and no GWP values, and nothing about this engagement. Use get_glossary first and "
+        "its words where it has the term. If it needs this engagement's data or any figure, general is false. A "
+        "question on any other subject is declined (answerable false, general false).",
         "- Look things up before answering anything about this engagement. Never answer from memory, and never invent "
         "a figure, a document, a facility, a request or a status. If the lookups do not answer the question, set "
         "answerable to false and say, in one or two short sentences with no refs and no figures, that the data does "
@@ -573,6 +582,29 @@ def _wording_problems(step: Step, answer: str, evidence: Evidence, question: str
                 out.append(f"The Methodology exclusions name {names[0]}. Set answerable to true and answer from them, "
                            f"citing [{ref}].")
                 break
+    return out
+
+
+_SCOPES = re.compile(r"\bscopes?\s*[123](?:\s*(?:/|,|and|or|&)\s*[123](?![\d.,]))*", re.IGNORECASE)
+_ENGAGEMENT_TALK = re.compile(r"\b(?:your|our|this engagement|the engagement|this company|the company's|the client'?s?)\b",
+                              re.IGNORECASE)
+
+
+def _general_problems(step: Step, question: str, evidence: Evidence) -> list[str]:
+    """A general answer has no source to check, so it may hold no figure, no ref and nothing about this engagement."""
+
+    answer = clean_answer(step.answer)
+    out: list[str] = []
+    if not answer:
+        return ["The answer is empty."]
+    figures = _stated_numbers(_SCOPES.sub(" ", answer))
+    if figures or hides_digits(step.answer):
+        out.append(f"A general answer states no figure ({', '.join(figures[:5])}). Leave figures, factors and GWP values "
+                   "out, or set general to false and answer from lookups with their refs.")
+    if (len(answer) > MAX_GENERAL or MARKER.findall(answer) or step.cited or _ENGAGEMENT_TALK.search(answer)
+            or any(_names_in(question, value) for value in evidence.excluded.values())):
+        out.append(f"A general answer is at most {MAX_GENERAL} characters, cites nothing and says nothing about this "
+                   "engagement. For anything about this engagement set general to false and answer from lookups.")
     return out
 
 
@@ -725,7 +757,7 @@ class LimitReached(Exception):
 
 @dataclass
 class Outcome:
-    status: Literal["answered", "no_data", "unverified"]
+    status: Literal["answered", "no_data", "unverified", "general"]
     answer: str
     citations: list[dict[str, Any]] = field(default_factory=list)
     draft_request: dict[str, Any] | None = None
@@ -781,11 +813,19 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         # the exclusions read up front count as looked up only for an answer that rests on them
         looked_up = len(done) > len(standing) or any(
             r in evidence.excluded for r in [*step.cited, *MARKER.findall(step.answer)])
-        valid, problems = check_answer(step, evidence, looked_up=looked_up)
+        general = step.general and step.answerable
+        valid: list[str]
+        if general:
+            valid, problems = [], _general_problems(step, question, evidence)
+        else:
+            valid, problems = check_answer(step, evidence, looked_up=looked_up)
         if not rejected:
             problems += _wording_problems(step, clean_answer(step.answer), evidence, question)
         if not problems:
             answer = clean_answer(step.answer)
+            if general:
+                return Outcome(status="general", answer=f"{GENERAL_NOTE}\n\n{answer}", tools_used=used,
+                               model_calls=calls, tool_calls=len(done) - len(standing))
             draft = next((d for d in (normalise_draft(x, contacts, category_ok) for x in step.draft_request[:1])
                           if d is not None), None)
             return Outcome(

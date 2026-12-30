@@ -10,6 +10,10 @@ No migration, no new route or response field. **No number changes** on any scree
 - Figures are rounded as on screen, dates are MM/DD/YY, answers carry no bold or heading marks.
 - Citation `label`s of recalculation items now name the item (`Needs input: …`, `Quality check: …`). Chips sit in the line of text.
 
+PRO-165, same day:
+
+- New `status` value `general`: a general accounting question, answered without engagement data; the answer says so.
+
 ## A site at 0 no longer empties its line (28 Dec 2026)
 
 No migration, no new route, field or wording.

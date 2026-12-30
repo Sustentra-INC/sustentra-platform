@@ -835,6 +835,25 @@ async def get_attention(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
     return {"needs_attention": items, **({"could_not_read": unread} if unread else {})}
 
 
+# The app's Glossary page (``components/GlossaryPage.tsx``), word for word; a test keeps the two the same.
+GLOSSARY = (
+    ("Document typing", "Detecting what a file is · utility bill, contractual instrument, workbook"),
+    ("Classification", "Reserved for scope classification: Scope 1/2/3, and within Scope 2, location- vs market-based"),
+    ("Gap", "User-facing label for an open finding. Not a separate object"),
+    ("Finding", "The object carrying review state, failure cause, impact, disposition"),
+    ("Request",
+     "Engagement-level client ask. Many-to-many with findings · one request bundles gaps across several review items"),
+    ("Main evidence", "Extractable, system-verifiable, links to specific Field_IDs"),
+    ("Supportive evidence", "Enters the workpaper, no extraction expected, links to a coarse review area"),
+    ("Type review", "The classifier's confidence against the vocabulary threshold"),
+    ("Fields extracted", "How many required fields were found inside a typed document"),
+)
+
+
+async def get_glossary(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
+    return {"terms": [{"term": term, "means": means} for term, means in GLOSSARY]}
+
+
 async def list_request_categories(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
     from backend.app.api import request_categories as categories_api
 
@@ -858,6 +877,7 @@ TOOLS: dict[str, Tool] = {
     "get_methodology": get_methodology,
     "list_request_categories": list_request_categories,
     "get_attention": get_attention,
+    "get_glossary": get_glossary,
 }
 assert set(TOOLS) == set(ask.TOOL_NAMES)
 
@@ -873,7 +893,7 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     tool = TOOLS.get(call.tool)
     refs: Collector = []
     if tool is None:
-        result: dict[str, Any] = {"error": f"No lookup named '{clip(call.tool, 60)}'. Use one of: {', '.join(TOOLS)}."}
+        result: dict[str, Any] = {"error": f"No lookup named '{clip(call.tool, 60)}'. Use one of: {', '.join(ask.TOOL_NAMES)}."}
     else:
         try:
             async with ctx.db() as db:

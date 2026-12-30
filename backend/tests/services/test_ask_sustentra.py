@@ -298,7 +298,7 @@ def test_the_step_schema_is_one_the_providers_structured_output_accepts() -> Non
     schema = anthropic.transform_schema(Step.model_json_schema())
     text = str(schema)
     assert schema["type"] == "object" and set(schema["required"]) == {"tool_calls", "answerable", "answer", "cited",
-                                                                      "draft_request"}
+                                                                      "draft_request", "general"}
     assert text.count("'additionalProperties': False") >= 4  # Step, ToolCall, ToolArgs and DraftRequest
     assert "ToolArgs" in text and "DraftRequest" in text
 
