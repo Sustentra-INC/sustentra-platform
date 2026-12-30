@@ -13,6 +13,7 @@ import { DateRangePicker } from "./DateRangePicker";
 import { Dropdown } from "./Dropdown";
 import { InfoTip } from "./InfoTip";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
+import { isEmail } from "../../admin/emails";
 import { TeamMemberPicker, type TeamDirectory } from "./TeamMemberPicker";
 
 /**
@@ -515,6 +516,10 @@ function TeamRows({
   const row = `s1-people__row s1-people__row--team${picking ? " s1-people__row--picked" : ""}`;
   const invited = (m: TeamMember) =>
     directory?.members.find((p) => p.email.toLowerCase() === m.login.toLowerCase())?.status === "invited";
+  // A person picked from the list keeps their name, so no one's sign-off shows another's initials: remove the row and
+  // pick again to change the person. Someone invited has no userId yet: their sign-in is their email.
+  const picked = (m: TeamMember) =>
+    Boolean(m.userId) || Boolean(picking && isEmail(m.login) && m.email?.toLowerCase() === m.login.toLowerCase());
   return (
     <div className="s1-people">
       {team.length > 0 && (
@@ -536,6 +541,7 @@ function TeamRows({
             placeholder="Name"
             title={invited(m) ? "Invited. Joins the team's sign-ins once they accept." : m.name || undefined}
             value={m.name}
+            readOnly={picked(m)}
             onChange={(e) => patchMember(i, { name: e.target.value })}
           />
           <input

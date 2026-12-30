@@ -255,6 +255,8 @@ class LineTrace:
     flags: list[str] = field(default_factory=list)
     # stationary (PRO-112): the equation of each box as terms and operators (``calc_trace/panel_equations``)
     box_equations: dict[str, Any] | None = None
+    # stationary (PRO-161): Step 1 and Step 2 in the unit the documents print, by Step 1 input (``calc_trace/as_printed``)
+    as_printed: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = to_plain(self)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { ApiError } from "../../../../lib/api";
 import { decideCompanyValue, getCompanyWorkbook, listWorkbookDocuments, locateCompanyWorkbook, type CompanyValue, type CompanyValueDecisionBody, type CompanyWorkbookLocated } from "../../api/calcTrace";
@@ -84,7 +84,7 @@ export function locateSummary(result: CompanyWorkbookLocated): string {
 }
 
 /** Step 1's workbook picker and "Read workbook": locate is engagement-wide, so it is one action, not one per record. */
-export function useWorkbookReader() {
+function useWorkbookReader() {
   const { actions, error, run } = useCompanyRequest();
   const engagementId = actions?.engagementId;
   const [workbooks, setWorkbooks] = useState<Workbook[] | null>(null);
@@ -130,9 +130,16 @@ export function useWorkbookReader() {
   };
 }
 
+/** The panel's one reader: it outlives a redraw of the panel, so the workbook and what was found stay while figures change. */
+const WorkbookReaderContext = createContext<ReturnType<typeof useWorkbookReader> | null>(null);
+export function WorkbookReaderProvider({ children }: { children: ReactNode }) {
+  return <WorkbookReaderContext.Provider value={useWorkbookReader()}>{children}</WorkbookReaderContext.Provider>;
+}
+
 /** The workbook select, the Read workbook button and what the last read found. Nothing for a role that cannot act. */
-export function WorkbookReader({ reader }: { reader: ReturnType<typeof useWorkbookReader> }) {
-  if (!reader.canAct) return null;
+export function WorkbookReader() {
+  const reader = useContext(WorkbookReaderContext);
+  if (!reader?.canAct) return null;
   const none = reader.workbooks !== null && reader.workbooks.length === 0;
   return (
     <span className="s1-sp-addrow">
@@ -152,7 +159,9 @@ export function WorkbookReader({ reader }: { reader: ReturnType<typeof useWorkbo
 }
 
 /** What Read workbook found, or why it failed: one plain line each. */
-export function WorkbookReadResult({ reader }: { reader: ReturnType<typeof useWorkbookReader> }) {
+export function WorkbookReadResult() {
+  const reader = useContext(WorkbookReaderContext);
+  if (!reader) return null;
   return (
     <>
       {reader.result ? <p role="status">{locateSummary(reader.result)}</p> : null}

@@ -35,12 +35,13 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.services import review_field
+from backend.app.domain import fuel_units
+from backend.app.services import line_gwp, review_field
 from backend.app.services.calc_trace import fugitive, steam
 from backend.app.services.calc_trace._line import normalise_unit
 from backend.app.services.calc_trace import stationary_unit as unit_choices
@@ -473,6 +474,37 @@ def find_input(trace: Mapping[str, Any], input_id: str) -> tuple[Mapping[str, An
     return (item, row) if row is not None else None
 
 
+def from_printed(trace: Mapping[str, Any], input_id: str, side: str | None, action: str, value: Any, unit: Any) -> tuple[Any, Any]:
+    """PRO-161: a Step 1 figure entered in the unit the panel shows it in (``as_printed``: "43,070" therm), as the line's own
+    unit holds it (4,307 MMBtu), and a Step 2 factor entered from that unit ("0.1" MMBtu/therm) as the line's (1). The number
+    shown, saved unchanged, is the stored one to the last digit. Everything else as given, to be checked against the
+    input's own unit."""
+
+    name = input_id.split("/", 1)[0]
+    step2 = name.split("#", 1)[0] == "unit_conversion"
+    shown = (trace.get("as_printed") or {}).get(name.replace("unit_conversion", "activity.total", 1) if step2 else name)
+    found = find_input(trace, input_id)
+    if shown is None or found is None or side != "recomputed" or action != "edit" or not isinstance(unit, str):
+        return value, unit
+    item, row = found
+    own = str((item.get("recomputed") or {}).get("unit"))
+    to, _, per = unit.partition("/") if step2 else (own, "", unit)
+    if fuel_units.unit_named(per) != shown["unit_id"] or fuel_units.unit_named(to) != fuel_units.unit_named(own.split("/")[0]):
+        return value, unit
+    number = _input_value(str(item.get("label") or input_id), value, True)
+    now = ((row or item).get("recomputed") or {}).get("value")
+    on_screen = shown["factor"] if step2 else shown["rows"].get(row["id"]) if row is not None else shown["total"]
+    if isinstance(number, (int, float)) and _is_number(now) and _is_number(on_screen) and abs(number) == abs(on_screen):
+        return math.copysign(now, number) if number else now, own
+    if step2:
+        return number / fuel_units.convert_exact(1, shown["unit_id"], to), own
+    return fuel_units.convert_exact(number, shown["unit_id"], own), own
+
+
+def _is_number(value: Any) -> TypeGuard[float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 # --- the actions ---------------------------------------------------------------------------------------
 
 def _seeded(record: Mapping[str, Any], offered: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -492,13 +524,16 @@ def default_option(choice: Mapping[str, Any]) -> str | None:
 
 
 def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: str, *, option_id: Any = None,
-                  reason: Any = None, actor: Actor, now: datetime, basis: str | None = None) -> dict[str, Any]:
-    """accept (the AI's suggestion) | choose (an option) | reject | revert, on a choice of the line."""
+                  reason: Any = None, actor: Actor, now: datetime, basis: str | None = None, panel: str | None = None) -> dict[str, Any]:
+    """accept (the AI's suggestion) | choose (an option) | reject | revert, on a choice of the line. The factor source and
+    the GWP set of a stationary line (``panel``) are changed in one click (Claire's calculation panel spec, note L5): a
+    reason may be sent and is not asked for."""
 
     label = str(choice.get("label") or choice["id"])
     options = {str(o["id"]): o for o in choice.get("options") or []}
 
-    follows = str(choice.get("id")) == "ef_source"  # BE-11e: a line's source can be left to follow its scope's
+    # BE-11e: a line's source and its GWP set can be left to follow what is accepted on Methodology review
+    follows = str(choice.get("id")) in ("ef_source", "gwp_set")
 
     def validate(value: Any) -> str:
         if follows and value == FOLLOW_SCOPE:
@@ -530,10 +565,13 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
         if follows and option_id == default_option(choice):  # back to the scope's own source: follow it, no pin
             option_id = FOLLOW_SCOPE
         picked = validate(option_id)
-        needs_reason = picked != default_option(choice) and picked != FOLLOW_SCOPE
+        one_click = follows and panel == "stationary"
+        needs_reason = picked != default_option(choice) and picked != FOLLOW_SCOPE and not one_click
         why = review_field.clean_reason(
             reason, missing=f"Say why '{label}' is not left as it is: a reason is required." if needs_reason else None)
         extra = {"reason": why} if why else {}
+        if one_click and picked != FOLLOW_SCOPE:
+            extra["kind"] = line_gwp.PICKED
         if basis:
             extra["basis"] = basis
         return review_field.edit(record, validate, picked, actor, now, extra=extra or None)

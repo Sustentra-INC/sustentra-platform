@@ -33,7 +33,7 @@ import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
 import { shareText } from "./calc-trace/format";
 import { StationaryFallback } from "./calc-trace/StationaryFallback";
-import { NOT_AVAILABLE, type StationaryExtras } from "./calc-trace/StationaryTrace";
+import { NOT_AVAILABLE, totalNameOf, type StationaryExtras } from "./calc-trace/StationaryTrace";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
@@ -100,6 +100,12 @@ const UNIT_GROUPS: string[][] = [
   ["kWh", "MWh"],
   ["kg", "lb", "short_ton", "metric_ton"],
 ];
+
+/** The unit Step 1 is shown in: the one the documents print, where every record is printed in it, else the line's own. */
+function unitOfLine(line: CalculationLine): string | null {
+  const [unit, ...more] = new Set(line.step1.rows.map((r) => r.printed?.unit ?? line.step1.total.unit));
+  return unit && !more.length ? unit : line.step1.total.unit;
+}
 
 export function unitsFor(unit: string): string[] {
   const lower = unit.toLowerCase();
@@ -640,7 +646,6 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
           </thead>
           <tbody>
             {GASES.map((gas) => row(`${GAS_LABEL[gas]} mass (t)`, (r) => r.mass_t[gas]))}
-            {line.results.biogenic_co2_t !== 0 ? row("Biogenic CO₂ (t), reported separately", (r) => r.biogenic_co2_t) : null}
             {GASES.map((gas) => row(`${GAS_LABEL[gas]} as CO₂e (t)`, (r) => r.gas_co2e_t[gas]))}
             {row("CO₂e, sum of gases (t)", (r) => r.sum_co2e_t)}
             <tr>
@@ -869,6 +874,7 @@ function LineDetail({
   // Stationary: Accept examines this line alone; the Results box's fuel row follows once every line of the fuel is accepted.
   const extras: StationaryExtras = {
     name: title,
+    totalName: totalNameOf(line),
     gwpSet: gwpSetName,
     notCounted: line.status === "negative_activity_total",
     noFactor: noFactorOf(line),
@@ -890,6 +896,7 @@ function LineDetail({
           ),
           form: companyForm,
         },
+    reported: { total: line.reported_total_co2e_t, difference: line.difference_t ?? null },
     companySource: line.company_source,
     registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
     addToRequest: onAddToRequest ? () => onAddToRequest(line) : undefined,
@@ -903,7 +910,7 @@ function LineDetail({
         engagementId={engagementId}
         lineKey={line.key}
         revision={revision}
-        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
+        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${line.gwp_set?.id ?? gwpSet}`}
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}
@@ -1150,7 +1157,7 @@ export function CalculationPanels({
                           <td>{line.level2}</td>
                           <td>
                             <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
-                              {line.step1.total.unit ? `${line.label} · ${line.step1.total.unit}` : line.label}
+                              {unitOfLine(line) ? `${line.label} · ${unitOfLine(line)}` : line.label}
                             </button>
                           </td>
                           {claire ? null : <td className="s1-vw-num">{shareText(line.consolidated_share_pct)}</td>}

@@ -1,19 +1,21 @@
 "use client";
 
 import { ProvenanceLabel } from "../ProvenanceLabel";
-import { useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 
 import { decideInput, type InputDecisionBody, type TraceInput, type TraceInputRow, type TraceSide } from "../../api/calcTrace";
 import { ActionMenu, type ActionMenuEntry } from "../ActionMenu";
 import { NotAppliedNote, useNotApplied } from "./NotApplied";
-import { ReasonRow, SuggestionChip, useTraceActions } from "./TraceActions";
-import { prettyUnit } from "./format";
+import { PartlySaved, ReasonRow, SuggestionChip, useTraceActions } from "./TraceActions";
+import { EditModeContext, ValueEditContext } from "./panelEditing";
+import { plainNumber, prettyUnit } from "./format";
 
 /**
  * The decision state and the actions of a recomputed input's cell: a quiet check when accepted, an "Edited"
  * mark with who edited it, the automatic value struck through when rejected, and a "⋯" menu with the moves
  * the server allows from that state (Accept a suggestion, Edit, Reject, Revert). Edit keeps the unit fixed
- * and asks for a reason, as Methodology review's Reject does.
+ * and asks for a reason, as Methodology review's Reject does. The stationary panel has no Reject, and from its Step 2 on
+ * the value itself opens the field (`EditModeContext`).
  */
 
 type Mode = "edit" | "reject" | "accept" | null;
@@ -43,7 +45,12 @@ export function InputActions({
   onOpenDocument,
   forSide = "recomputed",
   repeated = false,
+  afterEdit,
+  editInMenu = false,
+  printed,
 }: {
+  /** The value as the document prints it, when the line is worked in another unit: what is shown is what is edited. */
+  printed?: { value: number; unit: string; unitId: string };
   input: TraceInput;
   /** "company": the company's own value (only its grid region), entered by a reviewer. It is never an operand, so no Accept, Reject or decidable check. */
   forSide?: "company" | "recomputed";
@@ -51,11 +58,18 @@ export function InputActions({
   row?: TraceInputRow;
   /** The same input is drawn more than once (the share, once per gas): its mark and its note are said on the first only. */
   repeated?: boolean;
+  /** Runs once the value is saved, as part of the same save (an equation that waited for it). */
+  afterEdit?: (reason: string) => Promise<unknown>;
+  /** The value is not a number to click (Step 2's dropdown): Edit stays in the menu, so a factor can be typed. */
+  editInMenu?: boolean;
   /** The cell's value, drawn by the panel. */
   children: ReactNode;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
 }) {
   const actions = useTraceActions();
+  const editMode = useContext(EditModeContext);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const [mode, setMode] = useState<Mode>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -67,12 +81,15 @@ export function InputActions({
   const notApplied = useNotApplied("input", targetId);
   const decision = side?.decision && side.decision.status !== "pending" ? side.decision : null;
   const status = decision?.status ?? null;
-  const rawUnit = unitOf(sides);
+  const rawUnit = printed?.unitId ?? unitOf(sides);
   // A GWP has no unit on the panel (Claire's sheet, E22: N/A); the request still carries it.
-  const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(rawUnit) : "";
+  const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(printed?.unit ?? rawUnit) : "";
   const numeric = isNumeric(sides);
 
-  const mark = decision && !repeated ? (
+  // A typed factor or GWP that is not in use (another source or set is picked): the value shown is not the reviewer's,
+  // and the note says so.
+  const unused = notApplied.some((e) => e.entered);
+  const mark = decision && !repeated && !unused ? (
     <span className="s1-cp-mark s1-cp-mark--word" tabIndex={0}>
       <ProvenanceLabel
         compact
@@ -96,10 +113,22 @@ export function InputActions({
   const note = repeated ? null : <NotAppliedNote entries={notApplied} />;
   if (!actions || !side || (!company && !decidable)) return <>{cell}{note}</>;
 
-  const post = (body: InputDecisionBody, entered?: string) => actions.act(() => decideInput(actions.engagementId, actions.lineKey, targetId, forSide, body), { inline: true, entered });
+  const post = (body: InputDecisionBody, entered?: string, then?: () => Promise<unknown>) =>
+    actions.act(
+      async () => {
+        await decideInput(actions.engagementId, actions.lineKey, targetId, forSide, body);
+        try {
+          await then?.();
+        } catch (error) {
+          throw new PartlySaved(error);
+        }
+      },
+      { inline: true, entered },
+    );
   const close = () => {
     setMode(null);
     setValue("");
+    trigger.current?.focus(); // the keyboard goes back to the value it opened from
   };
   const direct = async (body: InputDecisionBody) => {
     // Revert has no field to show a refusal in: the panel's notice says it.
@@ -108,27 +137,36 @@ export function InputActions({
   const suggestion = side.suggestion && !decision ? side.suggestion : null;
   // A Step 1 record is shown as its operator and its size, so its size is what is typed: a "−" record stays subtracted.
   const operator = company ? undefined : row?.operator;
-  const opened = operator && typeof side.value === "number" ? Math.abs(side.value) : side.value;
+  const current = printed?.value ?? side.value;
+  const opened = operator && typeof current === "number" ? Math.abs(current) : current;
+  const byClick = editMode === "click" && !company;
+  const startEdit = () => {
+    if (actions.busy || mode === "edit") return;
+    setValue(opened === null || opened === undefined ? "" : plainNumber(opened));
+    setMode("edit");
+  };
   const entries: ActionMenuEntry[] = [
     ...(suggestion ? [{ label: "Accept suggestion", disabled: actions.busy, action: () => setMode("accept") }] : []),
-    { label: "Edit", disabled: actions.busy, action: () => { setValue(opened === null || opened === undefined ? "" : String(opened)); setMode("edit"); } },
-    ...(!decision && !company ? [{ label: "Reject", disabled: actions.busy, action: () => setMode("reject") }] : []),
+    ...(byClick && !editInMenu ? [] : [{ label: "Edit", disabled: actions.busy, action: startEdit }]),
+    ...(!decision && !company && editMode === "menu" ? [{ label: "Reject", disabled: actions.busy, action: () => setMode("reject") }] : []),
     ...(decision ? [{ label: "Revert", disabled: actions.busy, action: () => void direct({ action: "revert" }) }] : []),
   ];
 
   const entered = numeric ? parseEntered(value) : null;
   const parsed = entered && "value" in entered ? entered.value : NaN;
   const signed = operator === "−" ? -Math.abs(parsed) : parsed;
-  const valueOk = numeric ? Number.isFinite(parsed) : value.trim() !== "";
+  // On the stationary panel only one record can be negative; every other value is 0 (a share) or more.
+  const negative = numeric && parsed < 0 && editMode !== "menu" && !row && !company;
+  const valueOk = numeric ? Number.isFinite(parsed) && !negative : value.trim() !== "";
   // The heat content's box is too narrow to read its hint inside the reason field: it wraps on its own line instead.
   const hint = !company && input.id.split("#")[0] === "hhv" ? input.source_hint : null;
-  const valueError = entered && "error" in entered ? entered.error : "";
+  const valueError = entered && "error" in entered ? entered.error : negative ? "Enter a number" : "";
 
   return (
     <>
       <span className="s1-cp-actioncell">
-        {cell}
-        <ActionMenu label={`Actions for ${label}`} entries={entries} isOpen={menuOpen} onOpenChange={setMenuOpen} />
+        {byClick ? <ValueEditContext.Provider value={{ label, editing: mode === "edit", open: startEdit, form, attach: (button) => { trigger.current = button; } }}>{cell}</ValueEditContext.Provider> : cell}
+        {entries.length ? <ActionMenu label={`Actions for ${label}`} entries={entries} isOpen={menuOpen} onOpenChange={setMenuOpen} /> : null}
       </span>
       {note}
       {mode === "edit" ? (
@@ -137,9 +175,10 @@ export function InputActions({
           placeholder={company ? "Where does the company state this?" : hint ? "Its source" : input.source_hint ? `Its source (${input.source_hint})` : input.kind === "reviewer_entered" ? "Its source (document, page or record)" : "Why is this value changed?"}
           submitLabel="Save"
           validate={() => valueOk}
+          form={form}
           onCancel={close}
           onSubmit={async (reason) => {
-            const message = await post({ action: "edit", value: numeric ? signed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim());
+            const message = await post({ action: "edit", value: numeric ? signed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim(), afterEdit && (() => afterEdit(reason)));
             if (!message) close();
             return message;
           }}

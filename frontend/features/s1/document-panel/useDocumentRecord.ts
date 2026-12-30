@@ -6,7 +6,7 @@ import type { ReviewValue } from "../types/review";
 import { ACCEPT_AGAIN, CHANGED_ACCEPT_AGAIN, OPEN_TO_CHECK, noAnswerCame, type AfterLeaving } from "./afterLeaving";
 import { keepingCaret } from "./caret";
 import {
-  acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord,
+  acceptRecord, getRecord, hasNoRecord, isNotRead, isOutOfDate, missingFields, putRecord, recordMessage, undoAcceptRecord, undoValueAccepts,
   type RecordAnswer,
 } from "./recordClient";
 import { changedParts, creditsOf, emptyRequired, invalidFields, invalidWords, mergeForms, partLabel, partText, readingsOfRecord, sameForm, toForm, toRecord, turnedLike, withoutBox, type RecordForm } from "./recordForm";
@@ -208,7 +208,7 @@ export function useDocumentRecord({
     if (turned) keepingCaret(() => setM(model.current));
     else setM(model.current);
   }, []);
-  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main), []);
+  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main, answer.printed), []);
   const invalidIn = useCallback(
     (form: RecordForm, answer: RecordAnswer) => invalidFields(form, creditsOf(answer.record, readingsOfRecord(outside.current.readings, answer))),
     []
@@ -226,7 +226,7 @@ export function useDocumentRecord({
       const read = readingsOfRecord(outside.current.readings, now);
       saw = turnedLike(saw, { secondInMain: now.second_in_main });
       // Both written the server's way: "1,300" typed is the 1300 it keeps.
-      return sameForm(toForm(toRecord(saw, now.fields, read), read, now.second_in_main), toForm(now.record, read, now.second_in_main));
+      return sameForm(toForm(toRecord(saw, now.fields, read, now.printed), read, now.second_in_main, now.printed), toForm(now.record, read, now.second_in_main, now.printed));
     },
     []
   );
@@ -285,7 +285,7 @@ export function useDocumentRecord({
           round += 1;
           continue;
         }
-        const saved = await putRecord(engagementId, documentId, toRecord(form, answer.fields, readingsOfRecord(outside.current.readings, answer)), answer.version);
+        const saved = await putRecord(engagementId, documentId, toRecord(form, answer.fields, readingsOfRecord(outside.current.readings, answer), answer.printed), answer.version);
         set({ answer: saved, base: form });
         // An edit of an accepted record un-accepted it: the document's counts move.
         outside.current.onChanged?.(answer.accepted ? "accepted" : "saved");
@@ -441,7 +441,7 @@ export function useDocumentRecord({
   const acceptNow = useCallback(async () => {
     const { form, answer, acting } = model.current;
     if (!form || !answer || acting) return;
-    if (emptyRequired(form, answer.fields).length) {
+    if (emptyRequired(form, answer.fields, answer.printed).length) {
       set({ showMissing: true });
       return;
     }
@@ -507,7 +507,8 @@ export function useDocumentRecord({
     set({ acting: true, actProblem: null });
     try {
       await inTurn(async () => {
-        takeIn(await undoAcceptRecord(engagementId, documentId, model.current.answer!.version));
+        const { accepted_by_values: byValues, version } = model.current.answer!;
+        takeIn(await (byValues ? undoValueAccepts : undoAcceptRecord)(engagementId, documentId, version));
         outside.current.onChanged?.("accepted");
       });
     } catch (error) {
@@ -575,7 +576,7 @@ export function useDocumentRecord({
     acting: m.acting,
     actProblem: m.actProblem,
     notice: m.notice,
-    missing: new Set(m.showMissing && m.form && m.answer ? [...emptyRequired(m.form, m.answer.fields), ...m.refused] : []),
+    missing: new Set(m.showMissing && m.form && m.answer ? [...emptyRequired(m.form, m.answer.fields, m.answer.printed), ...m.refused] : []),
     invalid,
     invalidText: m.form && m.answer ? invalidWords(invalid, m.form, m.answer.fields) : null,
     change,

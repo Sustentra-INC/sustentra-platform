@@ -1,9 +1,10 @@
 "use client";
 
 import type { CalcGas, CalcLineGas, CalcLineStep1Row, CalculationLine } from "../../api/recalculation";
-import { alignedDisplay, formatNumber, periodText, shareText } from "./format";
+import { alignedDisplay, differenceText, formatNumber, periodText, shareText } from "./format";
+import { WorkbookReader, WorkbookReadResult } from "./CompanyWorkbook";
 import { formatInputQuantity } from "../../utils/verificationTable";
-import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NOT_AVAILABLE, NotCounted, RESULT_HEADS, Section, StationaryFoot, conversionText, massUnit, recordSize, totalHead, type Col, type StationaryExtras } from "./StationaryTrace";
+import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NOT_AVAILABLE, NotCounted, RESULT_HEADS, ReportedTotal, Section, StationaryFoot, conversionText, massUnit, recordSize, totalDifference, totalHead, totalNameOf, type Col, type StationaryExtras } from "./StationaryTrace";
 
 /**
  * Claire's stationary layout filled from the line's summary numbers (`calculation_lines`), for while the step-by-step
@@ -46,23 +47,32 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
   const noFactor = extras.noFactor ?? [];
   const mine = (gas: CalcGas): CalcLineGas | undefined => line.step3?.gases.find((g) => g.gas === gas);
   const val = (x: CalcLineGas | undefined, pick: (x: CalcLineGas) => string) => (x ? pick(x) : DASH);
-  const gases = line.results ? GAS_ORDER.filter((g) => mine(g)) : GAS_ORDER;
-  const none = noFactor.length && !gases.length ? NOT_AVAILABLE : null;
+  // With nothing calculated each gas keeps its row, empty.
+  const worked = line.results ? GAS_ORDER.filter((g) => mine(g)) : GAS_ORDER;
+  const gases = worked.length ? worked : GAS_ORDER;
   const share = shareText(line.consolidated_share_pct);
   // What a reviewer decided on a record: its operator (the row keeps the record's own sign) and its value.
   const applied = line.decisions?.applied ?? [];
   const decided = (r: CalcLineStep1Row, side: "operator" | "recomputed") => applied.find((e) => e.id.replace(/^activity\.total#[^/]*/, "activity.total") === `activity.total/${r.document_id}/${r.candidate_id}` && e.side === side && e.status !== "rejected")?.value;
+  // The records as their documents print them, as the working shows them; not once a reviewer changed one on the line.
+  const units = new Set(line.step1.rows.map((r) => r.printed?.unit));
+  const [printedUnit] = units;
+  const asPrinted = !runs.length && !line.failed_runs?.length && units.size === 1 && printedUnit && line.step2?.factor === 1 && !applied.some((e) => /^(activity|unit_conversion)/.test(e.id))
+    ? { unit: printedUnit, total: line.step1.rows.reduce((sum, r) => sum + r.printed!.quantity, 0) }
+    : null;
+  const printedStep = asPrinted && known(summed.quantity) && asPrinted.total ? conversionText({ value: Number((summed.quantity / asPrinted.total).toPrecision(6)), unit: `${summed.unit}/${asPrinted.unit}` }) : undefined;
   const record = (r: CalcLineStep1Row) => {
     const value = decided(r, "recomputed");
     const counted = typeof value === "number" ? value : r.counted_quantity;
     const switched = decided(r, "operator");
     const operator: "+" | "−" | undefined = switched === "+" || switched === "−" ? switched : typeof value === "number" ? (value < 0 ? "−" : "+") : r.operator;
+    if (asPrinted) return { operator, size: fixed(Number(recordSize(r.printed!.quantity, operator)), asPrinted.unit) };
     return { operator, size: r.quantity === null && typeof value !== "number" ? DASH : fixed(Number(recordSize(counted, operator)), (typeof value === "number" ? (summed.unit ?? r.unit) : r.unit)) };
   };
 
   const perGas = (gas: CalcGas, g: CalcLineGas | undefined): Col[] => {
     const sub = GAS_LABEL[gas];
-    return [
+    const cols: Col[] = [
       { key: "activity", head: "Activity data (unit converted)", company: DASH, recomputed: val(g, (x) => `${qty(x.activity.value)} ${x.activity.unit}`), op: "×" },
       { key: "ef", head: "Emission factor", company: DASH, recomputed: val(g, factor), op: "×" },
       { key: "conv", head: "Unit conversion", company: DASH, recomputed: val(g, stepThree), op: "=" },
@@ -76,7 +86,10 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
         result: true,
       },
     ];
+    // Biogenic CO₂ stops at its mass, as in the working: it has no GWP and counts 0.
+    return g?.biogenic ? cols.slice(0, 4).map((col) => (col.key === "mass" ? { ...col, op: undefined } : col)) : cols;
   };
+  const difference = differenceText(totalDifference(extras.reported, line.results?.total_co2e_t), line.results?.total_co2e_t, FIXED);
   const perResult = (gas: CalcGas): Col[] => [
     { key: "mass", head: RESULT_HEADS.mass, company: DASH, recomputed: mass(line.results?.mass_t[gas]) },
     { key: "co2e", head: RESULT_HEADS.co2e, company: DASH, recomputed: co2e(line.results?.gas_co2e_t[gas]), op: "×" },
@@ -95,7 +108,15 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
       ))}
       <CalculationMethod />
 
-      <Section title="Step 1 · Activity data" aside={extras.companyFigures?.button}>
+      <Section
+        title="Step 1 · Activity data"
+        aside={
+          <>
+            {extras.companyFigures?.button}
+            <WorkbookReader />
+          </>
+        }
+      >
         <div className="s1-vw-scroll">
           <table className="s1-sp-t1" aria-label="Step 1 · Activity data">
             <thead>
@@ -142,12 +163,13 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
                 <td>{company ? fixed(company.activity.quantity, company.activity.unit) : extras.notCounted || extras.companySource ? DASH : <Missing />}</td>
                 <td className="s1-sp-plus s1-sp-shade">=</td>
                 <td className="s1-sp-shade is-result">
-                  {amount(total)}
+                  {asPrinted ? fixed(asPrinted.total, asPrinted.unit) : amount(total)}
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+        <WorkbookReadResult />
         {extras.companyFigures?.form}
       </Section>
 
@@ -157,8 +179,8 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             key={i}
             name="Step 2 · Conversion"
             cols={[
-              { key: "a", head: "Activity data", company: DASH, recomputed: own && "activity" in own ? `${qty(own.activity.quantity)} ${own.activity.unit}` : known(summed.quantity) && !nothing ? `${qty(summed.quantity)} ${summed.unit}` : DASH, op: "×" },
-              { key: "f", head: "Unit conversion", company: DASH, recomputed: stepTwo(own), op: "=" },
+              { key: "a", head: "Activity data", company: DASH, recomputed: asPrinted ? `${qty(asPrinted.total)} ${asPrinted.unit}` : own && "activity" in own ? `${qty(own.activity.quantity)} ${own.activity.unit}` : known(summed.quantity) && !nothing ? `${qty(summed.quantity)} ${summed.unit}` : DASH, op: "×" },
+              { key: "f", head: "Unit conversion", company: DASH, recomputed: printedStep ?? stepTwo(own), op: "=" },
               { key: "c", head: "Activity data (unit converted)", company: DASH, recomputed: amount(own?.result), result: true },
             ]}
           />
@@ -173,12 +195,11 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
               <span className="s1-sp-pick__label">Emission factor source</span> {line.step3?.gases[0]?.ef.source ?? DASH}
             </span>
             <span className="s1-sp-pick">
-              <span className="s1-sp-pick__label">GWP set</span> {extras.gwpSet ?? DASH}
+              <span className="s1-sp-pick__label">GWP set</span> {line.gwp_set ? `IPCC ${line.gwp_set.id}` : (extras.gwpSet ?? DASH)}
             </span>
           </>
         }
       >
-        {none}
         {gases.map((gas) => (
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
@@ -208,7 +229,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
         <div className="s1-sp-gas">
           <div className="s1-sp-gas__head">
             <strong>
-              Total mtCO₂e of {line.label} / {line.level2} / {line.scope === "biogenic" ? "Biogenic (outside scopes)" : "Scope 1"}
+              {totalNameOf(line)}
             </strong>
           </div>
           <EquationTable
@@ -216,7 +237,12 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             name="Total"
             cols={[
               ...gases.map((gas, i): Col => ({ key: gas, head: totalHead(gas), company: DASH, recomputed: co2e(line.results?.share_adjusted?.co2e_t[gas]), op: i < gases.length - 1 ? "+" : "=" })),
-              { key: "total", head: RESULT_HEADS.total, company: DASH, recomputed: noFactor.length && !known(line.results?.total_co2e_t) ? NOT_AVAILABLE : co2e(line.results?.total_co2e_t), result: true },
+              { key: "total", head: RESULT_HEADS.total, company: <ReportedTotal reported={extras.reported} />, recomputed: noFactor.length && !known(line.results?.total_co2e_t) ? NOT_AVAILABLE : (
+                <>
+                  {co2e(line.results?.total_co2e_t)}
+                  {difference ? <span className="s1-cp-diff"> ({difference})</span> : null}
+                </>
+              ), result: true },
             ]}
           />
         </div>

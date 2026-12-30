@@ -13,6 +13,7 @@ import pytest
 
 from backend.app.services import calc_line_review as review
 from backend.app.services import ef_source, share_totals
+from backend.app.services import methodology_gate
 from backend.app.services.calc_trace import decisions
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.app.services.methodology_gwp import no_choice
@@ -200,7 +201,7 @@ def test_with_no_gwp_set_accepted_a_gwp_cannot_be_typed_and_one_stored_before_is
     line = line_of(gated(store(), gwp=None, ef=True, events=[typed]), GAS_KC)
     for gas in GASES:
         item = line["trace"]["inputs"][f"gwp.{gas}"]
-        assert item["decidable"] is False and item["why_not"] == decisions.GWP_ELSEWHERE
+        assert item["decidable"] is False and item["why_not"] == methodology_gate.MESSAGES[methodology_gate.GWP]
         assert item["recomputed"]["value"] is None
     [said] = line["decisions"]["not_applied"]
     assert (said["id"], said["reason"]) == ("gwp.CH4", "set_elsewhere")

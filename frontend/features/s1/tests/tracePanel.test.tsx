@@ -1,6 +1,7 @@
 /* @vitest-environment jsdom */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import stationaryTraces from "./fixtures/stationaryPanelTraces.json";
 
 const calls = vi.hoisted(() => ({ fail: false, trace: null as unknown }));
 vi.mock("../../../lib/api", () => ({
@@ -23,6 +24,13 @@ const block = (t: LineTrace, id: string) => t.steps.flatMap((s) => s.blocks).fin
 afterEach(cleanup);
 
 describe("TracePanel", () => {
+  it("draws no biogenic CO₂ row, on any panel", () => {
+    const wood = structuredClone(stationaryTraces.traces.wood) as unknown as LineTrace;
+    render(<TracePanel trace={wood} />);
+    expect(screen.getAllByRole("table").length).toBeGreaterThan(5);
+    expect(screen.queryByText(/Biogenic (CO₂|mass)/)).toBeNull();
+  });
+
   it("prints the server's display name and display unit in place of the label and unit", () => {
     const t = base();
     const co2 = block(t, "emissions.CO2");

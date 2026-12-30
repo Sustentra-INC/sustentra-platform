@@ -3,7 +3,7 @@
  * the state is `useDocumentRecord.ts`, the calls are `recordClient.ts`.
  */
 import type { ReviewValue } from "../types/review";
-import type { DocumentRecord, OtherValueType, RecordAnswer, RecordFields, RecordLocation, RecordPair } from "./recordClient";
+import type { DocumentRecord, OtherValueType, PrintedFigure, RecordAnswer, RecordFields, RecordLocation, RecordPair } from "./recordClient";
 
 export interface FormPair {
   number: string;
@@ -62,8 +62,8 @@ export function newId(prefix: "v" | "r"): string {
 const PLAIN_NUMBER = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
 /** `credit`: the document's own figure is negative, so a minus sign is one too. */
 export const isNumberText = (text: string, credit = false) => PLAIN_NUMBER.test(credit ? text.trim().replace(/^-/, "") : text.trim());
-const toNumber = (text: string) => (isNumberText(text, true) ? Number(text.trim().replace(/,/g, "")) : NaN);
-const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+export const toNumber = (text: string) => (isNumberText(text, true) ? Number(text.trim().replace(/,/g, "")) : NaN);
+export const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 const sameWord = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -157,8 +157,10 @@ export function creditsOf(record: DocumentRecord, readings: ReviewValue[]): Set<
   return out;
 }
 
-function printedPairs(readings: ReviewValue[]): PrintedPair[] {
-  return readings.flatMap((v) => {
+/** `given`: the server's own pairs (`RecordAnswer.printed`), a total of several records among them. They go first. */
+function printedPairs(readings: ReviewValue[], given: PrintedFigure[] = []): PrintedPair[] {
+  const ofRecord = given.map((p) => ({ slot: p.field, value: p.number, unit: p.unit, number: p.printed_number, printedUnit: p.printed_unit ?? "" }));
+  return [...ofRecord, ...readings.flatMap((v) => {
     const slot = SLOT_OF_FIELD[v.methodologyFieldId ?? ""];
     const value = toNumber(v.value);
     if (!slot || v.missing || !Number.isFinite(value)) return [];
@@ -168,7 +170,7 @@ function printedPairs(readings: ReviewValue[]): PrintedPair[] {
     const as = v.asPrinted && !v.asPrinted.converted ? v.asPrinted : null;
     const number = sameNumber(toNumber(raw), value) ? raw : as && Number.isFinite(toNumber(as.value)) ? as.value : grouped(v.value);
     return [{ slot, value, unit: v.unit, number, printedUnit: as?.unit ?? v.unit }];
-  });
+  })];
 }
 
 /** "1975" -> "1,975": a number the document does not print is shown with the thousands commas a reviewer types. */
@@ -204,9 +206,9 @@ function sendPair(slot: string, pair: FormPair, printed: PrintedPair[]): RecordP
 
 const pairSlot = (type: OtherValueType) => (type === "other_value_unit" ? "" : type);
 
-/** `readings`: the values read from the document, for how it prints them. */
-export function toForm(record: DocumentRecord, readings: ReviewValue[], secondInMain?: boolean): RecordForm {
-  const printed = printedPairs(readings);
+/** `readings` and `given` (the answer's `printed`): how the document prints the values. */
+export function toForm(record: DocumentRecord, readings: ReviewValue[], secondInMain?: boolean, given?: PrintedFigure[]): RecordForm {
+  const printed = printedPairs(readings, given);
   return {
     level2: record.fuel ?? "",
     level2Location: record.fuel_location,
@@ -232,8 +234,8 @@ export function toForm(record: DocumentRecord, readings: ReviewValue[], secondIn
   };
 }
 
-export function toRecord(form: RecordForm, fields: RecordFields, readings: ReviewValue[]): DocumentRecord {
-  const printed = printedPairs(readings);
+export function toRecord(form: RecordForm, fields: RecordFields, readings: ReviewValue[], given?: PrintedFigure[]): DocumentRecord {
+  const printed = printedPairs(readings, given);
   const period = form.dateKind === "period";
   return {
     fuel: fields.level2 ? form.level2.trim() || null : null,
@@ -267,8 +269,9 @@ export function toRecord(form: RecordForm, fields: RecordFields, readings: Revie
 
 const blank = (text: string) => !text.trim();
 
-/** The required fields that are empty, named as the server names them (sheet, Required to accept). */
-export function emptyRequired(form: RecordForm, fields: RecordFields): string[] {
+/** The required fields that are empty, named as the server names them (sheet, Required to accept). `given`: the answer's
+ *  `printed`; a heat content the document prints with no unit has the one it is stored with, so its box can stay empty. */
+export function emptyRequired(form: RecordForm, fields: RecordFields, given?: PrintedFigure[]): string[] {
   const out: string[] = [];
   if (fields.level2 && blank(form.level2)) out.push("fuel");
   if (form.dateKind === "period") {
@@ -290,7 +293,7 @@ export function emptyRequired(form: RecordForm, fields: RecordFields): string[] 
     if (HAS_OWN_LABEL.has(o.type) && blank(o.label)) out.push(`${key}.label`);
     if (HAS_UNIT.has(o.type)) {
       if (blank(o.number)) out.push(`${key}.number`);
-      if (blank(o.unit)) out.push(`${key}.unit`);
+      if (blank(o.unit) && !sendPair(pairSlot(o.type), o, given ? printedPairs([], given) : []).unit) out.push(`${key}.unit`);
     } else if (blank(o.value)) out.push(`${key}.value`);
   }
   return out;

@@ -38,13 +38,14 @@ const FIELDS: RecordAnswer["fields"] = {
 const server = {
   record: RECORD as DocumentRecord,
   accepted: null as RecordAnswer["accepted"],
+  byValues: null as RecordAnswer["accepted"],
   version: "1",
   secondInMain: false,
   fields: FIELDS,
   others: [] as number[],
   gap: null as RecordAnswer["quantity_gap"],
   /** Answers the next call of a kind with this instead. */
-  refuse: {} as Partial<Record<"GET" | "PUT" | "accept" | "undo", { status: number; body: unknown } | "offline">>,
+  refuse: {} as Partial<Record<"GET" | "PUT" | "accept" | "undo" | "undoValues", { status: number; body: unknown } | "offline">>,
   calls: [] as string[],
   puts: [] as (DocumentRecord & { version: string })[],
   /** Holds each save until it is let go. */
@@ -53,7 +54,7 @@ const server = {
   most: 0,
 };
 const answer = (): RecordAnswer => ({
-  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields, second_in_main: server.secondInMain,
+  document_id: "d1", record: server.record, accepted: server.accepted, accepted_by_values: server.byValues, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields, second_in_main: server.secondInMain,
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -74,7 +75,7 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   const path = String(input);
   if (path.endsWith("/pages")) return json(200, { pages: 1 });
   if (!/\/record(\/|$)/.test(path)) return json(404, { detail: "Not found." });
-  const kind = path.endsWith("/undo-accept") ? "undo" : path.endsWith("/accept") ? "accept" : ((init?.method ?? "GET") as "GET" | "PUT");
+  const kind = path.endsWith("/undo-value-accepts") ? "undoValues" : path.endsWith("/undo-accept") ? "undo" : path.endsWith("/accept") ? "accept" : ((init?.method ?? "GET") as "GET" | "PUT");
   server.calls.push(kind);
   const refuse = server.refuse[kind];
   if (refuse) delete server.refuse[kind];
@@ -90,6 +91,7 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   }
   if (kind === "accept") server.accepted = { by: "Casey Quinn", at: "2026-12-27T14:41:00" };
   if (kind === "undo") server.accepted = null;
+  if (kind === "undoValues") server.byValues = null;
   return json(200, answer());
 }
 
@@ -150,7 +152,7 @@ const ready = () => screen.findByRole("textbox", { name: "Fuel quantity" });
 const saved = (n = 1) => waitFor(() => expect(server.puts.length).toBeGreaterThanOrEqual(n), { timeout: 3000 });
 
 beforeEach(() => {
-  Object.assign(server, { record: RECORD, accepted: null, version: "1", secondInMain: false, fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
+  Object.assign(server, { record: RECORD, accepted: null, byValues: null, version: "1", secondInMain: false, fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
   guard.current = null;
   clearKeptEdits();
   vi.stubGlobal("fetch", vi.fn(serve));
@@ -242,6 +244,17 @@ describe("the record card (PRO-101, PRO-103)", () => {
     server.accepted = { by: "Jordan Dale", initials: "JAD", at: "2026-12-27T15:00:00" };
     await openPanel();
     expect(await screen.findByText(/^Accepted by JAD · /)).toBeInTheDocument();
+  });
+
+  it("shows a record accepted through its values alone as accepted, and Undo accept takes those back", async () => {
+    server.byValues = { by: "Casey Quinn", at: "2026-12-10T14:41:00" };
+    await openPanel();
+    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    press("Undo accept");
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeInTheDocument();
+    expect(server.calls).toContain("undoValues");
+    expect(server.calls).not.toContain("undo");
   });
 
   it("Undo accept leaves a newer Accept the page has not seen, and says the document changed", async () => {

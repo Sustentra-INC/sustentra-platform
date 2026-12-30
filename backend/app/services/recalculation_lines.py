@@ -43,8 +43,9 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
 from backend.app.services import category_lock
-from backend.app.services import ef_source, line_plan, line_shares, scope2_source, vehicle_data
+from backend.app.services import ef_source, line_gwp, line_plan, line_shares, scope2_source, vehicle_data
 from backend.app.services import emissions_calculator as calc
+from backend.app.services import printed_values
 from backend.app.services.calc_line_review import with_decisions
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -419,6 +420,7 @@ class _Builder:
         self._as_stored = False  # PRO-128: the line is being worked as staging would (``_as_before``)
         self._plain: list[tuple[dict[str, Any], dict[str, Any]]] | None = None  # ``_without_heat_content`` is at work
         self._forced_source: dict[str, str | None] = {}  # a decision POST's pick, worked in the run that checks it
+        self._forced_gwp: dict[str, str | None] = {}  # the same for its GWP set
         self.setup_facilities: dict[str, dict[str, Any]] = {}  # Setup facility by anchor id (electricity's ZIP code)
         self.ref = self._base_ref = ref  # ``ref`` is the line's source view while a line other than stationary is made
         self.ledger = ledger
@@ -426,6 +428,7 @@ class _Builder:
         self.tolerance = tolerance
         self.open_sources = open_sources
         self.gwp = {gas: self._gwp(gas) for gas in calc.GASES}
+        self.default_gwp_set = inputs.gwp_set  # Methodology's; ``inputs.gwp_set`` is the line's while a line is made
         self.needs_input: list[dict[str, Any]] = []
         self.parts: dict[int, list[tuple[tuple[str, ...], dict[str, float], float]]] = {}
         self.sources: dict[int, str] = {}
@@ -492,6 +495,16 @@ class _Builder:
         """(source, flag, why) the line is calculated on: ``NO_SOURCE`` with why when it has none."""
 
         return ef_source.line_source(self.inputs.ef_choice, bucket.family, self.line_pin(bucket))
+
+    def gwp_pin(self, bucket: _Bucket) -> str | None:
+        """The GWP set a reviewer picked on a stationary line (``line_gwp``); none while Methodology has none accepted."""
+
+        key = bucket.line.key if bucket.line is not None else None
+        if key is None or bucket.family != "stationary" or self.default_gwp_set is None:
+            return None
+        if key in self._forced_gwp:
+            return self._forced_gwp[key]
+        return line_gwp.line_override(self.line_decisions.get(key))
 
     def _source_shown(self, bucket: _Bucket) -> dict[str, Any]:
         """The line's ``ef_source``: what it is calculated on, what it would follow with no pick, and why it has none."""
@@ -678,9 +691,20 @@ class _Builder:
 
     def assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         """One line. A line other than stationary reads its factors from its own source (a stationary line's source
-        goes on the calculator's items: ``run_sub``)."""
+        goes on the calculator's items: ``run_sub``), and is worked on its own GWP set."""
 
-        if bucket.family not in ef_source.FAMILY_TABLE or bucket.family == "stationary":
+        if bucket.family == "stationary":
+            held, gwp = self.inputs, self.gwp
+            own = self.gwp_pin(bucket) or self.default_gwp_set
+            if own == held.gwp_set:
+                return self._assemble(bucket, share_pct)
+            self.inputs = replace(held, gwp_set=own)
+            self.gwp = {gas: self._gwp(gas) for gas in calc.GASES}
+            try:
+                return self._assemble(bucket, share_pct)
+            finally:
+                self.inputs, self.gwp = held, gwp
+        if bucket.family not in ef_source.FAMILY_TABLE:
             return self._assemble(bucket, share_pct)
         base = self.ref
         self.ref = scope2_source.view(self._base_ref, self.line_source(bucket)[0])
@@ -870,6 +894,8 @@ class _Builder:
         out["flags"] = sorted(flags | set(out["flags"]))
         if family == "stationary":  # BE-11e: the source the line is calculated on, and why it could not be
             out["ef_source"] = {**self._source_shown(bucket), **({"issue": issue} if issue is not None else {})}
+            if (own_set := self.gwp_pin(bucket)) is not None:  # only on a line with a set of its own
+                out["gwp_set"] = {"id": own_set, "scope_default": self.default_gwp_set, "chosen_by": "reviewer"}
         elif family in ef_source.FAMILY_TABLE and (
                 self.line_source(bucket)[2] or self.line_pin(bucket) is not None):
             out["ef_source"] = self._source_shown(bucket)
@@ -941,6 +967,11 @@ class _Builder:
                     before = self.line_source(bucket)[0]
                     self._forced_source[line.key] = ef_source.line_override({self.proposal.stream: made})
                     if self.line_source(bucket)[0] != before:
+                        return self.assemble(bucket, float(out["consolidated_share_pct"]))
+                if family == "stationary" and self.proposal.stream == line_gwp.STREAM and line.key not in self._forced_gwp:
+                    worked = self.gwp_pin(bucket)  # a set pick moves every gas of the line: worked again on it
+                    self._forced_gwp[line.key] = line_gwp.line_override({self.proposal.stream: made})
+                    if self.gwp_pin(bucket) != worked:
                         return self.assemble(bucket, float(out["consolidated_share_pct"]))
         subs = self._part_subs(family, bucket) if line is not None else []
         if records:
@@ -1667,6 +1698,7 @@ class _Builder:
                                     "hhv": self.line_hhv(bucket, run, effective),
                                     **({"message": why} if why else {}),
                                     **({"issue": shown["issue"]} if shown.get("issue") else {})}
+            context["gwp_set"] = {"default": self.default_gwp_set, "effective": self.inputs.gwp_set}
             if heat is not None:
                 context["heat_run"] = heat
             context["other_parts"] = tuple(sub for sub in dict.fromkeys(c.sub for c in bucket.contribs) if sub != run)
@@ -1775,6 +1807,10 @@ class _Builder:
                 # dates for the Evidence flag.
                 "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
                 "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
+            as_read = field_.printed
+            if as_read is not None and as_read.unit == c.unit and printed_values.same(as_read.value, c.quantity) \
+                    and c.counted == c.quantity:  # PRO-161: shown beside the figures, read by no calculation
+                rows[-1]["printed"] = {"quantity": float(as_read.amount), "unit": as_read.printed_unit}
         return {"rows": rows, "total": {"quantity": total, "unit": total_unit}, "runs": runs}
 
     @staticmethod

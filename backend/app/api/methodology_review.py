@@ -68,7 +68,8 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
-from backend.app.services import calculation_lines, facility_choices, facility_list, facility_tables
+from backend.app.services import calculation_lines, facility_choices, facility_list, facility_tables, facility_undo
+from backend.app.services import calc_line_review as line_store
 from backend.app.services.engagement_recalculation_service import validate_facilities
 from backend.app.services import methodology_issues as issues
 from backend.app.services.company_column import column as company_column
@@ -208,6 +209,8 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
         # several sources in one row: no single database name, so the company's words are shown
         named = ef_source.sources_of_row(issues.current_value(record)).taken
         out["database_name"] = ef_source.label_of(named[0]) if len(named) == 1 else None
+        # what the calculation reads the row as: the editor shows it as selected while the value stores none
+        out["database_sources"] = [{"id": i, "name": ef_source.label_of(i)} for i in named]
     return out
 
 
@@ -599,7 +602,8 @@ async def get_methodology_review(
         "catalog": catalog,
         "groups": [{"group": g, "label": label} for g, label in rules.GROUPS],
         # the page's boxes in the sheet's order; each says which fields it holds and whether it is shown
-        "boxes": rules.page_boxes(stored),
+        "boxes": [{**b, "version": box_rules.version(b["box"], stored, engagement.get("settings"))}
+                  for b in rules.page_boxes(stored)],
         # live notes on a section the page no longer has (the old combined Scope 2): counts only, never text
         "unplaced_notes": await _unplaced_notes(db, engagement),
         "row_groups": list(rules.ROW_GROUPS),
@@ -749,22 +753,13 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: 
     return out
 
 
-@router.post("/engagements/{engagement_id}/methodology-review/facility-shares/accept", response_model=dict[str, Any])
-async def accept_facility_shares(
-    request: Request,
-    body: FacilityAcceptBody | None = None,
-    user: CurrentUser = Depends(s1_writer),
-    engagement: dict[str, Any] = Depends(require_open_engagement),
-    db: AsyncSession = Depends(get_db_session, scope="function"),
-) -> dict[str, Any]:
-    """The one Accept of the facility list in the Organizational boundary box. ``body.facilities`` is the list the page
-    shows; it is refused when the stored one is not the same. While the company's list (read from its documents) waits, it
-    takes over ``settings.facilities`` as the reviewer left it (PRO-121); then the list and its shares are recorded as they
-    stand under the accepted approach (``settings.facilityShares``, PRO-20). Audited."""
+async def _accept_list(db: AsyncSession, request: Request, user: CurrentUser, engagement: dict[str, Any],
+                       locked: dict[str, Any], body: FacilityAcceptBody | None, at: str) -> dict[str, Any]:
+    """The facility list's Accept on the locked engagement, made at ``at``: its own button and the Organizational
+    boundary box's Accept both write through here. Everything is checked before anything is written."""
 
-    with _busy():
-        locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
     settings = dict(locked.get("settings") or {})
+    found = dict(settings)
     stored = await _all_records(db, engagement)
     suggestion = await _suggested_facilities(db, locked, await _loaded(db, locked, user), stored)
     pending = facility_list.state_of(suggestion, settings) == "pending"
@@ -787,13 +782,16 @@ async def accept_facility_shares(
                 "code": "facility_share_not_allowed",
                 "message": f"{facility.get('name')}: {entered:g}% is not a share under {approach}."})
     try:
-        record = consolidation_basis.accept_record(approach, settings, str(user.id), stamp(_now()), basis)
+        record = consolidation_basis.accept_record(approach, settings, str(user.id), at, basis)
     except consolidation_basis.AcceptRefused as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
-    settings[consolidation_basis.ACCEPTED_KEY] = record
+    before = settings.get(consolidation_basis.ACCEPTED_KEY)
+    if before:  # one step back, for Undo accept
+        record = {**record, "previous": {k: v for k, v in before.items() if k != "previous"}}
     # A share chosen under another control approach ends here: back under it, the facility is at 100 until one is chosen again.
     settings["facilities"] = [{k: v for k, v in f.items() if k != "controlShare" or (v or {}).get("approach") == approach}
                               for f in settings.get("facilities") or []]
+    settings[consolidation_basis.ACCEPTED_KEY] = {**record, "changed": facility_undo.changes(found, settings)}
     row = await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await write_audit_event(
         db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
@@ -808,6 +806,24 @@ async def accept_facility_shares(
             "recalculation": settings.get("recalculation") or {},  # its inputs by facility follow the list
             # the engagement this leaves: the page's next save of the box is made from it (``facility_list.merge_save``)
             "facilities_rev": facility_list.rev_of(row.get("settings")), "updated_at": row["updated_at"].isoformat()}
+
+
+@router.post("/engagements/{engagement_id}/methodology-review/facility-shares/accept", response_model=dict[str, Any])
+async def accept_facility_shares(
+    request: Request,
+    body: FacilityAcceptBody | None = None,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """The one Accept of the facility list in the Organizational boundary box. ``body.facilities`` is the list the page
+    shows; it is refused when the stored one is not the same. While the company's list (read from its documents) waits, it
+    takes over ``settings.facilities`` as the reviewer left it (PRO-121); then the list and its shares are recorded as they
+    stand under the accepted approach (``settings.facilityShares``, PRO-20). Audited."""
+
+    with _busy():
+        locked = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
+    return await _accept_list(db, request, user, engagement, locked, body, stamp(_now()))
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/{field_id}/edit", response_model=dict[str, Any])
@@ -913,6 +929,7 @@ async def _locked_box(db: AsyncSession, engagement: dict[str, Any], box: str) ->
 async def accept_box(
     box: str,
     request: Request,
+    body: FacilityAcceptBody | None = None,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
@@ -925,18 +942,26 @@ async def accept_box(
     others. 409 (with the same
     ``skipped``) when nothing could be accepted, and 409 ``box_has_open_issues`` (with the ``lines`` that have one) while any
     line of the box has an open issue; nothing is accepted then. One audit event ``methodology_box_accepted`` with the box, the count
-    and the field ids (never a value)."""
+    and the field ids (never a value).
+
+    The Organizational boundary box also holds the facility list: sent with the list the page shows (``facilities``), the
+    Accept covers the list too while it waits, at the same moment. A list that is refused leaves the fields accepted and
+    is said in ``list_refused``; with nothing else to accept, its refusal is the answer."""
 
     _box_or_404(box)
     now, actor = _now(), actor_of(user)
+    with_list = box == "boundary" and body is not None and body.facilities is not None
     with _busy():
+        if with_list:  # before any row, as the list's own Accept does
+            engagement = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
         stored = await _locked_box(db, engagement, box)
         facts = await _facts(db, engagement)
         blocking = box_rules.open_issue_lines(box, stored, facts)
         if blocking:  # a line with an open issue stops the whole box (Claire, 9 Dec)
             raise HTTPException(status_code=409, detail=box_rules.box_issue_detail(box, blocking))
         accepted, skipped = box_rules.plan_accept(box, stored, actor, now, rules.period_end_year(engagement))
-        if not accepted:
+        list_waits = with_list and (await _list_state(db, user, engagement, stored))[0] != "accepted"
+        if not accepted and not list_waits:
             hidden = not rules.box_shown(box, stored)
             label = rules.BOX_LABELS[box]
             raise HTTPException(status_code=409, detail={
@@ -944,9 +969,94 @@ async def accept_box(
                 "message": f"Nothing in '{label}' is waiting to be accepted.", "box": box, "skipped": skipped})
         for field_id, record in accepted:  # one transaction: a failure here rolls every one of them back
             await _save(db, engagement, field_id, record, user)
+    shares, list_refused = None, None
+    if list_waits:
+        try:
+            shares = await _accept_list(db, request, user, engagement, engagement, body, stamp(now))
+        except HTTPException as exc:
+            if not accepted:
+                raise
+            list_refused = exc.detail["message"] if isinstance(exc.detail, dict) else str(exc.detail)
+    if accepted or shares:
+        await write_audit_event(
+            db,
+            "methodology_box_accepted",
+            org_id=engagement["org_id"],
+            actor_user_id=user.id,
+            actor_role=user.role,
+            target_type="engagement",
+            target_id=str(engagement["id"]),
+            request_id=getattr(request.state, "request_id", None),
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            # ids and a count only: never a value, quote or reason. ``at`` is the time written on every field event.
+            metadata={"box": box, "count": len(accepted) + bool(shares), "field_ids": [i for i, _ in accepted], "at": stamp(now)},
+        )
+    saved = {i: r for i, r in accepted}
+    return {"box": box, "label": rules.BOX_LABELS[box], "accepted": list(saved), "skipped": skipped,
+            "facility_shares": shares, "list_refused": list_refused,
+            "fields": [_with_issue(_public(r), r, facts, {**stored, **saved}) for r in saved.values()]}
+
+
+async def _list_state(db: AsyncSession, user: CurrentUser, engagement: dict[str, Any],
+                      stored: dict[str, dict[str, Any]]) -> tuple[str, str | None]:
+    """The facility list as the box shows it: ``accepted``, ``pending`` (a company list or an edit waits) or ``none``
+    (no facility), and when the Accept in force was made."""
+
+    settings = engagement.get("settings") or {}
+    suggestion = await _suggested_facilities(db, engagement, await _loaded(db, engagement, user), stored)
+    if facility_list.state_of(suggestion, settings) == "pending":
+        return "pending", None
+    if not settings.get("facilities"):
+        return "none", None
+    view = await _facility_shares(db, engagement, stored, suggestion)
+    return ("accepted", str(view["accepted_at"])) if view["state"] == "accepted" else ("pending", None)
+
+
+class UndoBody(_Body):
+    version: str
+
+
+@router.post("/engagements/{engagement_id}/methodology-review/boxes/{box}/undo-accept", response_model=dict[str, Any])
+async def undo_accept_box(
+    box: str,
+    body: UndoBody,
+    request: Request,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """"Undo accept" on a whole box (PRO-159): every field of its latest Accept goes back to what it was just before it,
+    values kept, and with it the facility list's Accept when that was part of it. ``version`` is the box's as the page
+    read it: 409 ``busy_try_again`` when somebody changed the box since. 409 ``not_accepted`` when nothing is accepted.
+    One audit event ``methodology_box_accept_undone``."""
+
+    _box_or_404(box)
+    now = _now()
+    with _busy():
+        if box == "boundary":
+            engagement = await engagement_service.lock_engagement(db, str(engagement["id"])) or engagement
+        stored = await _locked_box(db, engagement, box)
+        settings = dict(engagement.get("settings") or {})
+        if body.version != box_rules.version(box, stored, settings):
+            raise HTTPException(status_code=409, detail=box_rules.busy_detail())
+        list_at = (await _list_state(db, user, engagement, stored))[1] if box == "boundary" else None
+        undone, undo_list = box_rules.plan_undo(box, stored, list_at)
+        if not undone and not undo_list:
+            raise HTTPException(status_code=409, detail={
+                "code": "not_accepted", "message": f"Nothing in '{rules.BOX_LABELS[box]}' is accepted.", "box": box})
+        for field_id, record in undone:  # one transaction
+            await _save(db, engagement, field_id, record, user)
+        if undo_list:
+            record = settings.pop(consolidation_basis.ACCEPTED_KEY)
+            settings = facility_undo.restore(settings, record.get("changed"))
+            before = record.get("previous")
+            if before:
+                settings[consolidation_basis.ACCEPTED_KEY] = before
+            await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await write_audit_event(
         db,
-        "methodology_box_accepted",
+        box_rules.BOX_UNDONE_EVENT,
         org_id=engagement["org_id"],
         actor_user_id=user.id,
         actor_role=user.role,
@@ -955,12 +1065,9 @@ async def accept_box(
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
-        # ids and a count only: never a value, quote or reason. ``at`` is the time written on every field event.
-        metadata={"box": box, "count": len(accepted), "field_ids": [i for i, _ in accepted], "at": stamp(now)},
+        metadata={"box": box, "count": len(undone) + undo_list, "field_ids": [i for i, _ in undone], "at": stamp(now)},
     )
-    saved = {i: r for i, r in accepted}
-    return {"box": box, "label": rules.BOX_LABELS[box], "accepted": list(saved), "skipped": skipped,
-            "fields": [_with_issue(_public(r), r, facts, {**stored, **saved}) for r in saved.values()]}
+    return {"box": box, "label": rules.BOX_LABELS[box], "undone": [i for i, _ in undone]}
 
 
 @router.get("/engagements/{engagement_id}/methodology-review/boxes/{box}/history", response_model=dict[str, Any])

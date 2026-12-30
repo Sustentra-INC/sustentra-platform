@@ -8,6 +8,7 @@ import { formatStampTime, stampInitials } from "./stamp";
 import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm } from "./recordForm";
 import type { AddValueOption, RecordAnswer, RecordFields } from "./recordClient";
 import { addable } from "./selection";
+import { standardUnit, suggestedUnit, type UnitKind } from "./unitWords";
 import { FieldNotes, ReferenceNotes, TopNotes } from "./notes";
 import type { DocumentRecordState, RecordNotice } from "./useDocumentRecord";
 
@@ -393,8 +394,11 @@ function Field({ name, label, labelBox, selected, children, onDelete, deleteLabe
   );
 }
 
-/** Number and unit, side by side. */
-function PairBoxes({ name, label, pair, state, readOnly, onSelect, onChange }: {
+/** Number and unit, side by side. A unit typed another way ("mmbtu") is offered in its standard spelling, and reads so once
+ *  the cursor leaves it, as a date does. One nobody typed stays as the document has it. */
+function PairBoxes({ name, label, pair, state, readOnly, unitKind, onSelect, onChange }: {
+  /** Absent: the unit is free text ("Other (value + unit)"). */
+  unitKind?: UnitKind;
   name: string;
   label: string;
   pair: FormPair;
@@ -403,12 +407,29 @@ function PairBoxes({ name, label, pair, state, readOnly, onSelect, onChange }: {
   onSelect: () => void;
   onChange: (patch: Partial<FormPair>, key: string) => void;
 }) {
+  const [typing, setTyping] = useState(false);
+  const units = state.answer?.fields.units;
+  const offered = typing && unitKind ? suggestedUnit(units, unitKind, pair.unit) : null;
+  const put = (unit: string | null) => {
+    setTyping(false);
+    if (unit && unit !== pair.unit) onChange({ unit }, `${name}.unit`);
+  };
   return (
     <div className="s1-dp-pair">
       <Box id={`${name}.number`} label={label} value={pair.number} state={state} readOnly={readOnly} onFocus={onSelect} className="s1-dp-boxwrap--number"
         onChange={(number) => onChange({ number }, `${name}.number`)} />
       <Box id={`${name}.unit`} label={`${label} unit`} value={pair.unit} state={state} readOnly={readOnly} maxLength={LIMITS.unit} onFocus={onSelect} className="s1-dp-boxwrap--unit"
-        onChange={(unit) => onChange({ unit }, `${name}.unit`)} />
+        onBlur={() => typing && put(unitKind ? standardUnit(units, unitKind, pair.unit) : null)}
+        onChange={(unit) => {
+          setTyping(true);
+          onChange({ unit }, `${name}.unit`);
+        }} />
+      {offered ? (
+        // The press keeps the cursor in the box, so leaving it does not take the button away first.
+        <button className="s1-linklike s1-dp-pair__offer" type="button" aria-label={`Use ${offered}`} onMouseDown={(e) => e.preventDefault()} onClick={() => put(offered)}>
+          {offered}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -430,7 +451,7 @@ function PairField({ name, label, pair, selected, onDelete, note, ...rest }: {
     <Field name={name} label={label} selected={selected} onDelete={rest.readOnly ? undefined : onDelete}>
       {() => (
         <>
-          <PairBoxes name={name} label={label} pair={pair} {...rest} />
+          <PairBoxes name={name} label={label} pair={pair} unitKind="quantity" {...rest} />
           {note ? <div className="s1-dp-notes s1-muted">{note}</div> : null}
         </>
       )}
@@ -457,7 +478,7 @@ function OtherField({ other: o, state, readOnly, selected, onSelect, onDelete }:
       ) : undefined}>
       {() =>
         HAS_UNIT.has(o.type) ? (
-          <PairBoxes name={name} label={label} pair={o} state={state} readOnly={readOnly} onSelect={onSelect} onChange={set} />
+          <PairBoxes name={name} label={label} pair={o} unitKind={o.type === "heat_content" ? "heat_content" : undefined} state={state} readOnly={readOnly} onSelect={onSelect} onChange={set} />
         ) : (
           <Box id={`${name}.value`} label={label} value={o.value} state={state} readOnly={readOnly} maxLength={LIMITS.text} onFocus={onSelect}
             onChange={(value) => set({ value }, `${name}.value`)} />

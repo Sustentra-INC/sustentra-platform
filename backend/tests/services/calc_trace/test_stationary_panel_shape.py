@@ -197,9 +197,9 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
     # only the calculation method is a Methodology decision; the equation of a gas is a per-line choice
     assert {c["id"]: c.get("depends_on") for c in trace["choices"]} == {
         "method": ["method"], "equation:CO2": None, "equation:CH4": None, "equation:N2O": None,
-        "ef_source": ["ef_source"], "unit_conversion": None}  # E9: marked also while the source is the default
+        "ef_source": ["ef_source"], "gwp_set": ["gwp_set"], "unit_conversion": None}  # E9: marked also while the source is the default
     assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source",
-                                              "unit_conversion"}
+                                              "gwp_set", "unit_conversion"}
     jsonschema.validate(trace, SCHEMA)
 
 

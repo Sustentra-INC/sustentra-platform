@@ -56,6 +56,12 @@ async function basisLines(result: Recalculation): Promise<string[]> {
 vi.setConfig({ testTimeout: 30_000 });
 
 describe("basis of evidence on Output", () => {
+  it("heads the page with its title alone, no line under it", async () => {
+    renderOutput(RESULT);
+    const heading = await screen.findByRole("heading", { name: "Findings and conclusions" });
+    expect(heading.parentElement?.textContent).toBe("Findings and conclusions");
+  });
+
   it("counts fully reviewed documents, then the ones with values awaiting review", async () => {
     // 4 documents read: 1 fully reviewed; a partly reviewed CSV and two scans still have values awaiting review.
     const lines = await basisLines({
