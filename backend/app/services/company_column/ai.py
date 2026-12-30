@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Sequence

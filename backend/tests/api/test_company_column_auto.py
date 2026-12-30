@@ -268,3 +268,23 @@ def test_a_total_the_new_read_gives_elsewhere_can_be_accepted_again(act_as, comp
         again = client.post(f"{BASE}/values/activity.total", json=body)
         assert again.status_code == 200, again.text
         assert shown(client)["activity.total"]["status"] == "accepted"
+
+
+def test_a_workbook_moved_to_summary_documents_is_read(act_as, company: Rows, background: Background,  # noqa: ANN001, F811
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its type stays a fuel record: the move is what says it is the company's workbook."""
+
+    from backend.app.api import evidence_tree
+
+    async def decisions(db: Any, engagement: Any) -> dict[str, dict[str, Any]]:
+        return {"WB-1": {"placements": [{"from": "supporting:unassigned", "to": "block:summary"}]}}
+
+    act_as("org_member", ORG_A)
+    monkeypatch.setattr(company_api.documents_api, "latest_pipeline_runs",
+                        lambda engagement_id: {"WB-1": {"canonical_type_id": "CT-S1-FUELQTY"}})
+    monkeypatch.setattr(evidence_tree, "document_decisions", decisions)
+    monkeypatch.setattr(company_api, "_reads_as_workbook", lambda document_id, user: True)
+    with TestClient(app) as client:
+        client.get(RECALCULATION)
+        background.run()
+    assert {e["target_id"] for e in company.events} == {"located"}

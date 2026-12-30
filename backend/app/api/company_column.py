@@ -21,9 +21,10 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 
 import uuid
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -41,7 +42,8 @@ from backend.app.core.db import get_db_session
 from backend.app.services import calc_line_review as line_store
 from backend.app.services import category_lock, reported_totals
 from backend.app.services.audit_log import write_audit_event
-from backend.app.services.calculation_lines import LINE_KEY
+from backend.app.services.calculation_lines import ALL_PLACES, BLOCK_SUMMARY, LINE_KEY
+from backend.app.services.classification_service import ClassificationService
 from backend.app.services.company_column import column, locate as locator, panel, periods, values as cv
 from backend.app.services.company_column.ai import AiLocator
 from backend.app.services.company_column.rules import LineRef
@@ -238,12 +240,56 @@ def _states(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return column.by_line(events)
 
 
-def _inventory_workbooks(engagement_id: str) -> list[str]:
-    """The ids of the documents last read as the company's inventory workbook: what Read workbook starts on."""
+def _inventory_workbooks(engagement_id: str, decisions: Mapping[str, Any], user: CurrentUser) -> list[str]:
+    """The ids of the company's inventory workbooks, what Read workbook starts on: the Excel files last read as one,
+    and those a person moved to Summary documents and workbook that read as one (the way a wrong type is put right).
+    A document that is not Excel is never one, whatever its type says."""
 
     runs = documents_api.latest_pipeline_runs(engagement_id)
-    return sorted(document_id for document_id, run in runs.items()
-                  if run.get("canonical_type_id") == reported_totals.WORKBOOK_TYPE_ID)
+    typed = {document_id for document_id, run in runs.items()
+             if run.get("canonical_type_id") == reported_totals.WORKBOOK_TYPE_ID}
+    if typed:
+        uploads = documents_api.current_upload_service()
+        typed -= {str(d["document_id"]) for d in (uploads.list_documents(engagement_id) if uploads else [])
+                  if ParserService.parser_kind(Path(str(d.get("file_name") or "")), d.get("mime_type"))
+                  not in WORKBOOK_KINDS}
+    moved = {document_id for document_id, decision in decisions.items()
+             if document_id not in typed and _moved_to_summary(decision) and _reads_as_workbook(document_id, user)}
+    return sorted(typed | moved)
+
+
+def _moved_to_summary(decision: Mapping[str, Any] | None) -> bool:
+    """Whether a person's moves put the document, or a part of it, in Summary documents and workbook."""
+
+    inside = False
+    for move in (decision or {}).get("placements") or []:
+        if isinstance(move, Mapping):
+            if move.get("to") == BLOCK_SUMMARY:
+                inside = True
+            elif move.get("from") in (BLOCK_SUMMARY, ALL_PLACES):
+                inside = False
+    return inside
+
+
+_SHAPES: dict[str, bool] = {}  # by document id: a stored file never changes
+
+
+def _reads_as_workbook(document_id: str, user: CurrentUser) -> bool:
+    """Whether the stored file is Excel and reads as a company's inventory workbook, as the classifier tells one."""
+
+    try:
+        document, path = documents_api._stored_file(document_id, user)
+        if document_id not in _SHAPES:
+            if len(_SHAPES) >= 512:
+                _SHAPES.clear()
+            mime_type = document.get("mime_type")
+            _SHAPES[document_id] = (
+                ParserService.parser_kind(path, mime_type) in WORKBOOK_KINDS
+                and ClassificationService._reads_as_inventory_workbook(
+                    ParserService().parse_document(path, document_id, "company-workbook-shape", mime_type)))
+    except Exception:  # noqa: BLE001 - gone, not to be opened or unreadable: not a workbook
+        return False
+    return _SHAPES[document_id]
 
 
 @router.get("/engagements/{engagement_id}/company-workbook", response_model=dict[str, Any])
@@ -254,6 +300,8 @@ async def get_company_values(
 ) -> dict[str, Any]:
     """Every company value: per stationary line (compared with the line's recomputed working) and engagement-wide
     (compared with the stationary category and Scope 1 totals)."""
+
+    from backend.app.api import evidence_tree  # imports this module's neighbours, so not at the top
 
     engagement = await _visible(db, engagement_id, user)
     result = await recalculation_api.traced_recalculation(db, engagement, user)
@@ -268,7 +316,8 @@ async def get_company_values(
                                                               tolerance, levels=(cv.LINE,)))
     located = (shared or {}).get("located") or {}
     return {"document_id": located.get("document_id"), "located_at": located.get("located_at"), "lines": lines,
-            "inventory_workbooks": await run_in_threadpool(_inventory_workbooks, engagement_id),
+            "inventory_workbooks": await run_in_threadpool(
+                _inventory_workbooks, engagement_id, await evidence_tree.document_decisions(db, engagement), user),
             "engagement": column.company_values(None, shared, None, tolerance, levels=(cv.ENGAGEMENT,),
                                                 totals=column.engagement_totals(result))}
 

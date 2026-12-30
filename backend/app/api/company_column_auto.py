@@ -58,7 +58,7 @@ _running: set[str] = set()
 
 
 async def notice(engagement: Mapping[str, Any], user: CurrentUser, result: Mapping[str, Any],
-                 set_aside: Collection[str]) -> None:
+                 set_aside: Collection[str], decisions: Mapping[str, Any]) -> None:
     """Start the read when the engagement has stationary lines and an inventory workbook. Never raises."""
 
     from backend.app.api import company_column, methodology_review
@@ -71,7 +71,7 @@ async def notice(engagement: Mapping[str, Any], user: CurrentUser, result: Mappi
         if not lines:
             return
         engagement_id = str(engagement["id"])
-        found = await run_in_threadpool(company_column._inventory_workbooks, engagement_id)
+        found = await run_in_threadpool(company_column._inventory_workbooks, engagement_id, decisions, user)
         workbooks = tuple(d for d in found if d not in set_aside)
         if not workbooks:
             return

@@ -137,7 +137,7 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
     if keep and line_decisions == LOAD:  # worked out afresh, so something changed: the workbook may be due a read
         from backend.app.api import company_column_auto
 
-        await company_column_auto.notice(engagement, user, result, aside)
+        await company_column_auto.notice(engagement, user, result, aside, decisions)
     return result
 
 

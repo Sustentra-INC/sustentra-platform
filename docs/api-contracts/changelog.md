@@ -1,5 +1,13 @@
 # Changelog
 
+## Company workbook: a moved file counts, and a company-wide line's one facility (30 Dec 2026)
+
+No migration, no new route or field, no new wording.
+
+- `inventory_workbooks` (and the automatic read) take only Excel files. A document of another kind typed `CT-GHG-WORKBOOK` (a management plan) is not listed and no longer makes the choice ambiguous.
+- They also take an Excel file a person moved to "Summary documents and workbook" whose content reads as an inventory workbook, whatever type it was read as. Its type does not change.
+- A company-wide line (`...:company`) reads the workbook's one facility for its fuel, where the workbook lists exactly one and no other line has that fuel. With several facilities it stays empty, and Sustentra's AI may not take a single facility's row for it.
+
 ## A company total a reviewer took stays unless the workbook now says otherwise (30 Dec 2026)
 
 - An accepted total stops counting only when the latest read of its workbook refuses its row as one about vehicles (`refused` on the located record) and does not give the same figure. Another figure read elsewhere takes nothing away. A typed figure is never superseded.

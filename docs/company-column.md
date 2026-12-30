@@ -138,6 +138,16 @@ workbook, so what a read with Sustentra's AI found stays, and only suggestions, 
 rejected stays. Not on an archived engagement, a locked category, or where the organization switched the automatic
 reading of summary documents off. The button stays, and still asks Sustentra's AI for what the rules left empty.
 
+**Which documents are the inventory workbook.** Excel files only: those last read as `CT-GHG-WORKBOOK`, and those a
+person moved to "Summary documents and workbook" that read as one (three or more sheets, one an inventory summary). The
+second is how a workbook set to the wrong type is put right: move **every** row of the file there. Its records from the
+wrong read stop counting (Block 1 is reference only); they and the decisions on them are kept.
+
+**Company-wide line.** Rows that say "Company-wide" are read as before. Where no other line has the fuel and the
+workbook's Facility column names exactly one facility for that fuel on non-vehicle rows (every tab read), the line reads
+that facility's rows too, and the suggestion shows the row it came from. With several facilities nothing is read: never
+a sum, never one of them.
+
 ## 3. Verification at confirm time
 
 When a reviewer confirms a value, or links one by hand, the cell is read again with the reader that opens the workbook

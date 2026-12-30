@@ -2060,14 +2060,17 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
             located.refuses = _refusing(located.refuses, again.refuses, line.key)
         elif len(sites) > 1:
             theirs = {place for _, rows in sites.values() for place in rows}
-            located.refuses = _refusing(located.refuses, lambda _k, _v, sheet, row, them=theirs: (sheet, row) in them,
-                                        line.key)
+            located.refuses = _refusing(located.refuses, _on_rows(theirs), line.key)
     return located
 
 
 def _refusing(before: Callable[[str, str, str, int], bool], mine: Callable[[str, str, str, int], bool],
               key: str) -> Callable[[str, str, str, int], bool]:
     return lambda k, v, sheet, row: (mine if k == key else before)(k, v, sheet, row)
+
+
+def _on_rows(places: set[tuple[str, int]]) -> Callable[[str, str, str, int], bool]:
+    return lambda _key, _value, sheet, row: (sheet, row) in places
 
 
 def _locate(grid: Grid, lines: Sequence[LineRef], year: int | None, reporting: periods.Span | None,
