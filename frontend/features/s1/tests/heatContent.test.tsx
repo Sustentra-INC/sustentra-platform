@@ -32,7 +32,7 @@ async function open(name: Name) {
   server.now = structuredClone(served[name]) as typeof server.now;
   const line = served[name].line as unknown as CalculationLine;
   const store = renderHook(() => useVerificationStore()).result.current;
-  const extras: StationaryExtras = { name: "Distillate", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store }, noFactor: (line.failed_runs ?? []).filter((f) => f.no_factor) };
+  const extras: StationaryExtras = { name: "Distillate", totalName: "Total mtCO₂e of Distillate", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store }, noFactor: (line.failed_runs ?? []).filter((f) => f.no_factor) };
   render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={<p>Summary</p>} stationary={extras} />);
   await waitFor(() => expect(document.querySelector("[data-trace-state]")).toBeTruthy());
 }
@@ -45,9 +45,11 @@ const HEADS = ["Activity data (unit converted)", "Heat content (HHV)", "Emission
 beforeEach(() => Object.assign(server, { after: null, posts: [], history: [] }));
 afterEach(cleanup);
 
+/** The heat content is its own button: the value, or the dash where there is none yet. */
+const heatBox = (table: HTMLElement) => within(within(table).getAllByRole("row")[2].children[3] as HTMLElement).getAllByRole("button")[0];
+
 async function enter(user: ReturnType<typeof userEvent.setup>, table: HTMLElement, value: string) {
-  await user.click(within(table).getByRole("button", { name: "Actions for Site heat content (HHV)" }));
-  await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+  await user.click(heatBox(table));
   const field = screen.getByLabelText("Value: Site heat content (HHV)");
   await user.clear(field);
   await user.type(field, value);
@@ -64,7 +66,7 @@ describe("the heat content of a line its factor source needs one for (PRO-132)",
     expect(cells[1]).toContain("1,000");
     expect(cells[3]).toBe("—");
     expect(cells[5]).toContain("73.96");
-    expect(optionsOf(equations()[0]).map((o) => [o.label, o.disabled])).toEqual([["Eq1 · Fuel × EF", true], ["Eq2 · Fuel × HHV × EF", false], ["Eq3 · Fuel × CC × 44/12", true]]);
+    expect(optionsOf(equations()[0]).map((o) => [o.label, o.disabled])).toEqual([["Eq1 · Fuel × EF", false], ["Eq2 · Fuel × HHV × EF", false], ["Eq3 · Fuel × CC × 44/12", false]]);
     expect(within(screen.getByRole("region", { name: "Results" })).getByText("Not available")).toBeTruthy(); // as before: no result yet
   });
 
@@ -98,8 +100,7 @@ describe("the heat content of a line its factor source needs one for (PRO-132)",
   it("says the expected range on its own line under the value, not inside the reason field where it was cut off", async () => {
     const user = userEvent.setup();
     await open("one_waiting");
-    await user.click(within(tables("CO₂")[0]).getByRole("button", { name: "Actions for Site heat content (HHV)" }));
-    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await user.click(heatBox(tables("CO₂")[0]));
     expect(screen.getByText("Expected 0.069 to 0.276 MMBtu per gal.")).toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>("Reason: Site heat content (HHV)").placeholder).toBe("Its source");
   });
@@ -133,8 +134,8 @@ describe("the heat content of a line its factor source needs one for (PRO-132)",
       expect(row(energy, 2).join(" ")).toContain("36.98");
       expect(row(gallons, 0)).toEqual(HEADS);
       expect(row(gallons, 2)[3]).toContain(hhv);
-      expect(within(energy).queryByRole("button", { name: /heat content/i })).toBeNull();
-      expect(within(gallons).getByRole("button", { name: "Actions for Site heat content (HHV)" })).toBeTruthy();
+      expect(within(energy).queryByTitle(/heat content/i)).toBeNull();
+      expect(heatBox(gallons)).toBeTruthy();
       expect(equations().map(shownIn)).toEqual(["Eq1 · Fuel × EF", "Eq2 · Fuel × HHV × EF"]);
       cleanup();
     }

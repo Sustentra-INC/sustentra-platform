@@ -2,17 +2,24 @@
 
 import { METHODOLOGY_HOVER } from "./methodologyDependency";
 import { ProvenanceLabel } from "../ProvenanceLabel";
-import { useState } from "react";
+import { useContext, useState } from "react";
 
 import { decideChoice, type TraceChoice, type TraceChoiceOption, type TraceTag } from "../../api/calcTrace";
 import { NotAppliedNote, useNotApplied } from "./NotApplied";
 import { Dropdown } from "../Dropdown";
+import { EditModeContext } from "./panelEditing";
 import { ReasonRow, SuggestionChip, useTraceActions } from "./TraceActions";
 
 const TAG_TEXT: Partial<Record<TraceTag, string>> = { detected_from_evidence: "Detected from the evidence", not_used_for_this_line: "Not used for this line" };
 
 /** The option used when nobody has decided: the backend's `default_option`. Any other pick needs a reason. */
 const automaticOption = (choice: TraceChoice): string | null => (choice.chosen_by === "default" ? choice.chosen : null);
+
+/** An equation shown as its empty template: picked on the panel while the line lacks what it needs, saved once that is typed. */
+export interface Template {
+  shown: string | null;
+  show: (optionId: string | null) => void;
+}
 
 type Mode = { kind: "choose"; option: TraceChoiceOption } | { kind: "reject" } | null;
 
@@ -26,15 +33,21 @@ export function ChoicePills({
   choice,
   compact = false,
   as = "pills",
+  template,
   onOpenDocument,
 }: {
   choice: TraceChoice;
   compact?: boolean;
   /** "select": the options in a dropdown (Claire's stationary panel); the rest (suggestion, decision, reason) is the same. */
   as?: "pills" | "select";
+  /** Given: an option the line can't be calculated on yet can still be picked, to show its template. */
+  template?: Template;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
 }) {
   const actions = useTraceActions();
+  const canReject = useContext(EditModeContext) === "menu";
+  // "In one click" (Claire's calculation panel spec, L5): a stationary line's source and GWP set ask for no reason.
+  const oneClick = !canReject && (choice.id === "ef_source" || choice.id === "gwp_set");
   const notApplied = useNotApplied("choice", choice.id);
   const [mode, setMode] = useState<Mode>(null);
   const editable = Boolean(actions);
@@ -52,7 +65,7 @@ export function ChoicePills({
 
   function pick(option: TraceChoiceOption) {
     if (!option.available || option.id === shown) return;
-    if (option.id === automaticOption(choice)) void post({ action: "choose", option_id: option.id });
+    if (oneClick || option.id === automaticOption(choice)) void post({ action: "choose", option_id: option.id });
     else setMode({ kind: "choose", option });
   }
 
@@ -62,14 +75,19 @@ export function ChoicePills({
       {as === "select" ? (
         <Dropdown
           ariaLabel={choice.label}
-          value={shown}
+          value={template?.shown ?? shown}
           disabled={!editable || Boolean(actions?.busy)}
-          descriptionInTrigger={choice.id !== "ef_source"} // why the source has no factor is said in the panel's note, and in the list
+          descriptionInTrigger={choice.id !== "ef_source" && !template} // why it can't be used is said in the panel's note, and in the list
           onChange={(id) => {
             const option = choice.options.find((o) => o.id === id);
-            if (option) pick(option);
+            if (!option) return;
+            if (template) {
+              setMode(null);
+              template.show(option.available ? null : option.id);
+            }
+            pick(option);
           }}
-          options={choice.options.map((o) => ({ value: o.id, label: o.label, disabled: !o.available, description: o.available ? undefined : (o.why_unavailable ?? "not available for this line") }))}
+          options={choice.options.map((o) => ({ value: o.id, label: o.label, disabled: !o.available && !template, description: o.available ? undefined : (o.why_unavailable ?? "not available for this line") }))}
         />
       ) : null}
       {(as === "select" ? [] : choice.options).map((o) => {
@@ -115,9 +133,11 @@ export function ChoicePills({
               Accept
             </button>
           )}
-          <button type="button" className="s1-button s1-button--compact" aria-label={`Reject suggestion: ${choice.label}`} disabled={actions?.busy} onClick={() => setMode({ kind: "reject" })}>
-            Reject
-          </button>
+          {canReject ? (
+            <button type="button" className="s1-button s1-button--compact" aria-label={`Reject suggestion: ${choice.label}`} disabled={actions?.busy} onClick={() => setMode({ kind: "reject" })}>
+              Reject
+            </button>
+          ) : null}
         </span>
       ) : null}
       {decision ? (

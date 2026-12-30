@@ -478,8 +478,8 @@ def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
     return merged, places, further, True
 
 
-def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], canonical_type_id: str) -> tuple[
-        list[tuple[str, pv.Printed]], list[dict[str, Any]]]:
+def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], canonical_type_id: str,
+               why: list[str] | None = None) -> tuple[list[tuple[str, pv.Printed]], list[dict[str, Any]]]:
     """(what the document prints for the record's stored figures, the totals its table prints), PRO-161. Shown only: the
     record keeps its figures as they are stored.
 
@@ -487,7 +487,8 @@ def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], can
     months in therms is stored in MMBtu and reads "43,067" therms. The second has one for each quantity whose figures are
     one column with a total under it: ``quantity`` or ``quantity_second``, the total's ``number`` and ``place``, the
     ``sum`` of the figures as printed, their ``unit``, and whether the two are the same (``matches``). Where they are not,
-    it is there only when the figures as they were read were not that total either and none was rejected."""
+    it is there only when the figures as they were read were not that total either and none was rejected. ``why``: given
+    a list, it is told why a total the read has is not shown."""
 
     found = pv.of_items(items)
     values = [("heat_content" if i.get("field_name") == pv.HEAT else "quantity", found[id(i)]) for i in items if id(i) in found]
@@ -534,6 +535,10 @@ def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], can
             if matches or (note.get(printed_total.DIFFERS) and len(figures) == every):
                 printed.append({"field": slot, "number": pv.plain(theirs), "sum": pv.plain(added[0]), "unit": added[1], "matches": matches,
                                 "place": {k: v for k, v in note.items() if k not in ("number", printed_total.DIFFERS)}})
+            elif why is not None:
+                why.append(f"{slot}:sum_is_not_the_total")
+        elif why is not None and figures:
+            why.append(f"{slot}:" + ("no_total_for_its_figures" if note is None else "figures_cannot_be_added"))
     return [*sums, *values], printed  # a sum first: it can be the same figure as one record's
 
 
