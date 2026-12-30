@@ -1,5 +1,13 @@
 # Changelog
 
+## Ask Sustentra: fuels, months and company figures in the answer check (30 Dec 2026)
+
+No migration, no new route or response field, no new wording. **No number changes**. See `assistant.md`.
+
+- Every fuel of the product is recognised in an answer, and the month named with a bill's figure is checked.
+- "The company's Scope 1" means the reported figure.
+- `calculate`'s refusal sentences no longer appear in any reply.
+
 ## Ask Sustentra: faults found on staging (29 Dec 2026)
 
 No migration, no new route or response field. **No number changes** on any screen. See `assistant.md`.

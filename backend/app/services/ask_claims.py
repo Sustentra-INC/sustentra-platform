@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from backend.app.services import ask_fuels
 
 Tags = frozenset[tuple[str, str]]  # what a figure is about: (kind, value)
 _NONE: Tags = frozenset()
@@ -85,8 +86,8 @@ def unit_name(unit: Any) -> str:
 
 _CATEGORY_KEYS = (("stationary", "stationary"), ("mobile", "mobile"), ("fugitive", "fugitive"), ("process", "process"),
                   ("electricity", "electricity"), ("steam", "steam"), ("heating", "heating"), ("cooling", "cooling"))
-_FUELS = {"natural-gas": "natural gas", "diesel": "diesel", "propane": "propane", "gasoline": "gasoline",
-          "fuel-oil": "fuel oil", "coal": "coal", "kerosene": "kerosene", "jet-fuel": "jet fuel", "lpg": "lpg"}
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december")
 
 
 def tags_of_ref(ref: str) -> Tags:
@@ -100,8 +101,8 @@ def tags_of_ref(ref: str) -> Tags:
             out.add(("scope", parts[0][1]))
             category = parts[2] if parts[1] == "purchased_energy" else parts[1]
             out |= {("category", name) for start, name in _CATEGORY_KEYS if category.startswith(start)}
-            if parts[2] in _FUELS:
-                out.add(("fuel", _FUELS[parts[2]]))
+            if parts[1] != "purchased_energy" and (fuel := ask_fuels.in_key(parts[2])):
+                out.add(("fuel", fuel))
         return frozenset(out)
     if kind != "calc" or key.startswith(("worked", "attention")):
         return _NONE
@@ -127,7 +128,33 @@ def row_tags(row: Mapping[str, Any]) -> Tags:
         out |= tags_of_ref(f"line:{key}")
     if isinstance(row.get("site"), str):
         out.add(("site", row["site"].casefold()))
-    return frozenset(out)
+    return frozenset(out) | _months_of(row)
+
+
+def _year_month(date: str) -> tuple[int, int] | None:
+    """(year, month) of a date as stored ("2025-01-31", "2025-01") or as shown ("01/31/25", "01/2025")."""
+
+    if iso := re.match(r"(\d{4})-(\d\d)", date):
+        year, month = int(iso[1]), int(iso[2])
+    elif us := re.match(r"(\d\d)/(?:\d\d/)?(\d{4}|\d\d)$", date):
+        year, month = int(us[2]) % 100 + 2000, int(us[1])
+    else:
+        return None
+    return (year, month) if 1 <= month <= 12 else None
+
+
+def _months_of(row: Mapping[str, Any]) -> Tags:
+    """The months a row is about: its service period's, or its coverage month."""
+
+    ends = [row.get("service_period_start"), row.get("service_period_end")]
+    if isinstance(row.get("month"), str):
+        ends = [row["month"]]
+    found = [month for value in ends if isinstance(value, str) if (month := _year_month(value))]
+    if not found:
+        return _NONE
+    first, last = min(found), max(found)
+    count = min((last[0] - first[0]) * 12 + last[1] - first[1], 11)
+    return frozenset(("month", _MONTHS[(first[1] - 1 + n) % 12]) for n in range(count + 1))
 
 
 _NUMBER_TEXT = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?|(?<![\w.])\.\d+")
@@ -247,8 +274,13 @@ def combined(figures: Collection[Any], operation: str) -> Tags:
     if operation == "difference":  # about either of its two figures, and only ever stated as a difference
         return frozenset({("difference", "yes")} | {t for f in figures for t in f.about if t[0] != "side"}
                          | {("basis", f.basis) for f in figures if f.basis})
+    if operation == "share":  # the part's figure, in the whole: the words after "of" name the whole
+        part, whole = list(figures)
+        kept = {(k, v) for k, v in part.about if k != "side"} | {("basis", f.basis) for f in (part, whole) if f.basis}
+        named = [*whole.about, ("basis", whole.basis), ("side", whole.side)]
+        return frozenset({("share", "yes")} | kept | {("whole:" + k, v) for k, v in named if v})
     out: set[tuple[str, str]] = {("sum", "yes")} if operation == "sum" else set()
-    for kind in ("scope", "category", "fuel", "gas", "site", "basis"):
+    for kind in ("scope", "category", "fuel", "gas", "site", "month", "basis"):
         held = [{v for k, v in f.about if k == kind} | ({f.basis} - {""} if kind == "basis" else set()) for f in figures]
         if all(held) or (kind == "basis" and any(held)):
             out |= {(kind, v) for values in held for v in values}
@@ -272,22 +304,35 @@ _SPELLED = re.compile(
 # a change over time: no lookup returns one
 _TREND = re.compile(
     r"\b(?:went|gone|go(?:es|ing)?)\s+(?:up|down)\b|\bincreas(?:e|es|ed|ing)\b|\bdecreas(?:e|es|ed|ing)\b|\brose\b|"
-    r"\brisen\b|\bfell(?!\s+short)\b|\bfallen\b|\bdropped\b|\bgrew\b|\bdeclined\b|\b(?:is|was|are|were)\s+(?:up|down)\b|"
-    r"\b(?:up|down)\s+(?:by\s+)?\d|\b(?:last|previous|prior)\s+year\b|\byear[\s-](?:on|over)[\s-]year\b", re.IGNORECASE)
+    r"\brisen\b|\bfell(?!\s+short)\b|\bfallen\b|\bdropped\b|\bgrew\b|\bdeclined\b|\b(?:is|was|are|were)\s+(?:up|down)\b(?!\s+to\s+date\b)|"
+    r"(?<!make )(?<!makes )(?<!made )\b(?:up|down)\s+(?:by\s+)?\d|\b(?:last|previous|prior)\s+year\b|\byear[\s-](?:on|over)[\s-]year\b", re.IGNORECASE)
+# "the company's Scope 1": whose it is, so the reported one, unless the clause says it was recalculated
+_OWNED = r"\bcompany(?:'s)?\s+(?:own\s+)?(?=scope[\s-]*[12]\b)"
+# "with Scope 2 on a location basis": how a total of both scopes was added up, not what it is a total of
+_ON_BASIS = re.compile(r"\bwith\s+scope[\s-]*2\s+(?:on\s+(?:a|the)\s+)?(?:location|market)[\s-]+(?:basis|based)\b",
+                       re.IGNORECASE)
+_MONTH = (r"(?:(?-i:January|February|March|April|May|June|July|August|September|October|November|December)|"
+          r"(?-i:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\b\.?)")
+_SPAN = re.compile(r"\b" + _MONTH + r"(?![A-Za-z])(?:\s*(?P<join>and|to|through|-|–)\s*" + _MONTH + r"(?![A-Za-z]))?",
+                   re.IGNORECASE)
+_AFTER_FIGURE = re.compile(r"\d[\d,.]*(?:\s*%)?(?:\s+(?!and\b)[A-Za-z][\w']*){0,4}?\s*(?:\b(?:in|for|during)\s+(?:the\s+)?|\()$",
+                           re.IGNORECASE)
 _LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     kind: tuple((value, re.compile(pattern, re.IGNORECASE)) for value, pattern in found)
     for kind, found in {
-        "basis": (("location", r"\blocation[\s-]+based\b"), ("market", r"\bmarket[\s-]+based\b")),
-        "side": (("reported", r"(?<![\w-])reported\b|\bworkbook\b|\bcompany(?:'s)?\s+(?:figure|total|number)\b"),
+        "basis": (("location", r"\blocation(?:[\s-]+based|\s+basis)\b"), ("market", r"\bmarket(?:[\s-]+based|\s+basis)\b")),
+        "side": (("reported", r"(?<![\w-])reported\b|\bworkbook\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
+                              r"\bcompany(?:'s)?\s+(?=\d)|"
+                              r"\bcompany\s+(?:put|puts|states?|stated|says?|said|gives?|gave|shows?|showed|lists?|listed|has|had)\b"),
+                 ("reported", _OWNED),
                  ("recalculated", r"\bre-?calculat\w+|\bre-?comput\w+|\bours\b|\bour\s+(?:figure|total|number|calculation)\b|"
                                   r"\bwe\s+(?:get|got|calculated?|computed?|work(?:ed)?\s+(?:it\s+)?out|make\s+it)\b|"
-                                  r"\bsustentra(?:'s)?\s+(?:figure|total|number)\b")),
+                                  r"\bsustentra(?:'s)?\s+(?:figure|total|number|is|scope[\s-]*[12])\b")),
         "scope": (("1", r"\bscope[\s-]*1\b"), ("2", r"\bscope[\s-]*2\b")),
         "category": (("stationary", r"\bstationary\b"), ("mobile", r"\bmobile\b"),
                      ("fugitive", r"\bfugitive\b|\brefrigerants?\b"), ("process", r"\bprocess\s+emissions?\b"),
                      ("electricity", r"\belectricity\b|\bpower\b"), ("steam", r"\bsteam\b"),
                      ("heating", r"\bpurchased\s+heating\b"), ("cooling", r"\bcooling\b")),
-        "fuel": tuple((name, r"\b" + name.replace(" ", r"[\s-]+") + r"\b") for name in _FUELS.values()),
         "gas": (("co2", r"\bCO2\b(?!\s*-?\s*e)|\bcarbon\s+dioxide\b(?!\s+equivalent)"), ("ch4", r"\bCH4\b|\bmethane\b"),
                 ("n2o", r"\bN2O\b|\bnitrous\s+oxide\b"), ("hfcs", r"\bHFCs?\b"), ("pfcs", r"\bPFCs?\b"), ("sf6", r"\bSF6\b"),
                 ("nf3", r"\bNF3\b"), ("biogenic", r"\bbiogenic\b")),
@@ -346,6 +391,23 @@ class _Sentence:
         patterns = {**_LABELS, "site": sites}
         self.found = {kind: sorted((m.start(), value) for value, pattern in held for m in pattern.finditer(text))
                       for kind, held in patterns.items()}
+        unsited = text  # a site's name is not a fuel ("Coal Creek"), nor a fuel's name a category ("Power Sector")
+        for _, named in sites:
+            unsited = _blank(named, unsited)
+        fuels = list(ask_fuels.pattern().finditer(unsited))
+        self.found["fuel"] = [(m.start(), ask_fuels.key_of(m.group(0))) for m in fuels]
+        self.found["category"] = [(where, v) for where, v in self.found["category"]
+                                  if not any(m.start() <= where < m.end() for m in fuels)]
+        owned = {m.start() for m in re.finditer(_OWNED, text, re.IGNORECASE)}
+        self.found["side"] = [(where, side) for where, side in self.found["side"]
+                              if where not in owned or not self._recalculated(where)]
+        self.months: list[tuple[int, int, frozenset[str], bool]] = []  # start, end, months, whether after a figure
+        for m in _SPAN.finditer(text):
+            months = [_month(w) for w in re.findall(_MONTH, m.group(0), re.IGNORECASE)]
+            if (m.group("join") or "and") != "and":
+                first, last = _MONTHS.index(months[0]), _MONTHS.index(months[-1])
+                months = [_MONTHS[(first + n) % 12] for n in range((last - first) % 12 + 1)]
+            self.months.append((m.start(), m.end(), frozenset(months), bool(_AFTER_FIGURE.search(text[:m.start()]))))
         self.edges = [0, *(m.end() for m in _BREAK.finditer(text)), len(text) + 1]
         self.paired: dict[int, str] = {}  # "(100 t against 96 t)": the sides in the order the sentence named them
         sides = list(dict.fromkeys(value for _, value in self.found["side"]))
@@ -353,6 +415,26 @@ class _Sentence:
             for m in _PAIR.finditer(text):
                 if not any(m.start() - 2 <= where < m.end() for where, _ in self.found["side"]):
                     self.paired[m.start(1)], self.paired[m.start(2)] = sides[0], sides[1]
+
+    def _recalculated(self, at: int) -> bool:
+        """Whether the words at ``at`` share their stretch of the sentence, with no figure between, with "recalculated"."""
+
+        for where, side in self.found["side"]:
+            between = self.text[min(at, where):max(at, where)]
+            if side == "recalculated" and not re.search(r"\d", re.sub(r"(?i)scope\s*[12]", "", between)):
+                return True
+        return False
+
+    def month_said(self, at: int) -> frozenset[str]:
+        """The months that go with the figure at ``at``: "… 500 MMBtu in February", else the nearest before it that is
+        not another figure's."""
+
+        after = next((m for m in self.months if m[0] >= at and m[3]
+                      and not re.search(r"\d", re.sub(r"^[\d,.]+", "", self.text[at:m[0]]))), None)
+        if after:
+            return after[2]
+        before = [m for m in self.months if m[1] <= at and not m[3]]
+        return before[-1][2] if before else frozenset()
 
     def every(self, kind: str) -> set[str]:
         return {value for _, value in self.found[kind]}
@@ -389,11 +471,34 @@ class _Sentence:
         before = [] if total and kind != "side" else [value for where, value in held if where < start]
         return {before[-1]} if before else set()
 
+    def _share_fits(self, fact: Fact, at: int) -> bool:
+        """Words right after "of" name the whole; the others name the part, or the whole that holds it."""
+
+        of = re.compile(r"[\d,.]+\s*%?(?:\s+share)?\s+of\s+").match(self.text, at)
+        end = of and re.compile(r"\s+(?:is|are|comes?|came|was|were|from)\b|[.;(]|,\s|$").search(self.text, of.end())
+        for kind in ("side", *_ENTITIES):
+            part, whole = fact.get(kind), fact.get("whole:" + kind)
+            for where, word in self.found[kind]:
+                if of is not None and end is not None:
+                    inside = of.end() <= where < end.start()
+                else:  # "as a share of natural gas": what an earlier "of" leads to is the whole
+                    inside = re.search(r"\bof\s+(?:the\s+)?$", self.text[:where], re.IGNORECASE) is not None
+                if not _named(kind, {word}, whole if inside else part | whole):
+                    return False
+        return True
+
     def fits(self, fact: Fact, at: int) -> bool:
+        months = fact.get("month")
+        if months and not self.month_said(at) <= months:
+            return False
+        if fact.get("share"):
+            return self._share_fits(fact, at)
         for kind in ("side", *_ENTITIES):
             words, held = self.said(kind, at, total=bool(fact.get("sum"))), fact.get(kind)
+            if kind == "scope" and held == {"1", "2"} and fact.get("sum") and _ON_BASIS.search(self.text):
+                continue
             if fact.get("difference") and len(held) > 1 and kind != "side":
-                if words <= held:  # a difference is between its two figures: either may be named
+                if _named(kind, words, held):  # a difference is between its two figures: either may be named
                     continue
                 return False
             if not words and not (kind != "side" and len(held) > 1 and self.every(kind)):
@@ -403,11 +508,23 @@ class _Sentence:
                     continue
                 return False
             if len(held) > 1:
-                if not (held <= self.every(kind) and words <= held):
+                if not (_named(kind, held, self.every(kind)) and _named(kind, words, held)):
                     return False
-            elif words != held:
+            elif not (words and _named(kind, words, held)):
                 return False
         return True
+
+
+def _named(kind: str, words: Collection[str], held: Collection[str]) -> bool:
+    """Whether each word is among what is held. A fuel word is, when it can mean one of the held fuels."""
+
+    if kind != "fuel":
+        return set(words) <= set(held)
+    return all(any(ask_fuels.agree(word, other) for other in held) for word in words)
+
+
+def _month(word: str) -> str:
+    return next(m for m in _MONTHS if m.startswith(word[:3].lower()))
 
 
 def _in_refs(fact: Fact, refs: Collection[str]) -> bool:
@@ -475,7 +592,7 @@ def _orientation(sentence: _Sentence, match: re.Match[str], worked: Difference) 
         return None
 
     def agrees(words: set[tuple[str, str]], tags: Tags) -> bool:
-        return all(word in tags for word in words)
+        return all(_named(kind, {value}, {v for k, v in tags if k == kind}) for kind, value in words)
 
     forward = agrees(subject, worked.first) and agrees(other, worked.second)
     backward = agrees(subject, worked.second) and agrees(other, worked.first)
@@ -537,9 +654,12 @@ def _limit(sentence: str, refs: Collection[str], facts: Collection[Fact]) -> str
         if match.group("what").lower() != "tolerance" or re.search(
                 r"\bnot\b|n't\b", sentence[:match.start()][-20:], re.IGNORECASE):
             return f"'{match.group(0)}' cannot be checked; give the figures instead"
-        wanted = "within_tolerance" if match.group("inside") else "exceeds_tolerance"
-        statuses = {value for f in facts if f.unit == "status" and f.ref in refs for value in f.get("status")}
-        if statuses != {wanted}:
+        neither = re.search(r"\b(?:neither|none\s+of|no\s+scope)\b", sentence[:match.start()], re.IGNORECASE)
+        inside = bool(match.group("inside")) != bool(neither)  # "neither is within": each one exceeds
+        wanted = "within_tolerance" if inside else "exceeds_tolerance"
+        held = [f for f in facts if f.unit == "status" and f.ref in refs]
+        statuses = {value for f in held for value in f.get("status")}
+        if statuses != {wanted} or (neither and len({f.ref for f in held}) < 2):
             return f"'{match.group(0)}' is not the status of every comparison cited for it"
     return None
 
@@ -569,7 +689,7 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
         if file_name is not None:
             plain = _blank(file_name, plain)
         sentence = _Sentence(plain, patterns)
-        masked = _blank(_NOT_FIGURE, _blank(_DATE, _blank(exempt, plain)))
+        masked = _blank(_NOT_FIGURE, _blank(_DATE, _blank(exempt, _blank(ask_fuels.pattern(), plain))))
         if sources:
             out += [f"{why}." for why in (_direction(sentence, refs, pairs, worked or {}), _limit(plain, refs, facts))
                     if why]
@@ -596,7 +716,8 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
             if re.search(r"\b(?:difference|gap|variance)\s+(?:is|of|was)\s*(?:about\s+)?$", plain[:found.start()],
                          re.IGNORECASE):
                 here = [f for f in here if f.get("difference")]
-            if not (_DIRECTION.search(plain) or _BETWEEN.search(plain)):
+            if not (_DIRECTION.search(plain) or _BETWEEN.search(plain)
+                    or _LIMIT.search(plain) and re.search(r"\bby\s+$", plain[:found.start()])):
                 here = [f for f in here if not f.get("difference")]
             fitting = [f for f in here if sentence.fits(f, found.start())]
             if not fitting:

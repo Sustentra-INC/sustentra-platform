@@ -132,7 +132,7 @@ def test_a_no_data_reply_never_shows_text_from_a_document() -> None:
     assert go(Script(LOOKUP, reply), look=look).answer == ask.NO_DATA_NOTE
 
 
-def test_a_no_data_reply_keeps_the_servers_own_refusal_when_it_happened() -> None:
+def test_a_no_data_reply_shows_no_refusal_until_its_wording_is_approved() -> None:
     said = ask_tools.SUMMARY_REFUSAL
 
     async def look(c: ask.ToolCall, held: Evidence) -> str:
@@ -141,7 +141,7 @@ def test_a_no_data_reply_keeps_the_servers_own_refusal_when_it_happened() -> Non
     out = asyncio.run(ask.run("q", [], ask=Script(LOOKUP, step(answerable=False, answer=f"{said} Kent is fine.")),
                               look=look, check_limit=never_limited, contacts=Contacts({}), category_ok=lambda k: False,
                               own_sentences=ask_tools.OWN_SENTENCES))
-    assert out.answer == said
+    assert out.answer == ask.NO_DATA_NOTE
 
 
 # --- 6. sums ------------------------------------------------------------------------------------------------

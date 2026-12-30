@@ -709,6 +709,23 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
     return valid, problems
 
 
+_ERROR = re.compile(r'"error":\s*("(?:\\.|[^"\\])*")')
+
+
+def _without_refusals(answer: str, results: Sequence[str]) -> str:
+    """The answer without any sentence that repeats one of the server's refusals to the model word for word: that
+    wording is not approved for the screen."""
+
+    def bare(sentence: str) -> str:
+        return re.sub(r"\s+([.!?])", r"\1", " ".join(MARKER.sub("", sentence).split()))
+
+    said = {bare(s) for r in results for found in _ERROR.findall(r)
+            for s in re.split(r"(?<=[.!?])\s+", json.loads(found))} - {""}
+    pieces = re.split(r"((?<=[.!?\]])\s+(?=[A-Z])|\n+)", answer)
+    out = "".join(text + gap for text, gap in zip(pieces[::2], [*pieces[1::2], ""], strict=True) if bare(text) not in said)
+    return out.strip()
+
+
 def _as_returned(answer: str, results: Sequence[str], said: Collection[str]) -> str:
     """A "the data does not answer" reply: the server's own sentence. The model's words cannot be checked. A sentence
     of its reply stays only when it is one the server writes itself (``said``) and a lookup of this question gave it."""
@@ -875,6 +892,11 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         looked_up = len(done) > len(standing) or any(
             r in evidence.excluded for r in [*step.cited, *MARKER.findall(step.answer)])
         general = step.general and step.answerable
+        if step.answerable and done:  # before the check: a repeated refusal is dropped, not the whole answer
+            kept = _without_refusals(step.answer, [r for _, r in done])
+            if kept != step.answer.strip():
+                step = step.model_copy(update={"answer": kept} if kept else
+                                       {"answerable": False, "answer": NO_DATA_NOTE, "cited": []})
         valid: list[str]
         if general:  # nothing this call wrote is shown: the answer comes from a call that sees only the question
             why = await _general_refusal(question, evidence, own_names)
