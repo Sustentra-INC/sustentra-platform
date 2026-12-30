@@ -425,7 +425,18 @@ describe("the Evidence tree", () => {
     render(<Harness />);
     await expandAll();
     expect(open("Stationary combustion")).toHaveLength(0);
-    expect(screen.getAllByRole("button", { name: "New fuel" })).toHaveLength(before - 1);
+    expect(screen.queryAllByRole("button", { name: "New fuel" })).toHaveLength(before - 1);
+  });
+
+  it("names each category's own Level 2 on its add button and window (flag 43)", async () => {
+    mocks.byPath = { [TREE_PATH]: TREE };
+    render(<Harness />);
+    await expandAll();
+    const category = screen.getByText("Purchased energy").closest("section") as HTMLElement;
+    fireEvent.click(within(category).getByRole("button", { name: "New energy type" }));
+    const dialog = screen.getByRole("dialog", { name: "New energy type" });
+    expect(within(dialog).getByLabelText("Energy type name")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Add energy type" })).toBeInTheDocument();
   });
 
   it("says a locked category is not in scope: no counts, no bar, no 0%, no review on its lines (S-04)", async () => {
@@ -483,8 +494,8 @@ describe("the Evidence tree", () => {
     render(<Harness engagement={{ ...ENGAGEMENT, facilities: [] }} onOpenMethodology={onOpenMethodology} />);
     await expandAll();
     const category = screen.getByText("Purchased energy").closest("section") as HTMLElement;
-    fireEvent.click(within(category).getByRole("button", { name: "New fuel" }));
-    const dialog = screen.getByRole("dialog", { name: "New fuel" });
+    fireEvent.click(within(category).getByRole("button", { name: "New energy type" }));
+    const dialog = screen.getByRole("dialog", { name: "New energy type" });
     expect(dialog).toHaveTextContent("Accept the company's facility list in Methodology review first");
     expect(within(dialog).queryByRole("button", { name: "Open Engagement setup" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Methodology review" }));

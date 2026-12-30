@@ -187,6 +187,8 @@ def test_a_methodology_choice_that_is_not_confirmed_or_not_mapped_names_no_sourc
         "database": "DEFRA conversion factors", "edition": "2023"}}}}
     found = ef_source.choice_from_records(odd)["s1"]
     assert found["source_id"] is None and found["flag"] == ef_source.UNMAPPED and found["origin"] == "none"
+    # accepted and unreadable: the gate stays closed, and the tables say why (flag 65)
+    assert all(t["message"] for t in found["tables"].values())
     assert found["text"] == "DEFRA conversion factors 2023"  # the company's words stay readable
 
 
@@ -254,8 +256,10 @@ def test_unmapped_ambiguous_or_missing_methodology_text_is_flagged_on_the_line_a
     confirmed = line_of(run(mmbtu_store(NG), HUB24), NG)  # a confirmed, mapped decision: purple, no flag
     assert "flag" not in confirmed["ef_source"] and confirmed["trace"]["inputs"]["ef.CO2"]["depends_on"] == ["ef_source"]
     assert ef_source.normalise("EPA Hub 2023 (updated 2024)", "") is None  # any other year: not guessed
-    assert ef_source.choice_from_records({"factor:scope1:a": row({"database": "Hub 2025 and 40 CFR 98", "edition": ""})}
-                                         )["s1"]["flag"] == ef_source.AMBIGUOUS
+    both = ef_source.choice_from_records({"factor:scope1:a": row({"database": "Hub 2025 and 40 CFR 98", "edition": ""})}
+                                         )["s1"]  # both accepted (flag 80): the table they share waits for a pick
+    assert both["flag"] == ef_source.SEVERAL and both["accepted_source_ids"] == [HUB25, CFR]
+    assert both["tables"]["mobile"]["source_id"] == HUB25
 
 
 def test_the_methodology_choice_drives_the_scope() -> None:

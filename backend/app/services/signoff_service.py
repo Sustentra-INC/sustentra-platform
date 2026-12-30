@@ -162,7 +162,12 @@ PART_NAMES = {
 # after "heat-content-after-sf6".
 # "egrid-and-green-e": PRO-151, PRO-154, eGRID2023 and the 2025 Green-e residual mix have factors, so electricity on
 # either is worked where it was empty before. It comes after "lines-company-wide".
-CALCULATION_RULES_VERSION = "2026-12-28-plain-residual-mix"
+# "several-sources": one accepted row naming several sources accepts each of them, so figures can move. It comes after
+# "egrid-and-green-e".
+# "plain-residual-mix": Green-e is read only from the residual mix's own name. It comes after "egrid-and-green-e".
+# "zero-site": a site or fuel that nets to exactly 0 counts 0 and no longer takes the figure from the rest of its line.
+# "several-sources-and-zero-site" (29 Dec): the two together, on top of "plain-residual-mix", so later than all of them.
+CALCULATION_RULES_VERSION = "2026-12-29-several-sources-and-zero-site"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
