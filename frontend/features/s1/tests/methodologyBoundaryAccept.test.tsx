@@ -40,6 +40,18 @@ async function open(state: "accepted" | "pending") {
 
 afterEach(cleanup);
 
+async function openWith(data: unknown, facilities: unknown[] = FACILITIES) {
+  mock.data = data;
+  const onChange = vi.fn();
+  const onRefused = vi.fn();
+  const shown = (list: unknown[]) => (
+    <BackendMethodologyReview engagementId="e1" onOpenDocument={vi.fn()} facilities={{ engagement: { ...engagementConfig, facilities: list as never }, onChange, onRefused }} />
+  );
+  const view = render(shown(facilities));
+  const card = await screen.findByRole("region", { name: LABEL });
+  return { card, onChange, onRefused, change: (list: unknown[]) => view.rerender(shown(list)) };
+}
+
 describe("the Organizational boundary box and its facility list", () => {
   it("is accepted while the list is", async () => {
     const card = await open("accepted");
@@ -52,5 +64,34 @@ describe("the Organizational boundary box and its facility list", () => {
     expect(card).not.toHaveClass("is-accepted");
     fireEvent.click(within(card).getByRole("button", { name: `Accept: ${LABEL}` }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/engagements/e1/methodology-review/boxes/boundary/accept", { method: "POST", body: { signature: "", facilities: FACILITIES } }));
+  });
+
+  it("goes back to Accept when every facility was removed, and sends the empty list", async () => {
+    const data = page("pending");
+    const { card } = await openWith({ ...data, facility_shares: { ...data.facility_shares, rows: [], emptied: true } }, []);
+    expect(card).not.toHaveClass("is-accepted");
+    fireEvent.click(within(card).getByRole("button", { name: `Accept: ${LABEL}` }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/engagements/e1/methodology-review/boxes/boundary/accept", { method: "POST", body: { signature: "", facilities: [] } }));
+  });
+
+  it("stops being green as soon as the list is changed, before the save starts", async () => {
+    const { card, onChange, change } = await openWith(page("accepted"));
+    fireEvent.change(within(card).getByDisplayValue("Kent Cannery"), { target: { value: "Kent Works" } });
+    change(onChange.mock.lastCall![0].facilities);
+    expect(card).not.toHaveClass("is-accepted");
+    expect(within(card).getByRole("button", { name: `Accept: ${LABEL}` })).toBeEnabled();
+  });
+
+  it("reads the list again on the first refused Accept, so it shows the names that are there now", async () => {
+    const { card, onRefused } = await openWith(page("pending"));
+    vi.mocked(api).mockImplementationOnce(() => Promise.resolve({ box: "boundary", label: LABEL, accepted: ["consolidation_approach"], skipped: [], fields: [], list_refused: "The facility list changed." }));
+    fireEvent.click(within(card).getByRole("button", { name: `Accept: ${LABEL}` }));
+    await waitFor(() => expect(onRefused).toHaveBeenCalled());
+  });
+
+  it("reads the engagement again after Undo accept, so the list given back is shown", async () => {
+    const { card, onRefused } = await openWith(page("accepted"));
+    fireEvent.click(within(card).getByRole("button", { name: `Undo accept: ${LABEL}` }));
+    await waitFor(() => expect(onRefused).toHaveBeenCalled());
   });
 });

@@ -1351,14 +1351,19 @@ export function BackendMethodologyReview({
   // The Organizational boundary box holds the facility list, so any change of the list (a row added, changed or removed)
   // clears the box's accept, and the box's Accept covers the list too.
   const listed = (facilities && shownFacilities(facilities.engagement, data?.facilityList)) || [];
+  // The page as read when the list was changed here: until it is read again, the box is not accepted (the save starts later).
+  const [changedOn, setChangedOn] = useState<typeof data>(null);
   const listWaits =
-    listed.length > 0 &&
-    !!data?.facilityShares &&
-    (data.facilityList?.state === "pending" ||
-      data.facilityShares.state !== "accepted" ||
-      facilities?.save?.state === "saving" ||
-      facilities?.save?.state === "error" ||
-      listed.some((f) => !String(f?.name ?? "").trim()));
+    (data !== null && changedOn === data) ||
+    (listed.length === 0
+      ? // every facility of an accepted list was removed
+        Boolean(data?.facilityShares?.emptied)
+      : !!data?.facilityShares &&
+        (data.facilityList?.state === "pending" ||
+          data.facilityShares.state !== "accepted" ||
+          facilities?.save?.state === "saving" ||
+          facilities?.save?.state === "error" ||
+          listed.some((f) => !String(f?.name ?? "").trim())));
 
   // A line that was accepted or rejected before is not news when the box is accepted again (28 Dec): only why a line
   // that still waits was left is said under it.
@@ -1369,12 +1374,13 @@ export function BackendMethodologyReview({
     setBusy(true);
     setNotice(null);
     setBoxResults({});
-    const withList = box.box === "boundary" && listed.length > 0 ? facilities : undefined;
+    const withList = box.box === "boundary" && (listed.length > 0 || listWaits) ? facilities : undefined;
     try {
       // What is accepted is what this page shows and the server has.
       if (withList && !((await withList.settle?.()) ?? true)) throw new Error("Your facility changes aren't saved, so the list was not accepted.");
       const answer = await acceptBox(engagementId, box.box, withList ? { signature: data?.facilityList?.signature ?? "", facilities: listed } : undefined);
       if (answer.facilities) withList?.onAccepted?.(answer.facilities);
+      if (answer.listRefused) withList?.onRefused?.(); // the list shown is not the server's
       await load();
       setBoxResults({ [box.box]: { message: answer.listRefused ?? null, skipped: stillWaiting(answer.skipped) } });
     } catch (error) {
@@ -1396,6 +1402,7 @@ export function BackendMethodologyReview({
     setBoxResults({});
     try {
       await undoAcceptBox(engagementId, box.box, box.version ?? "");
+      if (box.box === "boundary") facilities?.onRefused?.(); // reads the engagement again: the Undo can give the list back
       await load();
     } catch (error) {
       if (!onError?.(error)) {
@@ -1552,7 +1559,10 @@ export function BackendMethodologyReview({
                 <SaveStatus info={facilities.save} section="facilities" />,
                 <FacilitiesEditor
                   engagement={facilities.engagement}
-                  onChange={facilities.onChange}
+                  onChange={(next) => {
+                    if (JSON.stringify(shownFacilities(next, data?.facilityList)) !== JSON.stringify(listed)) setChangedOn(data);
+                    facilities.onChange(next);
+                  }}
                   gridRegions={facilities.gridRegions}
                   lookupZip={facilities.lookupZip}
                   readOnly={facilities.readOnly}

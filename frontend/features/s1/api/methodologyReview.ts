@@ -293,6 +293,8 @@ export interface FacilityShares {
   rows: FacilityShareRow[];
   /** By facility id: the % a facility of the shown list counts at while none is entered (PRO-4; Equity Share only). */
   carried?: Record<string, number>;
+  /** Every facility of an accepted list has been removed: the box waits for Accept again. */
+  emptied?: boolean;
 }
 
 /** One facility of the company's list, with where the documents name it. One a reviewer added or accepted, which no document
@@ -382,6 +384,7 @@ type WireFacilityShares = {
   state: FacilityShares["state"];
   rows: { facility_id: string; share_pct: number | null; changed_from_pct: number | null; corrected_from_pct: number | null }[];
   carried?: Record<string, number>;
+  emptied?: boolean;
 };
 
 function readFacilityShares(wire: WireFacilityShares): FacilityShares {
@@ -390,6 +393,7 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
     state: wire.state,
     rows: wire.rows.map((r) => ({ facilityId: r.facility_id, sharePct: r.share_pct, changedFromPct: r.changed_from_pct, correctedFromPct: r.corrected_from_pct })),
     ...(wire.carried ? { carried: wire.carried } : {}),
+    ...(wire.emptied ? { emptied: true } : {}),
   };
 }
 

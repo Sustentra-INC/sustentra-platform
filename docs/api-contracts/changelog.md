@@ -6,7 +6,9 @@ No migration, no AI call, no calculation change.
 
 - New `POST .../methodology-review/boxes/{box}/undo-accept` `{ version }`; `GET .../methodology-review` adds `boxes[].version`.
 - `POST .../boxes/boundary/accept` takes an optional `{ signature, facilities }` and then accepts the facility list too; the response adds `facility_shares` and `list_refused`.
-- `settings.facilityShares` keeps the Accept before it under `previous`, which Undo accept restores.
+- `settings.facilityShares` keeps the Accept before it under `previous`, and under `changed` what it changed in the facility list, its saved edits, the accepted-list record and the recalculation inputs; Undo accept gives these back wherever nothing was saved since.
+- `GET .../methodology-review` adds `facility_shares.emptied`.
+- A factor field's `database_source_id` is replaced by `database_sources` (`[{ id, name }]`, every source the calculation reads the value as).
 - New audit event `methodology_box_accept_undone`.
 
 ## A site at 0 no longer empties its line (28 Dec 2026)

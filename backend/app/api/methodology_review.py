@@ -68,7 +68,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.services import ai_usage, comment_service, consolidation_basis, ef_source, engagement_service
-from backend.app.services import calculation_lines, facility_choices, facility_list, facility_tables
+from backend.app.services import calculation_lines, facility_choices, facility_list, facility_tables, facility_undo
 from backend.app.services import calc_line_review as line_store
 from backend.app.services.engagement_recalculation_service import validate_facilities
 from backend.app.services import methodology_issues as issues
@@ -757,6 +757,7 @@ async def _accept_list(db: AsyncSession, request: Request, user: CurrentUser, en
     boundary box's Accept both write through here. Everything is checked before anything is written."""
 
     settings = dict(locked.get("settings") or {})
+    found = dict(settings)
     stored = await _all_records(db, engagement)
     suggestion = await _suggested_facilities(db, locked, await _loaded(db, locked, user), stored)
     pending = facility_list.state_of(suggestion, settings) == "pending"
@@ -785,10 +786,10 @@ async def _accept_list(db: AsyncSession, request: Request, user: CurrentUser, en
     before = settings.get(consolidation_basis.ACCEPTED_KEY)
     if before:  # one step back, for Undo accept
         record = {**record, "previous": {k: v for k, v in before.items() if k != "previous"}}
-    settings[consolidation_basis.ACCEPTED_KEY] = record
     # A share chosen under another control approach ends here: back under it, the facility is at 100 until one is chosen again.
     settings["facilities"] = [{k: v for k, v in f.items() if k != "controlShare" or (v or {}).get("approach") == approach}
                               for f in settings.get("facilities") or []]
+    settings[consolidation_basis.ACCEPTED_KEY] = {**record, "changed": facility_undo.changes(found, settings)}
     row = await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await write_audit_event(
         db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
@@ -976,19 +977,19 @@ async def accept_box(
             list_refused = exc.detail["message"] if isinstance(exc.detail, dict) else str(exc.detail)
     if accepted or shares:
         await write_audit_event(
-        db,
-        "methodology_box_accepted",
-        org_id=engagement["org_id"],
-        actor_user_id=user.id,
-        actor_role=user.role,
-        target_type="engagement",
-        target_id=str(engagement["id"]),
-        request_id=getattr(request.state, "request_id", None),
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
-        # ids and a count only: never a value, quote or reason. ``at`` is the time written on every field event.
-        metadata={"box": box, "count": len(accepted) + bool(shares), "field_ids": [i for i, _ in accepted], "at": stamp(now)},
-    )
+            db,
+            "methodology_box_accepted",
+            org_id=engagement["org_id"],
+            actor_user_id=user.id,
+            actor_role=user.role,
+            target_type="engagement",
+            target_id=str(engagement["id"]),
+            request_id=getattr(request.state, "request_id", None),
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            # ids and a count only: never a value, quote or reason. ``at`` is the time written on every field event.
+            metadata={"box": box, "count": len(accepted) + bool(shares), "field_ids": [i for i, _ in accepted], "at": stamp(now)},
+        )
     saved = {i: r for i, r in accepted}
     return {"box": box, "label": rules.BOX_LABELS[box], "accepted": list(saved), "skipped": skipped,
             "facility_shares": shares, "list_refused": list_refused,
@@ -1045,8 +1046,9 @@ async def undo_accept_box(
         for field_id, record in undone:  # one transaction
             await _save(db, engagement, field_id, record, user)
         if undo_list:
-            before = settings[consolidation_basis.ACCEPTED_KEY].get("previous")
-            settings.pop(consolidation_basis.ACCEPTED_KEY)
+            record = settings.pop(consolidation_basis.ACCEPTED_KEY)
+            settings = facility_undo.restore(settings, record.get("changed"))
+            before = record.get("previous")
             if before:
                 settings[consolidation_basis.ACCEPTED_KEY] = before
             await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})

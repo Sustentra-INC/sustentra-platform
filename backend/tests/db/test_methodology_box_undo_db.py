@@ -6,16 +6,21 @@ import asyncio
 import json
 from typing import Any
 
+import pytest
+
+from backend.app.services import consolidation_basis
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     BASE,
     _admin,
+    _call,
     call,
     create,
     pytestmark,
     seeded,
 )
+from backend.tests.db.test_facility_list_db import documents_now
 from backend.tests.db.test_facility_shares_db import FACILITIES, save_shares, shares_of
-from backend.tests.db.test_methodology_box_actions_db import accept_box, history, sug
+from backend.tests.db.test_methodology_box_actions_db import accept_box, history, rows_of, sug
 from backend.tests.db.test_methodology_review import act, no_known_values, record, review, suggest  # noqa: F401 - no_known_values is an autouse fixture
 
 STATIONARY, MOBILE = "category:scope1:stationary", "category:scope1:mobile"
@@ -170,3 +175,163 @@ def test_a_refused_list_keeps_the_fields_accepted_and_says_why() -> None:
     assert shares_of(eid)["state"] == "pending"
     again = accept_boundary(eid)
     assert again.status_code == 409 and "Enter a share for every facility" in again.json()["detail"]["message"]
+
+
+# --- what the facility list's Accept changed in the settings (review of PRO-159) ---------------------------------------
+def settings_now(eid: str) -> dict[str, Any]:
+    return call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]
+
+
+def held(eid: str) -> dict[str, Any]:
+    """The facility settings as stored, without who accepted and when."""
+
+    found = settings_now(eid)
+    out = {k: found.get(k) for k in ("facilities", "facilityDraft", "facilityList", "recalculation")}
+    out["facilityList"] = {k: v for k, v in (out["facilityList"] or {}).items() if k not in ("at", "by")} or None
+    out["shares"] = (found.get("facilityShares") or {}).get("shares")
+    return out
+
+
+def accept_boundary_box(eid: str) -> None:
+    listed = review(eid).json()["facility_list"]
+    if listed["state"] == "pending":
+        draft = settings_now(eid).get("facilityDraft") or listed
+        body = {"signature": listed["signature"],
+                "facilities": [{k: v for k, v in f.items() if k != "source"} for f in draft["facilities"]]}
+    else:
+        body = {"facilities": settings_now(eid)["facilities"]}
+    done = call("POST", f"{BASE}/{eid}/methodology-review/boxes/boundary/accept", "a_member", body)
+    assert done.status_code == 200 and done.json()["list_refused"] is None, done.text
+
+
+def save(eid: str, **changes: Any) -> None:
+    current = call("GET", f"{BASE}/{eid}", "a_member").json()
+    done = call("PATCH", f"{BASE}/{eid}", "a_member",
+                {"settings": {**current["settings"], **changes}, "facilities_rev": current["facilities_rev"]})
+    assert done.status_code == 200 and done.json()["facilities_not_saved"] is None, done.text
+
+
+def counted_share(eid: str, facility_id: str, name: str) -> float:
+    basis = consolidation_basis.basis_from_records(rows_of(eid))
+    basis = {**basis, "control_shares": consolidation_basis.control_shares(basis["approach"], settings_now(eid))}
+    return consolidation_basis.resolve(basis, name, facility_id).pct
+
+
+KC = {"facilityId": "fac-kc01", "name": "Kansas City Plant", "controlShare": {"approach": "Operational Control", "pct": 0}}
+
+
+def switched_approach() -> str:
+    """A site at 0% under Operational Control, accepted; then Financial Control, accepted."""
+
+    eid = create(settings={"facilities": [KC, {"facilityId": "F2", "name": "Other"}]})["id"]
+    suggest(eid, APPROACH, sug("Operational Control"))
+    accept_boundary_box(eid)
+    assert act(eid, APPROACH, "edit", {"value": "Financial Control"}).status_code == 200
+    accept_boundary_box(eid)
+    return eid
+
+
+def test_undo_gives_back_a_share_the_accept_dropped_so_the_counted_figure_stays() -> None:
+    eid = switched_approach()
+    accepted = held(eid)
+    assert "controlShare" not in accepted["facilities"][0]
+    assert undo(eid, "boundary").status_code == 200
+    assert settings_now(eid)["facilities"][0] == KC
+    accept_boundary_box(eid)
+    assert held(eid) == accepted
+    assert undo(eid, "boundary").status_code == 200
+    assert act(eid, APPROACH, "revert").status_code == 200
+    assert counted_share(eid, "fac-kc01", "Kansas City Plant") == 0
+
+
+OLD = {"facilities": [{"facilityId": "F1", "name": "Kent Cannery"},
+                      {"facilityId": "F9", "name": "Old Setup Site", "gridRegion": "NWPP"}],
+       "recalculation": {"grid_regions": {}, "steam_heat_content": {"Old Setup Site": 1100}}}
+
+
+def waiting_over_an_older_list(monkeypatch: pytest.MonkeyPatch) -> str:
+    """A company list waiting, with saved edits of it, over an older list that has a site and its grid region."""
+
+    documents_now(monkeypatch, "Kent Cannery", "Kent Plant")
+    eid = create(settings=OLD)["id"]
+    suggest(eid, APPROACH, sug("Operational Control"))
+    found = review(eid).json()["facility_list"]
+    chosen = [{k: v for k, v in f.items() if k != "source"} for f in found["facilities"]]
+    chosen[1]["name"] = "Kent Plant North"
+    save(eid, facilityDraft={"signature": found["signature"], "facilities": chosen, "removed": []})
+    return eid
+
+
+def test_undo_gives_back_the_older_list_its_inputs_and_the_saved_edits(monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = waiting_over_an_older_list(monkeypatch)
+    before = held(eid)
+    assert before["facilityDraft"] and before["facilityList"] is None
+    accept_boundary_box(eid)
+    accepted = held(eid)
+    assert [f["name"] for f in accepted["facilities"]] == ["Kent Cannery", "Kent Plant North"]
+    assert accepted["recalculation"]["steam_heat_content"] == {}
+    assert undo(eid, "boundary").status_code == 200
+    assert held(eid) == before
+    assert review(eid).json()["facility_list"]["state"] == "pending"
+    accept_boundary_box(eid)
+    assert held(eid) == accepted
+
+
+def test_undo_keeps_what_was_saved_after_the_accept(monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = waiting_over_an_older_list(monkeypatch)
+    accept_boundary_box(eid)
+    typed = [{**f, "jointVenturePct": 40} if f["facilityId"] == "F1" else f for f in settings_now(eid)["facilities"]]
+    save(eid, facilities=typed, recalculation={"grid_regions": {}, "steam_heat_content": {"F1": 1200}})
+    assert undo(eid, "boundary").status_code == 200
+    now = held(eid)
+    assert [(f["facilityId"], f["name"], f.get("jointVenturePct")) for f in now["facilities"]] == [
+        ("F1", "Kent Cannery", 40), ("F9", "Old Setup Site", None)]
+    assert now["recalculation"]["steam_heat_content"] == {"F1": 1200, "Old Setup Site": 1100}
+    assert [f.get("jointVenturePct") for f in now["facilityDraft"]["facilities"]] == [40, None]
+    accept_boundary_box(eid)  # accepting the waiting list again keeps the later figure
+    assert held(eid)["facilities"][0]["jointVenturePct"] == 40
+
+
+def test_undo_does_not_bring_a_facility_back_over_one_typed_in_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = waiting_over_an_older_list(monkeypatch)
+    accept_boundary_box(eid)
+    again = {"facilityId": "facility-new", "name": "Old Setup Site", "added": True}
+    save(eid, facilities=[*settings_now(eid)["facilities"], again])
+    assert undo(eid, "boundary").status_code == 200
+    assert [f["facilityId"] for f in held(eid)["facilities"] if f["name"] == "Old Setup Site"] == ["facility-new"]
+
+
+def test_an_accept_with_nothing_kept_is_undone_without_touching_the_list() -> None:
+    eid = switched_approach()
+    asyncio.run(_admin("UPDATE engagements SET settings = settings #- '{facilityShares,changed}' "
+                       "#- '{facilityShares,previous,changed}' WHERE id = $1::uuid", eid))
+    before = held(eid)
+    assert undo(eid, "boundary").status_code == 200
+    now = held(eid)
+    assert {k: v for k, v in now.items() if k != "shares"} == {k: v for k, v in before.items() if k != "shares"}
+
+
+def test_three_undos_at_once_restore_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = waiting_over_an_older_list(monkeypatch)
+    before = held(eid)
+    accept_boundary_box(eid)
+    version = box_of(eid, "boundary")["version"]
+
+    async def three() -> list[Any]:
+        url = f"{BASE}/{eid}/methodology-review/boxes/boundary/undo-accept"
+        return await asyncio.gather(*(_call("POST", url, "a_member", {"version": version}) for _ in range(3)))
+
+    assert sorted(r.status_code for r in asyncio.run(three())) == [200, 409, 409]
+    assert held(eid) == before and len(undone_events()) == 1
+
+
+def test_removing_every_facility_of_an_accepted_list_leaves_the_box_waiting() -> None:
+    eid = create(settings={"facilities": [KC]})["id"]
+    suggest(eid, APPROACH, sug("Operational Control"))
+    accept_boundary_box(eid)
+    assert review(eid).json()["facility_shares"]["emptied"] is False
+    save(eid, facilities=[])
+    shares = review(eid).json()["facility_shares"]
+    assert (shares["state"], shares["emptied"]) == ("pending", True)
+    refused = call("POST", f"{BASE}/{eid}/methodology-review/boxes/boundary/accept", "a_member", {"facilities": []})
+    assert refused.json()["detail"]["message"] == "Add a facility to the organizational boundary first."
