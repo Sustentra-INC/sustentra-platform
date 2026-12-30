@@ -4,9 +4,8 @@ import { boundaryListWaits, boxAccepted, methodologyBoxViews, SECTION_OF, type M
 import { isLockedLine, type Recalculation } from "../api/recalculation";
 import { rowOfLine } from "../adapters/recalculationResultsAdapter";
 import { signaturesOf, signoffKey, type SignoffState, type SignoffTarget } from "../api/signoffs";
-import type { RequestTreeResponse, ServerStatus, TreeNode } from "../api/requestTree";
+import type { RequestTreeResponse, ServerStatus } from "../api/requestTree";
 import type { RequestTab } from "../requests/requestTree";
-import type { AskOrigin } from "../types/requests";
 import type { ResultBoxKey } from "../types/verificationResults";
 
 /**
@@ -34,36 +33,16 @@ export function signedNow(signoffs: SignoffState[], target: SignoffTarget): bool
 export type RequestCountKey = Extract<ServerStatus, "awaiting_client" | "awaiting_review" | "closed">;
 export type RequestCounts = Record<RequestTab | "total", Record<RequestCountKey, number>>;
 
-/** Which of the three sections a request's From names. A request made on Requests itself ("requests_tab") has none. */
-const SECTION_OF_ORIGIN: Partial<Record<AskOrigin, RequestTab>> = {
-  workspace_document: "documents",
-  review_value: "documents",
-  expected_item: "documents",
-  data_point: "documents",
-  methodology_row: "methodology",
-  calculation_line: "verification",
-};
-
-/** `trees`: one per sub-tab. A request counts in its From section; with no From among the three, on the sub-tab the
- *  Requests page lists it under. Total is the three added up; drafts are not one of the three figures. */
-export function requestCounts(trees: RequestTreeResponse[]): RequestCounts {
+/** The server's count of each sub-tab (tabCounts, on any one tree answer): what the Requests page's filters show.
+ *  Total is the three added up; drafts are not one of the three figures. */
+export function requestCounts(tree: RequestTreeResponse): RequestCounts {
   const zero = () => ({ awaiting_client: 0, awaiting_review: 0, closed: 0 });
   const counts: RequestCounts = { total: zero(), documents: zero(), methodology: zero(), verification: zero() };
-  const seen = new Set<string>();
-  for (const tree of trees) {
-    const walk = (node: TreeNode) => {
-      for (const request of node.requests) {
-        if (seen.has(request.id)) continue;
-        seen.add(request.id);
-        const status = request.status;
-        if (status !== "awaiting_client" && status !== "awaiting_review" && status !== "closed") continue;
-        const section = SECTION_OF_ORIGIN[request.origin as AskOrigin] ?? tree.tab;
-        counts[section][status] += 1;
-        counts.total[status] += 1;
-      }
-      node.children.forEach(walk);
-    };
-    [...tree.nodes, tree.uncategorised].forEach(walk);
+  for (const tab of ["documents", "methodology", "verification"] as const) {
+    for (const status of ["awaiting_client", "awaiting_review", "closed"] as const) {
+      counts[tab][status] = tree.tabCounts![tab]!.statusCounts[status];
+      counts.total[status] += counts[tab][status];
+    }
   }
   return counts;
 }

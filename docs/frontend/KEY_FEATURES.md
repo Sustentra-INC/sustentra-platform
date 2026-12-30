@@ -173,7 +173,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - Each section opens the page its figures come from — `frontend/features/s1/tests/dashboardReads.test.tsx` › "draws the sheet's sections from their reads, and each opens its page"
 - A figure that is loading or failed is never shown as 0 — `frontend/features/s1/tests/dashboardReads.test.tsx` › "says a section couldn't load, never 0, and recovers with Try again"
-- Requests by section and status — `frontend/features/s1/tests/dashboardReads.test.tsx` › "splits requests by From; drafts are not counted, and one with no section keeps the sub-tab it is listed on"
+- Requests by section and status, as the Requests page counts them — `frontend/features/s1/tests/dashboardAgreement.test.tsx` › "Requests: each row is the Requests page's own count, wherever a request is filed"
 - "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "draws the sheet's sections from their reads, and each opens its page"
 
 ## Activity log

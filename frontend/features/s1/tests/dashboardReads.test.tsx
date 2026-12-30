@@ -56,20 +56,9 @@ const EMPTY_TREE = { blocks: { summary: [], unassigned: [], supporting: { scopes
 const signed = (target_type: SignoffTargetType, target_key: string, stale = false): SignoffState =>
   ({ target_type, target_key, role: "reviewer", signed: true, by: { name: "M", initials: "M", user_id: null }, at: "", stale, stale_reason: null, stale_parts: [] });
 
-const request = (id: string, origin: string, status: ServerStatus) => ({ id, origin, status });
-const tree = (tab: "documents" | "methodology" | "verification", requests: unknown[] = []): RequestTreeResponse =>
-  ({ tab, nodes: [{ key: "n", requests: [], children: [{ key: "m", requests, children: [] }] }], uncategorised: { key: "r", requests: [], children: [] } }) as unknown as RequestTreeResponse;
-
-const REQUESTS = [
-  tree("documents", [
-    request("1", "workspace_document", "awaiting_client"),
-    request("2", "calculation_line", "awaiting_review"),
-    request("3", "requests_tab", "closed"),
-    request("4", "review_value", "draft"),
-  ]),
-  tree("methodology", [request("5", "methodology_row", "awaiting_client")]),
-  tree("verification", [request("6", "requests_tab", "awaiting_client")]),
-];
+const tabCounts = (awaiting_client: number, awaiting_review: number, closed: number, draft = 0) => ({ openCount: 0, closedCount: closed, statusCounts: { all: 0, draft, awaiting_client, awaiting_review, closed } });
+/** One tree answer carries the three sub-tabs' counts. */
+const REQUESTS = { tab: "documents", nodes: [], tabCounts: { documents: tabCounts(1200, 1, 1, 4), methodology: tabCounts(1, 0, 0), verification: tabCounts(1, 0, 0) } } as unknown as RequestTreeResponse;
 
 const LINES = [
   { key: "l1", category: "stationary", counts_toward: "stationary" },
@@ -92,12 +81,12 @@ const methodology = (status: Record<string, string>): MethodologyReviewData =>
   }) as unknown as MethodologyReviewData;
 
 describe("the dashboard's counts", () => {
-  it("splits requests by From; drafts are not counted, and one with no section keeps the sub-tab it is listed on", () => {
+  it("takes each sub-tab's counts from the server, drafts in none, and adds the three up", () => {
     expect(requestCounts(REQUESTS)).toEqual({
-      total: { awaiting_client: 3, awaiting_review: 1, closed: 1 },
-      documents: { awaiting_client: 1, awaiting_review: 0, closed: 1 },
+      total: { awaiting_client: 1202, awaiting_review: 1, closed: 1 },
+      documents: { awaiting_client: 1200, awaiting_review: 1, closed: 1 },
       methodology: { awaiting_client: 1, awaiting_review: 0, closed: 0 },
-      verification: { awaiting_client: 1, awaiting_review: 1, closed: 0 },
+      verification: { awaiting_client: 1, awaiting_review: 0, closed: 0 },
     });
   });
 
@@ -163,7 +152,7 @@ function serve(fail: Set<string> = new Set(), over: Record<string, unknown> = {}
       case "methodology-review":
         return Promise.resolve({ boxes: [], catalog: [], fields: [], groups: [] });
       case "requests":
-        return Promise.resolve(REQUESTS[["documents", "methodology", "verification"].indexOf(path.split("tab=")[1])]);
+        return Promise.resolve(REQUESTS);
       default:
         return Promise.reject(new Error(`unexpected ${path}`));
     }
@@ -189,8 +178,8 @@ describe("the dashboard on its reads", () => {
     const onOpen = vi.fn();
     render(draw(onOpen));
     await waitFor(() => expect(section("Blocking intake")).toHaveTextContent("1 document can't be read"), SOON);
-    await waitFor(() => expect(section("Requests")).toHaveTextContent("Total requests311"), SOON);
-    expect(section("Requests")).toHaveTextContent("Verification110");
+    await waitFor(() => expect(section("Requests")).toHaveTextContent("Total requests1,20211"), SOON);
+    expect(section("Requests")).toHaveTextContent("Verification100");
     await waitFor(() => expect(button("Summary documents and workbook")).toHaveTextContent("% Reviewed33%"), SOON);
     expect(button("Summary documents and workbook")).toHaveTextContent("Total3 documentsAccepted2 documentsReviewed1 document");
     expect(button("Supporting evidence")).toHaveTextContent("Scope 14 documents1 document25%");
@@ -200,6 +189,10 @@ describe("the dashboard on its reads", () => {
     expect(button("Scope 1")).toHaveTextContent("Calculation lines2% Accepted0%Review statusPending");
     expect(button("Scope 2, market-based")).toHaveTextContent("Calculation lines—% Accepted—");
     expect(section("Methodology review")).toHaveTextContent("Inventory BoundaryPendingMethodPendingBase year and recalculationPending");
+    // A screen reader hears each button's name and then its figures.
+    expect(button("Requests")).toHaveAccessibleDescription(/Total requests\s*1,202/);
+    expect(button("Scope 1")).toHaveAccessibleDescription(/Review status\s*Pending/);
+    expect(button("Engagement information")).toHaveAccessibleDescription(/Data scope\s*Scope 1 & 2/);
     for (const gone of ["Your queue", "Details", "Evidence intake", "Opinion", "Setup complete"]) expect(screen.queryByText(gone)).toBeNull();
 
     for (const [name, target] of [
@@ -237,6 +230,8 @@ describe("the dashboard on its reads", () => {
 
     serve();
     fireEvent.click(within(section("Blocking intake")).getByRole("button", { name: "Try again" }));
+    expect(section("Blocking intake")).toHaveTextContent("Loading");
+    expect(screen.queryByText(/can't be read/)).toBeNull();
     await waitFor(() => expect(section("Blocking intake")).toHaveTextContent("1 document can't be read"), SOON);
   });
 

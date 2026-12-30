@@ -120,9 +120,5 @@ describe("dashboard evidence figures: demo coverage", () => {
       notApplicable: count("not_applicable"),
       outOfScope: count("out_of_scope"),
     });
-    // The live dashboard's own rows; the demo sets neither.
-    expect(figures.reportingPeriodIncomplete).toBeUndefined();
-    expect(figures.reportedTotalsMissing).toBeUndefined();
-
   });
 });

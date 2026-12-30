@@ -7,7 +7,7 @@ The screen shows the figures Claire's sheet lists ("Dashboard", written by Sky).
 | Section | Call | What is counted |
 |---|---|---|
 | Engagement information | the engagement the app already holds ([engagement-setup.md](engagement-setup.md)) | name, reporting period, regulation, data scope, assurance level; client name as the heading |
-| Requests | `GET /api/v1/engagements/{engagement_id}/requests/tree?tab=documents`, `methodology` and `verification` ([requests.md](requests.md)) | each request once, by `status` (awaiting_client, awaiting_review, closed; drafts in none). Section = its From (`origin`); `requests_tab` or none: the sub-tab that lists it |
+| Requests | one `GET /api/v1/engagements/{engagement_id}/requests/tree?tab=documents` ([requests.md](requests.md)) | `tabCounts[tab].statusCounts` for documents, methodology and verification: awaiting_client, awaiting_review, closed (withdrawn counts as closed; drafts in none). A row is the sub-tab the request is filed on, as on the Requests page; Total is the three added up |
 | Summary documents and workbook | `GET .../evidence-tree`, `GET .../signoffs` | `blocks.summary` (`summary_counts.documents`); Accepted = `accepted_by_preparer`; Reviewed = a current `summary_document` sign-off; `blocks.unassigned`; `set_aside` |
 | Supporting evidence | `GET .../evidence-tree` | per scope `counts.documents`; a document is accepted when every value of all its rows is accepted (and it has one); `blocks.supporting.unassigned`; `set_aside` |
 | Methodology review | `GET .../methodology-review`, `GET .../signoffs` | per section: Reviewed = current `page` / `methodology_review` sign-off; else Accepted when every box is accepted; else Pending |

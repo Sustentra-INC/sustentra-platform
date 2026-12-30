@@ -1,7 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
+import { shownDataScope } from "../constants/dataScope";
 import type { EngagementConfig } from "../types";
 import type { ResultBoxKey } from "../types/verificationResults";
 import {
@@ -50,7 +51,8 @@ export type DashboardTarget =
 
 const isCardState = (value: unknown): value is CardState => typeof value === "object" && value !== null && "state" in value;
 
-const documents = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
+const count = (n: number) => n.toLocaleString("en-US");
+const documents = (n: number) => `${count(n)} ${n === 1 ? "document" : "documents"}`;
 
 /** The sheet calls the second section "Method". */
 const SECTION_LABEL: Record<MethodologySection, string> = {
@@ -70,11 +72,12 @@ export function DashboardScreen({
 }) {
   const open = (target: DashboardTarget) => () => onOpen?.(target);
   const { start, end } = engagement.reportingPeriod;
+  const infoId = useId();
   const information: [string, string | undefined][] = [
     ["Engagement name", engagement.engagementName],
     ["Reporting period", start || end ? formatReportingPeriod(start, end) : undefined],
     ["Regulation", engagement.regulation],
-    ["Data scope", engagement.dataScope],
+    ["Data scope", shownDataScope(engagement)],
     ["Assurance level", engagement.assuranceLevel],
   ];
 
@@ -84,17 +87,19 @@ export function DashboardScreen({
         <h1 className="s1-dash__title">{engagement.clientName || "New engagement"}</h1>
       </header>
 
-      <button type="button" className="s1-dash__card s1-dash__info" aria-label="Engagement information" onClick={open({ to: "setup" })}>
-        {information.map(([label, value]) => (
-          <Figure key={label} label={label} value={value || "—"} />
-        ))}
+      <button type="button" className="s1-dash__card" aria-label="Engagement information" aria-describedby={infoId} onClick={open({ to: "setup" })}>
+        <span id={infoId} className="s1-dash__body s1-dash__info">
+          {information.map(([label, value]) => (
+            <Figure key={label} label={label} value={value || "—"} />
+          ))}
+        </span>
       </button>
 
       {/* With no engagement there is nothing to count. */}
       {engagement.engagementId ? (
         <>
           <Section title="Requests">
-            <Card name="Requests" value={sections.requests} onClick={open({ to: "requests" })}>
+            <Card name="Requests" labelledBy={headingId("Requests")} value={sections.requests} onClick={open({ to: "requests" })}>
               {(counts) => (
                 <>
                   <span className="s1-dash__row s1-dash__row--cols">
@@ -113,9 +118,9 @@ export function DashboardScreen({
                   ).map(([label, row]) => (
                     <span key={label} className="s1-dash__row">
                       <span>{label}</span>
-                      <span>{row.awaiting_client}</span>
-                      <span>{row.awaiting_review}</span>
-                      <span>{row.closed}</span>
+                      <span>{count(row.awaiting_client)}</span>
+                      <span>{count(row.awaiting_review)}</span>
+                      <span>{count(row.closed)}</span>
                     </span>
                   ))}
                 </>
@@ -175,7 +180,7 @@ export function DashboardScreen({
           </Section>
 
           <Section title="Methodology review">
-            <Card name="Methodology review" value={sections.methodology} onClick={open({ to: "methodology" })}>
+            <Card name="Methodology review" labelledBy={headingId("Methodology review")} value={sections.methodology} onClick={open({ to: "methodology" })}>
               {(status) => (
                 <span className="s1-dash__figures">
                   {METHODOLOGY_SECTIONS.map((section) => (
@@ -192,22 +197,15 @@ export function DashboardScreen({
             ) : (
               <div className="s1-dash__boxes">
                 {sections.verification.map((box) => (
-                  <button key={box.key} type="button" className="s1-dash__card" aria-label={box.title} onClick={open({ to: "verification", box: box.key })}>
-                    <span className="s1-dash__card-title">{box.title}</span>
-                    <Line label="Reported" value={box.reported === null ? "Not entered" : formatTonnes(box.reported)} />
-                    <Line label="Recomputed" value={box.recomputed === null ? "Not available" : formatTonnes(box.recomputed)} />
-                    <Line label="Calculation lines" value={box.lines === null ? "—" : String(box.lines)} />
-                    <Line label="% Accepted" value={box.lines === null ? "—" : shareLabel(box.accepted, box.lines)} />
-                    <Line label="Review status" value={box.reviewed ? "Reviewed" : "Pending"} />
-                  </button>
+                  <VerificationBox key={box.key} box={box} onClick={open({ to: "verification", box: box.key })} />
                 ))}
               </div>
             )}
           </Section>
 
           <Section title="Blocking intake">
-            <Card name="Blocking intake" value={sections.blocked} onClick={open({ to: "blocked" })}>
-              {(n) => <span>{`${n} ${n === 1 ? "document" : "documents"} can't be read`}</span>}
+            <Card name="Blocking intake" labelledBy={headingId("Blocking intake")} value={sections.blocked} onClick={open({ to: "blocked" })}>
+              {(n) => <span>{`${documents(n)} can't be read`}</span>}
             </Card>
           </Section>
         </>
@@ -216,22 +214,45 @@ export function DashboardScreen({
   );
 }
 
+const headingId = (title: string) => `s1-dash-${title.toLowerCase().replace(/ /g, "-")}`;
+
+/** A box as one button: named by its title, described by its figures, so a screen reader hears both. */
+function VerificationBox({ box, onClick }: { box: VerificationBoxFigures; onClick: () => void }) {
+  const id = useId();
+  return (
+    <button type="button" className="s1-dash__card" aria-labelledby={`${id}-title`} aria-describedby={`${id}-figures`} onClick={onClick}>
+      <span id={`${id}-title`} className="s1-dash__card-title">{box.title}</span>
+      <span id={`${id}-figures`} className="s1-dash__body">
+        <Line label="Reported" value={box.reported === null ? "Not entered" : formatTonnes(box.reported)} />
+        <Line label="Recomputed" value={box.recomputed === null ? "Not available" : formatTonnes(box.recomputed)} />
+        <Line label="Calculation lines" value={box.lines === null ? "—" : count(box.lines)} />
+        <Line label="% Accepted" value={box.lines === null ? "—" : shareLabel(box.accepted, box.lines)} />
+        <Line label="Review status" value={box.reviewed ? "Reviewed" : "Pending"} />
+      </span>
+    </button>
+  );
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="s1-dash__section" aria-label={title}>
-      <h2 className="s1-dash__h">{title}</h2>
+      <h2 id={headingId(title)} className="s1-dash__h">{title}</h2>
       {children}
     </section>
   );
 }
 
-/** One section, or half of one, as a button to its page; while its reads are out it says so instead. */
-function Card<T>({ name, titled = false, value, onClick, children }: { name: string; titled?: boolean; value: T | CardState; onClick: () => void; children: (value: T) => ReactNode }) {
+/** One section, or half of one, as a button to its page; while its reads are out it says so instead. The button is
+ *  named by its visible heading and described by its figures. */
+function Card<T>({ name, titled = false, labelledBy, value, onClick, children }: { name: string; titled?: boolean; labelledBy?: string; value: T | CardState; onClick: () => void; children: (value: T) => ReactNode }) {
+  const id = useId();
   if (isCardState(value)) return <Status name={name} titled={titled} card={value} />;
   return (
-    <button type="button" className="s1-dash__card" aria-label={name} onClick={onClick}>
-      {titled ? <span className="s1-dash__card-title">{name}</span> : null}
-      {children(value)}
+    <button type="button" className="s1-dash__card" aria-labelledby={titled ? `${id}-title` : labelledBy} aria-describedby={`${id}-figures`} onClick={onClick}>
+      {titled ? <span id={`${id}-title`} className="s1-dash__card-title">{name}</span> : null}
+      <span id={`${id}-figures`} className="s1-dash__body">
+        {children(value)}
+      </span>
     </button>
   );
 }

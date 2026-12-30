@@ -17,8 +17,7 @@ export interface DashboardReads {
   methodology?: MethodologyReviewData;
   recalculation?: Recalculation;
   signoffs?: SignoffState[];
-  /** One tree per Requests sub-tab. */
-  requests?: RequestTreeResponse[];
+  requests?: RequestTreeResponse;
 }
 
 const EMPTY_COUNTS: Pick<TreeCounts, "accepted" | "to_review"> = { accepted: 0, to_review: 0 };

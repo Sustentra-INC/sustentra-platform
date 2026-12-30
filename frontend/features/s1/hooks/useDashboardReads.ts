@@ -19,8 +19,12 @@ const READS: Record<DashboardRead, (id: string) => Promise<DashboardReads[keyof 
   methodology: (id) => getMethodologyReview(id),
   recalculation: (id) => getRecalculation(id),
   signoffs: (id) => getSignoffs(id).then((answer) => answer.items),
-  // All three sub-tabs' trees: each request's From and status.
-  requests: (id) => Promise.all((["documents", "methodology", "verification"] as const).map((tab) => getRequestTree(id, tab))),
+  // One tree answer: its tabCounts carry the three sub-tabs' counts.
+  requests: (id) =>
+    getRequestTree(id, "documents").then((tree) => {
+      if (!tree.tabCounts) throw new Error("The requests tree answered without tabCounts.");
+      return tree;
+    }),
 };
 
 const ALL = Object.keys(READS) as DashboardRead[];
@@ -106,6 +110,21 @@ export function useDashboardReads(engagementId: string, refreshKey: string, onEr
     return () => clearTimeout(timer);
   }, [active, runs, load]);
 
+  // Try again: the card says Loading until the new answer is in.
+  const retry = useCallback(
+    (read: DashboardRead) => {
+      setState((cur) => {
+        const failed = new Set(cur.failed);
+        const loaded = new Set(cur.loaded);
+        failed.delete(read);
+        loaded.delete(read);
+        return { ...cur, failed, loaded };
+      });
+      load(read);
+    },
+    [load]
+  );
+
   const mine = state.id === engagementId ? state : { reads: {}, loaded: new Set<DashboardRead>(), failed: new Set<DashboardRead>() };
-  return { reads: mine.reads, loaded: mine.loaded, failed: mine.failed, retry: load };
+  return { reads: mine.reads, loaded: mine.loaded, failed: mine.failed, retry };
 }
