@@ -23,7 +23,7 @@ import { EvidenceRequests } from "../components/EvidenceRequests";
 import { EvidenceTree } from "../components/EvidenceTree";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { SetupScreen } from "../components/SetupScreen";
-import type { MethodologyReviewData } from "../api/methodologyReview";
+import { SECTION_OF, type MethodologyReviewData } from "../api/methodologyReview";
 import { resetDemoMethodology } from "../demo-backend/methodology";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
@@ -123,24 +123,29 @@ describe("the Dashboard's figures are the pages' own", () => {
   it("Methodology review: a section is Accepted exactly when the page shows all its boxes accepted", async () => {
     const data = (await api(`/engagements/${ENGAGEMENT.engagementId}/methodology-review`)) as MethodologyReviewData;
     // Every box of "Method" accepted; the other sections left as they are.
-    const methodBoxes = ["gases", "gwp"];
-    const ids = new Set(data.boxes!.filter((b) => methodBoxes.includes(b.box)).flatMap((b) => b.fieldIds));
+    const ids = new Set(data.boxes!.filter((box) => SECTION_OF[box.box] === "Methods").flatMap((box) => box.fieldIds));
     const accepted = { ...data, fields: data.fields.map((f) => (ids.has(f.fieldId) ? { ...f, issue: null, decision: { ...f.decision, status: "accepted" } } : f)) };
     server.over["/methodology-review"] = async () => accepted;
 
     const page = render(<BackendMethodologyReview engagementId={ENGAGEMENT.engagementId} onOpenDocument={vi.fn()} />);
     await waitFor(() => expect(page.container.querySelector("[data-box]")).not.toBeNull(), SOON);
-    const onPage = (boxes: string[]) => boxes.every((b) => page.container.querySelector(`[data-box="${b}"]`)?.classList.contains("is-accepted"));
-    const all = [...page.container.querySelectorAll("[data-box]")].map((e) => e.getAttribute("data-box")!);
-    const present = methodBoxes.filter((b) => all.includes(b));
-    const boundaryAccepted = onPage(["boundary"]);
-    expect(present.length).toBeGreaterThan(0);
-    expect(onPage(present)).toBe(true);
+    const shown = [...page.container.querySelectorAll("[data-box]")];
+    const onPage = (section: string) => {
+      const own = shown.filter((e) => SECTION_OF[e.getAttribute("data-box") as keyof typeof SECTION_OF] === section);
+      return own.length && own.every((e) => e.classList.contains("is-accepted")) ? "Accepted" : "Pending";
+    };
+    const expected = [
+      ["Inventory Boundary", onPage("Inventory Boundary")],
+      ["Method", onPage("Methods")],
+      ["Base year and recalculation", onPage("Base year and recalculation")],
+    ];
+    expect(expected[1][1]).toBe("Accepted");
+    expect(expected.map((e) => e[1])).toContain("Pending");
     page.unmount();
 
     dashboard();
     const methodology = await card("Methodology review");
-    expect(within(methodology).getByText("Inventory Boundary").parentElement).toHaveTextContent(boundaryAccepted ? "Accepted" : "Pending");
+    for (const [label, status] of expected) expect(figures(within(methodology).getByText(label).parentElement!), label).toEqual([label, status]);
   });
 
   it("Verification: each box's Reported and Recomputed are the page's", async () => {
