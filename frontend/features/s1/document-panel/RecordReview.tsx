@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import type { ReviewValue } from "../types/review";
-import { DocumentSource, isContent, type SourceFile } from "./DocumentSource";
+import { DocumentSource, type SourceFile } from "./DocumentSource";
 import { fieldOfValue, markDrawer, totalPlaces, type RecordMark } from "./highlights";
 import { RecordNotes, type NoteSources } from "./notes";
 import { RecordCard } from "./RecordCard";
@@ -51,9 +51,9 @@ export function RecordReview({
   const [draw] = useState(markDrawer);
   const totals = useMemo(() => totalPlaces(answer?.printed_totals, file.format), [answer?.printed_totals, file.format]);
   const marks = useMemo(() => (form && answer ? draw(form, answer.fields, readings, Boolean(state.accepted), totals) : NO_MARKS), [draw, form, answer, readings, state.accepted, totals]);
-  // A quantity's box asks again each time it is focused or clicked, so its cell comes back after scrolling away. (Not on a
-  // PDF or picture: that would turn its page back.)
-  const again = isContent(file);
+  // In a workbook or CSV a quantity's box asks again each time it is focused or clicked, so its cell comes back after
+  // scrolling away. Elsewhere that would turn a page back or re-centre text that is already in sight.
+  const again = file.format === "xlsx" || file.format === "csv";
   const select = useCallback((field: string) => setAsked((cur) => (cur?.field === field && !(again && field.startsWith("quantity")) ? cur : { field })), [again]);
   const pick = useCallback((field: string) => {
     setAsked({ field });

@@ -112,6 +112,16 @@ function innerDates(starts: ReviewValue[], ends: ReviewValue[]): Set<string> | u
   return new Set([...starts, ...ends].map(placeKey).filter((key) => !kept.has(key)));
 }
 
+/** The same, worked out once for each list of readings: it is wanted at every keystroke. */
+const innerIndexes = new WeakMap<ReviewValue[], Set<string> | undefined>();
+function innerDatesOf(readings: ReviewValue[]): Set<string> | undefined {
+  if (!innerIndexes.has(readings)) {
+    const { byField } = indexOf(readings);
+    innerIndexes.set(readings, innerDates(byField.get("service_period_start") ?? [], byField.get("service_period_end") ?? []));
+  }
+  return innerIndexes.get(readings);
+}
+
 /** Draws a record's highlights. It keeps what it drew: typing in one field redraws only that field's, and the list stays
  *  the same list while nothing on the document changes, however many rows the document has. */
 export function markDrawer(): (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean, totals?: TotalPlace[]) => RecordMark[] {
@@ -172,7 +182,7 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
       return Boolean(box && !box.numberLocation && totals.some((t) => t.field === field));
     });
     if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record",
-      totalled ? innerDates(byField.get("service_period_start") ?? [], byField.get("service_period_end") ?? []) : undefined);
+      totalled ? innerDatesOf(readings) : undefined);
     else add("period", "value", form.date, form.dateLocation, ["transaction_date"], "record");
     // The read's unit field is its first quantity's, whichever box holds that one.
     if (form.secondInMain) pair("quantity", form.quantity, ["alternate_quantity"], []);

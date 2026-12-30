@@ -336,6 +336,8 @@ function Box({
   const errorId = useId();
   const missing = state.missing.has(id);
   const invalid = state.invalid.get(id);
+  // Leaving the window blurs a box that stays the active one; its focus on the way back is not the reviewer asking.
+  const windowLeft = useRef(false);
   return (
     <span className={`s1-dp-boxwrap ${className}`}>
       <input
@@ -348,9 +350,15 @@ function Box({
         readOnly={readOnly}
         placeholder={placeholder}
         maxLength={maxLength}
-        onFocus={onFocus}
+        onFocus={() => {
+          if (!windowLeft.current) onFocus?.();
+          windowLeft.current = false;
+        }}
         onClick={onFocus}
-        onBlur={onBlur}
+        onBlur={(e) => {
+          windowLeft.current = document.activeElement === e.currentTarget;
+          onBlur?.();
+        }}
         onChange={(e) => onChange(e.target.value)}
       />
       {invalid ? (

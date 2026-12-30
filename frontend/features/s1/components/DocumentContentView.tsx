@@ -223,9 +223,10 @@ export function DocumentContentView({
   const stateOf = (ids: string[]) => (isReferenceMark(marksOf(ids)) ? "reference" : markState(marksOf(ids)));
   const labelOf = (ids: string[]) => markName(marksOf(ids));
 
-  // A source link or a quote has its own place to show.
+  // A source link or a quote has its own place to show. A row marked as a whole has no cell to single out: it is scrolled
+  // to as any selected mark is.
   const wanted = useMemo(
-    () => (reveal && !link.selectedIds && !place && content?.kind === "sheets" ? reveal.flatMap((id) => [...spots.values()].filter((e) => e.ids.includes(id)).map((e) => e.spot)) : []),
+    () => (reveal && !link.selectedIds && !place && content?.kind === "sheets" ? reveal.flatMap((id) => [...spots.values()].filter((e) => e.spot.column !== null && e.ids.includes(id)).map((e) => e.spot)) : []),
     [reveal, link.selectedIds, place, content, spots]
   );
   const wantedKey = wanted.map((spot) => spot.key).join(" ");
@@ -247,7 +248,7 @@ export function DocumentContentView({
     shown.current = true;
     const cells = wanted.flatMap((spot) => {
       if (spot.sheet !== sheet) return [];
-      const at = spot.column === null ? null : grid.current?.querySelector<HTMLElement>(`[data-cell="${columnLetter(spot.column)}${spot.row}"]`);
+      const at = grid.current?.querySelector<HTMLElement>(`[data-cell="${columnLetter(spot.column!)}${spot.row}"]`);
       return at ? [at] : [];
     });
     if (cells.length && !cells.some(inSight)) revealCell(cells[0]);
