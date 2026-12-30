@@ -143,24 +143,51 @@ def _save_quantity(eid: str, number: int) -> dict[str, Any]:
     return saved.json()
 
 
+def _edit_cases(store: Any, how: str) -> str:  # noqa: ANN401, F811
+    """A bill accepted as ``how`` says."""
+
+    if how == "accept all":
+        eid = make_engagement()
+        items = add_document(store, eid)
+        items[:] = [item(n, v, u, document_id=DOC, evidence_id=EVIDENCE) for n, v, u in FIELDS]
+        assert call("POST", f"{BASE}/{eid}/documents/{DOC}/accept-all", "a_member", {}).status_code == 200
+        return eid
+    eid, _items = _bill(store, leave_open="meter_number" if how == "one value only in the record Accept" else None)
+    if how != "one by one":
+        assert call("POST", url(eid, "/accept"), "a_member").status_code == 200
+    return eid
+
+
 @pytest.mark.parametrize("numbers", [(15000,), (15000, 13620)], ids=["changed", "changed and changed back"])
-def test_any_edit_afterwards_clears_the_acceptance(store, numbers) -> None:  # noqa: ANN001, F811
-    eid, _items = _bill(store)
-    figure, totals, before = co2(store, eid), _totals(eid), len(decisions())
+@pytest.mark.parametrize("how", ["one by one", "Accept after one by one", "accept all",
+                                 "one value only in the record Accept"])
+def test_any_edit_after_accept_stops_the_values_counting(store, how, numbers) -> None:  # noqa: ANN001, F811
+    eid = _edit_cases(store, how)
+    figure = co2(store, eid)
+    assert figure > 0
     for number in numbers:
         saved = _save_quantity(eid, number)
-    assert saved["accepted"] is None and saved["accepted_by_values"] is None
-    assert record_of(eid)["accepted_by_values"] is None
-    assert len(decisions()) == before and co2(store, eid) == figure and _totals(eid) == totals  # the values stand
-    refused = call("POST", url(eid, "/undo-value-accepts"), "a_member", {"version": saved["version"]})
-    assert refused.status_code == 409 and refused.json()["detail"] == "not_accepted"
+    assert saved["accepted"] is None and saved["accepted_by_values"] is None and not saved["can_undo_accept"]
+    assert co2(store, eid) == 0 and _totals(eid) == {"accepted": 0, "to_review": 10}
     accepted = call("POST", url(eid, "/accept"), "a_member", {"version": saved["version"]})
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["record"]["quantity"]["number"] == numbers[-1]
-    undone = call("POST", url(eid, "/undo-accept"), "a_member", {"version": accepted.json()["version"]})
-    assert undone.status_code == 200
-    again = call("POST", url(eid, "/accept"), "a_member", {"version": undone.json()["version"]})
-    assert again.status_code == 200, again.text
+    assert co2(store, eid) == pytest.approx(figure * numbers[-1] / 13620)
+    assert call("POST", url(eid, "/undo-accept"), "a_member").status_code == 200
+    assert co2(store, eid) == 0 and _totals(eid)["accepted"] == 0
+    assert call("POST", url(eid, "/accept"), "a_member").status_code == 200
+    assert co2(store, eid) == pytest.approx(figure * numbers[-1] / 13620)
+
+
+def test_a_refused_accept_after_an_edit_does_not_bring_the_acceptance_back(store) -> None:  # noqa: ANN001, F811
+    eid, items = _bill(store)
+    saved = _save_quantity(eid, 15000)
+    supplier = candidate_of(next(i for i in items if i["field_name"] == "supplier_name"))
+    _decide(supplier, "edited", "Meridian Gas Co")
+    refused = call("POST", url(eid, "/accept"), "a_member", {"version": saved["version"]})
+    assert refused.status_code == 409
+    shown = record_of(eid)
+    assert shown["accepted"] is None and shown["accepted_by_values"] is None and co2(store, eid) == 0
 
 
 def test_records_on_two_lines_are_judged_one_at_a_time(store) -> None:  # noqa: ANN001, F811

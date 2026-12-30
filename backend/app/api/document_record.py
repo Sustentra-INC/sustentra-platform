@@ -440,7 +440,6 @@ def _fuel_value(loaded: Loaded, record: dict[str, Any]) -> Any:
 
 
 RECORD_INDEX = "record_index"
-EDITED = "edited_after_accept"  # in the saved record: it was changed while it read as accepted by its values
 ORDER = "second_in_main"  # in the saved record: which quantity the page had in its main box
 
 
@@ -666,7 +665,7 @@ def _accepted_by_values(state: dict[str, Any], loaded: Loaded) -> tuple[list[dic
     and no value of the record is open or rejected. Then (the decisions that count, those and the ones under them, which
     would otherwise stand again once these are taken back), else None. Not a total: its figure is nobody's decision."""
 
-    if loaded.counted.accept is not None or loaded.shape == dt.TOTAL or not loaded.decisions or state.get(EDITED):
+    if loaded.counted.accept is not None or loaded.shape == dt.TOTAL or not loaded.decisions:
         return None
     mine = group_reviewed_records(loaded.document, loaded.canonical, loaded.record_items, loaded.decisions)
     if any(v.status not in REVIEWED for r in mine for f in r.fields.values() for v in f.each() if v.counts_as_value):
@@ -997,6 +996,35 @@ def _take_back(loaded: Loaded, which: Callable[[list[dt.Accept]], list[dt.Accept
     _write(loaded, request, user, UNDONE_EVENT, lambda _decisions, accepts: _take_back_entries(which(accepts), user), state)
 
 
+def _take_back_edited(loaded: Loaded, state: dict[str, Any], request: Request, user: CurrentUser) -> bool:
+    """For an edit of an accepted record, in one write: take back its Accept (``_replaced``), and every accept or
+    correction of its values that would stand after that (made one at a time or with Accept all, under an Accept or
+    with none), so the calculation reads nothing the boxes no longer say. True when there were such decisions."""
+
+    under = False
+
+    def plan(decisions: list[dict[str, Any]], accepts: list[dt.Accept]) -> list[dict[str, Any]]:
+        nonlocal under
+        entries = _take_back_entries(_replaced(loaded, accepts), user)
+        names = rec.record_fields(loaded.canonical)
+        merged = items_with_added(loaded.items, decisions)
+        taken: set[str] = set()
+        while True:  # one taken back can leave the one before it standing
+            after = [*decisions, *reviews_api.current_service().preview_decisions(entries)] if entries else decisions
+            left = {str(r.decision["review_decision_id"]): r.decision
+                    for item, r in zip(merged, resolve_decisions(merged, after))
+                    if item.get("field_name") in names and (loaded.shape != dt.SEPARATE or loaded.holds(item))
+                    and r.decision is not None and r.decision.get("decision") in REVIEWED}
+            if not left.keys() - taken:
+                return entries
+            under = True
+            taken |= left.keys()
+            entries += _take_back_entries([dt.Accept("", False, None, None, {}, None, list(left.values()), [])], user)
+
+    _write(loaded, request, user, UNDONE_EVENT, plan, state)
+    return under
+
+
 def _reload(loaded: Loaded, engagement: dict[str, Any], payload: dict[str, Any], user: CurrentUser) -> Loaded:
     again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference)
     again.user = user
@@ -1072,12 +1100,12 @@ async def save_record(
     # it rests on the values it was checked against, never on ones read or decided while its decisions are taken back
     state_now = _new_draft(loaded, record)
     _with_state(document_id, payload, state_now)  # too large to save: refused before anything is taken back
-    # an edit clears that acceptance, also once the boxes are changed back; no decision is taken back, so no total moves
-    if by_values is not None or state.get(EDITED):
-        state_now[EDITED] = True
-    if _replaced(loaded, loaded.accepts):  # editing an accepted record un-accepts it: its decisions are taken back first
-        await run_in_threadpool(_take_back, loaded, lambda accepts: _replaced(loaded, accepts), state, request, user)
+    # editing an accepted record, by its own Accept or by its values, un-accepts it: its decisions are taken back first
+    if by_values is not None or _replaced(loaded, loaded.accepts):
+        under = await run_in_threadpool(_take_back_edited, loaded, state, request, user)
         loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
+        if under:  # the draft rested on value decisions that are gone now
+            state_now = {**_new_draft(loaded, record), ORDER: state_now[ORDER]}
     state = {**state_now, "level2": loaded.level2}  # the folder without the Accept: a fuel the reviewer typed is not "as filled in"
     await _save(db, engagement, user, document_id, payload, state)
     return _shown(state, loaded)
