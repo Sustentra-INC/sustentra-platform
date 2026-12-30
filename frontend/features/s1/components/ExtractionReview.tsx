@@ -812,7 +812,7 @@ export function ExtractionReview({
       ? renderPage(selected.documentId, onFacts && facts ? facts.span : selected.span ?? null, selectByBox, [...pageMarks(items, selected.documentId), ...(facts?.marks ?? [])], {
           selectedId: selected.id,
           ...(onFacts && facts
-            ? { openPage: facts.page, selectedMarkIds: facts.selectedMarkIds, pageNote: facts.pageNote, viewerKey: facts.viewerKey }
+            ? { openPage: facts.page, selectedMarkIds: facts.selectedMarkIds, pageNote: facts.pageNote, viewerKey: facts.viewerKey, goTo: facts.goTo, place: facts.place }
             : {}),
           onPickAmong: selectAmong,
           onAddValue: !selected.withdrawn ? (entry) => addValue(selected, entry) : undefined,
@@ -1860,6 +1860,8 @@ export interface SourcePick {
   selectedMarkIds?: string[];
   pageNote?: string | null;
   viewerKey?: string;
+  goTo?: object | null;
+  place?: { sheet: string; cell: string } | null;
   onPickAmong: (ids: string[]) => void;
   /** Add (or fill in) a value from a figure the reviewer highlighted on the page. Live it answers when the server has it. */
   onAddValue?: (entry: AddedEntry) => Promise<void> | void;

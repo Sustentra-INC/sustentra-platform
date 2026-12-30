@@ -15,7 +15,7 @@ import { pageWords, wordsOf } from "../document-panel/pdfText";
 import type { DocumentRecord, RecordFields } from "../document-panel/recordClient";
 import { asPrinted, creditsOf, datesIn, emptyPair, emptyRequired, invalidFields, isNumberText, mergeForms, readDate, toForm, toRecord, type RecordForm } from "../document-panel/recordForm";
 import { addable, applySelection, pairPartOf, type DocumentSelection } from "../document-panel/selection";
-import { formatStampTime, stampInitials } from "../document-panel/stamp";
+import { formatStampTime, signerInitials, stampInitials } from "../document-panel/stamp";
 import type { ReviewValue } from "../types/review";
 
 /** The document panel's own rules (PRO-100 to PRO-103), without a screen. */
@@ -264,6 +264,9 @@ describe("the stamp (PRO-76)", () => {
     expect(stampInitials("Zoë van der Ångström")).toBe("ZÅ");
     expect(stampInitials("casey.quinn@example.com")).toBe("CQ");
     expect(stampInitials("casey@example.com")).toBe("C");
+    // No letter before the @: nothing to make initials from, and the email is not shown.
+    expect(signerInitials("123@acme.com")).toBe("a reviewer");
+    expect(signerInitials("123@acme.com", undefined, [{ name: "", login: "123@acme.com" }])).toBe("a reviewer");
     expect(stampInitials("")).toBe("");
   });
 

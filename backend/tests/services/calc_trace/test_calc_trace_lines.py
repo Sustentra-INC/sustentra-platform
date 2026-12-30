@@ -92,7 +92,7 @@ def _digest(response: dict) -> str:
     # the recorded digests were made with the old one, so it is read back as it was.
     # 27 Dec (V2): two sources no longer name the removed "Recalculation inputs" box. Wording only, read back the same way.
     text = text.replace("chosen by a reviewer", "chosen under Recalculation inputs")
-    text = text.replace("distance entered in Engagement setup", "distance entered under Recalculation inputs")
+    text = text.replace("distance entered for this engagement", "distance entered under Recalculation inputs")
     return hashlib.sha256(text.replace("Natural gas", "Natural Gas").encode()).hexdigest()
 
 

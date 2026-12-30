@@ -171,8 +171,7 @@ def without_company_working(value: Any) -> Any:
 
 PRO114_WHY_NOT = {
     "unit_conversion": "the unit conversion comes from the conversion table",
-    "share": "the consolidated share follows the consolidation approach confirmed in Methodology review (or the share "
-             "typed in Setup when none is)",
+    "share": "the consolidated share follows the consolidation approach confirmed in Methodology review",
 }
 PRO114_GWP = "the GWP is chosen for the whole engagement on the Methodology page"
 

@@ -167,7 +167,7 @@ def test_requests_fields_lines_comments_and_setup_are_named(documents: dict[str,
     assert got["calc_line_decision"]["summary"] == "Claire Q. rejected Natural gas"
     assert got["comment_added"]["summary"] == "Claire Q. added a comment on Natural gas"
     assert got["comment_added"]["target"]["type"] == "calc_line"
-    assert got["engagement_updated"]["summary"] == "Claire Q. changed Setup: assurance level, facilities"
+    assert got["engagement_updated"]["summary"] == "Claire Q. changed Setup: assurance level, and the facilities in Methodology review"
     assert got["workpaper_exported"]["target"] == {"type": "workpaper", "id": "copy-1"}
 
 

@@ -15,7 +15,7 @@ export interface RecordMark extends PageMark {
 
 const FIELD_OF_OTHER: Record<string, string> = { heat_content: "heat_content", distance: "distance", vehicle_type: "vehicle_type", model_year: "model_year" };
 
-function placeOf(location: RecordLocation, text: string): Pick<PageMark, "span" | "anchor" | "rawText"> {
+export function placeOf(location: RecordLocation, text: string): Pick<PageMark, "span" | "anchor" | "rawText"> {
   if (location.kind === "page") {
     const { x, y, width, height } = location.region;
     return { span: { page: location.page, x, y, w: width, h: height }, anchor: null, rawText: null };

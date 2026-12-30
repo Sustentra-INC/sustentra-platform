@@ -70,7 +70,8 @@ describe("demo backend: values off a calculation line are not counted", () => {
     expect(uncountedHint("row_names_other_facility", 3)).toBe(
       "Remove the document's facility choice, or move them to the facility their rows name, in Supporting documents.",
     );
-    expect(uncountedHint("no_calculation_line", 1)).toBe("Answer the fuel or energy type question in Supporting documents.");
+    expect(uncountedHint("no_calculation_line", 1)).toBe("Open it from Supporting documents, correct its fuel, energy or refrigerant type, and accept it.");
+    expect(uncountedHint("no_calculation_line", 2)).toBe("Open them from Supporting documents, correct their fuel, energy or refrigerant type, and accept them.");
     expect(uncountedHint("identifier_on_several_facilities", 1)).toBe(
       "Choose the facility in Supporting documents (its account or meter number is on more than one facility in Methodology review).",
     );

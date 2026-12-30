@@ -116,7 +116,7 @@ NOT_ON_A_LINE_WHY = {
     "no_vehicle_group": "the document is not on a calculation line",
     "fuel_shared_by_vehicle_groups": "the document is not on a calculation line",
     "facility_not_in_setup": "its facility is not in Methodology review",
-    "identifier_on_several_facilities": "the account or meter number is listed on more than one listed facility",
+    "identifier_on_several_facilities": "the account or meter number is on more than one listed facility",
     "facility_ambiguous": "more than one listed facility matches the name or address",
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
     "row_names_other_facility": "the whole document was placed on one facility, but the row names another",
@@ -125,7 +125,7 @@ NOT_ON_A_LINE_HINT = {
     "not_on_a_line": "Place {them} in Supporting documents.",
     "in_general": "Move {them} from Unassigned onto a calculation line in Supporting documents.",
     "awaiting_reread": "Re-read in Supporting documents.",
-    "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
+    "no_calculation_line": "Open {them} from Supporting documents, correct {its} fuel, energy or refrigerant type, and accept {them}.",
     "no_vehicle_group": "Place {them} in Supporting documents.",
     "fuel_shared_by_vehicle_groups": "Place {them} in Supporting documents.",
     "facility_not_in_setup": "Add {it} in Methodology review.",
@@ -3155,7 +3155,7 @@ class EngagementRecalculationService:
         elif record.best("facility_name"):
             facility = " ".join(str(record.best("facility_name")).split())
         elif record.best("service_address"):  # no site name: the address says where, and Setup does not list it
-            facility = " ".join(str(record.best("service_address")).split()) + " (not in Setup)"
+            facility = " ".join(str(record.best("service_address")).split()) + " (not in Methodology review)"
         else:
             facility = "Facility not known"
         amounts: tuple[float | None, ...]
