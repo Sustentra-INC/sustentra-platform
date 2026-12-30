@@ -2,7 +2,7 @@
 
 ## An edit takes a summary document's Accept back (PRO-163, 28 Dec 2026)
 
-No migration, no new route or field. `accepted_by_preparer` turns `null`, and each sign-off on that document reads stale (`stale_parts` `["accept"]`), once a reviewer edits or rejects one of its values, or a Methodology fact quoted from it. Accepting a value or fact as read changes nothing. `sign` with role `reviewer` is then `409 document_not_accepted` until the document is accepted again. Undoing the edit brings the earlier Accept back, as a reading that changes back does. A changed unit is an edit. An Accept given before this lapses only for an edit or reject still standing that was made after it. `sign` with role `reviewer` on a summary document now replaces the caller's own stale sign-off (201) instead of `409 already_signed`.
+No migration, no new route or field. `accepted_by_preparer` turns `null`, and each sign-off on that document reads stale (`stale_parts` `["accept"]`), once a reviewer edits or rejects one of its values, or a Methodology fact quoted from it. Accepting a value or fact as read changes nothing. `sign` with role `reviewer` is then `409 document_not_accepted` until the document is accepted again. Undoing the edit brings the earlier Accept back, as a reading that changes back does. A changed unit is an edit. An Accept given before this lapses for an edit or reject still standing that was made after it, or for one that stood when it was given and has been taken back since. `sign` with role `reviewer` on a summary document now replaces the caller's own stale sign-off (201) instead of `409 already_signed`.
 
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 

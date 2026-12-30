@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
 from openpyxl import load_workbook
 
 from backend.app.services import calculation_lines as cl
@@ -241,6 +242,58 @@ def test_an_accept_given_before_edits_were_recorded(store: FakeStore) -> None:
     assert post(engagement_id, token="a_admin").json()["detail"] == "document_not_accepted"
     dated_fact(engagement_id, "pending", None, ("edit", later(60)), ("revert", later(90)), edited=False)
     assert held()  # that edit undone
+
+
+def legacy_accept(engagement_id: str) -> None:
+    assert accept(engagement_id).status_code == 201
+    forget_edits(engagement_id)
+
+
+def assert_lapsed(engagement_id: str) -> None:
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"] is None
+    assert post(engagement_id, token="a_admin").json()["detail"] == "document_not_accepted"
+
+
+def value_decisions(store: FakeStore, *made: tuple[str, Any, str]) -> None:
+    """Every decision on the quantity, oldest first: (decision, value or None for as read, when)."""
+
+    all_made: list[dict] = []
+    for decision, value, at in made:
+        value_decision(store, decision, value, at=at)
+        all_made += store.reviews[SUMMARY]
+    store.reviews[SUMMARY] = all_made
+
+
+def test_a_value_edit_made_before_an_earlier_accept_and_taken_back_after_it(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    before = ("edited", 250, later(-3600))
+    value_decisions(store, before)
+    legacy_accept(engagement_id)
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"]  # untouched since
+    value_decisions(store, before, ("accepted", None, later(60)))
+    assert_lapsed(engagement_id)
+
+
+@pytest.mark.parametrize("action,status,value", [("edit", "edited", "AR6"), ("reject", "rejected", None)])
+def test_a_fact_changed_before_an_earlier_accept_and_taken_back_after_it(store: FakeStore, action: str, status: str,
+                                                                          value: str | None) -> None:
+    engagement_id = engagement(store)
+    before = later(-3600)
+    dated_fact(engagement_id, status, value, (action, before))
+    legacy_accept(engagement_id)
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"]  # untouched since
+    dated_fact(engagement_id, "pending", None, (action, before), ("revert", later(60)), edited=False)
+    assert_lapsed(engagement_id)
+
+
+def test_odd_history_is_no_event(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    fact(engagement_id, "gwp:set", None, SUMMARY,
+         history=["edit", None, {"action": "edit"}, {"action": "reject", "at": "yesterday"}, {"at": later(-60)}])
+    legacy_accept(engagement_id)
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"]
+    fact(engagement_id, "gwp:set", None, SUMMARY, history={"action": "edit"})  # type: ignore[arg-type]
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"]
 
 
 def test_a_value_edited_after_an_earlier_accept(store: FakeStore) -> None:
