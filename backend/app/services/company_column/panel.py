@@ -186,7 +186,8 @@ def fill(trace: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -> dict[
     if not any("#" in block_id for block_id in blocks):
         _activity(blocks, found)
         _emissions(blocks, found)
-    _results(out, blocks, found, any(v.get("id") == "total" and v.get("status") == "rejected" for v in values))
+    _results(out, blocks, found, any(v.get("id") == "total" and v.get("status") == "rejected" for v in values),
+             any(v.get("id") == "share" and v.get("ambiguous") for v in values))
     return out
 
 
@@ -235,8 +236,9 @@ def _share_of(blocks: Mapping[str, dict[str, Any]], stated_share: Mapping[str, A
 
 
 def _results(out: dict[str, Any], blocks: Mapping[str, dict[str, Any]], found: Mapping[str, dict[str, Any]],
-             refused: bool = False) -> None:
-    """``refused``: a reviewer rejected the workbook's total, so nothing else stands in for it."""
+             refused: bool = False, share_unsaid: bool = False) -> None:
+    """``refused``: a reviewer rejected the workbook's total, so nothing else stands in for it. ``share_unsaid``: the
+    workbook has a share that cannot be read, so what is before it is not known to be the total."""
 
     share = found.get("share")
     for gas in cv.GASES:
@@ -250,7 +252,7 @@ def _results(out: dict[str, Any], blocks: Mapping[str, dict[str, Any]], found: M
              [_operand("co2e", found.get(f"co2e.{gas}"), "t CO2e"), _operand("share", share)],
              _operand("co2e_share", None))
     total = found.get("total")
-    if total is None and not refused and _share_of(blocks, share) == 1.0:
+    if total is None and not refused and not (share is None and share_unsaid) and _share_of(blocks, share) == 1.0:
         total = found.get("sum_co2e")
     _put(blocks.get("results.sum"), [_operand("co2e", None)], _operand("sum", found.get("sum_co2e"), "t CO2e"))
     _put(blocks.get("results.total"), [_operand("sum", found.get("sum_co2e"), "t CO2e"), _operand("share", share)],

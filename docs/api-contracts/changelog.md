@@ -4,7 +4,7 @@
 
 No migration, no new route or field. **No recomputed figure moves by itself**; the company's side of a stationary line can.
 
-- `trace.company_values[]` of a stationary line: no value from a vehicle table however it is laid out, none from a table that may be one (diesel, gasoline, propane), and no total from a table read in part. Tables dropped before because a note, a supplier or a site names a vehicle are read again. Totals labelled "Annual", in a second column or in the fuel's cell are totals, not records.
+- `trace.company_values[]` of a stationary line: no value from a vehicle table however it is laid out, none from a table that may be one (diesel, gasoline, propane), no total that has vehicles in it, and no total where another table of the line is unclear (`ambiguous` lists the cells). An unknown word in a title or a tab is read unless something else in the workbook points to vehicles. A share typed as text ("90%") is read; one that cannot be read is `ambiguous`, and the total is then empty. Tables dropped before because a note, a supplier or a site names a vehicle are read again. Totals labelled "Annual", in a second column or in the fuel's cell are totals, not records.
 - `trace` company side of Steps 2, 3 and Results: masses in `t` and CO2e in `t CO2e`, the panel's fixed units. Before, the workbook's own (kg). `company_values[]` keep the workbook's.
 - `results.gas_total` and `trace.result.company`: at a consolidated share of 100%, the workbook's CO2e before the share where it states no total.
 - `trace.choices[].company_awaits` is also sent where a reviewer chose Eq. 2 before accepting the workbook's heat content.

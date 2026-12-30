@@ -11,6 +11,7 @@ import pytest
 
 from backend.app.services.company_column import rules
 from backend.app.services.company_column.rules import LineRef
+from backend.app.services.company_column.values import LineLocated
 from backend.tests.services.company_column.test_company_column_rules import grid_of
 
 DIESEL = LineRef("diesel", "bay", ("Bay Terminal",), "Distillate Fuel Oil No. 2", "gal")
@@ -92,10 +93,56 @@ def test_a_note_about_vehicles_does_not_drop_a_stationary_table(sheets: dict[str
     assert activity(sheets) == {"total": 300}
 
 
-def test_the_companys_name_in_a_title_raises_no_doubt_and_an_unknown_word_does() -> None:
-    grid = grid_of({"Sheet1": [["Zephyrine Mills Inc. 2025 fuel use"], [], HEAD, ROW]})
-    assert "activity.total" in rules.locate(grid, LINES, 2025, client="Zephyrine Mills Inc.").line("diesel").found
-    assert "activity.total" not in rules.locate(grid, LINES, 2025).line("diesel").found
+def test_an_unknown_word_is_read_alone_and_not_beside_a_table_of_vehicles() -> None:
+    titled_oddly = {"Sheet1": [["Zephyrine 2025 fuel use"], [], HEAD, ROW]}
+    assert activity(titled_oddly) == {"total": 300}
+    fleet = {"Fleet": [["Company vehicles"], [], HEAD, ["Bay Terminal", "Diesel", 777, "gal"]]}
+    assert activity(titled_oddly | fleet) == {}
+    named = rules.locate(grid_of(titled_oddly | fleet), LINES, 2025, client="Zephyrine Inc.").line("diesel").found
+    assert named["activity.total"].value == 300  # the company's own name is no unknown word
+
+
+@pytest.mark.parametrize("note", ["Delivered by tanker", "Tanker delivery", "Delivered by courier", "Delivered by truck"])
+def test_how_the_fuel_came_is_not_what_it_is_for(note: str) -> None:
+    assert activity({"Fuel": [["Fuel use"], [], [*HEAD, "Notes"], [*ROW, note]]}) == {"total": 300}
+
+
+SHARE_HEADS = ["Equity share (%)", "Ownership %", "% owned", "Operational control %", "Percent included"]
+
+
+def with_share(head: str, share: object, co2e: str = "Total CO2e after share (t)", **more: list[list[object]]) -> LineLocated:
+    sheets = {"Stationary": [["Stationary combustion"], [], [*HEAD, co2e, head], [*ROW, 3.06, share]], **more}
+    return rules.locate(grid_of(sheets), LINES, 2025).line("diesel")
+
+
+@pytest.mark.parametrize("head", SHARE_HEADS)
+@pytest.mark.parametrize("said, value", [("90%", 90), ("90 %", 90), (90, 90), (0.9, 0.9)])
+def test_a_plain_percentage_is_a_share_as_text_too(head: str, said: object, value: float) -> None:
+    assert with_share(head, said).found["share"].value == value
+
+
+@pytest.mark.parametrize("head", SHARE_HEADS)
+@pytest.mark.parametrize("said", ["see note", "n/a", "90% or 60%", "150%", 150, None])
+def test_a_share_that_cannot_be_read_leaves_the_total_unsaid(head: str, said: object) -> None:
+    line = with_share(head, said, "CO2e (t)")
+    assert "share" not in line.found and "total" not in line.found
+    assert line.ambiguous["share"]
+
+
+def test_a_share_beside_the_facility_elsewhere_leaves_the_total_unsaid_unless_it_is_all() -> None:
+    def line(share: object) -> LineLocated:
+        listed = [["Facilities"], [], ["Facility", "State", "Ownership %"], ["Bay Terminal", "OH", share]]
+        sheets = {"Stationary": [["Stationary combustion"], [], [*HEAD, "CO2e (t)"], [*ROW, 3.06]], "Sites": listed}
+        return rules.locate(grid_of(sheets), LINES, 2025).line("diesel")
+
+    assert "share" in line("60%").ambiguous
+    assert "share" not in line("100%").ambiguous
+
+
+def test_an_approach_is_not_a_share() -> None:
+    about = {"About": [["Consolidation approach", "Operational control"]]}
+    line = rules.locate(grid_of({"Stationary": [["Stationary combustion"], [], HEAD, ROW], **about}), LINES, 2025).line("diesel")
+    assert line.found["activity.total"].value == 300 and line.ambiguous == {}
 
 
 def test_a_site_or_a_supplier_named_like_a_fleet_is_read() -> None:

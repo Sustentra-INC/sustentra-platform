@@ -92,15 +92,21 @@ output. Nothing is guessed: a value is a cell or it is "not found".
   counts for the rows below it), the section, the column names, the title, then the sheet's name, the nearest first. A
   supplier, a site's name or a note never does, nor what a title says it leaves out ("excludes company vehicles"). Tables
   side by side in one sheet are read apart.
-* **Vehicles are never a stationary line's**, by the rules or by Sustentra's AI, in a factor table neither. Where it is
-  not clear whether a table is about vehicles, nothing is taken from it for a fuel vehicles also burn (diesel, gasoline,
-  propane); the reviewer picks the cell.
-* **A table read in part gives no total.** One row that is unclear leaves the line unsaid in that table. Rows of another
-  category ("Mobile combustion" beside "Stationary combustion") are another table's. Two quantities on one record are
-  neither used.
+* **Vehicles are never a stationary line's**, by the rules or by Sustentra's AI, in a factor table neither. A title with
+  a word for vehicles and one for equipment ("Fleet - no generators") is unclear: nothing is taken from the table for a
+  fuel vehicles also burn (diesel, gasoline, propane) unless a category cell or column says it row by row.
+* **A word nobody knows is read**, as a suggestion a person accepts, unless something else points to vehicles: a vehicle
+  row or column in that table, a table of vehicles elsewhere that could be the same fuel, or a second table of the line.
+  So a table of vehicles that is alone in its workbook, under a word the reader does not know, is suggested.
+* **A total with vehicles in it is not the line's.** Where rows of the line in a table are about vehicles, a total row
+  stands only when it is the sum of the rows kept (to the printed rounding). Otherwise there is no total; several rows
+  kept are records.
+* **A doubt about one table is a doubt about the line's total** in the whole workbook: it is empty, with the cells listed.
 * **Results:** at a consolidated share of 100% the CO2e before the share is also the Total, with its cell. At any other
   share, where the workbook does not say which its figure is, the Total is empty.
-* A share needs share, ownership or equity wording and a value from 0 to 100; a bare "%" ("Change vs prior year (%)")
+* **A share that is there and cannot be read leaves the Total empty** (a blank, "see note", or a share other than 100%
+  listed beside the facility elsewhere). "90%" typed as text is read.
+* A share needs share, ownership, equity, inclusion or control-percentage wording and a value from 0 to 100; a bare "%" ("Change vs prior year (%)")
   is not a share. Money columns (USD, cost, spend) are never activity.
 
 * **A record keeps its own period** (`company_column/periods.py`): a period, month or quarter column, a start and an end

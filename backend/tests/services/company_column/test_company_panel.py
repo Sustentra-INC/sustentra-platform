@@ -153,6 +153,13 @@ def test_at_any_other_share_which_co2e_it_is_stays_unsaid() -> None:
         assert "company" not in block(after, "results.gas_total") and after["result"]["company"] is None
 
 
+def test_a_share_the_workbook_does_not_say_plainly_leaves_the_total_empty() -> None:
+    line = unsaid_total()
+    line.ambiguous["share"] = [("C", "M5")]
+    after = panel.fill(trace_of(), values_of(line))
+    assert "company" not in block(after, "results.gas_total") and after["result"]["company"] is None
+
+
 def test_a_rejected_value_is_gone_and_a_typed_one_is_the_reviewers() -> None:
     line = located(SAMPLE_A).line(IRV_GAS)
     by = {"name": "Rita", "login": "r"}
