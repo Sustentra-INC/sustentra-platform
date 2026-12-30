@@ -1,8 +1,14 @@
 # Changelog
 
+## Deploying the company workbook changes below can move recomputed figures (29 Dec 2026)
+
+No migration. **A line whose workbook heat content was already accepted or edited on staging moves when it is opened**, with no new action by anyone. Before, that acceptance moved no recomputed figure; now it puts the line on the company's Eq. 2 with that heat content, where the workbook's factors and units support it. In the test (propane, 385 gal at 0.18 MMBtu/gal) the line goes from 2.2102 to 4.3737 t CO2e. The line's totals, the roll-ups and the export follow. This includes a line already decided on or signed, because accepting the heat content was itself a decision on it. Where the entries below say no recomputed figure moves by itself, this is the exception.
+
+- A heat content that the workbook gives as a lower or net value (by its header, its row, or a note on its sheet: "low", "lower", "inferior" or "net" beside heat, heating or calorific, LHV, NCV, LCV) is `lhv.<n>`, never `hhv.<n>`. A line that shows one, and has not been decided on or signed, is not moved to the company's method.
+
 ## The company workbook: what a table is about is read from its structure (29 Dec 2026)
 
-No migration, no new route or field. **No recomputed figure moves by itself**; the company's side of a stationary line can.
+No migration, no new route or field. **No recomputed figure moves by itself**, apart from the accepted heat contents above; the company's side of a stationary line can.
 
 - `trace.company_values[]` of a stationary line: no value from a vehicle table however it is laid out, none from a table that may be one (diesel, gasoline, propane), no total that has vehicles in it, and no total where another table of the line is unclear (`ambiguous` lists the cells). An unknown word in a title or a tab is read unless something else in the workbook points to vehicles. A share typed as text ("90%") is read; one that cannot be read is `ambiguous`, and the total is then empty. Tables dropped before because a note, a supplier or a site names a vehicle are read again. Totals labelled "Annual", in a second column or in the fuel's cell are totals, not records.
 - `trace` company side of Steps 2, 3 and Results: masses in `t` and CO2e in `t CO2e`, the panel's fixed units. Before, the workbook's own (kg). `company_values[]` keep the workbook's.
@@ -12,7 +18,7 @@ No migration, no new route or field. **No recomputed figure moves by itself**; t
 
 ## The company workbook: a tab per fuel or site is read, a fleet's fuel is not (28 Dec 2026)
 
-No migration, no new route or field. **No recomputed figure moves by itself**; the company's side of a stationary line can.
+No migration, no new route or field. **No recomputed figure moves by itself**, apart from the accepted heat contents above; the company's side of a stationary line can.
 
 - `trace.company_values[]` of a stationary line no longer takes a value from a table about vehicles. Before, a diesel line could show the fleet's gallons as `activity.total`, with the fleet's mass and CO2e.
 - A workbook with a tab per fuel or site now gives the records, the total, the conversion, the factors, the masses and the CO2e of each line, with their units. Before, only what a summary row said.
@@ -39,7 +45,7 @@ No migration, no new route.
 
 ## Company records by period, heat contents as printed (28 Dec 2026)
 
-No migration, no new route. **No recomputed figure moves.**
+No migration, no new route. **No recomputed figure moves**, apart from the accepted heat contents above.
 
 - `trace.company_values[]`, activity records: new `period` (`{text, start?, end?}`, the workbook's own) and `row_id`, the Step 1 record for the **same period**. They are no longer paired by position. Without `row_id` (no period, no bill for it, or more than one) a record is shown on a row of its own.
 - `hhv.<n>`: the unit is the one its header prints (`Btu/gal`, `MMBtu/gal`, ...), and `null` when none is printed. It was always `MMBtu/...`. A comparison converts it.
