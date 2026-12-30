@@ -42,6 +42,7 @@ _OTHER = re.compile(r"\b(?:prior|previous|last|l\.?y|p\.?y|ytd|to[- ]date|budget
 _AMOUNT = re.compile(r"^(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s+([A-Za-z][A-Za-z³. ]*))?$")  # "43,067", "43,067 therms"
 _YEAR = re.compile(r"^(?:fy|cy)?((?:19|20)\d\d)$")
 _DAY = re.compile(r"^(\d{4})-\d\d-\d\d")
+_WRITTEN = frozenset({"statement_date", "due_date"})  # dates of the document, not of what was used
 
 _WHOLE = frozenset({"grand", "annual", "yearly", "year", "overall", "all", "combined"})  # of every line, whatever is between them
 _OWN = _WHOLE | {"total", "totals", "for", "the", "of", "in", "calendar", "usage", "use", "used", "consumption", "consumed",
@@ -210,11 +211,16 @@ def _units(figures: Sequence[dict[str, Any]], items: Sequence[dict[str, Any]]) -
 
 
 def _years(figures: Sequence[dict[str, Any]], items: Sequence[dict[str, Any]]) -> frozenset[str]:
-    ends: dict[Any, str] = {}
+    """The year each figure was used in. A document prepared in January for the year before is not of that January: the
+    day it was written or is due counts only for a figure that has no other date."""
+
+    used: dict[Any, str] = {}
+    written: dict[Any, str] = {}
     for item in items:
         if day := _DAY.match(str(item.get("normalized_value") or "")):
+            ends = written if item.get("field_name") in _WRITTEN else used
             ends[item.get("record_index")] = max(ends.get(item.get("record_index"), ""), day.group(1))
-    return frozenset(ends.get(i.get("record_index"), "") for i in figures) - {""}
+    return frozenset(used.get(at) or written.get(at, "") for at in (i.get("record_index") for i in figures)) - {""}
 
 
 def noted(result: dict[str, Any], parser_output: dict[str, Any], why: list[str] | None = None) -> dict[str, Any]:
