@@ -147,7 +147,8 @@ async def locate_company_values(
     located = await run_in_threadpool(partial(
         locator.locate, grid, lines, ai=current_ai(), org_id=str(engagement["org_id"]),
         engagement_id=str(engagement["id"]), document_id=str(document["document_id"]),
-        year=_reporting_year(engagement), reporting=_reporting_period(engagement)))
+        year=_reporting_year(engagement), reporting=_reporting_period(engagement),
+        client=str(engagement.get("client_name") or "")))
     actor = actor_of(user)
     summary, written = await save_located(
         db, engagement, document, lines, located, by={"name": actor.name, "login": actor.login}, user_id=user.id,
@@ -185,7 +186,7 @@ async def save_located(db: AsyncSession, engagement: dict[str, Any], document: d
         same_file = only is not None and (before or {}).get("document_id") == document_id
         read_since = same_file and (before or {}).get("reader") == column.READER
         if same_file and before and not read_since:
-            record = column.with_ai_answers(record, before, located.vehicle_rows)
+            record = column.with_ai_answers(record, before, partial(located.refuses, line_key))
         if not read_since and not column.same_located(before, record):
             with _refusals():
                 await line_store.append(

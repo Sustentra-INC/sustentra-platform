@@ -80,11 +80,13 @@ class Grid:
     sheets: list[str] = field(default_factory=list)  # in workbook order
     cells: dict[str, dict[int, dict[int, Cell]]] = field(default_factory=dict)  # sheet -> row -> column -> cell
     document_id: str | None = None
+    _rows: dict[str, list[int]] = field(default_factory=dict, repr=False)  # sheet -> its rows in order, until one is added
 
     def add(self, sheet: str, row: int, column: int, text: str) -> None:
         if sheet not in self.cells:
             self.cells[sheet] = {}
             self.sheets.append(sheet)
+        self._rows.pop(sheet, None)
         self.cells[sheet].setdefault(row, {})[column] = Cell(sheet, row, column, text, number_of(text))
 
     def get(self, sheet: str, row: int, column: int) -> Cell | None:
@@ -95,7 +97,9 @@ class Grid:
         return self.get(sheet, *place) if place else None
 
     def rows(self, sheet: str) -> list[int]:
-        return sorted(self.cells.get(sheet, {}))
+        if sheet not in self._rows:
+            self._rows[sheet] = sorted(self.cells.get(sheet, {}))
+        return self._rows[sheet]
 
     def row(self, sheet: str, row: int) -> list[Cell]:
         return [c for _, c in sorted(self.cells.get(sheet, {}).get(row, {}).items())]

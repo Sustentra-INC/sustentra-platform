@@ -78,7 +78,8 @@ output. Nothing is guessed: a value is a cell or it is "not found".
 **Never a wrong value or unit; a miss is better.**
 
 * **Units come from the workbook, never assumed.** An output's unit is read from its header or row label (t, mt,
-  tonnes, metric tons, kg, g, lb, kt; "tons" alone is not said to be metric). One printed in kg stays kg: it is shown
+  tonnes, metric tons, kg, g, lb, kt; "tons" alone is not said to be metric). One printed in kg is kept as kg in
+  `company_values`; the stationary panel shows masses and CO2e in its own fixed units (mt, mtCO2e). It is shown
   as the company's, and compared as `not_comparable`, never relabelled as t. An output whose header prints no unit is
   not suggested. An activity's unit is the workbook's unit column or header, never our line's. Sustentra's AI's own
   units are never taken.
@@ -87,8 +88,18 @@ output. Nothing is guessed: a value is a cell or it is "not found".
   lines (factor and GWP tables still are: an edition year is not a reporting year). A line found in two totals tables
   is ambiguous: nothing is suggested for it there. The one exception is a line's own tab beside a summary's row with
   the same figures (to the summary's rounding): the tab is read.
-* **Vehicles are never a stationary line's.** A row, section, table title or sheet about vehicles, a fleet or mobile
-  combustion is not read, by the rules or by Sustentra's AI, and neither is its row in a factor table.
+* **What a table is about is its structure's to say** (`company_column/about.py`): the row's category cell (a merged one
+  counts for the rows below it), the section, the column names, the title, then the sheet's name, the nearest first. A
+  supplier, a site's name or a note never does, nor what a title says it leaves out ("excludes company vehicles"). Tables
+  side by side in one sheet are read apart.
+* **Vehicles are never a stationary line's**, by the rules or by Sustentra's AI, in a factor table neither. Where it is
+  not clear whether a table is about vehicles, nothing is taken from it for a fuel vehicles also burn (diesel, gasoline,
+  propane); the reviewer picks the cell.
+* **A table read in part gives no total.** One row that is unclear leaves the line unsaid in that table. Rows of another
+  category ("Mobile combustion" beside "Stationary combustion") are another table's. Two quantities on one record are
+  neither used.
+* **Results:** at a consolidated share of 100% the CO2e before the share is also the Total, with its cell. At any other
+  share, where the workbook does not say which its figure is, the Total is empty.
 * A share needs share, ownership or equity wording and a value from 0 to 100; a bare "%" ("Change vs prior year (%)")
   is not a share. Money columns (USD, cost, spend) are never activity.
 
@@ -164,7 +175,9 @@ factor on that basis, and another value than the heat content that only Sustentr
 
 * **The heat content moves a figure only once a reviewer has accepted it.** Until then the line stays on Eq. 1, its
   equations carry the company's as `choices[].company` with `company_awaits: "hhv.1"`, and Step 3 offers the workbook's
-  heat content to accept. Accepted: `chosen_by: "company"` ("From the workbook" on the panel) and
+  heat content to accept. It is
+  also offered where a reviewer chose Eq. 2 first, which until then runs on the source's typical heat content. Accepted:
+  `chosen_by: "company"` and
   `inputs.hhv.recomputed.source` is the workbook cell. Never the source's typical heat content in its place: one that
   fails the usual check (0.5x to 2x of EPA's) leaves the line on Eq. 1.
 * Bills with accepted heat contents that differ from the company's leave the line as it was: which one counts is not

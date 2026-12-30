@@ -511,7 +511,6 @@ describe("what the review of 27 December found", () => {
     await open(structuredClone(trace));
     expect(step3().getByText("Workbook heat content")).toBeTruthy();
     expect(step3().getByRole("button", { name: "1030 Btu/scf" })).toBeTruthy();
-    expect(step3().getByText("Eq. 2 once accepted")).toBeTruthy();
     const moves = () => within(step3().getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent);
     expect(moves()).toEqual(["Accept", "Edit"]); // no Reject (Claire, 28 Dec)
     cleanup();
@@ -527,15 +526,25 @@ describe("what the review of 27 December found", () => {
     expect(step3().queryByText("Suggested")).toBeNull();
   });
 
-  it("says a default the company's workbook gave is from the workbook, and no other default is", async () => {
+  it("adds no words beside a default the company's workbook gave", async () => {
     const trace = traceOf("added");
-    const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
-    await open(structuredClone(trace));
-    expect(step3().queryByText("From the workbook")).toBeNull();
-    cleanup();
     trace.choices.find((c) => c.id === "equation:CO2")!.chosen_by = "company";
     await open(trace);
-    expect(step3().getAllByText("From the workbook")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).queryByText("From the workbook")).toBeNull();
+  });
+
+  it("still offers the workbook's heat content where a reviewer chose Eq. 2 first", async () => {
+    const trace = traceOf("added");
+    const equation = trace.choices.find((c) => c.id === "equation:CO2")!;
+    Object.assign(equation, { chosen: "eq_2", company_awaits: "hhv.1" });
+    trace.company_values = [{
+      id: "hhv.1", level: "line", step: "emissions", label: "hhv.1", status: "suggested", value: null, unit: null,
+      suggestion: { value: 1030, unit: "Btu/scf", source: { kind: "workbook_cell", document_id: "WB", file_name: "a.xlsx", sheet: "Calc", cell: "E2" } },
+    }] as unknown as LineTrace["company_values"];
+    await open(trace);
+    const step3 = within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+    expect(within(step3.getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Accept", "Edit"]);
+    expect(step3.queryByText("Eq. 2 once accepted")).toBeNull();
   });
 
   it("says Edited on a typed share once, not once per gas", async () => {

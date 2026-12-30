@@ -155,7 +155,7 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
     cell = grid.get(answer.sheet, *place)
     if cell is None:
         return "cell_not_in_workbook"
-    if level == cv.LINE and (cell.sheet, cell.row) in located.vehicle_rows:
+    if level == cv.LINE and located.refuses(key, value_id, cell.sheet, cell.row):
         return "vehicles"  # a fleet's fuel is never a stationary line's
     if value_id in cv.TEXT_VALUES:
         if not norm(answer.value) or norm(answer.value) not in norm(cell.text):

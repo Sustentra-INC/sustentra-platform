@@ -11,8 +11,8 @@ No layout is assumed. A calculation line is found where a facility and a fuel ar
 * **a titled table**: the title above a table (or the sheet's name) names the facility and the fuel, and its rows are
   records and a "Total" row: a tab per fuel or per site.
 
-A table, section or row about vehicles ("Fleet", "Company vehicles", "Mobile combustion") is never read for these lines: a
-fleet's diesel is not the diesel burned in stationary equipment.
+A table, section or row about vehicles is never read for these lines, and one that may be is not either for a fuel vehicles
+burn (``about``). A table read in part gives no total.
 
 A table with a period (Quarter, Month, a month-named sheet) or with several rows for one line holds **records**; a
 table with one row per line holds the line's **totals**. Factors are traced to the factor table they were copied from
@@ -25,13 +25,15 @@ from __future__ import annotations
 
 import math
 import re
-import unicodedata
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 from backend.app.domain import fuel_units
-from backend.app.services.company_column import periods
+from backend.app.services.company_column import about, periods
+from backend.app.services.company_column.about import norm
 from backend.app.services.company_column.grid import Cell, Grid
 from backend.app.services.company_column.values import GASES, Found, LineLocated, Located
 
@@ -64,27 +66,34 @@ _CATEGORY = re.compile(r"^(?:total )?stationary(?: combustion)?(?: emissions)?(?
 _SCOPE1 = re.compile(r"^(?:total )?scope 1(?: total| emissions)?$")
 _GWP_HEADING = re.compile(r"\bgwps?\b|global warming potential")
 
-_TOTAL_ROW = re.compile(r"\btotals?\b")
-# What a table, a section or a row is about. Stationary equipment named beside vehicles decides for the equipment.
-_VEHICLES = re.compile(r"\b(?:vehicles?|fleets?|on-road|trucks?|cars?|automobiles?|fuel cards?|"
-                       r"mobile (?:combustion|sources?|emissions?|fuels?))\b|^(?:scope 1 )?mobile$")
-_EQUIPMENT = re.compile(r"\b(?:stationary|boilers?|generators?|heating|heaters?|furnaces?|buildings?|facilit(?:y|ies))\b")
-_NOT_A_RECORD = re.compile(r"\b(?:sub ?-?totals?|averages?|avg|mean|change|changes|variance|difference|yoy|ytd)\b")
+_TOTAL_ROW = re.compile(r"\btotals?\b|^(?:annual|full year|year|sum|overall|all\b.*)$")
+_VEHICLE_FUELS = frozenset({"diesel", "gasoline", "propane"})  # burned in vehicles too: a table has to leave no doubt
+# columns that say who sold it, where it is or what somebody noted: never what the row is about
+_ASIDE = re.compile(r"\b(?:suppliers?|vendors?|providers?|utility|company|notes?|comments?|remarks?|deliver\w*|carriers?|address|"
+                    r"locations?|city|state|accounts?|invoices?|bills?|tickets?|ref|references?|meters?|facility|facilities|"
+                    r"sites?|plants?|buildings?|offices?|files?|documents?|data source|paid by|contacts?|entity|region)\b")
+# a column naming somebody else: a supplier "Fleet Fuels" is neither the "Fleet Street" site nor a fuel
+_PARTY = re.compile(r"\b(?:suppliers?|vendors?|providers?|carriers?|notes?|comments?|remarks?|contacts?|paid by)\b")
+_CATEGORY_HEAD = re.compile(r"\b(?:category|categories|types?|assets?|equipment|use|uses|source|sources|activity|class|"
+                            r"scope|sector|unit id|description)\b")
+_NOT_USED = re.compile(r"\b(?:contract\w*|demand|capacity|max|maximum|min|minimum|limit|allot\w*|allowance|nominat\w*|"
+                       r"commit\w*)\b")
+_NOT_A_RECORD = re.compile(r"\bsub ?-?totals?\b|^(?:averages?|avg|mean|yoy|ytd)\b|"
+                           r"^(?:change|variance|difference)(?:$|:| (?:vs|from|in|since|to|%)\b)|"
+                           r"^(?:prior|previous|last) (?:year|period|month)\b|^(?:budget|forecast|planned|target|baseline)$")
+_TOTAL_ONLY = re.compile(r"^(?:(?:grand|annual|overall|year|site) )?totals?:?$|^(?:annual|sum|all(?: (?:meters|accounts|sites|suppliers|periods|months))?)$")
+_SUBTOTAL = re.compile(r"\bsub ?-?totals?\b")
 _YEAR_ONLY = re.compile(r"^(?:fy|cy|year|fiscal year|calendar year)? ?(20\d{2})(?:\.0)?$")
 _YEAR_HEAD = re.compile(r"^(?:reporting |fiscal |calendar )?year$")
 _CONVERSION = re.compile(r"^(.{1,30}?) (?:to|into|->) (.{1,30})$")
 
 
 # --- text -------------------------------------------------------------------------------------------------------
-def norm(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).translate({0x2082: "2", 0x2084: "4"})
-    return " ".join(text.casefold().replace("–", "-").replace("—", "-").split())
-
-
 def tokens(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", norm(text))
 
 
+@lru_cache(maxsize=20000)
 def fuel_family(text: str) -> str | None:
     """The fuel a short label starts with ("Nat gas - heating" -> natural_gas); None for anything else."""
 
@@ -146,10 +155,16 @@ class Facilities:
                     self.ids[norm(name)].add(facility)
             words[facility] = {t for n in given for t in tokens(n) if len(t) >= 3 and t not in _STOP
                                and not t.isdigit()}
+        self._matched: dict[str, str | None] = {}
         self.distinct = {f: {t for t in ws if not any(t in other for g, other in words.items() if g != f)}
                          for f, ws in words.items()}
 
     def match(self, text: str) -> str | None:
+        if text not in self._matched:
+            self._matched[text] = self._match(text)
+        return self._matched[text]
+
+    def _match(self, text: str) -> str | None:
         clean = norm(text)
         if not clean or len(clean) > MAX_LABEL_CHARS:
             return None
@@ -269,6 +284,7 @@ def _gas_of(words: list[str]) -> str | None:
     return next(iter(gases)) if len(gases) == 1 else None
 
 
+@lru_cache(maxsize=20000)
 def classify(context: str) -> Kind | None:
     """What a column header or row label (with its section and unit column) names. None: not a company value."""
 
@@ -405,8 +421,7 @@ def _is_header_row(cells: Sequence[Cell]) -> bool:
 
 
 class _Reader:
-    def __init__(self, grid: Grid, lines: Sequence[LineRef]) -> None:
-        self.grid = grid
+    def __init__(self, grid: Grid, lines: Sequence[LineRef], client: str = "") -> None:
         self.lines = list(lines)
         self.facilities = Facilities(lines)
         self.by: dict[tuple[str, str], list[LineRef]] = defaultdict(list)
@@ -416,7 +431,15 @@ class _Reader:
         self.collected: dict[str, _Collected] = defaultdict(_Collected)
         self.line_cells: set[tuple[str, int]] = set()  # rows that are a calculation line (never a factor table)
         self.month_heads: dict[tuple[str, int, int], str] = {}  # (sheet, header row, column) -> its own text
-        self._vehicles: dict[tuple[str, int], bool] = {}
+        self.topics = about.Topics([client, *(n for line in lines for n in line.names)],
+                                   [a for _, aliases in FUELS for a in aliases])
+        self.names: dict[str, str] = {}  # a table beside another in one sheet is read as a sheet of its own: view -> sheet
+        self.views_of: dict[str, list[str]] = defaultdict(list)
+        self.grid = side_by_side(grid, self.names)
+        for view in self.grid.sheets:
+            self.views_of[self.name(view)].append(view)
+        self._rows_about: dict[str, dict[int, tuple[str, str]]] = {}
+        self._headers: dict[str, dict[int, int | None]] = {}
         self.year: int | None = None  # the reporting year, when known
         self.skipped: set[str] = set()  # sheets of another year, a comparison, budget or plan: no line is read there
 
@@ -425,23 +448,12 @@ class _Reader:
         return found[0] if len(found) == 1 else None
 
     # --- what a row is about ----------------------------------------------------------------------------------
-    def _about(self, texts: Iterable[str]) -> str | None:
-        """"vehicles" or "equipment", as short texts say; a facility's own name ("Truck Depot") says neither."""
-
-        said: set[str] = set()
-        for text in texts:
-            clean = norm(text)
-            for name in sorted(self.facilities.exact, key=len, reverse=True):
-                clean = re.sub(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", " ", clean)
-            clean = " ".join(clean.split())
-            said |= {"equipment"} if _EQUIPMENT.search(clean) else {"vehicles"} if _VEHICLES.search(clean) else set()
-        return "equipment" if "equipment" in said else next(iter(said), None)
-
     def titles(self, sheet: str, header: int) -> list[Cell]:
-        """The lone texts just above a header row, nearest first: a table's title and its notes."""
+        """The lone texts just above a header row, nearest first: a table's title (the last) and its notes."""
 
         out: list[Cell] = []
-        for r in [r for r in reversed(self.grid.rows(sheet)) if r < header]:
+        rows = self.grid.rows(sheet)
+        for r in reversed(rows[max(0, bisect_left(rows, header) - 7):bisect_left(rows, header)]):
             cells = self.grid.row(sheet, r)
             if _is_header_row(cells) and not out and r == header - 1:
                 continue  # a header of two rows
@@ -450,47 +462,154 @@ class _Reader:
             out.append(cells[0])
         return out
 
-    def vehicles(self, sheet: str, row: int) -> bool:
-        """The row is about vehicles: its own labels say so, else the section it is under, its table's title, its sheet."""
+    def _above(self, sheet: str, header: int) -> list[str]:
+        """What a table's notes, title and sheet say, nearest first."""
 
-        key = (sheet, row)
-        if key not in self._vehicles:
-            header = self._header_row(sheet, row)
-            section = next((c for r in range(row - 1, header or row, -1) for c in self.grid.row(sheet, r)[:1]
-                            if c.number is None and len(self.grid.row(sheet, r)) == 1), None)
-            own = [c.text for c in self.grid.row(sheet, row) if c.number is None and len(c.text) <= MAX_LABEL_CHARS]
-            titles = [c.text for c in reversed(self.titles(sheet, header or row))]  # the title itself, then its notes
-            levels = [own, [section.text] if section else [], titles[:1], titles[1:], [sheet]]
-            self._vehicles[key] = next((s for level in levels if (s := self._about(level))), None) == "vehicles"
-        return self._vehicles[key]
+        titles = self.titles(sheet, header)
+        top = titles[-1].row if titles else header
+        said = [self.topics.of(c.text, note=n < len(titles) - 1 and about.is_sentence(c.text)) for n, c in enumerate(titles)]
+        rows = self.grid.rows(sheet)
+        at = bisect_left(rows, top)
+        for row in reversed(rows[max(0, at - 12):at]):  # a heading above a year, or "Prepared by" and a name
+            cells = self.grid.row(sheet, row)
+            if len(cells) > 2 or any(c.number is not None and not 1990 <= c.number <= 2100 for c in cells):
+                break
+            for cell in cells:
+                topic = self.topics.of(cell.text) if cell.number is None else about.NEUTRAL
+                if topic != about.UNKNOWN:
+                    said.append(topic if len(cells) == 1 or topic != about.VEHICLES else about.MIXED)
+        return [*said, self.topics.of(self.name(sheet))]
 
-    # --- rows -----------------------------------------------------------------------------------------------
-    def row_lines(self, sheet: str) -> None:
-        blocks: dict[int, list[tuple[int, LineRef, Cell, Cell]]] = defaultdict(list)
+    def _head_topic(self, sheet: str, header: int) -> str:
+        """What a table's column names say: a "Vehicle ID" is a vehicle's; "Fleet diesel (gal)" beside others leaves a doubt."""
+
+        said: list[str] = []
+        for cell in self.grid.row(sheet, header):
+            topic = self.topics.of(cell.text)
+            if topic in (about.VEHICLES, about.MIXED) and not _ASIDE.search(norm(cell.text)):
+                said.append(about.MIXED if classify(cell.text) is not None else topic)
+        return about.worst(said)
+
+    def _facts(self, sheet: str) -> dict[int, tuple[str, str]]:
+        """Per row, (what its own category says, what it is about in all). A category cell stands for the empty ones below
+        it (merged), a section's heading for the rows below it."""
+
+        if sheet in self._rows_about:
+            return self._rows_about[sheet]
+        out: dict[int, tuple[str, str]] = {}
+        above: dict[int, list[str]] = {}
+        header, section, heads, carried = None, about.NEUTRAL, {}, {}  # type: ignore[var-annotated]
         for row in self.grid.rows(sheet):
             cells = self.grid.row(sheet, row)
-            facilities = [(c, f) for c in cells if c.number is None and (f := self.facilities.match(c.text))]
-            fuels = [(c, f) for c in cells if c.number is None and (f := fuel_family(c.text))]
-            if facilities:
-                self.line_cells.add((sheet, row))
-            if len({f for _, f in facilities}) != 1 or len({f for _, f in fuels}) != 1:
-                continue
-            line = self.line_of(facilities[0][1], fuels[0][1])
             header = self._header_row(sheet, row)
-            if line is None or header is None or self.vehicles(sheet, row):
+            if header is not None and header not in above:
+                above[header] = [self._head_topic(sheet, header), *self._above(sheet, header)]
+                heads = {c.column: norm(c.text) for c in self.grid.row(sheet, header)}
+                section, carried = about.NEUTRAL, {}
+            if len(cells) == 1 and cells[0].number is None:
+                own = self.topics.of(cells[0].text, note=about.is_sentence(cells[0].text))
+                section = about.settle([own, section])
+                carried = {}
+                out[row] = (own, about.settle([section, *(above[header] if header is not None else self._above(sheet, row))]))
                 continue
-            blocks[header].append((row, line, facilities[0][0], fuels[0][0]))
+            said: list[str] = []
+            here = {c.column for c in cells}
+            for cell in cells:
+                head = heads.get(cell.column) if header is not None else None
+                if cell.number is not None or (head and _ASIDE.search(head)) or len(cell.text) > MAX_LABEL_CHARS:
+                    continue
+                kind = classify(head) if head else None
+                if kind is not None and kind.name not in ("scope", "activity"):
+                    continue
+                topic = self.topics.of(cell.text)
+                names_line = fuel_family(cell.text) is not None
+                if self.facilities.match(cell.text) and not names_line and topic != about.STATIONARY:
+                    continue
+                if names_line or not head or _CATEGORY_HEAD.search(head):
+                    said.append(topic)
+                    if not names_line:
+                        carried[cell.column] = topic
+                elif topic in (about.VEHICLES, about.MIXED):
+                    said.append(about.MIXED)  # a column that may say anything: a doubt, not an answer
+                elif topic == about.STATIONARY:
+                    said.append(topic)
+            said += [topic for column, topic in carried.items() if column not in here]
+            own = about.worst(said)
+            out[row] = (own, about.settle([own, section, *(above[header] if header is not None else [])]))
+        self._rows_about[sheet] = out
+        return out
+
+    def topic(self, sheet: str, row: int) -> str:
+        """What a row of the workbook (its real sheet) is about."""
+
+        return about.worst(self._facts(view)[row][1] for view in self.views_of.get(sheet, [sheet]) if row in self._facts(view))
+
+    @staticmethod
+    def reads(topic: str, family: str | None) -> bool:
+        """Whether a table about ``topic`` is read for a fuel: never a vehicle's, and no doubtful one for a fuel they burn."""
+
+        return topic in (about.STATIONARY, about.NEUTRAL) or (topic != about.VEHICLES and family not in _VEHICLE_FUELS)
+
+    def name(self, view: str) -> str:
+        return self.names.get(view, view)
+
+    # --- rows -----------------------------------------------------------------------------------------------
+    def _labels(self, sheet: str, row: int, header: int | None) -> list[Cell]:
+        """A row's texts, without those of a supplier's or a note's column."""
+
+        return [c for c in self.grid.row(sheet, row) if c.number is None and not (
+            header is not None and (head := self.grid.get(sheet, header, c.column)) is not None and _PARTY.search(norm(head.text)))]
+
+    def row_lines(self, sheet: str) -> None:
+        blocks: dict[int, list[tuple[int, LineRef, Cell, Cell]]] = defaultdict(list)
+        doubtful: set[tuple[int, str]] = set()  # (header row, line): one of its rows there cannot be read
+        above: tuple[int, int, Cell] | None = None  # the last line row: (row, header, its facility cell)
+        for row in self.grid.rows(sheet):
+            header = self._header_row(sheet, row)
+            labels = self._labels(sheet, row, header)
+            facilities = [(c, f) for c in labels if (f := self.facilities.match(c.text))]
+            fuels = [(c, f) for c in labels if (f := fuel_family(c.text))]
+            if facilities:
+                self.line_cells.add((self.name(sheet), row))
+            if header is None or not fuels:
+                continue
+            if len({f for _, f in fuels}) > 1 or len({f for _, f in facilities}) > 1:  # whose row it is, is not said
+                doubtful |= {(header, named.key) for _, site in facilities for _, family in fuels
+                             if (named := self.line_of(site, family)) is not None}
+                continue
+            merged = not facilities and above is not None and above[:2] == (row - 1, header) and \
+                self.grid.get(sheet, row, above[2].column) is None and not self._is_total([fuels[0][0]])
+            if merged and above is not None:  # a facility's cell stands for the empty ones below it
+                facilities = [(above[2], str(self.facilities.match(above[2].text)))]
+                self.line_cells.add((self.name(sheet), row))
+            if not facilities:
+                continue
+            above = (row, header, facilities[0][0])
+            line = self.line_of(facilities[0][1], fuels[0][1])
+            if line is None:
+                continue
+            topic = self._facts(sheet)[row][1]
+            if merged and any(other.key == line.key for _, other, _, _ in blocks[header]):
+                doubtful.add((header, line.key))  # the same fuel again under an empty facility: whose is it?
+            elif self.reads(topic, line.family):
+                blocks[header].append((row, line, facilities[0][0], fuels[0][0]))
+            elif topic != about.VEHICLES:
+                doubtful.add((header, line.key))
         for header, rows in blocks.items():
+            rows = [r for r in rows if (header, r[1].key) not in doubtful]
             heads, kinds = self._kinds(sheet, header)
-            counts: dict[str, int] = defaultdict(int)
-            for _, line, _, _ in rows:
-                counts[line.key] += 1
-            records = any(n > 1 for n in counts.values()) or any(k is not None and k.name == "period"
-                                                                 for k in kinds.values()) \
-                or _MONTH.match(norm(sheet)) is not None
+            by_line: dict[str, list[tuple[int, LineRef, Cell, Cell]]] = defaultdict(list)
+            for item in rows:
+                by_line[item[1].key].append(item)
+            records = any(len(own) > 1 for own in by_line.values()) or any(
+                k is not None and k.name == "period" for k in kinds.values()) or _MONTH.match(norm(self.name(sheet))) is not None
             signature = tuple(norm(heads[c]) for c in sorted(heads))
-            for row, line, fac, fuel in rows:
-                self._take_row(sheet, row, line, fac, fuel, kinds, records, signature, (sheet, header, "row"))
+            for own in by_line.values():
+                totals, single, partial = self._total_and_records(sheet, [r for r, *_ in own], heads, kinds, named=True)
+                for row, line, fac, fuel in own:
+                    if row in totals or row in single:
+                        self._take_row(sheet, row, line, fac, fuel, kinds, (records or partial) and row not in totals, signature,
+                                       (sheet, header, "row"))
 
     def _kinds(self, sheet: str, header: int) -> tuple[dict[int, str], dict[int, Kind | None]]:
         """A header row's text and what it names, per column."""
@@ -498,9 +617,27 @@ class _Reader:
         heads = self._heads(sheet, header)
         kinds = {col: classify(text) for col, text in heads.items()}
         self.month_heads = {(sheet, header, col): text.split("|")[-1].strip() for col, text in heads.items()}
+        for col, text in heads.items():
+            kinds[col] = self._used(text, kinds[col])
         months = any(k is not None and k.name == "month" for k in kinds.values())
         return heads, {col: (Kind("activity") if k is not None and k.name == "annual" and months else
                              None if k is not None and k.name == "annual" else k) for col, k in kinds.items()}
+
+    def _used(self, text: str, kind: Kind | None) -> Kind | None:
+        """A quantity's column as this year's use: one of another year, a budget or a contract's volume is not. A year in
+        the header of a factor is an edition."""
+
+        clean = norm(text)
+        years = {int(y) for y in _YEAR.findall(clean)}
+        if years and kind is None:
+            kind = classify(_YEAR.sub(" ", clean))
+        if kind is None or kind.name not in ("activity", "converted", "mass", "mass_share", "co2e", "sum_co2e", "total",
+                                             "co2e_total", "co2e_plain"):
+            return kind if not years or kind is None or kind.name != "annual" else None
+        if (years and self.year and self.year not in years) or _OTHER_TABLE.search(clean) or (
+                kind.name == "activity" and _NOT_USED.search(clean)):
+            return None
+        return kind
 
     # --- a table whose title names the line ------------------------------------------------------------------
     def titled_lines(self, sheet: str) -> None:
@@ -518,54 +655,100 @@ class _Reader:
             if found is None or not body:
                 continue
             line, fac, fuel = found
-            last, rest = self._total_and_records(sheet, body, heads, kinds)
-            records = bool(last) or len(rest) > 1 or "period" in named
+            last, rest, partial = self._total_and_records(sheet, body, heads, kinds)
+            records = bool(last) or len(rest) > 1 or "period" in named or partial
             signature = tuple(norm(heads[c]) for c in sorted(heads))
-            self.line_cells |= {(sheet, row) for row in body}
+            self.line_cells |= {(self.name(sheet), row) for row in body}
             if records and rest:
                 self.collected[line.key].titled.add((sheet, header))
             for row in sorted(last + rest):
                 self._take_row(sheet, row, line, fac, fuel, kinds, records and row not in last, signature,
                                (sheet, header, "title"))
 
+    def _is_total(self, cells: Iterable[Cell]) -> bool:
+        """One of a row's labels says it is a total ("Natural gas total", "Annual", "All meters")."""
+
+        return any(c.number is None and not _SUBTOTAL.search(norm(c.text)) and _TOTAL_ROW.search(norm(c.text)) is not None
+                   and c.text.strip() for c in cells)
+
     def _total_and_records(self, sheet: str, body: list[int], heads: Mapping[int, str],
-                           kinds: Mapping[int, Kind | None]) -> tuple[list[int], list[int]]:
-        """A titled table's "Total" rows, and the rows that are its records: never a subtotal, an average, a comparison, a
-        row of another year, or one that leaves out the label or period the others have."""
+                           kinds: Mapping[int, Kind | None], named: bool = False) -> tuple[list[int], list[int], bool]:
+        """A line's rows as its total rows and its records, and whether some row was neither: then what is left is no total.
+        A subtotal, an average, a comparison, a row of another year, or one without the label or period the others have
+        is not a record. Of several total rows, the one its records add up to. ``named``: every row names the line itself,
+        so one without a period is a record all the same."""
 
         last: list[int] = []
         rest: list[tuple[int, bool, bool]] = []
+        partial = False
         year_columns = {c for c, text in heads.items() if _YEAR_HEAD.search(norm(text))}
+        aside = {c for c, text in heads.items() if _ASIDE.search(norm(text))}
+        amounts = [c for c, k in kinds.items() if k is not None and k.name == "activity"]
         for row in body:
             cells = self.grid.row(sheet, row)
-            label = norm(" ".join(c.text for c in cells if c.number is None))
-            periods_of = [c for c in cells if c.column in year_columns or (
+            texts = [c for c in cells if c.number is None and c.column not in aside]
+            label = norm(" ".join(c.text for c in texts))
+            dates = [c for c in cells if c.column in year_columns or (
                 (k := kinds.get(c.column)) is not None and k.name == "period")]
-            years = {int(y[1]) for c in periods_of if (y := _YEAR_ONLY.match(norm(c.text)))}
-            if _NOT_A_RECORD.search(label) or _OTHER_TABLE.search(label) or (years and self.year and self.year not in years):
+            years = {int(y[1]) for c in dates if (y := _YEAR_ONLY.match(norm(c.text)))}
+            if years and self.year and self.year not in years:
                 continue
-            if _TOTAL_ROW.search(norm(next((c.text for c in cells if c.number is None), ""))):
+            beside = [norm(c.text) for c in cells if c.number is None and c.column in aside]
+            total = self._is_total(texts) or any(_TOTAL_ONLY.match(t) for t in beside)  # not a supplier called "Total Gas"
+            says = [norm(c.text) for c in texts if self.facilities.match(c.text) is None] + beside
+            if not total and any(_NOT_A_RECORD.search(t) for t in says):
+                partial = True
+                continue
+            if total:
                 last.append(row)
             else:
-                rest.append((row, bool(label), bool(periods_of)))
+                rest.append((row, bool(label.strip()) or any(c.number is None for c in cells), any(
+                    re.search(r"\d", c.text) or _MONTH.match(norm(c.text)) for c in dates)))
         labelled, dated = any(t for _, t, _ in rest) or bool(last), any(p for _, _, p in rest)
-        return last, [r for r, t, p in rest if (p or not dated) and (t or p or not labelled)]
+        records = [r for r, t, p in rest if (p or not dated) and (t or p or not labelled)]
+
+        def amount(row: int) -> float | None:
+            cell = self.grid.get(sheet, row, amounts[0]) if len(amounts) == 1 else None
+            return cell.number if cell is not None else None
+
+        def adds_up(row: int, rows: Sequence[int]) -> bool:
+            parts, whole = [amount(r) for r in rows], amount(row)
+            return whole is not None and len(parts) > 0 and None not in parts and math.isclose(
+                sum(p or 0.0 for p in parts), whole, rel_tol=1e-6)
+
+        odd = [r for r, _, _ in rest if r not in records]
+        if odd and not last and len(records) > 1 and len(odd) == 1 and odd[0] == max(body) and adds_up(odd[0], records):
+            last, odd = odd, []  # the sum of the rows above it, whatever it is called
+        elif named:
+            records, odd = [r for r, _, _ in rest], []
+        if not last and not dated and len(records) > 2 and adds_up(records[-1], records[:-1]):
+            return [], [], True  # the last row may be the sum of the others: nothing says it is not
+        if len(last) > 1:
+            fits = [r for r in last if adds_up(r, records)]
+            last = fits[-1:] or last
+        return last, records, partial or bool(odd)
 
     def _title_line(self, sheet: str, header: int) -> tuple[LineRef, Cell, Cell] | None:
         """The line a table's title names, and the cells that name its facility and its fuel. One of each, or none; the
-        sheet's name fills in what no title says."""
+        sheet's name fills in what no title says, where the title names nothing else ("Refrigerant leaks")."""
 
-        titles = [c for c in self.titles(sheet, header) if len(c.text) <= MAX_LABEL_CHARS]
-        tab = Cell(sheet, titles[-1].row, titles[-1].column, sheet, None) if titles else None
-        facilities = [(c, f) for c in titles if (f := self.facilities.match(c.text))]
-        fuels = [(c, f) for c in titles if (f := _fuel_in(c.text))]
-        if tab is not None:
-            facilities = facilities or [(titles[-1], f) for f in [self.facilities.match(tab.text)] if f]
-            fuels = fuels or [(titles[-1], f) for f in [_fuel_in(tab.text)] if f]
+        titles = self.titles(sheet, header)
+        titles = [c for n, c in enumerate(titles) if len(c.text) <= MAX_LABEL_CHARS
+                  and (n == len(titles) - 1 or not about.is_sentence(c.text))]
+        if not titles:
+            return None
+        facilities = [(c, f) for c in titles if (f := self.facilities.match(about.stated(c.text)))]
+        fuels = [(c, f) for c in titles if (f := _fuel_in(about.stated(c.text)))]
+        name = self.name(sheet)
+        if all(self.topics.of(c.text) != about.UNKNOWN for c in titles):
+            facilities = facilities or [(titles[-1], f) for f in [self.facilities.match(name)] if f]
+            fuels = fuels or [(titles[-1], f) for f in [_fuel_in(name)] if f]
         if len({f for _, f in facilities}) != 1 or len({f for _, f in fuels}) != 1:
             return None
         line = self.line_of(facilities[0][1], fuels[0][1])
-        return (line, facilities[0][0], fuels[0][0]) if line is not None else None
+        if line is None or not self.reads(about.settle([self._head_topic(sheet, header), *self._above(sheet, header)]), line.family):
+            return None
+        return line, facilities[0][0], fuels[0][0]
 
     def _body(self, sheet: str, header: int, line: LineRef) -> list[int]:
         """The table's rows with numbers. None when a row names another facility or fuel, or names the line itself (then
@@ -573,21 +756,37 @@ class _Reader:
 
         out: list[int] = []
         before = header
-        for row in [r for r in self.grid.rows(sheet) if r > header]:
+        for row in self._after(sheet, header):
             cells = self.grid.row(sheet, row)
-            if row - before > 2 or (len(cells) >= 3 and _is_header_row(cells)):
-                break
+            if row - before > 2 or (len(cells) >= 3 and _is_header_row(cells)) or (
+                    out and len(cells) == 1 and cells[0].number is None and (_fuel_in(cells[0].text) or self._heads_a_table(sheet, row))):
+                break  # another table, or its title
             before = row
-            labels = [c.text for c in cells if c.number is None]
+            labels = [c.text for c in self._labels(sheet, row, header)]
             facilities = {f for t in labels if (f := self.facilities.match(t))}
             fuels = {f for t in labels if (f := fuel_family(t))}
             if facilities - {line.facility} or fuels - {line.family} or (facilities and fuels):
                 return []
             if any(c.number is not None for c in cells):
-                if self.vehicles(sheet, row):
-                    return []
+                if not self.reads(self._facts(sheet)[row][1], line.family):
+                    return []  # one row that cannot be read leaves the rest a part
                 out.append(row)
         return out
+
+    def _after(self, sheet: str, row: int) -> Iterator[int]:
+        rows = self.grid.rows(sheet)
+        for n in range(bisect_right(rows, row), len(rows)):
+            yield rows[n]
+
+    def _heads_a_table(self, sheet: str, row: int) -> bool:
+        """The next rows are a header: this lone text is the title of another table."""
+
+        for below in self._after(sheet, row):
+            cells = self.grid.row(sheet, below)
+            if len(cells) == 1 and cells[0].number is None and below - row <= 5:
+                continue
+            return len(cells) >= 3 and _is_header_row(cells)
+        return False
 
     def _heads(self, sheet: str, header: int) -> dict[int, str]:
         """A header row's text per column; a header row just above it (two or more labels, no numbers) is read with it,
@@ -606,13 +805,18 @@ class _Reader:
         return out
 
     def _header_row(self, sheet: str, row: int) -> int | None:
-        for r in range(row - 1, max(0, row - 40), -1):
-            cells = self.grid.row(sheet, r)
-            if not cells:
-                continue
-            if _is_header_row(cells) and not any(self.facilities.match(c.text) for c in cells):
-                return r
-        return None
+        """The nearest header row in the 40 rows above."""
+
+        if sheet not in self._headers:
+            found: dict[int, int | None] = {}
+            last: int | None = None
+            for r in self.grid.rows(sheet):
+                found[r] = last if last is not None and r - last < 40 else None
+                cells = self.grid.row(sheet, r)
+                if _is_header_row(cells) and not any(self.facilities.match(c.text) for c in cells):
+                    last = r
+            self._headers[sheet] = found
+        return self._headers[sheet].get(row)
 
     def _take_row(self, sheet: str, row: int, line: LineRef, fac: Cell, fuel: Cell, kinds: dict[int, Kind | None],
                   records: bool, signature: tuple[str, ...], table: tuple[str, int, str]) -> None:
@@ -646,8 +850,8 @@ class _Reader:
                 got.records_source = signature
             if got.records_source != signature:
                 return
-            if not any(c.kind.name == "period" for c in copies) and _MONTH.match(norm(sheet)):
-                copies = [replace(c, period=(sheet, None)) if c.kind.name == "activity" else c for c in copies]
+            if not any(c.kind.name == "period" for c in copies) and _MONTH.match(norm(self.name(sheet))):
+                copies = [replace(c, period=(self.name(sheet), None)) if c.kind.name == "activity" else c for c in copies]
             got.records.append(copies)
             if got.records_identity is None:
                 got.records_identity = identity
@@ -703,12 +907,47 @@ class _Reader:
                 out[column] = (line, head[0], fuel_cell)
         return out
 
+    def _read_columns(self, sheet: str, head_row: int, fuel_row: int, columns: dict[int, tuple[LineRef, Cell, Cell]]
+                      ) -> dict[int, tuple[LineRef, Cell, Cell]]:
+        """The columns that are about stationary equipment, by their own texts, then the table's title and its sheet. A line
+        with a doubtful column is left out whole."""
+
+        first = min(columns)
+        said: dict[int, list[str]] = {c: [self.topics.of(fuel.text)] for c, (_, _, fuel) in columns.items()}
+        carried: str | None = None
+        for row in [head_row - 1, *range(head_row + 1, fuel_row), *self._after(sheet, fuel_row)]:
+            if row > fuel_row + 1 and self._facility_cells(sheet, row):
+                break
+            cells = self.grid.row(sheet, row)
+            label = norm(" ".join(c.text for c in cells if c.column < first))
+            kind = classify(label) if label else None
+            if _ASIDE.search(label) or (kind is not None and kind.name not in ("scope", "activity")):
+                continue
+            carried = None
+            for column in sorted(columns):
+                cell = self.grid.get(sheet, row, column)
+                if cell is not None and cell.number is None and len(cell.text) <= MAX_LABEL_CHARS:
+                    carried = self.topics.of(cell.text)
+                elif cell is not None:
+                    carried = None
+                if carried is None or (carried in (about.UNKNOWN, about.NEUTRAL) and not _CATEGORY_HEAD.search(label)):
+                    continue
+                said[column].append(carried if row < fuel_row or not label or _CATEGORY_HEAD.search(label) else about.MIXED
+                                    if carried == about.VEHICLES else carried)
+        above = self._above(sheet, head_row)
+        topics = {c: about.settle([about.worst(own), *above]) for c, own in said.items()}
+        doubtful = {columns[c][0].key for c, t in topics.items() if t != about.VEHICLES and not self.reads(t, columns[c][0].family)}
+        return {c: v for c, v in columns.items() if v[0].key not in doubtful and self.reads(topics[c], v[0].family)}
+
     def _take_columns(self, sheet: str, head_row: int, fuel_row: int,
                       columns: dict[int, tuple[LineRef, Cell, Cell]]) -> None:
         first = min(columns)
+        columns = self._read_columns(sheet, head_row, fuel_row, columns)
+        if not columns:
+            return
         section = ""
         blank = 0
-        for row in [r for r in self.grid.rows(sheet) if r > fuel_row]:
+        for row in self._after(sheet, fuel_row):
             cells = {c.column: c for c in self.grid.row(sheet, row)}
             if row > fuel_row + 1 and self._facility_cells(sheet, row):
                 break  # another table
@@ -726,6 +965,9 @@ class _Reader:
             kind = classify(f"{section} | {label}" if section else label)
             if kind is None or not label:
                 continue
+            if self.topics.of(label) in (about.VEHICLES, about.MIXED) or (section and self.topics.of(section) in (
+                    about.VEHICLES, about.MIXED) and self.topics.of(label) != about.STATIONARY):
+                continue  # a row about vehicles
             for column, cell in values.items():
                 line, fac, fuel = columns[column]
                 got = self.collected[line.key]
@@ -818,10 +1060,12 @@ def _step(copy: _Copy, unit: str | None) -> float:
 
 
 class _Decider:
-    def __init__(self, reader: _Reader, reporting: periods.Span | None = None) -> None:
+    def __init__(self, reader: _Reader, grid: Grid, reporting: periods.Span | None = None) -> None:
         self.r = reader
         self.reporting = reporting
-        self.grid = reader.grid
+        self.grid = grid
+        self._factors: dict[str, list[Cell]] | None = None  # the numbers of the rows that name one fuel and no line
+        self._conversions: list[tuple[str, str, Cell]] | None = None
 
     def line(self, line: LineRef, got: _Collected, out: LineLocated) -> None:
         unit = _canonical(got.unit_text)  # the workbook's own unit, never the line's
@@ -929,6 +1173,8 @@ class _Decider:
         kept = [(record, c) for record in got.records for c in record
                 if c.kind.name == "activity" and c.cell.number is not None]
         cells = [c for _, c in kept]
+        if any(len({c.cell.number for r, c in kept if r is record}) > 1 for record in got.records):
+            return  # two quantities on one record: which is the use is not said
         total = out.found.get("activity.total")
         adds_up = isinstance(total, Found) and isinstance(total.value, float) and \
             _same(sum(c.cell.number or 0.0 for c in cells), total.value)
@@ -1016,9 +1262,11 @@ class _Decider:
                 or fuel_units.dimension_of(str(unit)) != fuel_units.ENERGY or converted.unit != "MMBtu":
             return
         fits: list[Cell] = []
-        for cell in self.grid.all_cells():
-            pair = _CONVERSION.match(norm(cell.text)) if cell.number is None else None
-            if pair is None or _canonical(pair[1]) != unit or _canonical(pair[2]) != "MMBtu":
+        if self._conversions is None:
+            self._conversions = [(pair[1], pair[2], c) for c in self.grid.all_cells()
+                                 if c.number is None and (pair := _CONVERSION.match(norm(c.text)))]
+        for a, b, cell in self._conversions:
+            if _canonical(a) != unit or _canonical(b) != "MMBtu":
                 continue
             value = next((c for c in self.grid.row(cell.sheet, cell.row) if c.column > cell.column and c.number), None)
             if value is not None and math.isclose(float(total.value) * (value.number or 0.0), float(converted.value), rel_tol=1e-4):
@@ -1038,9 +1286,8 @@ class _Decider:
         if mass is None or not mass.cell.number or not amounts:
             return
         fits: list[tuple[Cell, str]] = []
-        for cell in self.grid.all_cells():
-            if not cell.number or (cell.sheet, cell.row) in self.r.line_cells or self._row_fuel(cell.sheet, cell.row) != family \
-                    or self.r.vehicles(cell.sheet, cell.row):
+        for cell in self._factor_cells(family):
+            if not cell.number:
                 continue
             kind = self._table_kind(cell, gas)
             if kind is None or kind.numerator is None or kind.lower:
@@ -1099,6 +1346,16 @@ class _Decider:
         lower = " (LHV)" if kind.lower or is_lower_heating(basis) else ""  # not a factor to use with an HHV
         return f"{numerator}/{per}{lower}" if per else None
 
+    def _factor_cells(self, family: str) -> list[Cell]:
+        if self._factors is None:
+            self._factors = defaultdict(list)
+            for sheet in self.grid.sheets:
+                for row in self.grid.rows(sheet):
+                    fuel = None if (sheet, row) in self.r.line_cells else self._row_fuel(sheet, row)
+                    if fuel is not None and self.r.topic(sheet, row) != about.VEHICLES:
+                        self._factors[fuel] += [c for c in self.grid.row(sheet, row) if c.number is not None]
+        return self._factors.get(family, [])
+
     def _row_fuel(self, sheet: str, row: int) -> str | None:
         families = {f for c in self.grid.row(sheet, row) if c.number is None and (f := fuel_family(c.text))}
         return next(iter(families)) if len(families) == 1 else None
@@ -1117,10 +1374,8 @@ class _Decider:
         same number; the other gases' factors on the same row break a tie. None when no cell or no single best."""
 
         scored: list[tuple[int, Cell]] = []
-        for cell in self.grid.all_cells():
-            if cell.number is None or not _same(cell.number, value) or (cell.sheet, cell.row) in self.r.line_cells:
-                continue
-            if self._row_fuel(cell.sheet, cell.row) != family or self.r.vehicles(cell.sheet, cell.row):
+        for cell in self._factor_cells(family):
+            if not _same(cell.number or 0.0, value):
                 continue
             header = classify(_header_above(self.grid, cell.sheet, cell.row, cell.column) + " factor")
             if header is None or header.gas != gas:
@@ -1186,11 +1441,11 @@ class _Decider:
             for row in self.grid.rows(sheet):
                 cells = self.grid.row(sheet, row)
                 label = next((c for c in cells if c.number is None), None)
-                if label is None or label.column > 3 or any(self.r.facilities.match(c.text) for c in cells):
+                if label is None or label.column > 3:
                     continue
                 text = norm(label.text)
                 prefix = "category.stationary" if _CATEGORY.match(text) else "scope1" if _SCOPE1.match(text) else None
-                if prefix is None:
+                if prefix is None or any(self.r.facilities.match(c.text) for c in cells):
                     continue
                 for cell in cells:
                     if cell.number is None or cell.column <= label.column:
@@ -1217,6 +1472,58 @@ class _Decider:
 _OTHER_TABLE = re.compile(r"\b(prior|previous|last year|comparison|comparative|comparatives|budget|budgeted|forecast|"
                           r"plan|planned|target|targets|baseline|base year)\b")
 _YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
+_FIGURES = frozenset({"activity", "mass", "mass_share", "co2e", "sum_co2e", "total"})  # a line's own, never a factor table's
+
+
+def side_by_side(grid: Grid, names: dict[str, str]) -> Grid:
+    """The workbook with each of several tables that stand beside one another in a sheet as a sheet of its own (``names``:
+    that sheet -> the real one). Their header row leaves a column empty between them down to the last row, and each has
+    a title of its own or a column name the other has too. Cells keep the sheet they are in."""
+
+    out = Grid(document_id=grid.document_id)
+    for sheet in grid.sheets:
+        rows = grid.rows(sheet)
+        taken: set[int] = set()
+        views: dict[str, dict[int, dict[int, Cell]]] = {}
+        for n, header in enumerate(rows):
+            cells = grid.row(sheet, header)
+            if header in taken or len(cells) < 4 or not _is_header_row(cells):
+                continue
+            starts = [cells[0].column] + [b.column for a, b in zip(cells, cells[1:], strict=False) if b.column > a.column + 1]
+            blocks = [[c for c in cells if lo <= c.column and (n2 + 1 == len(starts) or c.column < starts[n2 + 1])]
+                      for n2, lo in enumerate(starts)]
+            if len(blocks) < 2 or any(len(b) < 2 for b in blocks):
+                continue
+            gaps = {c for a, b in zip(blocks, blocks[1:], strict=False) for c in range(a[-1].column + 1, b[0].column)}
+            end = n
+            while end + 1 < len(rows) and rows[end + 1] - rows[end] <= 2 and not gaps & set(grid.cells[sheet][rows[end + 1]]):
+                end += 1
+            top = n
+            while top and rows[top] - rows[top - 1] <= 2 and rows[top - 1] not in taken and all(
+                    c.number is None and c.column in starts for c in grid.row(sheet, rows[top - 1])):
+                top -= 1
+            above = {c.column for r in rows[top:n] for c in grid.row(sheet, r)}
+            shared = set.intersection(*({norm(c.text) for c in b} for b in blocks))
+            if end == n or (end + 1 < len(rows) and rows[end + 1] - rows[end] <= 2) or not (shared or above >= set(starts)):
+                continue
+            for k, lo in enumerate(starts):
+                view = f"{sheet}\x00{header}.{k}"
+                names[view] = sheet
+                own = views.setdefault(view, {})
+                for r in rows[top:end + 1]:
+                    kept = {c: cell for c, cell in grid.cells[sheet][r].items() if c >= lo and (
+                        k + 1 == len(starts) or c < starts[k + 1])}
+                    if r < header and not kept and lo not in above and set(grid.cells[sheet][r]) == {starts[0]}:
+                        kept = {lo: grid.cells[sheet][r][starts[0]]}  # one title over both
+                    if kept:
+                        own[r] = kept
+            taken |= set(rows[top:end + 1])
+        out.sheets.append(sheet)
+        out.cells[sheet] = {r: grid.cells[sheet][r] for r in rows if r not in taken}
+        for view, body in views.items():
+            out.sheets.append(view)
+            out.cells[view] = body
+    return out
 
 
 def _sheet_label(grid: Grid, sheet: str) -> str:
@@ -1247,25 +1554,31 @@ def skipped_sheets(grid: Grid, year: int | None = None) -> set[str]:
     return other
 
 
-def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, reporting: periods.Span | None = None
-           ) -> Located:
+def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, reporting: periods.Span | None = None,
+           client: str = "") -> Located:
     """Every company value the rules can place, per line and engagement-wide. Nothing is guessed. ``year``: the
-    engagement's reporting year, when known. ``reporting``: its reporting period, for a record's month without a year."""
+    engagement's reporting year, when known. ``reporting``: its reporting period, for a record's month without a year.
+    ``client``: the company's name, which says nothing about a table it heads."""
 
-    reader = _Reader(grid, lines)
+    reader = _Reader(grid, lines, client)
     reader.year = year
     reader.skipped = skipped_sheets(grid, year)
-    for sheet in grid.sheets:
-        if sheet not in reader.skipped:
-            reader.row_lines(sheet)
-    for sheet in grid.sheets:
-        if sheet not in reader.skipped:
-            reader.column_lines(sheet)
-    for sheet in grid.sheets:
-        if sheet not in reader.skipped:
-            reader.titled_lines(sheet)
-    decider = _Decider(reader, reporting)
-    located = Located(vehicle_rows={(s, r) for s in grid.sheets for r in grid.rows(s) if reader.vehicles(s, r)})
+    views = [v for v in reader.grid.sheets if reader.name(v) not in reader.skipped]
+    for sheet in views:
+        reader.row_lines(sheet)
+    for sheet in views:
+        reader.column_lines(sheet)
+    for sheet in views:
+        reader.titled_lines(sheet)
+    decider = _Decider(reader, grid, reporting)
+    families = {line.key: line.family for line in lines}
+
+    def refuses(line_key: str, value_id: str, sheet: str, row: int) -> bool:
+        topic = reader.topic(sheet, row)
+        figure = value_id.split(".", 1)[0] in _FIGURES
+        return topic in (about.VEHICLES, about.MIXED) or (figure and not reader.reads(topic, families.get(line_key)))
+
+    located = Located(refuses=refuses)
     for line in lines:
         out = located.line(line.key)
         got = reader.collected.get(line.key)

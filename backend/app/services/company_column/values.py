@@ -7,7 +7,7 @@ A value id names one company value of a stationary calculation line (``activity.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 GASES = ("CO2", "CH4", "N2O")
@@ -146,7 +146,8 @@ class Located:
     engagement: LineLocated = field(default_factory=LineLocated)
     ai: str = "off"  # off | not_needed | used | limit_reached | failed
     read_in_part: bool = False
-    vehicle_rows: set[tuple[str, int]] = field(default_factory=set)  # (sheet, row) about vehicles: never a stationary line's
+    # (line key, value id, sheet, row) -> the row is not this line's to read: about vehicles, or it may be
+    refuses: Callable[[str, str, str, int], bool] = field(default=lambda *_: False, repr=False, compare=False)
     dropped: dict[str, int] = field(default_factory=dict)  # AI answers dropped by the cell check, by reason
 
     def line(self, key: str) -> LineLocated:

@@ -433,6 +433,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     bill_lost = False  # a reviewer chose the bills' heat content and it is no longer there (a re-read voided it)
     if panel == "stationary":
         theirs = stationary.begin(out, context)
+        heat_said = "hhv" in values or any(i == stationary.hhv_source.CHOICE_ID and str(d.get("status")) in DECIDED
+                                           for i, d in chosen)  # a reviewer's own: the company's would change nothing
         for target_id, decision in [c for c in chosen if c[0] == stationary.hhv_source.CHOICE_ID]:
             # first: the equations below are worked with the heat content it picks
             bill_lost = _hhv_source(out, decision, outcome) or bill_lost
@@ -442,7 +444,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             if used_hhv is not None:
                 site = {**site, "hhv": used_hhv[0]}
         explicit = {i for i, d in chosen if str(d.get("status")) in DECIDED}
-        stationary.company_defaults(out, theirs, site, explicit, outcome.routes)
+        on_eq2 = set() if heat_said else {i for i, d in chosen if i in explicit and d.get("value") == stationary.EQ2}
+        stationary.company_defaults(out, theirs, site, explicit, outcome.routes, on_eq2)
     for target_id, decision in chosen:
         if panel == "stationary" and _eq2_not_standing(out, target_id, decision, outcome, site, context, bill_lost):
             continue

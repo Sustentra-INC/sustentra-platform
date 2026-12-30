@@ -4,6 +4,10 @@
 blocks: Step 2, Step 3 per gas, Results per gas and the Total, each with the cell it was read from. It restates what
 the workbook says and works nothing out:
 
+* a mass and a CO2e are shown in the panel's own unit (mt, mtCO2e: the spec's fixed units), whatever the workbook prints
+  them in; the cell they link to keeps its own;
+* on a line whose consolidated share is 100% the CO2e before the share is the total after it, so a workbook that states
+  one without saying which gives the Total. On any other share it is not said, and the Total is empty;
 * a value the workbook does not state is empty (``value`` null). Sustentra's own factor, GWP, share or conversion is never
   put there, and a missing company result is never calculated from the ones beside it;
 * a value a reviewer accepted or edited is shown as decided, one only located as read, a rejected one not at all;
@@ -55,7 +59,7 @@ def stated(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
 def _shown_unit(unit: Any, column_unit: str | None) -> str | None:
     """A unit that is the column's under another name ("mt", "tonnes", "tCO2e") as the column writes it; any other as
-    the workbook has it (a mass in kg stays in kg)."""
+    the workbook has it (an activity in therms stays in therms)."""
 
     if not isinstance(unit, str) or not unit.strip():
         return None
@@ -69,6 +73,9 @@ def _operand(name: str, found: Mapping[str, Any] | None, column_unit: str | None
     if found is None:
         return out
     value, unit = found["value"], found["unit"]
+    if column_unit in (_OWN_UNIT, "t CO2e"):  # a fixed unit
+        fixed = column._converted(value, unit, column_unit)  # noqa: SLF001 - the one conversion
+        value, unit = (value, unit) if fixed is None else (fixed, column_unit)
     if name == "share":  # the panel's share operand is a fraction, whatever the workbook writes
         value, unit = (value if unit == "fraction" else value / 100.0), None
     out["value"] = value
@@ -171,6 +178,7 @@ def fill(trace: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -> dict[
     """The trace with the company side of its boxes as the workbook states it."""
 
     out: dict[str, Any] = copy.deepcopy(dict(trace))
+    values = list(values)
     found = {str(v.get("id")): s for v in values if (s := stated(v)) is not None}
     if not found:
         return out
@@ -178,7 +186,7 @@ def fill(trace: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -> dict[
     if not any("#" in block_id for block_id in blocks):
         _activity(blocks, found)
         _emissions(blocks, found)
-    _results(out, blocks, found)
+    _results(out, blocks, found, any(v.get("id") == "total" and v.get("status") == "rejected" for v in values))
     return out
 
 
@@ -216,7 +224,20 @@ def _emissions(blocks: Mapping[str, dict[str, Any]], found: Mapping[str, dict[st
              _operand("co2e", found.get(f"co2e.{gas}"), "t CO2e"))
 
 
-def _results(out: dict[str, Any], blocks: Mapping[str, dict[str, Any]], found: Mapping[str, dict[str, Any]]) -> None:
+def _share_of(blocks: Mapping[str, dict[str, Any]], stated_share: Mapping[str, Any] | None) -> float | None:
+    """The line's consolidated share as a fraction, where the workbook's and the line's own do not say different things."""
+
+    terms = ((blocks.get("results.total") or {}).get("recomputed") or {}).get("terms") or []
+    own = next((t["operand"].get("value") for t in terms if t["operand"].get("column") == "share"), None)
+    theirs = None if stated_share is None else _operand("share", stated_share)["value"]
+    shares = {float(s) for s in (own, theirs) if isinstance(s, (int, float)) and not isinstance(s, bool)}
+    return next(iter(shares)) if len(shares) == 1 else None
+
+
+def _results(out: dict[str, Any], blocks: Mapping[str, dict[str, Any]], found: Mapping[str, dict[str, Any]],
+             refused: bool = False) -> None:
+    """``refused``: a reviewer rejected the workbook's total, so nothing else stands in for it."""
+
     share = found.get("share")
     for gas in cv.GASES:
         biogenic = blocks.get(f"results.gas.{gas}.biogenic")
@@ -229,6 +250,8 @@ def _results(out: dict[str, Any], blocks: Mapping[str, dict[str, Any]], found: M
              [_operand("co2e", found.get(f"co2e.{gas}"), "t CO2e"), _operand("share", share)],
              _operand("co2e_share", None))
     total = found.get("total")
+    if total is None and not refused and _share_of(blocks, share) == 1.0:
+        total = found.get("sum_co2e")
     _put(blocks.get("results.sum"), [_operand("co2e", None)], _operand("sum", found.get("sum_co2e"), "t CO2e"))
     _put(blocks.get("results.total"), [_operand("sum", found.get("sum_co2e"), "t CO2e"), _operand("share", share)],
          _operand("total", total, "t CO2e"))

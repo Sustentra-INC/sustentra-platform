@@ -120,7 +120,6 @@ export function ChoicePills({
           </button>
         </span>
       ) : null}
-      {!decision && choice.chosen_by === "company" ? <span className="s1-muted">From the workbook</span> : null}
       {decision ? (
         <span className="s1-cp-change s1-muted">
           <ProvenanceLabel

@@ -3,6 +3,7 @@ diesel line showed the fleet's diesel as its company total, and "Read workbook" 
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 import pytest
@@ -67,7 +68,7 @@ def test_a_site_or_a_mixed_table_named_like_a_vehicle_is_still_read() -> None:
     rows = [["Facility", "Fuel", "Quantity", "Unit"], ["Truck Depot", "Natural gas", 50, "therm"]]
     grid = grid_of({"Fuel": rows, "Other": [["Fuel used in facilities and vehicles"], *rows]})
     assert [f for f in rules.locate(grid_of({"Fuel": rows}), [depot]).line("depot").found] == ["identity", "activity.total"]
-    assert rules.locate(grid, [depot]).vehicle_rows == set()
+    assert rules.locate(grid, [depot]).line("depot").ambiguous  # both tables are read, and state the same
 
 
 def test_a_tab_for_the_line_fills_every_step() -> None:
@@ -157,5 +158,5 @@ def test_sustentras_ai_cannot_take_a_vehicle_row_and_an_older_answer_from_one_is
 
     kept = column.with_ai_answers({"found": {}, "not_found": ["activity.total", "share"], "ambiguous": {}},
                                   {"found": {"activity.total": item("Fleet", "B5"), "share": item("Shares", "B5")}},
-                                  located.vehicle_rows)
+                                  partial(located.refuses, "diesel"))
     assert set(kept["found"]) == {"share"} and kept["not_found"] == ["activity.total"]

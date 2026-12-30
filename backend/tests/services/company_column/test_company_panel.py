@@ -119,14 +119,38 @@ def test_the_activity_a_heat_content_multiplies_is_the_fuel_not_the_energy() -> 
     assert (pump["activity"]["value"], pump["ef"]["value"], pump["ef"]["unit"]) == (135.0, 10.21, "kg/gal") and "hhv" not in pump
 
 
-def test_a_unit_is_the_workbooks_and_the_difference_is_in_ours() -> None:
+def test_a_mass_is_shown_in_mt_and_the_difference_is_in_ours() -> None:
     line = LineLocated({"mass.CO2": Found("mass.CO2", 178000.0, "kg", "C", "I2", "178000", "rules", "x"),
                         "total": Found("total", 178.5, "t", "C", "Q2", "178.5", "rules", "x")})
     after = panel.fill(trace_of(), values_of(line))
-    assert (shown(after, "emissions.CO2")["mass"]["value"], shown(after, "emissions.CO2")["mass"]["unit"]) == (178000.0, "kg")
+    assert (shown(after, "emissions.CO2")["mass"]["value"], shown(after, "emissions.CO2")["mass"]["unit"]) == (178.0, "t")  # the spec's fixed unit
+    assert shown(after, "emissions.CO2")["mass"]["source"]["quote"] == "178000"  # the cell keeps its own
     assert block(after, "emissions.CO2")["recomputed"]["result"]["difference"] == pytest.approx(178.2780449 - 178.0, abs=1e-6)
     assert after["result"]["company"] is None  # "t" of what is not said: shown as read, never compared as CO2e
     assert "difference" not in block(after, "results.gas_total")["recomputed"]["result"]
+
+
+def unsaid_total(**more: Found) -> LineLocated:
+    return LineLocated({"sum_co2e": Found("sum_co2e", 178500.0, "kg CO2e", "C", "L5", "178500", "rules", "x"), **more})
+
+
+def test_at_a_100_percent_share_the_co2e_before_the_share_is_the_total() -> None:
+    after = panel.fill(trace_of(), values_of(unsaid_total()))
+    total = shown(after, "results.gas_total")["total"]
+    assert (total["value"], total["unit"], total["source"]["cell"]) == (178.5, "t CO2e", "L5")
+    assert after["result"]["company"] == 178.5
+    jsonschema.validate(after, SCHEMA)
+
+
+def test_at_any_other_share_which_co2e_it_is_stays_unsaid() -> None:
+    before = trace_of()
+    share = next(t["operand"] for t in block(before, "results.total")["recomputed"]["terms"] if t["operand"]["column"] == "share")
+    assert share["value"] == 1.0
+    share["value"] = 0.6  # the line's own
+    theirs = unsaid_total(share=Found("share", 0.6, "fraction", "C", "M5", "0.6", "rules", "x"))  # the workbook's
+    for trace, line in ((before, unsaid_total()), (trace_of(), theirs), (before, theirs)):
+        after = panel.fill(trace, values_of(line))
+        assert "company" not in block(after, "results.gas_total") and after["result"]["company"] is None
 
 
 def test_a_rejected_value_is_gone_and_a_typed_one_is_the_reviewers() -> None:

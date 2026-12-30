@@ -163,14 +163,13 @@ export function WorkbookReadResult({ reader }: { reader: ReturnType<typeof useWo
 
 const shown = (value: number | string | null | undefined, unit: string | null | undefined) => (value === null || value === undefined ? "" : `${value}${unit ? ` ${unit}` : ""}`);
 
-/** A company value's status, and the moves from it: Accept a suggestion, Edit, Reject (with a reason), Revert.
- * `inCell`: the cell already shows the suggested number, so the status does not repeat it. `noReject`: without Reject. */
-export function CompanyValueControls({ value, inCell = false, noReject = false }: { value: CompanyValue; inCell?: boolean; noReject?: boolean }) {
+/** A company value's status, and the moves from it: Accept a suggestion, Edit, Revert. One rejected before Reject was taken off the panel still says so.
+ * `inCell`: the cell already shows the suggested number, so the status does not repeat it. */
+export function CompanyValueControls({ value, inCell = false }: { value: CompanyValue; inCell?: boolean }) {
   const { actions, error, run } = useCompanyRequest();
-  const [mode, setMode] = useState<"edit" | "reject" | null>(null);
+  const [mode, setMode] = useState<"edit" | null>(null);
   const [text, setText] = useState("");
   const [unit, setUnit] = useState("");
-  const [reason, setReason] = useState("");
 
   const decided = value.status === "accepted" || value.status === "edited" || value.status === "rejected";
   const suggested = !inCell && value.status === "suggested" && value.suggestion ? shown(value.suggestion.value, value.suggestion.unit) : "";
@@ -196,7 +195,6 @@ export function CompanyValueControls({ value, inCell = false, noReject = false }
     const current = value.status === "suggested" ? value.suggestion : value;
     setText(current?.value === null || current?.value === undefined ? "" : String(current.value));
     setUnit(current?.unit ?? "");
-    setReason("");
     setMode("edit");
   };
   const number = Number(text.replace(/,/g, ""));
@@ -214,12 +212,6 @@ export function CompanyValueControls({ value, inCell = false, noReject = false }
       <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={startEdit}>
         Edit
       </button>
-      {/* A decided value is taken back with Revert first: the backend refuses Reject on one. */}
-      {value.status === "suggested" && !noReject ? (
-        <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => { setReason(""); setMode("reject"); }}>
-          Reject
-        </button>
-      ) : null}
       {decided ? (
         <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => void send({ action: "revert" })}>
           Revert
@@ -231,17 +223,6 @@ export function CompanyValueControls({ value, inCell = false, noReject = false }
           <input className="s1-input" aria-label={`Unit: ${value.label}`} value={unit} onChange={(e) => setUnit(e.target.value)} />
           <button className="s1-button s1-button--compact s1-button--pri" type="button" disabled={busy || !editReady} onClick={() => void send({ action: "edit", value: number, ...(unit.trim() ? { unit: unit.trim() } : {}) })}>
             Save
-          </button>
-          <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => setMode(null)}>
-            Cancel
-          </button>
-        </span>
-      ) : null}
-      {mode === "reject" ? (
-        <span>
-          <input className="s1-input" aria-label={`Reason: ${value.label}`} value={reason} onChange={(e) => setReason(e.target.value)} />
-          <button className="s1-button s1-button--compact s1-button--pri" type="button" disabled={busy || !reason.trim()} onClick={() => void send({ action: "reject", reason: reason.trim() })}>
-            Reject value
           </button>
           <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => setMode(null)}>
             Cancel

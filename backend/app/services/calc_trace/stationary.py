@@ -19,7 +19,7 @@ Eq. 2 / Eq. 3 (``emissions_calculator.stationary_combustion``) to 1e-9 before it
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -636,20 +636,25 @@ def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.C
 
 
 def company_defaults(trace: LineTrace, theirs: company.CompanyMethod, site: Mapping[str, float], explicit: set[str],
-                     routes: dict[str, tuple[str, str]]) -> None:
+                     routes: dict[str, tuple[str, str]], on_eq2: Collection[str] = ()) -> None:
     """Each gas defaults to the company's equation (Eq. 1 when the method is unknown or the company used no HHV), unless
-    a reviewer decided that gas's equation. A gas the line cannot be worked on the company's equation stays on Eq. 1."""
+    a reviewer decided that gas's equation. A gas the line cannot be worked on the company's equation stays on Eq. 1.
+    ``on_eq2``: the choices a reviewer put on Eq. 2 with no heat content of their own; until the company's is accepted that
+    runs on the source's typical one, so the company's stays on offer."""
 
     if not theirs.known:
         return
     for choice in trace.choices:
-        if not choice.id.startswith("equation:") or choice.id in explicit or choice.chosen != EQ1:
+        if not choice.id.startswith("equation:"):
             continue
         gas = choice.id.split(":", 1)[1]
         wanted = theirs.equation(gas)
-        if theirs.awaiting is not None and gas in theirs.awaiting[1] and theirs.heat is not None and route_refusal(
-                trace, gas, EQ2, {**site, "hhv": theirs.awaiting[0]}) is None:
+        undecided = choice.id not in explicit and choice.chosen == EQ1
+        if (undecided or choice.id in on_eq2) and theirs.awaiting is not None and gas in theirs.awaiting[1] \
+                and theirs.heat is not None and route_refusal(trace, gas, EQ2, {**site, "hhv": theirs.awaiting[0]}) is None:
             choice.company_awaits = theirs.heat.value_id
+        if not undecided:
+            continue
         if wanted == EQ1 or route_refusal(trace, gas, wanted, site) is not None:
             continue
         routes[choice.id] = (EQ1, wanted)

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -41,7 +41,7 @@ WORKBOOK_CELL, ENTERED = "workbook_cell", "entered"
 MAX_TEXT = 200
 MAX_NUMBER = 1e15
 MAX_ALSO_IN = 10
-READER = 3  # 3: a tab per fuel or site, units in the header, never a vehicle table. An older read is redone
+READER = 4  # 4: a tab per fuel or site, what a table is about by its structure, no total of a part. An older read is redone
 MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
 
 
@@ -78,13 +78,13 @@ def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | 
 
 
 def with_ai_answers(record: dict[str, Any], before: Mapping[str, Any],
-                    vehicle_rows: Collection[tuple[str, int]] = ()) -> dict[str, Any]:
+                    refuses: Callable[[str, str, int], bool] = lambda *_: False) -> dict[str, Any]:
     """A workbook read again by the rules alone (they read more than when it was first read) keeps what Sustentra's AI had
-    found in it and the rules do not, except in a row about vehicles."""
+    found in it and the rules do not, except in a row that is, or may be, about vehicles."""
 
     for value_id, item in (before.get("found") or {}).items():
         source = item.get("source") or {}
-        if (source.get("sheet"), (parse_a1(str(source.get("cell") or "")) or (0, 0))[0]) in vehicle_rows:
+        if refuses(value_id, str(source.get("sheet")), (parse_a1(str(source.get("cell") or "")) or (0, 0))[0]):
             continue
         if item.get("origin") == "ai" and value_id not in record["found"] and value_id not in record["ambiguous"]:
             if value_id.rsplit(".", 1)[0] in cv.MULTI and any(

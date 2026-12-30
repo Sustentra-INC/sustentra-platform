@@ -1,5 +1,15 @@
 # Changelog
 
+## The company workbook: what a table is about is read from its structure (29 Dec 2026)
+
+No migration, no new route or field. **No recomputed figure moves by itself**; the company's side of a stationary line can.
+
+- `trace.company_values[]` of a stationary line: no value from a vehicle table however it is laid out, none from a table that may be one (diesel, gasoline, propane), and no total from a table read in part. Tables dropped before because a note, a supplier or a site names a vehicle are read again. Totals labelled "Annual", in a second column or in the fuel's cell are totals, not records.
+- `trace` company side of Steps 2, 3 and Results: masses in `t` and CO2e in `t CO2e`, the panel's fixed units. Before, the workbook's own (kg). `company_values[]` keep the workbook's.
+- `results.gas_total` and `trace.result.company`: at a consolidated share of 100%, the workbook's CO2e before the share where it states no total.
+- `trace.choices[].company_awaits` is also sent where a reviewer chose Eq. 2 before accepting the workbook's heat content.
+- A workbook already read is read again by itself once. What reviewers decided stays.
+
 ## The company workbook: a tab per fuel or site is read, a fleet's fuel is not (28 Dec 2026)
 
 No migration, no new route or field. **No recomputed figure moves by itself**; the company's side of a stationary line can.

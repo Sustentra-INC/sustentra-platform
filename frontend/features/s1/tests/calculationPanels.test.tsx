@@ -984,7 +984,7 @@ describe("company workbook column on the stationary panel (placeholder controls)
     delete responses.byPath[decidePath("activity.record.1")];
   });
 
-  it("Accept, Edit, Reject and Revert post the right body for the line, and the trace is fetched again", async () => {
+  it("Accept, Edit and Revert post the right body for the line, and the trace is fetched again", async () => {
     const step1 = await open();
     const record = () => within(step1).getByRole("group", { name: "Company value Record 1" });
     const total = () => within(step1).getByRole("group", { name: "Company value Activity total" });
@@ -1005,16 +1005,11 @@ describe("company workbook column on the stationary panel (placeholder controls)
     fireEvent.click(within(record()).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "edit", value: 630000, unit: "therm" } }));
 
-    fireEvent.click(within(record()).getByRole("button", { name: "Reject" }));
-    const rejectButton = () => within(record()).getByRole("button", { name: "Reject value" }) as HTMLButtonElement;
-    expect(rejectButton().disabled).toBe(true);
-    fireEvent.change(within(record()).getByLabelText("Reason: Record 1"), { target: { value: "Wrong row" } });
-    fireEvent.click(rejectButton());
-    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "reject", reason: "Wrong row" } }));
+    // Claire, 28 Dec: no Reject on this panel.
+    expect(within(step1).queryByRole("button", { name: /Reject/ })).toBeNull();
 
-    // The accepted total has no Accept and no Reject (it is taken back first), and can be reverted.
+    // The accepted total has no Accept, and can be reverted.
     expect(within(total()).queryByRole("button", { name: "Accept" })).toBeNull();
-    expect(within(total()).queryByRole("button", { name: "Reject" })).toBeNull();
     fireEvent.click(within(total()).getByRole("button", { name: "Revert" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.total"), { method: "POST", body: { line_key: STATIONARY, action: "revert" } }));
     expect(vi.mocked(api).mock.calls.filter((c) => c[0] === traceUrl(STATIONARY)).length).toBeGreaterThan(1);

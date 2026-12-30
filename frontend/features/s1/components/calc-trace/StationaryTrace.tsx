@@ -618,8 +618,7 @@ function WorkbookHeat({ trace, ctx }: { trace: LineTrace; ctx: Ctx }) {
     <>
       {heat.map((v) => (
         <span key={v.id} className="s1-sp-pick">
-          <span className="s1-sp-pick__label">Workbook heat content</span> {note(v)} <CompanyValueControls value={v} inCell={Boolean(statedOf(v))} noReject />
-          {v.id === awaited ? <span className="s1-muted"> Eq. 2 once accepted</span> : null}
+          <span className="s1-sp-pick__label">Workbook heat content</span> {note(v)} <CompanyValueControls value={v} inCell={Boolean(statedOf(v))} />
         </span>
       ))}
       {once.map((v) => (

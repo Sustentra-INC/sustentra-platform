@@ -204,7 +204,7 @@ def test_a_workbook_read_by_older_rules_is_read_again_and_keeps_what_the_ai_foun
         client.get(RECALCULATION)
         background.run()
         now = [e for e in company.events if e["line_key"] == GAS_KC][-1]
-        assert now["seq"] == 2 and now["record"]["reader"] == 3 and now["record"]["found"]["share"]["origin"] == "ai"
+        assert now["seq"] == 2 and now["record"]["reader"] == 4 and now["record"]["found"]["share"]["origin"] == "ai"
         something_changed()
         client.get(RECALCULATION)
         background.run()

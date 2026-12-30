@@ -244,6 +244,24 @@ def test_each_move_on_the_heat_content_shows_everywhere_at_once() -> None:
     in_the_app(work)
 
 
+def test_eq_2_chosen_before_the_heat_content_is_accepted_still_offers_it() -> None:
+    """Until it is accepted Eq. 2 runs on the source's typical heat content (0.091), and the workbook's stays on offer."""
+
+    async def work(s: Screens) -> None:
+        async def awaits() -> set[str | None]:
+            return {c.get("company_awaits") for c in (await s.trace())["choices"] if c["id"].startswith("equation:")}
+
+        for gas in ("CO2", "CH4", "N2O"):
+            await s.decide(f"choices/equation:{gas}", {"action": "choose", "option_id": "eq_2", "reason": "By energy"})
+        await s.show(eq2(0.091))
+        assert await awaits() == {"hhv.1"}
+        await s.company("hhv.1", "accept")
+        await s.show(eq2(0.18))
+        assert await awaits() == {None}
+
+    in_the_app(work)
+
+
 def test_the_companys_side_is_worked_on_the_lines_own_equation() -> None:
     """The same activity on both sides is no difference, whichever equation the line is on and whoever chose it."""
 
