@@ -1,6 +1,6 @@
 """The fuels an answer or a line can name, taken from the product's own lists: the emission factor fuels (stationary and
 vehicle), the words a company writes for them (``line_suggest``) and the short names the calculation and the extractor
-use. A "word" here stands for the set of EPA fuels it can mean; two words agree when their sets meet."""
+use. A "word" here stands for the set of EPA fuels it can mean; ``fit`` says how well it names a line's fuel."""
 
 from __future__ import annotations
 
@@ -26,30 +26,40 @@ def key_of(text: str) -> str:
 
 
 @lru_cache(maxsize=1)
-def _words() -> dict[str, frozenset[str]]:
+def _words() -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+    """word -> the fuels it can mean, the fuels it is a name of, and, for a factor source's own name, that fuel."""
+
     names = [f["canonical_name"] for f in fuel_key_map()["fuels"]]
     for source in emission_factor_source_ids():
         if is_available(source):
             names += [r["fuel_type"] for r in emission_factor_source(source).data.get("mobile_co2") or []]
     words: dict[str, set[str]] = {}
+    own: dict[str, set[str]] = {}
+    listed: dict[str, set[str]] = {}
 
     def add(word: str, *fuels: str) -> None:
         words.setdefault(key_of(word), set()).update(fuels)
 
     for name in dict.fromkeys(names):
         add(name, name)
+        own.setdefault(key_of(name), set()).add(name)
+        listed.setdefault(key_of(name), set()).add(name)
         short = re.match(r"^(.*?)\s*\(([^)]*)\)$", name)
         if short and short[1] != "Mixed":
-            add(short[1], name)  # "Biodiesel (100%)", "Liquefied Petroleum Gases (LPG)"
-            add(re.sub(r"\bGases$", "Gas", short[1]), name)
-            if re.fullmatch(r"[A-Z]{3}", short[2]):
-                add(short[2], name)
+            # "Biodiesel (100%)", "Liquefied Petroleum Gases (LPG)": the name without its brackets, and the initials
+            forms = [short[1], re.sub(r"\bGases$", "Gas", short[1])]
+            forms += [short[2]] if re.fullmatch(r"[A-Z]{3}", short[2]) else []
+            for word in forms:
+                add(word, name)
+                own.setdefault(key_of(word), set()).add(name)
+                listed.setdefault(key_of(word), set()).add(name)
     for found in _ALIASES.values():
         for word, fuels in found.items():
             if word != "oil no":
                 add(word, *fuels)
     for long, short_name in FACTOR_FUEL.items():
         add(short_name, *words.get(key_of(long), {long}))
+        own.setdefault(key_of(short_name), set()).update(own.get(key_of(long), set()))
     for code, name in (*STATIONARY_AUTO.items(), *MOBILE_AUTO.items()):
         add(code.replace("_", " "), name)
     # ordinary short forms the lists above do not hold
@@ -65,7 +75,9 @@ def _words() -> dict[str, frozenset[str]]:
     for fuel in _COALS:
         if not fuel.startswith("Mixed"):
             add(f"{fuel} coal", fuel)
-    return {word: frozenset(fuels) for word, fuels in words.items()}
+    return ({word: frozenset(fuels) for word, fuels in words.items()},
+            {word: frozenset(fuels) for word, fuels in own.items()},
+            {word: frozenset(fuels) for word, fuels in listed.items()})
 
 
 @lru_cache(maxsize=1)
@@ -79,19 +91,32 @@ def pattern() -> re.Pattern[str]:
             out += (r"" if before == "no" else r"(?:[\s()<>.-]+)") + part
         return out
 
-    longest_first = "|".join(one(w) for w in sorted(_words(), key=len, reverse=True))
+    longest_first = "|".join(one(w) for w in sorted(_words()[0], key=len, reverse=True))
     return re.compile(rf"(?<![A-Za-z0-9])(?:{longest_first})(?![A-Za-z0-9])(?:%?\))?", re.IGNORECASE)
 
 
-def agree(one: str, other: str) -> bool:
-    return bool(_words().get(one, frozenset()) & _words().get(other, frozenset()))
+def fit(word: str, fuel: str) -> int:
+    """How well a sentence's word names a line's fuel: 0 not at all, up to 5 for the line's own name."""
+
+    meant, names, listed = _words()
+    if not meant.get(word, frozenset()) & meant.get(fuel, frozenset()):
+        return 0
+    if word == fuel:
+        return 5
+    if names.get(word, frozenset()) & names.get(fuel, frozenset()):
+        return 4  # both are names of one fuel ("LPG" and "Liquefied Petroleum Gases")
+    if f" {word} " in f" {fuel} ":
+        return 3  # "fuel oil" on a "Distillate Fuel Oil No. 2" line
+    # a word for the line's own fuel before one that only shares a looser word with it: "heating oil" is the
+    # distillate line's, not the "Diesel Fuel" line's
+    return 2 if meant[word] & (listed.get(fuel) or meant[fuel]) else 1
 
 
 def in_key(level2: str) -> str:
     """The fuel a line's Level 2 key names ("distillate-fuel-oil-no-2", "fleet-diesel"), or ""."""
 
     whole = key_of(level2)
-    if whole in _words():
+    if whole in _words()[0]:
         return whole
     found = [key_of(m.group(0)) for m in pattern().finditer(whole)]
     return max(found, key=len) if found else ""

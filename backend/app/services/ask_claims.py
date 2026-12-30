@@ -8,6 +8,7 @@ Where that cannot be told, the answer is refused rather than guessed.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -80,6 +81,36 @@ def unit_name(unit: Any) -> str:
 
     text = str(unit or "").strip().replace("₂", "2")
     return unit_after(text, 0) or re.sub(r"\s+", "", text).casefold()
+
+
+# --- the refusals the lookups give the model: their wording is not approved for the screen ------------------------
+
+SUMMARY_REFUSAL = "A value from a summary document or company workbook is reference only and is never added to others."
+UNCOUNTED_REFUSAL = "Only values that are in the totals can be added together."
+FLAGGED_REFUSAL = "The quality check flags two of these records as duplicates or overlapping, so they are not added."
+MEASURE_REFUSAL = "These measure different things and cannot be combined."
+SIDE_REFUSAL = "A reported figure and a recalculated one can only be compared (difference)."
+BASIS_REFUSAL = "Location-based and market-based figures can only be compared (difference)."
+ZERO_REFUSAL = "A share of zero or of a negative figure cannot be worked out."
+PART_REFUSAL = "The first figure is not a part of the second, so it has no share of it."
+OVERLAP_REFUSAL = "These overlap (the same figure, or a total and one of its parts), so adding them counts twice."
+REFUSALS = (SUMMARY_REFUSAL, UNCOUNTED_REFUSAL, FLAGGED_REFUSAL, MEASURE_REFUSAL, SIDE_REFUSAL, BASIS_REFUSAL,
+            ZERO_REFUSAL, PART_REFUSAL, OVERLAP_REFUSAL)
+
+
+def _plain_words(text: str) -> str:
+    """The words alone: no case, punctuation, quotes, markup or invisible characters."""
+
+    text = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    text = re.sub(r"<[^<>]{0,80}>", " ", text).replace("&", " and ").casefold()
+    return " " + " ".join(re.findall(r"[^\W_]+", text)) + " "
+
+
+def repeats_refusal(text: str, marker: re.Pattern[str]) -> bool:
+    """Whether the text holds one of the refusal sentences, however it is dressed or whatever sentence it is in."""
+
+    held = _plain_words(marker.sub(" ", text))
+    return any(_plain_words(refusal) in held for refusal in REFUSALS)
 
 
 # --- what the lookups hold ------------------------------------------------------------------------------------
@@ -311,6 +342,14 @@ _OWNED = r"\bcompany(?:'s)?\s+(?:own\s+)?(?=scope[\s-]*[12]\b)"
 # "with Scope 2 on a location basis": how a total of both scopes was added up, not what it is a total of
 _ON_BASIS = re.compile(r"\bwith\s+scope[\s-]*2\s+(?:on\s+(?:a|the)\s+)?(?:location|market)[\s-]+(?:basis|based)\b",
                        re.IGNORECASE)
+# a share said to be of everything the company emits: only a share of both scopes is that
+_EVERYTHING = re.compile(
+    r"\bscopes?[\s-]*1\s*(?:and|&|\+|plus|,)\s*(?:scope[\s-]*)?2\b|\b(?:both|all)\s+(?:the\s+)?scopes\b|"
+    r"\b(?:all|total|overall|entire|whole)\s+(?:of\s+)?(?:the\s+|its\s+|our\s+|their\s+)?(?:company(?:'s)?\s+)?"
+    r"(?:ghg\s+|greenhouse\s+gas\s+|carbon\s+|CO2e?\s+)?(?:emissions?|inventory|footprint)\b|"
+    r"\bof\s+(?:the\s+|its\s+|our\s+|their\s+)?(?:company(?:'s)?\s+)?(?:ghg\s+|greenhouse\s+gas\s+|carbon\s+|CO2e?\s+)?"
+    r"(?:emissions?|inventory|footprint)\b|"
+    r"\bof\s+(?:the\s+)?(?:company(?:'s)?\s+)?(?:total|everything|overall)\b(?!\s+(?:for\s+)?scope)", re.IGNORECASE)
 _MONTH = (r"(?:(?-i:January|February|March|April|May|June|July|August|September|October|November|December)|"
           r"(?-i:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\b\.?)")
 _SPAN = re.compile(r"\b" + _MONTH + r"(?![A-Za-z])(?:\s*(?P<join>and|to|through|-|–)\s*" + _MONTH + r"(?![A-Za-z]))?",
@@ -474,6 +513,8 @@ class _Sentence:
     def _share_fits(self, fact: Fact, at: int) -> bool:
         """Words right after "of" name the whole; the others name the part, or the whole that holds it."""
 
+        if fact.get("whole:scope") != {"1", "2"} and _EVERYTHING.search(self.text):
+            return False
         of = re.compile(r"[\d,.]+\s*%?(?:\s+share)?\s+of\s+").match(self.text, at)
         end = of and re.compile(r"\s+(?:is|are|comes?|came|was|were|from)\b|[.;(]|,\s|$").search(self.text, of.end())
         for kind in ("side", *_ENTITIES):
@@ -487,7 +528,22 @@ class _Sentence:
                     return False
         return True
 
-    def fits(self, fact: Fact, at: int) -> bool:
+    def _better_line(self, fact: Fact, at: int, lines: Collection[tuple[str, str, str]]) -> bool:
+        """Whether another fuel's line fits a fuel word of this figure as well as or better than its source does. Only
+        lines at a site and in a category the sentence could mean are compared."""
+
+        held, sites, categories = fact.get("fuel"), self.every("site"), self.every("category")
+        for word in self.said("fuel", at, total=bool(fact.get("sum"))) if held else ():
+            best = max(ask_fuels.fit(word, fuel) for fuel in held)
+            for fuel, site, category in lines:
+                if (fuel not in held and ask_fuels.fit(word, fuel) >= best and not (sites and site and site not in sites)
+                        and not (categories and category not in categories)):
+                    return True
+        return False
+
+    def fits(self, fact: Fact, at: int, lines: Collection[tuple[str, str, str]] = ()) -> bool:
+        if not fact.get("difference") and self._better_line(fact, at, lines):
+            return False
         months = fact.get("month")
         if months and not self.month_said(at) <= months:
             return False
@@ -520,7 +576,7 @@ def _named(kind: str, words: Collection[str], held: Collection[str]) -> bool:
 
     if kind != "fuel":
         return set(words) <= set(held)
-    return all(any(ask_fuels.agree(word, other) for other in held) for word in words)
+    return all(any(ask_fuels.fit(word, other) for other in held) for word in words)
 
 
 def _month(word: str) -> str:
@@ -667,7 +723,8 @@ def _limit(sentence: str, refs: Collection[str], facts: Collection[Fact]) -> str
 def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, marker: re.Pattern[str],
              number: re.Pattern[str], exempt: re.Pattern[str], grounded: Callable[..., bool], sources: bool = True,
              worked: Mapping[str, Difference] | None = None, sites: Collection[str] = (),
-             file_name: re.Pattern[str] | None = None) -> list[str]:
+             file_name: re.Pattern[str] | None = None,
+             lines: Collection[tuple[str, str, str]] = ()) -> list[str]:
     """Why the answer's figures do not fit what it cites. ``sources`` is False for a draft, which cites nothing."""
 
     out: list[str] = []
@@ -681,6 +738,9 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
     if sources and (trend := _TREND.search(bare)):
         out.append(f"'{trend.group(0)}' says something changed over time, which no lookup gives. Leave it out.")
     index = _Index(facts, grounded)
+    lines = lines or {(fuel, site, category) for f in facts if len(f.get("fuel")) == 1
+                      for fuel in f.get("fuel") for site in f.get("site") or {""}
+                      for category in f.get("category") or {""}}
     pairs = _pairs(index.facts)
     patterns = site_patterns(sites)
     for part in _SENTENCE.split(text):
@@ -719,7 +779,7 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
             if not (_DIRECTION.search(plain) or _BETWEEN.search(plain)
                     or _LIMIT.search(plain) and re.search(r"\bby\s+$", plain[:found.start()])):
                 here = [f for f in here if not f.get("difference")]
-            fitting = [f for f in here if sentence.fits(f, found.start())]
+            fitting = [f for f in here if sentence.fits(f, found.start(), lines)]
             if not fitting:
                 out.append(f"{token} is not what the words around it name (site, gas, category, scope, basis, reported "
                            "or recalculated). Name it as its source does, one figure to a clause.")

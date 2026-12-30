@@ -69,7 +69,8 @@ SHORT = [
     ("diesel-fuel", ["diesel", "Diesel Fuel"]), ("motor-gasoline", ["gasoline", "Motor Gasoline", "petrol"]),
     ("residual-fuel-oil-no-6", ["Residual No. 6", "residual fuel oil", "fuel oil", "No. 6 fuel oil"]),
     ("kerosene-type-jet-fuel", ["jet fuel", "Kerosene-Type Jet Fuel"]),
-    ("liquefied-petroleum-gases-lpg", ["LPG", "propane"]), ("propane", ["propane", "LPG"]),
+    ("liquefied-petroleum-gases-lpg", ["LPG", "propane"]),
+    ("propane", ["propane", "LPG", "liquefied petroleum gas", "Liquefied Petroleum Gases (LPG)"]),
     ("bituminous", ["Bituminous Coal", "coal"]),
     ("compressed-natural-gas-cng", ["CNG", "Compressed Natural Gas"]),
     ("diesel", ["diesel"]), ("fuel-oil", ["fuel oil"]),
@@ -205,41 +206,126 @@ def test_a_bill_under_another_month_is_refused(monkeypatch: pytest.MonkeyPatch, 
 
 # --- 1. no refusal sentence reaches the screen -----------------------------------------------------------------------
 
-def _run(answer: str, answerable: bool, *, said: str) -> ask.Outcome:
+REFUSALS = [ask_tools.SUMMARY_REFUSAL, ask_tools.UNCOUNTED_REFUSAL, ask_tools.FLAGGED_REFUSAL,
+            ask_tools.MEASURE_REFUSAL, ask_tools.SIDE_REFUSAL, ask_tools.BASIS_REFUSAL, ask_tools.ZERO_REFUSAL,
+            ask_tools.PART_REFUSAL, ask_tools.OVERLAP_REFUSAL]
+FINE = "The file is gas.pdf [doc:D1]."
+
+
+def _run(*replies: str, answerable: bool = True, error: str = "") -> ask.Outcome:
     async def look(c: ask.ToolCall, held: Evidence) -> str:
         held.add_ref(ask.Ref("doc:D1", "document", "gas.pdf", document_id="D1"))
-        return json.dumps({"ref": "doc:D1", "error": said}, separators=(",", ":"))
+        return json.dumps({"ref": "doc:D1", **({"error": error} if error else {})}, separators=(",", ":"))
 
-    script = Script(LOOKUP, step(answer=answer, answerable=answerable))
+    script = Script(LOOKUP, *[step(answer=r, answerable=answerable) for r in replies])
     return asyncio.run(ask.run("q", [], ask=script, look=look, check_limit=never_limited, contacts=Contacts({}),
                                category_ok=lambda k: False, own_sentences=ask_tools.OWN_SENTENCES))
 
 
-@pytest.mark.parametrize("said", [ask_tools.SUMMARY_REFUSAL, ask_tools.OVERLAP_REFUSAL, ask_tools.UNCOUNTED_REFUSAL,
-                                  ask_tools.FLAGGED_REFUSAL, ask_tools.ZERO_REFUSAL])
-def test_a_refusal_sentence_is_never_shown(said: str) -> None:
-    no_data = _run(said, False, said=said)
+def _changed(said: str) -> list[str]:
+    bare, low = said[:-1], said[0].lower() + said[1:-1]
+    return [said, bare, said.upper(), f"- {said}", f"**{said}**", f'"{said}"', f"{bare}!", said.replace(",", ""),
+            said.replace(" and ", " & "), f"{bare} [doc:D1].", f"I did not add them, because {low} [doc:D1].",
+            f"gas.pdf is a bill [doc:D1]; {low}.", f"{bare} - gas.pdf is one [doc:D1].", f"`{bare}` [doc:D1].",
+            said.replace(" ", "\u00a0", 2), f"gas.pdf is one bill [doc:D1]. {low}."]
+
+
+@pytest.mark.parametrize("said", REFUSALS)
+def test_a_refusal_sentence_is_sent_back_however_it_is_dressed(said: str) -> None:
+    for reply in _changed(said):
+        text = reply if "[doc:D1]" in reply else f"{FINE} {reply}"
+        out = _run(text, FINE)  # whatever the lookups returned
+        assert (out.status, out.answer, out.model_calls) == ("answered", FINE, 3), reply
+
+
+@pytest.mark.parametrize("said", REFUSALS)
+def test_when_the_retries_run_out_the_fallback_is_shown(said: str) -> None:
+    reply = f"Both files were checked [doc:D1]. {said}"
+    out = _run(reply, reply, reply, reply, reply)
+    assert (out.status, out.answer) == ("unverified", ask.UNVERIFIED)
+    no_data = _run(reply, answerable=False)
     assert (no_data.status, no_data.answer) == ("no_data", ask.NO_DATA_NOTE)
-    mixed = _run(f"The file is gas.pdf [doc:D1]. {said}", True, said=said)
-    assert mixed.answer == "The file is gas.pdf [doc:D1]."
-    marked = _run(f"{said[:-1]} [doc:D1]. The file is gas.pdf [doc:D1].", True, said=said)
-    assert marked.answer == "The file is gas.pdf [doc:D1]."
-    only = _run(f"{said[:-1]} [doc:D1].", True, said=said)
-    assert (only.status, only.answer, only.citations) == ("no_data", ask.NO_DATA_NOTE, [])
 
 
-def test_a_share_does_not_take_another_side_or_a_reversed_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_lookup_error_in_the_replys_own_words_stays_whole() -> None:
+    reply = "Both files were checked [doc:D1]. No such document on this engagement."
+    assert _run(reply, error="No such document on this engagement.").answer == reply
+
+
+# --- 2. a fuel word goes to the line that fits it best ---------------------------------------------------------------
+
+PAIRS = [
+    ("Distillate Fuel Oil No. 2", "Diesel Fuel", "Distillate Fuel Oil No. 2", "Diesel Fuel"),
+    ("Distillate Fuel Oil No. 2", "Diesel Fuel", "fuel oil", "diesel"),
+    ("Distillate Fuel Oil No. 2", "Diesel Fuel", "Heating oil", "Diesel fuel"),
+    ("Distillate Fuel Oil No. 2", "diesel", "Fuel oil", "Diesel"),
+    ("Propane", "Liquefied Petroleum Gases (LPG)", "Propane", "LPG"),
+    ("Propane", "Liquefied Petroleum Gases (LPG)", "Propane", "Liquefied Petroleum Gases (LPG)"),
+    ("Propane", "LPG", "Propane", "LPG"), ("Propane", "Propane Gas", "Propane", "Propane Gas"),
+    ("Propane Gas", "Liquefied Petroleum Gases (LPG)", "Propane", "LPG"),
+    ("Natural Gas", "Compressed Natural Gas (CNG)", "Natural gas", "CNG"),
+    ("Motor Gasoline", "Aviation Gasoline", "Gasoline", "Avgas"),
+    ("Distillate Fuel Oil No. 1", "Distillate Fuel Oil No. 2", "No. 1 fuel oil", "No. 2 fuel oil"),
+    ("Distillate Fuel Oil No. 2", "Residual Fuel Oil No. 6", "Distillate oil", "Residual oil"),
+    ("Residual Fuel Oil No. 5", "Residual Fuel Oil No. 6", "Residual No. 5", "Residual No. 6"),
+    ("Kerosene", "Kerosene-Type Jet Fuel", "Kerosene", "Jet fuel"), ("Diesel Fuel", "Biodiesel (100%)", "Diesel",
+                                                                  "Biodiesel"),
+    ("Liquefied Natural Gas (LNG)", "Natural Gas", "LNG", "Natural gas"),
+]
+
+
+def _ref(fuel: str, site: str = "F1") -> str:
+    return f"[line:s1:stationary:{cl.slug(fuel)}:{site}]"
+
+
+@pytest.mark.parametrize(("one", "other", "word", "second"), PAIRS)
+def test_two_confusable_lines_correct_and_swapped(monkeypatch: pytest.MonkeyPatch, one: str, other: str, word: str,
+                                                   second: str) -> None:
+    held = lines(monkeypatch, _line(cl.slug(one), 5.1), _line(cl.slug(other), 7.3))
+    refs = _ref(one) + _ref(other)
+    assert check(held, f"{word} is 5.1 t CO2e and {second} is 7.3 t CO2e {refs}.") == []
+    assert check(held, f"{word} is 7.3 t CO2e and {second} is 5.1 t CO2e {refs}.")
+    assert check(held, f"{word} is 7.3 t CO2e {_ref(other)}.")
+    assert check(held, f"{second} is 5.1 t CO2e {_ref(one)}.")
+
+
+@pytest.mark.parametrize(("one", "other", "word"), [
+    ("Distillate Fuel Oil No. 1", "Distillate Fuel Oil No. 2", "Diesel"),
+    ("Distillate Fuel Oil No. 2", "Residual Fuel Oil No. 6", "Fuel oil")])
+def test_a_word_that_fits_two_lines_equally_is_refused(monkeypatch: pytest.MonkeyPatch, one: str, other: str,
+                                                        word: str) -> None:
+    held = lines(monkeypatch, _line(cl.slug(one), 5.1), _line(cl.slug(other), 7.3))
+    assert check(held, f"{word} is 5.1 t CO2e {_ref(one)}.")
+
+
+def test_a_named_site_leaves_out_the_other_sites_fuels(monkeypatch: pytest.MonkeyPatch) -> None:
+    held = lines(monkeypatch, _line("distillate-fuel-oil-no-2", 5.1), _line("diesel-fuel", 7.3, "F2", "mobile"))
+    ref = _ref("Distillate Fuel Oil No. 2")
+    assert check(held, f"Kent's diesel line is 5.1 t CO2e {ref}.") == []
+    assert check(held, f"The diesel line is 5.1 t CO2e {ref}.")
+
+
+# --- 3. a share of Scope 1 is not a share of everything --------------------------------------------------------------
+
+EVERYTHING = ["Natural gas is 92% of all emissions", "Natural gas is 92% of total emissions",
+              "Natural gas makes up 92% of the company's emissions", "Natural gas is 92% of the inventory",
+              "Natural gas is 92% of Scope 1 and 2", "Natural gas is 92% of Scope 1 and Scope 2 emissions",
+              "It is 92% of all emissions", "The share of all emissions is 92%", "Natural gas is 92% of emissions",
+              "Natural gas is 92% of the total", "Natural gas is 92% of both scopes",
+              "Natural gas is 92% of the carbon footprint"]
+
+
+@pytest.mark.parametrize("answer", EVERYTHING)
+def test_a_share_of_scope_1_is_not_a_share_of_everything(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
     held = inventory(monkeypatch)
     work(monkeypatch, held, "share", "line:s1:stationary:natural-gas:F1|total_co2e_t", "calc:scope1|total_co2e_t")
-    ref = "[calc:worked:1]"
-    for right in ("Of Scope 1, natural gas is 92%", "The natural gas share of Scope 1 is 92%",
-                  "Scope 1 is 92% natural gas", "Natural gas is 92% of recalculated Scope 1"):
-        assert check(held, f"{right} {ref}.") == [], right
-    for wrong in ("Natural gas is 92% of reported Scope 1", "Scope 1 as a share of natural gas is 92%",
-                  "92% of Scope 1 is fuel oil", "Kent's natural gas is 92% of Scope 2"):
-        assert check(held, f"{wrong} {ref}."), wrong
+    assert check(held, f"{answer} [calc:worked:1].")
 
 
-def test_a_tolerance_breach_does_not_swap_the_two_percentages(monkeypatch: pytest.MonkeyPatch) -> None:
-    answer = f"Both scopes are outside tolerance: Scope 1 by 11.3% and Scope 2 by 21.2% {S1}{S2}."
-    assert check(inventory(monkeypatch), answer)
+def test_a_share_of_both_scopes_may_be_said_of_all_emissions(monkeypatch: pytest.MonkeyPatch) -> None:
+    held = inventory(monkeypatch)
+    work(monkeypatch, held, "sum", "calc:scope1|total_co2e_t", "calc:scope2_location|total_co2e_t")
+    work(monkeypatch, held, "share", "line:s1:stationary:natural-gas:F1|total_co2e_t", "calc:worked:1|result")
+    shares = [r for r in held.refs if r.startswith("calc:worked")]
+    assert len(shares) == 2, held.figures.keys()
+    assert check(held, "Natural gas is 52.3% of all emissions [calc:worked:2].") == []

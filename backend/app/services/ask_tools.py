@@ -39,6 +39,17 @@ from backend.app.services import ask_claims, category_lock, consolidation_basis,
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
+from backend.app.services.ask_claims import (
+    BASIS_REFUSAL,
+    FLAGGED_REFUSAL,
+    MEASURE_REFUSAL,
+    OVERLAP_REFUSAL,
+    PART_REFUSAL,
+    SIDE_REFUSAL,
+    SUMMARY_REFUSAL,
+    UNCOUNTED_REFUSAL,
+    ZERO_REFUSAL,
+)
 from backend.app.services.ask_sustentra import Evidence, Figure, Ref, ToolArgs, ToolCall, doc_ref
 
 logger = logging.getLogger("sustentra.ask")
@@ -186,6 +197,20 @@ def _site_of(ctx: Context, anchor: Any) -> str:
     return ""
 
 
+def _note_fuels(ctx: Context, r: dict[str, Any]) -> None:
+    """Every line of the engagement that names a fuel, with its site and category: a fuel word in an answer goes to
+    the one of them it fits best."""
+
+    found = set()
+    for line in r.get("calculation_lines") or []:
+        key = str(line.get("key"))
+        tags = dict(ask_claims.tags_of_ref(f"line:{key}"))
+        if "fuel" in tags:
+            site = _site_of(ctx, key.rsplit(":", 1)[-1]).casefold()
+            found.add((tags["fuel"], site, tags.get("category", "")))
+    ctx.read["fuels"] = frozenset(found)
+
+
 async def _totals(ctx: Context, db: AsyncSession) -> _Totals | None:
     """None when the recalculation cannot be read: then no record's value is added to another."""
 
@@ -199,6 +224,7 @@ async def _totals(ctx: Context, db: AsyncSession) -> _Totals | None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("ask_sustentra: totals not read (%s)", type(exc).__name__)
         return None
+    _note_fuels(ctx, r)
     duplicates: dict[str, set[str]] = {}
     for key, flags in data_quality_checks.flags_by_record(r.get("quality_checks") or []).items():
         for flag in flags:
@@ -864,6 +890,7 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
     from backend.app.api import recalculation as recalculation_api
 
     r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
+    _note_fuels(ctx, r)
     return await asyncio.to_thread(_recalculation, r, args, refs, partial(_site_of, ctx))  # a large engagement: off the event loop
 
 
@@ -1200,15 +1227,6 @@ def _named_figure(name: str, evidence: Evidence) -> str:
     return found[0] if len(found) == 1 else name
 
 
-SUMMARY_REFUSAL = "A value from a summary document or company workbook is reference only and is never added to others."
-UNCOUNTED_REFUSAL = "Only values that are in the totals can be added together."
-FLAGGED_REFUSAL = "The quality check flags two of these records as duplicates or overlapping, so they are not added."
-MEASURE_REFUSAL = "These measure different things and cannot be combined."
-SIDE_REFUSAL = "A reported figure and a recalculated one can only be compared (difference)."
-BASIS_REFUSAL = "Location-based and market-based figures can only be compared (difference)."
-ZERO_REFUSAL = "A share of zero or of a negative figure cannot be worked out."
-PART_REFUSAL = "The first figure is not a part of the second, so it has no share of it."
-OVERLAP_REFUSAL = "These overlap (the same figure, or a total and one of its parts), so adding them counts twice."
 # the server's sentences a "no data" reply may repeat: none until their wording is approved for the screen
 OWN_SENTENCES: tuple[str, ...] = ()
 
@@ -1387,6 +1405,7 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     evidence.chars += len(text)
     evidence.numbers |= years
     evidence.sites = tuple(str(f["name"]) for f in _sites(ctx.engagement))
+    evidence.fuel_lines = ctx.read.get("fuels", frozenset())
     evidence.facts += ask_claims.facts_of(shown_dates(result), rounded)
     for row in result.get("exclusions") or []:
         if row["ref"] in evidence.refs:

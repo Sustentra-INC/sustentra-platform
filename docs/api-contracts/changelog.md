@@ -6,7 +6,8 @@ No migration, no new route or response field, no new wording. **No number change
 
 - Every fuel of the product is recognised in an answer, and the month named with a bill's figure is checked.
 - "The company's Scope 1" means the reported figure.
-- `calculate`'s refusal sentences no longer appear in any reply.
+- `calculate`'s refusal sentences no longer appear in any reply: one that holds them is reworded or not given.
+- Two similar fuels are told apart, and a share of one scope is not accepted as a share of all emissions.
 
 ## Ask Sustentra: faults found on staging (29 Dec 2026)
 

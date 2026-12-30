@@ -271,6 +271,7 @@ class Evidence:
     facts: list[ask_claims.Fact] = field(default_factory=list)  # each figure with its unit, labels and source
     compared: dict[str, ask_claims.Difference] = field(default_factory=dict)  # the differences calculate worked out
     sites: tuple[str, ...] = ()  # the engagement's listed facilities
+    fuel_lines: frozenset[tuple[str, str, str]] = frozenset()  # (fuel, site, category) of the lines that name a fuel
     chars: int = 0
 
     def add_ref(self, ref: Ref) -> str:
@@ -690,6 +691,9 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
             problems.append("The answer cites no source. Cite each claim with a ref from a lookup, or set answerable "
                             "to false if the lookups do not answer the question.")
     said = answer if step.answerable else ""  # a no-data reply's own words are not shown
+    if ask_claims.repeats_refusal(" . ".join([said, *(_draft_text(d) for d in step.draft_request)]), MARKER):
+        problems.append("Do not repeat a lookup's refusal sentence. Say what could not be done in your own words, "
+                        "and cite the source.")
     raw = (step.answer if step.answerable else "") + " " + " ".join(_draft_text(d) for d in step.draft_request)
     if hides_digits(raw):
         problems.append("The text has invisible characters next to digits, so its numbers cannot be checked. Write "
@@ -703,27 +707,11 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
         rules: dict[str, Any] = {"marker": MARKER, "number": _NUMBER, "exempt": _EXEMPT, "grounded": grounded,
                                  "sites": evidence.sites, "file_name": _FILE}
         if step.answerable:
-            problems.extend(ask_claims.problems(answer, valid, facts, worked=evidence.compared, **rules))
+            problems.extend(ask_claims.problems(answer, valid, facts, worked=evidence.compared,
+                                                lines=evidence.fuel_lines, **rules))
         for draft in step.draft_request:
             problems.extend(ask_claims.problems(_draft_text(draft), (), facts, sources=False, **rules))
     return valid, problems
-
-
-_ERROR = re.compile(r'"error":\s*("(?:\\.|[^"\\])*")')
-
-
-def _without_refusals(answer: str, results: Sequence[str]) -> str:
-    """The answer without any sentence that repeats one of the server's refusals to the model word for word: that
-    wording is not approved for the screen."""
-
-    def bare(sentence: str) -> str:
-        return re.sub(r"\s+([.!?])", r"\1", " ".join(MARKER.sub("", sentence).split()))
-
-    said = {bare(s) for r in results for found in _ERROR.findall(r)
-            for s in re.split(r"(?<=[.!?])\s+", json.loads(found))} - {""}
-    pieces = re.split(r"((?<=[.!?\]])\s+(?=[A-Z])|\n+)", answer)
-    out = "".join(text + gap for text, gap in zip(pieces[::2], [*pieces[1::2], ""], strict=True) if bare(text) not in said)
-    return out.strip()
 
 
 def _as_returned(answer: str, results: Sequence[str], said: Collection[str]) -> str:
@@ -892,11 +880,6 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         looked_up = len(done) > len(standing) or any(
             r in evidence.excluded for r in [*step.cited, *MARKER.findall(step.answer)])
         general = step.general and step.answerable
-        if step.answerable and done:  # before the check: a repeated refusal is dropped, not the whole answer
-            kept = _without_refusals(step.answer, [r for _, r in done])
-            if kept != step.answer.strip():
-                step = step.model_copy(update={"answer": kept} if kept else
-                                       {"answerable": False, "answer": NO_DATA_NOTE, "cited": []})
         valid: list[str]
         if general:  # nothing this call wrote is shown: the answer comes from a call that sees only the question
             why = await _general_refusal(question, evidence, own_names)
