@@ -100,6 +100,12 @@ const UNIT_GROUPS: string[][] = [
   ["kg", "lb", "short_ton", "metric_ton"],
 ];
 
+/** The unit Step 1 is shown in: the one the documents print, where every record is printed in it, else the line's own. */
+function unitOfLine(line: CalculationLine): string | null {
+  const [unit, ...more] = new Set(line.step1.rows.map((r) => r.printed?.unit ?? line.step1.total.unit));
+  return unit && !more.length ? unit : line.step1.total.unit;
+}
+
 export function unitsFor(unit: string): string[] {
   const lower = unit.toLowerCase();
   const group = UNIT_GROUPS.find((g) => g.some((u) => u.toLowerCase() === lower));
@@ -1150,7 +1156,7 @@ export function CalculationPanels({
                           <td>{line.level2}</td>
                           <td>
                             <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
-                              {line.step1.total.unit ? `${line.label} · ${line.step1.total.unit}` : line.label}
+                              {unitOfLine(line) ? `${line.label} · ${unitOfLine(line)}` : line.label}
                             </button>
                           </td>
                           {claire ? null : <td className="s1-vw-num">{shareText(line.consolidated_share_pct)}</td>}

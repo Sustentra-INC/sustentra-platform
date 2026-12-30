@@ -3,6 +3,7 @@ and calculated stays in its own unit. Fictional data only."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 from typing import Any
 
@@ -74,10 +75,12 @@ def test_a_therm_factor_shows_as_printed_in_therms_per_ccf(page: MemoryDriver) -
     assert pair(page.show(), "heat_content") == (0.001037, "MMBtu/scf", "1.0370", "therms/CCF")
 
 
-def test_a_therm_factor_on_a_bill_with_no_ccf_has_no_unit_until_accepted(page: MemoryDriver) -> None:
+def test_a_therm_factor_on_a_bill_with_no_ccf_has_no_unit(page: MemoryDriver) -> None:
     items = read(FUEL, "therm", MONTHS[:1], "1.0370")
     items[-1]["source_reference"]["text_snippet"] = "Therm factor 1.0370"
     store(page, items, FUEL)
+    assert pair(page.show(), "heat_content") == (0.001037, "MMBtu/scf", "1.0370", None)
+    assert page.accept()[0] == 200
     assert pair(page.show(), "heat_content") == (0.001037, "MMBtu/scf", "1.0370", None)
     items[-1]["source_reference"]["gas_volumes"] = ["ccf"]  # the reader saw CCF elsewhere on the bill
     store(page, items, FUEL)
@@ -100,15 +103,30 @@ def test_a_heat_content_typed_as_printed_gives_the_figure_the_read_gave(monkeypa
     assert results[0] == results[1]
 
 
-def test_mmbtu_alone_is_not_a_heat_content_unit(page: MemoryDriver) -> None:
-    store(page, read(FUEL, "ccf", MONTHS[:1], "1.0370"), FUEL)
-    for unit in ("MMBtu", "therms", "banana/CCF", "MMBtu/kWh"):
+@pytest.mark.parametrize("unit", ["ccf", "therm"])
+@pytest.mark.parametrize("heat", ["MMBtu", "therms", "none printed"])
+@pytest.mark.parametrize("all_at_once", [False, True])
+def test_a_heat_content_in_mmbtu_alone_or_with_no_unit_is_accepted(monkeypatch: pytest.MonkeyPatch, unit: str, heat: str, all_at_once: bool) -> None:
+    """As before PRO-161: neither stops the Accept, and the tCO2e are those of the bill whose heat content is read whole."""
+
+    results = []
+    for asked in ("as read", heat):
+        page = MemoryDriver(monkeypatch)
+        page.setup([{"facilityId": "F1", "name": KENT}])
+        items = read(FUEL, unit, MONTHS[:1], "1.0370")
+        if asked == "none printed":
+            items[-1]["source_reference"]["text_snippet"] = "Therm factor 1.0370"
+        store(page, items, FUEL)
         answer = page.show()
-        record = answer["record"]
-        record["other_values"] = [{**record["other_values"][0], "number": "1.0370", "unit": unit}]
-        assert page.save(record, answer["version"])[0] == 200
-        status, body = page.accept()
-        assert (status, body["missing"]) == (422, ["other_values.other-heat_content.unit"]), unit
+        if asked in ("MMBtu", "therms"):
+            record = answer["record"]
+            record["other_values"] = [{**record["other_values"][0], "number": "1.0370", "unit": asked}]
+            assert page.save(record, answer["version"])[0] == 200
+            assert page.show()["record"]["other_values"][0]["unit"] == asked
+        status, body = page.accept_all() if all_at_once else page.accept()
+        assert status == 200 and (body["accepted"] if all_at_once else page.show()["accepted"])
+        results.append([line["results"] for line in page.recalculated()["calculation_lines"]])
+    assert results[0] == results[1] and results[0][0]["total_co2e_t"] > 0
 
 
 # --- the total the table prints ---------------------------------------------------------------------------------------
@@ -137,6 +155,11 @@ def answer_of(page: MemoryDriver, parsed: dict[str, Any]) -> dict[str, Any]:
     return page.show()
 
 
+def one(answer: dict[str, Any]) -> dict[str, Any]:
+    assert len(answer["printed_totals"]) == 1, answer["printed_totals"]
+    return answer["printed_totals"][0]
+
+
 HEAD = ["Period start", "Period end", "Therms", "Amount"]
 ROWS = [[f"2025-{m:02d}-01", f"2025-{m:02d}-28", 1000 + m, 50.5] for m in range(1, 5)]
 
@@ -144,36 +167,138 @@ ROWS = [[f"2025-{m:02d}-01", f"2025-{m:02d}-28", 1000 + m, 50.5] for m in range(
 def test_a_printed_total_that_is_the_sum_is_pointed_at(page: MemoryDriver, tmp_path: Any) -> None:
     answer = answer_of(page, sheet([HEAD, *ROWS, ["Total", None, 4010, 202]], tmp_path, hidden=["Old"]))
     assert answer["record"]["quantity"]["number"] == 401
-    total = answer["printed_total"]
+    total = one(answer)
     assert (total["matches"], total["number"], total["sum"], total["unit"], total["field"]) == (True, "4,010", "4,010", "therms", "quantity")
     assert (total["place"]["sheet_name"], total["place"]["cell_or_range"]) == ("Gas 'FY25' (a)", "C9")
-    assert page.accept()[0] == 200 and page.show()["printed_total"]["matches"]
+    assert page.accept()[0] == 200 and one(page.show())["matches"]
     assert sum(page.lines().values()) == pytest.approx(401)
 
 
 def test_a_printed_total_that_is_not_the_sum_is_said_and_never_used(page: MemoryDriver, tmp_path: Any) -> None:
     answer = answer_of(page, sheet([HEAD, *ROWS, ["Total", None, 4110, 202]], tmp_path))
     assert answer["record"]["quantity"]["number"] == 401
-    assert [answer["printed_total"][k] for k in ("matches", "number", "sum")] == [False, "4,110", "4,010"]
+    assert [one(answer)[k] for k in ("matches", "number", "sum")] == [False, "4,110", "4,010"]
 
 
 @pytest.mark.parametrize("last", [None, ["Prior year total", None, 3900, 180], ["Average", None, 1002.5, 50], ["Total", None, None, 202]])
 def test_no_total_of_this_column_is_none(page: MemoryDriver, tmp_path: Any, last: list[Any] | None) -> None:
-    assert answer_of(page, sheet([HEAD, *ROWS, *([last] if last else [])], tmp_path))["printed_total"] is None
+    assert answer_of(page, sheet([HEAD, *ROWS, *([last] if last else [])], tmp_path))["printed_totals"] == []
 
 
 def test_a_merged_total_label_and_a_rounded_total(page: MemoryDriver, tmp_path: Any) -> None:
     rows = [[*r[:2], r[2] + 0.1, r[3]] for r in ROWS]
     answer = answer_of(page, sheet([HEAD, *rows, ["TOTAL (4 months)", None, 4010, 202]], tmp_path, merged=["A9:B9"]))
-    assert answer["printed_total"]["matches"] is True
+    assert one(answer)["matches"] is True
     assert pair(answer)[2] == "4,010.4"  # type: ignore[index]
 
 
-def test_a_rejected_month_leaves_the_printed_total_off_the_sum(page: MemoryDriver, tmp_path: Any) -> None:
-    answer_of(page, sheet([HEAD, *ROWS, ["Total", None, 4010, 202]], tmp_path))
+@pytest.mark.parametrize("how", [("rejected", None, None), ("edited", 901, "ccf"), ("edited", 1101, "ccf")])
+@pytest.mark.parametrize("printed", [4010, 4110])
+def test_a_month_rejected_or_changed(page: MemoryDriver, tmp_path: Any, how: Any, printed: int) -> None:
+    """It never makes the sentence. One that was true stays while a corrected month has not made the two the same."""
+
+    answer_of(page, sheet([[*HEAD[:2], "Fuel type", "Usage", "Unit"], *([*r[:2], "Natural gas", r[2], "CCF"] for r in ROWS), ["Total", None, None, printed]], tmp_path))
     first = next(i for i in page.store.results[DOC][0]["items"] if i["field_name"] == "activity_quantity")
-    assert page.decide(first, "rejected", None, None)[0] == 200
-    assert [page.show()["printed_total"][k] for k in ("matches", "number", "sum")] == [False, "4,010", "3,009"]
+    assert page.decide(first, *how)[0] == 200
+    said = page.show()["printed_totals"]
+    now = {None: 0, 901: 3910, 1101: 4110}[how[1]]
+    assert [t["matches"] for t in said] == ([now == printed] if printed == 4110 and now else [])
+
+
+# What a table prints under its lines, and what is said of it: the lines' sum is 21,727 (therms).
+LINES = [[f"2025-{m:02d}-01", f"2025-{m:02d}-28", n, 100.5] for m, n in enumerate((6845, 6115, 5301, 3466), start=1)]
+
+
+@pytest.mark.parametrize("under", [
+    [["Total cost", None, 8034.66, None]], [["Total due", None, 8034, None]], [["Total charges (USD)", None, 8034, None]],
+    [["Total", None, 8034.66, None]],  # to the cent, under figures in whole therms
+    [["Total days", None, 365, None]], [["Total number of meters", None, 3, None]], [["Total CCF", None, 22900, None]],
+    [["Total MMBtu", None, 2172.7, None]], [["Total", None, "22,900 ccf", None]], [["Total LY", None, 20100, None]],
+    [["Year-to-date total", None, 9999, None]], [["YTD total", None, 9999, None]], [["2024 total", None, 20100, None]],
+    [["Total", 2024, 20100, None]], [["Prior year total", None, 21727, None]], [["Q2 total", None, 8767, None]], [["Q4 2025 total", None, 8767, None]],
+    [["Total for 3 months", None, 14882, None]], [["December total", None, 3466, None]], [["Gallons"], ["Total gallons", None, 510, None]],
+    [["Diesel log"], ["Total", None, 510, None]], [["Rebill of an earlier year"], ["Total", None, 21627, None]],
+    [["Total before tax", None, 20000, None]], [["Total account 550-1", None, 20000, None]],
+])
+def test_a_total_that_may_be_of_something_else_is_not_said(page: MemoryDriver, tmp_path: Any, under: list[list[Any]]) -> None:
+    answer = answer_of(page, sheet([HEAD, *LINES, *under], tmp_path))
+    assert answer["record"]["quantity"]["number"] == pytest.approx(2172.7) and answer["printed_totals"] == []
+
+
+@pytest.mark.parametrize("label", ["Total", "TOTAL:", "Grand total", "Total 2025", "2025 Total", "Annual total", "Total therms", "Total therms used",
+                                   "Total for the year", "Total (4 months)", "Total gas usage", "Total natural gas (therms)"])
+def test_the_tables_own_total_that_is_not_the_sum_is_said(page: MemoryDriver, tmp_path: Any, label: str) -> None:
+    total = one(answer_of(page, sheet([HEAD, *LINES, [label, None, 21827, 402]], tmp_path)))
+    assert (total["matches"], total["number"], total["sum"], total["unit"]) == (False, "21,827", "21,727", "therms")
+    total = one(answer_of(page, sheet([HEAD, *LINES, [label, None, 21727, 402]], tmp_path)))
+    assert (total["matches"], total["place"]["cell_or_range"]) == (True, "C9")
+
+
+@pytest.mark.parametrize("last", [8767, 8700])
+@pytest.mark.parametrize("name", ["Total", "Quarter total"])
+def test_the_last_quarters_total_is_not_the_years(page: MemoryDriver, tmp_path: Any, name: str, last: int) -> None:
+    answer = answer_of(page, sheet([HEAD, *LINES[:2], [name, None, 12960, 201], *LINES[2:], [name, None, last, 201]], tmp_path))
+    assert answer["printed_totals"] == []
+    grand = [["Grand total", None, 21827, 402]]
+    answer = answer_of(page, sheet([HEAD, *LINES[:2], [name, None, 12960, 201], *LINES[2:], [name, None, last, 201], *grand], tmp_path))
+    assert one(answer)["number"] == "21,827" and one(answer)["matches"] is False
+
+
+@pytest.mark.parametrize(("printed", "matches"), [(21729, True), (21725, True), (21730, False)])
+def test_each_rounded_line_may_be_half_off(page: MemoryDriver, tmp_path: Any, printed: int, matches: bool) -> None:
+    """Four whole therms and a whole total: 2.5 at most."""
+
+    total = one(answer_of(page, sheet([HEAD, *LINES, ["Total", None, printed, 402]], tmp_path)))
+    assert total["matches"] is matches
+
+
+def test_the_total_row_is_marked_and_not_the_year_to_date_row_above_it(page: MemoryDriver, tmp_path: Any) -> None:
+    for above in ("Year-to-date total", "YTD total", "Prior year total", "Total before adjustment"):
+        answer = answer_of(page, sheet([HEAD, *LINES, [above, None, 21727, None], ["Total", None, 21727, None]], tmp_path))
+        assert one(answer)["place"]["cell_or_range"] == "C10", above
+
+
+def test_each_quantity_has_its_own_total(page: MemoryDriver, tmp_path: Any) -> None:
+    head = ["Period start", "Period end", "CCF used", "Therms billed", "Amount"]
+    rows = [[*r[:2], n, r[2], r[3]] for r, n in zip(LINES, (7236, 6468, 5604, 3660))]
+    answer = answer_of(page, sheet([head, *rows, ["Total 2025", None, 22968, 21727, 402]], tmp_path))
+    fields = {t["field"]: (t["matches"], t["number"], t["unit"], t["place"]["cell_or_range"]) for t in answer["printed_totals"]}
+    numbers = {"quantity": answer["record"]["quantity"]["unit"], "quantity_second": answer["record"]["quantity_second"]["unit"]}
+    therms, ccf = (True, "21,727", "therms", "D9"), (True, "22,968", "CCF", "C9")
+    assert fields == {name: therms if unit == "MMBtu" else ccf for name, unit in numbers.items()} and len(fields) == 2
+
+
+def test_a_document_read_before_has_its_total_from_the_kept_text(page: MemoryDriver, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.repositories.parsed_text_repository import InMemoryParsedTextRepository
+    from backend.app.services import kept_totals
+    from backend.app.services.parser_service import ParserService as Parser
+
+    kept, asked = InMemoryParsedTextRepository(), []
+    monkeypatch.setattr(kept_totals, "parsed_texts", lambda: kept)
+    get = kept.get
+    monkeypatch.setattr(kept, "get", lambda *a, **k: asked.append(a) or get(*a, **k))
+    kept_totals.forget()
+    rows = [HEAD, *ROWS, ["Total", None, 4010, 202]]
+    answer_of(page, sheet(rows, tmp_path))
+    items = page.store.results[DOC][0]["items"]
+    for item in items:
+        item["source_reference"].pop(printed_total.KEY, None)
+    before = repr(page.store.results[DOC])
+    assert page.show()["printed_totals"] == []  # nothing is kept
+    document = page.store.documents[0]
+    path = tmp_path / "gas.xlsx"
+    mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    document.update(content_sha256=hashlib.sha256(path.read_bytes()).hexdigest(), storage_uri="local://x/gas.xlsx", mime_type=mime)
+    Parser(parsed_texts=kept).parse_document(path, DOC, "R", mime_type=mime, org_id=str(document["org_id"]))  # as the read kept it
+    asked.clear()
+    kept_totals.forget()
+    for _ in range(3):
+        assert one(page.show())["place"]["cell_or_range"] == "C9"
+    assert len(asked) == 1 and repr(page.store.results[DOC]) == before  # looked up once, and nothing stored
+    assert page.accept()[0] == 200 and one(page.show())["matches"]
+    kept_totals.forget()
+    monkeypatch.setattr(kept, "get", lambda *a, **k: 1 / 0)
+    assert page.show()["printed_totals"] == []  # a store that fails is a record as before
 
 
 def test_a_subtotal_a_hidden_total_and_a_column_with_the_same_figures(page: MemoryDriver, tmp_path: Any) -> None:
@@ -181,7 +306,7 @@ def test_a_subtotal_a_hidden_total_and_a_column_with_the_same_figures(page: Memo
 
     rows = [[*r[:3], r[2]] for r in ROWS]
     answer = answer_of(page, sheet([HEAD, *rows[:2], ["Subtotal", None, 2003, 2003], *rows[2:], ["Total", None, 4010, 4010]], tmp_path))
-    assert (answer["printed_total"]["matches"], answer["printed_total"]["place"]["cell_or_range"]) == (True, "C10")
+    assert (one(answer)["matches"], one(answer)["place"]["cell_or_range"]) == (True, "C10")
 
 
 def test_a_hidden_total_row_is_not_pointed_at(page: MemoryDriver, tmp_path: Any) -> None:
@@ -191,7 +316,7 @@ def test_a_hidden_total_row_is_not_pointed_at(page: MemoryDriver, tmp_path: Any)
     book.save(tmp_path / "gas.xlsx")
     assert parsed
     again = ParserService().parse_document(tmp_path / "gas.xlsx", document_id=DOC, processing_run_id="R")
-    assert answer_of(page, again)["printed_total"] is None
+    assert answer_of(page, again)["printed_totals"] == []
 
 
 def test_the_total_of_a_csv(page: MemoryDriver, tmp_path: Any) -> None:
@@ -200,7 +325,7 @@ def test_the_total_of_a_csv(page: MemoryDriver, tmp_path: Any) -> None:
                                                 for r in [HEAD, *ROWS, ["Total", None, 4010, 202]]) + "\n")
     answer = answer_of(page, ParserService().parse_document(path, document_id=DOC, processing_run_id="R"))
     assert answer["record"]["quantity"]["number"] == 401
-    assert (answer["printed_total"]["matches"], answer["printed_total"]["number"]) == (True, "4,010")
+    assert (one(answer)["matches"], one(answer)["number"]) == (True, "4,010")
 
 
 def test_looking_for_the_total_never_fails_a_read() -> None:
@@ -221,8 +346,9 @@ def test_the_units_offered_are_read_as_that_unit_and_none_is_written_two_ways() 
         for name in names:
             assert seen.setdefault("".join(name.lower().replace(".", "").split()), unit) == unit, name
     fuel = rec.fields_of(FUEL)["units"]
+    offered = {n for w in [*fuel["quantity"], *fuel["heat_content"]["per"]] for n in w["names"]}
+    assert not offered & {"lt", "ton", "tons", "t", "mt", "st"} and {"short tons", "tonnes", "liters"} <= offered
     assert not any(rec.unreadable_unit(FUEL, w["unit"]) for w in fuel["quantity"])
-    assert not any(rec.unreadable_heat_unit(f"{e['unit']}/{p['unit']}") for e in fuel["heat_content"]["energy"] for p in fuel["heat_content"]["per"])
     assert [w["unit"] for w in rec.fields_of(POWER)["units"]["quantity"]] == ["kWh", "MWh"]
 
 
@@ -276,6 +402,60 @@ def test_a_figure_entered_in_therms_on_the_panel_is_kept_in_mmbtu(page: MemoryDr
             make({k: v for k, v in line["trace"].items() if k != "as_printed"})  # a line not shown in therms refuses them
 
 
+
+
+def decided(line: dict[str, Any], target: str, action: str = "edit", record: Any = None, **inputs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the record a decision POST makes, the event that puts it on the line)."""
+
+    from datetime import UTC, datetime
+
+    from backend.app.services import calc_line_review as rules
+    from backend.app.services.review_field import Actor
+
+    stream = rules.stream_of("input", target, "recomputed")
+    made = line_api._mover(target="input", target_id=target, side="recomputed", action=action, switched=False,
+                           inputs={"reason": "as the utility says", **inputs}, record=record or rules.new_record(stream),
+                           actor=Actor(user_id="u", name="Mia Ember", login="m@acme.test"), now=datetime.now(UTC))(line["trace"])
+    return made, {"line_key": line["key"], "stream": stream, "record": made}
+
+
+@pytest.mark.parametrize(("typed", "unit", "kept", "shown"), [
+    (0.1, "MMBtu/therm", 1.0, 0.1),  # the factor as the panel shows it
+    ("0.12", "MMBtu/therm", 1.2, 0.12),
+    (0.3, "MMBtu/therm", 3.0, 0.3),
+    (1, "MMBtu/MMBtu", 1.0, 0.1),  # an older page, which opens with the stored factor
+    (1.2, "MMBtu/MMBtu", 1.2, 0.12),
+])
+def test_the_factor_is_edited_in_the_unit_it_is_shown_in(page: MemoryDriver, typed: Any, unit: str, kept: float, shown: float) -> None:
+    """Review of 00a58794: "therms → mmBtu · × 0.1" typed back as 0.1 made the line ten times too small."""
+
+    store(page, read(FUEL, "therm"), FUEL)
+    page.accept_others(page.store.results[DOC][0]["items"])
+    line = traced(page)
+    before = line["results"]["total_co2e_t"]
+    record, event = decided(line, "unit_conversion", value=typed, unit=unit)
+    assert (record["decision"]["value"], record["decision"]["unit"]) == (pytest.approx(kept, rel=1e-12), "MMBtu/MMBtu")
+    after = traced(page, [event])
+    assert after["results"]["total_co2e_t"] == pytest.approx(before * kept)
+    as_printed = after["trace"]["as_printed"]["activity.total"]
+    assert (as_printed["factor"], as_printed["total"]) == (pytest.approx(shown, rel=1e-12), 54132.3)
+    back, event = decided(line, "unit_conversion", "revert", record=record)
+    assert traced(page, [event])["results"]["total_co2e_t"] == before
+    # a second edit, then Revert: the first edit's factor again, not the typed number read in the other unit
+    second, _ = decided(line, "unit_conversion", record=record, value=0.5, unit="MMBtu/therm")
+    assert second["decision"]["value"] == 5.0
+    back, event = decided(line, "unit_conversion", "revert", record=second)
+    assert back["decision"]["value"] == pytest.approx(kept, rel=1e-12)
+
+
+@pytest.mark.parametrize("unit", [None, "", "MMBtu/ccf", "therm", "therm/MMBtu"])
+def test_a_factor_in_no_unit_or_another_is_refused(page: MemoryDriver, unit: Any) -> None:
+    from backend.app.services.review_field import ReviewInvalid
+
+    store(page, read(FUEL, "therm"), FUEL)
+    page.accept_others(page.store.results[DOC][0]["items"])
+    with pytest.raises(ReviewInvalid):
+        decided(traced(page), "unit_conversion", value=0.1, unit=unit)
 
 
 # --- PRO-162: a value is opened by clicking it, in the unit it is shown in -------------------------------------------------
@@ -422,9 +602,9 @@ def test_a_read_again_that_finds_the_printed_total_keeps_the_accept(page: Memory
     stored = page.store.results[DOC][0]
     new = [dict(i) for i in stored["items"]]
     stored["items"] = [{**i, "source_reference": {k: v for k, v in i["source_reference"].items() if k not in ("printed_total", "gas_volumes")}} for i in new]
-    assert page.show()["printed_total"] is None and page.accept()[0] == 200
+    assert page.show()["printed_totals"] == [] and page.accept()[0] == 200
     lines = page.lines()
     stored["items"] = new
     answer = page.show()
-    assert answer["accepted"] is not None and answer["printed_total"]["matches"] is True
+    assert answer["accepted"] is not None and one(answer)["matches"] is True
     assert page.lines() == lines

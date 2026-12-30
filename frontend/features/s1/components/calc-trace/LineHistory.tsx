@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { getLineHistory, type LineHistoryEntry, type LineTrace } from "../../api/calcTrace";
 import { formatSavedAt } from "../../utils/formatSavedAt";
-import { prettyUnit } from "./format";
+import { asShown, prettyUnit } from "./format";
 
 // PLACEHOLDER — Debo replaces with Claire's design. It only wires GET .../calculation-lines/{line_key}/history:
 // a plain list of who did what and when, newest first. No design decisions here.
@@ -87,8 +87,9 @@ function shown(e: LineHistoryEntry, value: number | string | null, unit: string 
   if (value === null || value === undefined) return "none";
   if (value === "follow_scope") return "Methodology review"; // the line follows what is accepted there
   if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? String(value);
-  const figure = typeof value === "number" ? Number(value.toPrecision(12)) : value; // 1.05, not 1.0499999999999998
-  return `${figure}${unit && !e.id.startsWith("gwp.") ? ` ${prettyUnit(unit)}` : ""}`;
+  const [number, own] = e.side === "company" || e.target === "company" ? [value, unit] : asShown(trace, e.id, value, unit);
+  const figure = typeof number === "number" ? Number(number.toPrecision(12)) : number; // 1.05, not 1.0499999999999998
+  return `${figure}${own && !e.id.startsWith("gwp.") ? ` ${prettyUnit(own)}` : ""}`;
 }
 
 /** `version` changes when a decision is saved (the trace is fetched again), so an open list stays current. */

@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import type { ReviewValue } from "../types/review";
 import { DocumentSource, type SourceFile } from "./DocumentSource";
-import { fieldOfValue, markDrawer, totalPlace, type RecordMark } from "./highlights";
+import { fieldOfValue, markDrawer, totalPlaces, type RecordMark } from "./highlights";
 import { RecordNotes, type NoteSources } from "./notes";
 import { RecordCard } from "./RecordCard";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -49,8 +49,8 @@ export function RecordReview({
   }
 
   const [draw] = useState(markDrawer);
-  const total = useMemo(() => totalPlace(answer?.printed_total, file.format), [answer?.printed_total, file.format]);
-  const marks = useMemo(() => (form && answer ? draw(form, answer.fields, readings, Boolean(state.accepted), total) : NO_MARKS), [draw, form, answer, readings, state.accepted, total]);
+  const totals = useMemo(() => totalPlaces(answer?.printed_totals, file.format), [answer?.printed_totals, file.format]);
+  const marks = useMemo(() => (form && answer ? draw(form, answer.fields, readings, Boolean(state.accepted), totals) : NO_MARKS), [draw, form, answer, readings, state.accepted, totals]);
   const select = useCallback((field: string) => setAsked((cur) => (cur?.field === field ? cur : { field })), []);
   const pick = useCallback((field: string) => {
     setAsked({ field });

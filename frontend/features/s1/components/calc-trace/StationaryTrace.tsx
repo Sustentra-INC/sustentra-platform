@@ -19,7 +19,7 @@ import { ReasonRow, useTraceActions } from "./TraceActions";
 import { EditModeContext, SourceBoxContext } from "./panelEditing";
 import { EmptyValue, TraceSourceNote } from "./TraceSourceNote";
 import { OperandValue } from "./TracePanel";
-import { alignedDisplay, formatNumber, operandText, periodText, prettyUnit } from "./format";
+import { alignedDisplay, figureAsShown, formatNumber, operandText, periodText, prettyUnit } from "./format";
 
 /**
  * Claire's stationary calculation panel (spec of 24 Dec 2026), drawn from a stationary line's trace: Calculation
@@ -1112,7 +1112,7 @@ export function StationaryTrace({
   const efSource = Object.values(trace.inputs ?? {}).find((i) => i.id.startsWith("ef."))?.recomputed?.source;
   const efLabel = efSource ? (efSource.citation ?? efSource.dataset) || null : null;
   // A not-applied decision is said on its input or choice; one whose target is gone is said on the line.
-  const notApplied = decisions?.not_applied ?? [];
+  const notApplied = (decisions?.not_applied ?? []).map((e) => (e.side === "company" ? e : { ...e, automatic_then: figureAsShown(trace, e.id, e.automatic_then), automatic_now: figureAsShown(trace, e.id, e.automatic_now) }));
   const choices = trace.choices ?? [];
   const here = (e: { target: string; id: string }) => (e.target === "choice" ? choices.some((c) => c.id === e.id) : Boolean(trace.inputs?.[e.id.split("/")[0]]));
   const onLine = notApplied.filter((e) => !here(e) || e.side === "company");

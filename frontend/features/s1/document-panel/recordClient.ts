@@ -129,7 +129,8 @@ export interface RecordAnswer {
   quantity_gap: "units_differ" | "unit_missing" | "number_missing" | null;
   /** What the document prints for the stored figures. Display only: the record is saved and accepted in the stored units. */
   printed?: PrintedFigure[];
-  printed_total?: PrintedTotal | null;
+  /** At most one for each quantity. */
+  printed_totals?: PrintedTotal[];
   /** Sent with every save and Accept: the server refuses when the document's values changed since. */
   version: string;
   fields: RecordFields;

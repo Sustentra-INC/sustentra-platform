@@ -241,8 +241,8 @@ const QUANTITY_GAP: Record<NonNullable<RecordAnswer["quantity_gap"]>, string> = 
 
 /** The table prints a total that is not what its lines add up to. Nothing once the reviewer has put that total in. */
 function totalNote(answer: RecordAnswer, field: "quantity" | "quantity_second", pair: FormPair): string | undefined {
-  const total = answer.printed_total;
-  if (!total || total.matches || total.field !== field || pair.number.trim() === total.number) return undefined;
+  const total = answer.printed_totals?.find((t) => t.field === field);
+  if (!total || total.matches || pair.number.trim() === total.number) return undefined;
   return `The document prints a total of ${total.number} ${total.unit}; its lines add up to ${total.sum} ${total.unit}.`;
 }
 
