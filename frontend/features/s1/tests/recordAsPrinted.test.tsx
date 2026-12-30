@@ -356,7 +356,7 @@ describe("the calculation panel", () => {
     typed.inputs.unit_conversion.recomputed = { ...side, value: 1.2, status: "edited", decision: { status: "edited", value: 1.2, unit: side.unit, by: "Mia Ember", at: "2026-01-02T00:00:00Z" } } as typeof side;
     await open(typed);
     expect(grid("Step 2 · Conversion")[2][3]).toContain("therms → mmBtu · × 0.12");
-    await user.click(step2().getByRole("button", { name: /^Edit .*Unit conversion/ })); // PRO-162: a typed factor is opened by clicking it
+    await user.click(step2().getByRole("button", { name: "therms → mmBtu · × 0.12" })); // PRO-162: a typed factor is opened by clicking it
     expect((screen.getByRole("textbox", { name: /^Value:/ }) as HTMLInputElement).value).toBe("0.12");
   });
 
