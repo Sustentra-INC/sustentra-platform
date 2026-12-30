@@ -650,13 +650,22 @@ def _count(n: Any, noun: str) -> str:
     return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
-def _keys(meta: Mapping[str, Any]) -> str:
+# The settings keys of the facility list, which is edited on Methodology review and not in Setup.
+_FACILITY_KEYS = frozenset({"facilities", "facilityDraft", "facilityList"})
+_THE_FACILITIES = "the facilities in Methodology review"
+
+
+def _changed_names(meta: Mapping[str, Any]) -> list[str]:
     # The settings keys that changed, then the other fields that changed (``settings`` itself is not a name).
     changed = meta.get("changedKeys")
     fields = meta.get("fields")
     raw = [*(changed if isinstance(changed, list) else []),
            *(f for f in (fields if isinstance(fields, list) else []) if f != "settings" or not changed)]
-    names = [humanize(k) for k in dict.fromkeys(raw) if isinstance(k, str)]
+    return [k for k in dict.fromkeys(raw) if isinstance(k, str)]
+
+
+def _keys(meta: Mapping[str, Any], *, without: frozenset[str] = frozenset()) -> str:
+    names = [humanize(k) for k in _changed_names(meta) if k not in without]
     return ", ".join(names[:8]) + (" and more" if len(names) > 8 else "")
 
 
@@ -670,10 +679,16 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "engagement_created":
             return f"{a} created the engagement {ctx.engagement_name}"
         case "engagement_updated":
-            keys = _keys(meta)
+            keys = _keys(meta, without=_FACILITY_KEYS)
+            facilities = not _FACILITY_KEYS.isdisjoint(_changed_names(meta))
             saves = meta.get("_saves")
-            if isinstance(saves, int) and saves > 1:
-                return f"{a} changed Setup ({saves} saves)" + (f": {keys}" if keys else "")
+            count = f" ({saves} saves)" if isinstance(saves, int) and saves > 1 else ""
+            if facilities and not keys:
+                return f"{a} changed {_THE_FACILITIES}{count}"
+            if facilities:
+                return f"{a} changed Setup{count}: {keys}, and {_THE_FACILITIES}"
+            if count:
+                return f"{a} changed Setup{count}" + (f": {keys}" if keys else "")
             return f"{a} changed Setup: {keys}" if keys else f"{a} updated the engagement"
         case "engagement_archived":
             return f"{a} archived the engagement"
