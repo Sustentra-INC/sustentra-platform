@@ -5138,3 +5138,17 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-cp-detail { padding-inline: var(--sp-3); }
 .s1-sp-detail { padding-inline: var(--sp-2); }
 .s1-sp-eq .s1-sp-sidecol, .s1-sp-eq .s1-sp-side { min-width: 0; }
+
+/* Methodology facts in a document's panel: everything wraps inside its card, a long word or file name too, and nothing
+   is cut off. The panel is narrow, so a fact's buttons sit under it. */
+.s1-xr-values .s1-mb-row { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.s1-xr-values .s1-mb-actions { justify-content: flex-start; flex-wrap: wrap; }
+.s1-xr-values .s1-mb-suggest { flex-wrap: nowrap; align-items: stretch; min-width: 0; }
+.s1-xr-values .s1-mb-srcline { flex-wrap: wrap; }
+.s1-xr-values .s1-mb-srcline > * { min-width: 0; max-width: 100%; }
+.s1-xr-values .s1-mb-quote.is-clamped { white-space: normal; overflow: visible; }
+.s1-xr-values .s1-mb-quote-wrap { flex-wrap: wrap; }
+.s1-xr-values .s1-mb-trail { flex: 0 1 auto; min-width: 0; white-space: normal; }
+.s1-xr-values .s1-mb-quote { flex: 1 1 10rem; max-width: max-content; } /* a short link stays beside its quote */
+.s1-xr-values .s1-mb-source { white-space: normal; text-align: left; }
+.s1-dd__opt-primary { overflow-wrap: anywhere; }

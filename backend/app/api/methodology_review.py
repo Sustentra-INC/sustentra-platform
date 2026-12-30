@@ -31,7 +31,6 @@ import asyncio
 import json
 from collections import Counter
 import logging
-import threading
 from pathlib import Path
 import time
 from datetime import UTC, datetime
@@ -39,6 +38,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+import anyio
+import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -1029,32 +1030,42 @@ async def document_locations(
         for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)
         if not row["payload"].get("removed")
         for source in quote_locator.sources_on_document(row["payload"], document_id)]
-    items = await run_in_threadpool(_placed, found, path, media, document_id, document.get("mime_type"))
+    items = await _place_in_turn(found, path, media, document_id, document.get("mime_type"))
     return {"document_id": document_id, "items": items}
 
 
-_PLACING = threading.Lock()  # PyMuPDF is not safe on two threads
+# One file is read at a time (a large workbook is large in memory), and one PDF, which PyMuPDF needs. A request waits
+# for its turn here, holding no thread, and a PDF never behind a workbook.
+_PDF_TURN = anyio.CapacityLimiter(1)
+_FILE_TURN = anyio.CapacityLimiter(1)
+
+
+async def _place_in_turn(found: list[tuple[str, dict[str, Any]]], path: Path | None, media: str | None,
+                         document_id: str, mime_type: str | None) -> list[dict[str, Any]]:
+    if not found:
+        return []
+    return await anyio.to_thread.run_sync(_placed, found, path, media, document_id, mime_type,
+                                          limiter=_PDF_TURN if media == "application/pdf" else _FILE_TURN)
 
 
 def _placed(found: list[tuple[str, dict[str, Any]]], path: Path | None, media: str | None, document_id: str,
             mime_type: str | None) -> list[dict[str, Any]]:
     """Each source's page and rects, or its cells, rows or lines. Blocking: a large file takes seconds."""
 
-    with _PLACING:
-        source_file = (source_anchors.read_source(path, document_id, mime_type)
-                       if found and path is not None and media != "application/pdf" else None)
-        items: list[dict[str, Any]] = []
-        for field_id, source in found:
-            placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
-                      if media == "application/pdf" and path else None)
-            anchors = source_anchors.locate(source_file, source["quote"], source["reference"]) if source_file else []
-            items.append({"field_id": field_id, "entry": source["entry"],
-                          "page": placed.page if placed else source["page"],
-                          "located": placed is not None or bool(anchors), "rects": placed.rects if placed else [],
-                          "anchors": anchors,
-                          "place": source_anchors.place(source_file, source["reference"])
-                          if source_file and not anchors else None})
-        return items
+    source_file = (source_anchors.read_source(path, document_id, mime_type)
+                   if found and path is not None and media != "application/pdf" else None)
+    items: list[dict[str, Any]] = []
+    for field_id, source in found:
+        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
+                  if media == "application/pdf" and path else None)
+        anchors = source_anchors.locate(source_file, source["quote"], source["reference"]) if source_file else []
+        items.append({"field_id": field_id, "entry": source["entry"],
+                      "page": placed.page if placed else source["page"],
+                      "located": placed is not None or bool(anchors), "rects": placed.rects if placed else [],
+                      "anchors": anchors,
+                      "place": source_anchors.place(source_file, source["reference"])
+                      if source_file and not anchors else None})
+    return items
 
 
 # --- Claude's suggestions ---------------------------------------------------------------------
