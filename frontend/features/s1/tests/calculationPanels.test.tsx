@@ -444,13 +444,15 @@ describe("calculation panels in Verification results", () => {
     expect(await screen.findByText("No decisions have been made on this line yet.")).toBeTruthy();
     responses.byPath[historyPath] = {
       line_key: STATIONARY,
-      history: [{ at: "2026-12-16T10:00:00.000Z", by: "Dana", target: "input", id: "activity.total", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 640000, new_unit: "therm", reason: "Invoice shows less" }],
+      history: [{ at: "2026-12-16T10:00:00.000Z", by: "Dana", target: "input", id: "activity.total", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 640000, new_unit: "therm", reason: "Invoice shows less" },
+        { at: "2026-12-16T09:00:00.000Z", by: "Dana", target: "input", id: "unit_conversion", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 1.0499999999999998, new_unit: "MMBtu/MMBtu", reason: "Bill" }],
     };
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     const list = await screen.findByRole("list", { name: "History" });
     expect(list.textContent).toContain("Dana");
     expect(list.textContent).toContain("none → 640000 therm");
+    expect(list.textContent).toMatch(/none → 1\.05 MMBtu\/MMBtu/i);
     expect(list.textContent).toContain("Invoice shows less");
     expect(api).toHaveBeenCalledWith(historyPath);
   });

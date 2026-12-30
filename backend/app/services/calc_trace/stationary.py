@@ -185,8 +185,10 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
         if not sources.pickable(source_id, "stationary", info.get("accepted", sources.LINE_SOURCE_IDS)):
             found = sources.Availability(False)
             why, code = sources.not_accepted_why(source_id), sources.NOT_ACCEPTED_FLAG
+        name = sources.PANEL_NAME.get(source_id, sources.label_of(source_id))
+        why = why.replace(sources.label_of(source_id), name) if why else why
         options.append(ChoiceOption(
-            source_id, sources.label_of(source_id), available=found.available,
+            source_id, name, available=found.available,
             why_unavailable=None if found.available else why, code=code,
             citation=SourceRef("reference", dataset=sources.label_of(source_id),
                                edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))

@@ -86,7 +86,10 @@ export function InputActions({
   const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(printed?.unit ?? rawUnit) : "";
   const numeric = isNumeric(sides);
 
-  const mark = decision && !repeated ? (
+  // A typed factor or GWP that is not in use (another source or set is picked): the value shown is not the reviewer's, and
+  // the note names the one typed.
+  const unused = notApplied.some((e) => e.entered);
+  const mark = decision && !repeated && !unused ? (
     <span className="s1-cp-mark s1-cp-mark--word" tabIndex={0}>
       <ProvenanceLabel
         compact

@@ -366,6 +366,8 @@ export interface DecisionEntry {
   /** Only on a `stale` entry: the automatic value when the decision was made, and now. */
   automatic_then?: AutomaticFigure;
   automatic_now?: AutomaticFigure;
+  /** Only on a `stale` factor or GWP of a stationary line: what the reviewer typed, kept and not in use. */
+  entered?: { value: number; unit?: string | null };
 }
 
 /** A line's decisions: on the trace response and on each recalculation `calculation_lines[]` entry. */

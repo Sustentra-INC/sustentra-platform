@@ -87,7 +87,8 @@ function shown(e: LineHistoryEntry, value: number | string | null, unit: string 
   if (value === null || value === undefined) return "none";
   if (value === "follow_scope") return "Methodology review"; // the line follows what is accepted there
   if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? String(value);
-  return `${value}${unit && !e.id.startsWith("gwp.") ? ` ${prettyUnit(unit)}` : ""}`;
+  const figure = typeof value === "number" ? Number(value.toPrecision(12)) : value; // 1.05, not 1.0499999999999998
+  return `${figure}${unit && !e.id.startsWith("gwp.") ? ` ${prettyUnit(unit)}` : ""}`;
 }
 
 /** `version` changes when a decision is saved (the trace is fetched again), so an open list stays current. */

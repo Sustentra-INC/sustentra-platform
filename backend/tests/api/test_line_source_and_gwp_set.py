@@ -197,6 +197,7 @@ def test_a_typed_gwp_is_the_line_s_only_under_the_set_it_was_typed_over(page: Pa
     assert side["value"] == 27.0 and side["source"]["kind"] == "reference" and "AR6" in side["source"]["citation"]
     said = next(n for n in traced["decisions"]["not_applied"] if n["id"] == "gwp.CH4")
     assert "changed from IPCC AR5 to IPCC AR6" in said["message"]
+    assert said["entered"]["value"] == 30  # what the panel's note names
     assert_adds_up(page.body())
     # typed over the line's own set it counts, and says a person entered it
     page.edit(key, "gwp.CH4", 40)
@@ -286,6 +287,17 @@ def test_a_pick_is_one_click_and_is_the_line_s_own_with_no_reason(  # noqa: PLR0
         page.pick(key, choice_id, second, reason="Said anyway")  # a caller may still say why
         assert page.client.get(f"{BASE}/{key}/history").json()["history"][0]["reason"] == "Said anyway"
     assert_adds_up(page.body())
+
+
+def test_a_typed_factor_not_in_use_is_named_and_the_two_hubs_read_alike(page: Page, wired: FakeStore) -> None:  # noqa: F811
+    add_fuel(wired, "natural_gas", 1000, "MMBtu", "GAS")
+    key = page.line("natural-gas")["key"]
+    page.edit(key, "ef.CH4", 7)
+    page.pick(key, "ef_source", CFR)
+    said = next(n for n in page.trace(key)["decisions"]["not_applied"] if n["id"] == "ef.CH4")
+    assert said["entered"]["value"] == 7 and said["entered"]["unit"]
+    assert [o["label"] for o in page.choice(key, "ef_source")["options"]][:2] == [  # Claire's spec, row 13
+        "EPA GHG Emission Factors Hub 2025", "EPA GHG Emission Factors Hub 2024"]
 
 
 @pytest.mark.parametrize("choice_id", ["gwp_set", "ef_source"])

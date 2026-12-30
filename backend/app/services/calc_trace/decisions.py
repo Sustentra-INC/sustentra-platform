@@ -369,6 +369,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             outcome.not_applied.append(_entry(
                 target, target_id, side, status=status, reason="stale",
                 automatic_then=stale[0], automatic_now=stale[1],
+                **({"entered": {"value": decision.get("value"), "unit": decision.get("unit")}}
+                   if panel == "stationary" and target_id.startswith(("ef.", "ef2.", "gwp.")) and status == "edited" else {}),
                 message=("Not applied: the emission factor source changed after this factor was entered, so the "
                          "source's own factor is used. The entry is kept: enter it again to use it, or switch the "
                          "source back." if moved_source else

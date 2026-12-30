@@ -46,6 +46,7 @@ SOURCE_IDS: tuple[str, ...] = tuple(SOURCE_PATHS)  # the sources whose values ar
 LINE_SOURCE_IDS: tuple[str, ...] = tuple(s for s in SOURCE_IDS if source_catalog()[s]["supplies"] != ["electricity_residual"])
 # The sources of the calculation panel's dropdown (Claire's spec, rows 13 and 41), accepted on Methodology review or not.
 STATIONARY_SOURCE_IDS: tuple[str, ...] = ("epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c")
+PANEL_NAME = {"epa_ghg_hub_2025": "EPA GHG Emission Factors Hub 2025"}  # as the spec's dropdown says it, like Hub 2024's own name
 # The sources a list offers (a scope's, a line's): loaded and not retired. The ids a stored decision may name are
 # ``KNOWN_SOURCE_IDS`` (they also hold the retired ones and those not loaded yet).
 OFFERED_IDS: tuple[str, ...] = OFFERED_SOURCE_IDS

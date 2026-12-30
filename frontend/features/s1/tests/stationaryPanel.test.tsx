@@ -660,6 +660,24 @@ describe("what the review of 27 December found", () => {
     expect(document.body.textContent).not.toMatch(/t CO₂e\/t/);
   });
 
+  it("names a typed GWP that another set put out of use, and does not mark the set's own number as edited", async () => {
+    const decided = { status: "edited", by: "Dana", at: "2026-12-29T10:00:00.000Z", value: 30, reason: "Lab" };
+    const line = (inUse: boolean) => {
+      const trace = traceOf("added");
+      trace.inputs["gwp.CH4"].recomputed = { ...trace.inputs["gwp.CH4"].recomputed!, decision: decided } as never;
+      server.decisions = { applied: [], not_applied: inUse ? [] : [{ target: "input", id: "gwp.CH4", side: "recomputed", status: "edited", reason: "stale", message: "Not applied: the GWP set changed.", entered: { value: 30, unit: "t CO2e/t" } }] };
+      return trace;
+    };
+    const marks = () => within(screen.getByRole("table", { name: "Step 3 · CH₄" })).queryAllByText("Edited").length;
+    await open(line(true));
+    expect(marks()).toBe(1);
+    cleanup();
+    await open(line(false));
+    expect(marks()).toBe(0);
+    expect(screen.getByText("Your edit (30) was not applied: the GWP set changed.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Actions for .*CH₄.*(GWP|warming)/i })).toBeTruthy(); // Revert stays
+  });
+
   it("says a share that was not applied once, on the first gas", async () => {
     server.decisions = { applied: [], not_applied: [{ target: "input", id: "share", side: "recomputed", status: "edited", reason: "stale", automatic_then: { value: 50, unit: "%" }, automatic_now: { value: 60, unit: "%" } }] };
     await open(traceOf("added"));
