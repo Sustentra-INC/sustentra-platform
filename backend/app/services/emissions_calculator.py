@@ -212,7 +212,8 @@ def _to_metric_tons(value: float, unit: str) -> float:
 # Shared: totals + GWP
 # =========================================================================================
 # ``CategoryResult.details``: [{line_key, gas, gwp, co2e_t}], what a GWP entered on a calculation line adds to (or takes
-# from) the gas's CO2e over the engagement's set. Only there when a line has one (``line_totals``).
+# from) the gas's CO2e over the engagement's set. One from a set picked for the line also says which (``gwp_set``)
+# and the index of the category line it is in (``category_line``). Only there when a line has one (``line_totals``).
 LINE_GWP = "line_gwp"
 
 
@@ -237,12 +238,17 @@ def _category(category: str, lines: list[LineResult], ref: EmissionFactorReferen
         if entered:  # PRO-114: lines whose GWP a reviewer entered take theirs, not the set's
             before = total_co2e[gas]
             total_co2e[gas] = before + sum(float(e["co2e_t"]) for e in entered)
-            steps.append(Step(f"Total {gas} emissions, in CO2e, with the GWPs entered on calculation lines",
-                              "total + Σ (line mass x (entered GWP - GWP of the set))",
-                              {"total": _inp(before, "t CO2e"),
-                               **{str(e["line_key"]): _inp(float(e["co2e_t"]), "t CO2e", f"GWP {e['gwp']:g} entered on "
-                                                                                       "the line") for e in entered}},
-                              total_co2e[gas], "t CO2e"))
+            by_line: dict[str, dict[str, Any]] = {}
+            for e in entered:
+                said = f"GWP {e['gwp']:g}" + (f", IPCC {e['gwp_set']}" if "gwp_set" in e else " entered on the line")
+                key, number = str(e["line_key"]), 2
+                while key in by_line:  # a line of several calculations: each is counted, none is left out
+                    key, number = f"{e['line_key']} ({number})", number + 1
+                by_line[key] = _inp(float(e["co2e_t"]), "t CO2e", said)
+            picked = any("gwp_set" in e for e in entered)
+            steps.append(Step(f"Total {gas} emissions, in CO2e" + ("" if picked else ", with the GWPs entered on calculation lines"),
+                              f"total + Σ (line mass x ({'' if picked else 'entered '}GWP - GWP of the set))",
+                              {"total": _inp(before, "t CO2e"), **by_line}, total_co2e[gas], "t CO2e"))
     total = sum(total_co2e.values())
     steps.append(Step(f"Total {category.replace('_', ' ')} emissions, in CO2e",
                       " + ".join(f"{g} in CO2e" for g in gases),

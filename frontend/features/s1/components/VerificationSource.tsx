@@ -11,6 +11,7 @@ import type {
   SourceRef,
   WorkbookSource,
 } from "../types/verificationResults";
+import { SourceBody } from "./calc-trace/TraceSourceNote";
 import { formatQuantity } from "../utils/calculationChains";
 import { formatInputQuantity } from "../utils/verificationTable";
 import { InfoTip } from "./InfoTip";
@@ -87,6 +88,17 @@ export function VerificationSource({
         <Frame icon={Info} title={source.title} meta="Determination basis: no document">
           <p className="s1-vw-basis">{source.text}</p>
         </Frame>
+      );
+    case "trace":
+      return (
+        <div className="s1-vw-tracesrc">
+          <SourceBody source={source.source} side={source.side} />
+          {source.open ? (
+            <button className="s1-linklike" type="button" onClick={source.open}>
+              Open in Supporting documents →
+            </button>
+          ) : null}
+        </div>
       );
     case "evidence":
       return (

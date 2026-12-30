@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from backend.app.domain import fuel_units
+from backend.app.services import ef_source
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.added_values_support import EVIDENCE, extraction_result, item
 from backend.tests.api.test_document_total_sequences import ORG, MemoryDriver
@@ -70,11 +71,26 @@ def store(driver: MemoryDriver, items: list[dict[str, Any]], type_id: str) -> No
         copy.deepcopy(items), str(ORG), document_id=DOC, evidence_id=EVIDENCE, canonical_type_id=type_id))
 
 
+def without_line_choices(value: dict[str, Any]) -> dict[str, Any]:
+    """PRO-162 came after the file: a line's GWP set is a choice, and its source can be one Methodology did not accept. As
+    the trace said it before (only what can be picked: no figure is in it)."""
+
+    if isinstance(value.get("choices"), list):
+        value = {**value, "choices": [c for c in value["choices"] if c["id"] != "gwp_set"]}
+    if value.get("id") == "ef_source" and "options" in value:
+        named = [{**o, "label": ef_source.label_of(o["id"])} for o in value["options"]]  # not the panel's own name for Hub 2025
+        value = {**value, "options": [o if o["id"] == value["chosen"] else {
+            **{k: v for k, v in o.items() if k not in ("code", "why_unavailable")}, "available": False,
+            "code": ef_source.NOT_ACCEPTED_FLAG, "why_unavailable": ef_source.not_accepted_why(o["id"])} for o in named]}
+    return value
+
+
 def figures(driver: MemoryDriver) -> Any:
     """The recalculation without the times and random ids it carries, and without what is only shown."""
 
     def plain(value: Any) -> Any:
         if isinstance(value, dict):
+            value = without_line_choices(value)
             return {k: plain(v) for k, v in sorted(value.items()) if k not in SHOWN_ONLY}
         if isinstance(value, list):
             return [plain(v) for v in value]

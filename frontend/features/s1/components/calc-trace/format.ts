@@ -69,6 +69,9 @@ export function periodText(start: string | null | undefined, end: string | null 
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
+/** A value as it is typed: never "1e-7", which the field does not take. */
+export const plainNumber = (value: number | string): string => (typeof value === "number" ? value.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 }) : value);
+
 /** The text of one operand: "53.06 kg/MMBtu", "100%", a string value as given, or null when it has no value. */
 export function operandText(operand: Pick<TraceOperand, "value" | "unit" | "column">, column?: TraceColumn): string | null {
   const { value } = operand;

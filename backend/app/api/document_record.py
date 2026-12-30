@@ -65,7 +65,8 @@ from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
-from backend.app.services import engagement_service, kept_totals, request_service, workpaper_item_service
+from backend.app.services import engagement_service, kept_totals, printed_total, request_service, workpaper_item_service
+from backend.app.services.document_processing_service import find_stored_file
 from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
@@ -237,7 +238,8 @@ def _guard_writable(db: AsyncSession, loaded: Loaded, user: CurrentUser) -> "add
     return place
 
 
-def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: frozenset[Any] = frozenset()) -> Loaded:
+def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: frozenset[Any] = frozenset(), *,
+          may_read_file: bool = True) -> Loaded:
     document = require_visible(documents_api.current_upload_service().get_document(document_id), user, "Document not found.")
     if str(document.get("engagement_id")) != str(engagement_id):
         raise HTTPException(status_code=404, detail="Document not found.")
@@ -250,7 +252,9 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: fr
     items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     decisions = reviews_for_latest_type(results, visible(reviews_api.current_service().list_by_document(document_id), user))
     loaded = Loaded(document, results, items, decisions, reference)
-    loaded.totals = kept_totals.notes_of(document, latest)
+    loaded.totals = kept_totals.notes_of(document, latest, (lambda: find_stored_file(
+        documents_api.current_upload_service().storage_service, document, str(document.get("org_id"))))
+        if may_read_file else None)
     return loaded
 
 
@@ -714,11 +718,21 @@ def _by_id(record: dict[str, Any]) -> dict[str, Any]:
 
     return {**record, "reference": sorted(record["reference"], key=lambda pair: str(pair["id"]))}
 
+def _said_not_shown(document: dict[str, Any], why: list[str]) -> None:
+    """A total the read has that the record does not show: the same line as ``kept_totals`` writes."""
+
+    kept_totals.log.info("printed_total", extra={"reason": ",".join(why), "document_id": str(document.get("document_id"))})
+
+
 def _as_printed(loaded: Loaded) -> dict[str, Any]:
     """PRO-161: ``printed``, what the document prints for the record's stored figures, and ``printed_totals``, the
     totals its table prints. For the page to show: the record is saved, accepted and calculated in the stored units."""
 
-    pairs, totals = rec.as_printed(kept_totals.with_notes(loaded.shown_items, loaded.totals), loaded.decisions, loaded.canonical)
+    items = kept_totals.with_notes(loaded.shown_items, loaded.totals)
+    why: list[str] = []
+    pairs, totals = rec.as_printed(items, loaded.decisions, loaded.canonical, why)
+    if why and any(printed_total.KEY in (i.get("source_reference") or {}) for i in items):
+        _said_not_shown(loaded.document, why)
     rows: list[dict[str, Any]] = []
     for name, pair in pairs:
         row = {"field": name, "number": pair.value, "unit": pair.unit, "printed_number": pair.number,
@@ -1061,7 +1075,8 @@ def _take_back_edited(loaded: Loaded, by_values: bool, state: dict[str, Any], re
 
 
 def _reload(loaded: Loaded, engagement: dict[str, Any], payload: dict[str, Any], user: CurrentUser) -> Loaded:
-    again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference)
+    again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference,
+                  may_read_file=False)  # on the event loop: never a file read
     again.user = user
     return _place_in_tree(engagement, again, payload)
 

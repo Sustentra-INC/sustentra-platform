@@ -1,7 +1,7 @@
 "use client";
 
 import { CATEGORY_LOCK_ERRORS } from "../../utils/lockedCategories";
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 
 import type { TraceSuggestion } from "../../api/calcTrace";
 import type { AiExplanation } from "../../api/aiExplanation";
@@ -38,6 +38,13 @@ export interface TraceActions {
    * editor can show it beside the field.
    */
   act: (run: () => Promise<unknown>, options?: { inline?: boolean; entered?: string }) => Promise<string | null>;
+}
+
+/** The first of two requests was saved and the second was not: what is on the server now has to be fetched. */
+export class PartlySaved extends Error {
+  constructor(readonly failure: unknown) {
+    super("partly saved");
+  }
 }
 
 const Context = createContext<TraceActions | null>(null);
@@ -81,6 +88,11 @@ export function useTraceDecisions(engagementId: string, lineKey: string, onSaved
       saved.current();
       return null;
     } catch (error) {
+      if (error instanceof PartlySaved) {
+        setNotice({ kind: "error", text: userFacingApiError(error.failure) });
+        saved.current();
+        return null;
+      }
       const status = error instanceof ApiError ? error.status : 0;
       if (status === 403) {
         setForbidden(true);
@@ -169,6 +181,7 @@ export function ReasonRow({
   onCancel,
   children,
   validate,
+  form,
 }: {
   label: string;
   placeholder: string;
@@ -180,6 +193,7 @@ export function ReasonRow({
   children?: ReactNode;
   /** A reason alone is not enough: the extra fields are checked too. */
   validate?: () => boolean;
+  form?: RefObject<HTMLFormElement | null>;
 }) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -197,6 +211,7 @@ export function ReasonRow({
 
   return (
     <form
+      ref={form}
       className="s1-cp-reason"
       onSubmit={submit}
       onKeyDown={(e) => {

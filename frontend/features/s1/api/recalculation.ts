@@ -79,6 +79,9 @@ export interface RecalcCategory {
     residual_mix?: boolean;
     total_mwh?: number;
     coverage?: number;
+    /** CO₂e that a calculation line's own GWP set or typed GWP adds over the engagement's set; `category_line` is the
+     *  index in `lines`; no `gwp_set` on a typed GWP. */
+    line_gwp?: { line_key: string; gas: string; gwp: number; co2e_t: number; gwp_set?: string; category_line?: number }[];
     [key: string]: unknown;
   };
   gwp_set: string;
@@ -399,6 +402,8 @@ export interface CalculationLine {
   difference_pct_of_base: number | null;
   /** The line's category still has open needs_input or awaiting_review items. */
   inputs_incomplete: boolean;
+  /** A stationary line a reviewer moved to another GWP set than Methodology review's: absent on every other line. */
+  gwp_set?: { id: string; scope_default: string | null; chosen_by: "reviewer" };
   /** Present while a Methodology choice this line's CO2e depends on awaits Accept: the figures are empty. */
   excluded_from_boundary?: boolean;
   share_unmapped?: boolean;
@@ -922,6 +927,15 @@ export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): 
   return result.gwp_label ?? result.gwp_set ?? "not set";
 }
 
+/** "Natural gas · Kent Cannery": the fuel and the facility of a line. */
+export const lineName = (line: Pick<CalculationLine, "level2" | "label">): string => `${line.level2} · ${line.label}`;
+
+/** The GWP set the totals are worked on, and each line that is worked on a set of its own. */
+export function gwpBasis(result: Pick<Recalculation, "gwp_set" | "gwp_label" | "calculation_lines">): string {
+  const own = (result.calculation_lines ?? []).filter((line) => line.gwp_set && line.results && line.gwp_set.id !== line.gwp_set.scope_default);
+  return [gwpLabel(result), ...own.map((line) => `IPCC ${line.gwp_set?.id} · ${lineName(line)}`)].join("; ");
+}
+
 export interface Rollup {
   version: number;
   gwp_set: string;
@@ -1416,7 +1430,7 @@ export function recalculationMateriality(result: Recalculation): MaterialityFigu
     uncorrected,
     note:
       `Misstatement is the difference between reported and recalculated Scope 1 and Scope 2 (location-based) ` +
-      `totals, from ${documentsBasis(result)}, GWP set ${gwpLabel(result)}. ` +
+      `totals, from ${documentsBasis(result)}, GWP set ${gwpBasis(result)}. ` +
       (open
         ? `${open} item(s) still need an input or a review, so the conclusion stays provisional.`
         : allReported
