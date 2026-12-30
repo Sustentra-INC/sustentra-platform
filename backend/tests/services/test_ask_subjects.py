@@ -209,6 +209,7 @@ def test_a_sum_is_not_named_by_the_words_of_its_parts(monkeypatch: pytest.Monkey
     held = evidence(monkeypatch)
     work(monkeypatch, held, "sum", "line:s1:stationary:natural-gas:f1|total_co2e_t",
          "line:s1:stationary:natural-gas:f2|total_co2e_t")
+    held.sites = ("Kent Cannery", "Tacoma Works")  # ``work`` reads with a one-site engagement
     cited = f"{KENT}{TACOMA}[calc:worked:1]"
     for right in ("Kent (17 t) and Tacoma (6 t) add up to 22 t", "Kent is 17 t, Tacoma 6 t, 22 t in total"):
         assert check(monkeypatch, f"{right} {cited}.", held) == [], right
