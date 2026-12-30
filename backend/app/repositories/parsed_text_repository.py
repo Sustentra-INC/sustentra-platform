@@ -51,8 +51,9 @@ Key = tuple[str, str, str, int, int, str]
 _logged_too_large: set[Key] = set()
 
 
-def usable(record: Any) -> dict[str, Any] | None:
-    """The row's ``parser_output`` when it can stand in for a read; ``None`` for a corrupt or empty row."""
+def usable(record: Any, cells: bool = False) -> dict[str, Any] | None:
+    """The row's ``parser_output`` when it can stand in for a read; ``None`` for a corrupt or empty row. A spreadsheet
+    has cells and no pages, and its file is read again each time; ``cells``: its kept cells will do (PRO-161)."""
 
     if not isinstance(record, dict):
         return None
@@ -64,7 +65,7 @@ def usable(record: Any) -> dict[str, Any] | None:
         return None
     if record["page_count"] != len(pages):
         return None  # a row cut or changed after it was written
-    if output["status"] != "empty" and not pages:
+    if output["status"] != "empty" and not pages and not (cells and output.get("text_blocks")):
         return None
     return output
 
@@ -118,10 +119,10 @@ class InMemoryParsedTextRepository:
         self._lock = threading.Lock()
 
     def get(self, org_id: str, sha256: str, reader_version: str, page_from: int = 0, page_to: int = 0,
-            file_ext: str = "") -> dict[str, Any] | None:
+            file_ext: str = "", *, cells: bool = False) -> dict[str, Any] | None:
         with self._lock:
             row = self._rows.get(_key(org_id, sha256, reader_version, page_from, page_to, file_ext))
-            return copy.deepcopy(usable(row))
+            return copy.deepcopy(usable(row, cells))
 
     def put(self, org_id: str, sha256: str, reader_version: str, page_from: int, page_to: int,
             output: dict[str, Any], file_ext: str = "") -> None:
@@ -174,7 +175,7 @@ class JsonlParsedTextRepository:
             self._offset = position
 
     def get(self, org_id: str, sha256: str, reader_version: str, page_from: int = 0, page_to: int = 0,
-            file_ext: str = "") -> dict[str, Any] | None:
+            file_ext: str = "", *, cells: bool = False) -> dict[str, Any] | None:
         with self._lock:
             self._refresh()
             where = self._index.get(_key(org_id, sha256, reader_version, page_from, page_to, file_ext))
@@ -186,7 +187,7 @@ class JsonlParsedTextRepository:
                     record = json.loads(handle.read(where[1]))
             except (OSError, ValueError):
                 return None
-        return usable(record)
+        return usable(record, cells)
 
     def put(self, org_id: str, sha256: str, reader_version: str, page_from: int, page_to: int,
             output: dict[str, Any], file_ext: str = "") -> None:
@@ -230,7 +231,7 @@ class PostgresParsedTextRepository:
         return S1Scope.tenant(uuid.UUID(str(org_id)))
 
     def get(self, org_id: str, sha256: str, reader_version: str, page_from: int = 0, page_to: int = 0,
-            file_ext: str = "") -> dict[str, Any] | None:
+            file_ext: str = "", *, cells: bool = False) -> dict[str, Any] | None:
         with tenant_transaction(self._scope(org_id), self._engine or get_sync_engine()) as connection:
             row = connection.execute(_GET, {
                 "org_id": str(uuid.UUID(str(org_id))), "sha256": sha256, "reader_version": reader_version,
@@ -243,7 +244,7 @@ class PostgresParsedTextRepository:
                 output = json.loads(output)
             except ValueError:
                 return None
-        return usable({"page_count": row.page_count, "parser_output": output})
+        return usable({"page_count": row.page_count, "parser_output": output}, cells)
 
     def put(self, org_id: str, sha256: str, reader_version: str, page_from: int, page_to: int,
             output: dict[str, Any], file_ext: str = "") -> None:

@@ -54,6 +54,7 @@ const EVENT_LABELS: Record<string, string> = {
   review_values_counted_in_total: "Values counted in the document's total",
   methodology_decision: "Methodology decision",
   methodology_box_accepted: "Methodology box accepted",
+  methodology_box_accept_undone: "Methodology box Accept undone",
   methodology_prefill: "Methodology suggestions",
   methodology_prefill_reused: "Methodology suggestions reused",
   line_suggestion: "Calculation line suggestions",

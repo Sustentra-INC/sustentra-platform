@@ -199,3 +199,20 @@ def test_pro_76_initials_are_the_ones_from_setup() -> None:
     assert saved and all(set(s) == {"name", "initials", "at"} for s in saved)
     people = [h for h in schedule["history"] if h["actor_name"] == "Ana Reyes"]
     assert people and {h["actor_initials"] for h in people} == {"AMR"}
+
+
+def test_a_figure_stored_in_another_unit_carries_what_the_document_prints() -> None:
+    """PRO-161: the table shows "3,100 therms", as the record does; one typed by hand shows as typed."""
+
+    store = _store(("BILL-A", _gas(310, "2025-01-16", "2025-02-15")), ("BILL-B", _gas(280, "2025-02-16", "2025-03-15")))
+    for document_id, number in (("BILL-A", "3,100"), ("BILL-B", "2,800")):
+        for read in store.results[document_id][0]["items"]:
+            if read["field_name"] == "activity_quantity":
+                read.update(raw_value=number, validation_flags=["unit_converted"])
+            elif read["field_name"] == "activity_unit":
+                read.update(raw_value="therms")
+    decisions = {"BILL-A": _signed(store, "BILL-A", _draft(store, "BILL-A", "2025-01-16", "2025-02-15", 310)),
+                 "BILL-B": _signed(store, "BILL-B", _draft(store, "BILL-B", "2025-02-16", "2025-03-15", 281))}
+    first, second = (r["activity_quantity"][0] for r in _table(store, decisions)["rows"])
+    assert (first["number"], first["unit"], first["printed"]) == (310, "MMBtu", {"number": "3,100", "unit": "therms"})
+    assert second["number"] == 281 and "printed" not in second
