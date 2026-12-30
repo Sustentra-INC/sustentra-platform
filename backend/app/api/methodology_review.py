@@ -939,8 +939,7 @@ async def accept_box(
     accept, a value that no longer fits) are listed in ``skipped`` with a code and a sentence; they never stop the
     others. 409 (with the same
     ``skipped``) when nothing could be accepted, and 409 ``box_has_open_issues`` (with the ``lines`` that have one) while any
-    line of the box has an open issue, and 409 ``gwp_horizon_not_stated`` while a GWP set of the box that would drive
-    the calculation has no time horizon; nothing is accepted then. One audit event ``methodology_box_accepted`` with the box, the count
+    line of the box has an open issue; nothing is accepted then. One audit event ``methodology_box_accepted`` with the box, the count
     and the field ids (never a value).
 
     The Organizational boundary box also holds the facility list: sent with the list the page shows (``facilities``), the
@@ -958,8 +957,6 @@ async def accept_box(
         blocking = box_rules.open_issue_lines(box, stored, facts)
         if blocking:  # a line with an open issue stops the whole box (Claire, 9 Dec)
             raise HTTPException(status_code=409, detail=box_rules.box_issue_detail(box, blocking))
-        if refusal := box_rules.no_horizon_detail(box, stored):
-            raise HTTPException(status_code=409, detail=refusal)
         accepted, skipped = box_rules.plan_accept(box, stored, actor, now, rules.period_end_year(engagement))
         list_waits = with_list and (await _list_state(db, user, engagement, stored))[0] != "accepted"
         if not accepted and not list_waits:

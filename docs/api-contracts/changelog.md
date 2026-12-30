@@ -5,7 +5,7 @@
 No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.
 
 - The calculation no longer takes "Not stated" as 100-year. `gwp_label` no longer says "assumed"; it is the "not accepted" label, and `gwp_horizon` is `Not stated`.
-- `POST .../boxes/gwp/accept` answers `409 gwp_horizon_not_stated` (see `methodology-review.md`).
+- Accept is unchanged: a box with a "Not stated" horizon is accepted as before.
 - Methodology review shows "Not stated" where it showed "100-year (assumed — not stated)".
 - The calculation rules version is raised (`2026-12-29-gwp-horizon-not-stated`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 

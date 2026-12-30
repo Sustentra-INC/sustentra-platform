@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from backend.app.services import consolidation_basis, ef_source, methodology_gwp
+from backend.tests.methodology_gate_support import ef_accepted
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     BASE,
     _admin,
@@ -28,7 +29,10 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
 )
 from backend.tests.db.test_methodology_boxes_db import decided, pick, seed
 from backend.tests.db.test_methodology_review import SUGGESTION, act, add_row, no_known_values, record, review, suggest  # noqa: F401 - no_known_values is an autouse fixture
+from backend.tests.services.test_engagement_recalculation_service import _engagement as _plain_engagement
 from backend.tests.services.test_engagement_recalculation_service import _own
+from backend.tests.services.test_engagement_recalculation_service import _service as _plain_service
+from backend.tests.services.test_methodology_gwp import _fridge_store
 from backend.tests.services.test_recalculation_lines import GAS_KC, _by_key, _engagement, _gas_store, _service
 
 STATIONARY, MOBILE, PROCESS, FUGITIVE = (f"category:scope1:{k}" for k in ("stationary", "mobile", "process", "fugitive"))
@@ -610,27 +614,35 @@ def test_the_emission_factor_box_accepts_a_scope_2_source_with_no_scope_2_tables
     assert record(eid, cfr)["decision"]["status"] == "accepted"
 
 
-def test_the_gwp_box_is_not_accepted_while_a_horizon_is_not_stated() -> None:
-    """29 Dec ("No defaults"): no horizon is assumed, so nothing in the box is accepted until one is picked."""
+def _figures(eid: str) -> tuple[float | None, float | None]:
+    """Scope 1 of the fuel example and of the refrigerant example, on the GWP rows the engagement holds now."""
+
+    out = []
+    for engagement, service in ((_engagement(recalculation={}), _service(_gas_store())), (_plain_engagement(), _plain_service(_fridge_store()))):
+        engagement["methodology_gwp"] = methodology_gwp.choice_from_records(rows_of(eid))
+        engagement["methodology_ef_sources"] = ef_accepted()
+        total = service.recalculate(engagement, _own)["scope_totals"]["scope1"]
+        out.append(None if total is None else total["total_co2e"])
+    return out[0], out[1]
+
+
+def test_a_box_accepted_with_no_horizon_calculates_nothing_until_one_is_picked() -> None:
+    """29 Dec ("No defaults"): Accept works as before, and no horizon is assumed."""
 
     eid = create()["id"]
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "Not stated"}))
-    refused = accept_box(eid, "gwp")
-    assert refused.status_code == 409, refused.text
-    detail = refused.json()["detail"]
-    words = "'GWP source': choose one of 100-year, 20-year, 500-year."
-    assert detail["code"] == "gwp_horizon_not_stated" and detail["message"] == words
-    assert detail["skipped"] == [{"field_id": "gwp", "label": "GWP source", "code": "cannot_accept", "reason": words}]
-    assert record(eid, "gwp")["decision"] is None and box_events() == [] and decision_events() == 0
+    assert accept_box(eid, "gwp").status_code == 200
+    assert _figures(eid) == (None, None)
     assert act(eid, "gwp", "edit", {"value": {"set": "AR5", "horizon": "100-year"}}).status_code == 200
     assert accept_box(eid, "gwp").status_code == 200
-    assert methodology_gwp.choice_from_records(rows_of(eid))["set"] == "AR5"
+    assert _figures(eid) == (pytest.approx(3478.99975), pytest.approx(8.727117198799998))
 
 
-def test_an_information_row_with_no_horizon_does_not_hold_the_gwp_box() -> None:
+@pytest.mark.parametrize("note", ["inside CEDA factors", "for refrigerants"])
+def test_a_gwp_box_with_a_row_that_has_no_horizon_is_accepted_whole(note: str) -> None:
     eid = create()["id"]
     suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
-    seed(eid, "gwp:aa11", {"suggestion": sug({"set": "AR4", "horizon": "Not stated", "applies_to": "inside CEDA factors"})})
+    seed(eid, "gwp:aa11", {"suggestion": sug({"set": "AR5", "horizon": "Not stated", "applies_to": note})})
     done = accept_box(eid, "gwp")
     assert done.status_code == 200, done.text
     assert sorted(done.json()["accepted"]) == ["gwp", "gwp:aa11"]
@@ -640,6 +652,5 @@ def test_a_box_accepted_before_with_no_horizon_keeps_its_decision_and_calculates
     eid = create()["id"]
     seed(eid, "gwp", decided({"set": "AR5", "horizon": "Not stated"}))
     before = record(eid, "gwp")["decision"]
-    assert methodology_gwp.choice_from_records(rows_of(eid))["set"] is None
-    assert accept_box(eid, "gwp").status_code == 409  # nothing waits
+    assert _figures(eid) == (None, None)
     assert record(eid, "gwp")["decision"] == before
