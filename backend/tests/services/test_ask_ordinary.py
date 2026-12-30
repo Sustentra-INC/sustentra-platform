@@ -53,6 +53,7 @@ def looked(monkeypatch: pytest.MonkeyPatch) -> Evidence:
     "Tacoma Works' gas bills cover 65.6% of the period; March 2025 is missing [calc:check:gas]",
     "Kent Cannery's electricity bills cover only 34.4% of the period [calc:check:power]",
     "The electricity bills cover 34.4% of the period at Kent [calc:check:power]",
+    f"Natural gas (56 t CO2e) and fuel oil (5 t CO2e) are both in Scope 1 {GAS}{OIL}",
 ])
 def test_a_right_answer_goes_out(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
     assert check(looked(monkeypatch), answer + ".") == []
@@ -85,6 +86,8 @@ def test_its_wrong_twin_does_not(monkeypatch: pytest.MonkeyPatch, answer: str) -
     "Global warming potential is usually compared over 100 years.",
     "The GHG Protocol groups Scope 3 into 15 categories.",
     "Verifiers often use a materiality threshold of 5%.",
+    "Location-based Scope 2 uses the average factor of the grid where the electricity is used; market-based uses the "
+    "factors of the contracts and certificates the company bought.",
     "Methane has a higher warming effect than carbon dioxide, roughly twenty-eight times over 100 years.",
 ])
 def test_a_general_answer_may_state_a_well_known_figure(answer: str) -> None:

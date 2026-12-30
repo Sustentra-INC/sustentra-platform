@@ -160,7 +160,7 @@ def test_a_lookup_over_300_documents_full_of_look_alike_ids_stays_small_and_fast
     call = ToolCall.model_validate({"tool": tool, "arguments": {}})
     text, peak, seconds = measured(lambda: asyncio.run(ask_tools.look(ctx, call, evidence)))
     assert '"error"' not in text[:20], text[:200]
-    assert len(text) <= (ask.MAX_RECALCULATION_CHARS if tool == "get_recalculation" else ask.MAX_TOOL_CHARS)
+    assert len(text) <= (ask.MAX_TOOL_CHARS if tool == "get_evidence_tree" else ask.MAX_RECALCULATION_CHARS)
     assert peak < 24 * MB, f"{tool}: peak {peak / MB:.1f} MB"
     assert seconds < 3, f"{tool}: {seconds:.2f}s"
     assert all(abs(n.adjusted()) <= ask.MAX_EXPONENT for n in evidence.numbers)
@@ -179,5 +179,5 @@ def test_a_whole_first_round_of_four_lookups_stays_small(ctx: Ctx) -> None:
         return [await ask_tools.look(ctx, c, evidence) for c in calls]
 
     texts, peak, seconds = measured(lambda: asyncio.run(round_one()))
-    assert sum(len(t) for t in texts) <= 3 * ask.MAX_TOOL_CHARS + ask.MAX_RECALCULATION_CHARS
+    assert sum(len(t) for t in texts) <= ask.MAX_TOOL_CHARS + 3 * ask.MAX_RECALCULATION_CHARS
     assert peak < 32 * MB and seconds < 5, (peak / MB, seconds)

@@ -122,6 +122,9 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "augu
            "november", "december")
 
 
+_REFRIGERANT = re.compile(r"(?<![\w-])R-?(\d{2,3}[A-Za-z]{0,2})(?![\w-])", re.IGNORECASE)
+
+
 def tags_of_ref(ref: str) -> Tags:
     """What a recalculation ref, or a line's key, names."""
 
@@ -135,6 +138,8 @@ def tags_of_ref(ref: str) -> Tags:
             out |= {("category", name) for start, name in _CATEGORY_KEYS if category.startswith(start)}
             if parts[1] != "purchased_energy" and (fuel := ask_fuels.in_key(parts[2])):
                 out.add(("fuel", fuel))
+            if code := _REFRIGERANT.fullmatch(parts[2]):
+                out.add(("refrigerant", code[1]))
         return frozenset(out)
     if kind != "calc" or key.startswith(("worked", "attention")):
         return _NONE
@@ -238,6 +243,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
             if isinstance(named, str) and ":" in named:
                 ref, unit, tags = named, "", tags_of_ref(named)
             tags = tags | row_tags(node)
+            if isinstance(node.get("total_of"), str):  # a total a company's document states
+                tags = tags | tags_of_ref(f"calc:{node['total_of']}")
             if "coverage_percent" in node:
                 tags = tags | _check_tags(node)
             if node.get("scope") in ("s1", "s2"):
@@ -327,7 +334,7 @@ def combined(figures: Collection[Any], operation: str) -> Tags:
         named = [*whole.about, ("basis", whole.basis), ("side", whole.side), ("label", whole.label.casefold())]
         return frozenset({("share", "yes")} | kept | {("whole:" + k, v) for k, v in named if v})
     out: set[tuple[str, str]] = {("sum", "yes")} if operation == "sum" else set()
-    for kind in ("scope", "category", "fuel", "gas", "site", "month", "year", "basis"):
+    for kind in ("scope", "category", "fuel", "gas", "refrigerant", "site", "month", "year", "basis"):
         held = [{v for k, v in f.about if k == kind} | ({f.basis} - {""} if kind == "basis" else set()) for f in figures]
         if all(held) or (kind == "basis" and any(held)):
             out |= {(kind, v) for values in held for v in values}
@@ -388,7 +395,7 @@ _LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     for kind, found in {
         "basis": (("location", r"\blocation(?:[\s-]+based|\s+basis)\b"), ("market", r"\bmarket(?:[\s-]+based|\s+basis)\b")),
         "side": (("reported", r"(?<![\w-])reported\b|\bworkbook\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
-                              r"\bcompany(?:'s)?\s+(?=\d)|"
+                              r"\bcompany(?:'s)?\s+(?=\d)|\b(?:statement|assertion)\b|"
                               r"\bcompany\s+(?:put|puts|states?|stated|says?|said|gives?|gave|shows?|showed|lists?|listed|has|had)\b"),
                  ("reported", _OWNED),
                  ("recalculated", r"\bre-?calculat\w+|\bre-?comput\w+|\bours\b|\bour\s+(?:figure|total|number|calculation)\b|"
@@ -403,7 +410,7 @@ _LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
                 ("n2o", r"\bN2O\b|\bnitrous\s+oxide\b"), ("hfcs", r"\bHFCs?\b"), ("pfcs", r"\bPFCs?\b"), ("sf6", r"\bSF6\b"),
                 ("nf3", r"\bNF3\b"), ("biogenic", r"\bbiogenic\b")),
     }.items()}
-_ENTITIES = ("scope", "category", "fuel", "gas", "site", "basis")
+_ENTITIES = ("scope", "category", "fuel", "gas", "refrigerant", "site", "basis")
 _BREAK = re.compile(r";|,\s|:\s(?=\d)|\b(?:and|but|while|whereas|versus|vs\.?|against|than|compared)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\[\"'])|\n+")
 _DATE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:19|20)\d\d\b(?![.,]\d)")
@@ -491,6 +498,7 @@ class _Sentence:
         unsited = text  # a site's name is not a fuel ("Coal Creek"), nor a fuel's name a category ("Power Sector")
         for _, named in sites:
             unsited = _blank(named, unsited)
+        self.found["refrigerant"] = [(m.start(), m[1].casefold()) for m in _REFRIGERANT.finditer(unsited)]
         fuels = list(ask_fuels.pattern().finditer(unsited))
         self.found["fuel"] = [(m.start(), ask_fuels.key_of(m.group(0))) for m in fuels]
         self.found["category"] = [(where, v) for where, v in self.found["category"]
@@ -513,7 +521,8 @@ class _Sentence:
                   and _has_figure(text[m.end():])}
         self.edges = sorted({0, *edges, len(text) + 1})
         # "(reported: 50 t)": a figure in brackets has its own words, and they are no other figure's
-        self.brackets = [m.span() for m in re.finditer(r"\([^()]*\)", text) if _has_figure(m.group(0))]
+        self.brackets = [m.span() for m in re.finditer(r"\([^()]*\)", text) if _has_figure(m.group(0))
+                         and any(m.start() <= where < m.end() for held in self.found.values() for where, _ in held)]
         self.paired: dict[int, str] = {}  # "(100 t against 96 t)": the sides in the order the sentence named them
         sides = list(dict.fromkeys(value for _, value in self.found["side"]))
         if len(sides) == 2:

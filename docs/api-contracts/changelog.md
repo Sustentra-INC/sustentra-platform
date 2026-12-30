@@ -8,6 +8,7 @@ No migration, no new route or response field, no new wording. **No number change
 - "The company's Scope 1" means the reported figure.
 - `calculate`'s refusal sentences no longer appear in any reply: one that holds them is reworded or not given.
 - Two similar fuels are told apart, and a share of one scope is not accepted as a share of all emissions.
+- Per-facility usage, accept states and company-stated totals come from the documents list; `calculate` converts units; long decimals are rounded; a general answer may state a well-known figure, never a quantity or a factor.
 
 ## Ask Sustentra: faults found on staging (29 Dec 2026)
 

@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import set_tenant
+from backend.app.domain import fuel_units
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_general import GLOSSARY
 from backend.app.services import calculation_lines as cl
@@ -226,16 +227,20 @@ async def _totals(ctx: Context, db: AsyncSession) -> _Totals | None:
         logger.warning("ask_sustentra: totals not read (%s)", type(exc).__name__)
         return None
     _note_fuels(ctx, r)
+    return _keep_totals(ctx, r)
+
+
+def _keep_totals(ctx: Context, r: dict[str, Any]) -> _Totals:
     duplicates: dict[str, set[str]] = {}
     for key, flags in data_quality_checks.flags_by_record(r.get("quality_checks") or []).items():
         for flag in flags:
             if not flag.get("resolved"):  # a possible duplicate, or an overlap nobody has decided
                 duplicates.setdefault(key, set()).add(flag["other_record_key"])
-    ctx.read["totals"] = _Totals(
+    held = ctx.read["totals"] = _Totals(
         {str(ln.get("key")) for ln in r.get("calculation_lines") or []
          if ln.get("excluded_from_boundary") or ln.get("locked")},
         {(str(x.get("document_id")), str(x.get("record"))) for x in r.get("excluded") or []}, duplicates)
-    return await _totals(ctx, db)
+    return held
 
 
 def _record_standing(doc: Any, position: int, record: Any, aside: bool, totals: _Totals) -> str:
@@ -412,10 +417,20 @@ async def list_documents(ctx: Context, db: AsyncSession, args: ToolArgs, refs: C
 
     listed = await documents_api.list_documents(ctx.engagement_id, user=ctx.user, db=db)
     items = [d for d in listed["items"] if isinstance(d, dict)]
-    if args.status:
+    try:
+        loaded = await _loaded(ctx, db)
+        totals = await _totals(ctx, db)
+    except Exception as exc:  # noqa: BLE001 - the list of documents is never lost for want of their values
+        logger.warning("ask_sustentra: document values not read (%s)", type(exc).__name__)
+        loaded, totals = None, None
+    read = {d.document_id: d for d in [*loaded.docs, *loaded.aside]} if loaded else {}
+    if args.status.strip().lower() == "not_accepted":
+        items = [d for d in items if _review_of(read.get(str(d.get("document_id")))) != "accepted"]
+    elif args.status:
         keep = _STATUS_FILTERS.get(args.status.strip().lower())
         if keep is None:
-            return {"error": f"Unknown status '{clip(args.status, 40)}'. Use one of: {', '.join(_STATUS_FILTERS)}."}
+            names = ", ".join([*_STATUS_FILTERS, "not_accepted"])
+            return {"error": f"Unknown status '{clip(args.status, 40)}'. Use one of: {names}."}
         items = [d for d in items if keep(d)]
     words = [w for w in args.query.casefold().split() if w]
     if words:
@@ -424,14 +439,114 @@ async def list_documents(ctx: Context, db: AsyncSession, args: ToolArgs, refs: C
     shown, more = _rows(items)
     out = []
     for d in shown:
+        doc = read.get(str(d["document_id"]))
         ref = f"doc:{d['document_id']}"
         refs.append(Ref(ref, "document", clip(d.get("file_name"), 120) or "Document", document_id=str(d["document_id"])))
         out.append({"ref": ref, **_pick(d, ("file_name", "document_type", "processing_status", "read_outcome",
                                              "uploaded_by", "uploaded_at")),
                     "halted": bool(d.get("halted")), "partly_read": bool(d.get("partly_read")),
                     "set_aside": d.get("set_aside"), **({"halt_reason": clip(d.get("halt_reason"), 200)}
-                                                        if d.get("halted") else {})})
-    return {"count": len(items), "documents": out, **({"more": more} if more else {})}
+                                                        if d.get("halted") else {}),
+                    **({"review": _review_of(doc)} if loaded else {}),
+                    **({"quantities": held} if (held := _quantities(ctx, doc, loaded, totals, refs)) else {})})
+    result = {"count": len(items), "documents": out, **({"more": more} if more else {})}
+    if len(ask.dump(result)) > ask.MAX_RECALCULATION_CHARS:  # very many documents: every name stays, not the figures
+        result["documents"] = [{k: v for k, v in d.items() if k != "quantities"} for d in out]
+        result["quantities_not_shown"] = "too many documents: narrow with query (a file name or facility)"
+    return result
+
+
+_QUANTITIES = ("activity_quantity", "refrigerant_added", "refrigerant_recovered")
+
+
+def _review_of(doc: Any) -> str:
+    from backend.app.services.reviewed_evidence import REVIEWED
+
+    states = [f.status for r in (doc.records if doc else []) for f in r.fields.values() if f.status != "rejected"]
+    if not states:
+        return "no values read"
+    done = sum(state in REVIEWED for state in states)
+    return "accepted" if done == len(states) else "not accepted" if not done else "partly accepted"
+
+
+def _quantities(ctx: Context, doc: Any, loaded: Any, totals: _Totals | None, refs: Collector) -> list[dict[str, Any]]:
+    """What one document holds, as printed: its quantities per facility and unit, accepted or not, and the totals a
+    company statement or workbook states. Records of one kind are added up here, exactly."""
+
+    from backend.app.services.engagement_recalculation_service import record_key_of
+    from backend.app.services.reviewed_evidence import REVIEWED
+
+    if doc is None:
+        return []
+    ref = f"doc:{doc.document_id}"
+    name = clip(doc.document.get("file_name"), 120) or "Document"
+    summary = doc.canonical_type_id in cl.SUMMARY_TYPES
+    groups: dict[tuple[str, str, str, str, str], list[tuple[Decimal, Any, int, dict[str, Any]]]] = {}
+    for position, record in enumerate(doc.records):
+        standing = "unknown" if totals is None else _record_standing(doc, position, record, doc in loaded.aside, totals)
+        site = _site_of(ctx, doc.facility_ids[position] if position < len(doc.facility_ids) else None)
+        kind = record.fields.get("refrigerant_type") or record.fields.get("fuel_type")
+        unit_field = record.fields.get("activity_unit")
+        for key, item in record.fields.items():
+            if item.status == "rejected" or not (key in _QUANTITIES or (summary and key.endswith("_total"))):
+                continue
+            accepted = item.status in REVIEWED
+            number = _number_of(item.value if accepted else item.extracted)
+            unit = item.unit or (str(unit_field.value or unit_field.extracted or "") if unit_field else "")
+            if number is None or not unit:
+                continue
+            what = str((kind.value or kind.extracted or "") if kind else "")
+            when = {k: str(v) for k in ("service_period_start", "service_period_end", "service_date",
+                                        "transaction_date")
+                    if (f := record.fields.get(k)) and (v := f.value if f.status in REVIEWED else f.extracted)}
+            group = (key, site, unit, what, standing if accepted else f"{standing}, not accepted")
+            groups.setdefault(group, []).append((number, record, position, when))
+    out = []
+    for (key, site, unit, what, state), rows in groups.items():
+        standing, _, waiting = state.partition(", ")
+        total = sum((r[0] for r in rows), Decimal(0))
+        starts = [d for r in rows for k, d in r[3].items() if k != "service_period_end"]
+        ends = [d for r in rows for k, d in r[3].items() if k != "service_period_start"]
+        period = {"service_period_start": min(starts), "service_period_end": max(ends)} if starts and ends else {}
+        keys = frozenset(record_key_of(x) for _, record, _, _ in rows for x in (record.parts or [record]))
+        flagged = frozenset().union(*((totals.duplicates.get(k, set()) for k in keys) if totals else ()))
+        lines = sorted({slot.target for slot in doc.slots for _, _, i, _ in rows if i in slot.records}
+                       - cl.FIXED_TARGETS)
+        where = {**({"on_line": lines} if lines else {}), **({"site": site} if site else {}), **period}
+        covers = frozenset().union(*(bill("", doc.document_id, f"r:{r.record_index}") for _, r, _, _ in rows))
+        pending = frozenset(f"{doc.document_id}:{r.record_index}" for _, r, _, _ in rows) if waiting else frozenset()
+        about = ask_claims.row_tags(where)
+        identity: dict[str, Any] = {"measure": "activity" if key == "activity_quantity" else f"field:{key}",
+                                    "covers": covers}
+        if key.endswith("_total"):  # a company's own total: the reported side of that comparison
+            identity = {"measure": "co2e", "side": "reported", "covers": _covers_of_total(key)}
+            about |= ask_claims.tags_of_ref(f"calc:{key}")
+            unit = "t CO2e" if unit.casefold() == "tco2e" else unit
+        label = f"{name}, {_field_label(key)}" + (f", {site}" if site else "") + (f", {what}" if what else "")
+        figure = f"quantity|{key}|{site}|{what}|{state}".replace(";", ",")
+        _figure(refs, ref, figure, total, unit, label, standing=standing, records=keys, duplicates=flagged,
+                about=about, pending=pending, **identity)
+        stated = key.endswith("_total")
+        out.append({"ref": ref, "figure": f"{ref}|{figure}", "field": _field_label(key),
+                    "reported" if stated else "quantity": quantity(float(total)), "unit": unit,
+                    **({"total_of": key} if stated else {}), **({"on_line": lines} if lines else {}),
+                    **({"site": site} if site else {}), **({"of": what} if what else {}),
+                    **period, "accepted": not waiting,
+                    **({"records": len(rows)} if len(rows) > 1 else {}),
+                    **({"in_totals": _STANDING[standing]} if standing in _STANDING else {})})
+    return out
+
+
+def _covers_of_total(key: str) -> frozenset[tuple[str, ...]]:
+    return emissions("2" if key.startswith("scope2") else "3" if key.startswith("scope3") else "1")
+
+
+def _number_of(value: Any) -> Decimal | None:
+    try:
+        number = Decimal(str(value).replace(",", "").strip())
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None
 
 
 def _ai_check(item: Any) -> dict[str, Any]:
@@ -892,7 +1007,31 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
 
     r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
     _note_fuels(ctx, r)
-    return await asyncio.to_thread(_recalculation, r, args, refs, partial(_site_of, ctx))  # a large engagement: off the event loop
+    out = await asyncio.to_thread(_recalculation, r, args, refs, partial(_site_of, ctx))  # a large engagement: off the event loop
+    if not args.query.strip():  # beside the totals: what the company's own documents state, accepted or not
+        try:
+            stated = await _stated(ctx, db, r, refs)
+        except Exception as exc:  # noqa: BLE001 - the totals are never lost for want of this
+            logger.warning("ask_sustentra: stated totals not read (%s)", type(exc).__name__)
+            stated = []
+        if stated:
+            out["company_documents_state"] = stated
+    return out
+
+
+async def _stated(ctx: Context, db: AsyncSession, r: dict[str, Any], refs: Collector) -> list[dict[str, Any]]:
+    loaded = await _loaded(ctx, db)
+    totals = _keep_totals(ctx, r)
+    out = []
+    for doc in loaded.docs:
+        if doc.canonical_type_id not in cl.SUMMARY_TYPES:
+            continue
+        found = [q for q in _quantities(ctx, doc, loaded, totals, refs) if "total_of" in q]
+        if found:
+            name = clip(doc.document.get("file_name"), 120) or "Document"
+            refs.append(Ref(f"doc:{doc.document_id}", "document", name, document_id=doc.document_id))
+            out.append({"ref": f"doc:{doc.document_id}", "file_name": name, "totals": found})
+    return out
 
 
 def _recalculation(r: dict[str, Any], args: ToolArgs, refs: Collector,
@@ -1274,14 +1413,48 @@ def _refusal(operation: str, figures: list[Figure]) -> str | None:
     return None
 
 
+def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
+    """A quantity in another unit of the same kind (therms to MMBtu, pounds to kg): one looked-up figure, or a quantity
+    the auditor typed in the question, never any other number."""
+
+    given, _, target = values.partition(";")
+    name = _named_figure(given.strip().strip("[]"), evidence)
+    held = evidence.figures.get(name)
+    if held is not None:
+        number, unit = held.value, held.unit
+    else:
+        parts = given.strip().split(None, 1)
+        found = _number_of(parts[0]) if parts else None
+        if found is None or len(parts) != 2 or found not in evidence.asked:
+            return {"error": "Give a figure's name, or a quantity and unit from the question, then ; and the new unit."}
+        number, unit = found, parts[1]
+    source, goal = fuel_units.unit_named(unit, True), fuel_units.unit_named(target.strip(), True)
+    try:
+        if not source or not goal:
+            raise fuel_units.UnitError("unknown unit")
+        out = fuel_units.convert(number, source, goal)
+    except fuel_units.UnitError:
+        return {"error": "These two units cannot be converted into one another without a heating value or a density."}
+    ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"
+    evidence.add_ref(Ref(ref, "calculation", clip(f"Conversion: {unit} to {target.strip()}", 120)))
+    shown = quantity(out)
+    identity: dict[str, Any] = {} if held is None else {"about": held.about, "pending": held.pending}
+    evidence.figures[f"{ref}|result"] = Figure(Decimal(str(out)), target.strip(), "Conversion", **identity)
+    return {"ref": ref, "operation": "convert", "from": {"quantity": quantity(float(number)), "unit": unit},
+            "result": shown, "unit": target.strip(),
+            **({"missing": ["the value is not accepted yet"]} if held is not None and held.pending else {})}
+
+
 def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
     """A sum, difference or share of figures the lookups of this question returned, never of typed numbers. What may
     not be combined is refused (``_refusal``); incomplete inputs are named, and the answer says so."""
 
     operation = args.operation.strip().lower()
+    if operation == "convert":
+        return _convert(args.values, evidence)
     names = [_named_figure(n.strip().strip("[]"), evidence) for n in args.values.split(";") if n.strip()]
     if operation not in ("sum", "difference", "share"):
-        return {"error": "operation must be sum, difference or share."}
+        return {"error": "operation must be sum, difference, share or convert."}
     if (len(names) < 2 if operation == "sum" else len(names) != 2) or len(set(names)) != len(names):
         return {"error": "Give two different figures (a sum may take more), separated by ;."}
     unknown = [n for n in names if n not in evidence.figures]
@@ -1359,6 +1532,23 @@ TOOLS: dict[str, Tool] = {
 }
 assert set(TOOLS) | {"calculate"} == set(ask.TOOL_NAMES)  # calculate reads the question's evidence, not the engagement
 
+_LONG = re.compile(r"-?\d+\.\d{5,}")
+
+
+def _as_screens_show(node: Any) -> Any:
+    """A number nobody rounded on the way here (376.45074111638286), rounded as a quantity is on the screens."""
+
+    if isinstance(node, dict):
+        return {k: _as_screens_show(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_as_screens_show(v) for v in node]
+    if isinstance(node, float) and _LONG.fullmatch(repr(node)):
+        return quantity(node)
+    if isinstance(node, str) and _LONG.fullmatch(node):
+        return str(quantity(float(node)))
+    return node
+
+
 # read for every question, before the model is asked: what Methodology review leaves out
 STANDING = (ToolCall(tool="get_methodology", arguments=ToolArgs.model_validate({"field": "exclusions"})),)
 FAILED = "This lookup failed, so its data is not available. Say what could not be read; do not guess."
@@ -1388,8 +1578,10 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
             logger.warning("ask_sustentra: lookup %s failed (%s)", call.tool, type(exc).__name__)
             refs.clear()
             result = {"error": FAILED}
+    result = _as_screens_show(result)
     years = {Decimal(m[1]) for m in _ISO.finditer(ask.dump(result))}  # an answer may name the year of a date shown
-    limit = ask.MAX_RECALCULATION_CHARS if call.tool == "get_recalculation" else ask.MAX_TOOL_CHARS
+    wide = call.tool in ("get_recalculation", "list_documents")  # lines and document names are never cut short
+    limit = ask.MAX_RECALCULATION_CHARS if wide else ask.MAX_TOOL_CHARS
     text, _cut = ask.fit(shown_dates(result), limit)
     for ref in refs:
         if ref.ref in text:  # a source the cut dropped cannot be cited

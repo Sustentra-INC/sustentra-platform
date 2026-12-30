@@ -80,9 +80,13 @@ _JARGON = re.compile(r"\b(?:lookups?|truncated|evidence tree|stored methodology|
 TOOL_HELP: dict[str, tuple[str, str]] = {
     "get_engagement": ("The engagement: client, reporting period, status, facilities, client contacts (id and name), "
                        "assurance settings.", "none"),
-    "list_documents": ("The documents held: file name, type, read state, whether set aside, who uploaded.",
+    "list_documents": ("The documents held: file name, type, read state, whether set aside, who uploaded, whether "
+                       "its values are accepted (review), and its quantities per facility as printed (usage, "
+                       "refrigerant, a company's stated totals), each with a figure name for calculate. Use it for "
+                       "how much one facility used, which documents are not accepted, and what the company stated; "
+                       "name the documents you added up and say what is not covered.",
                        "query (words in the file name or type), status (one of: read, not_read, halted, set_aside, "
-                       "partly_read)"),
+                       "partly_read, not_accepted)"),
     "get_document_values": ("The values read from ONE document: field, value, unit, review state, page or cell.",
                             "document_id (from list_documents; required)"),
     "get_evidence_tree": ("The Supporting documents page: each calculation line with its documents, and what is "
@@ -107,12 +111,13 @@ TOOL_HELP: dict[str, tuple[str, str]] = {
     "get_attention": ("What needs someone's attention now: the Dashboard's own list, in its order (documents that cannot "
                       "be read, documents that need a type or facility, values to review, requests and so on).", "none"),
     "get_glossary": ("The app's Glossary: its terms and what each means.", "none"),
-    "calculate": ("A sum, difference or share worked out from figures already returned by lookups of this question. "
+    "calculate": ("A sum, difference, share or unit conversion worked out from figures already returned by lookups of this question. "
                   "Never do arithmetic yourself. A figure is named by its ref and its key, joined with |: "
                   "calc:scope1|total_co2e_t, calc:scope1_total|reported, line:KEY|total_co2e_t, line:KEY|activity_total, "
                   "doc:ID#p1|Field label|record number, doc:ID#p1|quantity|service_period_start (a date as shown).",
-                  "operation (sum, difference: first minus second, share: first as a percentage of second), values (the "
-                  "figure names, separated by ;)"),
+                  "operation (sum, difference: first minus second, share: first as a percentage of second, convert), "
+                  "values (the figure names, separated by ;. For convert: a figure name, or a quantity and unit from "
+                  "the question such as 43067 therm, then ; and the unit wanted)"),
 }
 
 
@@ -267,6 +272,7 @@ class Evidence:
     shown: set[tuple[Decimal, int]] = field(default_factory=set)  # rounded for a screen: only exactly as shown
     excluded: dict[str, str] = field(default_factory=dict)  # Methodology exclusions: ref -> the text that names them
     figures: dict[str, Figure] = field(default_factory=dict)  # by "ref|key", what calculate may use
+    asked: set[Decimal] = field(default_factory=set)  # the numbers typed in the question: calculate may convert one
     incomplete: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)  # result ref -> (figure, gaps)
     facts: list[ask_claims.Fact] = field(default_factory=list)  # each figure with its unit, labels and source
     compared: dict[str, ask_claims.Difference] = field(default_factory=dict)  # the differences calculate worked out
@@ -524,7 +530,8 @@ def system_prompt() -> str:
         "answer empty. The server has it answered separately, so do not answer it yourself. If it needs this "
         "engagement's data, general is false. A question on any other subject is declined (answerable false, general "
         "false).",
-        "- Sums, differences and shares: ask calculate and state its result, citing its ref. Never work one out.",
+        "- Sums, differences, shares and unit conversions: ask calculate and state its result, citing its ref. Never "
+        "work one out. A unit conversion is not a general question: ask calculate (convert).",
         "- Look things up before answering anything about this engagement. Never answer from memory, and never invent "
         "a figure, a document, a facility, a request or a status. If the lookups do not answer the question, set "
         "answerable to false and say, in one or two short sentences with no refs and no figures, that the data does "
@@ -844,7 +851,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
     used; neither loses the calls already made (the route records each as it returns)."""
 
     system = system_prompt()
-    evidence = Evidence()
+    evidence = Evidence(asked=numbers_in(question))
     done: list[tuple[ToolCall, str]] = []
     used: list[str] = []
     for first in standing:  # read for every question before the model is asked (the Methodology exclusions)
