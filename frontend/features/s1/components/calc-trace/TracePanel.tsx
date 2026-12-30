@@ -60,8 +60,11 @@ export function OperandValue({
   text: worded,
   empty: blank,
   repeated,
+  printed,
 }: {
   operand: TraceOperand;
+  /** As `InputActions`. */
+  printed?: { value: number; unit: string; unitId: string };
   /** The value in the panel's own words ("therms → mmBtu · × 0.1"), instead of its number and unit. */
   text?: string;
   /** The same input is drawn again (the share, once per gas): its "Edited" mark and its note are on the first only. */
@@ -107,7 +110,7 @@ export function OperandValue({
   return (
     <>
       {side === "recomputed" && input?.recomputed ? (
-        <InputActions input={input} onOpenDocument={onOpenDocument} repeated={repeated}>{value}</InputActions>
+        <InputActions input={input} onOpenDocument={onOpenDocument} repeated={repeated} printed={printed}>{value}</InputActions>
       ) : companyRegion ? (
         <InputActions input={companyRegion} forSide="company" onOpenDocument={onOpenDocument}>{value}</InputActions>
       ) : (

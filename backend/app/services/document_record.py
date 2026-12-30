@@ -33,6 +33,8 @@ from typing import Any
 from uuid import uuid4
 
 from backend.app.domain import fuel_units
+from backend.app.services import printed_total
+from backend.app.services import printed_values as pv
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
     ADDED_ROW,
@@ -173,9 +175,25 @@ def category_fields(category_key: str) -> dict[str, Any]:
             "add_a_value": options, "reference_labels": list(REFERENCE_LABELS)}
 
 
+def unit_words(canonical_type_id: str) -> dict[str, Any]:
+    """The units a quantity can be in (``unreadable_unit``) and the two halves of a heat content's, each in its
+    standard spelling with the other ways it is written, for the page to offer as one is typed (PRO-161). A spelling that
+    can be another unit ("LT", a bare "ton") is not among them: it stays as it was typed."""
+
+    words = [(unit, {"unit": pv.UNIT_WORDS[unit], "names": names}) for unit, names in fuel_units.names(certain=True).items()]
+    of = {unit: fuel_units.dimension_of(unit) for unit, _ in words}
+    return {
+        "quantity": [w for u, w in words if canonical_type_id != ELECTRICITY or u in ("kWh", "MWh")],
+        "heat_content": {"energy": [w for u, w in words if of[u] == fuel_units.ENERGY],
+                         "per": [w for u, w in words if of[u] in HEAT_PER]}}
+
+
 def fields_of(canonical_type_id: str) -> dict[str, Any]:
     config = TYPES[canonical_type_id]
-    return {**category_fields(config["category"]), "level2": config["level2"]}
+    return {**category_fields(config["category"]), "level2": config["level2"], "units": unit_words(canonical_type_id)}
+
+
+HEAT_PER = (fuel_units.GAS_VOLUME, fuel_units.LIQUID_VOLUME, fuel_units.MASS)
 
 
 class RecordInvalid(ValueError):
@@ -471,6 +489,65 @@ def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
             merged[name] = found[0]
             further += [(name, str(value)) for value, _unit in found[1:]]
     return merged, places, further, True
+
+
+def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], canonical_type_id: str) -> tuple[
+        list[tuple[str, pv.Printed]], list[dict[str, Any]]]:
+    """(what the document prints for the record's stored figures, the totals its table prints), PRO-161. Shown only: the
+    record keeps its figures as they are stored.
+
+    The first is (``quantity`` or ``heat_content``, the pair) for each quantity of a record and for their sum: a total of
+    months in therms is stored in MMBtu and reads "43,067" therms. The second has one for each quantity whose figures are
+    one column with a total under it: ``quantity`` or ``quantity_second``, the total's ``number`` and ``place``, the
+    ``sum`` of the figures as printed, their ``unit``, and whether the two are the same (``matches``). Where they are not,
+    it is there only when the figures as they were read were not that total either and none was rejected."""
+
+    found = pv.of_items(items)
+    values = [("heat_content" if i.get("field_name") == pv.HEAT else "quantity", found[id(i)]) for i in items if id(i) in found]
+    records, _loose = records_of(items)
+    if len(records) < 2:
+        return values, []
+    resolved_of = {id(i): r for i, r in zip(items, resolve_decisions(items, decisions))}
+    swapped, turned_down = counting_quantities(canonical_type_id, items, decisions)
+    usage = []
+    for record in records:
+        if record[0].get("record_index") in turned_down or not any(i.get("field_name") == pv.QUANTITY for i in record):
+            continue
+        stand = standing(record, [resolved_of[id(i)] for i in record])
+        usage.append((record, _other_quantity_first(stand) if record[0].get("record_index") in swapped else stand))
+    sums: list[tuple[str, pv.Printed]] = []
+    printed: list[dict[str, Any]] = []
+    for slot, name in (("quantity", pv.QUANTITY), ("quantity_second", ALTERNATE_FIELD)):
+        figures: list[pv.Figure] = []
+        columns: set[str] = set()
+        for record, stand in usage:
+            value, unit = stand.get(name, (None, None))
+            if _blank(unit) and name == pv.QUANTITY:
+                unit = stand.get("activity_unit", (None, None))[0]
+            number = _number(value)
+            read = next((i for i in record if i.get("field_name") in (pv.QUANTITY, ALTERNATE_FIELD)
+                         and pv.same(i.get("normalized_value"), number)
+                         and (_blank(i.get("unit")) or str(i.get("unit")) == str(unit))), None)
+            turned = record[0].get("record_index") in swapped  # a figure a person changed stands where the read's was
+            columns.add(str(read.get("field_name")) if read is not None else name if not turned else
+                        ALTERNATE_FIELD if name == pv.QUANTITY else pv.QUANTITY)
+            figures.append(pv.Figure(number, unit, None if read is None else found.get(id(read)),
+                                     None if read is None else pv.number_of(read.get("raw_value"))))
+        number, unit = _total([s for _, s in usage], name, "activity_unit" if name == pv.QUANTITY else None)
+        if (pair := pv.total(figures, number, unit)) is not None:
+            sums.append(("quantity", pair))
+        note = next((place for record in records for i in record if columns == {i.get("field_name")}
+                     and isinstance(place := (i.get("source_reference") or {}).get(printed_total.KEY), dict)), None)
+        added = pv.summed(figures) if note is not None and len(figures) > 1 else None
+        theirs = pv.number_of(note.get("number")) if note is not None else None
+        if note is not None and added is not None and theirs is not None:
+            parts = [*(f.amount for f in figures), theirs]
+            matches = abs(theirs - added[0]) <= printed_total.rounding([p for p in parts if p is not None])
+            every = sum(1 for i in items if columns == {i.get("field_name")} and i.get("normalized_value") is not None)
+            if matches or (note.get(printed_total.DIFFERS) and len(figures) == every):
+                printed.append({"field": slot, "number": pv.plain(theirs), "sum": pv.plain(added[0]), "unit": added[1], "matches": matches,
+                                "place": {k: v for k, v in note.items() if k not in ("number", printed_total.DIFFERS)}})
+    return [*sums, *values], printed  # a sum first: it can be the same figure as one record's
 
 
 def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]],

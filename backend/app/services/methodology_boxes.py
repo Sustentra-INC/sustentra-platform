@@ -25,6 +25,7 @@ what changed in plain words: ``label``, ``from_text`` and ``to_text``, and who a
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -38,6 +39,7 @@ from backend.app.services import methodology_issues, review_field, workpaper_ite
 from backend.app.services.request_service import Actor, stamp
 
 BOX_ACCEPTED_EVENT = "methodology_box_accepted"
+BOX_UNDONE_EVENT = "methodology_box_accept_undone"
 NOT_SHOWN, ALREADY_DECIDED, NOTHING_TO_ACCEPT = "not_shown", "already_decided", "nothing_to_accept"
 CANNOT_ACCEPT, HISTORY_FULL = "cannot_accept", "history_full"
 BOX_HAS_OPEN_ISSUES = "box_has_open_issues"
@@ -171,6 +173,61 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
             continue
         accepted.append((field_id, updated))
     return accepted, skipped
+
+
+# --- undo accept ----------------------------------------------------------------------------------------------------
+
+def version(box: str, stored: Mapping[str, Mapping[str, Any]], settings: Mapping[str, Any] | None) -> str:
+    """What the box's page shows of its decisions, as a fingerprint: Undo accept is refused when it has moved. The
+    Organizational boundary box also holds the facility list and its Accept."""
+
+    held: dict[str, Any] = {i: stored[i]["decision"] for i in field_ids_of(box, stored) if (stored.get(i) or {}).get("decision")}
+    if box == "boundary":
+        held["facility list"] = [(settings or {}).get(k) for k in ("facilities", "facilityShares")]
+    return hashlib.sha256(json.dumps(held, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _accepted_at(record: Mapping[str, Any]) -> str:
+    """When this accepted field was last accepted. A Revert back to an accepted decision keeps the time of that Accept."""
+
+    for event in reversed(record.get("history") or []):
+        if event.get("action") == "accept":
+            return str(event.get("at") or "")
+    return str((record.get("decision") or {}).get("at") or "")
+
+
+def _before_accept(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The record as it was before its Accept: the value stays, the decision goes back. No event is written on the
+    field: the box's one event says it (``BOX_UNDONE_EVENT``)."""
+
+    out = copy.deepcopy(dict(record))
+    decision = out["decision"]
+    if decision.get("edited"):  # an edited value was accepted: it is edited and waiting again
+        earlier = out.get("value_history") or []
+        if earlier and earlier[-1].get("status") == review_field.EDITED:
+            out["decision"] = earlier.pop()
+            if not earlier:
+                out.pop("value_history", None)
+        else:  # the edit was too large to keep
+            out["decision"] = {**{k: v for k, v in decision.items() if k != "edited"}, "status": review_field.EDITED}
+    elif out.get("suggestion"):
+        out["decision"] = None
+    else:
+        out["decision"] = {**decision, "status": review_field.PENDING}
+    return out
+
+
+def plan_undo(box: str, stored: Mapping[str, Mapping[str, Any]], list_accepted_at: str | None,
+              ) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
+    """What Undo accept takes back, without touching anything: the fields of the box's latest Accept (each as it was
+    before it, in field-id order) and whether the facility list's Accept is part of it. ``list_accepted_at``: when the
+    facility list's Accept in force was made, None when the box has none."""
+
+    accepted = {i: stored[i] for i in sorted(field_ids_of(box, stored))
+                if not rules.is_entity_row(i) and i in stored and rules.status_of(stored[i]) == review_field.ACCEPTED}
+    latest = max([*(_accepted_at(r) for r in accepted.values()), list_accepted_at or ""], default="")
+    return ([(i, _before_accept(r)) for i, r in accepted.items() if _accepted_at(r) == latest],
+            list_accepted_at is not None and list_accepted_at == latest)
 
 
 # --- history --------------------------------------------------------------------------------------------------------
@@ -315,20 +372,23 @@ def box_entries(rows: list[Mapping[str, Any]], box: str) -> list[dict[str, Any]]
         email = str(row.get("actor_email") or "")
         by = {"name": str(row.get("actor_name") or email), "login": email}
         ids = [i for i in meta.get("field_ids") or [] if isinstance(i, str)]
-        out.append({"scope": "box", "at": at, "by": by, "box": box, "action": "accept_box", "count": count,
-                    "field_ids": ids, "label": rules.BOX_LABELS.get(box, box),
-                    "text": f"Accepted {count} item{'' if count == 1 else 's'} in '{rules.BOX_LABELS.get(box, box)}'"})
+        undone = row.get("event_type") == BOX_UNDONE_EVENT
+        out.append({"scope": "box", "at": at, "by": by, "box": box, "action": "undo_accept_box" if undone else "accept_box",
+                    "count": count, "field_ids": ids, "label": rules.BOX_LABELS.get(box, box),
+                    "text": f"{'Undo accept on' if undone else 'Accepted'} {count} item{'' if count == 1 else 's'} in "
+                            f"'{rules.BOX_LABELS.get(box, box)}'"})
     return out
 
 
 async def box_events(db: AsyncSession, engagement: Mapping[str, Any], box: str, limit: int) -> list[dict[str, Any]]:
-    """The box's own events from the audit log (ids only): a whole-box Accept with who and when. Newest first."""
+    """The box's own events from the audit log (ids only): a whole-box Accept, or its undo, with who and when. Newest
+    first."""
 
     statement = text("""
-        SELECT a.created_at, a.metadata, u.email AS actor_email,
+        SELECT a.event_type, a.created_at, a.metadata, u.email AS actor_email,
                NULLIF(trim(COALESCE(u.full_name, concat_ws(' ', u.first_name, u.last_name))), '') AS actor_name
           FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id
-         WHERE a.engagement_id = :eid AND a.org_id = :org AND a.event_type = :event AND (
+         WHERE a.engagement_id = :eid AND a.org_id = :org AND a.event_type IN (:event, :undone) AND (
                  a.metadata ->> 'box' = :box
                  OR (a.metadata ->> 'box' = :legacy AND CAST(:prefix AS text) <> '' AND EXISTS (
                        SELECT 1 FROM jsonb_array_elements_text(COALESCE(a.metadata::jsonb -> 'field_ids', '[]'::jsonb)) AS f(id)
@@ -339,6 +399,7 @@ async def box_events(db: AsyncSession, engagement: Mapping[str, Any], box: str, 
     # the old combined ``factors`` box's Accepts are read into the Scope 1 / Scope 2 box (``box_entries`` sorts them)
     legacy = rules.LEGACY_BOX if box in rules.LEGACY_BOX_ROW_PREFIX else box
     result = await db.execute(statement, {"eid": engagement["id"], "org": engagement["org_id"], "event": BOX_ACCEPTED_EVENT,
+                                          "undone": BOX_UNDONE_EVENT,
                                           "box": box, "legacy": legacy,
                                           "prefix": rules.LEGACY_BOX_ROW_PREFIX.get(box, ""), "limit": limit})
     return box_entries([dict(r) for r in result.mappings()], box)

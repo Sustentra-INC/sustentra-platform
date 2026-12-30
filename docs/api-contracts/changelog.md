@@ -3,6 +3,7 @@
 ## A table's own total row is never usage (29 Dec 2026, PRO-137)
 
 - A usage table's last row labelled "Sum" counted as one more month (21,727 therms read as 43,454). Two kinds of row are now left out: one that adds up two or more rows above it and holds only a total label (its first words, not repeated down its column) and figures; and, as before, a last row with no date, meter or word at all.
+- The row is left out only when its figure is that sum within printed rounding, the same allowance the highlighted printed total (PRO-161) uses. That highlight now also points at a last row labelled "Sum" or with no words, so what is left out is what is highlighted.
 - A row naming its own meter, site, class or anything else is never left out. Words like "Annual" or "Combined" under a column of names are not taken for a total. A row that still looks like a total is kept and flagged `possible_summary_or_continuation` ("possible summary line").
 - Sustentra's AI: a record it alone read with no period and no site, equal to the sum of every dated record, whose every line is bare or labelled as a total, is left out as the document's printed total.
 - `waiting_from_total` leaves out rows rejected before the Accept or since.
@@ -21,6 +22,28 @@ No migration and no new route. One new flag code, `found_on_second_read`, one ne
 - An accepted total also stays when a later read finds by its second reading some of the values the total was built from, all unchanged. With more than 8 such rows, only all of them, or all with a figure, are tried.
 - The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
+
+## 2026-12-29: Undo accept on a Methodology box (PRO-159)
+
+No migration, no AI call, no calculation change.
+
+- New `POST .../methodology-review/boxes/{box}/undo-accept` `{ version }`; `GET .../methodology-review` adds `boxes[].version`.
+- `POST .../boxes/boundary/accept` takes an optional `{ signature, facilities }` and then accepts the facility list too; the response adds `facility_shares` and `list_refused`.
+- `settings.facilityShares` keeps the Accept before it under `previous`, and under `changed` what it changed in the facility list, its saved edits, the accepted-list record and the recalculation inputs; Undo accept gives these back wherever nothing was saved since.
+- `GET .../methodology-review` adds `facility_shares.emptied`.
+- A factor field's `database_source_id` is replaced by `database_sources` (`[{ id, name }]`, every source the calculation reads the value as).
+- New audit event `methodology_box_accept_undone`.
+
+## The record and the calculation show quantities as the document prints them (PRO-161, 28 Dec 2026)
+
+No migration, no re-read, no new route. **No calculated figure changes, and no Accept is undone:** records are stored, accepted and calculated in the same units as before, and the printed number and unit are served beside them.
+
+- `GET …/record` (and every answer that returns the record): `printed`, `printed_totals` (a list, at most one for each quantity) and `fields.units` are new. See `supporting-documents.md`, "As the document prints it".
+- `POST …/record/accept` refuses nothing it accepted before: a heat content in "MMBtu" alone, or one the document prints no unit for, is accepted as it was.
+- `printed_unit` on an extracted item: now also on a converted `activity_quantity` and `heat_content` (`""` when the bill prints no unit for the heat content), not only `alternate_quantity`.
+- Line trace, stationary: `as_printed` is new; a Step 1 record or total, and the Step 2 factor, can be edited in the unit they are shown in. `calculation_lines[].step1.rows[].printed` (`{ quantity, unit }`) is new. See `verification.md`.
+- `printed_totals` of a document read before this are looked up in its stored text when the record is served: nothing is read again or written. One with no stored text shows its months as before.
+- Schedule: `accepted_values.rows[].activity_quantity[]` and `.other_values[]` have `printed` (`{ number, unit }`), only on a figure stored in another unit than the document prints.
 
 ## A site at 0 no longer empties its line (28 Dec 2026)
 

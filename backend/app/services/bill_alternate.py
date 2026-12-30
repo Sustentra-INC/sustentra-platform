@@ -150,9 +150,3 @@ def printed_unit(item: dict[str, Any]) -> str | None:
         if worked.unit == item.get("unit") and abs(worked.value - recorded) <= 1e-6 * max(abs(recorded), 1):
             return found.group(0)
     return None
-
-
-def with_printed_units(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The items as they are served: a converted second quantity with ``printed_unit``."""
-
-    return [{**item, "printed_unit": unit} if (unit := printed_unit(item)) else item for item in items]

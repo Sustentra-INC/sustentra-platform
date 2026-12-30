@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.services.calc_trace import cooling, electricity, fugitive, heat, mobile, purchased_gases
-from backend.app.services.calc_trace import decisions, panel_shape, stationary, stationary_heat, steam, two_parts
+from backend.app.services.calc_trace import as_printed, decisions, panel_shape, stationary, stationary_heat, steam, two_parts
 from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, Blocking, LineTrace, TraceResult
 
 log = logging.getLogger(__name__)
@@ -75,6 +75,7 @@ def _shaped(trace: LineTrace, line: dict[str, Any], context: dict[str, Any] | No
         stationary_heat.show_worked(trace, context or {}, decided)
         panel_shape.complete(trace, line)
         stationary_heat.show_waiting(trace, context or {})
+        as_printed.show(trace, line)
     except Exception as exc:  # noqa: BLE001 - a trace must never take a recalculation down
         log.warning("calculation panel shape failed: %s", type(exc).__name__)
 

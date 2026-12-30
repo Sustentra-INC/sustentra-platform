@@ -1,0 +1,1442 @@
+{
+"CT-S1-FUELQTY/Btu/accepted": {
+"all": "0dacbbf2b812fe1cc0c86be092ed41c22257586de948cf5808ef225bad62f612",
+"lines": [
+[
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+"0.002875194114"
+]
+]
+},
+"CT-S1-FUELQTY/Btu/bulk": {
+"all": "ef9a9c3becdd5b988c04b6d9de5f05f22c2cb74eed23771106d7b97b42852269",
+"lines": [
+[
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+"0.002875194114"
+]
+]
+},
+"CT-S1-FUELQTY/Btu/edited": {
+"all": "f109029fc45ecf5ed39d43b260a2705ae3d179caf347a9328413d1dd1dbeed2a",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "Btu"
+},
+{
+"quantity": "0.0542005",
+"unit": "MMBtu"
+},
+"0.00287883245725"
+]
+]
+},
+"CT-S1-FUELQTY/Btu/one_by_one": {
+"all": "ef9a9c3becdd5b988c04b6d9de5f05f22c2cb74eed23771106d7b97b42852269",
+"lines": [
+[
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+"0.002875194114"
+]
+]
+},
+"CT-S1-FUELQTY/Btu/one_record": {
+"all": "3bcbe854d17affcb8cff871daf4f0a1d681cad1d9a0aba9fa484d18716688c05",
+"lines": [
+[
+{
+"quantity": "0.043067",
+"unit": "MMBtu"
+},
+{
+"quantity": "0.043067",
+"unit": "MMBtu"
+},
+"0.0022874821715"
+]
+]
+},
+"CT-S1-FUELQTY/Btu/read_again": {
+"all": "0dacbbf2b812fe1cc0c86be092ed41c22257586de948cf5808ef225bad62f612",
+"lines": [
+[
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+{
+"quantity": "0.054132",
+"unit": "MMBtu"
+},
+"0.002875194114"
+]
+]
+},
+"CT-S1-FUELQTY/Dth/accepted": {
+"all": "d46506ad922d0b85da020110e345a08f87a510e39e17b6185cef86f8d1524db8",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/Dth/bulk": {
+"all": "c8b1140772abd5df5cf191e1a011b2e42a2eb0c36175f89b501c4f60d545eda4",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/Dth/edited": {
+"all": "ac15197b564d26149818cc898cda1dbdb0e76d8a67d4ab9b5a1500c0f7787485",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "Dth"
+},
+{
+"quantity": "54200.5",
+"unit": "MMBtu"
+},
+"2878.8324572500005"
+]
+]
+},
+"CT-S1-FUELQTY/Dth/one_by_one": {
+"all": "c8b1140772abd5df5cf191e1a011b2e42a2eb0c36175f89b501c4f60d545eda4",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/Dth/one_record": {
+"all": "8875497d4bae453c14cbe44f7bfe04e2e4eccd2f524c9708ca074e49e5cf6be3",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "43067.3",
+"unit": "MMBtu"
+},
+"2287.4981058500002"
+]
+]
+},
+"CT-S1-FUELQTY/Dth/read_again": {
+"all": "d46506ad922d0b85da020110e345a08f87a510e39e17b6185cef86f8d1524db8",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/GJ/accepted": {
+"all": "6837e42ebf85c6ce6ed12796eeb1bcba114e636fa6c7b321482e84ecc48276da",
+"lines": [
+[
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+"2725.1733082732653"
+]
+]
+},
+"CT-S1-FUELQTY/GJ/bulk": {
+"all": "12f094c603089464353d0b8383c6917041f38378d2182775709ce0591f11711e",
+"lines": [
+[
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+"2725.1733082732653"
+]
+]
+},
+"CT-S1-FUELQTY/GJ/edited": {
+"all": "a273b9de413868f428fc31732d688c6764f38ac58a33cc92b11677c3c7645bf5",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "GJ"
+},
+{
+"quantity": "51372.16182882015",
+"unit": "MMBtu"
+},
+"2728.6066894568676"
+]
+]
+},
+"CT-S1-FUELQTY/GJ/one_by_one": {
+"all": "12f094c603089464353d0b8383c6917041f38378d2182775709ce0591f11711e",
+"lines": [
+[
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+"2725.1733082732653"
+]
+]
+},
+"CT-S1-FUELQTY/GJ/one_record": {
+"all": "893f489c632c056deff5def5fab4c35760c3848aeabbaf438f62853332053ba7",
+"lines": [
+[
+{
+"quantity": "40819.924265",
+"unit": "MMBtu"
+},
+{
+"quantity": "40819.924265",
+"unit": "MMBtu"
+},
+"2168.1298673733427"
+]
+]
+},
+"CT-S1-FUELQTY/GJ/read_again": {
+"all": "6837e42ebf85c6ce6ed12796eeb1bcba114e636fa6c7b321482e84ecc48276da",
+"lines": [
+[
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+{
+"quantity": "51307.520701",
+"unit": "MMBtu"
+},
+"2725.1733082732653"
+]
+]
+},
+"CT-S1-FUELQTY/MMBtu/accepted": {
+"all": "d46506ad922d0b85da020110e345a08f87a510e39e17b6185cef86f8d1524db8",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/MMBtu/bulk": {
+"all": "c8b1140772abd5df5cf191e1a011b2e42a2eb0c36175f89b501c4f60d545eda4",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/MMBtu/edited": {
+"all": "6770519cb4aa9d67dc91e2f5bad7918b07556c9c4cd3223fcf31c10d388ccc3e",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "MMBtu"
+},
+{
+"quantity": "54200.5",
+"unit": "MMBtu"
+},
+"2878.8324572500005"
+]
+]
+},
+"CT-S1-FUELQTY/MMBtu/one_by_one": {
+"all": "c8b1140772abd5df5cf191e1a011b2e42a2eb0c36175f89b501c4f60d545eda4",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/MMBtu/one_record": {
+"all": "8875497d4bae453c14cbe44f7bfe04e2e4eccd2f524c9708ca074e49e5cf6be3",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "43067.3",
+"unit": "MMBtu"
+},
+"2287.4981058500002"
+]
+]
+},
+"CT-S1-FUELQTY/MMBtu/read_again": {
+"all": "d46506ad922d0b85da020110e345a08f87a510e39e17b6185cef86f8d1524db8",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+{
+"quantity": "54132.3",
+"unit": "MMBtu"
+},
+"2875.2100483500003"
+]
+]
+},
+"CT-S1-FUELQTY/MWh/accepted": {
+"all": "96df9bcaa0eff7feeb35c768b6bb58a90bfeed18f5f2f8579ba69624dd5d6baf",
+"lines": [
+[
+{
+"quantity": "184707.07452",
+"unit": "MMBtu"
+},
+{
+"quantity": "184707.07452",
+"unit": "MMBtu"
+},
+"9810.623909592541"
+]
+]
+},
+"CT-S1-FUELQTY/MWh/bulk": {
+"all": "16cacefbf94cbafb42c370a47c6e5b9d6f188020439b482f825493b3ec0b3990",
+"lines": [
+[
+{
+"quantity": "184707.07452000002",
+"unit": "MMBtu"
+},
+{
+"quantity": "184707.07452000002",
+"unit": "MMBtu"
+},
+"9810.623909592541"
+]
+]
+},
+"CT-S1-FUELQTY/MWh/edited": {
+"all": "9a6bb60a1da9942d226afbc69a2e1a043b9ff469d872db5e8ff0c0494655faf9",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "MWh"
+},
+{
+"quantity": "184939.7825794165",
+"unit": "MMBtu"
+},
+"9822.984081814418"
+]
+]
+},
+"CT-S1-FUELQTY/MWh/one_by_one": {
+"all": "16cacefbf94cbafb42c370a47c6e5b9d6f188020439b482f825493b3ec0b3990",
+"lines": [
+[
+{
+"quantity": "184707.07452000002",
+"unit": "MMBtu"
+},
+{
+"quantity": "184707.07452000002",
+"unit": "MMBtu"
+},
+"9810.623909592541"
+]
+]
+},
+"CT-S1-FUELQTY/MWh/one_record": {
+"all": "da9d51ec71c40933f1570b9cfc86c7f196729daf3ef3f591c754e927a3aa040f",
+"lines": [
+[
+{
+"quantity": "146951.727351",
+"unit": "MMBtu"
+},
+{
+"quantity": "146951.727351",
+"unit": "MMBtu"
+},
+"7805.26752238469"
+]
+]
+},
+"CT-S1-FUELQTY/MWh/read_again": {
+"all": "96df9bcaa0eff7feeb35c768b6bb58a90bfeed18f5f2f8579ba69624dd5d6baf",
+"lines": [
+[
+{
+"quantity": "184707.07452",
+"unit": "MMBtu"
+},
+{
+"quantity": "184707.07452",
+"unit": "MMBtu"
+},
+"9810.623909592541"
+]
+]
+},
+"CT-S1-FUELQTY/Mcf/accepted": {
+"all": "3abe56c07d0bcf109f1c3d018c7dc622d1d23d3009c24a74afbb77bd9bed1b98",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "Mcf"
+},
+{
+"quantity": "54132300.0",
+"unit": "scf"
+},
+"2949.9580934819996"
+]
+]
+},
+"CT-S1-FUELQTY/Mcf/bulk": {
+"all": "cd7d6cdbc822a47fb87274aeeab47af076680902508e92f71e8a6a70053eaccf",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "Mcf"
+},
+{
+"quantity": "54132300.0",
+"unit": "scf"
+},
+"2949.9580934819996"
+]
+]
+},
+"CT-S1-FUELQTY/Mcf/edited": {
+"all": "4304604493ec0b4a77ddb3c809dc0def50dff58b74a3dca925515016c1ebcc80",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "Mcf"
+},
+{
+"quantity": "54200500.0",
+"unit": "scf"
+},
+"2953.67467567"
+]
+]
+},
+"CT-S1-FUELQTY/Mcf/one_by_one": {
+"all": "cd7d6cdbc822a47fb87274aeeab47af076680902508e92f71e8a6a70053eaccf",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "Mcf"
+},
+{
+"quantity": "54132300.0",
+"unit": "scf"
+},
+"2949.9580934819996"
+]
+]
+},
+"CT-S1-FUELQTY/Mcf/one_record": {
+"all": "b59a772f101c9b9e0a321e15f82edc79464c368445550ca39c33d96d6d7420a1",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "Mcf"
+},
+{
+"quantity": "43067300.0",
+"unit": "scf"
+},
+"2346.9671563819998"
+]
+]
+},
+"CT-S1-FUELQTY/Mcf/read_again": {
+"all": "3abe56c07d0bcf109f1c3d018c7dc622d1d23d3009c24a74afbb77bd9bed1b98",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "Mcf"
+},
+{
+"quantity": "54132300.0",
+"unit": "scf"
+},
+"2949.9580934819996"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/accepted": {
+"all": "b990dc1fc8be532a65ecdf99beafd2a418032afccf1de5cfa25a7d6ffbf1e207",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/accepted/1.0370": {
+"all": "437390eb701b9b953a283242a9d6261323b47be6f3ca187b1ccf98455aac5089",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/bulk": {
+"all": "b73706200eca6709c7f4bc85e68d7b0bcd02a3c7d1789e24540f66ebd5e219b0",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/bulk/1.0370": {
+"all": "a0bcf2730c622ae13d8ed221bea4f2942ee1e98c714359ffa24b136b5fb92399",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/edited": {
+"all": "4be4d86901c29119cfb19e08ba2c010cb413dec7d292db0c725c5026c6fbad65",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "ccf"
+},
+{
+"quantity": "5420050.0",
+"unit": "scf"
+},
+"295.367467567"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/edited/1.0370": {
+"all": "a1842aa11ac32b1896ae3dcf01e743ba84946b98f93e19bc26bbaada30c3b70b",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "ccf"
+},
+{
+"quantity": "5420050.0",
+"unit": "scf"
+},
+"295.367467567"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/one_by_one": {
+"all": "b73706200eca6709c7f4bc85e68d7b0bcd02a3c7d1789e24540f66ebd5e219b0",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/one_by_one/1.0370": {
+"all": "a0bcf2730c622ae13d8ed221bea4f2942ee1e98c714359ffa24b136b5fb92399",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/one_record": {
+"all": "eb5907277af844678741e17c13a2fd781465f20c3fb1bbdbee123b957e32ce90",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "ccf"
+},
+{
+"quantity": "4306730.0",
+"unit": "scf"
+},
+"234.6967156382"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/one_record/1.0370": {
+"all": "4ba2f54b93cb0610f10c693cf2f344a11f8a0c9dac6ae94a055ddd3fdbdbfd0a",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "ccf"
+},
+{
+"quantity": "4306730.0",
+"unit": "scf"
+},
+"234.6967156382"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/read_again": {
+"all": "b990dc1fc8be532a65ecdf99beafd2a418032afccf1de5cfa25a7d6ffbf1e207",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/ccf/read_again/1.0370": {
+"all": "437390eb701b9b953a283242a9d6261323b47be6f3ca187b1ccf98455aac5089",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "ccf"
+},
+{
+"quantity": "5413230.0",
+"unit": "scf"
+},
+"294.9958093482"
+]
+]
+},
+"CT-S1-FUELQTY/kWh/accepted": {
+"all": "159793c305587bcb7297737b95cf6bb6319384f5ce6c55dbaf0a55a535b57f6f",
+"lines": [
+[
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+"9.810623881973"
+]
+]
+},
+"CT-S1-FUELQTY/kWh/bulk": {
+"all": "057234fc29017de92f0871e7a31c1af06e217da102bc38098ce40605e575167f",
+"lines": [
+[
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+"9.810623881973"
+]
+]
+},
+"CT-S1-FUELQTY/kWh/edited": {
+"all": "8588c1fef8b48145240c42bc4635d12180b3495fa2489e44505fa942171b8fdd",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "kWh"
+},
+{
+"quantity": "184.9397825794165",
+"unit": "MMBtu"
+},
+"9.822984081814418"
+]
+]
+},
+"CT-S1-FUELQTY/kWh/one_by_one": {
+"all": "057234fc29017de92f0871e7a31c1af06e217da102bc38098ce40605e575167f",
+"lines": [
+[
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+"9.810623881973"
+]
+]
+},
+"CT-S1-FUELQTY/kWh/one_record": {
+"all": "9006c1eff38b46ae66feb7c1bfd88742a7222fac5b62653ccfe4fb99d9157a8e",
+"lines": [
+[
+{
+"quantity": "146.951727",
+"unit": "MMBtu"
+},
+{
+"quantity": "146.951727",
+"unit": "MMBtu"
+},
+"7.805267503741501"
+]
+]
+},
+"CT-S1-FUELQTY/kWh/read_again": {
+"all": "159793c305587bcb7297737b95cf6bb6319384f5ce6c55dbaf0a55a535b57f6f",
+"lines": [
+[
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+{
+"quantity": "184.707074",
+"unit": "MMBtu"
+},
+"9.810623881973"
+]
+]
+},
+"CT-S1-FUELQTY/m3/accepted": {
+"all": "903ffb910a9637382cea6dd57ce52b615ff6d287060e5cbbfdcdf9902b99d76d",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "m3"
+},
+{
+"quantity": "1911664.133287056",
+"unit": "scf"
+},
+"104.17678690928345"
+]
+]
+},
+"CT-S1-FUELQTY/m3/bulk": {
+"all": "62c57a8ce8433bea4fbbc5cb38193d35331609e828d699d79b2faa480887174f",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "m3"
+},
+{
+"quantity": "1911664.133287056",
+"unit": "scf"
+},
+"104.17678690928345"
+]
+]
+},
+"CT-S1-FUELQTY/m3/edited": {
+"all": "652d2fa785943d35ae3657a0ac623dde66bf87f64ba01980b47ce2371bd1bbcf",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "m3"
+},
+{
+"quantity": "1914072.59355736",
+"unit": "scf"
+},
+"104.30803677059015"
+]
+]
+},
+"CT-S1-FUELQTY/m3/one_by_one": {
+"all": "62c57a8ce8433bea4fbbc5cb38193d35331609e828d699d79b2faa480887174f",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "m3"
+},
+{
+"quantity": "1911664.133287056",
+"unit": "scf"
+},
+"104.17678690928345"
+]
+]
+},
+"CT-S1-FUELQTY/m3/one_record": {
+"all": "82947fb26a998bd75d597c0eaa456338cb14a56d500b269a632a7400206818e1",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "m3"
+},
+{
+"quantity": "1520907.346030256",
+"unit": "scf"
+},
+"82.88236293041646"
+]
+]
+},
+"CT-S1-FUELQTY/m3/read_again": {
+"all": "903ffb910a9637382cea6dd57ce52b615ff6d287060e5cbbfdcdf9902b99d76d",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "m3"
+},
+{
+"quantity": "1911664.133287056",
+"unit": "scf"
+},
+"104.17678690928345"
+]
+]
+},
+"CT-S1-FUELQTY/scf/accepted": {
+"all": "ce65c6db26b54e640eb3a920d97f885f7be170442adbf1916a39036e588133df",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+"2.9499580934820004"
+]
+]
+},
+"CT-S1-FUELQTY/scf/bulk": {
+"all": "464f9f1ff9241990cc2eaa2a3305354353ea2b33bae40f6f846a8217e6faa9fa",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+"2.9499580934820004"
+]
+]
+},
+"CT-S1-FUELQTY/scf/edited": {
+"all": "a7ef415e4d37450217520182896a27f045d4dcb500cfc085397c19f41d3e57bd",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "scf"
+},
+{
+"quantity": "54200.5",
+"unit": "scf"
+},
+"2.95367467567"
+]
+]
+},
+"CT-S1-FUELQTY/scf/one_by_one": {
+"all": "464f9f1ff9241990cc2eaa2a3305354353ea2b33bae40f6f846a8217e6faa9fa",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+"2.9499580934820004"
+]
+]
+},
+"CT-S1-FUELQTY/scf/one_record": {
+"all": "c6a4fc3d328229eda44dd674f07eb9dc6f3b96cfd00fda0d57ca860e78c6b205",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "scf"
+},
+{
+"quantity": "43067.3",
+"unit": "scf"
+},
+"2.346967156382"
+]
+]
+},
+"CT-S1-FUELQTY/scf/read_again": {
+"all": "ce65c6db26b54e640eb3a920d97f885f7be170442adbf1916a39036e588133df",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+{
+"quantity": "54132.3",
+"unit": "scf"
+},
+"2.9499580934820004"
+]
+]
+},
+"CT-S1-FUELQTY/therm/accepted": {
+"all": "79543f904da1874c49d98f5fb96119cd6fd1395e0fe1f11101aec119645ce1ba",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S1-FUELQTY/therm/accepted/1.0370": {
+"all": "79543f904da1874c49d98f5fb96119cd6fd1395e0fe1f11101aec119645ce1ba",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S1-FUELQTY/therm/bulk": {
+"all": "ad067b68fbab83a38c8276b48d1b2be4016a95168923625c65c47c13b87da68e",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S1-FUELQTY/therm/bulk/1.0370": {
+"all": "ad067b68fbab83a38c8276b48d1b2be4016a95168923625c65c47c13b87da68e",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S1-FUELQTY/therm/edited": {
+"all": "b2faaa626a017d9e49a3ef0ceccf71011a93b831ed7d39cf26741e4d1c5a190c",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "therm"
+},
+{
+"quantity": "5420.05",
+"unit": "MMBtu"
+},
+"287.883245725"
+]
+]
+},
+"CT-S1-FUELQTY/therm/edited/1.0370": {
+"all": "b2faaa626a017d9e49a3ef0ceccf71011a93b831ed7d39cf26741e4d1c5a190c",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "therm"
+},
+{
+"quantity": "5420.05",
+"unit": "MMBtu"
+},
+"287.883245725"
+]
+]
+},
+"CT-S1-FUELQTY/therm/one_by_one": {
+"all": "ad067b68fbab83a38c8276b48d1b2be4016a95168923625c65c47c13b87da68e",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S1-FUELQTY/therm/one_by_one/1.0370": {
+"all": "ad067b68fbab83a38c8276b48d1b2be4016a95168923625c65c47c13b87da68e",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S1-FUELQTY/therm/one_record": {
+"all": "062fe5c71e728c9c4f317cb5da7affed44e02deac16905273f9ea2f6fb4eb457",
+"lines": [
+[
+{
+"quantity": "4306.73",
+"unit": "MMBtu"
+},
+{
+"quantity": "4306.73",
+"unit": "MMBtu"
+},
+"228.74981058499995"
+]
+]
+},
+"CT-S1-FUELQTY/therm/one_record/1.0370": {
+"all": "062fe5c71e728c9c4f317cb5da7affed44e02deac16905273f9ea2f6fb4eb457",
+"lines": [
+[
+{
+"quantity": "4306.73",
+"unit": "MMBtu"
+},
+{
+"quantity": "4306.73",
+"unit": "MMBtu"
+},
+"228.74981058499995"
+]
+]
+},
+"CT-S1-FUELQTY/therm/read_again": {
+"all": "79543f904da1874c49d98f5fb96119cd6fd1395e0fe1f11101aec119645ce1ba",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S1-FUELQTY/therm/read_again/1.0370": {
+"all": "79543f904da1874c49d98f5fb96119cd6fd1395e0fe1f11101aec119645ce1ba",
+"lines": [
+[
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+{
+"quantity": "5413.23",
+"unit": "MMBtu"
+},
+"287.521004835"
+]
+]
+},
+"CT-S2-ELEC/MWh/accepted": {
+"all": "9d606c25e851dca5a4d7d98360a7cebd82c78c1dbaef156e73f67ad900801761",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+"15600.082138917367"
+]
+]
+},
+"CT-S2-ELEC/MWh/bulk": {
+"all": "dee11f61586460932dc6c0e37e527788e595959b41d244fb10f286cad9e8ded2",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+"15600.082138917367"
+]
+]
+},
+"CT-S2-ELEC/MWh/edited": {
+"all": "ba0f472c54fe79f7610bf286a4eaebdb77df1e7b1edfc522c3419ca9bfb74312",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "MWh"
+},
+{
+"quantity": "54200.5",
+"unit": "MWh"
+},
+"15619.736312153569"
+]
+]
+},
+"CT-S2-ELEC/MWh/one_by_one": {
+"all": "dee11f61586460932dc6c0e37e527788e595959b41d244fb10f286cad9e8ded2",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+"15600.082138917367"
+]
+]
+},
+"CT-S2-ELEC/MWh/one_record": {
+"all": "e4554a23eae5f79457de86ff9d70fdf46dd6cede85eafa2f17a23639dcbcce8a",
+"lines": [
+[
+{
+"quantity": "43067.3",
+"unit": "MWh"
+},
+{
+"quantity": "43067.3",
+"unit": "MWh"
+},
+"12411.322214304506"
+]
+]
+},
+"CT-S2-ELEC/MWh/read_again": {
+"all": "9d606c25e851dca5a4d7d98360a7cebd82c78c1dbaef156e73f67ad900801761",
+"lines": [
+[
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+{
+"quantity": "54132.3",
+"unit": "MWh"
+},
+"15600.082138917367"
+]
+]
+},
+"CT-S2-ELEC/kWh/accepted": {
+"all": "1a2bd095ea10baa55450478eed41ff13100112656317edbd3e38097d73dc62e2",
+"lines": [
+[
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+"15.600082138917365"
+]
+]
+},
+"CT-S2-ELEC/kWh/bulk": {
+"all": "30ba0810fae2c700eb367af2807b0dbc56858c0536addcaee7eaa3c88dd546f3",
+"lines": [
+[
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+"15.600082138917365"
+]
+]
+},
+"CT-S2-ELEC/kWh/edited": {
+"all": "d4cb472caddb6284db2ae45e705585b28e70df65b3065dc5b6d425d934ba738a",
+"lines": [
+[
+{
+"quantity": "54200.5",
+"unit": "kWh"
+},
+{
+"quantity": "54.2005",
+"unit": "MWh"
+},
+"15.619736312153572"
+]
+]
+},
+"CT-S2-ELEC/kWh/one_by_one": {
+"all": "30ba0810fae2c700eb367af2807b0dbc56858c0536addcaee7eaa3c88dd546f3",
+"lines": [
+[
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+"15.600082138917365"
+]
+]
+},
+"CT-S2-ELEC/kWh/one_record": {
+"all": "b896eaba45295ae4eb030779d009f806ebcad8810b4d25f3e81e3838a0713ce4",
+"lines": [
+[
+{
+"quantity": "43.0673",
+"unit": "MWh"
+},
+{
+"quantity": "43.0673",
+"unit": "MWh"
+},
+"12.41132221430451"
+]
+]
+},
+"CT-S2-ELEC/kWh/read_again": {
+"all": "1a2bd095ea10baa55450478eed41ff13100112656317edbd3e38097d73dc62e2",
+"lines": [
+[
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+{
+"quantity": "54.1323",
+"unit": "MWh"
+},
+"15.600082138917365"
+]
+]
+}
+}

@@ -78,6 +78,7 @@
 .s1-dp-boxwrap--number .s1-dp-input.s1-input { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .s1-dp-boxwrap--unit .s1-dp-input.s1-input { border-top-left-radius: 0; border-bottom-left-radius: 0; background: var(--sf-sunken); }
 .s1-dp-boxwrap--unit .s1-dp-input.s1-input:not(.is-wrong) { border-left: 0; }
+.s1-dp-pair__offer { grid-column: 2; justify-self: start; margin-top: var(--sp-1); font-size: var(--text-sm); }
 .s1-dp-dates { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--sp-2); align-items: start; }
 .s1-dp-dates__to { font-size: var(--text-sm); color: var(--ink-3); line-height: var(--button-h); }
 

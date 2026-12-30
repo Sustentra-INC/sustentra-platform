@@ -62,7 +62,7 @@ from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
-from backend.app.services import engagement_service, request_service, workpaper_item_service
+from backend.app.services import engagement_service, kept_totals, request_service, workpaper_item_service
 from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
@@ -178,6 +178,7 @@ class Loaded:
         # for that the record as it is kept is shown ``rec.turned_over`` (``turned``; a total is kept counting first)
         self.turned = self.second_in_main = False
         self.other_turned_down = False  # a person rejected the quantity that changed places: it has no box
+        self.totals: dict[str, dict[str, Any]] = {}  # PRO-161: the printed totals of a document read before they were kept
         # what the boxes are worked out from (``_orient``), set with the filing
         self.engagement: dict[str, Any] = {}
         self.payload: dict[str, Any] = {}
@@ -250,7 +251,9 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: fr
         raise _refuse(409, "no_record_for_type")
     items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     decisions = reviews_for_latest_type(results, visible(reviews_api.current_service().list_by_document(document_id), user))
-    return Loaded(document, results, items, decisions, reference)
+    loaded = Loaded(document, results, items, decisions, reference)
+    loaded.totals = kept_totals.notes_of(document, latest)
+    return loaded
 
 
 def _fuel_name(loaded: Loaded, value: Any, unit: Any = None) -> str | None:
@@ -683,8 +686,25 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "other_records": _other_records(loaded),
         "waiting_from_total": _waiting_from_total(loaded),
         "quantity_gap": _quantity_gap(loaded),
+        **_as_printed(loaded),
         "fields": rec.fields_of(loaded.canonical),
     }
+
+
+def _as_printed(loaded: Loaded) -> dict[str, Any]:
+    """PRO-161: ``printed``, what the document prints for the record's stored figures, and ``printed_totals``, the
+    totals its table prints. For the page to show: the record is saved, accepted and calculated in the stored units."""
+
+    pairs, totals = rec.as_printed(kept_totals.with_notes(loaded.shown_items, loaded.totals), loaded.decisions, loaded.canonical)
+    rows: list[dict[str, Any]] = []
+    for name, pair in pairs:
+        row = {"field": name, "number": pair.value, "unit": pair.unit, "printed_number": pair.number,
+               "printed_unit": pair.printed_unit or None}
+        if row not in rows:
+            rows.append(row)
+    if loaded.turned:
+        totals = [{**t, "field": "quantity" if t["field"] == "quantity_second" else "quantity_second"} for t in totals]
+    return {"printed": rows, "printed_totals": totals}
 
 
 def _shown_record(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:

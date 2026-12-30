@@ -7,8 +7,11 @@ import openpyxl
 import pymupdf
 import pytest
 
+from backend.app.services import printed_total
+from backend.app.services.extraction_service import ExtractionService
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.parser_service import ParserService
+from backend.app.services.printed_total import KEY
 from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
 
 GAS = "CT-S1-FUELQTY"
@@ -164,3 +167,17 @@ def test_one_row_above_is_not_enough_to_leave_a_row_out(tmp_path: Path) -> None:
 ])
 def test_a_site_or_class_called_combined_is_not_left_out(tmp_path: Path, rows: list[list[str]]) -> None:
     assert _read(tmp_path, rows)[0] == [50, 50, 100]
+
+
+@pytest.mark.parametrize("label", ["Sum", "Annual", "Grand total", "Total", "FY2025 Sum", ""])
+def test_the_row_left_out_is_the_total_that_is_highlighted(tmp_path: Path, label: str) -> None:
+    """One rule for "is this row the total": what the reader leaves out, the printed total (PRO-161) points at."""
+
+    path = tmp_path / "usage.csv"
+    path.write_text("".join(",".join(row) + "\n" for row in [*DATED, [label, "", "21727"]]))
+    parsed = ParserService().parse_document(path, document_id="D", processing_run_id="R")
+    targets = ExtractionTargetService().get_targets_for_canonical_type(GAS)
+    result = ExtractionService().extract({"parser_output": parsed, "extraction_targets": targets, "evidence_id": "E"})
+    kept = [i["source_reference"][KEY] for i in printed_total.noted(result, parsed)["items"]
+            if KEY in (i.get("source_reference") or {})]
+    assert [(k["number"], k.get("differs", False)) for k in kept] == [("21727", False)]

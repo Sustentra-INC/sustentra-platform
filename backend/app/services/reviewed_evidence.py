@@ -20,8 +20,10 @@ from typing import Any, Iterable, NamedTuple
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
+from backend.app.services import printed_values
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.facility_identifiers import clean_account, chosen_sentence, match_by_identifier, matches_sentence, name_matches_sentence
+from backend.app.services.printed_values import Printed
 
 STATIONARY = "CT-S1-FUELQTY"
 MOBILE = "CT-S1-MOBFUEL"
@@ -919,6 +921,8 @@ class ReviewedField:
     reviewed_location: dict[str, Any] | None = None
     # Decided before a unit was read by its name (no ``unit_by_name``): which quantity counts stays as it was then.
     unit_as_typed: bool = False
+    # PRO-161: what the document prints for the stored figure, where it is stored in another unit. Shown only.
+    printed: Printed | None = field(default=None, repr=False, compare=False)
 
     @property
     def counts_as_value(self) -> bool:
@@ -1939,8 +1943,10 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
     decided = resolve_decisions(items, reviews)
+    printed = printed_values.of_items(items)
     for item, resolved, outside in zip(items, decided, outside_record(canonical_type_id, items, decided)):
         value = reviewed_field(item, resolved, with_history)
+        value.printed = printed.get(id(item))
         value.outside_record = outside is not None
         candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(value)
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}

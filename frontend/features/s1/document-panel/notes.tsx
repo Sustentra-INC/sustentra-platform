@@ -65,7 +65,7 @@ const onSeveral = (v: ReviewValue, readings: ReviewValue[]) => (indexOf(readings
 
 /** Whether a reading can have a note at all: most of a long list has none. */
 const hasNote = (v: ReviewValue) =>
-  Boolean(v.missing || v.warnings?.length || v.asPrinted?.converted || v.ai || v.estimatedRead || v.rereadChanged || v.valueChangedSinceReview) ||
+  Boolean(v.missing || v.warnings?.length || v.ai || v.estimatedRead || v.rereadChanged || v.valueChangedSinceReview) ||
   v.reviewState === "corrected" || v.reviewState === "rejected";
 
 /** Whether the box still holds what was read. Several records are added up (or listed), so their boxes hold no one read. */
@@ -110,7 +110,6 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
     if (waiting && !box?.trim() && unsaid("missing")) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
   } else {
     const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")).filter(unsaid) : [];
-    if (v.asPrinted?.converted && held && v.methodologyFieldId !== "activity_unit" && !onSeveral(v, readings)) parts.push([`${v.value} ${v.unit}`, () => <div key="converted">{`= ${v.value}${v.unit ? ` ${v.unit}` : ""}, used in the calculation`}</div>]);
     if (v.reviewState === "corrected") {
       const was = v.originalValue ? showDate(v.originalValue) || v.originalValue : null;
       parts.push([`was ${was}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
