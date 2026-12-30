@@ -81,9 +81,10 @@ def without_line_choices(value: dict[str, Any]) -> dict[str, Any]:
     if value.get("why_not") == SHARE_FOLLOWS:  # its words since 29 Dec: a share typed in Setup is no longer named
         value = {**value, "why_not": f"{SHARE_FOLLOWS} (or the share typed in Setup when none is)"}
     if value.get("id") == "ef_source" and "options" in value:
+        named = [{**o, "label": ef_source.label_of(o["id"])} for o in value["options"]]  # not the panel's own name for Hub 2025
         value = {**value, "options": [o if o["id"] == value["chosen"] else {
             **{k: v for k, v in o.items() if k not in ("code", "why_unavailable")}, "available": False,
-            "code": ef_source.NOT_ACCEPTED_FLAG, "why_unavailable": ef_source.not_accepted_why(o["id"])} for o in value["options"]]}
+            "code": ef_source.NOT_ACCEPTED_FLAG, "why_unavailable": ef_source.not_accepted_why(o["id"])} for o in named]}
     return value
 
 
