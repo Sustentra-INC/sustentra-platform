@@ -1,15 +1,21 @@
-"""Ask Sustentra (PRO-165): general questions about greenhouse-gas accounting. No AI call."""
+"""Ask Sustentra (PRO-165): general questions about greenhouse-gas accounting, and sums worked out by code. No AI call."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from backend.app.api import recalculation as recalculation_api
 from backend.app.services import ask_sustentra as ask
 from backend.app.services import ask_tools
-from backend.tests.services.test_ask_sustentra import Script, go, step
+from backend.app.services.ask_sustentra import Evidence, Figure, ToolCall
+from backend.tests.services.test_ask_faults import ENGAGEMENT, Offline, answers
+from backend.tests.services.test_ask_sustentra import Script, call, go, step
 
 GENERAL = "Location-based uses the grid's average. Market-based uses what the company bought. Both are Scope 2."
 
@@ -44,3 +50,73 @@ def test_the_glossary_lookup_is_the_glossary_pages_own_text() -> None:
     block = page.read_text().split("const VOCABULARY_ROWS", 1)[1].split("const STATE_ENUMERATION_ROWS", 1)[0]
     terms = re.findall(r'term:\s*"([^"]+)",\s*means:\s*"([^"]+)"', block)
     assert terms == list(ask_tools.GLOSSARY)
+
+
+# --- sums, differences and shares ------------------------------------------------------------------------------
+
+def totals() -> dict[str, Any]:
+    return {"scope_totals": {"scope1": {"total_co2e": 100.4}, "scope2_location": {"total_co2e": 50.4}},
+            "calculation_lines": [{"key": "a", "label": "Gas", "step1": {"total": {"quantity": 10, "unit": "MMBtu"}},
+                                   "results": {"total_co2e_t": 100.4}}]}
+
+
+def work(evidence: Evidence, operation: str, *values: str) -> dict[str, Any]:
+    ctx = Offline(ENGAGEMENT, None, None)  # type: ignore[arg-type]
+    asked = ToolCall.model_validate(call("calculate", operation=operation, values="; ".join(values)))
+    return json.loads(asyncio.run(ask_tools.look(ctx, asked, evidence)))
+
+
+def looked(monkeypatch: pytest.MonkeyPatch, result: dict[str, Any]) -> Evidence:
+    answers(monkeypatch, recalculation_api, "get_recalculation", result)
+    evidence = Evidence()
+    ctx = Offline(ENGAGEMENT, None, None)  # type: ignore[arg-type]
+    asyncio.run(ask_tools.look(ctx, ToolCall.model_validate(call("get_recalculation")), evidence))
+    return evidence
+
+
+def test_a_sum_is_worked_from_the_unrounded_figures_and_is_grounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    evidence = looked(monkeypatch, totals())
+    assert ask.ungrounded_numbers("151", evidence.numbers) == ["151"]
+    out = work(evidence, "sum", "calc:scope1|total_co2e_t", "calc:scope2_location|total_co2e_t")
+    assert out["result"] == 151 and out["unit"] == "t CO2e" and "missing" not in out  # 100.4 + 50.4, not 100 + 50
+    assert out["ref"] in evidence.refs and ask.ungrounded_numbers("151", evidence.numbers) == []
+    assert ask.ungrounded_numbers("152", evidence.numbers) == ["152"]  # an invented total is still refused
+
+
+def test_a_sum_of_different_units_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    evidence = looked(monkeypatch, totals())
+    out = work(evidence, "sum", "calc:scope1|total_co2e_t", "line:a|activity_total")
+    assert "Different units" in out["error"] and "result" not in out
+
+
+@pytest.mark.parametrize("values", [("100", "50"), ("calc:scope1|total_co2e_t", "calc:scope3|total_co2e_t")])
+def test_typed_or_unknown_figures_are_refused(monkeypatch: pytest.MonkeyPatch, values: tuple[str, str]) -> None:
+    out = work(looked(monkeypatch, totals()), "sum", *values)
+    assert "not figures a lookup" in out["error"]
+
+
+def test_a_share_of_an_incomplete_total_says_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = {**totals(), "needs_input": [{"kind": "quantity", "category": "stationary_combustion", "message": "x"}]}
+    evidence = looked(monkeypatch, result)
+    out = work(evidence, "share", "line:a|total_co2e_t", "calc:scope1|total_co2e_t")
+    assert out["result"] == 100.0 and out["unit"] == "%" and out["missing"] == ["1 item needs input"]
+
+
+def test_the_answer_itself_says_what_is_missing() -> None:
+    async def fake(c: ToolCall, evidence: Evidence) -> str:
+        evidence.figures.update({"calc:a|x": Figure(ask.Decimal(1), "t CO2e", "A", ("1 item needs input",)),
+                                 "calc:b|x": Figure(ask.Decimal(4), "t CO2e", "B")})
+        text = ask.dump(ask_tools.calculate(c.arguments, evidence))
+        evidence.take(text)
+        return text
+
+    script = Script(step(tool_calls=[call("calculate", operation="share", values="calc:a|x; calc:b|x")]),
+                    step(answer="A is 25% of B [calc:worked:1]."))
+    out = go(script, look=fake)
+    assert out.status == "answered"
+    assert out.answer == "A is 25% of B [calc:worked:1].\n\nNot complete: 1 item needs input."
+
+
+def test_an_invented_total_in_an_answer_is_refused() -> None:
+    bad = step(answer="Together that is 999 [doc:D1#p1].", cited=["doc:D1#p1"])
+    assert go(Script(step(tool_calls=[call("list_documents")]), bad, bad, bad)).status == "unverified"

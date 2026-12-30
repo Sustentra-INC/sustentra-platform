@@ -13,6 +13,7 @@ No migration, no new route or response field. **No number changes** on any scree
 PRO-165, same day:
 
 - New `status` value `general`: a general accounting question, answered without engagement data; the answer says so.
+- Sums, differences and shares are worked out by the server from looked-up figures; incomplete inputs are named in the answer.
 
 ## A site at 0 no longer empties its line (28 Dec 2026)
 

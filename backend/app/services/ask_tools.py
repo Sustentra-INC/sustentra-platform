@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import HTTPException
@@ -35,7 +35,7 @@ from backend.app.services import consolidation_basis, engagement_setup, methodol
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
-from backend.app.services.ask_sustentra import Evidence, Ref, ToolArgs, ToolCall, doc_ref
+from backend.app.services.ask_sustentra import Evidence, Figure, Ref, ToolArgs, ToolCall, doc_ref
 
 logger = logging.getLogger("sustentra.ask")
 
@@ -79,7 +79,26 @@ class Context:
             yield session
 
 
-Collector = list[Ref]
+class Collector(list[Ref]):
+    """The sources a lookup names, and the figures of them that ``calculate`` may use (``ref|key``)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.figures: dict[str, tuple[str, Figure]] = {}
+
+
+def _figure(refs: Collector, ref: str, key: str, value: Any, unit: Any, label: str,
+            missing: tuple[str, ...] = ()) -> None:
+    try:
+        number = Decimal(str(value).replace(",", "").strip())
+    except InvalidOperation:
+        return
+    if number.is_finite() and unit and isinstance(refs, Collector):
+        name = f"{ref}|{key}"
+        held = refs.figures.get(name)
+        # two different numbers under one name (two rows of one page): neither may be used
+        clash = held is not None and held[1].value != number
+        refs.figures[name] = (ref, Figure(number, "" if clash else str(unit), label, missing))
 Tool = Callable[[Context, AsyncSession, ToolArgs, Collector], Awaitable[dict[str, Any]]]
 
 
@@ -267,6 +286,9 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
                             + (f", p. {page}" if page else f", {sheet}!{cell}" if (sheet or cell) else ""),
                             document_id=wanted, page=page, sheet=sheet, cell=cell))
             shown = item.value if reviewed else item.extracted
+            _figure(refs, ref, f"{_field_label(name)}|{record.record_index}", shown, item.unit, _field_label(name),
+                    () if reviewed else (f"{_field_label(name)} in {clip(doc.document.get('file_name'), 60)} is not "
+                                         "accepted yet",))
             values.append({
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
                 "unit": item.unit, "review_state": item.status,
@@ -344,6 +366,10 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         picked = _pick(v, ("service_period_start", "service_period_end", "quantity", "unit", "file_name",
                            "decided_by", "decided_at", "decision", "waiting_on", "rejected_fields", "ai_check"))
         if "quantity" in picked:
+            month = _ISO.sub(_us_date, str(v.get("service_period_start") or ""))
+            _figure(refs, ref, f"quantity|{month}", picked["quantity"], picked.get("unit"),
+                    f"{clip(v.get('file_name'), 40)} {month}".strip(),
+                    (f"a value of {clip(v.get('file_name'), 60)} is still waiting for review",) if v.get("waiting_on") else ())
             picked["quantity"] = quantity(picked["quantity"])
         values.append({"ref": ref, **picked,
                        **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
@@ -399,6 +425,32 @@ def _totals_of(node: Any) -> Any:
     return tonnes(node) if isinstance(node, float) else node
 
 
+_SOURCES = {"scope1": ("stationary", "mobile", "process", "fugitive", "agricultural"), "scope2": ("purchased",)}
+
+
+def _gaps(r: dict[str, Any], node_key: str, flagged: bool = False) -> tuple[str, ...]:
+    """What a total still lacks, in words; empty when it is complete."""
+
+    scope = node_key.split("_", 1)[0]
+    if scope not in _SOURCES:
+        return ("some of its inputs are still open",) if flagged else ()
+
+    def own(rows: Any) -> int:
+        return sum(1 for x in rows or [] if str(x.get("category") or "").startswith(_SOURCES[scope]))
+
+    node = ((r.get("rollup") or {}).get("nodes") or {}).get(node_key) or {}
+    asked, waiting = own(r.get("needs_input")), own(r.get("awaiting_review"))
+    found = [f"{str(m.get('source') or '').replace('_', ' ')}: {str(m.get('reason') or 'open').replace('_', ' ')}"
+             for m in node.get("missing") or []]
+    if not (flagged or asked or waiting or found or node.get("status") == "partial"):
+        return ()
+    if asked:
+        found.append(f"{asked} {'item needs' if asked == 1 else 'items need'} input")
+    if waiting:
+        found.append(f"{waiting} {'record is' if waiting == 1 else 'records are'} waiting for review")
+    return tuple(found) or ("some of its inputs are still open",)
+
+
 def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[dict[str, Any]]]:
     """Every list of the recalculation, whole, as the model reads it."""
 
@@ -411,6 +463,12 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[di
         row = _pick(c, ("data_point", "unit", "reported", "recalculated", "difference", "difference_pct", "status",
                         "reason", "message"))
         round_to = gas_tonnes if _GAS_POINT.match(key) else tonnes
+        lacking = _gaps(r, key, bool(c.get("inputs_incomplete")))
+        label = clip(c.get("data_point"), 80) or key
+        for name in ("reported", "recalculated"):
+            if _number(row.get(name)):
+                _figure(refs, ref, name, row[name], c.get("unit"), f"{label}, {name}",
+                        lacking if name == "recalculated" else ())
         for name in ("reported", "recalculated", "difference"):
             if name in row:
                 row[name] = round_to(row[name])
@@ -431,6 +489,15 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[di
         if isinstance(total, dict):
             total = {**total, **({"quantity": quantity(total["quantity"])} if "quantity" in total else {})}
         by_gas = results.get("gas_co2e_t")
+        label = clip(ln.get("label"), 80) or key
+        lacking = (f"{label} still has open inputs",) if ln.get("inputs_incomplete") else ()
+        raw = (ln.get("step1") or {}).get("total")  # unrounded, for calculate
+        step1 = raw if isinstance(raw, dict) else {}
+        for name, value, unit in (("total_co2e_t", results.get("total_co2e_t"), "t CO2e"),
+                                  ("reported_total_co2e_t", ln.get("reported_total_co2e_t"), "t CO2e"),
+                                  ("activity_total", step1.get("quantity"), step1.get("unit"))):
+            if _number(value):
+                _figure(refs, ref, name, value, unit, label, lacking)
         row = {"ref": ref, "line_key": key,
                **_pick(ln, ("label", "scope", "category", "level2", "counts_toward", "status")),
                "reported_total_co2e_t": tonnes(ln.get("reported_total_co2e_t")),
@@ -536,6 +603,9 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
     for name, label in (("scope1", "Scope 1"), ("scope2_location", "Scope 2 (location-based)"),
                         ("scope2_market", "Scope 2 (market-based)")):
         t = (r.get("scope_totals") or {}).get(name)
+        if isinstance(t, dict) and _number(t.get("total_co2e")):
+            _figure(refs, f"calc:{name}", "total_co2e_t", t["total_co2e"], "t CO2e", f"{label} total",
+                    _gaps(r, f"{name}_total"))
         totals[name] = None if not isinstance(t, dict) else {
             "ref": _calc_ref(refs, f"calc:{name}", f"{label} total", ), "total_co2e_t": tonnes(t.get("total_co2e")),
             "categories": _totals_of(t.get("categories"))}
@@ -854,6 +924,53 @@ async def get_glossary(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Col
     return {"terms": [{"term": term, "means": means} for term, means in GLOSSARY]}
 
 
+def _unit_key(unit: str) -> str:
+    return re.sub(r"\s+", "", unit).casefold().replace("₂", "2")
+
+
+def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
+    """A sum, difference or share of figures the lookups of this question returned, never of typed numbers. Mixed or
+    missing units are refused; incomplete inputs are named, and the answer says so."""
+
+    operation = args.operation.strip().lower()
+    names = [n.strip().strip("[]") for n in args.values.split(";") if n.strip()]
+    if operation not in ("sum", "difference", "share"):
+        return {"error": "operation must be sum, difference or share."}
+    if (len(names) < 2 if operation == "sum" else len(names) != 2) or len(set(names)) != len(names):
+        return {"error": "Give two different figures (a sum may take more), separated by ;."}
+    unknown = [n for n in names if n not in evidence.figures]
+    if unknown:
+        return {"error": "These are not figures a lookup of this question returned: " + clip("; ".join(unknown), 300)
+                         + ". Name each as ref|key; typed numbers are not accepted."}
+    figures = [evidence.figures[n] for n in names]
+    if any(not f.unit for f in figures):
+        return {"error": "One of these has no single unit, or its name stands for more than one figure."}
+    if len({_unit_key(f.unit) for f in figures}) > 1:
+        return {"error": "Different units cannot be combined: " + ", ".join(f"{f.label} is in {f.unit}" for f in figures)}
+    values = [f.value for f in figures]
+    unit = figures[0].unit
+    if operation == "sum":
+        result: Any = sum(values, Decimal(0))
+    elif operation == "difference":
+        result = values[0] - values[1]
+    elif values[1] == 0:
+        return {"error": "A share of zero cannot be worked out."}
+    else:
+        result, unit = values[0] / values[1] * 100, "%"
+    number = float(result)
+    shown = round(number, 1) if unit == "%" else tonnes(number) if "co2e" in _unit_key(unit) else quantity(number)
+    missing = tuple(dict.fromkeys(gap for f in figures for gap in f.missing))
+    ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"
+    words = {"sum": "Sum", "difference": "Difference", "share": "Share"}[operation]
+    evidence.add_ref(Ref(ref, "calculation", clip(f"{words}: " + ", ".join(f.label for f in figures), 120)))
+    evidence.figures[f"{ref}|result"] = Figure(result, unit, words, missing)
+    if missing:
+        evidence.incomplete[ref] = (ask.dump(shown), missing)
+    return {"ref": ref, "operation": operation, "result": shown, "unit": unit,
+            **({"missing": list(missing), "note": "Worked out from incomplete inputs: say what is missing."}
+               if missing else {})}
+
+
 async def list_request_categories(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
     from backend.app.api import request_categories as categories_api
 
@@ -879,7 +996,7 @@ TOOLS: dict[str, Tool] = {
     "get_attention": get_attention,
     "get_glossary": get_glossary,
 }
-assert set(TOOLS) == set(ask.TOOL_NAMES)
+assert set(TOOLS) | {"calculate"} == set(ask.TOOL_NAMES)  # calculate reads the question's evidence, not the engagement
 
 # read for every question, before the model is asked: what Methodology review leaves out
 STANDING = (ToolCall(tool="get_methodology", arguments=ToolArgs.model_validate({"field": "exclusions"})),)
@@ -891,9 +1008,12 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     still in that text become citable; the figures in it are the ones an answer may state."""
 
     tool = TOOLS.get(call.tool)
-    refs: Collector = []
-    if tool is None:
-        result: dict[str, Any] = {"error": f"No lookup named '{clip(call.tool, 60)}'. Use one of: {', '.join(ask.TOOL_NAMES)}."}
+    refs = Collector()
+    result: dict[str, Any]
+    if call.tool == "calculate":
+        result = calculate(call.arguments, evidence)
+    elif tool is None:
+        result = {"error": f"No lookup named '{clip(call.tool, 60)}'. Use one of: {', '.join(ask.TOOL_NAMES)}."}
     else:
         try:
             async with ctx.db() as db:
@@ -911,6 +1031,9 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     for ref in refs:
         if ref.ref in text:  # a source the cut dropped cannot be cited
             evidence.add_ref(ref)
+    for name, (source, figure) in refs.figures.items():
+        if source in text:
+            evidence.figures.setdefault(name, figure)
     evidence.take(text)
     evidence.numbers |= years
     for row in result.get("exclusions") or []:
