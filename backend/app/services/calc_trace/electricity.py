@@ -31,7 +31,7 @@ from backend.app.services.calc_trace.model import (
 REGION_CHOICE = "grid_region"
 REGION_INPUT = "grid_region"
 COMPANY_REGION_STREAM = "input|grid_region|company"
-SET_ON_FACILITY, CHOSEN_BEFORE = "set in Setup", "chosen by a reviewer"
+SET_ON_FACILITY, CHOSEN_BEFORE = "set in Methodology review", "chosen by a reviewer"
 GASES = ("CO2", "CH4", "N2O")
 # "NWPP", "NWPP · WECC Northwest", "NWPP - WECC Northwest", "NWPP (WECC Northwest)": a code, then at most its name.
 _CODE_THEN_NAME = re.compile(r"([A-Za-z0-9]{3,8})(?:\s*[-–—·:(]?\s*(.*?)\)?)?")

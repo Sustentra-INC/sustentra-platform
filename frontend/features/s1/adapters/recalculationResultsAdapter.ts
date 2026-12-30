@@ -255,8 +255,10 @@ function noEvidenceDetail(result: Recalculation, sources: RollupSourceKey[], box
 const AWAITING_METHODOLOGY_DETAIL = "Awaiting Accept on Methodology review: accept the GWP set and the emission factor source there to calculate CO₂e.";
 
 /** A figure the gate still holds with nothing left to accept waits for an input (the source to choose among several). */
-function heldLabel(result: Recalculation): string {
-  return result.methodology_gate?.awaiting.length === 0 ? "Awaiting review" : "Awaiting Methodology accept";
+function heldLabel(result: Recalculation, detail: string): string {
+  // A row that is accepted and could not be read asks for no accept: its sentence says why.
+  const nothingToAccept = result.methodology_gate?.awaiting.length === 0 || !detail.includes("Awaiting Accept");
+  return nothingToAccept ? "Awaiting review" : "Awaiting Methodology accept";
 }
 
 /**
@@ -269,7 +271,7 @@ function awaitingMethodology(result: Recalculation, sources: RollupSourceKey[]):
   const detail = Array.from(new Set(waiting.map((c) => c.message).filter(Boolean))).join(" ") || AWAITING_METHODOLOGY_DETAIL;
   // The source is accepted and has no factor: nothing on Methodology review is waiting for an accept.
   const lacking = waiting.every((c) => c.reason === FACTOR_NOT_AVAILABLE);
-  return { tone: "open", label: lacking ? "Not available" : heldLabel(result), detail };
+  return { tone: "open", label: lacking ? "Not available" : heldLabel(result, detail), detail };
 }
 
 /** The gate's sentences for these categories only, so a figure never gives another total's reason. */
@@ -285,7 +287,9 @@ function missingFactorState(result: Recalculation, categories: CategoryKey[]): R
     const category = result.categories[key];
     return category?.total_co2e === null && category.flags.includes("no_residual_mix_factor");
   });
-  if (noResidual) reasons.push(NO_MARKET_FACTOR);
+  // an accepted residual mix that can't be read says so in place of the general sentence
+  const unread = result.categories.purchased_electricity_market_based?.details.residual_unread as string | undefined;
+  if (noResidual) reasons.push(unread ?? NO_MARKET_FACTOR);
   return reasons.length ? { ...NO_FACTOR_STATE, detail: reasons.join(" ") } : NO_FACTOR_STATE;
 }
 
@@ -298,7 +302,7 @@ function hasEvidence(result: Recalculation, sources: RollupSourceKey[]): boolean
 function heldForMethodology(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[], categories: CategoryKey[]): ResultState | null {
   if (node.co2e !== null || (out?.reason ?? node.reason) !== METHODOLOGY_NOT_ACCEPTED || !hasEvidence(result, sources)) return null;
   const detail = gateMessages(result, categories, METHODOLOGY_NOT_ACCEPTED).join(" ") || AWAITING_METHODOLOGY_DETAIL;
-  return { tone: "open", label: heldLabel(result), detail };
+  return { tone: "open", label: heldLabel(result, detail), detail };
 }
 
 /** A line's state from its node and sources; none when its numbers say it all. */
@@ -767,20 +771,33 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
  *  figures by fuel or facility stand for them, or the row's own difference where none of those has a reported figure. */
 function lineCounts(result: Recalculation, row: string, facilities: FacilityResult[], difference: number | null) {
   const own = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l) && l.category !== "biogenic" && rowOfLine(l) === row);
+  // A site excluded from the boundary or at 0% is not a recomputed line, whichever Scope 2 basis lists it.
+  const counted = row.startsWith("s2") ? facilities.filter((f) => !countsNothing(result, row.slice(4), f.facility)) : facilities;
   if (own.length) {
     const figured = own.filter((l) => !l.excluded_from_boundary && (l.results?.total_co2e_t ?? null) !== null);
     // A company figure entered for the category only leaves its lines nothing to compare: the category still differs.
     const compared = figured.filter((l) => (l.difference_t ?? null) !== null);
     const differingLines = compared.length ? compared.filter((l) => differs(l.difference_t)).length : differs(difference) ? 1 : 0;
+    // One purchased-energy line can hold several sites' bills (the company's, or a named group's). The market-based box
+    // has no lines of its own and counts the sites; the location-based box then counts the same sites.
+    const sites = row.startsWith("s2l-") && figured.some((l) => !l.facility_id) ? counted.filter((f) => f.recomputed !== null).length : 0;
+    // Counting sites, "N differ" (a count of calculation lines) is left out: the row shows its own difference.
+    if (sites > figured.length) return { calculatedLines: sites, differingLines: 0, countsSites: true };
     return { calculatedLines: figured.length, differingLines };
   }
-  const figured = facilities.filter((f) => f.recomputed !== null);
+  const figured = counted.filter((f) => f.recomputed !== null);
   const compared = figured.filter((f) => f.reported !== null);
   // A row that is not compared (waiting, partial) has no difference, so nothing of it differs.
   const differing = difference === null ? 0
     : compared.length ? compared.filter((f) => differs(f.recomputed! - f.reported!)).length
     : figured.length && differs(difference) ? 1 : 0;
   return { calculatedLines: figured.length, differingLines: differing };
+}
+
+/** A site whose Scope 2 figure was taken to nothing by its share (backend share_totals: excluded, 0% or no share). */
+function countsNothing(result: Recalculation, energy: string, site: string): boolean {
+  const line = categoryOf(result, `purchased_${energy}_location_based` as CategoryKey)?.lines.find((l) => l.key === site);
+  return Boolean(line?.flags.includes("consolidated_share_applied") && Object.values(line.mass_t).every((mass) => mass === 0));
 }
 
 /** The Results row whose total counts a calculation line. An electricity bill on a Heating or Cooling line counts in

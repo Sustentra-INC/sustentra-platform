@@ -93,6 +93,24 @@ def _nothing_to_accept(recalculation: Mapping[str, Any]) -> bool:
     return isinstance(gate, Mapping) and gate.get("awaiting") == []
 
 
+def _unread(said: Any) -> str | None:
+    """The gate's sentence when it is not one that asks for an Accept: an accepted row that could not be read."""
+
+    return said if isinstance(said, str) and said and "Awaiting Accept" not in said else None
+
+
+def _unread_only(recalculation: Mapping[str, Any]) -> str | None:
+    """Why the gate holds, when everything it holds for is an accepted row that could not be read."""
+
+    gate = recalculation.get("methodology_gate")
+    if not isinstance(gate, Mapping) or not gate.get("awaiting"):
+        return None
+    unread = gate.get("unread") or {}
+    if any(c not in unread for c in gate["awaiting"]):
+        return None
+    return " ".join(dict.fromkeys(unread[c] for c in gate["awaiting"]))
+
+
 def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = (), chooses: bool = False) -> Any:
     """A Data points outcome. A figure held for its factor or for Methodology review says that, not its status.
     ``waiting``: the keys of the final outputs that wait for an input."""
@@ -101,6 +119,8 @@ def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = (), cho
         return _SOURCE_STATUS["awaiting_inputs"]
 
     reason = str(item.get("reason"))
+    if reason == "methodology_not_accepted" and (said := _unread(item.get("message"))):
+        return said
     if chooses and reason == "methodology_not_accepted":
         return _SOURCE_STATUS["awaiting_inputs"]
     if reason in ("factor_not_available", "methodology_not_accepted"):
@@ -113,6 +133,8 @@ def _comparison_outcome(item: dict[str, Any], waiting: Collection[str] = (), cho
 def _source_status(category: dict[str, Any], chooses: bool = False) -> Any:
     if category.get("status") == "awaiting_methodology" and category.get("reason") == "factor_not_available":
         return "Not available"
+    if category.get("status") == "awaiting_methodology" and (said := _unread(category.get("message"))):
+        return said
     if chooses and category.get("status") == "awaiting_methodology":
         return _SOURCE_STATUS["awaiting_inputs"]
     return _SOURCE_STATUS.get(str(category.get("status")), category.get("status"))
@@ -385,7 +407,7 @@ def _missing(items: list[dict[str, Any]] | None, labels: dict[str, str]) -> str:
 
 
 def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[[Any], str | None],
-                   chooses: bool = False) -> None:
+                   chooses: bool = False, unread: str | None = None) -> None:
     """Final outputs, the Steps 1a/1b/2 nodes, and each category's state. ``to_sources`` gives the link target of a
     final output's or node's key."""
 
@@ -407,6 +429,8 @@ def _rollup_sheets(book: Workbook, rollup: dict[str, Any], to_sources: Callable[
         return _STATUS.get(str(o.get("status")), o.get("status"))
 
     def why(o: dict[str, Any]) -> Any:
+        if o.get("reason") == "methodology_not_accepted" and unread:
+            return unread
         if chooses and o.get("reason") == "methodology_not_accepted":
             return _REASON["awaiting_inputs"]
         text = _REASON.get(str(o.get("reason")), o.get("reason"))
@@ -1325,6 +1349,9 @@ def build_workbook_with_fingerprint(
         held = {k: v for k, v in ((recalculation.get("methodology_gate") or {}).get("categories") or {}).items()
                 if any(k.startswith(p) for p in _GATE_PREFIXES.get(name, ()))}
         waits = _SOURCE_STATUS["awaiting_inputs" if _nothing_to_accept(recalculation) else "awaiting_methodology"]
+        unread = [v for v in held.values() if _unread(v.get("message"))]
+        if held and len(unread) == len(held):
+            waits = " ".join(dict.fromkeys(v["message"] for v in unread))
         for words, missing_factor in ((waits, False), ("Not available", True)):
             named = [_category_words(k) for k, v in held.items()
                      if (v.get("reason") == "factor_not_available") is missing_factor]
@@ -1376,7 +1403,7 @@ def build_workbook_with_fingerprint(
             elif label.value.endswith("(%)"):
                 value.number_format = _PERCENT
     if rollup:
-        _rollup_sheets(book, rollup, to_sources, _nothing_to_accept(recalculation))
+        _rollup_sheets(book, rollup, to_sources, _nothing_to_accept(recalculation), unread=_unread_only(recalculation))
 
     waiting = {str(o.get("key")) for o in rollup.get("final_outputs") or [] if _waits(o)}
     _sheet(

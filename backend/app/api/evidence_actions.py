@@ -541,7 +541,7 @@ async def delete_fuel(
     group = _fuel(loaded, category, level2)
     system_keys = {line.key for line in loaded.system}
     if any(ln.key in system_keys or not ln.created_by_user for ln in group):
-        raise _refuse(409, "level2_system_created", "Created by the system from your Setup; can't be deleted.")
+        raise _refuse(409, "level2_system_created", "Created by the system; can't be deleted.")
     gone = {ln.key for ln in group}
     changed, moved = await _move_to_unassigned(db, engagement, user, loaded, decisions, gone)
     lines = [line for line in _stored_lines(engagement) if line.get("key") not in gone]
@@ -864,7 +864,7 @@ async def set_document_facility(
         raise HTTPException(status_code=422, detail="That kind of document is not placed on a facility.")
     facility = next((f for f in loaded.facilities if str(f.get("facilityId")) == body.facility_id), None)
     if facility is None:
-        raise HTTPException(status_code=422, detail="That facility is not in Setup. Reload Supporting documents and pick another.")
+        raise HTTPException(status_code=422, detail="That facility is not in Methodology review. Reload Supporting documents and pick another.")
     existing = decisions.get(document_id) or {}
     # Claude's suggestion as the page shows it (the same rule as the Evidence tree row), judged before this decision
     shown = EvidenceTreeService._suggestion(

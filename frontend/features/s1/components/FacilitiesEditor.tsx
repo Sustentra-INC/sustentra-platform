@@ -8,6 +8,7 @@ import type { FacilityList, FacilityShares, SourceAt } from "../api/methodologyR
 import { SHOW_FACILITY_ADDRESS_AND_NUMBERS } from "../constants/features";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { numbersOf, sharedNumberNote, sharedNumbers } from "../utils/facilityNumbers";
+import { openedPlace, type OpenedPlace } from "../utils/sourceAnchor";
 import { Dropdown } from "./Dropdown";
 import { FacilityNumbersField } from "./FacilityNumbersField";
 import { ZipRegionHint } from "./ZipRegionHint";
@@ -129,7 +130,7 @@ export function FacilitiesEditor({
   onAccept?: (shown: { signature: string; facilities: FacilityOption[] }) => void;
   /** An action is running (an Accept, for one): nothing can be changed or accepted meanwhile. */
   busy?: boolean;
-  onOpenDocument?: (documentId: string, at?: SourceAt) => void;
+  onOpenDocument?: (documentId: string, at?: SourceAt, place?: OpenedPlace) => void;
 }) {
   const pending = list?.state === "pending";
   const draft = pending && engagement.facilityDraft?.signature === list.signature ? engagement.facilityDraft : undefined;
@@ -267,7 +268,7 @@ export function FacilitiesEditor({
                 ) : null}
                 {sourceOf(f) ? (
                   <span className="s1-mr-muted s1-fac__source">
-                    <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId)}>
+                    <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId, undefined, openedPlace(sourceOf(f)!.reference, f.name))}>
                       {sourceOf(f)!.fileName}
                     </button>
                   </span>

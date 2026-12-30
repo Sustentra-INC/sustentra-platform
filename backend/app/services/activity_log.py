@@ -46,6 +46,16 @@ SAVE_GROUP_GAP = timedelta(minutes=5)
 SAVE_GROUP_EVENT = "engagement_updated"
 _TAIL_BATCH = 100
 _TAIL_MAX = 2000  # most rows read past a page to finish its last group
+# Undo accept takes back each value the Accept wrote, one "removed" event each, in the same transaction as its own
+# event. The list shows that one event only. Same transaction time (the column's default), request, actor and
+# document: nothing a reviewer removed by hand can match. The events stay stored and the CSV keeps them all.
+_PART_OF_AN_UNDO = """NOT (a.event_type = 'review_value_removed' AND EXISTS (
+    SELECT 1 FROM audit_logs u
+     WHERE u.engagement_id = a.engagement_id AND u.engagement_id IS NOT NULL AND u.created_at = a.created_at
+       AND u.event_type = 'document_record_accept_undone' AND u.org_id = a.org_id
+       AND u.actor_user_id IS NOT DISTINCT FROM a.actor_user_id
+       AND u.request_id IS NOT DISTINCT FROM a.request_id
+       AND u.metadata ->> 'document_id' = a.metadata ->> 'document_id'))"""
 MAX_TYPES = 50
 DELETED = "(deleted)"
 AI = "Sustentra's AI"
@@ -314,8 +324,10 @@ def _target_sql(filters: Filters, params: dict[str, Any]) -> str | None:
 
 
 async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: Filters, *, cursor: str | None,
-                     after: tuple[datetime, uuid.UUID] | None, limit: int) -> tuple[list[Mapping[str, Any]], bool]:
-    """``limit`` rows after the cursor (or after ``after``), newest first, and whether more follow."""
+                     after: tuple[datetime, uuid.UUID] | None, limit: int,
+                     as_listed: bool = False) -> tuple[list[Mapping[str, Any]], bool]:
+    """``limit`` rows after the cursor (or after ``after``), newest first, and whether more follow. ``as_listed``: the
+    rows the activity list shows, without those an Undo accept's own row stands for (pages are counted after that)."""
 
     where = ["a.engagement_id = :eid", "a.engagement_id IS NOT NULL", "a.org_id = :org"]
     params: dict[str, Any] = {"eid": engagement["id"], "org": engagement["org_id"], "limit": limit + 1}
@@ -331,6 +343,8 @@ async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: F
     if filters.to_ts is not None:
         where.append("a.created_at < :to_ts")
         params["to_ts"] = filters.to_ts
+    if as_listed:
+        where.append(_PART_OF_AN_UNDO)
     target = _target_sql(filters, params)
     if target:
         where.append(target)
@@ -377,7 +391,8 @@ async def finish_last_group(db: AsyncSession, engagement: Mapping[str, Any], fil
     extra = 0
     while more and rows and _is_person_save(rows[-1]) and extra < _TAIL_MAX:
         batch, more = await fetch_rows(db, engagement, filters, cursor=None,
-                                       after=(rows[-1]["created_at"], rows[-1]["id"]), limit=_TAIL_BATCH)
+                                       after=(rows[-1]["created_at"], rows[-1]["id"]), limit=_TAIL_BATCH,
+                                       as_listed=True)
         for row in batch:
             if not _joins(rows[-1], row):
                 return rows, True  # this row starts the next page
@@ -635,13 +650,22 @@ def _count(n: Any, noun: str) -> str:
     return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
-def _keys(meta: Mapping[str, Any]) -> str:
+# The settings keys of the facility list, which is edited on Methodology review and not in Setup.
+_FACILITY_KEYS = frozenset({"facilities", "facilityDraft", "facilityList"})
+_THE_FACILITIES = "the facilities in Methodology review"
+
+
+def _changed_names(meta: Mapping[str, Any]) -> list[str]:
     # The settings keys that changed, then the other fields that changed (``settings`` itself is not a name).
     changed = meta.get("changedKeys")
     fields = meta.get("fields")
     raw = [*(changed if isinstance(changed, list) else []),
            *(f for f in (fields if isinstance(fields, list) else []) if f != "settings" or not changed)]
-    names = [humanize(k) for k in dict.fromkeys(raw) if isinstance(k, str)]
+    return [k for k in dict.fromkeys(raw) if isinstance(k, str)]
+
+
+def _keys(meta: Mapping[str, Any], *, without: frozenset[str] = frozenset()) -> str:
+    names = [humanize(k) for k in _changed_names(meta) if k not in without]
     return ", ".join(names[:8]) + (" and more" if len(names) > 8 else "")
 
 
@@ -655,10 +679,16 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "engagement_created":
             return f"{a} created the engagement {ctx.engagement_name}"
         case "engagement_updated":
-            keys = _keys(meta)
+            keys = _keys(meta, without=_FACILITY_KEYS)
+            facilities = not _FACILITY_KEYS.isdisjoint(_changed_names(meta))
             saves = meta.get("_saves")
-            if isinstance(saves, int) and saves > 1:
-                return f"{a} changed Setup ({saves} saves)" + (f": {keys}" if keys else "")
+            count = f" ({saves} saves)" if isinstance(saves, int) and saves > 1 else ""
+            if facilities and not keys:
+                return f"{a} changed {_THE_FACILITIES}{count}"
+            if facilities:
+                return f"{a} changed Setup{count}: {keys}, and {_THE_FACILITIES}"
+            if count:
+                return f"{a} changed Setup{count}" + (f": {keys}" if keys else "")
             return f"{a} changed Setup: {keys}" if keys else f"{a} updated the engagement"
         case "engagement_archived":
             return f"{a} archived the engagement"

@@ -8,6 +8,23 @@ No migration or route. **Figures can move with no input changed** (calculation r
 
 No migration, route, field or new text. When the accepted record has no facility line from the read and the typed "Facility or site name" lines disagree, the record has no facility from the document (not the line the reviewer deleted, its address, or its account or meter number) until one is chosen or the lines agree.
 
+## A site at 0 no longer empties its line (28 Dec 2026)
+
+No migration, no new route, field or wording.
+
+- A calculation line that holds several sites' bills, or several units of one fuel, showed no figure as soon as **one** of them netted to 0 (one bill of 0 kWh emptied a company's Scope 2). A part at exactly 0 now counts 0 and the rest of the line is counted: line, category, both Scope 2 totals, panel, export.
+- Unchanged: a line with nothing above 0, and a line with a part **below** 0 (a credit larger than its bills), show no figure (`negative_activity_total`), with the same words. Steam has one line per facility, so a facility at 0 shows no figure on its own line, as before.
+- Records that cancel to within floating-point residue (0.3 − 0.1 − 0.2) are exactly 0. A 0 MWh site on such a line asks for no grid region (it still asks where a reviewer's saved decision leaves one of its bills' total other than 0, or the line's total is decided), and a share below 100% on a 0 does not flag its category line `consolidated_share_applied`.
+- The calculation rules version is now `2026-12-28-zero-site-and-green-e`: verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.
+
+## Sources in Excel, CSV and Word files are highlighted (PRO-160, 29 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes.** `GET …/methodology-review/documents/{document_id}/locations` now locates quotes in workbook, CSV, Word, text and email files too (before: always `located: false`): each item has a new `anchors` list (sheet and cell, CSV row and column, or line and words); empty for a PDF. An unlocated source that names a visible sheet and cell also has `place`. See `methodology-review.md`.
+
+## An edit takes a summary document's Accept back (PRO-163, 28 Dec 2026)
+
+No migration, no new route or field. `accepted_by_preparer` turns `null`, and each sign-off on that document reads stale (`stale_parts` `["accept"]`), once a reviewer edits or rejects one of its values, or a Methodology fact quoted from it. Accepting a value or fact as read changes nothing. `sign` with role `reviewer` is then `409 document_not_accepted` until the document is accepted again. Undoing the edit brings the earlier Accept back, as a reading that changes back does. A changed unit is an edit. An Accept given before this lapses for an edit or reject still standing that was made after it, or for one that stood when it was given and has been taken back since. `sign` with role `reviewer` on a summary document now replaces the caller's own stale sign-off (201) instead of `409 already_signed`.
+
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
 No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.
@@ -18,6 +35,22 @@ No migration, no new route, field or text. A record with no hand-added line unde
 ## Reviewer initials on review decisions (PRO-76, 28 Dec 2026)
 
 No migration, no new route. `GET /documents/{id}/reviews` and each `reviews` list of `GET /engagements/{id}/documents/review-state` carry a new key on every decision, `reviewer_initials` (string or null): the Engagement setup team member's initials for `reviewer_id`, else initials worked from the e-mail; null when there is no reviewer, or the decision is stored under an id that names nobody. `reviewer_id` is unchanged, and so is the workpaper.
+
+## Two sources named in one accepted row (flags 70 and 80, 28 Dec 2026)
+
+No migration or new route. **A figure can appear or change only where one accepted row names more than one source.** "EPA Hub 2025 and Green-e residual mix" now reads both: location-based on the Hub, market-based CO2 on Green-e (its CO2e total stays empty, Green-e has CO2 only). Two sources that supply the same line ("EPA Hub 2025 and eGRID2023" for electricity) wait for a pick on the line. The calculation rules version is now `2026-12-28-several-sources-and-plain-residual-mix`, so Verification sign-offs given before it read "changed since signing".
+
+## Accepted sources that cannot be read, initials on notes, and screen wording (flags 41 to 43, 65 and 67, 28 Dec 2026)
+
+No migration or new route. **No figure or count moves.**
+
+- An accepted emission factor source that is not read stays held as before. `methodology_gate` gains `unread` (`{"ef_source_s1": "…"}`, only when there is one), and that sentence replaces "Awaiting Accept …" in `messages`, each category, the lines and the workpaper: the source is not one Sustentra has, its year is unclear, or it is not clear which source is meant.
+- Comments gain `author_initials` (see `comments-and-signoff.md`).
+- Screen wording: "Organizational boundary approach"; the Evidence tree names each category's own Level 2; messages about facilities point to Methodology review, not Setup.
+
+## Green-e is read only from the residual mix's own name (28 Dec 2026)
+
+No migration or route. Green-e is read from the residual mix's own name, in its common written forms. Certificate and tariff wordings that do not say "residual mix" are ignored. An accepted Scope 2 row that mentions a residual mix and can't be read as the 2025 Green-e residual mix (another year, European or AIB, "not available", a second source in the same row) leaves **market-based electricity empty**, never on another row's source; location-based and Scope 1 are unchanged. The reason is in `ef_sources.scopes.s2.residual_unread`, the market-based category's `details.residual_unread` and the comparison's `message`. Certificates that cover all consumption still give 0. Saved sign-offs read as needing review (calculation rules version).
 
 ## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
 

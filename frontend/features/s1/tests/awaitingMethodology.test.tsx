@@ -96,6 +96,15 @@ describe("the Verification table while Methodology review has not accepted the s
     expect(built["s2l-electricity"].facilities?.map((f) => f.facilityId)).toContain(elec.key);
   });
 
+  it("asks for no accept when the gate's sentence says the accepted source cannot be read (flag 65)", () => {
+    const said = "The year of the accepted source \u201cEPA Hub\u201d is unclear.";
+    const unread = JSON.parse(JSON.stringify(result).split(JSON.stringify(MESSAGE).slice(1, -1)).join(said)) as Recalculation;
+    const built = liveResultsFromRecalculation(unread);
+    expect(built.lines.find((l) => l.id === "s1-stationary")?.state).toMatchObject({ label: "Awaiting review", detail: said });
+    expect(built.boxTotals.scope1?.state).toMatchObject({ label: "Awaiting review", detail: said });
+    expect(built.boxTotals.scope1?.recomputed).toBeNull();
+  });
+
   it("says Awaiting Methodology accept once per category, with the gate's message", () => {
     expect(line["s1-stationary"].state).toMatchObject({ label: "Awaiting Methodology accept", detail: MESSAGE });
     expect(boxTotals.scope1?.state).toMatchObject({ label: "Awaiting Methodology accept", detail: MESSAGE });

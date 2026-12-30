@@ -55,6 +55,7 @@ import { FacilitiesEditor } from "./FacilitiesEditor";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
+import type { OpenedPlace } from "../utils/sourceAnchor";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -124,6 +125,8 @@ const ADD_ROW_LABEL: Record<string, string> = {
 /** Options that stand alone (the server's STANDALONE_OPTIONS): the explicit answer when nothing is named. */
 const STANDALONE = ["None", "Not stated"];
 const isStandalone = (option: string) => STANDALONE.includes(option);
+/** Scopes covered is chosen from a drop-down (PRO-85); the other multiselects are tick boxes. */
+const SCOPES_FIELD = "scopes:covered";
 
 /** "Mark for client follow-up": what a row needs from the page that mounts it (the same request store as Add to requests). */
 export interface FollowUpSupport {
@@ -422,7 +425,19 @@ function ValueEditor({
 
   return (
     <div className="s1-mb-edit">
-      {multi ? (
+      {multi && def.fieldId === SCOPES_FIELD ? (
+        <Dropdown
+          ariaLabel={`Value: ${def.label}`}
+          value=""
+          values={picks.map((p) => p.option)}
+          onChange={toggle}
+          placeholder="Choose"
+          // A value saved before the list changed stays in the menu, so unticking it can be undone.
+          options={[...new Set([...listedOptions, ...(Array.isArray(start) ? start.map((e) => (e !== null && typeof e === "object" && !Array.isArray(e) ? valueText(e.option as MethodologyValue) : "")) : []), ...picks.map((p) => p.option)])]
+            .filter(Boolean)
+            .map((o) => ({ value: o, label: o }))}
+        />
+      ) : multi ? (
         <div className="s1-mb-list-edit">
           {[...listedOptions, ...picks.map((p) => p.option).filter((o) => !listedOptions.includes(o))].map((option) => {
             const pick = picks.find((p) => p.option === option);
@@ -498,7 +513,10 @@ function ValueEditor({
         <input className="s1-input" type="number" min={YEAR_MIN} max={maxYear} step={1} aria-label={`Value: ${def.label}`} value={single} onChange={(e) => setSingle(e.target.value)} />
       ) : parts
         ? parts.map((p) => {
-            const options = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            const offered = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            // A row holding a retired factor source lists it too, so it reads as chosen; other rows are not offered it.
+            const held = p.key === "source_id" ? valueText(current[p.key] as MethodologyValue) : "";
+            const options = offered && held && !offered.includes(held) ? [...offered, held] : offered;
             return (
               <label key={p.key} className="s1-mb-part">
                 <span className="s1-mr-muted">{p.label}</span>
@@ -1170,7 +1188,7 @@ export function BackendMethodologyReview({
   facilities,
 }: {
   engagementId: string;
-  onOpenDocument: (documentId: string, at?: SourceAt) => void;
+  onOpenDocument: (documentId: string, at?: SourceAt, place?: OpenedPlace) => void;
   onError?: (error: unknown) => boolean;
   onActivity?: (entries: { at: string; who: string; what: string }[]) => void;
   /** The facility list, edited here (the "Facilities in the organizational boundary" box): the engagement and how it changes. */

@@ -61,6 +61,7 @@ import {
 import type { VerificationStore } from "../verification/verificationStore";
 import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
+import { rowClick } from "../utils/rowClick";
 import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
 
@@ -472,7 +473,7 @@ function BoxPanel({
   // Live results: the box compares only when both totals are there and nothing holds it open.
   const compared = !live || (live.reported !== null && live.recomputed !== null && !live.state);
   const recomputedLines = reportedRows.reduce((n, r) => n + (r.line?.calculatedLines ?? (r.notTested ? 0 : 1)), 0);
-  const differingLines = reportedRows.reduce((n, r) => n + (r.line?.differingLines ?? (differs(r.difference) ? 1 : 0)), 0);
+  const differingLines = reportedRows.some((r) => r.line?.countsSites) ? 0 : reportedRows.reduce((n, r) => n + (r.line?.differingLines ?? (differs(r.difference) ? 1 : 0)), 0);
   // Live: red only where the backend finds the total beyond tolerance; a reported 0 has no %.
   const boxMaterial = live ? Boolean(live.material) : undefined;
   const pctShown = !live || totals.pctDifference !== null;
@@ -820,7 +821,7 @@ function ReportedRow({
     );
   return (
     <>
-    <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
+    <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={rowClick(select)}>
       {scope1 ? (
         <>
           <td className="s1-vw-category">
@@ -907,7 +908,7 @@ function UnreportedRow({
   if (row.state) {
     return (
       <>
-        <tr className={`s1-vw-row is-unreported is-stated${select ? " is-openable" : ""}${selected ? " is-selected" : ""}`} onClick={select}>
+        <tr className={`s1-vw-row is-unreported is-stated${select ? " is-openable" : ""}${selected ? " is-selected" : ""}`} onClick={select ? rowClick(select) : undefined}>
           <td className={scope1 ? "s1-vw-category" : undefined}>{name}</td>
           <td colSpan={scope1 ? 8 : 7}>
             <span className="s1-vw-named">
@@ -1196,7 +1197,7 @@ function CalculationPane({
                 <Fragment key={facility.facilityId}>
                   <tr
                     className={`s1-vw-row${differs(diff) ? " is-different" : ""}${open ? " is-open" : ""}`}
-                    onClick={() => setOpenId(open ? null : facility.facilityId)}
+                    onClick={rowClick(() => setOpenId(open ? null : facility.facilityId))}
                   >
                     <td>{facility.activity ?? line.activity}</td>
                     <td>

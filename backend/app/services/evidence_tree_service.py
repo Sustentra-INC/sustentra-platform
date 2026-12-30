@@ -658,8 +658,8 @@ class EvidenceTreeService:
                     printed.setdefault(norm_text(shown), shown)
             facility_name = ", ".join(printed.values()) or None  # never the first record's name for them all
             if len(printed) > 1 and not facility_note:
-                facility_note = (f"The rows of this document name different facilities ({facility_name}), and Setup "
-                                 "has no clear match for them. Choose the facility.")
+                facility_note = (f"The rows of this document name different facilities ({facility_name}), and no listed "
+                                 "facility clearly matches them. Choose the facility.")
         counts = (cl.tally([]) if slot.target == cl.BLOCK_SUMMARY  # reference only: no values to accept
                   else cl.tally(records))
         families = {cl.record_family(r.canonical_type_id) for r in records}
