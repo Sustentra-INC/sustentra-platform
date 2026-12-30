@@ -51,12 +51,13 @@ import { IconRetry } from "./icons";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
 import { SHOW_METHODOLOGY_BIOGENIC } from "../constants/features";
-import { Dropdown } from "./Dropdown";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 import { NoteButton } from "./Notes";
 import { FacilitiesEditor, shownFacilities } from "./FacilitiesEditor";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
+import type { OpenedPlace } from "../utils/sourceAnchor";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -287,8 +288,8 @@ function ValueEditor({
 }: {
   def: CatalogField;
   start: MethodologyValue;
-  /** A factor row's source in use, as its words resolve: shown as selected while the row stores no source. */
-  inUse?: string | null;
+  /** A factor row's sources in use, as the calculation reads its words: shown as selected while the row stores none. */
+  inUse?: { id: string; name: string }[];
   onSave: (value: MethodologyValue) => void;
   onCancel: () => void;
   busy: boolean;
@@ -313,9 +314,11 @@ function ValueEditor({
   const [problem, setProblem] = useState<string | null>(null);
   // Shown only: what is saved stays what is stored until the reviewer picks, and retyped words drop it.
   const [sourcePicked, setSourcePicked] = useState(false);
-  const shownPick = (key: string, options: string[] | undefined) =>
-    key === "source_id" && !draft[key] && !sourcePicked && inUse && options?.includes(inUse) && (draft.database ?? "") === valueText(current.database as MethodologyValue)
-      ? inUse
+  const readAs = inUse ?? [];
+  const readAsValue = readAs.map((s) => s.id).join(" ");
+  const shownPick = (key: string) =>
+    key === "source_id" && !draft[key] && !sourcePicked && readAs.length && (draft.database ?? "") === valueText(current.database as MethodologyValue)
+      ? readAsValue
       : draft[key] ?? "";
   const range = def.kind === "date_range";
   const yearKind = def.kind === "year";
@@ -421,13 +424,14 @@ function ValueEditor({
     onSave(out);
   }
 
-  const control = (label: string, value: string, set: (v: string) => void, options: string[] | undefined, key: string | null, optional = false) =>
+  // ``shownOnly``: a choice that only says what is in use (a retired source, or two): it is never offered.
+  const control = (label: string, value: string, set: (v: string) => void, options: string[] | undefined, key: string | null, optional = false, shownOnly?: DropdownOption) =>
     options ? (
       <Dropdown
         ariaLabel={label}
         value={value}
         onChange={set}
-        options={[{ value: "", label: optional ? "Not stated" : "Choose" }, ...options.map((o) => ({ value: o, label: optionLabel(def, key, o) }))]}
+        options={[{ value: "", label: optional ? "Not stated" : "Choose" }, ...options.map((o) => ({ value: o, label: optionLabel(def, key, o) })), ...(shownOnly ? [shownOnly] : [])]}
       />
     ) : (
       <input className="s1-input" aria-label={label} maxLength={TEXT_MAX} value={value} onChange={(e) => set(e.target.value)} />
@@ -523,11 +527,15 @@ function ValueEditor({
         <input className="s1-input" type="number" min={YEAR_MIN} max={maxYear} step={1} aria-label={`Value: ${def.label}`} value={single} onChange={(e) => setSingle(e.target.value)} />
       ) : parts
         ? parts.map((p) => {
-            const options = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            const offered = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            // A row holding a retired factor source lists it too, so it reads as chosen; other rows are not offered it.
+            const held = p.key === "source_id" ? valueText(current[p.key] as MethodologyValue) : "";
+            const options = offered && held && !offered.includes(held) ? [...offered, held] : offered;
             return (
               <label key={p.key} className="s1-mb-part">
                 <span className="s1-mr-muted">{p.label}</span>
-                {control(`${def.label}: ${p.label}`, shownPick(p.key, options), (v) => { if (p.key === "source_id") setSourcePicked(true); setDraft((d) => ({ ...d, [p.key]: v })); }, options, p.key, Boolean(p.optional))}
+                {control(`${def.label}: ${p.label}`, shownPick(p.key), (v) => { if (p.key === "source_id") setSourcePicked(true); setDraft((d) => ({ ...d, [p.key]: v })); }, options, p.key, Boolean(p.optional),
+                  p.key === "source_id" && shownPick(p.key) === readAsValue && readAsValue && !options?.includes(readAsValue) ? { value: readAsValue, label: readAs.map((s) => s.name).join(", "), disabled: true } : undefined)}
               </label>
             );
           })
@@ -982,7 +990,7 @@ export function FieldRow({
           <ValueEditor
             def={def}
             start={(oldText || suggestionIsOldText ? {} : decided ? decision?.value : suggestion?.value) ?? {}}
-            inUse={record.databaseSourceId}
+            inUse={record.databaseSources}
             busy={busy}
             maxYear={maxYear}
             error={editError}
@@ -1234,7 +1242,7 @@ export function BackendMethodologyReview({
   facilities,
 }: {
   engagementId: string;
-  onOpenDocument: (documentId: string, at?: SourceAt) => void;
+  onOpenDocument: (documentId: string, at?: SourceAt, place?: OpenedPlace) => void;
   onError?: (error: unknown) => boolean;
   onActivity?: (entries: { at: string; who: string; what: string }[]) => void;
   /** The facility list, edited here (the "Facilities in the organizational boundary" box): the engagement and how it changes. */

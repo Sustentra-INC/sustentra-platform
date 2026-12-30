@@ -1,6 +1,7 @@
 import type { FacilityOption } from "../types";
 import type { AcceptedFacilityList, RecalculationSettings } from "../types/engagement";
 import { api } from "../../../lib/api";
+import type { StoredPlace } from "../utils/sourceAnchor";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
 /**
@@ -172,8 +173,8 @@ export interface MethodologyRecord {
   issue?: MethodologyIssue | null;
   /** Emission factor rows only: the listed source's full name, when the row's value names one. */
   databaseName?: string | null;
-  /** That source's id: the editor shows it as selected when the row stores none. */
-  databaseSourceId?: string | null;
+  /** The sources the calculation reads the row's value as: the editor shows them as selected when the row stores none. */
+  databaseSources?: { id: string; name: string }[];
   /** Only rows the reviewer added can be removed. */
   userAdded: boolean;
   /** What an empty row reads: not checked yet (no Claude run), not detected (a run found nothing), or it has a value. */
@@ -296,7 +297,7 @@ export interface FacilityShares {
 
 /** One facility of the company's list, with where the documents name it. One a reviewer added or accepted, which no document
  *  names, has no `source`. */
-export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string } };
+export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string; reference?: StoredPlace } };
 
 /** The company's facility list as its documents give it (PRO-121). "pending": it waits for the box's Accept. */
 export interface FacilityList {
@@ -353,9 +354,9 @@ export interface PrefillResult {
 const base = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/methodology-review`;
 const field = (engagementId: string, fieldId: string) => `${base(engagementId)}/${encodeURIComponent(fieldId)}`;
 
-type WireRecord = { field_id: string; user_added?: boolean; display_state?: string; database_name?: string | null; database_source_id?: string | null } & Omit<
+type WireRecord = { field_id: string; user_added?: boolean; display_state?: string; database_name?: string | null; database_sources?: { id: string; name: string }[] } & Omit<
   MethodologyRecord,
-  "fieldId" | "userAdded" | "displayState" | "databaseName" | "databaseSourceId"
+  "fieldId" | "userAdded" | "displayState" | "databaseName" | "databaseSources"
 >;
 type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string; version?: string };
 type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null; target_type?: "methodology_field"; label?: string };
@@ -364,8 +365,8 @@ type WireDef = { field_id: string; group_label: string; allowed_labels?: Catalog
   "fieldId" | "groupLabel" | "allowedLabels" | "userAdded"
 >;
 
-function readRecord({ field_id, user_added, display_state, database_name, database_source_id, ...rest }: WireRecord): MethodologyRecord {
-  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state, databaseName: database_name, databaseSourceId: database_source_id };
+function readRecord({ field_id, user_added, display_state, database_name, database_sources, ...rest }: WireRecord): MethodologyRecord {
+  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state, databaseName: database_name, databaseSources: database_sources };
 }
 
 function readBox(b: WireBox): MethodologyBox {
@@ -392,14 +393,29 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
   };
 }
 
-type WireSource = { document_id?: string | null; file_name?: string | null; quote?: string | null };
+type WireSource = {
+  document_id?: string | null;
+  file_name?: string | null;
+  quote?: string | null;
+  source_reference?: StoredPlace | null;
+};
 type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities?: (FacilityOption & { source?: WireSource | null })[] };
 
 function readFacilityList(wire: WireFacilityList): FacilityList {
   return {
     ...wire,
     facilities: (wire.facilities ?? []).map(({ source, ...f }) =>
-      source?.document_id ? { ...f, source: { documentId: source.document_id, fileName: source.file_name ?? "", quote: source.quote ?? "" } } : f
+      source?.document_id
+        ? {
+            ...f,
+            source: {
+              documentId: source.document_id,
+              fileName: source.file_name ?? "",
+              quote: source.quote ?? "",
+              ...(source.source_reference ? { reference: source.source_reference } : {}),
+            },
+          }
+        : f
     ),
   };
 }
@@ -515,7 +531,17 @@ export interface PageRect {
 }
 
 /** One quote read from a document, and where the document's own text puts it (nothing when it is not printed there). */
+/** A cell, CSV row or line of a file with no pages, as the server numbers them (GET /documents/{id}/content). */
+export type QuoteAnchor =
+  | { kind: "cell"; sheet: string; cell: string }
+  | { kind: "row"; row: number; column: number | null }
+  | { kind: "line"; line: number; text: string | null };
+
 export interface QuoteLocation {
+  /** A workbook, CSV, Word or text file: where the quote is. Empty or absent for a PDF. */
+  anchors?: QuoteAnchor[];
+  /** A quote not located in a workbook: the visible sheet and the cell its link names. */
+  place?: { sheet: string; cell: string } | null;
   fieldId: string;
   entry: number | null;
   page: number | null;
@@ -525,7 +551,7 @@ export interface QuoteLocation {
 
 /** The methodology suggestions read from one document, each located on its PDF page. */
 export async function getDocumentLocations(engagementId: string, documentId: string): Promise<QuoteLocation[]> {
-  const wire = await api<{ items: { field_id: string; entry: number | null; page: number | null; located: boolean; rects: PageRect[] }[] }>(
+  const wire = await api<{ items: { field_id: string; entry: number | null; page: number | null; located: boolean; rects: PageRect[]; anchors?: QuoteAnchor[]; place?: { sheet: string; cell: string } | null }[] }>(
     `${base(engagementId)}/documents/${encodeURIComponent(documentId)}/locations`
   );
   return wire.items.map(({ field_id, ...rest }) => ({ ...rest, fieldId: field_id }));

@@ -129,12 +129,12 @@ def _quality(records: list[dict[str, tuple]]) -> list[dict]:
 def test_an_unplaced_record_is_grouped_by_its_own_address() -> None:
     findings = _quality([_bill("2025-09-01", "2025-09-30", 8.64, address="2210 Port of Tacoma Rd")])
     assert findings
-    assert {f["facility"] for f in findings} == {"2210 Port of Tacoma Rd (not in Setup)"}
+    assert {f["facility"] for f in findings} == {"2210 Port of Tacoma Rd (not in Methodology review)"}
 
 
 def test_a_non_ascii_unplaced_address_is_kept_whole() -> None:
     findings = _quality([_bill("2025-09-01", "2025-09-30", 8.64, address="12 Bahnhofstraße, 8001 Zürich")])
-    assert {f["facility"] for f in findings} == {"12 Bahnhofstraße, 8001 Zürich (not in Setup)"}
+    assert {f["facility"] for f in findings} == {"12 Bahnhofstraße, 8001 Zürich (not in Methodology review)"}
 
 
 def test_a_record_with_no_name_and_no_address_is_facility_not_known() -> None:

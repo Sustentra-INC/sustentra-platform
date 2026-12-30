@@ -507,7 +507,7 @@ describe("the emission factor sources offered on a factor row", () => {
 });
 
 describe("the source in use, on a row that stores none (28 Dec)", () => {
-  async function editor(value: Record<string, unknown>, inUse: string | null) {
+  async function editor(value: Record<string, unknown>, ...inUse: (string | null)[]) {
     const d = fixture() as { catalog: Record<string, unknown>[]; fields: Record<string, unknown>[] };
     d.catalog.find((c) => c.field_id === "factor:scope1:r1")!.parts = [
       { key: "database", label: "Database", kind: "text" },
@@ -515,7 +515,8 @@ describe("the source in use, on a row that stores none (28 Dec)", () => {
     ];
     const record = d.fields.find((f) => f.field_id === "factor:scope1:r1")!;
     record.decision = { status: "edited", value, by: { name: "M", login: "m" }, at: "2026-12-28T10:00:00Z" };
-    record.database_source_id = inUse;
+    const names: Record<string, string> = { epa_ghg_hub_2025: "2025 GHG Emission Factors Hub", egrid_2023: "eGRID2023", epa_ghg_hub_2024: "EPA GHG Emission Factors Hub 2024" };
+    record.database_sources = inUse.filter((id): id is string => !!id).map((id) => ({ id, name: names[id] }));
     await open(vi.fn(), d);
     rowAction(row("Scope 1 factor row 1"), "Edit", "Scope 1 factor row 1");
     return screen.getByLabelText("Scope 1 factor row 1: Emission factor source used");
@@ -541,6 +542,50 @@ describe("the source in use, on a row that stores none (28 Dec)", () => {
 
   it("leaves words that name no listed source as Not stated", async () => {
     expect(valueOf(await editor({ database: "Company factors" }, null))).toBe("");
+  });
+
+  it("names a retired source the words are read as, and does not offer it", async () => {
+    const source = await editor({ database: "EPA GHG Emission Factors Hub 2024" }, "epa_ghg_hub_2024");
+    expect(source.textContent).toBe("EPA GHG Emission Factors Hub 2024");
+    expect((await saved()).source_id ?? null).toBeNull();
+  });
+
+  it("names both sources when the words are read as two", async () => {
+    const source = await editor({ database: "Hub 2025 and eGRID2023" }, "epa_ghg_hub_2025", "egrid_2023");
+    expect(source.textContent).toBe("2025 GHG Emission Factors Hub, eGRID2023");
+    expect((await saved()).source_id ?? null).toBeNull();
+  });
+});
+
+describe("a factor row holding a retired source", () => {
+  const part = {
+    key: "source_id", label: "Emission factor source used", kind: "enum", optional: true,
+    allowed: ["epa_ghg_hub_2025"],
+    allowed_labels: { epa_ghg_hub_2025: "2025 GHG Emission Factors Hub", epa_ghg_hub_2024: "EPA GHG Emission Factors Hub 2024" },
+  };
+  const openRow = async (held: string | null) => {
+    const d = fixture() as { catalog: Record<string, unknown>[]; fields: Record<string, unknown>[] };
+    d.catalog.find((c) => c.field_id === "factor:scope1:r1")!.parts = [{ key: "database", label: "Database", kind: "text" }, part];
+    if (held) {
+      const record = d.fields.find((f) => f.field_id === "factor:scope1:r1");
+      const decision = { status: "accepted", value: { database: "Hub", source_id: held }, by: { name: "A" }, at: "2026-11-01T10:00:00Z" };
+      if (record) record.decision = decision;
+      else d.fields.push({ field_id: "factor:scope1:r1", user_added: true, display_state: "accepted", shown: true, suggestion: null, decision, history: [] });
+    }
+    await open(vi.fn(), d);
+    rowAction(row("Scope 1 factor row 1"), "Edit", "Scope 1 factor row 1");
+    return screen.getByLabelText("Scope 1 factor row 1: Emission factor source used");
+  };
+
+  it("shows that source's name as the current choice", async () => {
+    const source = await openRow("epa_ghg_hub_2024");
+    expect(source.textContent).toBe("EPA GHG Emission Factors Hub 2024");
+    expect(optionsOf(source).map((o) => o.value)).toEqual(["", "epa_ghg_hub_2025", "epa_ghg_hub_2024"]);
+  });
+
+  it("does not offer it on a row that does not hold it", async () => {
+    const source = await openRow(null);
+    expect(optionsOf(source).map((o) => o.value)).toEqual(["", "epa_ghg_hub_2025"]);
   });
 });
 

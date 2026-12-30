@@ -40,6 +40,20 @@ export function columnLetter(index: number): string {
   return out;
 }
 
+export interface StoredPlace extends ReferenceLike {
+  page_number?: number | null;
+  bounding_box?: { x: number; y: number; width: number; height: number } | null;
+}
+
+/** The place a source link opens a document at. */
+export interface OpenedPlace {
+  label: string;
+  page?: number;
+  span: { page: number; x: number; y: number; w: number; h: number } | null;
+  anchor: SourceAnchor | null;
+  rawText: string | null;
+}
+
 const A1 = /^\$?([A-Za-z]{1,3})\$?(\d+)$/;
 
 export function anchorOf(format: EvidenceFormat | undefined, reference: ReferenceLike | null | undefined): SourceAnchor | null {
@@ -164,6 +178,45 @@ export function findTokens(text: string, needle: string | null | undefined): [nu
 /** The first whole-token place `needle` sits in `text`, or null. */
 export function findInText(text: string, needle: string | null | undefined): [number, number] | null {
   return findTokens(text, needle)[0] ?? null;
+}
+
+/**
+ * Where a value sits in its line; both views of a file mark it by this. The extractor says which part of the line it read
+ * (parts split on tabs, 2+ spaces or pipes): the value is looked for in that part, and the whole part is marked if its
+ * words differ. Without a part, a label's word is skipped: the value comes after the last tab, else after a ":" or "="
+ * ("kWh" in "Total kWh Used: 96,000 kWh" is the unit, not the label). Null when nothing tells one place: the whole line.
+ */
+export function findInLine(text: string, rawText: string | null | undefined, part?: number): [number, number] | null {
+  if (part !== undefined) {
+    const span = lineParts(text).get(part);
+    if (span) {
+      const inPart = findTokens(text.slice(span[0], span[1]), rawText);
+      const pick = inPart[inPart.length - 1];
+      return pick ? [pick[0] + span[0], pick[1] + span[0]] : span;
+    }
+  }
+  const found = findTokens(text, rawText);
+  const tab = text.lastIndexOf("\t");
+  const label = tab >= 0 ? tab : Math.max(text.indexOf(":"), text.indexOf("="));
+  const after = label >= 0 ? found.filter(([start]) => start > label) : [];
+  const left = after.length ? after : found;
+  return left.length === 1 ? left[0] : null;
+}
+
+/** Where a stored source reference puts a link that no value of the page marks (a facility's row in a list): its cell,
+ *  CSV row, line or box, else its page alone. Undefined when nothing places it. */
+export function openedPlace(reference: StoredPlace | null | undefined, label: string): OpenedPlace | undefined {
+  if (!reference) return undefined;
+  const cell = A1.exec((reference.cell_or_range ?? "").split(":")[0]);
+  const anchor: SourceAnchor | null =
+    reference.sheet_name && cell
+      ? { kind: "cell", sheet: reference.sheet_name, row: Number(cell[2]), column: columnIndex(cell[1]) }
+      : anchorOf("docx", reference) ?? anchorOf("csv", reference);
+  const page = reference.page_number ?? undefined;
+  const box = reference.bounding_box;
+  const span = !anchor && page && box ? { page, x: box.x, y: box.y, w: box.width, h: box.height } : null;
+  if (anchor) return { label, anchor, span, rawText: label };
+  return page ? { label, page, span, anchor, rawText: null } : undefined;
 }
 
 /** Same text, ignoring case, spacing and digit grouping ("1,200" equals "1200"). */

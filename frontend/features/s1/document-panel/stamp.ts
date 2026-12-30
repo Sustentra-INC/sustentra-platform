@@ -27,8 +27,10 @@ export function signerInitials(actor: string, given?: string, team: { name: stri
   if (reviewerName(actor) === "a reviewer") return "a reviewer"; // an id names nobody
   const key = actor.trim().toLowerCase();
   const member = team.find((m) => [m.email, m.login].some((v) => v?.toLowerCase() === key)) ?? team.find((m) => m.name === actor.trim());
-  if (member) return member.initials || stampInitials(member.name) || actor;
-  return (actor.includes("@") ? emailInitials(actor) : stampInitials(actor)) || actor;
+  // An email with no letter before the @ gives no initials, and is never shown in their place.
+  const unnamed = actor.includes("@") ? "a reviewer" : actor;
+  if (member) return member.initials || stampInitials(member.name) || unnamed;
+  return (actor.includes("@") ? emailInitials(actor) : stampInitials(actor)) || unnamed;
 }
 
 export function formatStampTime(iso: string): string {

@@ -268,7 +268,7 @@ export const evidenceActionRoutes: DemoRoute[] = [
     handle: ({ params }) => {
       const group = buildModel().lines.filter((l) => l.category === params.category && l.level2 === params.level2);
       if (!CATEGORY_SCOPE[params.category] || !group.length) demoError(404, "This fuel was already deleted. Reload Evidence to see the current fuels.");
-      if (group.some((l) => !l.created_by_user)) demoError(409, "Created by the system from your Setup; can't be deleted.", "level2_system_created");
+      if (group.some((l) => !l.created_by_user)) demoError(409, "Created by the system; can't be deleted.", "level2_system_created");
       const gone = new Set(group.map((l) => l.key));
       const { changed, moved } = moveOffLines(gone);
       const lines = storedLines().filter((l) => !gone.has(keyOf(l)));

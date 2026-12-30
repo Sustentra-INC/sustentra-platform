@@ -93,7 +93,7 @@ def test_workbook_factors_that_differ_from_the_stated_source_show_a_mismatch() -
                    "don't match it: Natural Gas CO2 56.1 kg/MMBtu (database 53.06)."}
     row_shown = next(f for f in review(eid).json()["fields"] if f["field_id"] == field_id)
     assert row_shown["database_name"] == "2025 GHG Emission Factors Hub"
-    assert row_shown["database_source_id"] == "epa_ghg_hub_2025"  # the editor shows it selected (28 Dec)
+    assert [s["id"] for s in row_shown["database_sources"]] == ["epa_ghg_hub_2025"]  # the editor shows it selected (28 Dec)
 
 
 def test_matching_factors_or_a_source_not_in_our_database_raise_nothing() -> None:
