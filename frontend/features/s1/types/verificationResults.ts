@@ -4,6 +4,8 @@
  * behind its Reported and Recomputed values.
  */
 
+import type { TraceSourceRef } from "../api/calcTrace";
+
 /** The four boxes of the left pane, top to bottom. */
 export type ResultBoxKey = "scope1" | "scope2_location" | "scope2_market" | "biogenic";
 
@@ -79,7 +81,19 @@ export interface GasResultRow {
 }
 
 /** Where an underlined input opens in the Source pane. */
-export type SourceRef = WorkbookSource | RecordsSource | DocumentSource | ReferenceSource | BasisSource | EvidenceSource;
+export type SourceRef = WorkbookSource | RecordsSource | DocumentSource | ReferenceSource | BasisSource | EvidenceSource | TraceSource;
+
+/** Live results: where a value of a line's working came from, as the backend's trace says it. */
+export interface TraceSource {
+  kind: "trace";
+  source: TraceSourceRef | undefined;
+  /** Which row the value sits on; it names a source the trace does not carry. */
+  side: "company" | "recomputed";
+  /** Opens the document at the value (or the line's data point review); absent where there is none to open. */
+  open?: () => void;
+  /** The click also opened the value's field: the box fills, and the page stays where the reviewer types. */
+  quiet?: boolean;
+}
 
 /**
  * Live results: the reviewed records an evidence total is summed from, as the recalculation

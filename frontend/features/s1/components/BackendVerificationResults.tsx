@@ -12,6 +12,7 @@ import {
   documentsBasis,
   efSourceLabels,
   getRecalculation,
+  gwpBasis,
   gwpLabel,
   gwpSetName,
   getRecalculationReference,
@@ -69,7 +70,7 @@ function panelsOfRow(row: string, lines: CalculationLine[], unplaced: CalcUnplac
 export function resultsBasis(result: Recalculation): string {
   const open = result.needs_input.length + result.awaiting_review.length;
   return (
-    `Recalculated from ${documentsBasis(result)}${efSourceLabels(result).length ? ` on the ${efSourceLabels(result).join(", ")}` : ""}. GWP set: ${gwpLabel(result)}. ` +
+    `Recalculated from ${documentsBasis(result)}${efSourceLabels(result).length ? ` on the ${efSourceLabels(result).join(", ")}` : ""}. GWP set: ${gwpBasis(result)}. ` +
     `A difference is material above ±${result.tolerance_pct}% of the reported total.` +
     (open ? ` ${open} ${open === 1 ? "item still needs" : "items still need"} an input or a review.` : "")
   );

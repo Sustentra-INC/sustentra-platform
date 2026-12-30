@@ -287,8 +287,8 @@ describe("calculation panels in Verification results", () => {
     expect(within(step3).getByText("Heat content source")).toBeTruthy();
     await pick("CH4 equation", "eq_2", "Eq2 · Fuel × HHV × EF", "The company used the heat content.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("equation:CH4"), { method: "POST", body: { action: "choose", option_id: "eq_2", reason: "The company used the heat content." } }));
-    await pick("Emission factor source", "epa_2024", "EPA GHG Emission Factors Hub 2024", "Last year's edition.");
-    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024", reason: "Last year's edition." } }));
+    choose(screen.getByRole("button", { name: "Emission factor source" }), "epa_2024"); // one click: no reason asked
+    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024" } }));
     await pick("Heat content source", "bill", "Heat content on the bills", "The bills print it.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("hhv_source"), { method: "POST", body: { action: "choose", option_id: "bill", reason: "The bills print it." } }));
   });
@@ -444,13 +444,15 @@ describe("calculation panels in Verification results", () => {
     expect(await screen.findByText("No decisions have been made on this line yet.")).toBeTruthy();
     responses.byPath[historyPath] = {
       line_key: STATIONARY,
-      history: [{ at: "2026-12-16T10:00:00.000Z", by: "Dana", target: "input", id: "activity.total", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 640000, new_unit: "therm", reason: "Invoice shows less" }],
+      history: [{ at: "2026-12-16T10:00:00.000Z", by: "Dana", target: "input", id: "activity.total", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 640000, new_unit: "therm", reason: "Invoice shows less" },
+        { at: "2026-12-16T09:00:00.000Z", by: "Dana", target: "input", id: "unit_conversion", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 1.0499999999999998, new_unit: "MMBtu/MMBtu", reason: "Bill" }],
     };
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     const list = await screen.findByRole("list", { name: "History" });
     expect(list.textContent).toContain("Dana");
     expect(list.textContent).toContain("none → 640000 therm");
+    expect(list.textContent).toMatch(/none → 1\.05 MMBtu\/MMBtu/i);
     expect(list.textContent).toContain("Invoice shows less");
     expect(api).toHaveBeenCalledWith(historyPath);
   });
@@ -783,7 +785,7 @@ describe("calculation panels in Verification results", () => {
     expect(block("Results").textContent).toContain("3,452.44");
   });
 
-  it("names the GWP set chosen in Methodology review in Step 3, with no picker of its own", async () => {
+  it("names the GWP set accepted on Methodology review in Step 3", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
     await panel("Scope 1 › Stationary combustion");
@@ -791,7 +793,7 @@ describe("calculation panels in Verification results", () => {
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step3 = block("Step 3 · Emissions by gas");
     expect(step3.textContent).toMatch(/GWP set\s*IPCC AR5/);
-    expect(within(step3).queryByRole("button", { name: /GWP set/ })).toBeNull();
+    expect(optionsOf(within(step3).getByRole("button", { name: "GWP set" })).map((o) => [o.label, o.disabled])).toEqual([["IPCC AR6", true], ["IPCC AR5", false], ["IPCC AR4", true]]);
   });
 
   it("opens a row and records the examination through Accept, with no Record examination button", async () => {
@@ -986,7 +988,7 @@ describe("company workbook column on the stationary panel (placeholder controls)
     delete responses.byPath[decidePath("activity.record.1")];
   });
 
-  it("Accept, Edit, Reject and Revert post the right body for the line, and the trace is fetched again", async () => {
+  it("Accept, Edit and Revert post the right body for the line, and the trace is fetched again", async () => {
     const step1 = await open();
     const record = () => within(step1).getByRole("group", { name: "Company value Record 1" });
     const total = () => within(step1).getByRole("group", { name: "Company value Activity total" });
@@ -1004,12 +1006,8 @@ describe("company workbook column on the stationary panel (placeholder controls)
     fireEvent.click(within(record()).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "edit", value: 630000, unit: "therm" } }));
 
-    fireEvent.click(within(record()).getByRole("button", { name: "Reject" }));
-    const rejectButton = () => within(record()).getByRole("button", { name: "Reject value" }) as HTMLButtonElement;
-    expect(rejectButton().disabled).toBe(true);
-    fireEvent.change(within(record()).getByLabelText("Reason: Record 1"), { target: { value: "Wrong row" } });
-    fireEvent.click(rejectButton());
-    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "reject", reason: "Wrong row" } }));
+    // Claire, 28 Dec: no Reject on this panel.
+    expect(within(step1).queryByRole("button", { name: /Reject/ })).toBeNull();
 
     // The accepted total has no Accept, and can be reverted.
     expect(within(total()).queryByRole("button", { name: "Accept" })).toBeNull();

@@ -1,5 +1,29 @@
 # Changelog
 
+## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
+
+No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.
+
+- `ef_source` on a stationary line: `epa_ghg_hub_2025`, `epa_ghg_hub_2024` and `epa_40cfr98_subpart_c` can be picked whether Methodology accepted them or not; one with no factor for the line stays unavailable with its reason. `ef_sources.options` and an `ef_source_choice` item's `options` list them too. **A line moved earlier to one of these that Methodology no longer accepts was empty and now has its figure.**
+- `ef_sources.options` on the recalculation lists `epa_ghg_hub_2024` and `epa_40cfr98_subpart_c` again once Scope 1 has an accepted source. Lines of other categories still offer accepted sources only.
+- New choice `gwp_set` on every stationary line, new line key `gwp_set`, new entries in `details.line_gwp`, new `needs_input` kind `line_gwp_set`: see `verification.md`.
+- Both are picked in one click on a stationary line: `reason` is optional (it was required for `ef_source`). Such a pick is stored with `decision.kind: "line_pick"`. A pick stored before with no reason still follows Methodology review.
+- On a line of several fuels or units, `ef_source` now shows the reviewer's pick as `chosen` (it showed the default, though the line was worked on the pick).
+- A GWP typed on a line: its entry in `details.line_gwp` now has `category_line`, so the fuel's row in the results counts it as its total does. No total moves.
+- A `not_applied` entry with `reason: "stale"` about a factor or GWP typed on a stationary line has `entered` (`{ value, unit }`): what was typed and is not in use.
+- The dropdown option `epa_ghg_hub_2025` of a stationary line is labelled "EPA GHG Emission Factors Hub 2025", like Hub 2024's. The source keeps its database name everywhere else.
+- The audit event `calc_line_decision` carries `option` (the id picked) for these two choices, and the activity log names it. The workpaper's Summary lists each line that is on its own source or set.
+- The calculation rules version is now `2026-12-30-line-source-gwp-and-printed`: every verification sign-off and accept given before reads "changed since signing" (`calculation rules`).
+
+## A stationary line's emission factor source shows the accepted source, also when it gives no factor (PRO-162, 29 Dec 2026)
+
+No migration, no new route or field. **No figure moves.** On stationary lines the choice `ef_source`:
+
+- also lists an accepted source that is not a line's own (Green-e) or whose values are not loaded, as an unavailable option with its reason (`code: "ef_source_not_loaded"` when not loaded). It was left out before, so the dropdown said "Choose…" though a source was accepted.
+- has that source as `chosen` when it is the only accepted one. With several accepted sources the pick stays the reviewer's (`""`).
+
+Only an accepted source can be picked, as before.
+
 ## A record whose values were all accepted one at a time reads as accepted (28 Dec 2026)
 
 No migration. No figure moves; opening a document writes nothing.

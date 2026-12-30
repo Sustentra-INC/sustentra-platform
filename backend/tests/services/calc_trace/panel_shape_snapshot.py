@@ -134,8 +134,8 @@ def _strip(value: Any) -> Any:
     if isinstance(value, list):
         return [_strip(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")
                 and not (isinstance(v, dict) and str(v.get("id", "")).startswith(
-            NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") in ("ef_source", "unit_conversion")
-                                                     and "options" in v)]  # the line's source (BE-11e) and unit (BE-11g) choices
+            NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") in ("ef_source", "gwp_set", "unit_conversion")
+                                                     and "options" in v)]  # the line's source (BE-11e), GWP set (PRO-162) and unit (BE-11g) choices
     return value
 
 

@@ -29,6 +29,7 @@ from backend.app.reference.emission_factor_loader import (
     emission_factor_source, fuel_key,
 )
 from backend.app.services import ef_source as sources
+from backend.app.services import line_gwp
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import company_method as company
 from backend.app.services.calc_trace import ops
@@ -168,21 +169,49 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
         return None
     unit = str(to_unit or info.get("unit") or "MMBtu")
     options = []
-    for source_id in sources.LINE_SOURCE_IDS:
+    # an accepted source that is no line's own (Green-e), or whose values are not loaded, is listed: it shows as the line's
+    others = [s for s in info.get("accepted", ()) if s not in sources.LINE_SOURCE_IDS]
+    for source_id in (*sources.LINE_SOURCE_IDS, *others):
         if not sources.source_supplies(source_id, "stationary") and source_id not in info.get("accepted", ()):
             continue  # a source of grid electricity only (eGRID2023) is no option for a fuel line
-        found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
-        why, code = found.why, None if found.available else sources.reason_of(found.missing)
-        if source_id not in info.get("accepted", sources.LINE_SOURCE_IDS):  # only an accepted source can be picked
+        why: str | None
+        code: str | None
+        if sources.is_available(source_id):
+            found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
+            why, code = found.why, None if found.available else sources.reason_of(found.missing)
+        else:
+            found = sources.Availability(False)
+            why, code = sources.not_available(source_id), sources.NOT_LOADED_FLAG
+        if not sources.pickable(source_id, "stationary", info.get("accepted", sources.LINE_SOURCE_IDS)):
             found = sources.Availability(False)
             why, code = sources.not_accepted_why(source_id), sources.NOT_ACCEPTED_FLAG
+        name = sources.PANEL_NAME.get(source_id, sources.label_of(source_id))
+        why = why.replace(sources.label_of(source_id), name) if why else why
         options.append(ChoiceOption(
-            source_id, sources.label_of(source_id), available=found.available,
+            source_id, name, available=found.available,
             why_unavailable=None if found.available else why, code=code,
             citation=SourceRef("reference", dataset=sources.label_of(source_id),
                                edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))
     # ``Choice.company`` (the database the company's workbook names) is left empty: the company column is BE-11c.
-    return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))  # "" : nothing to follow, the reviewer picks
+    # "": nothing to follow, the reviewer picks. The only accepted source is shown though its values are not loaded.
+    accepted = info.get("accepted", ())
+    only = accepted[0] if len(accepted) == 1 and not sources.is_available(accepted[0]) else ""
+    return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]) or only)
+
+
+def gwp_set_choice(context: dict[str, Any]) -> Choice | None:
+    """The line's GWP set: the one accepted on Methodology review, by default. As ``source_choice``, a reviewer's pick is
+    read into the line before its figures are built and marked here by ``decisions``."""
+
+    info = context.get("gwp_set")
+    if info is None:
+        return None
+    default = info.get("default")
+    options = []
+    for gwp_set in line_gwp.OPTIONS:
+        why = line_gwp.why_not(gwp_set, default)
+        options.append(ChoiceOption(gwp_set, line_gwp.label_of(gwp_set), available=why is None, why_unavailable=why))
+    return Choice(line_gwp.CHOICE_ID, "GWP set", options, chosen=str(default or ""))
 
 
 def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None, blocked: bool = False) -> Choice:
@@ -228,6 +257,9 @@ def _choices(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] 
     picker = source_choice(context or {}, shape.to_unit if shape is not None else None)
     if picker is not None:
         out.append(picker)
+    gwp_set = gwp_set_choice(context or {})
+    if gwp_set is not None:
+        out.append(gwp_set)
     conversion = unit_source.choice(line, context or {}, (context or {}).get("company_method"))
     if conversion is not None:  # BE-11g: Step 2's unit conversion (last, so every other choice keeps its place)
         out.append(conversion)

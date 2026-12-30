@@ -37,7 +37,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.utils import get_column_letter
 
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
-from backend.app.services import ef_source, methodology_review
+from backend.app.services import ef_source, line_gwp, methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 from backend.app.services.document_total import COUNTED_IN_TOTAL_LABEL
 from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
@@ -897,6 +897,23 @@ def _ef_source_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
     return rows
 
 
+def _own_basis_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
+    """Each stationary line a reviewer moved to another emission factor source or GWP set than Methodology review's
+    (Claire's calculation panel spec, rows 13 and 14): the line by name, and what it is calculated on."""
+
+    names = _line_places(recalculation, [], lambda key: key)[0]
+    rows: list[list[Any]] = []
+    for line in recalculation.get("calculation_lines") or []:
+        if not isinstance(line, Mapping) or line.get("key") not in names or line.get("results") is None:
+            continue
+        name, source, gwp = names[line["key"]][0], line.get("ef_source") or {}, line.get("gwp_set") or {}
+        if gwp.get("id") and gwp["id"] != gwp.get("scope_default"):
+            rows.append([f"  GWP basis, {name}", line_gwp.label_of(gwp["id"])])
+        if line.get("counts_toward") == "stationary" and source.get("id") and source.get("chosen_by") == "reviewer":
+            rows.append([f"  Emission factors, {name}", ef_source.label_of(source["id"])])
+    return rows
+
+
 def _partly_read_rows(recalculation: Mapping[str, Any], register: Mapping[str, Any],
                       items: list[dict[str, Any]]) -> list[list[Any]]:
     """C-1: the Summary says "incomplete" for totals that hold accepted values of a document Sustentra's AI read only in
@@ -1371,6 +1388,7 @@ def build_workbook_with_fingerprint(
         ["Materiality tolerance (%)", recalculation.get("tolerance_pct")],
         ["GWP basis", recalculation.get("gwp_label") or recalculation.get("gwp_set")],
         *_ef_source_rows(recalculation),
+        *_own_basis_rows(recalculation),
         ["Scope 1 recalculated (t CO2e)", total("scope1")],
         *zero_note("scope1", "Scope 1"),
         *[["  Note on Scope 1", str(i.get("message"))] for i in recalculation.get("needs_input") or []

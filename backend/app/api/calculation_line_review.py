@@ -42,7 +42,7 @@ from backend.app.core.db import get_db_session
 from backend.app.core.rate_limit import charge_preview
 from backend.app.services.calc_trace import parts as calc_parts
 from backend.app.services import calc_line_review as rules
-from backend.app.services import category_lock, comment_service, recalculation_lines
+from backend.app.services import category_lock, comment_service, ef_source, line_gwp, recalculation_lines
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services.request_service import actor_of
@@ -117,7 +117,7 @@ def _line_key(value: str) -> str:
 
 async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engagement: dict[str, Any], *,
                  line_key: str, target: str, target_id: str, side: str | None, action: str, status: str,
-                 restored: str | None) -> None:
+                 restored: str | None, option: str | None = None) -> None:
     await write_audit_event(
         db,
         "calc_line_decision",
@@ -129,9 +129,11 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
-        # never a value, unit, quote or reason; a revert also says what it restored: previous, detected or empty
+        # never a value, unit, quote or reason; a revert also says what it restored: previous, detected or empty; a pick of
+        # the line's emission factor source or GWP set says which (an id of ours)
         metadata={"line_key": line_key, "target": target, "id": target_id, "side": side, "action": action,
-                  "status": status, **({"restored": restored} if restored else {})},
+                  "status": status, **({"restored": restored} if restored else {}),
+                  **({"option": option} if option else {})},
     )
 
 
@@ -160,7 +162,7 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
                 choice = {**choice, "id": name}
             made = rules.decide_choice(record, choice, action, option_id=inputs.get("option_id"),
                                        reason=inputs.get("reason"), actor=actor, now=now,
-                                       basis=rules.basis_of(trace, choice=choice))
+                                       basis=rules.basis_of(trace, choice=choice), panel=str(trace.get("panel") or "") or None)
             return made if action == "revert" else rules.named(made, trace)
         found = rules.find_input(trace, target_id)
         if found is None:
@@ -267,7 +269,9 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
             record=updated, user_id=user.id)
     restored = (updated.get("history") or [{}])[-1].get("restored") if action == "revert" else None
     await _audit(db, request, user, engagement, line_key=line_key, target=target, target_id=target_id, side=side,
-                 action=action, status=status_of(updated), restored=restored)
+                 action=action, status=status_of(updated), restored=restored,
+                 option=(updated.get("decision") or {}).get("value") if action == "choose" and target == rules.CHOICE
+                 and target_id in (ef_source.CHOICE_ID, line_gwp.CHOICE_ID) else None)
     return {"line_key": line_key, "target": target, "id": target_id, "side": side, "seq": event["seq"],
             **rules.public_record(updated)}
 

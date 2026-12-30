@@ -41,7 +41,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domain import fuel_units
-from backend.app.services import review_field
+from backend.app.services import line_gwp, review_field
 from backend.app.services.calc_trace import fugitive, steam
 from backend.app.services.calc_trace._line import normalise_unit
 from backend.app.services.calc_trace import stationary_unit as unit_choices
@@ -489,13 +489,16 @@ def default_option(choice: Mapping[str, Any]) -> str | None:
 
 
 def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: str, *, option_id: Any = None,
-                  reason: Any = None, actor: Actor, now: datetime, basis: str | None = None) -> dict[str, Any]:
-    """accept (the AI's suggestion) | choose (an option) | reject | revert, on a choice of the line."""
+                  reason: Any = None, actor: Actor, now: datetime, basis: str | None = None, panel: str | None = None) -> dict[str, Any]:
+    """accept (the AI's suggestion) | choose (an option) | reject | revert, on a choice of the line. The factor source and
+    the GWP set of a stationary line (``panel``) are changed in one click (Claire's calculation panel spec, note L5): a
+    reason may be sent and is not asked for."""
 
     label = str(choice.get("label") or choice["id"])
     options = {str(o["id"]): o for o in choice.get("options") or []}
 
-    follows = str(choice.get("id")) == "ef_source"  # BE-11e: a line's source can be left to follow its scope's
+    # BE-11e: a line's source and its GWP set can be left to follow what is accepted on Methodology review
+    follows = str(choice.get("id")) in ("ef_source", "gwp_set")
 
     def validate(value: Any) -> str:
         if follows and value == FOLLOW_SCOPE:
@@ -527,10 +530,13 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
         if follows and option_id == default_option(choice):  # back to the scope's own source: follow it, no pin
             option_id = FOLLOW_SCOPE
         picked = validate(option_id)
-        needs_reason = picked != default_option(choice) and picked != FOLLOW_SCOPE
+        one_click = follows and panel == "stationary"
+        needs_reason = picked != default_option(choice) and picked != FOLLOW_SCOPE and not one_click
         why = review_field.clean_reason(
             reason, missing=f"Say why '{label}' is not left as it is: a reason is required." if needs_reason else None)
         extra = {"reason": why} if why else {}
+        if one_click and picked != FOLLOW_SCOPE:
+            extra["kind"] = line_gwp.PICKED
         if basis:
             extra["basis"] = basis
         return review_field.edit(record, validate, picked, actor, now, extra=extra or None)
