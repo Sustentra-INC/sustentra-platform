@@ -734,6 +734,12 @@ _FORWARDED = re.compile(r"\bfwd?:|forwarded message|original message", re.IGNORE
 _PARTY_LINE = re.compile(
     r"\s*(?:customer|client|bill(?:ed)? to|sold to|ship(?:ped)? to|service (?:for|to|address|location)|rental site|"
     r"site|attn|attention|prepared for|account (?:name|holder))\s*:", re.IGNORECASE)
+# "Prepared for Juniper Ridge Foods LLC", "Bill to ...", "Sold to ...", "Customer name ...", "Customer: ...": the line
+# names the customer, never the supplier, with or without a colon. A bare "Customer" needs one ("Customer Choice Energy"
+# is a company).
+_CUSTOMER_LINE = re.compile(
+    r"\s*(?:(?:prepared for|bill(?:ed)? to|sold to|customer name)\b\s*(?::|\s[-\u2013\u2014]\s)?|customer\s*(?::|\s[-\u2013\u2014]\s))"
+    r"\s*(?P<name>\S.*)", re.IGNORECASE)
 # "Acme Equipment Hire - Customer Fuel Report": the issuer, a dash, then what kind of document it is
 _REPORT_TITLE = re.compile(r"\s[-\u2013\u2014]\s.*\b(?:report|statement|invoice|bill|summary)\b", re.IGNORECASE)
 _GREETING = re.compile(r"\s*(?:hello|dear|hi|hey|good (?:morning|afternoon|evening))\b", re.IGNORECASE)
@@ -3848,14 +3854,20 @@ class StationaryCombustionExtractor:
         # site is still a customer, so its name is the other party too.
         customers = [name for name in (self._party_name(rows, BILL_TO_LABELS),
                                        self._party_name(rows, (SERVICE_BLOCK_HEADINGS[:1],)), self._greeted(rows)) if name]
+        customers += [m.group("name").split(",")[0].strip() for row in rows for cell in row.cells[:1]
+                      if (m := _CUSTOMER_LINE.match(cell.text)) is not None]
 
         def other_party(found: Located | None) -> Located | None:
-            return None if found is not None and _is_customer(found.raw.split(",")[0], customers) else found
+            if found is None or _CUSTOMER_LINE.match(found.raw) or _CUSTOMER_LINE.match(found.context or ""):
+                return None
+            return None if _is_customer(found.raw.split(",")[0], customers) else found
 
         labeled = self._find_labeled(rows, SUPPLIER_LABELS, accept=self._looks_like_org_name, allow_next_row=False,
                                      inline=True)
         if labeled is not None and any(_same_company(labeled.raw.split(",")[0], name) for name in customers):
             labeled = None  # a labelled supplier is out only when it is the customer itself, never a "parent"
+        if labeled is not None and _CUSTOMER_LINE.match(labeled.raw):
+            labeled = None
         if labeled is None and (exported := self._exported_from(rows)) is not None:
             return exported  # an explicit "Exported from <supplier>" beats a guess at the letterhead
         letterhead = other_party(self._letterhead(rows))
@@ -4021,7 +4033,7 @@ class StationaryCombustionExtractor:
                 if (_GREETING.match(text) or _FOOTER_EXPORT_RE.search(text) or _FOOTER_COPYRIGHT_RE.search(text)
                         or _VENDOR_LINE.search(text) or self._label_prefix(text, REMIT_LABELS[0]) is not None):
                     continue  # a greeting names the customer; a footer or a Remit To line is not the sender's letterhead
-                if _PARTY_LINE.match(text):
+                if _PARTY_LINE.match(text) or _CUSTOMER_LINE.match(text):
                     continue  # "Customer: X Inc. . Site: ...": a line a party label opens names the other party
                 if len(row.cells) == 1 and (
                         re.search(r"(?<!\w)(company|co\.?|inc\.?|llc|ltd\.?|corp\.?|utilities)(?!\w)", text, re.I)
@@ -4098,7 +4110,7 @@ class StationaryCombustionExtractor:
         stricter than ``_looks_like_org_name``, since size is no evidence."""
 
         row = first_page[0] if first_page else None
-        if row is None or len(row.cells) != 1:
+        if row is None or len(row.cells) != 1 or _CUSTOMER_LINE.match(row.cells[0].text):
             return None
         cell = row.cells[0]
         # "Shell Energy UK Limited, Elder House, 586-592 Elder Gate" -> the name before the address
