@@ -440,6 +440,7 @@ def _fuel_value(loaded: Loaded, record: dict[str, Any]) -> Any:
 
 
 RECORD_INDEX = "record_index"
+EDITED = "edited_after_accept"  # in the saved record: it was changed while it read as accepted by its values
 ORDER = "second_in_main"  # in the saved record: which quantity the page had in its main box
 
 
@@ -665,7 +666,7 @@ def _accepted_by_values(state: dict[str, Any], loaded: Loaded) -> tuple[list[dic
     and no value of the record is open or rejected. Then (the decisions that count, those and the ones under them, which
     would otherwise stand again once these are taken back), else None. Not a total: its figure is nobody's decision."""
 
-    if loaded.counted.accept is not None or loaded.shape == dt.TOTAL or not loaded.decisions:
+    if loaded.counted.accept is not None or loaded.shape == dt.TOTAL or not loaded.decisions or state.get(EDITED):
         return None
     mine = group_reviewed_records(loaded.document, loaded.canonical, loaded.record_items, loaded.decisions)
     if any(v.status not in REVIEWED for r in mine for f in r.fields.values() for v in f.each() if v.counts_as_value):
@@ -996,20 +997,6 @@ def _take_back(loaded: Loaded, which: Callable[[list[dt.Accept]], list[dt.Accept
     _write(loaded, request, user, UNDONE_EVENT, lambda _decisions, accepts: _take_back_entries(which(accepts), user), state)
 
 
-def _take_back_values(loaded: Loaded, found: tuple[list[dict[str, Any]], list[dict[str, Any]]], state: dict[str, Any],
-                      request: Request, user: CurrentUser) -> None:
-    """Take back the value decisions of ``_accepted_by_values``, as ``_take_back`` does an Accept's."""
-
-    taken = dt.Accept("", False, None, None, {}, None, found[1], [])
-
-    def plan(decisions: list[dict[str, Any]], _accepts: list[dt.Accept]) -> list[dict[str, Any]]:
-        if [d["review_decision_id"] for d in decisions] != [d["review_decision_id"] for d in loaded.decisions]:
-            raise _refuse(409, "busy_try_again")  # a value was decided before the lock
-        return _take_back_entries([taken], user)
-
-    _write(loaded, request, user, UNDONE_EVENT, plan, state)
-
-
 def _reload(loaded: Loaded, engagement: dict[str, Any], payload: dict[str, Any], user: CurrentUser) -> Loaded:
     again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference)
     again.user = user
@@ -1085,10 +1072,9 @@ async def save_record(
     # it rests on the values it was checked against, never on ones read or decided while its decisions are taken back
     state_now = _new_draft(loaded, record)
     _with_state(document_id, payload, state_now)  # too large to save: refused before anything is taken back
-    if by_values is not None:  # an edit clears that acceptance too; the draft then rests on the values as they are after
-        await run_in_threadpool(_take_back_values, loaded, by_values, state, request, user)
-        loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
-        state_now = {**_new_draft(loaded, record), ORDER: state_now[ORDER]}
+    # an edit clears that acceptance, also once the boxes are changed back; no decision is taken back, so no total moves
+    if by_values is not None or state.get(EDITED):
+        state_now[EDITED] = True
     if _replaced(loaded, loaded.accepts):  # editing an accepted record un-accepts it: its decisions are taken back first
         await run_in_threadpool(_take_back, loaded, lambda accepts: _replaced(loaded, accepts), state, request, user)
         loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
@@ -1189,7 +1175,14 @@ async def undo_value_accepts(
     if found is None:
         raise _refuse(409, "not_accepted")
     await run_in_threadpool(_guard_writable, db, loaded, user)
-    await run_in_threadpool(_take_back_values, loaded, found, state, request, user)
+    taken = dt.Accept("", False, None, None, {}, None, found[1], [])
+
+    def plan(decisions: list[dict[str, Any]], _accepts: list[dt.Accept]) -> list[dict[str, Any]]:
+        if [d["review_decision_id"] for d in decisions] != [d["review_decision_id"] for d in loaded.decisions]:
+            raise _refuse(409, "busy_try_again")
+        return _take_back_entries([taken], user)
+
+    await run_in_threadpool(_write, loaded, request, user, UNDONE_EVENT, plan, state)
     loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
     record, names = _current(state, loaded)
     if names and isinstance(state.get("draft"), dict):  # as Undo accept does: the record takes the values as they now are

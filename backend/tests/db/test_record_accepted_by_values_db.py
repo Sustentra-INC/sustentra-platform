@@ -146,17 +146,21 @@ def _save_quantity(eid: str, number: int) -> dict[str, Any]:
 @pytest.mark.parametrize("numbers", [(15000,), (15000, 13620)], ids=["changed", "changed and changed back"])
 def test_any_edit_afterwards_clears_the_acceptance(store, numbers) -> None:  # noqa: ANN001, F811
     eid, _items = _bill(store)
-    figure = co2(store, eid)
+    figure, totals, before = co2(store, eid), _totals(eid), len(decisions())
     for number in numbers:
         saved = _save_quantity(eid, number)
     assert saved["accepted"] is None and saved["accepted_by_values"] is None
-    assert _totals(eid)["accepted"] == 0 and co2(store, eid) == 0
+    assert record_of(eid)["accepted_by_values"] is None
+    assert len(decisions()) == before and co2(store, eid) == figure and _totals(eid) == totals  # the values stand
     refused = call("POST", url(eid, "/undo-value-accepts"), "a_member", {"version": saved["version"]})
     assert refused.status_code == 409 and refused.json()["detail"] == "not_accepted"
     accepted = call("POST", url(eid, "/accept"), "a_member", {"version": saved["version"]})
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["record"]["quantity"]["number"] == numbers[-1]
-    assert (co2(store, eid) == figure) == (numbers[-1] == 13620) and co2(store, eid) > 0
+    undone = call("POST", url(eid, "/undo-accept"), "a_member", {"version": accepted.json()["version"]})
+    assert undone.status_code == 200
+    again = call("POST", url(eid, "/accept"), "a_member", {"version": undone.json()["version"]})
+    assert again.status_code == 200, again.text
 
 
 def test_records_on_two_lines_are_judged_one_at_a_time(store) -> None:  # noqa: ANN001, F811
