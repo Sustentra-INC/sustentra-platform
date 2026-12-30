@@ -23,6 +23,10 @@ import { EvidenceRequests } from "../components/EvidenceRequests";
 import { EvidenceTree } from "../components/EvidenceTree";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { SetupScreen } from "../components/SetupScreen";
+import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
+import type { EvidenceTree as Tree, TreeDocRow } from "../api/evidenceTree";
+import type { Recalculation } from "../api/recalculation";
+import type { SignoffState, SignoffTargetType } from "../api/signoffs";
 import { SECTION_OF, type MethodologyReviewData } from "../api/methodologyReview";
 import { resetDemoMethodology } from "../demo-backend/methodology";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -45,6 +49,12 @@ beforeEach(() => {
 const dashboard = (engagement: EngagementConfig = ENGAGEMENT) =>
   render(<BackendDashboard engagement={engagement} evidence={manufacturerEvidence} refreshKey="" onError={() => false} />);
 const card = async (name: string) => screen.findByRole("button", { name }, SOON);
+function Expandable({ tab }: { tab: "summary" | "supporting" }) {
+  const [openIds, setOpenIds] = useState<string[] | null>(null);
+  return (
+    <EvidenceTree tab={tab} onTabChange={vi.fn()} engagement={ENGAGEMENT} reloadKey="a" facilityId={null} onFacilityChange={vi.fn()} openIds={openIds} onOpenIdsChange={setOpenIds} onOpenExtraction={vi.fn()} onAddToRequest={vi.fn()} onOpenSchedule={vi.fn()} onMovePlacement={vi.fn()} onCreateLine={vi.fn()} onRenameLine={vi.fn()} onDeleteLine={vi.fn()} writesEnabled />
+  );
+}
 const figures = (element: Element) => [...element.querySelectorAll(":scope > span")].map((e) => e.textContent);
 
 const ask = (id: string, state: Ask["state"], source: Partial<Ask["source"]>): Ask => ({
@@ -54,6 +64,18 @@ const ask = (id: string, state: Ask["state"], source: Partial<Ask["source"]>): A
   history: [],
   source: { ...seedAsks[1].source, documentId: undefined, fieldKey: undefined, ...source },
 });
+
+const signed = (target_type: SignoffTargetType, target_key: string): SignoffState =>
+  ({ target_type, target_key, role: "reviewer", signed: true, by: { name: "Mo Quinn", initials: "MQ", user_id: null }, at: "2025-01-01T00:00:00Z", stale: false, stale_reason: null, stale_parts: [] });
+/** The same sign-offs for a page (through its context) and for the Dashboard (through the route). */
+function signOffs(items: SignoffState[]) {
+  server.over["/signoffs"] = async () => ({ items });
+  const value = { states: new Map(items.map((s) => [`${s.target_type}|${s.target_key}`, s])), readOnly: null, post: vi.fn(), onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() } as unknown as SignOffContextValue;
+  return function withSignOffs(children: React.ReactNode) {
+    return <SignOffContext.Provider value={value}>{children}</SignOffContext.Provider>;
+  };
+}
+const percent = (done: number, total: number) => (total ? `${Math.round((done / total) * 100)}%` : "—");
 
 describe("the Dashboard's figures are the pages' own", () => {
   it("Engagement information: Data scope reads as Engagement setup shows it", () => {
@@ -120,6 +142,70 @@ describe("the Dashboard's figures are the pages' own", () => {
     expect(within(evidence).getByText("Excluded").parentElement).toHaveTextContent(`Excluded${expected.excluded} document`);
   });
 
+  it("Summary documents and workbook: every figure on the card is the page's", async () => {
+    const base = (await api(`/engagements/${ENGAGEMENT.engagementId}/evidence-tree`)) as Tree;
+    const doc = (id: string, accepted: boolean): TreeDocRow =>
+      ({ document_id: id, file_name: `${id}.xlsx`, processing_status: "completed", values: 0, accepted: 0, flags: [], also_in: [], accepted_by_preparer: accepted ? { by: "Mo Quinn", initials: "MQ", at: "2025-01-01T00:00:00Z" } : null }) as unknown as TreeDocRow;
+    const summary = [doc("one", true), doc("two", true), doc("three", false)];
+    const tree = { ...base, blocks: { ...base.blocks, summary, summary_counts: { ...base.blocks.summary_counts!, documents: summary.length }, unassigned: [doc("loose", false)], unassigned_counts: { ...base.blocks.summary_counts!, documents: 1 } } };
+    server.over["/evidence-tree"] = async () => tree;
+    const withSignOffs = signOffs([signed("summary_document", "one")]);
+
+    const page = render(
+      withSignOffs(<EvidenceTree tab="summary" onTabChange={vi.fn()} engagement={ENGAGEMENT} reloadKey="a" facilityId={null} onFacilityChange={vi.fn()} openIds={["b:summary", "b:unassigned", "b:set-aside"]} onOpenIdsChange={vi.fn()} onOpenExtraction={vi.fn()} onAddToRequest={vi.fn()} onOpenSchedule={vi.fn()} onMovePlacement={vi.fn()} onCreateLine={vi.fn()} onRenameLine={vi.fn()} onDeleteLine={vi.fn()} writesEnabled />)
+    );
+    await screen.findByText("three.xlsx", {}, SOON);
+    const rows = (title: string) => [...screen.getByText(title, { selector: ".s1-et-title, .s1-et-title *" }).closest("section")!.querySelectorAll(".s1-et-doc")];
+    const own = rows("Summary documents and workbook");
+    const total = own.length;
+    const accepted = own.filter((r) => r.textContent!.includes("Accepted by")).length;
+    const reviewed = own.filter((r) => r.textContent!.includes("Reviewed by")).length;
+    const unassigned = rows("Unassigned documents").length;
+    const excluded = page.container.querySelectorAll(".s1-et-doc--aside").length;
+    expect([total, accepted, reviewed, unassigned]).toEqual([3, 2, 1, 1]);
+    page.unmount();
+
+    dashboard();
+    const summaryCard = await card("Summary documents and workbook");
+    const value = (label: string) => within(summaryCard).getByText(label).parentElement!.lastElementChild!.textContent;
+    const n = (count: number) => `${count} ${count === 1 ? "document" : "documents"}`;
+    expect([value("Total"), value("Accepted"), value("Reviewed"), value("% Reviewed"), value("Unassigned"), value("Excluded")]).toEqual(
+      [n(total), n(accepted), n(reviewed), percent(reviewed, total), n(unassigned), n(excluded)]
+    );
+  });
+
+  it("Supporting evidence: Accepted is the documents whose every value the page shows accepted", async () => {
+    const base = (await api(`/engagements/${ENGAGEMENT.engagementId}/evidence-tree`)) as Tree;
+    const tree = structuredClone(base);
+    const scope1 = tree.blocks.supporting.scopes.find((s) => s.scope === "s1")!;
+    const rowsOf = (scope: typeof scope1) => scope.categories.flatMap((c) => [...c.level2s.flatMap((l) => l.lines.flatMap((x) => x.documents)), ...(c.general?.documents ?? [])]);
+    // One Scope 1 document accepted in full, wherever it sits.
+    const chosen = rowsOf(scope1).find((r) => r.values > 0)!.document_id;
+    for (const scope of tree.blocks.supporting.scopes) for (const row of rowsOf(scope)) if (row.document_id === chosen) row.accepted = row.values;
+    server.over["/evidence-tree"] = async () => tree;
+
+    const page = render(<Expandable tab="supporting" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Expand all" }, SOON));
+    const acceptedIn = (title: string) => {
+      const section = screen.getByText(title, { selector: ".s1-et-title" }).closest("section")!;
+      const open = new Map<string, boolean>();
+      for (const row of section.querySelectorAll(".s1-et-doc")) {
+        const shown = /(\d+) of (\d+) accepted/.exec(row.querySelector(".s1-et-doc__vals")?.textContent ?? "");
+        const name = row.querySelector(".s1-et-doc__name")!.textContent!;
+        open.set(name, (open.get(name) ?? false) || !shown || shown[1] !== shown[2]);
+      }
+      return [...open.values()].filter((o) => !o).length;
+    };
+    const expected = { "Scope 1": acceptedIn("Scope 1"), "Scope 2": acceptedIn("Scope 2") };
+    expect(expected["Scope 1"]).toBeGreaterThan(0);
+    page.unmount();
+
+    dashboard();
+    const evidence = await card("Supporting evidence");
+    for (const [label, count] of Object.entries(expected))
+      expect(figures(within(evidence).getByText(label).parentElement!)[2], label).toBe(`${count} ${count === 1 ? "document" : "documents"}`);
+  });
+
   it("Methodology review: a section is Accepted exactly when the page shows all its boxes accepted", async () => {
     const data = (await api(`/engagements/${ENGAGEMENT.engagementId}/methodology-review`)) as MethodologyReviewData;
     // Every box of "Method" accepted; the other sections left as they are.
@@ -169,6 +255,50 @@ describe("the Dashboard's figures are the pages' own", () => {
       }
     }
     expect(boxes[0]).not.toBeNull();
+  });
+
+  it("Verification: calculation lines, % Accepted and Review status are the page's", async () => {
+    const result = (await api(`/engagements/${ENGAGEMENT.engagementId}/recalculation`)) as Recalculation;
+    const keys = (result.calculation_lines ?? []).map((l) => l.key);
+    // Accept the mobile line and one electricity line; review Scope 1.
+    const withSignOffs = signOffs([
+      ...keys.filter((k) => k.startsWith("s1:mobile:")).map((k) => signed("calc_line", k)),
+      signed("calc_line", keys.find((k) => k.startsWith("s2:purchased_energy:electricity:"))!),
+      signed("verification_block", "scope1"),
+    ]);
+    function Page({ box }: { box: "scope1" | "scope2_location" }) {
+      const store = useVerificationStore();
+      return <BackendVerificationResults engagement={ENGAGEMENT} store={store} onSaveInputs={vi.fn()} onError={() => false} focusBox={box} />;
+    }
+    const expected: [string, string[]][] = [];
+    for (const [box, title] of [["scope1", "Scope 1"], ["scope2_location", "Scope 2, location-based"]] as const) {
+      const page = render(withSignOffs(<Page box={box} />));
+      await waitFor(() => expect(page.container.querySelector(`.s1-vw-tone--${box} tbody tr`)).not.toBeNull(), SOON);
+      const section = () => page.container.querySelector(`.s1-vw-tone--${box}`)!;
+      // Every row of the box opens its lines; each line once, with whether the page says it is accepted.
+      const lines = new Map<string, boolean>();
+      for (let i = 0; i < section().querySelectorAll("tbody tr").length; i += 1) {
+        const row = section().querySelectorAll("tbody tr")[i];
+        fireEvent.click(row.querySelector("button") ?? row);
+        for (const line of page.container.querySelectorAll(".s1-cp-lines tr.s1-vw-row")) {
+          const cells = line.querySelectorAll("td");
+          lines.set(`${cells[0].textContent}|${cells[1].textContent}`, line.textContent!.includes("Accepted by"));
+        }
+      }
+      const accepted = [...lines.values()].filter(Boolean).length;
+      expect(accepted, title).toBeGreaterThan(0);
+      const reviewed = section().querySelector(".s1-vw-box__head")!.parentElement!.textContent!.includes("Reviewed by");
+      expected.push([title, [String(lines.size), percent(accepted, lines.size), reviewed ? "Reviewed" : "Pending"]]);
+      page.unmount();
+    }
+    expect(expected.map((e) => e[1][2])).toEqual(["Reviewed", "Pending"]);
+
+    dashboard();
+    for (const [title, shown] of expected) {
+      const box = await card(title);
+      const value = (label: string) => within(box).getByText(label).parentElement!.lastElementChild!.textContent;
+      expect([value("Calculation lines"), value("% Accepted"), value("Review status")], title).toEqual(shown);
+    }
   });
 
   it("Blocking intake: the count is Supporting documents' Blocked count", async () => {

@@ -2347,8 +2347,8 @@ button.s1-dash__card { cursor: pointer; }
 button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-dash__card:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-dash__card-title { font-size: var(--text-md); font-weight: var(--weight-strong); }
-/* Setup details sit side by side at their own widths, so a date never breaks across two lines. */
 .s1-dash__body { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+/* Setup details sit side by side at their own widths, so a date never breaks across two lines. */
 .s1-dash__body.s1-dash__info { flex-direction: row; flex-wrap: wrap; gap: var(--dash-gap) calc(var(--dash-gap-lg) * 2); }
 .s1-dash__figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--dash-gap) var(--dash-gap-lg); }
 .s1-dash__figure { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }

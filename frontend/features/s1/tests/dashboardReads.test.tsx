@@ -14,7 +14,7 @@ import { treeValueTotals } from "../api/dashboard";
 import type { EvidenceTree, TreeCounts, TreeDocRow } from "../api/evidenceTree";
 import type { MethodologyReviewData } from "../api/methodologyReview";
 import type { Recalculation } from "../api/recalculation";
-import type { RequestTreeResponse, ServerStatus } from "../api/requestTree";
+import type { RequestTreeResponse } from "../api/requestTree";
 import type { SignoffState, SignoffTargetType } from "../api/signoffs";
 import { BackendDashboard } from "../components/BackendDashboard";
 import { engagementConfig } from "../fixtures/engagementConfig";
