@@ -15,7 +15,9 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 }));
 
 import { api } from "../../../lib/api";
-import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
+import { BackendMethodologyReview, boxAcceptance } from "../components/BackendMethodologyReview";
+import type { MethodologyRecord } from "../api/methodologyReview";
+import { formatStampTime } from "../document-panel/stamp";
 
 /** PRO-45 (Claire, 17 Dec): an accepted box is in the done colour; an edit in it switches it back. PRO-159: its button is "Undo accept". */
 
@@ -107,6 +109,37 @@ describe("an accepted Methodology box (PRO-45)", () => {
     await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { suggestion: suggestion("Five percent") } }));
     expect(await shows("Accept")).toBeEnabled();
     expect(card()).not.toHaveClass("is-accepted");
+  });
+
+  it("has its buttons at the top of the box, before its lines, also when folded (PRO-171)", async () => {
+    await open(page({ "base_year:year": { decision: accepted(2019) } }));
+    const button = await shows("Undo accept");
+    expect(button.closest(".s1-mb-boxhead")).not.toBeNull();
+    expect(button.compareDocumentPosition(card().querySelector(".s1-mr-card__body")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(within(card()).getByRole("button", { name: BOX }));
+    expect(await shows("Undo accept")).toBeInTheDocument();
+  });
+
+  it("says who accepted it and when, from its latest Accept, and nothing while it waits (PRO-172)", async () => {
+    const later = { status: "accepted", value: "Five percent", by: { name: "Sky Cheng", login: "sky@example.com" }, at: "2026-12-30T10:03:00Z" };
+    await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { decision: later } }));
+    await shows("Undo accept");
+    expect(card().querySelector(".s1-mb-boxhead .s1-dp-stamp")).toHaveTextContent(`Accepted by SC · ${formatStampTime(later.at)}`);
+    expect(card().textContent).not.toContain("sky@example.com");
+    cleanup();
+    await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { suggestion: suggestion("Five percent") } }));
+    expect(card().querySelector(".s1-dp-stamp")).toBeNull();
+    cleanup();
+    await open(page({ "base_year:year": { decision: { status: "accepted", value: 2019 } } }));
+    expect(card().querySelector(".s1-dp-stamp")).toBeNull();
+  });
+
+  it("takes the facility list's Accept where that is later, and names nobody for one with no name stored", () => {
+    const lines = [{ decision: accepted(2019) } as unknown as MethodologyRecord];
+    const list = { approach: "Operational Control", state: "accepted" as const, rows: [], acceptedAt: "2026-12-30T10:00:00Z" };
+    expect(boxAcceptance(lines, { ...list, acceptedBy: { name: "Sky Cheng", login: "s" } })).toEqual({ by: { name: "Sky Cheng", login: "s" }, at: list.acceptedAt });
+    expect(boxAcceptance(lines, list)).toBeNull();
+    expect(boxAcceptance(lines, { ...list, acceptedAt: at })).toEqual({ by, at });
   });
 
   it("ignores a line with no value, and a box with no value at all stays on Accept", async () => {

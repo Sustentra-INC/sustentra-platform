@@ -1,5 +1,9 @@
 # Changelog
 
+## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
+
+No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. See [methodology-review.md](methodology-review.md).
+
 ## 2027-01-01: Older accepts, late fuels and signed figures
 
 No migration, no new route. **Recalculated figures can move on deploy** for records accepted in the older form with a typed facility or address, and for lines saved before another fuel joined them.

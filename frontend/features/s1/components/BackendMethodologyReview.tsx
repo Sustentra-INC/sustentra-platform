@@ -2,7 +2,7 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { signerInitials } from "../document-panel/stamp";
+import { formatStampTime, signerInitials } from "../document-panel/stamp";
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -22,6 +22,7 @@ import {
   getMethodologyReview,
   acceptFacilityShares,
   type AcceptedFacilities,
+  type FacilityShares,
   autoReadActive,
   rejectField,
   revealField,
@@ -37,6 +38,7 @@ import {
   type BoxHistoryEntry,
   type BoxSkipped,
   type MethodologyBox,
+  type MethodologyDecision,
   type AiStatus,
   type CatalogField,
   type MethodologyRecord,
@@ -645,6 +647,22 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
   ];
   const hit = candidates.find((c) => c.documentId && sourceLocation(c.ref) !== "");
   return hit ? { documentId: hit.documentId, fileName: hit.fileName, place: sourceLocation(hit.ref), at: { fieldId, entry: hit.entry, page: pageOf(hit.ref) } } : null;
+}
+
+/**
+ * Who accepted a box, and when (PRO-172): the latest Accept among its lines, or the facility list's where that is later.
+ * Null where that Accept kept no person or time: nothing is shown rather than someone else's.
+ */
+export function boxAcceptance(records: (MethodologyRecord | undefined)[], shares?: FacilityShares): { by: { name: string; login: string }; at: string } | null {
+  const time = (at?: string) => Date.parse(at ?? "") || 0;
+  let latest: MethodologyDecision | undefined;
+  for (const record of records) {
+    const decision = record?.decision;
+    if (decision?.status === "accepted" && (!latest || time(decision.at) > time(latest.at))) latest = decision;
+  }
+  const list = shares?.state === "accepted" ? shares : undefined;
+  if (list?.acceptedAt && time(list.acceptedAt) > time(latest?.at)) return list.acceptedBy ? { by: list.acceptedBy, at: list.acceptedAt } : null;
+  return latest?.by?.name && time(latest.at) ? { by: latest.by, at: latest.at } : null;
 }
 
 /** Engagement setup's team, for the initials beside a decision. */
@@ -1419,6 +1437,8 @@ export function BackendMethodologyReview({
     }
   }
 
+  const signedBy = useSignedBy();
+
   useEffect(() => {
     if (!autoActive) return;
     const timer = setInterval(() => void load(true), AUTO_READ_POLL_MS);
@@ -1662,6 +1682,8 @@ export function BackendMethodologyReview({
           return t ? [{ def: d, ...t }] : [];
         });
         const open = !folded.has(box.box);
+        // PRO-172: who accepted the box and when.
+        const stamp = accepted ? boxAcceptance(defs.map((d) => records.get(d.fieldId)), box.box === "boundary" ? data.facilityShares : undefined) : null;
         return (
           <Fragment key={box.box}>
           {newSection ? <h2 className="s1-mb-section">{section}</h2> : null}
@@ -1685,21 +1707,13 @@ export function BackendMethodologyReview({
                   {box.label}
                 </button>
               </h2>
-            </div>
-            {result?.message ? (
-              <p className="s1-mb-notice s1-mb-boxnotice" role="alert">
-                {result.message}
-              </p>
-            ) : null}
-            {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
-            {open ? (
-              <div className="s1-mr-card__body">
-                {renderBody(box.box, defs, skipped)}
-              </div>
-            ) : null}
-            {/* The sheet's "buttons below": a box's actions sit under its lines. */}
-            <div className="s1-mb-boxfoot">
+              {/* PRO-171: the box's actions sit at its top, beside its title. */}
               <span className="s1-mr-actions s1-mb-boxactions">
+                {stamp ? (
+                  <span className="s1-dp-stamp">
+                    Accepted by {signedBy(stamp.by)} · {formatStampTime(stamp.at)}
+                  </span>
+                ) : null}
                 {sources.length === 1 ? (
                   <button type="button" className="s1-button s1-button--compact" aria-label={`Source: ${box.label}`} title={`${sources[0].fileName}, ${sources[0].place}`} onClick={() => onOpenDocument(sources[0].documentId, sources[0].at)}>
                     Source
@@ -1741,6 +1755,17 @@ export function BackendMethodologyReview({
                 </button>
               </span>
             </div>
+            {result?.message ? (
+              <p className="s1-mb-notice s1-mb-boxnotice" role="alert">
+                {result.message}
+              </p>
+            ) : null}
+            {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
+            {open ? (
+              <div className="s1-mr-card__body">
+                {renderBody(box.box, defs, skipped)}
+              </div>
+            ) : null}
           </section>
           </Fragment>
         );

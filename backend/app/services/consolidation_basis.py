@@ -333,7 +333,10 @@ def list_view(approach: str | None, settings: Mapping[str, Any] | None,
     return {"approach": approach, "state": state, "rows": rows,
             "emptied": state == "pending" and not rows and bool(stored and stored["shares"]),
             "accepted_by": stored.get("by") if state == "accepted" and stored else None,
-            "accepted_at": stored.get("at") if state == "accepted" and stored else None}
+            "accepted_at": stored.get("at") if state == "accepted" and stored else None,
+            # who, by name, for the page (PRO-172); an Accept recorded before names were kept sends neither key
+            **({"accepted_by_name": stored["by_name"], "accepted_by_login": stored.get("by_login")}
+               if state == "accepted" and stored and stored.get("by_name") else {})}
 
 
 def _listed(settings: Mapping[str, Any] | None) -> dict[str, str]:

@@ -4805,11 +4805,11 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-xr-vhead .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 
 /* Methodology review, box by box: the header's buttons, the box's history, the marker on an edited field. */
-.s1-mb-boxhead { justify-content: space-between; }
-.s1-mb-boxactions { justify-content: flex-end; }
+.s1-mb-boxhead { justify-content: space-between; flex-wrap: wrap; }
+.s1-mb-boxactions { justify-content: flex-end; margin-inline-start: auto; }
+.s1-mb-boxhead:last-child { border-bottom: 0; }
 /* Every value in the box is accepted: the done tint. The button's "Accepted" says it in words. */
 .s1-mb-box.is-accepted { background: var(--state-resolved-bg); outline: var(--hairline-width) solid var(--state-resolved-line); }
-.s1-mb-boxfoot { display: flex; justify-content: flex-end; padding: var(--sp-3) var(--sp-5); border-top: var(--border-hairline); }
 .s1-mb-boxnotice { margin: var(--sp-3) var(--sp-5) 0; }
 .s1-mb-history { padding: var(--sp-3) var(--sp-5) 0; }
 .s1-mb-history table { width: 100%; text-align: left; }
