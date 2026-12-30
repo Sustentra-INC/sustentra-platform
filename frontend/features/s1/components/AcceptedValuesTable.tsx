@@ -49,8 +49,9 @@ const isEmpty = (value: unknown) => value === null || value === undefined || val
 export function acceptedRows(schedule: LineSchedule, shown: { row: ScheduleRow; notes: string[] }[], readings: ReviewValue[] = []): AcceptedRow[] {
   const readingsOf = new Map<string, ReviewValue[]>();
   for (const v of readings) readingsOf.set(v.documentId, [...(readingsOf.get(v.documentId) ?? []), v]);
-  const pairText = (documentId: string, field: string, number: number | string | null | undefined, unit: string | null | undefined) => {
+  const pairText = (documentId: string, field: string, number: number | string | null | undefined, unit: string | null | undefined, printed?: { number: string; unit: string | null }) => {
     if (isEmpty(number)) return "";
+    if (printed) return [printed.number, printed.unit].filter(Boolean).join(" ");
     const pair = asPrinted(field, String(number), unit ?? "", readingsOf.get(documentId) ?? []);
     return [pair.number, pair.unit].filter(Boolean).join(" ");
   };
@@ -71,12 +72,12 @@ export function acceptedRows(schedule: LineSchedule, shown: { row: ScheduleRow; 
       sortBy: readDate((record.period_date ?? "").split(" – ")[0]),
       quantities: record.activity_quantity
         .map((q, n) => ({
-          text: pairText(documentId, record !== given ? "distance" : n ? "alternate_quantity" : "activity_quantity", q.number, q.unit),
+          text: pairText(documentId, record !== given ? "distance" : n ? "alternate_quantity" : "activity_quantity", q.number, q.unit, q.printed),
           at: record !== given ? `record:${DISTANCE}` : n ? "record:quantity_second" : "record:quantity",
         }))
         .filter((q) => q.text),
       others: record.other_values.map((o, i) => ({
-        text: `${o.label}: ${isEmpty(o.value) ? pairText(documentId, HAS_PRINTED[o.label] ?? "", o.number, o.unit) : o.value}`,
+        text: `${o.label}: ${isEmpty(o.value) ? pairText(documentId, HAS_PRINTED[o.label] ?? "", o.number, o.unit, o.printed) : o.value}`,
         // Two can have one label: the second is "#2".
         at: `record:${o.label}${record.other_values.slice(0, i).some((x) => x.label === o.label) ? `#${record.other_values.slice(0, i + 1).filter((x) => x.label === o.label).length}` : ""}`,
       })),

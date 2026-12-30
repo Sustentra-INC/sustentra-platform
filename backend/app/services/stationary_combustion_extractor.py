@@ -36,7 +36,7 @@ from typing import Any, Callable, Sequence
 from backend.app.domain import fuel_units
 from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
-from backend.app.services import bill_notes
+from backend.app.services import bill_notes, printed_values
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 
 _LOG = logging.getLogger("sustentra.stationary_extractor")
@@ -378,6 +378,14 @@ def heat_content_value(text: str) -> tuple[str, float, str] | None:
     figure with its own "per <unit>" keeps it. A gas volume is given per scf (EPA's unit for natural gas), a liquid
     or a mass per the unit it was printed against. A value outside what a heat content can be is not one."""
 
+    found = heat_content_as_printed(text)
+    return found[:3] if found is not None else None
+
+
+def heat_content_as_printed(text: str) -> tuple[str, float, str, str, str | None] | None:
+    """``heat_content_value`` with the two words of the unit as printed: ("1.05", 0.00105, "MMBtu/scf", "therms", "CCF").
+    The last is None for a "therm factor" or a "Btu factor", which does not say per what."""
+
     for pattern in _HEAT_PATTERNS:
         found = pattern.search(text)
         if found is None:
@@ -399,7 +407,8 @@ def heat_content_value(text: str) -> tuple[str, float, str] | None:
             continue
         if value <= 0:
             continue
-        return printed, value, f"MMBtu/{to_unit}"
+        words = (groups["energy"], " ".join(groups["per"].split())) if not groups.get("kind") else (energy, None)
+        return printed, value, f"MMBtu/{to_unit}", *words
     return None
 
 
@@ -2639,6 +2648,7 @@ class StationaryCombustionExtractor:
             document_values["facility_name"] = tab_located
         period = self._document_period(rows)
         heat = self._heat_content(rows)
+        volumes = printed_values.gas_volumes(row.text for row in rows) if heat is not None else []
 
         candidates: list[dict] = []
         reasons: dict[str, str | None] = {}
@@ -2682,9 +2692,11 @@ class StationaryCombustionExtractor:
                                                            record_index, ["unsupported_extraction_method"]))
             if heat is not None:  # the bill's own heat content, for each of its records (a reviewer accepts it)
                 located, value, unit = heat
-                record_candidates.append(self._candidate(
+                heat_candidate = self._candidate(
                     {"field_id": HEAT_CONTENT_FIELD, "field_label": HEAT_CONTENT_LABEL}, located, located.raw, value,
-                    unit, document_id, evidence_id, record_key, record_index, parser_output, ["unit_converted"]))
+                    unit, document_id, evidence_id, record_key, record_index, parser_output, ["unit_converted"])
+                heat_candidate["source_reference"][printed_values.GAS_VOLUMES] = volumes  # what its printed unit follows from
+                record_candidates.append(heat_candidate)
             if record is not None and record.unit_note:
                 note_flag = "unit_from_sheet_note" if record.unit_note == "applied" else "sheet_note_unit_not_fit"
                 for candidate in record_candidates:

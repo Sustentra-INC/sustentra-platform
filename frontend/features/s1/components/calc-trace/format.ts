@@ -1,4 +1,4 @@
-import type { TraceColumn, TraceOperand } from "../../api/calcTrace";
+import type { AutomaticFigure, LineTrace, TraceColumn, TraceOperand } from "../../api/calcTrace";
 
 /** Significant digits for a column that gives no display hint: enough to read, never the full float. */
 const DEFAULT_SIG = 7;
@@ -100,4 +100,25 @@ export function differenceText(difference: number | null | undefined, value: unk
   const rounded = Number(difference.toFixed(digits));
   if (rounded === 0) return null;
   return `${rounded > 0 ? "+" : "−"}${formatNumber(Math.abs(rounded), display, digits)}`;
+}
+
+/** A decision's figure (kept in the line's own unit) in the unit the panel shows that input in (`as_printed`, PRO-161). */
+export function asShown<U extends string | null | undefined>(trace: LineTrace, id: string, value: number | string, unit: U): [number | string, U | string] {
+  const [base, ...rest] = id.split("/")[0].split("#");
+  const as = trace.as_printed?.[["activity.total", ...rest].join("#")];
+  if (!as || typeof value !== "number") return [value, unit];
+  const stored = trace.inputs?.[["unit_conversion", ...rest].join("#")]?.recomputed;
+  const own = stored?.unit?.split("/")[0];
+  if (!own || typeof stored?.value !== "number" || !stored.value) return [value, unit];
+  const per = as.factor / stored.value; // the table's rate, without a factor a reviewer typed
+  if (base === "activity.total" && unit === own) return [tidy(value / per), as.unit];
+  if (base === "unit_conversion" && unit === `${own}/${own}`) return [tidy(value * per), `${own}/${as.unit_id}`];
+  return [value, unit];
+}
+const tidy = (n: number) => Number(n.toPrecision(12));
+
+export function figureAsShown(trace: LineTrace, id: string, figure: AutomaticFigure | undefined): AutomaticFigure | undefined {
+  if (!figure || typeof figure === "string" || typeof figure.value !== "number") return figure;
+  const [value, unit] = asShown(trace, id, figure.value, figure.unit);
+  return { ...figure, value, unit } as AutomaticFigure;
 }
