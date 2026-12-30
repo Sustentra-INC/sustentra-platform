@@ -3,12 +3,11 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { api, apiPath } from "../../../lib/api";
-import { placeOf } from "../document-panel/highlights";
 import type { PageMark } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
 import { RenderedDocumentView, selectedLineHasBlock, type LayoutSelection, type RenderedDocument } from "./RenderedDocumentView";
-import { columnLetter, findTokens, lineParts, sameText } from "../utils/sourceAnchor";
+import { columnLetter, findInLine, sameText, type OpenedPlace } from "../utils/sourceAnchor";
 
 /**
  * A workbook, CSV, Word or text file as the parsers read it, with every extracted value
@@ -29,13 +28,46 @@ export type DocumentContent =
   | { kind: "sheets"; sheets: SheetContent[]; truncated: boolean }
   | { kind: "lines"; lines: string[]; truncated: boolean };
 
-/** The source link that opened the document: a new object each time one is clicked, so its sheet shows again; `cell` when
- *  the link names a cell that no value or fact of the page marks (a facility's row in a list). */
+/** The source link that opened the document: a new object each time one is clicked, so its place shows again; `at` when
+ *  the link names a place no value or fact of the page marks (a facility's row in a list). */
 export interface OpenedSource {
-  cell?: { sheet?: string; cell: string; label: string };
+  at?: OpenedPlace;
 }
 export const OpenedSourceContext = createContext<OpenedSource | null>(null);
 const SOURCE_ID = "opened-source";
+// What was selected when a link opened, and whether the reviewer has picked something since: kept by the link, as a
+// viewer is drawn again for another page or value.
+const PICKED = new WeakMap<OpenedSource, { seen: string | null; left: boolean }>();
+
+/** The opened link's mark beside the page's own, selected until the reviewer picks something else, on the document or
+ *  beside it. `asked` is what the page has selected. */
+export function useOpenedSource(given: PageMark[], asked: string | null) {
+  const opened = useContext(OpenedSourceContext);
+  const [, setLeft] = useState<OpenedSource | null>(null);
+  const at = opened?.at;
+  let state = opened && at ? PICKED.get(opened) : undefined;
+  if (opened && at && !state) PICKED.set(opened, (state = { seen: asked, left: false }));
+  else if (state && asked !== null && state.seen !== asked) {
+    state.left = state.left || state.seen !== null;
+    state.seen = asked;
+  }
+  const marks = useMemo<PageMark[]>(
+    () => (at && (at.anchor || at.span) ? [...given, { id: SOURCE_ID, label: at.label, reviewState: "to_review", span: at.span, anchor: at.anchor, rawText: at.rawText }] : given),
+    [given, at]
+  );
+  const on = Boolean(at) && !state?.left;
+  /** A click on the document: the ids that are not the link's own. */
+  const leave = (ids: string[]) => {
+    const own = ids.filter((id) => id !== SOURCE_ID);
+    if (own.length && state && opened) {
+      state.left = true;
+      setLeft(opened);
+    }
+    return own;
+  };
+  return { opened, at: on ? at : undefined, marks, selectedIds: on ? SOURCE_IDS : null, leave };
+}
+const SOURCE_IDS = [SOURCE_ID];
 
 /** A mark resolved to its spot in the content. */
 interface Spot {
@@ -97,7 +129,10 @@ export function DocumentContentView({
   selectedIds: askedIds,
   onLayoutSelect,
   goTo,
+  place,
 }: {
+  /** A quote that is not located: the sheet and cell its link names, opened and brought into view, nothing marked. */
+  place?: { sheet: string; cell: string } | null;
   /** A new object shows the selected value's sheet again and brings it into view. */
   goTo?: object | null;
   documentId: string;
@@ -117,27 +152,13 @@ export function DocumentContentView({
 }) {
   const [content, setContent] = useState<DocumentContent | null>(null);
   const [failed, setFailed] = useState(false);
-  const opened = useContext(OpenedSourceContext);
-  // The source's cell stays selected until the reviewer picks something else, on the document or beside it.
-  const [source, setSource] = useState<{ of: OpenedSource | null; seen: string | null; left: boolean }>({ of: opened, seen: askedId, left: false });
-  if (source.of !== opened) setSource({ of: opened, seen: askedId, left: false });
-  else if (askedId !== null && source.seen !== askedId) setSource({ of: opened, seen: askedId, left: source.left || source.seen !== null });
-  const cell = opened?.cell;
-  const marks = useMemo<PageMark[]>(
-    () =>
-      cell
-        ? [...given, { id: SOURCE_ID, label: cell.label, reviewState: "to_review", ...placeOf({ kind: "cell", sheet: cell.sheet, cell: cell.cell }, "") }]
-        : given,
-    [given, cell]
-  );
-  const onSource = Boolean(cell) && !source.left;
-  const selectedId = onSource ? SOURCE_ID : askedId;
-  const selectedIds = useMemo(() => (onSource ? [SOURCE_ID] : askedIds), [onSource, askedIds]);
+  const link = useOpenedSource(given, askedId);
+  const { opened, marks } = link;
+  const selectedId = link.selectedIds ? link.selectedIds[0] : askedId;
+  const selectedIds = link.selectedIds ?? askedIds;
   const onPickAmong = (ids: string[]) => {
-    const own = ids.filter((id) => id !== SOURCE_ID);
-    if (!own.length) return;
-    setSource((s) => ({ ...s, left: true }));
-    pickGiven?.(own);
+    const own = link.leave(ids);
+    if (own.length) pickGiven?.(own);
   };
   const again = goTo ?? opened;
   // A sheet tab the reviewer opened; forgotten as soon as another value is selected or a source is clicked, so the
@@ -198,10 +219,15 @@ export function DocumentContentView({
   const labelOf = (ids: string[]) => markName(marksOf(ids));
 
   // The selected value's sheet opens unless the reviewer picked another tab for it.
-  const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? 0;
+  const named = !selectedSpot && place && content?.kind === "sheets" ? content.sheets.findIndex((x) => x.name === place.sheet) : -1;
+  const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? Math.max(named, 0);
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
-  }, [selectedSpot, content, sheet, again]);
+  }, [selectedSpot, content, sheet, again, place]);
+
+  const showNamed = (node: HTMLElement | null) => {
+    if (node) selectedRef.current = node;
+  };
 
   if (failed && failure) return <>{failure}</>;
   if (failed) {
@@ -356,7 +382,12 @@ export function DocumentContentView({
                     const text = row.cells[c] ?? "";
                     const entry = row.number !== null ? spots.get(`s${sheet}:r${row.number}:c${c}`) : undefined;
                     return (
-                      <td key={c} className={entry ? "s1-cv__cell--marked" : undefined} data-cell={row.number !== null ? `${columnLetter(c)}${row.number}` : undefined}>
+                      <td
+                        key={c}
+                        ref={named === sheet && `${columnLetter(c)}${row.number}` === place?.cell ? showNamed : undefined}
+                        className={entry ? "s1-cv__cell--marked" : undefined}
+                        data-cell={row.number !== null ? `${columnLetter(c)}${row.number}` : undefined}
+                      >
                         {entry ? (
                           <TextMark
                             markRef={markRef(entry.ids)}
@@ -441,27 +472,6 @@ function SheetTabs({ names, active, onOpen }: { names: string[]; active: number;
 function onlyCell(cells: (string | null)[], rawText: string | null | undefined): number {
   const matches = cells.flatMap((cell, i) => (cell !== null && sameText(cell, rawText) ? [i] : []));
   return matches.length === 1 ? matches[0] : -1;
-}
-
-/**
- * Where a value sits in its line. The extractor says which part of the line it read (parts
- * split on tabs, 2+ spaces or pipes): the value is looked for in that part, and the whole part
- * is marked if its words differ. Without a part, a label's word is skipped: the value comes
- * after the last tab, else after a ":" or "=", else it is the last match ("kWh" in "Total kWh
- * Used: 96,000 kWh" is the unit, not the label).
- */
-function findInLine(text: string, rawText: string | null | undefined, part?: number): [number, number] | null {
-  const span = part !== undefined ? lineParts(text).get(part) : undefined;
-  if (span) {
-    const inPart = findTokens(text.slice(span[0], span[1]), rawText);
-    const pick = inPart[inPart.length - 1];
-    return pick ? [pick[0] + span[0], pick[1] + span[0]] : span;
-  }
-  const found = findTokens(text, rawText);
-  if (!found.length) return null;
-  const tab = text.lastIndexOf("\t");
-  const label = tab >= 0 ? tab : Math.max(text.indexOf(":"), text.indexOf("="));
-  return found.find(([start]) => label >= 0 && start > label) ?? found[found.length - 1];
 }
 
 /** A highlight on words of the file. Not a button element, whose text a browser will not let the reviewer select. */

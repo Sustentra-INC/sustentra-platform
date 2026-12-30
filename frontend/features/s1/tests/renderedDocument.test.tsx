@@ -119,3 +119,34 @@ describe("a Word or email file in its original layout (B-9)", () => {
     expect(Array.from(doc.querySelectorAll("mark")).map((m) => m.textContent).join("")).toBe("Total 42 therms");
   });
 });
+
+describe("the words marked in the layout are the ones marked in the lines", () => {
+  const outlined = (line: string, rawText: string, part?: number) => {
+    const doc = new DOMParser().parseFromString("<body><p data-b=\"0\"></p></body>", "text/html");
+    doc.querySelector("p")!.textContent = line;
+    const rendered = { ...RENDERED, line_map: [{ line: 1, block: 0, start: 0, end: line.length }] };
+    outlineMarks(doc, rendered, [{ ...mark("x", 1), anchor: { kind: "line", line: 1, part }, rawText }], "x", vi.fn());
+    const made = doc.querySelector("mark")!;
+    const before = doc.createRange();
+    before.setStart(doc.querySelector("p")!, 0);
+    before.setEndBefore(made);
+    return [before.toString(), made.textContent];
+  };
+
+  it.each([
+    ["Site 5: 5 gallons", "5", undefined, "Site 5: "],
+    ["Total kWh Used: 96,000 kWh", "kWh", undefined, "Total kWh Used: 96,000 "],
+    ["Reading\t100\t100", "100", 3, "Reading\t100\t"],
+  ] as const)("marks the value in %s", (line, rawText, part, before) => {
+    expect(outlined(line, rawText, part)).toEqual([before, rawText]);
+  });
+
+  it("marks the whole line when the quote is printed twice and nothing tells them apart, in both views", async () => {
+    const line = "We use operational control. We use operational control.";
+    expect(outlined(line, "operational control")).toEqual(["", line]);
+    served.content = { kind: "lines", truncated: false, lines: [line] };
+    const marks = [{ ...mark("x", 1), rawText: "operational control" }];
+    render(<DocumentContentView documentId="D2" marks={marks} selectedId="x" />);
+    expect((await screen.findByRole("button", { name: /^Select x/ })).textContent).toBe("\u2022");
+  });
+});

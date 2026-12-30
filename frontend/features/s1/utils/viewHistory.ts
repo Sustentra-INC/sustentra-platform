@@ -11,6 +11,7 @@
  * standard History API is used, with a state object of our own.
  */
 
+import type { OpenedPlace } from "./sourceAnchor";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type WorkpaperView =
@@ -35,7 +36,7 @@ export type WorkpaperView =
       field?: string;
       entry?: number;
       /** Opened from a facility's source: the cell that names it. Kept in the history entry, never in the address. */
-      sourceCell?: { sheet?: string; cell: string; label: string };
+      sourceAt?: OpenedPlace;
     }
   | { name: "glossary"; previous: Exclude<WorkpaperView, { name: "glossary" }> };
 

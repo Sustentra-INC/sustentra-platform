@@ -2,27 +2,38 @@
 email file (PDFs and images: ``quote_locator``).
 
 The stored source reference says which cell, row or line the quote was read from, and it wins: the quote is looked
-for there first. A text search is only the fallback, for a reference the file no longer answers to, and then the
-quote must be on exactly one place; one printed twice is never guessed. A quote that runs over several cells or
+for there first. A reference that names a cell or row is what the link says, so a quote that is not in it is not
+highlighted anywhere else (``place`` still opens the named sheet). Otherwise a text search is the fallback, and then
+the quote must be on exactly one place; one printed twice is never guessed. A quote that runs over several cells or
 lines gets all of them, so a value in the next cell is highlighted with its label.
 
-Numbering is the parsers' own, the same ``GET /documents/{id}/content`` draws. Pure functions.
+Numbering is the parsers' own, the same ``GET /documents/{id}/content`` draws, and only what it draws (its limits on
+sheets, rows, columns and cells) counts as located. Reads the stored file only.
 """
 
 from __future__ import annotations
 
+import logging
 import re
+import threading
 import unicodedata
-from collections.abc import Mapping, Sequence
+from bisect import bisect_right
+from collections.abc import Iterator, Mapping, Sequence
+from functools import cached_property
+from pathlib import Path
 from typing import Any
 
-from backend.app.services.ai_locator import DocumentLine, norm
+from backend.app.services.ai_locator import DocumentLine, document_lines, norm
+from backend.app.services.document_content_service import document_content
 from backend.app.services.methodology_prefill import _ELLIPSIS, _find, _words
+from backend.app.services.parser_service import ParserService
 
 MAX_SPAN = 12  # cells or lines one quote may run over
 CUT_WORDS = 20
 SQUASH_CHARS = 16  # letters and digits enough that they cannot match by chance
 _BLOCK = re.compile(r"-b(\d+)$")
+_A1 = re.compile(r"([A-Z]{1,3})([1-9]\d*)$")
+_ANCHORED_KINDS = ("excel", "xls", "csv", "docx", "doc", "text", "email")  # read from the file itself: no AI, no OCR
 _CSV_ROW = re.compile(r"-r(\d+)-b\d+$")
 _QUOTE_CHARS = str.maketrans({c: "'" for c in "\u2018\u2019\u201a\u201b\u2032"}
                              | {c: '"' for c in "\u201c\u201d\u201e\u201f\u00ab\u00bb"}
@@ -34,39 +45,143 @@ def _sheet(line: DocumentLine) -> str | None:
     return str(name) if name else None
 
 
-def _covered(lines: Sequence[DocumentLine], words: Sequence[list[str]], at: int, wanted: list[str]) -> int:
+class SourceFile:
+    """One parsed file: its numbered cells or lines, a CSV's own cells and what the viewer draws of it."""
+
+    def __init__(self, output: Mapping[str, Any], content: Mapping[str, Any] | None) -> None:
+        self.lines = document_lines(output)
+        self.delimiter = output.get("delimiter")
+        tables = output.get("tables") or []
+        # A CSV's rows as the parser split them, in the order of its blocks ("-b<n>" is rows[n - 1]).
+        is_csv = bool(self.lines and _CSV_ROW.search(self.lines[0].block_id))
+        self.rows: list[list[Any]] = tables[0].get("rows") or [] if is_csv and tables else []
+        self.sheets = {name for line in self.lines if (name := _sheet(line))}  # visible ones only
+        self._words: dict[int, list[str]] = {}
+        content = content or {}
+        self.drawn_lines = len(content.get("lines") or [])
+        drawn = [(sheet.get("name"), row) for sheet in content.get("sheets") or [] for row in sheet["rows"]]
+        self.drawn_cells = {(name, row["number"]): len(row["cells"]) for name, row in drawn}
+        self.drawn_rows = {row["number"] for _, row in drawn}
+
+    def words(self, index: int) -> list[str]:
+        found = self._words.get(index)
+        if found is None:
+            found = self._words[index] = _words(self.lines[index].text)
+        return found
+
+    @cached_property
+    def _text(self) -> tuple[str, list[int]]:
+        """Every line's words run together, hyphens left out, and where each line starts in that."""
+
+        keys = ["".join(self.words(i)).replace("-", "") for i in range(len(self.lines))]
+        offsets, at = [], 0
+        for key in keys:
+            offsets.append(at)
+            at += len(key)
+        return "".join(keys), offsets
+
+    def may_start(self, wanted: list[str]) -> Iterator[int]:
+        """The lines a quote could start in: every way ``_covered`` matches leaves the quote's letters together in the
+        file's, so only where they are is looked at closely."""
+
+        key = "".join(wanted).replace("-", "")
+        text, offsets = self._text
+        at, last = text.find(key) if key else -1, -1
+        while at >= 0:
+            index = bisect_right(offsets, at) - 1
+            if index != last:
+                yield index
+                last = index
+            at = text.find(key, at + 1)
+
+    def shows(self, anchor: Mapping[str, Any]) -> bool:
+        if anchor["kind"] == "line":
+            return bool(anchor["line"] <= self.drawn_lines)
+        if anchor["kind"] == "row":
+            return anchor["row"] in self.drawn_rows
+        address = _A1.match(anchor["cell"].upper())
+        if address is None:
+            return False
+        column = 0
+        for letter in address.group(1):
+            column = column * 26 + ord(letter) - 64
+        return column <= self.drawn_cells.get((anchor["sheet"], int(address.group(2))), 0)
+
+
+_LOCK = threading.Lock()  # one file read at a time: a large workbook's lines and cells are large
+_LAST: tuple[tuple[str, str, int], SourceFile] | None = None
+
+
+def read_source(path: Path, document_id: str, mime_type: str | None) -> SourceFile | None:
+    """The file's numbered cells or lines; None for a file shown as pages or one that cannot be read (its quotes are
+    then not located). The last file read is kept, for the sources clicked one after another."""
+
+    global _LAST
+    try:
+        if ParserService.parser_kind(path, mime_type) not in _ANCHORED_KINDS:
+            return None
+        key = (document_id, str(path), path.stat().st_mtime_ns)
+        with _LOCK:
+            if _LAST is not None and _LAST[0] == key:
+                return _LAST[1]
+            _LAST = None  # let the old one go before the next is read
+            output = ParserService().parse_document(path, document_id, "source-locations", mime_type=mime_type)
+            source = SourceFile(output, document_content(path, mime_type))
+            _LAST = (key, source)
+            return source
+    except Exception as exc:  # noqa: BLE001 - the page must open without highlights; log the type only
+        logging.getLogger(__name__).warning("methodology: document %s not read for sources (%s)", document_id,
+                                            type(exc).__name__)
+        return None
+
+
+def _covered(source: SourceFile, at: int, wanted: list[str]) -> int:
     """How many cells or lines from ``at`` the quote takes when it starts in that one; 0 when it does not. A word
     split by a hyphen at a line's end, or words the file runs together or spaces apart, still match."""
 
+    lines = source.lines
     hay: list[str] = []
     squashed = "".join(wanted)
     for count, index in enumerate(range(at, min(at + MAX_SPAN, len(lines))), start=1):
         if _sheet(lines[index]) != _sheet(lines[at]):
             break
-        tokens = words[index]
+        tokens = source.words(index)
         if hay and tokens and hay[-1].endswith("-") and len(hay[-1]) > 1 and tokens[0][:1].isalpha():
             hay[-1] = hay[-1][:-1] + tokens[0]
             hay.extend(tokens[1:])
         else:
             hay.extend(tokens)
-        if any(found < len(words[at]) for found in _find(hay, wanted)):
+        if any(found < len(source.words(at)) for found in _find(hay, wanted)):
             return count
-        if len(squashed) >= SQUASH_CHARS and 0 <= "".join(hay).find(squashed) < len("".join(words[at])):
+        if len(squashed) >= SQUASH_CHARS and 0 <= "".join(hay).find(squashed) < len("".join(source.words(at))):
             return count
     return 0
+
+
+def _named(reference: Mapping[str, Any]) -> tuple[str, str]:
+    """The sheet and the cell or row the reference names, as its link shows them."""
+
+    cell = str(reference.get("cell_or_range") or "").split(":")[0].replace("$", "").upper()
+    return str(reference.get("sheet_name") or ""), cell
 
 
 def _stored(lines: Sequence[DocumentLine], reference: Mapping[str, Any]) -> int | None:
     """The line the stored reference names: its sheet and cell, else its parser block."""
 
-    sheet = reference.get("sheet_name")
-    cell = str(reference.get("cell_or_range") or "").split(":")[0].replace("$", "").upper()
+    sheet, cell = _named(reference)
     if sheet and cell:
-        return next((i for i, line in enumerate(lines) if _sheet(line) == str(sheet)
+        return next((i for i, line in enumerate(lines) if _sheet(line) == sheet
                      and str(line.source_reference.get("cell_or_range") or "").upper() == cell), None)
     blocks = reference.get("parser_block_ids")
     block = str(blocks[0]) if isinstance(blocks, list) and blocks else ""
     return next((i for i, line in enumerate(lines) if line.block_id == block), None)
+
+
+def place(source: SourceFile, reference: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """The stored sheet and cell, to open the file there when the quote is not located; never a hidden sheet."""
+
+    sheet, cell = _named(reference or {})
+    return {"sheet": sheet, "cell": cell} if sheet in source.sheets and _A1.match(cell) else None
 
 
 def _exact(text: str, quote: str) -> str | None:
@@ -87,15 +202,18 @@ def _exact(text: str, quote: str) -> str | None:
     return text[where[start]:where[start + len(wanted) - 1] + 1] if start >= 0 else None
 
 
-def _anchor(line: DocumentLine, part: str, delimiter: str | None) -> dict[str, Any] | None:
+def _anchor(source: SourceFile, line: DocumentLine, part: str) -> dict[str, Any] | None:
     sheet = _sheet(line)
     if sheet:
         return {"kind": "cell", "sheet": sheet, "cell": str(line.source_reference.get("cell_or_range") or "")}
     row = _CSV_ROW.search(line.block_id)
     if row:  # a CSV row: the one cell that holds the quote, else the whole row
-        cells = line.text.split(" | ")
-        holding = [i for i, cell in enumerate(cells) if _exact(cell, part) is not None]
-        column = holding[0] if len(holding) == 1 and delimiter is None else None
+        block = _BLOCK.search(line.block_id)
+        position = int(block.group(1)) - 1 if block else -1
+        cells = source.rows[position] if 0 <= position < len(source.rows) else []
+        holding = [i for i, cell in enumerate(cells) if _exact(str(cell), part) is not None]
+        # The viewer splits on commas, so a column of any other file is not the one it draws.
+        column = holding[0] if len(holding) == 1 and source.delimiter is None else None
         return {"kind": "row", "row": int(row.group(1)), "column": column}
     block = _BLOCK.search(line.block_id)
     if block is None:
@@ -103,31 +221,39 @@ def _anchor(line: DocumentLine, part: str, delimiter: str | None) -> dict[str, A
     return {"kind": "line", "line": int(block.group(1)), "text": _exact(line.text, part)}
 
 
-def locate(lines: Sequence[DocumentLine], quote: str, reference: Mapping[str, Any] | None,
-           delimiter: str | None = None) -> list[dict[str, Any]]:
+def locate(source: SourceFile, quote: str, reference: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """The cells, CSV rows or lines that hold the quote; empty when they cannot be told. A quote joined by "..."
     is located piece by piece (the stored reference is the first piece's)."""
 
     parts = [p.strip() for p in _ELLIPSIS.split(quote) if p.strip()]
-    words = [_words(line.text) for line in lines]
-    stored = _stored(lines, reference or {})
+    stored = _stored(source.lines, reference or {})
+    named = bool(_named(reference or {})[1])
     out: list[dict[str, Any]] = []
     for number, part in enumerate(parts):
         wanted = _words(part)
         if not wanted:
             continue
         at = stored if number == 0 else None
-        count = _covered(lines, words, at, wanted) if at is not None else 0
+        count = _covered(source, at, wanted) if at is not None else 0
         if not count and at is not None and len(wanted) > CUT_WORDS:  # a long quote is stored cut, mid-word perhaps
-            count = _covered(lines, words, at, wanted[:-1])
+            count = _covered(source, at, wanted[:-1])
         if not count:
-            starts = [(i, n) for i in range(len(lines)) if words[i] and (n := _covered(lines, words, i, wanted))]
+            starts: list[tuple[int, int]] = []
+            for index in source.may_start(wanted):
+                if found := _covered(source, index, wanted):
+                    starts.append((index, found))
+                if len(starts) > 1:
+                    break
+            # The link names a cell or row: what is highlighted must include it.
+            holds_named = len(starts) == 1 and stored is not None and starts[0][0] <= stored < sum(starts[0])
+            if number == 0 and named and not holds_named:
+                return []
             if len(starts) != 1:
                 continue
             at, count = starts[0]
         assert at is not None
-        for line in lines[at:at + count]:
-            anchor = _anchor(line, part, delimiter)
-            if anchor is not None and anchor not in out:
+        for line in source.lines[at:at + count]:
+            anchor = _anchor(source, line, part)
+            if anchor is not None and anchor not in out and source.shows(anchor):
                 out.append(anchor)
     return out

@@ -7,19 +7,20 @@ from pathlib import Path
 from typing import Any
 
 import openpyxl
+import pytest
 
 from backend.app.services import source_anchors as sa
-from backend.app.services.ai_locator import DocumentLine, document_lines
-from backend.app.services.parser_service import ParserService
 
 ODD = "Factors (2025) - 'EF', é"
 
 
-def lines_of(path: Path) -> list[DocumentLine]:
-    return document_lines(ParserService().parse_document(path, "doc-1", "test"))
+def lines_of(path: Path) -> sa.SourceFile:
+    source = sa.read_source(path, "doc-1", None)
+    assert source is not None
+    return source
 
 
-def workbook(tmp_path: Path) -> list[DocumentLine]:
+def workbook(tmp_path: Path) -> sa.SourceFile:
     book = openpyxl.Workbook()
     first = book.active
     first.title = "Cover"
@@ -61,11 +62,6 @@ def test_a_quote_printed_twice_takes_the_stored_cell_and_is_never_guessed_withou
     assert sa.locate(lines, "Operational control", ref("Gone", "B5")) == []
 
 
-def test_a_reference_the_file_no_longer_answers_to_falls_back_to_the_one_place(tmp_path: Path) -> None:
-    lines = workbook(tmp_path)
-    assert sa.locate(lines, "EPA Emission Factors Hub", ref("Cover", "A2")) == [cell(ODD, "A19")]
-
-
 def test_a_quote_over_two_cells_gets_both_so_the_value_is_highlighted(tmp_path: Path) -> None:
     lines = workbook(tmp_path)
     assert sa.locate(lines, "Base year 2019", ref(ODD, "A7")) == [cell(ODD, "A7"), cell(ODD, "B7")]
@@ -79,7 +75,7 @@ def test_a_merged_cell_a_hidden_sheet_and_an_absent_quote(tmp_path: Path) -> Non
     assert sa.locate(lines, "", ref(ODD, "A19")) == []
 
 
-def docx(path: Path, paragraphs: list[str]) -> list[DocumentLine]:
+def docx(path: Path, paragraphs: list[str]) -> sa.SourceFile:
     body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/'
@@ -91,23 +87,23 @@ def test_word_gives_the_line_and_the_words_as_the_file_prints_them(tmp_path: Pat
     lines = docx(tmp_path / "plan.docx", ["Plan", "The company\u2019s  boundary uses \u201coperational control\u201d.",
                                           "Repeated sentence.", "Repeated sentence.", "Gases covered are",
                                           "CO2, CH4 and N2O."])
-    reference = {"parser_block_ids": [lines[1].block_id]}
+    reference = {"parser_block_ids": [lines.lines[1].block_id]}
     assert sa.locate(lines, 'company\'s boundary uses "operational control"', reference) == [
         {"kind": "line", "line": 2, "text": "company\u2019s boundary uses \u201coperational control\u201d"}]
-    assert sa.locate(lines, "Repeated sentence.", {"parser_block_ids": [lines[3].block_id]}) == [
+    assert sa.locate(lines, "Repeated sentence.", {"parser_block_ids": [lines.lines[3].block_id]}) == [
         {"kind": "line", "line": 4, "text": "Repeated sentence."}]
     assert sa.locate(lines, "Repeated sentence.", None) == []
     assert [(a["line"], a["text"]) for a in sa.locate(lines, "Gases covered are CO2, CH4 and N2O.",
-                                                      {"parser_block_ids": [lines[4].block_id]})] == [(5, None), (6, None)]
+                                                      {"parser_block_ids": [lines.lines[4].block_id]})] == [(5, None), (6, None)]
 
 
 def test_csv_gives_the_row_and_the_one_column_that_holds_the_quote(tmp_path: Path) -> None:
     path = tmp_path / "list.csv"
     path.write_text("Site,Status\n\nKent,Sold 2024\nTroy,Open\n", encoding="utf-8")
     lines = lines_of(path)
-    assert sa.locate(lines, "Sold 2024", {"parser_block_ids": [lines[1].block_id]}) == [
+    assert sa.locate(lines, "Sold 2024", {"parser_block_ids": [lines.lines[1].block_id]}) == [
         {"kind": "row", "row": 3, "column": 1}]
-    assert sa.locate(lines, "Kent | Sold 2024", {"parser_block_ids": [lines[1].block_id]}) == [
+    assert sa.locate(lines, "Kent | Sold 2024", {"parser_block_ids": [lines.lines[1].block_id]}) == [
         {"kind": "row", "row": 3, "column": None}]
 
 
@@ -118,3 +114,51 @@ def test_wrapped_and_run_together_words_and_subscripts_still_match(tmp_path: Pat
     assert [a["line"] for a in sa.locate(lines, "factor for CO2, CH4 and N2O", None)] == [1, 2]
     assert [a["line"] for a in sa.locate(lines, "the organizational boundary", None)] == [3, 4]
     assert [a["line"] for a in sa.locate(lines, "in management\u2019s assertion", None)] == [5]
+
+
+def test_csv_column_comes_from_the_parsers_cells_not_the_joined_row(tmp_path: Path) -> None:
+    path = tmp_path / "gaps.csv"
+    path.write_text('Site,Old,Note,Year\nKent,,Sold in 2024,2024\n,,Closed for good\nTroy,"a | b",Open\n', encoding="utf-8")
+    source = lines_of(path)
+    at = [{"parser_block_ids": [line.block_id]} for line in source.lines]
+    assert sa.locate(source, "Sold in 2024", at[1]) == [{"kind": "row", "row": 2, "column": 2}]
+    assert sa.locate(source, "Closed for good", at[2]) == [{"kind": "row", "row": 3, "column": 2}]
+    assert sa.locate(source, "Open", at[3]) == [{"kind": "row", "row": 4, "column": 2}]
+    assert sa.locate(source, "2024", at[1]) == [{"kind": "row", "row": 2, "column": None}]  # two cells hold it
+
+
+def test_a_link_that_names_a_cell_never_highlights_another(tmp_path: Path) -> None:
+    source = workbook(tmp_path)
+    assert sa.locate(source, "EPA Emission Factors Hub", ref("Cover", "A2")) == []
+    assert sa.place(source, ref("Cover", "A2")) == {"sheet": "Cover", "cell": "A2"}
+    # A value's cell, quoted with the label beside it: the named cell is one of those highlighted.
+    assert sa.locate(source, "Base year 2019", ref(ODD, "B7")) == [cell(ODD, "A7"), cell(ODD, "B7")]
+    assert sa.place(source, ref("Old", "A1")) is None  # hidden
+    assert sa.place(source, ref("Gone", "A1")) is None
+    assert sa.place(source, {"parser_block_ids": ["x"]}) is None
+    assert sa.place(source, ref(ODD, "row 3")) is None
+
+
+def test_a_cell_the_viewer_does_not_draw_is_not_located(tmp_path: Path) -> None:
+    book = openpyxl.Workbook()
+    book.active.title = "Wide"
+    book.active.cell(row=1, column=61, value="Past the last column")
+    book.active.cell(row=2, column=1, value="Drawn cell")
+    for number in range(31):
+        book.create_sheet(f"S{number}")["A1"] = f"Tab number {number} only"
+    path = tmp_path / "wide.xlsx"
+    book.save(path)
+    source = lines_of(path)
+    assert sa.locate(source, "Drawn cell", ref("Wide", "A2")) == [cell("Wide", "A2")]
+    assert sa.locate(source, "Past the last column", ref("Wide", "BI1")) == []
+    assert sa.locate(source, "Tab number 30 only", ref("S30", "A1")) == []
+
+
+def test_a_search_does_not_read_every_line_for_every_quote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = docx(tmp_path / "long.docx", [f"Line number {n} of many" for n in range(500)]
+                  + ["Emissions follow the organiza-", "tional boundary."])
+    real, calls = sa._covered, []
+    monkeypatch.setattr(sa, "_covered", lambda *args: calls.append(1) or real(*args))
+    assert [a["line"] for a in sa.locate(source, "organizational boundary", None)] == [501, 502]
+    assert sa.locate(source, "nowhere to be found", None) == []
+    assert len(calls) < 10

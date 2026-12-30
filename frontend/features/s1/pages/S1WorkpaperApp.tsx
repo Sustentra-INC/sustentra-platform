@@ -65,6 +65,7 @@ import { apiRequestThreads, apiRequestTree, EvidenceRequests } from "../componen
 import { DEMO_USER_ID, demoRepliesSnapshot, demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
+import type { OpenedPlace } from "../utils/sourceAnchor";
 import { DocumentContentView, OpenedSourceContext } from "../components/DocumentContentView";
 import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } from "../components/SummaryDocumentReview";
 import { AddToRequestsModal } from "../components/AddToRequestsModal";
@@ -1540,18 +1541,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   // Counts the source links clicked, so one clicked again shows its place again.
   const [sourceClicks, setSourceClicks] = useState(0);
-  const sourceCell = activeView.name === "extraction" ? activeView.sourceCell : undefined;
+  const sourceAt = activeView.name === "extraction" ? activeView.sourceAt : undefined;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const openedSource = useMemo(() => ({ cell: sourceCell }), [sourceCell, sourceClicks]);
+  const openedSource = useMemo(() => ({ at: sourceAt }), [sourceAt, sourceClicks]);
 
-  function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string, sourceCell?: { sheet?: string; cell: string; label: string }) {
-    if (at || sourceCell) setSourceClicks((n) => n + 1);
+  function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string, sourceAt?: OpenedPlace) {
+    if (at || sourceAt) setSourceClicks((n) => n + 1);
     const next: WorkpaperView = {
       name: "extraction",
       documentId,
       mode: "snippet",
       valueId,
-      ...(sourceCell ? { sourceCell } : {}),
+      ...(sourceAt ? { sourceAt } : {}),
       // A methodology source: open at the cited page with its quote highlighted.
       ...(at ? { field: at.fieldId, ...(at.entry !== null ? { entry: at.entry } : {}), ...(at.page ? { page: at.page } : {}) } : {}),
       ...(lineKey ? { lineKey } : {}),
@@ -2628,6 +2629,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     selectedId={pick?.selectedMarkIds ? pick.selectedMarkIds[0] ?? null : pick?.selectedId ?? null}
                     selectedIds={pick?.selectedMarkIds}
                     goTo={pick?.goTo}
+                    place={pick?.place}
                     onPickAmong={pick?.onPickAmong}
                   />
                 </>
@@ -2691,11 +2693,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                       <DocumentContentView
                         key={activeView.documentId}
                         documentId={activeView.documentId}
-                        layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
                         marks={viewer.marks}
                         selectedId={viewer.selectedMarkIds[0] ?? null}
                         selectedIds={viewer.selectedMarkIds}
                         goTo={viewer.goTo}
+                        place={viewer.place}
                         onPickAmong={(ids) => {
                           const mark = viewer.marks.find((m) => m.id === ids[0]);
                           if (mark) viewer.onPickMark(mark);
@@ -2951,7 +2953,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : shownView.name === "methodology" ? (
           <BackendMethodologyReview
             engagementId={engagement.engagementId}
-            onOpenDocument={(documentId, at, cell) => openExtraction(documentId, undefined, at, undefined, cell)}
+            onOpenDocument={(documentId, at, place) => openExtraction(documentId, undefined, at, undefined, place)}
             onError={handleSessionEnded}
             onActivity={setMethodologyActivity}
             facilities={{

@@ -55,6 +55,7 @@ import { FacilitiesEditor } from "./FacilitiesEditor";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
+import type { OpenedPlace } from "../utils/sourceAnchor";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -1184,7 +1185,7 @@ export function BackendMethodologyReview({
   facilities,
 }: {
   engagementId: string;
-  onOpenDocument: (documentId: string, at?: SourceAt, cell?: { sheet?: string; cell: string; label: string }) => void;
+  onOpenDocument: (documentId: string, at?: SourceAt, place?: OpenedPlace) => void;
   onError?: (error: unknown) => boolean;
   onActivity?: (entries: { at: string; who: string; what: string }[]) => void;
   /** The facility list, edited here (the "Facilities in the organizational boundary" box): the engagement and how it changes. */

@@ -31,6 +31,7 @@ import asyncio
 import json
 from collections import Counter
 import logging
+import threading
 from pathlib import Path
 import time
 from datetime import UTC, datetime
@@ -78,7 +79,6 @@ from backend.app.services import methodology_prefill as prefill
 from backend.app.services import methodology_boxes as box_rules
 from backend.app.services import methodology_review as rules
 from backend.app.services import quote_locator, source_anchors
-from backend.app.services.ai_locator import DocumentLine, document_lines
 from backend.app.services.methodology_gwp import EMBEDDED, use_of
 from backend.app.services.document_file_types import served_type
 from backend.app.services import workpaper_item_service
@@ -1029,44 +1029,32 @@ async def document_locations(
         for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)
         if not row["payload"].get("removed")
         for source in quote_locator.sources_on_document(row["payload"], document_id)]
-    lines: list[DocumentLine] = []
-    delimiter: str | None = None
-    if found and path is not None and media != "application/pdf":
-        lines, delimiter = await run_in_threadpool(_content_lines, path, document_id, document.get("mime_type"))
-    items: list[dict[str, Any]] = []
-    for field_id, source in found:
-        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
-                  if media == "application/pdf" and path else None)
-        anchors = source_anchors.locate(lines, source["quote"], source["reference"], delimiter) if lines else []
-        items.append({"field_id": field_id, "entry": source["entry"], "page": placed.page if placed else source["page"],
-                      "located": placed is not None or bool(anchors), "rects": placed.rects if placed else [],
-                      "anchors": anchors})
+    items = await run_in_threadpool(_placed, found, path, media, document_id, document.get("mime_type"))
     return {"document_id": document_id, "items": items}
 
 
-_ANCHORED_KINDS = ("excel", "xls", "csv", "docx", "doc", "text", "email")  # read from the file itself: no AI, no OCR
-_CONTENT_LINES: dict[tuple[str, str, int], tuple[list[DocumentLine], str | None]] = {}
-_CONTENT_LINES_MAX = 4  # a large workbook's lines are large: a few, for the sources clicked one after another
+_PLACING = threading.Lock()  # PyMuPDF is not safe on two threads
 
 
-def _content_lines(path: Path, document_id: str, mime_type: str | None) -> tuple[list[DocumentLine], str | None]:
-    """The file's numbered cells or lines and a CSV's delimiter; nothing for a file shown as pages or one that
-    cannot be read (its quotes are then not located)."""
+def _placed(found: list[tuple[str, dict[str, Any]]], path: Path | None, media: str | None, document_id: str,
+            mime_type: str | None) -> list[dict[str, Any]]:
+    """Each source's page and rects, or its cells, rows or lines. Blocking: a large file takes seconds."""
 
-    try:
-        if ParserService.parser_kind(path, mime_type) not in _ANCHORED_KINDS:
-            return [], None
-        key = (document_id, str(path), path.stat().st_mtime_ns)
-        if key not in _CONTENT_LINES:
-            output = ParserService().parse_document(path, document_id, "source-locations", mime_type=mime_type)
-            if len(_CONTENT_LINES) >= _CONTENT_LINES_MAX:
-                _CONTENT_LINES.clear()
-            _CONTENT_LINES[key] = (document_lines(output), output.get("delimiter"))
-        return _CONTENT_LINES[key]
-    except Exception as exc:  # noqa: BLE001 - the page must open without highlights; log the type only
-        logging.getLogger(__name__).warning("methodology: document %s not read for sources (%s)", document_id,
-                                            type(exc).__name__)
-        return [], None
+    with _PLACING:
+        source_file = (source_anchors.read_source(path, document_id, mime_type)
+                       if found and path is not None and media != "application/pdf" else None)
+        items: list[dict[str, Any]] = []
+        for field_id, source in found:
+            placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
+                      if media == "application/pdf" and path else None)
+            anchors = source_anchors.locate(source_file, source["quote"], source["reference"]) if source_file else []
+            items.append({"field_id": field_id, "entry": source["entry"],
+                          "page": placed.page if placed else source["page"],
+                          "located": placed is not None or bool(anchors), "rects": placed.rects if placed else [],
+                          "anchors": anchors,
+                          "place": source_anchors.place(source_file, source["reference"])
+                          if source_file and not anchors else None})
+        return items
 
 
 # --- Claude's suggestions ---------------------------------------------------------------------

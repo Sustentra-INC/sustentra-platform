@@ -1,6 +1,7 @@
 import type { FacilityOption } from "../types";
 import type { AcceptedFacilityList, RecalculationSettings } from "../types/engagement";
 import { api } from "../../../lib/api";
+import type { StoredPlace } from "../utils/sourceAnchor";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
 /**
@@ -292,7 +293,7 @@ export interface FacilityShares {
 
 /** One facility of the company's list, with where the documents name it. One a reviewer added or accepted, which no document
  *  names, has no `source`. */
-export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string; sheet?: string; cell?: string } };
+export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string; reference?: StoredPlace } };
 
 /** The company's facility list as its documents give it (PRO-121). "pending": it waits for the box's Accept. */
 export interface FacilityList {
@@ -392,7 +393,7 @@ type WireSource = {
   document_id?: string | null;
   file_name?: string | null;
   quote?: string | null;
-  source_reference?: { sheet_name?: string | null; cell_or_range?: string | null } | null;
+  source_reference?: StoredPlace | null;
 };
 type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities?: (FacilityOption & { source?: WireSource | null })[] };
 
@@ -407,8 +408,7 @@ function readFacilityList(wire: WireFacilityList): FacilityList {
               documentId: source.document_id,
               fileName: source.file_name ?? "",
               quote: source.quote ?? "",
-              ...(source.source_reference?.sheet_name ? { sheet: source.source_reference.sheet_name } : {}),
-              ...(source.source_reference?.cell_or_range ? { cell: source.source_reference.cell_or_range } : {}),
+              ...(source.source_reference ? { reference: source.source_reference } : {}),
             },
           }
         : f
@@ -531,6 +531,8 @@ export type QuoteAnchor =
 export interface QuoteLocation {
   /** A workbook, CSV, Word or text file: where the quote is. Empty or absent for a PDF. */
   anchors?: QuoteAnchor[];
+  /** A quote not located in a workbook: the visible sheet and the cell its link names. */
+  place?: { sheet: string; cell: string } | null;
   fieldId: string;
   entry: number | null;
   page: number | null;
@@ -540,7 +542,7 @@ export interface QuoteLocation {
 
 /** The methodology suggestions read from one document, each located on its PDF page. */
 export async function getDocumentLocations(engagementId: string, documentId: string): Promise<QuoteLocation[]> {
-  const wire = await api<{ items: { field_id: string; entry: number | null; page: number | null; located: boolean; rects: PageRect[]; anchors?: QuoteAnchor[] }[] }>(
+  const wire = await api<{ items: { field_id: string; entry: number | null; page: number | null; located: boolean; rects: PageRect[]; anchors?: QuoteAnchor[]; place?: { sheet: string; cell: string } | null }[] }>(
     `${base(engagementId)}/documents/${encodeURIComponent(documentId)}/locations`
   );
   return wire.items.map(({ field_id, ...rest }) => ({ ...rest, fieldId: field_id }));

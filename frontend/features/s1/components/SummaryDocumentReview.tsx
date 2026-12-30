@@ -44,6 +44,8 @@ export interface SummaryViewerProps {
   viewerKey: string;
   /** A new object each time a quote is picked: a viewer that stays open shows its place again. */
   goTo?: object | null;
+  /** A quote not located in a workbook: where its link says it is, to open there without a highlight. */
+  place?: { sheet: string; cell: string } | null;
 }
 
 const NOT_LOCATED = "Quote not located";
@@ -82,6 +84,7 @@ export interface MethodologyFacts {
   hasSelection: boolean;
   viewerKey: string;
   goTo?: object | null;
+  place?: { sheet: string; cell: string } | null;
   /** Selects the fact a highlight belongs to (its row scrolls into view). */
   pick: (mark: PageMark) => void;
   /** A fact's editor holds something typed that is not saved. */
@@ -296,6 +299,7 @@ export function useMethodologyFacts({
     hasSelection: sel !== null,
     viewerKey: `${sel?.fieldId ?? ""}|${sel?.entry ?? ""}|${page ?? ""}`,
     goTo: sel,
+    place: sel && !selected?.located ? selected?.place ?? null : null,
     pick: (mark) => {
       const [fieldId, entry] = mark.id.split("#");
       select(fieldId, entry === "" ? null : Number(entry));
@@ -352,6 +356,7 @@ export function SummaryDocumentReview({
                   pageNote: facts.pageNote,
                   viewerKey: facts.viewerKey,
                   goTo: facts.goTo,
+                  place: facts.place,
                   onPickMark: facts.pick,
                 })}
               </div>

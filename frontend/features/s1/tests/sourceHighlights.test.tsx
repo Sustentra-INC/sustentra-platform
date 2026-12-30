@@ -16,6 +16,8 @@ vi.mock("../api/methodologyReview", async (original) => ({
 import { DocumentContentView, OpenedSourceContext } from "../components/DocumentContentView";
 import { SummaryDocumentReview, type SummaryViewerProps } from "../components/SummaryDocumentReview";
 import type { PageMark } from "../types/review";
+import { BackendPageView } from "../components/BackendPageView";
+import { openedPlace } from "../utils/sourceAnchor";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = () => {}; // jsdom has no layout
@@ -61,7 +63,7 @@ describe("a facility's source cell", () => {
     content.body = book;
     const marks: PageMark[] = [{ id: "v", span: null, anchor: { kind: "cell", sheet: "Cover", row: 2, column: 0 }, label: "v", reviewState: "to_review" }];
     const onPickAmong = vi.fn();
-    const opened = { cell: { sheet: "Gas", cell: "B2", label: "Kent Cannery" } };
+    const opened = { at: openedPlace({ sheet_name: "Gas", cell_or_range: "B2" }, "Kent Cannery") };
     render(
       <OpenedSourceContext.Provider value={opened}>
         <DocumentContentView documentId="DOC" marks={marks} selectedId={null} onPickAmong={onPickAmong} />
@@ -102,5 +104,67 @@ describe("a methodology source in a workbook", () => {
     await screen.findByRole("tablist", { name: "Sheets" });
     expect(screen.getByTestId("note").textContent).toBe("Quote not located");
     expect(screen.queryByRole("button", { name: /^Select/ })).toBeNull();
+  });
+});
+
+describe("a facility's source in a Word file or a PDF", () => {
+  it("marks the name on the line it was read from", async () => {
+    content.body = { kind: "lines", truncated: false, lines: ["Sites", "Kent Cannery, open"] };
+    const opened = { at: openedPlace({ parser_block_ids: ["docx_parser-p1-b2"] }, "Kent Cannery") };
+    render(
+      <OpenedSourceContext.Provider value={opened}>
+        <DocumentContentView documentId="DOC" marks={[]} selectedId={null} />
+      </OpenedSourceContext.Provider>
+    );
+    expect((await screen.findByRole("button", { name: /^Select Kent Cannery/ })).textContent).toBe("Kent Cannery");
+  });
+
+  it("turns to the stored page, outlines the stored box, and leaves it once a value is picked", async () => {
+    content.body = { pages: 3 };
+    const opened = { at: openedPlace({ page_number: 2, bounding_box: { x: 0.1, y: 0.2, width: 0.3, height: 0.04 } }, "Kent Cannery") };
+    const view = (selected: string[] | undefined) => (
+      <OpenedSourceContext.Provider value={opened}>
+        <BackendPageView documentId="DOC" span={null} marks={[]} selectedMarkIds={selected} onPickMark={vi.fn()} />
+      </OpenedSourceContext.Provider>
+    );
+    const page = render(view(["a"]));
+    const box = () => screen.getByRole("button", { name: /Kent Cannery/ });
+    expect((await screen.findByRole("button", { name: /Kent Cannery/ })).getAttribute("aria-current")).toBe("true");
+    expect(page.container.textContent).toContain("page 2 of 3");
+    page.rerender(view(["b"]));
+    await waitFor(() => expect(box().getAttribute("aria-current")).toBeNull()); // still outlined, no longer the selection
+  });
+
+  it("opens the page alone when no box is stored, and nothing when no place is", () => {
+    expect(openedPlace({ page_number: 4 }, "x")).toEqual({ label: "x", page: 4, span: null, anchor: null, rawText: null });
+    expect(openedPlace({}, "x")).toBeUndefined();
+  });
+});
+
+describe("a quote that is not located in a workbook", () => {
+  it("opens the sheet its link names, with nothing highlighted", async () => {
+    content.body = book;
+    content.locations = [{ fieldId: "gas:co2", entry: null, page: null, located: false, rects: [], anchors: [], place: { sheet: LONG, cell: "A2" } }];
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.getAttribute("data-cell") ?? "");
+    };
+    render(
+      <SummaryDocumentReview
+        engagementId="E"
+        documentId="DOC"
+        at={{ fieldId: "gas:co2" }}
+        renderViewer={(props) => (
+          <>
+            <p data-testid="note">{props.pageNote}</p>
+            <DocumentContentView documentId="DOC" marks={props.marks} selectedId={null} selectedIds={props.selectedMarkIds} goTo={props.goTo} place={props.place} />
+          </>
+        )}
+      />
+    );
+    await waitFor(() => expect(selected()).toEqual([LONG]));
+    await waitFor(() => expect(scrolled).toContain("A2"));
+    expect(screen.queryByRole("button", { name: /^Select/ })).toBeNull();
+    expect(screen.getByTestId("note").textContent).toBe("Quote not located");
   });
 });
