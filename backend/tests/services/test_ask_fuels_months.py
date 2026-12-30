@@ -447,114 +447,136 @@ def test_a_whole_that_says_nothing_of_itself_is_named_by_its_label(monkeypatch: 
         assert check(held, f"{wrong} [calc:worked:1]."), wrong
 
 
-# --- a share of a sum of some bills says which bills -----------------------------------------------------------------
+# --- a share is of a line, a category or a scope; sums and differences keep their sides and dates --------------------
 
 KENT_JAN = ("JAN", "2025-01-01", "2025-01-31", 310)
 KENT_FEB = ("FEB", "2025-02-01", "2025-02-28", 500)
 
 
-def of_bills(monkeypatch: pytest.MonkeyPatch, *bills: tuple[Any, ...], total: float | None = None,
-             lines_held: dict[tuple[str, str], float] | None = None) -> Evidence:
-    """The first bill's share of the sum of all of them."""
-
+def bills_held(monkeypatch: pytest.MonkeyPatch, *bills: tuple[Any, ...],
+               lines_held: dict[tuple[str, str], float] | None = None) -> Evidence:
     from backend.tests.services.ask_months_support import evidence
 
     held = evidence(monkeypatch, list(bills), lines_held)
-    values = [f"doc:{b[0]}|Activity quantity|0" for b in bills]
-    work(monkeypatch, held, "sum", *values)
-    work(monkeypatch, held, "share", values[0], "calc:worked:1|result")
-    assert "calc:worked:2|result" in held.figures, held.figures.keys()
-    held.sites = ("Kent Cannery", "Tacoma Works")  # ``work`` reads with a one-site engagement
+    held.sites = ("Kent Cannery", "Tacoma Works")
     return held
 
 
-def said(held: Evidence, answer: str) -> list[str]:
-    return check(held, f"{answer} [calc:worked:2].")
+def of_docs(monkeypatch: pytest.MonkeyPatch, held: Evidence, operation: str, *docs: str) -> dict[str, Any]:
+    out = work(monkeypatch, held, operation, *[d if "|" in d else f"doc:{d}|Activity quantity|0" for d in docs])
+    held.sites = ("Kent Cannery", "Tacoma Works")  # ``work`` reads with a one-site engagement
+    return out
+
+
+def test_a_share_of_a_sum_of_bills_or_of_one_bill_is_not_worked_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services import ask_claims
+
+    held = bills_held(monkeypatch, KENT_JAN, KENT_FEB)
+    of_docs(monkeypatch, held, "sum", "JAN", "FEB")
+    for whole in ("calc:worked:1|result", "doc:FEB|Activity quantity|0"):
+        out = of_docs(monkeypatch, held, "share", "JAN", whole)
+        assert out == {"error": ask_claims.WHOLE_REFUSAL} if "worked" in whole else "error" in out, whole
+    assert ask_claims.WHOLE_REFUSAL in ask_claims.REFUSALS
+
+
+def test_a_share_of_a_sum_of_lines_is_not_worked_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    held = inventory(monkeypatch)
+    work(monkeypatch, held, "sum", GAS_LINE, OIL_LINE)
+    assert "error" in work(monkeypatch, held, "share", GAS_LINE, "calc:worked:1|result")
 
 
 @pytest.mark.parametrize("answer", [
-    "Kent's January bill is 38.3% of all natural gas", "Kent's January bill is 38.3% of the natural gas line",
-    "January is 38.3% of natural gas", "The January bill is 38.3% of the line",
-    "In January Kent used 38.3% of the natural gas", "Kent's January bill is 38.3% of Kent's natural gas",
-    "Kent's January bill is 38.3% of Kent's February gas", "Kent's January bill is 38.3% of Kent's gas for January",
-    "Kent's February bill is 38.3% of Kent's gas for January and February",
-    "Kent's January bill is 38.3% of the three bills together",
-    "Kent's January bill is 38.3% of Kent's gas for January to March",
+    "Kent's January bill is 38.3% of all natural gas", "Kent's January bill is 38.3% of Tacoma's natural gas",
+    "Of all natural gas, Kent's January bill is 38.3%", "Kent's January bill is 38.3% of natural gas",
 ])
-def test_a_share_of_some_bills_is_not_a_share_of_all(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    assert said(of_bills(monkeypatch, KENT_JAN, KENT_FEB, lines_held={("F1", "natural-gas"): 1010}), answer)
-    assert said(of_bills(monkeypatch, KENT_JAN, KENT_FEB), answer)  # the line's total not looked up
+def test_the_site_named_after_of_is_the_wholes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    held = bills_held(monkeypatch, KENT_JAN, lines_held={("F1", "natural-gas"): 810, ("F2", "natural-gas"): 500})
+    key = "s1:stationary:natural-gas:F1"  # January on the Kent line's schedule
+    held.figures["doc:JAN|quantity|2025-01"] = ask.Figure(
+        ask.Decimal(310), "MMBtu", "JAN.pdf 2025-01", measure="activity",
+        covers=ask_tools.bill(key, "JAN", "s:2025-01:1"),
+        about=ask_tools.ask_claims.row_tags({"line_key": key, "site": "Kent Cannery", "month": "2025-01"}))
+    out = of_docs(monkeypatch, held, "share", "doc:JAN|quantity|2025-01", f"line:{key}|activity_total")
+    assert out["result"] == 38.3
+    assert check(held, f"{answer} [calc:worked:1].")
+    for right in ("Kent's January bill is 38.3% of Kent's natural gas", "Kent's January bill is 38.3% of its natural gas",
+                  "Kent's January bill is 38.3% of the natural gas at Kent"):
+        assert check(held, f"{right} [calc:worked:1].") == [], right
+
+
+def differs(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[str]:
+    held = bills_held(monkeypatch, KENT_JAN, KENT_FEB)
+    of_docs(monkeypatch, held, "difference", "JAN", "FEB")
+    return check(held, f"{answer} [calc:worked:1].")
 
 
 @pytest.mark.parametrize("answer", [
-    "Kent's January bill is 38.3% of Kent's gas for January and February",
-    "Kent's January bill is 38.3% of Kent's natural gas from January to February",
-    "Of Kent's natural gas for January and February, January is 38.3%",
-    "Kent's January bill is 38.3% of the two bills together", "Kent's January bill is 38.3% of both bills",
-    "Kent's January bill is 38.3% of JAN.pdf and FEB.pdf together",
+    "Kent used 190 MMBtu more gas in January than in February", "January used 190 MMBtu more than February",
+    "January used 190 MMBtu more", "February used 190 MMBtu less gas than January",
+    "Kent used 190 MMBtu less gas in February than in January", "February used 190 fewer MMBtu",
+    "Compared with February, January used 190 MMBtu more", "January exceeded February by 190 MMBtu",
+    "January is 190 MMBtu above February", "January minus February is 190 MMBtu",
+    "February was 190 MMBtu lower than January", "January's gas use was 190 MMBtu higher than February's",
 ])
-def test_a_share_that_says_which_bills_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    assert said(of_bills(monkeypatch, KENT_JAN, KENT_FEB), answer) == []
-
-
-def test_all_the_bills_of_a_line_need_no_period(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = of_bills(monkeypatch, KENT_JAN, KENT_FEB, lines_held={("F1", "natural-gas"): 810})
-    assert said(held, "Kent's January bill is 38.3% of Kent's natural gas") == []
-    for wrong in ("January is 38.3% of natural gas", "Kent's January bill is 38.3% of the line",
-                  "Kent's January bill is 38.3% of Kent's February gas",
-                  "Kent's January bill is 38.3% of Kent's gas for January",
-                  "Kent's January bill is 38.3% of Kent's gas in March"):
-        assert said(held, wrong), wrong
-
-
-def test_a_sum_of_two_sites(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = of_bills(monkeypatch, KENT_JAN, ("TAC", "2025-01-01", "2025-01-31", 500, "F2", "natural-gas"))
-    for right in ("Kent is 38.3% of Kent's and Tacoma's natural gas for January",
-                  "Kent's bill is 38.3% of the natural gas at both sites in January",
-                  "Kent's bill is 38.3% of the two bills together"):
-        assert said(held, right) == [], right
-    for wrong in ("Kent's January bill is 38.3% of Kent's natural gas",
-                  "Kent's bill is 38.3% of natural gas in January",
-                  "Tacoma's bill is 38.3% of Kent's and Tacoma's natural gas for January",
-                  "Kent's bill is 38.3% of Kent's and Tacoma's natural gas"):
-        assert said(held, wrong), wrong
-
-
-def test_a_sum_of_two_fuels(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = of_bills(monkeypatch, KENT_JAN, ("PRO", "2025-01-01", "2025-01-31", 500, "F1", "propane"))
-    for right in ("Natural gas is 38.3% of Kent's natural gas and propane for January",
-                  "Natural gas is 38.3% of the two bills together"):
-        assert said(held, right) == [], right
-    for wrong in ("Natural gas is 38.3% of Kent's natural gas for January",
-                  "Propane is 38.3% of Kent's natural gas and propane for January",
-                  "Natural gas is 38.3% of Kent's natural gas and propane"):
-        assert said(held, wrong), wrong
-
-
-def test_three_months_out_of_twelve(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = of_bills(monkeypatch, ("JAN", "2025-01-01", "2025-01-31", 100), ("FEB", "2025-02-01", "2025-02-28", 100),
-                    ("MAR", "2025-03-01", "2025-03-31", 200), lines_held={("F1", "natural-gas"): 1800})
-    for right in ("Kent's January bill is 25% of Kent's gas for January to March",
-                  "Kent's January bill is 25% of Kent's gas for January, February and March",
-                  "Kent's January bill is 25% of the three bills together"):
-        assert said(held, right) == [], right
-    for wrong in ("Kent's January bill is 25% of Kent's natural gas",
-                  "Kent's January bill is 25% of Kent's gas for January and February",
-                  "Kent's January bill is 25% of the two bills together"):
-        assert said(held, wrong), wrong
+def test_a_difference_said_the_wrong_way_round_is_refused(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    assert differs(monkeypatch, answer)
 
 
 @pytest.mark.parametrize("answer", [
-    "Kent's bill for January and February is 38.3% of the two bills together",
-    "FEB.pdf is 38.3% of JAN.pdf and FEB.pdf together", "Tacoma's bill is 38.3% of the two bills together",
-    "February is 38.3% of the two bills together", "Kent's January bill is 38.3% of the two Tacoma bills together",
+    "Kent used 190 MMBtu more gas in February than in January", "February used 190 MMBtu more than January",
+    "February used 190 MMBtu more", "January used 190 MMBtu less gas than February",
+    "Kent used 190 MMBtu less gas in January than in February", "January used 190 fewer MMBtu",
+    "Compared with February, January used 190 MMBtu less", "February exceeded January by 190 MMBtu",
+    "February is 190 MMBtu above January", "February minus January is 190 MMBtu",
+    "January was 190 MMBtu lower than February", "The difference between January and February is 190 MMBtu",
 ])
-def test_the_part_of_a_sum_of_bills_is_not_misnamed(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    assert said(of_bills(monkeypatch, KENT_JAN, KENT_FEB), answer)
+def test_a_true_difference_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    assert differs(monkeypatch, answer) == []
 
 
-def test_the_parts_own_file_and_a_leading_period_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = of_bills(monkeypatch, KENT_JAN, KENT_FEB)
-    for right in ("JAN.pdf is 38.3% of JAN.pdf and FEB.pdf together",
-                  "For January and February, Kent's January bill is 38.3% of the two bills"):
-        assert said(held, right) == [], right
+def summed(monkeypatch: pytest.MonkeyPatch, answer: str, *bills: tuple[Any, ...]) -> list[str]:
+    held = bills_held(monkeypatch, *bills)
+    of_docs(monkeypatch, held, "sum", *[b[0] for b in bills])
+    return check(held, f"{answer} [calc:worked:1].")
+
+
+TWO_IN_JANUARY = (("J1", "2025-01-01", "2025-01-15", 100), ("J2", "2025-01-16", "2025-01-31", 310))
+
+
+@pytest.mark.parametrize("answer", [
+    "The company used 410 MMBtu in the quarter", "The company used 410 MMBtu in Q1",
+    "The company used 410 MMBtu in the first quarter", "The quarterly total is 410 MMBtu",
+    "The company used 410 MMBtu in 2025", "The company used 410 MMBtu this year", "Annual use was 410 MMBtu",
+    "The company used 410 MMBtu in February", "The company used 410 MMBtu in January and February",
+    "The company used 410 MMBtu from January to March", "The company used 410 MMBtu in January 2024",
+    "In the first half, the company used 410 MMBtu", "The company used 410 MMBtu over the reporting period",
+])
+def test_a_sum_given_another_period_is_refused(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    assert summed(monkeypatch, answer, *TWO_IN_JANUARY)
+
+
+@pytest.mark.parametrize("answer", [
+    "The company used 410 MMBtu in January", "The company used 410 MMBtu in January 2025",
+    "The company used 410 MMBtu", "January's two bills add up to 410 MMBtu", "In January the company used 410 MMBtu",
+])
+def test_a_sum_with_its_own_period_or_none_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    assert summed(monkeypatch, answer, *TWO_IN_JANUARY) == []
+
+
+@pytest.mark.parametrize("answer", [
+    "Kent used 810 MMBtu in January and February", "Kent used 810 MMBtu from January to February",
+    "Kent's January and February bills total 810 MMBtu", "Kent's January bill and February bill total 810 MMBtu",
+    "Kent used 810 MMBtu, with January at 310 MMBtu [doc:JAN]",
+])
+def test_a_two_month_sum_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    assert summed(monkeypatch, answer, KENT_JAN, KENT_FEB) == []
+
+
+def test_a_quarter_of_bills_is_the_quarter(monkeypatch: pytest.MonkeyPatch) -> None:
+    bills = (KENT_JAN, KENT_FEB, ("MAR", "2025-03-01", "2025-03-31", 200))
+    for right in ("Kent used 1,010 MMBtu in the first quarter", "Kent used 1,010 MMBtu in Q1 2025",
+                  "Kent used 1,010 MMBtu in January, February and March", "Kent used 1,010 MMBtu in the quarter"):
+        assert summed(monkeypatch, right, *bills) == [], right
+    for wrong in ("Kent used 1,010 MMBtu in January", "Kent used 1,010 MMBtu in the second quarter",
+                  "Kent used 1,010 MMBtu in January and February", "Kent used 1,010 MMBtu in 2025"):
+        assert summed(monkeypatch, wrong, *bills), wrong

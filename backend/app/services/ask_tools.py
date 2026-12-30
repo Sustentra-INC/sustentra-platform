@@ -49,6 +49,7 @@ from backend.app.services.ask_claims import (
     SUMMARY_REFUSAL,
     UNCOUNTED_REFUSAL,
     ZERO_REFUSAL,
+    WHOLE_REFUSAL,
 )
 from backend.app.services.ask_sustentra import Evidence, Figure, Ref, ToolArgs, ToolCall, doc_ref
 
@@ -1262,42 +1263,15 @@ def _refusal(operation: str, figures: list[Figure]) -> str | None:
             return ZERO_REFUSAL
         if part.covers == base.covers or not all(any(_inside(p, b) for b in base.covers) for p in part.covers):
             return PART_REFUSAL
-        return None
+        # a whole is one looked-up total (a line, a category, a scope) or both scopes, never records or a sum of lines
+        looked_up = len(base.covers) == 1 and not any(c[0] == "use" and c[2] for c in base.covers)
+        return None if looked_up or base.covers == emissions("1") | emissions("2") else WHOLE_REFUSAL
     held: list[tuple[str, ...]] = []
     for figure in figures:
         if any(_meet(a, b) for a in figure.covers for b in held):
             return OVERLAP_REFUSAL
         held.extend(figure.covers)
     return None
-
-
-def _file_of(document: str, evidence: Evidence) -> str:
-    names = [r.label.split(", p. ")[0] for r in evidence.refs.values() if r.document_id == document]
-    return min(names, key=len).casefold() if names else document.casefold()
-
-
-def _added(part: Figure, whole: Figure, evidence: Evidence) -> ask_claims.Tags:
-    """What a share's whole is made of: one line, or some records. A sum of records is all of a line only when the
-    lines' own totals of the same fuel and sites, as looked up, come to the same figure."""
-
-    covers = whole.covers
-    records = [c for c in covers if c[0] == "use" and c[2]]
-    if not records:  # ("em", scope, source, line, gas) or ("use", line, "", ""): one line, or a total of many
-        line = len(covers) == 1 and bool(next(iter(covers))[3 if next(iter(covers))[0] == "em" else 1])
-        return frozenset({("whole:line", "yes")}) if line else frozenset()
-    out = {("whole:bills", str(len(covers)))}
-    out |= {("whole:file", _file_of(c[2], evidence)) for c in records}
-    out |= {("part:file", _file_of(c[2], evidence)) for c in part.covers if c[0] == "use" and c[2]}
-
-    def held(figure: Figure, kind: str) -> set[str]:
-        return {value for k, value in figure.about if k == kind}
-
-    lines = {c: f.value for f in evidence.figures.values() for c in f.covers
-             if f.measure == "activity" and f.unit == whole.unit and c[0] == "use" and c[1] and not c[2]
-             and held(f, "fuel") <= held(whole, "fuel") and (not held(whole, "site") or held(f, "site") <= held(whole, "site"))}
-    if not lines or abs(sum(lines.values(), Decimal(0)) - whole.value) > Decimal("0.001"):
-        out.add(("whole:partial", "yes"))
-    return frozenset(out)
 
 
 def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
@@ -1348,8 +1322,8 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
                          for f in figures)
         evidence.compared[ref] = ask_claims.Difference(frozenset(first), frozenset(second), (values[0], values[1]))
     about = ask_claims.combined(figures, operation)
-    if operation == "share":
-        about |= _added(figures[0], figures[1], evidence)
+    if operation == "sum" and any(c[0] == "use" and c[2] for f in figures for c in f.covers):
+        about |= {("bills", "yes")}  # its period is the bills' own dates
     evidence.figures[f"{ref}|result"] = Figure(result, unit, words, missing, pending=pending, about=about, **identity)
     if missing:
         evidence.incomplete[ref] = (ask.dump(shown), missing)
