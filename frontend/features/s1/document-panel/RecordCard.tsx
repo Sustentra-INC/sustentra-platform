@@ -130,12 +130,11 @@ export function RecordCard({
         <PeriodField state={state} form={form} selected={selected === "period"} readOnly={readOnly} onSelect={() => onSelect("period")} />
         {quantityOpen ? (
           <PairField name="quantity" label={fields.quantity_label} pair={form.quantity} state={state} readOnly={readOnly} selected={selected === "quantity"}
-            note={answer.quantity_gap && !form.quantity.number.trim() ? QUANTITY_GAP[answer.quantity_gap] : totalNote(answer, "quantity", form.quantity)}
+            note={answer.quantity_gap && !form.quantity.number.trim() ? QUANTITY_GAP[answer.quantity_gap] : undefined}
             onSelect={() => onSelect("quantity")} onChange={(patch, key) => change((f) => ({ ...f, quantity: { ...f.quantity, ...patch } }), key)} />
         ) : null}
         {form.second ? (
           <PairField name="quantity_second" label={fields.quantity_second_label} pair={form.second} state={state} readOnly={readOnly} selected={selected === "quantity_second"}
-            note={totalNote(answer, "quantity_second", form.second)}
             onSelect={() => onSelect("quantity_second")}
             onChange={(patch, key) => change((f) => (f.second ? { ...f, second: { ...f.second, ...patch } } : f), key)}
             onDelete={() => {
@@ -238,13 +237,6 @@ const QUANTITY_GAP: Record<NonNullable<RecordAnswer["quantity_gap"]>, string> = 
   unit_missing: "Not added up: a record has no unit.",
   number_missing: "Not added up: a record has no quantity.",
 };
-
-/** The table prints a total that is not what its lines add up to. Nothing once the reviewer has put that total in. */
-function totalNote(answer: RecordAnswer, field: "quantity" | "quantity_second", pair: FormPair): string | undefined {
-  const total = answer.printed_totals?.find((t) => t.field === field);
-  if (!total || total.matches || pair.number.trim() === total.number) return undefined;
-  return `The document prints a total of ${total.number} ${total.unit}; its lines add up to ${total.sum} ${total.unit}.`;
-}
 
 const ADD_A_VALUE = "[data-add='value'] button";
 
