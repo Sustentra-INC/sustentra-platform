@@ -215,7 +215,7 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
                 continue
             if market is not None:
                 categories[MARKET] = market
-        entered = _line_gwps([item for item, _ in usable], category)
+        entered = _line_gwps(usable, category)
         if entered:
             category = replace(category, details={**category.details, calc.LINE_GWP: entered})
         result = calc.retotal(category, new_lines, ref, [FLAG])
@@ -244,16 +244,17 @@ def _per_run(item: DecidedLine) -> list[DecidedLine]:
             for (sub, mass, mwh), run in zip(item.runs, item.figures.runs, strict=True)]
 
 
-def _line_gwps(items: list[DecidedLine], category: calc.CategoryResult) -> list[dict[str, Any]]:
+def _line_gwps(items: list[tuple[DecidedLine, int]], category: calc.CategoryResult) -> list[dict[str, Any]]:
     """PRO-114: per line and gas with a GWP a reviewer entered, what it changes in the category's CO2e (before the
-    consolidated share), as the category itself multiplies every line's mass by the GWP of the engagement's set."""
+    consolidated share), as the category itself multiplies every line's mass by the GWP of the engagement's set.
+    ``category_line``: the category line (the fuel's row in the results) it belongs to."""
 
     out: list[dict[str, Any]] = []
-    for item in items:
+    for item, position in items:
         for gas, row in item.figures.rows.items():
             if "gwp" in row and gas in category.gwp and item.family == "stationary":
                 mass = (item.figures.part or item.figures).mass_t.get(gas, 0.0)  # PRO-132: of two parts, the decided one's
-                entry = {"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]),
+                entry = {"line_key": str(item.line["key"]), "gas": gas, "gwp": float(row["gwp"]), "category_line": position,
                          "co2e_t": mass * (float(row["gwp"]) - float(category.gwp[gas]["value"]))}
                 if item.figures.part is not None:  # PRO-97: of two parts, at the decided one's share
                     entry["share_pct"] = item.figures.part.row_share_pct

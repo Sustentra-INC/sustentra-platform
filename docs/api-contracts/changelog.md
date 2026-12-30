@@ -8,6 +8,7 @@ No migration, no new route. **No figure moves on a line with no pick of its own.
 - New choice `gwp_set` on every stationary line, new line key `gwp_set`, new entries in `details.line_gwp`, new `needs_input` kind `line_gwp_set`: see `verification.md`.
 - Both are picked in one click on a stationary line: `reason` is optional (it was required for `ef_source`). Such a pick is stored with `decision.kind: "line_pick"`. A pick stored before with no reason still follows Methodology review.
 - On a line of several fuels or units, `ef_source` now shows the reviewer's pick as `chosen` (it showed the default, though the line was worked on the pick).
+- A GWP typed on a line: its entry in `details.line_gwp` now has `category_line`, so the fuel's row in the results counts it as its total does. No total moves.
 - The audit event `calc_line_decision` carries `option` (the id picked) for these two choices, and the activity log names it. The workpaper's Summary lists each line that is on its own source or set.
 - The calculation rules version is now `2026-12-29-line-source-and-gwp-set`: every verification sign-off and accept given before reads "changed since signing" (`calculation rules`).
 

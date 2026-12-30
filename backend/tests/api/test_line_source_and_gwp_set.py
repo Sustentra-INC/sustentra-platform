@@ -97,6 +97,12 @@ def assert_adds_up(body: dict[str, Any]) -> None:
     for gas in ("CO2", "CH4", "N2O"):
         assert category["total_co2e_t"][gas] == pytest.approx(
             sum(ln["results"]["share_adjusted"]["co2e_t"][gas] for ln in lines), rel=1e-12)
+    # the results' fuel rows (``recalculationResultsAdapter.lineCo2e``): each mass at the category's GWP, and what the lines'
+    # own GWPs add to that fuel, a typed one too
+    own = category["details"].get("line_gwp") or []
+    fuels = [sum(mass * category["gwp"][gas]["value"] for gas, mass in row["mass_t"].items())
+             + sum(e["co2e_t"] for e in own if e.get("category_line") == i) for i, row in enumerate(category["lines"])]
+    assert category["total_co2e"] == pytest.approx(sum(fuels), rel=1e-12)
     others = sum((c or {}).get("total_co2e") or 0.0 for k, c in body["categories"].items()
                  if k in ("mobile_combustion", "fugitive_refrigerants"))
     assert body["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(category["total_co2e"] + others, rel=1e-12)

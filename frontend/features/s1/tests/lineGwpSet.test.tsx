@@ -35,6 +35,13 @@ describe("a fuel row with a line on its own GWP set", () => {
     expect(how(row)).toBe(`${how(plain)} − 0.0048 tCO₂e for lines on their own GWP set`);
   });
 
+  it("counts a GWP typed on a line too, said apart", () => {
+    const plain = gas(moved([]));
+    const row = gas(moved([ENTRIES[0], { line_key: "k", gas: "N2O", gwp: 300, category_line: 0, co2e_t: 0.0024 * (300 - 265) }]));
+    expect(row.recomputed! - plain.recomputed!).toBeCloseTo(-0.024 + 0.084, 9);
+    expect(row.steps.at(-1)!.how.map((c) => c.text).join("")).toMatch(/265 − 0.024 tCO₂e for lines on their own GWP set \+ 0.084 tCO₂e for GWPs entered on lines$/);
+  });
+
   it("leaves another fuel's entry, and one that names no fuel row, out of it", () => {
     const plain = gas(moved([]));
     expect(gas(moved([{ ...ENTRIES[0], category_line: 1 }, { ...ENTRIES[1], category_line: undefined }]))).toEqual(plain);

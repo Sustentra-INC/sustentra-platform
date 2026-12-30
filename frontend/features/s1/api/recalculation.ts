@@ -80,7 +80,7 @@ export interface RecalcCategory {
     total_mwh?: number;
     coverage?: number;
     /** CO₂e that a calculation line's own GWP set or typed GWP adds over the engagement's set; `category_line` is the
-     *  index in `lines` (not given for a typed GWP). */
+     *  index in `lines`; no `gwp_set` on a typed GWP. */
     line_gwp?: { line_key: string; gas: string; gwp: number; co2e_t: number; gwp_set?: string; category_line?: number }[];
     [key: string]: unknown;
   };
