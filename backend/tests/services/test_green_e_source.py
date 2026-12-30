@@ -97,7 +97,9 @@ def test_steam_is_untouched_and_the_residual_mix_is_no_lines_source() -> None:
         pick = next(c for c in line["trace"]["choices"] if c["id"] == "ef_source")
         assert [o["id"] for o in pick["options"] if o["available"]] == [HUB, EGRID]
         assert GREEN_E not in [o["id"] for o in pick["options"]]
-    assert [o["id"] for o in response["ef_sources"]["options"]] == [HUB, EGRID]
+    # Hub 2024 and 40 CFR Part 98 are there for the stationary panel's dropdown (PRO-162); Green-e is no line's source.
+    assert {o["id"] for o in response["ef_sources"]["options"]} == {
+        HUB, EGRID, "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"}
     egrid_steam = run((EGRID, GREEN_E))  # eGRID is the only accepted source a line could read: no pick to make
     assert "eGRID2023 has no steam and heat factors" in egrid_steam["methodology_gate"]["categories"][STEAM]["message"]
 
