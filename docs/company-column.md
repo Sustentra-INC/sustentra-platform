@@ -182,7 +182,10 @@ Add-only, in the existing calculation-line decision store (`workpaper_items` kin
 * each reviewer action writes the next event of stream `company|<value id>|company`, in the review-field record
   shape (decision, history, earlier decisions for Revert).
 
-These events are kept out of the recalculation's line decisions; the only thing read from them is section 6a's default. Audit events:
+These events are kept out of the recalculation's line decisions. The recalculation reads two things from them: a line's
+company figures (its total and activity) and section 6a's default. So the kept recalculation (`evidence_cache.stamp`) follows
+them, and the signatures on the lines, which hold a line on the method it was signed with. The company's activity is worked
+on the equation, heat content and factor the line itself is worked on, so equal activities show no difference. Audit events:
 `company_workbook_located` (document id, counts) and `company_value_decision` (line key, value id, action, status;
 never a value, cell text or reason).
 

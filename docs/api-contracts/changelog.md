@@ -1,5 +1,14 @@
 # Changelog
 
+## A company value counts everywhere at once; the company's side is on the line's equation (28 Dec 2026)
+
+No migration, no new route or field.
+
+- `GET .../recalculation`, the Evidence data, quality checks and the export follow an accept, edit, reject or revert of a company value on the next request. Before, they kept the figures from before it until something else changed; the line's panel did not.
+- **`results.company_total_co2e_t`, `results.difference_to_company_t`, `results.company_gas_co2e_t`, `company` and `step3.gases[].company_co2e_t` / `difference_to_company_t` move** on a stationary line worked on Eq. 2 or Eq. 3, and with them the export's "Company figures" sheet: the company's activity is worked on the equation, heat or carbon content and factor of the line, whoever chose them. It was always Eq. 1, so equal activities showed a difference. A gas on Eq. 1 is unchanged.
+- On a source with per-MMBtu factors only, a company activity in gallons (or another fuel unit) is worked through the line's heat content. Before: no company figure and a `company_activity` item.
+- A line whose company equation is only offered (nothing accepted, no figure moved) no longer carries an empty `decisions` (`{"applied": [], "not_applied": []}`).
+
 ## The company's heat content counts once accepted; a workbook set aside stops counting (28 Dec 2026)
 
 No migration, no new route.

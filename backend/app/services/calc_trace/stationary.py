@@ -518,6 +518,7 @@ def worked(trace: LineTrace, gas: str, option: str, converted: float, site: Mapp
         ops.verify(operation, converted * site["hhv"] * float(ef.value) / scale)
     else:
         ops.verify(operation, _calculator_mass(context, gas, option, converted, unit, site))
+    row["per_unit"] = (site["hhv"] if option == EQ2 else float(to_kg.value), unit)  # what the activity was multiplied by
     row["equation"] = EQUATION[option][0]
     row["mass_t"] = float(operation.result.value)  # type: ignore[arg-type]
     return Worked(operation, columns, row)

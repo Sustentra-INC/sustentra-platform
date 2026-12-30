@@ -1,7 +1,8 @@
 """The company column as the panel shows it, and the reviewer's moves on it (``docs/company-column.md`` 4 to 7).
 
 Stored add-only in the calculation-line decision store (``calc_line_review``, kind ``calc_line``), as events with
-``target: "company"`` that the recalculation never reads:
+``target: "company"``, read apart from the reviewers' decisions on the line. The recalculation takes two things from them:
+a line's company figures (``company_side``) and the company's method, whose accepted heat content moves the line (``method``):
 
 * ``company|located|``: one per line (and one under ``values.ENGAGEMENT_KEY``) per locate run that changed it: the
   workbook, when, and per value id the suggestion (``Found.suggestion``), what was not found and what was ambiguous;
