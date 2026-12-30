@@ -12,11 +12,16 @@ to the model; it never raises into the request. Text from documents is clipped, 
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 import re
+import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
@@ -86,6 +91,68 @@ def _pick(source: Any, keys: tuple[str, ...]) -> dict[str, Any]:
 
 def _rows(items: list[Any], limit: int = MAX_ROWS) -> tuple[list[Any], dict[str, int] | None]:
     return items[:limit], ({"shown": limit, "total": len(items)} if len(items) > limit else None)
+
+
+# --- figures and dates as the screens show them ---------------------------------------------------------------
+# The same rules as the web app's ``utils/verificationTable.ts``: whole tonnes of CO2e, one decimal for a gas,
+# MM/DD/YY for a date. Rounded here, so the model only ever sees what a screen shows.
+
+_ISO = re.compile(r"(?<![\w.-])(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w-]|\.\w)")
+_LONG_DECIMAL = re.compile(r"(?<![\w.])(\d+\.\d{5,})(?![\w.])")
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def tonnes(value: Any) -> Any:
+    return math.floor(value + 0.5) if _number(value) else value
+
+
+def gas_tonnes(value: Any) -> Any:
+    if not _number(value) or value == 0:
+        return value
+    return float(f"{value:.2g}") if abs(value) < 0.1 else round(float(value), 1)
+
+
+def quantity(value: Any) -> Any:
+    if not _number(value) or value == 0:
+        return value
+    if abs(value) < 1:
+        return float(f"{value:.4g}")
+    out = round(float(value), max(2, 5 - (math.floor(math.log10(abs(value))) + 1)))
+    return int(out) if out.is_integer() else out
+
+
+def _us_date(match: re.Match[str]) -> str:
+    try:
+        return date(int(match[1]), int(match[2]), int(match[3])).strftime("%m/%d/%y")
+    except ValueError:
+        return match[0]
+
+
+def said(value: Any, limit: int = MAX_TEXT) -> Any:
+    """A sentence the system wrote (a check's or an open item's), with its dates and long decimals as a screen shows."""
+
+    if not isinstance(value, str):
+        return value
+    value = _LONG_DECIMAL.sub(lambda m: str(quantity(float(m[1]))), _ISO.sub(_us_date, value))
+    return clip(value, limit)
+
+
+def shown_dates(node: Any) -> Any:
+    """Every value that is a date or a time and nothing else, as MM/DD/YY. Words around a date are left as written."""
+
+    if isinstance(node, str):
+        match = _ISO.fullmatch(node)
+        return _us_date(match) if match else node
+    if isinstance(node, date):
+        return node.strftime("%m/%d/%y")
+    if isinstance(node, dict):
+        return {k: shown_dates(v) for k, v in node.items()}
+    if isinstance(node, (list, tuple)):
+        return [shown_dates(v) for v in node]
+    return node
 
 
 # --- the lookups ---------------------------------------------------------------------------------------------
@@ -265,7 +332,8 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
     refs.append(Ref(line_ref, "line", clip(line.get("label"), 120) or key, line_key=key))
     coverage = []
     for month in schedule.get("coverage") or []:
-        coverage.append({**_pick(month, ("month", "status", "quantity", "unit", "document_ids", "flags", "waiting_on"))})
+        row = _pick(month, ("month", "status", "quantity", "unit", "document_ids", "flags", "waiting_on"))
+        coverage.append({**row, **({"quantity": quantity(row["quantity"])} if "quantity" in row else {})})
     values = []
     for v in (schedule.get("values") or [])[:MAX_VALUES]:
         did = str(v.get("document_id"))
@@ -273,9 +341,11 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         refs.append(Ref(ref, "document", f"{clip(v.get('file_name'), 80) or 'Document'}"
                         + (f", p. {v['page']}" if v.get("page") else ""), document_id=did,
                         page=v.get("page") if isinstance(v.get("page"), int) else None, line_key=key))
-        values.append({"ref": ref, **_pick(v, ("service_period_start", "service_period_end", "quantity", "unit",
-                                               "file_name", "decided_by", "decided_at", "decision", "waiting_on",
-                                               "rejected_fields", "ai_check")),
+        picked = _pick(v, ("service_period_start", "service_period_end", "quantity", "unit", "file_name",
+                           "decided_by", "decided_at", "decision", "waiting_on", "rejected_fields", "ai_check"))
+        if "quantity" in picked:
+            picked["quantity"] = quantity(picked["quantity"])
+        values.append({"ref": ref, **picked,
                        **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
                           if v.get("ai_check") == "disagree" and v.get("ai_read") else {}),
                        **({"date_missing": True} if v.get("date_missing") else {}),
@@ -286,7 +356,7 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
             month = str(v.get("service_period_start") or "")[:7] or "no_date"
             disagreed[month] = disagreed.get(month, 0) + 1
     return {"ref": line_ref, "line_key": key, "label": clip(line.get("label"), 120), "calculated": schedule.get("calculated"),
-            "calculation_blocked": clip(schedule.get("calculation_blocked"), 300),
+            "calculation_blocked": said(schedule.get("calculation_blocked"), 300),
             "reporting_period": schedule.get("reporting_period"),
             "coverage": coverage, "values": values,
             "history_total": schedule.get("history_total"),
@@ -298,25 +368,57 @@ def _calc_ref(refs: Collector, ref: str, label: str, **kw: Any) -> str:
     return ref
 
 
-async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
-    from backend.app.api import recalculation as recalculation_api
+SECTIONS = ("lines", "comparisons", "needs_input", "awaiting_review", "excluded", "quality_checks",
+            "partly_read_documents")
+EXAMPLES = 10  # rows of a side list in the whole picture; the rest is counted and can be read by its name
+KIND_EXAMPLES = 3  # open items shown of one kind
+_GAS_POINT = re.compile(r"^scope[12](?:_market)?_(?:co2|ch4|n2o|hfcs|pfcs|sf6|nf3)$")
 
-    r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
-    totals = {}
-    for name, label in (("scope1", "Scope 1"), ("scope2_location", "Scope 2 (location-based)"),
-                        ("scope2_market", "Scope 2 (market-based)")):
-        t = (r.get("scope_totals") or {}).get(name)
-        totals[name] = None if not isinstance(t, dict) else {
-            "ref": _calc_ref(refs, f"calc:{name}", f"{label} total", ), "total_co2e_t": t.get("total_co2e"),
-            "categories": t.get("categories")}
+
+def _labelled(refs: Collector, ref: str, label: str, **kw: Any) -> str:
+    """A calculation source whose tag says which item it opens: never two tags with the same words."""
+
+    taken = {r.label for r in refs}
+    text, n = clip(label, 90), 1
+    while text in taken:
+        n += 1
+        text = f"{clip(label, 85)} ({n})"
+    return _calc_ref(refs, ref, text, **kw)
+
+
+def _named(prefix: str, *which: Any) -> str:
+    found = next((str(w) for w in which if w not in (None, "")), "")
+    return f"{prefix}: {said(found.replace('_', ' ') if ' ' not in found else found, 70)}" if found else prefix
+
+
+def _totals_of(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {k: _totals_of(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_totals_of(v) for v in node]
+    return tonnes(node) if isinstance(node, float) else node
+
+
+def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[dict[str, Any]]]:
+    """Every list of the recalculation, whole, as the model reads it."""
+
     comparisons = []
     for c in r.get("comparisons") or []:
         if not isinstance(c, dict) or not c.get("key"):
             continue
-        ref = _calc_ref(refs, f"calc:{safe(c['key'])}", clip(c.get("data_point"), 100) or str(c["key"]))
-        comparisons.append({"ref": ref, **_pick(c, ("data_point", "unit", "reported", "recalculated", "difference",
-                                                    "difference_pct", "status", "reason", "message")),
-                            **({"inputs_incomplete": True} if c.get("inputs_incomplete") else {})})
+        key = str(c["key"])
+        ref = _calc_ref(refs, f"calc:{safe(key)}", clip(c.get("data_point"), 100) or key)
+        row = _pick(c, ("data_point", "unit", "reported", "recalculated", "difference", "difference_pct", "status",
+                        "reason", "message"))
+        round_to = gas_tonnes if _GAS_POINT.match(key) else tonnes
+        for name in ("reported", "recalculated", "difference"):
+            if name in row:
+                row[name] = round_to(row[name])
+        if _number(row.get("difference_pct")):
+            row["difference_pct"] = round(float(row["difference_pct"]), 1)
+        if "message" in row:
+            row["message"] = said(row["message"])
+        comparisons.append({"ref": ref, **row, **({"inputs_incomplete": True} if c.get("inputs_incomplete") else {})})
     lines = []
     for ln in r.get("calculation_lines") or []:
         if not isinstance(ln, dict) or not ln.get("key"):
@@ -325,61 +427,144 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         ref = f"line:{safe(key)}"
         refs.append(Ref(ref, "line", clip(ln.get("label"), 120) or key, line_key=key))
         results = ln.get("results") or {}
-        lines.append({"ref": ref, "line_key": key, **_pick(ln, ("label", "scope", "category", "level2", "counts_toward",
-                                                                "status", "reported_total_co2e_t", "difference_t")),
-                      "activity_total": (ln.get("step1") or {}).get("total"),
-                      "total_co2e_t": results.get("total_co2e_t"), "co2e_t_by_gas": results.get("gas_co2e_t"),
-                      # the company side: where its figures came from ("workbook" | "typed" | None); the company's
-                      # own stated total is reported_total_co2e_t, apart from the CO2e Sustentra computed from the
-                      # company's activity with the line's factors
-                      "company_source": ln.get("company_source"),
-                      "co2e_t_computed_by_sustentra_from_company_activity": results.get("company_total_co2e_t"),
-                      "difference_to_computed_from_company_activity_t": results.get("difference_to_company_t"),
-                      **({"company_workbook_unusable": ln["company_workbook_unusable"]}
-                         if ln.get("company_workbook_unusable") else {}),
-                      **({"inputs_incomplete": True} if ln.get("inputs_incomplete") else {}),
-                      # Claire's Q2: why the recomputed figures are empty (awaiting Accept on Methodology review)
-                      **({"recomputed_awaiting": ln["recomputed_awaiting"]} if ln.get("recomputed_awaiting") else {}),
-                      **({"excluded_from_boundary": True} if ln.get("excluded_from_boundary") else {}),
-                      **({"flags": ln["flags"]} if ln.get("flags") else {})})
+        total = (ln.get("step1") or {}).get("total")
+        if isinstance(total, dict):
+            total = {**total, **({"quantity": quantity(total["quantity"])} if "quantity" in total else {})}
+        by_gas = results.get("gas_co2e_t")
+        row = {"ref": ref, "line_key": key,
+               **_pick(ln, ("label", "scope", "category", "level2", "counts_toward", "status")),
+               "reported_total_co2e_t": tonnes(ln.get("reported_total_co2e_t")),
+               "difference_t": tonnes(ln.get("difference_t")),
+               "activity_total": quantity(total), "total_co2e_t": tonnes(results.get("total_co2e_t")),
+               "co2e_t_by_gas": {g: tonnes(v) for g, v in by_gas.items()} if isinstance(by_gas, dict) else by_gas,
+               # the company side: where its figures came from ("workbook" | "typed" | None); the company's own stated
+               # total is reported_total_co2e_t, apart from the CO2e Sustentra computed from the company's activity
+               "company_source": ln.get("company_source"),
+               "co2e_t_computed_by_sustentra_from_company_activity": tonnes(results.get("company_total_co2e_t")),
+               "difference_to_computed_from_company_activity_t": tonnes(results.get("difference_to_company_t")),
+               "company_workbook_unusable": ln.get("company_workbook_unusable"),
+               "inputs_incomplete": ln.get("inputs_incomplete") or None,
+               # Claire's Q2: why the recomputed figures are empty (awaiting Accept on Methodology review)
+               "recomputed_awaiting": ln.get("recomputed_awaiting"),
+               "excluded_from_boundary": ln.get("excluded_from_boundary") or None,
+               "flags": ln.get("flags")}
+        always = ("total_co2e_t", "company_source", "co2e_t_computed_by_sustentra_from_company_activity")
+        lines.append({k: v for k, v in row.items() if k in always or v not in (None, "", [], {})})
     open_items = []
     for i, n in enumerate(r.get("needs_input") or []):
         if isinstance(n, dict):
-            ref = _calc_ref(refs, f"calc:input:{safe(n.get('key') or i)}", "Needs input")
-            open_items.append({"ref": ref, **_pick(n, ("kind", "category", "document_id")), "message": clip(n.get("message"))})
+            ref = _labelled(refs, f"calc:input:{safe(n.get('key') or i)}",
+                            _named("Needs input", n.get("message"), n.get("kind")))
+            open_items.append({"ref": ref, **_pick(n, ("kind", "category", "document_id")),
+                               "message": said(n.get("message"))})
     awaiting = []
     for a in r.get("awaiting_review") or []:
         if isinstance(a, dict) and a.get("document_id"):
-            ref = _calc_ref(refs, f"calc:review:{safe(a['document_id'])}:{safe(a.get('record'))}", "Waiting for review",
+            ref = _labelled(refs, f"calc:review:{safe(a['document_id'])}:{safe(a.get('record'))}",
+                            _named("Waiting for review", a.get("record"), a.get("category")),
                             document_id=str(a["document_id"]))
             awaiting.append({"ref": ref, **_pick(a, ("document_id", "record", "fields", "category"))})
     excluded = []
     for i, x in enumerate(r.get("excluded") or []):
         if isinstance(x, dict):
-            ref = _calc_ref(refs, f"calc:excluded:{i}", "Left out of the totals")
+            ref = _labelled(refs, f"calc:excluded:{i}",
+                            _named("Left out of the totals", x.get("file_name"), x.get("record"), x.get("category")))
             excluded.append({"ref": ref, **_pick(x, ("document_id", "record", "category", "file_name")),
-                             "reason": clip(x.get("reason"))})
+                             "reason": said(x.get("reason"))})
     checks = []
     for q in r.get("quality_checks") or []:
         if isinstance(q, dict) and q.get("id"):
-            ref = _calc_ref(refs, f"calc:check:{safe(q['id'])}", "Quality check")
+            ref = _labelled(refs, f"calc:check:{safe(q['id'])}",
+                            _named("Quality check", q.get("message"), q.get("trigger")))
             detail = q.get("detail") if isinstance(q.get("detail"), dict) else {}
             checks.append({"ref": ref, **_pick(q, ("trigger", "severity", "category", "facility", "documents")),
-                           "message": clip(q.get("message")),
+                           "message": said(q.get("message")),
                            **_pick(detail, ("missing_months", "coverage_percent"))})
     partly = [_pick(p, ("document_id", "file_name", "reason")) for p in r.get("partly_read_documents") or []
               if isinstance(p, dict)]
-    rows_o, more_o = _rows(open_items)
-    rows_a, _ = _rows(awaiting)
-    rows_x, _ = _rows(excluded)
-    rows_q, _ = _rows(checks)
+    return {"lines": lines, "comparisons": comparisons, "needs_input": open_items, "awaiting_review": awaiting,
+            "excluded": excluded, "quality_checks": checks, "partly_read_documents": partly}
+
+
+def _fitting(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """The first rows that fit in ``budget`` characters (at least one)."""
+
+    size, n = 0, 0
+    for row in rows:
+        size += len(ask.dump(row)) + 1
+        if size > budget and n:
+            break
+        n += 1
+    return rows[:n]
+
+
+def _page(name: str, rows: list[dict[str, Any]], start: str) -> dict[str, Any]:
+    first = int(start) if start.isdigit() else 0
+    shown = _fitting(rows[first:], ask.MAX_RECALCULATION_CHARS - 2_000)
+    after = first + len(shown)
+    return {"section": name, "total": len(rows), "start": first, "rows": shown,
+            **({"next_start": after} if after < len(rows) else {})}
+
+
+def _side(name: str, rows: list[dict[str, Any]], examples: int) -> dict[str, Any]:
+    more = len(rows) > examples
+    return {"total": len(rows), "rows": rows[:examples],
+            **({"rest": f'get_recalculation query="{name}" start="{examples}"'} if more else {})}
+
+
+def _by_kind(rows: list[dict[str, Any]], examples: int) -> list[dict[str, Any]]:
+    kinds: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        kinds.setdefault(str(row.get("kind") or "other"), []).append(row)
+    return [{"kind": kind, "count": len(found), "items": found[:examples],
+             **({"rest": f'get_recalculation query="{kind}"'} if len(found) > examples else {})}
+            for kind, found in kinds.items()]
+
+
+async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
+    from backend.app.api import recalculation as recalculation_api
+
+    r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
+    rows = _recalculation_rows(r, refs)
+    wanted = args.query.strip().lower()
+    if wanted in SECTIONS:
+        return _page(wanted, rows[wanted], args.start.strip())
+    of_kind = [n for n in rows["needs_input"] if str(n.get("kind") or "other").lower() == wanted]
+    if of_kind:
+        return _page(wanted, of_kind, args.start.strip())
+    totals = {}
+    for name, label in (("scope1", "Scope 1"), ("scope2_location", "Scope 2 (location-based)"),
+                        ("scope2_market", "Scope 2 (market-based)")):
+        t = (r.get("scope_totals") or {}).get(name)
+        totals[name] = None if not isinstance(t, dict) else {
+            "ref": _calc_ref(refs, f"calc:{name}", f"{label} total", ), "total_co2e_t": tonnes(t.get("total_co2e")),
+            "categories": _totals_of(t.get("categories"))}
     gate = (r.get("methodology_gate") or {}).get("messages") or []
-    return {"reporting_period": r.get("reporting_period"), "blocked": clip(r.get("gwp_blocked"), 300)
-            or clip(r.get("period_blocked"), 300) or clip(" ".join(gate), 600) or None, "scope_totals": totals, "comparisons": comparisons,
-            "lines": lines[:MAX_ROWS], "needs_input": rows_o, "awaiting_review": rows_a, "excluded": rows_x,
-            "quality_checks": rows_q, "partly_read_documents": partly[:MAX_ROWS],
-            "documents_considered": r.get("documents_considered"), "documents_reviewed": r.get("documents_reviewed"),
-            "tolerance_pct": r.get("tolerance_pct"), **({"more": more_o} if more_o else {})}
+
+    def whole(examples: int, kind_examples: int, lines: list[dict[str, Any]]) -> dict[str, Any]:
+        held = len(rows["lines"]) - len(lines)
+        return {"reporting_period": r.get("reporting_period"),
+                "blocked": said(r.get("gwp_blocked"), 300) or said(r.get("period_blocked"), 300)
+                or said(" ".join(gate), 600) or None,
+                "scope_totals": totals, "comparisons": rows["comparisons"], "lines_total": len(rows["lines"]),
+                "lines": lines,
+                **({"rest_of_lines": f'get_recalculation query="lines" start="{len(lines)}"'} if held else {}),
+                "needs_input_total": len(rows["needs_input"]),
+                "needs_input": _by_kind(rows["needs_input"], kind_examples),
+                **{name: _side(name, rows[name], examples)
+                   for name in ("awaiting_review", "excluded", "quality_checks", "partly_read_documents")},
+                "documents_considered": r.get("documents_considered"),
+                "documents_reviewed": r.get("documents_reviewed"), "tolerance_pct": r.get("tolerance_pct")}
+
+    out = whole(EXAMPLES, KIND_EXAMPLES, rows["lines"])
+    if len(ask.dump(out)) > ask.MAX_RECALCULATION_CHARS:  # a very large engagement: shorter rows, every line kept
+        short = [{k: v for k, v in ln.items() if k in ("ref", "label", "status", "total_co2e_t", "difference_t")}
+                 for ln in rows["lines"]]
+        out = whole(2, 1, short)
+        over = len(ask.dump(out)) - ask.MAX_RECALCULATION_CHARS
+        if over > 0:  # still too large: as many lines as fit, the count and how to read the rest
+            out = whole(2, 1, _fitting(short, len(ask.dump(short)) - over - 200))
+    return out
 
 
 async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
@@ -408,6 +593,29 @@ async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
     return {"count": len(summaries), "by_status": counts, "requests": out, **({"more": more} if more else {})}
 
 
+def _exclusions(records: dict[str, Any], refs: Collector) -> list[dict[str, Any]]:
+    """What Methodology review leaves out of the inventory, as it stands: the reviewer's text where there is one, else
+    the suggestion waiting for them. A rejected or removed item leaves nothing out."""
+
+    out = []
+    for key, record in records.items():
+        field = methodology_review.catalog_field(key) or methodology_review.row_field(key)
+        if not field or field.get("group") != "exclusions" or not isinstance(record, dict) or record.get("removed"):
+            continue
+        status = methodology_review.status_of(record)
+        decision, suggestion = record.get("decision") or {}, record.get("suggestion") or {}
+        value = meth.value_text((decision or suggestion).get("value"))
+        if status == "rejected" or not value or value == "Not detected":
+            continue
+        ref = f"meth:{safe(key)}"
+        label = clip(field.get("label"), 100) or key
+        refs.append(Ref(ref, "methodology", label))
+        out.append({"ref": ref, "field": label, "excluded": clip(value, 2000),
+                    "review_status": "accepted" if status == "accepted" else "waiting for Accept",
+                    **({"file_name": clip(suggestion.get("file_name"), 100)} if suggestion.get("file_name") else {})})
+    return out
+
+
 async def get_methodology(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
     items = await workpaper_item_service.list_items(db, ctx.engagement["id"], methodology_review.KIND)
     records = {row["item_key"]: row["payload"] for row in items}
@@ -420,6 +628,9 @@ async def get_methodology(ctx: Context, db: AsyncSession, args: ToolArgs, refs: 
             refs.append(Ref(ref, "document", clip(item.get("file_name"), 100) or "Document", document_id=did,
                             page=item["page"] if isinstance(item.get("page"), int) else None))
 
+    excluded = _exclusions(records, refs)
+    if args.field == "exclusions":
+        return {"exclusions": excluded}
     if args.field or args.query:
         found = meth.explain_matches(records, args.query, args.field)
         for match in found.get("matches") or []:
@@ -429,13 +640,199 @@ async def get_methodology(ctx: Context, db: AsyncSession, args: ToolArgs, refs: 
             for item in (match.get("explanation") or {}).get("items") or []:
                 add_doc(item)
             match["ref"] = ref  # the match's own source; its quotes cite their documents
-        return {"matches": found.get("matches") or [], **({"note": found["note"]} if found.get("note") else {})}
+        return {"exclusions": excluded, "matches": found.get("matches") or [],
+                **({"note": found["note"]} if found.get("note") else {})}
     found = meth.summary(records, args.document)
     for row in found.get("suggestions") or []:
         ref = f"meth:{safe(row['field_key'])}"
         refs.append(Ref(ref, "methodology", clip(row.get("field"), 100) or str(row["field_key"])))
         row["ref"] = ref
-    return found
+    return {"exclusions": excluded, **found}
+
+
+def _need_a_person(tree: dict[str, Any]) -> list[dict[str, Any]]:
+    """The documents the Dashboard counts as needing a type or facility (``treeDocumentsNeedingYou``)."""
+
+    blocks = tree.get("blocks") or {}
+    supporting = blocks.get("supporting") or {}
+    found = {d["document_id"]: d for d in blocks.get("unassigned") or []}
+    rows = list(supporting.get("unassigned") or [])
+    for scope in supporting.get("scopes") or []:
+        for category in scope.get("categories") or []:
+            for level2 in category.get("level2s") or []:
+                for line in level2.get("lines") or []:
+                    rows.extend(line.get("documents") or [])
+            rows.extend((category.get("general") or {}).get("documents") or [])
+    for row in rows:
+        if row.get("facility_id") is None and (row.get("facility_suggestion") or row.get("facility_note")):
+            found.setdefault(row["document_id"], row)
+    return list(found.values())
+
+
+def _values_to_review(tree: dict[str, Any]) -> int:
+    if tree.get("value_totals"):
+        return int(tree["value_totals"].get("to_review") or 0)
+    blocks = tree.get("blocks") or {}
+    supporting = blocks.get("supporting") or {}
+    parts = [blocks.get("unassigned_counts"), supporting.get("unassigned_counts")]
+    parts += [c.get("counts") for s in supporting.get("scopes") or [] for c in s.get("categories") or []
+              if not c.get("locked")]
+    return sum(int((p or {}).get("to_review") or 0) for p in parts)
+
+
+# the Verification rows that can be examined: the row's id, its category, its source and its node in the roll-up
+_EXAMINABLE = (
+    ("s1-stationary", "stationary_combustion", "stationary_combustion", "stationary_combustion_total"),
+    ("s1-mobile", "mobile_combustion", "mobile_combustion", "mobile_combustion_total"),
+    ("s1-fugitive", "fugitive_refrigerants", "fugitive_refrigerants", "fugitive_total"),
+    *((f"s2{basis[0]}-{word}", f"purchased_{word}_{basis}_based", f"purchased_{word}",
+       f"purchased_{word}_total" if basis == "location" else f"purchased_{word}_market_total")
+      for word in ("electricity", "steam", "heating") for basis in ("location", "market")),
+)
+
+
+def _slugs(names: list[str]) -> list[str]:
+    seen: dict[str, int] = {}
+    out = []
+    for name in names:
+        base = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", name).lower()).strip("-")[:60] or "item"
+        seen[base] = seen.get(base, 0) + 1
+        out.append(base if seen[base] == 1 else f"{base}-{seen[base]}")
+    return out
+
+
+def _has_co2e(category: dict[str, Any], line: dict[str, Any], rolled: dict[str, Any]) -> bool:
+    """Whether the Verification row of this line shows a recalculated figure (``lineCo2e`` on screen)."""
+
+    if (rolled.get("gas_split") or {}).get(line.get("key")):
+        return True
+    vehicle = {"ch4_n2o_need_vehicle_data", "ch4_n2o_need_vehicle_groups"} & set(line.get("flags") or [])
+    worked = [str(s.get("label") or "") for s in line.get("steps") or []]
+    for gas, mass in (line.get("mass_t") or {}).items():
+        if mass is None and not (vehicle and gas in ("CH4", "N2O") and not any(w.startswith(f"{gas} (") for w in worked)):
+            return False
+    return True
+
+
+def _examinable(r: dict[str, Any]) -> list[str]:
+    """The examination key of every Verification row with a recalculated value (``testedExaminationKeys``)."""
+
+    rollup = r.get("rollup") or {}
+    keys: list[str] = []
+    for row_id, name, source, node_key in _EXAMINABLE:
+        category = (r.get("categories") or {}).get(name)
+        rolled = (rollup.get("categories") or {}).get(source) or {}
+        node = (rollup.get("nodes") or {}).get(node_key) or {}
+        final: dict[str, Any] = next((f for f in rollup.get("final_outputs") or [] if f.get("key") == node_key), {})
+        locked = any(x.get("locked") is True or x.get("status") == "locked" for x in (node, final))
+        if not category or locked or rolled.get("status") == "awaiting_methodology":
+            continue
+        lines = category.get("lines") or []
+        for slug, line in zip(_slugs([str(line.get("key")) for line in lines]), lines, strict=True):
+            if _has_co2e(category, line, rolled):
+                keys.append(f"vr:{row_id}:{slug}")
+    return keys
+
+
+async def get_attention(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
+    """The Dashboard's "needs attention" list, from the same reads and in the same order (``DashboardScreen``)."""
+
+    from backend.app.api import documents as documents_api
+    from backend.app.api import evidence_tree as tree_api
+    from backend.app.api import processing_runs as runs_api
+    from backend.app.api import recalculation as recalculation_api
+    from backend.app.api import request_categories as categories_api
+
+    e, eid, unread = ctx.engagement, ctx.engagement_id, []
+
+    async def read(name: str, work: Callable[[], Awaitable[Any]]) -> Any:
+        try:
+            async with ctx.db() as own:  # each on its own, as the Dashboard: one failing leaves the others
+                return await work() if name == "runs" else await work_with(own, name)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("ask_sustentra: attention read %s failed (%s)", name, type(exc).__name__)
+            unread.append(name)
+            return None
+
+    async def work_with(own: AsyncSession, name: str) -> Any:
+        if name == "documents":
+            return (await documents_api.list_documents(eid, user=ctx.user, db=own))["items"]
+        if name == "supporting documents":
+            return await tree_api.get_evidence_tree(eid, None, ctx.user, own)
+        if name == "totals":
+            return await recalculation_api.get_recalculation(eid, user=ctx.user, db=own)
+        if name == "examinations":
+            return await workpaper_item_service.list_items(own, e["id"], "examination")
+        return await categories_api.get_request_tree(eid, "documents", ctx.user, own)
+
+    async def runs_read() -> Any:
+        return (await asyncio.to_thread(runs_api.list_processing_runs, eid, ctx.user))["items"]
+
+    async def nothing() -> None:
+        return None
+
+    documents = await read("documents", nothing) or []
+    runs = await read("runs", runs_read) or []
+    tree = await read("supporting documents", nothing)
+    recalculation = await read("totals", nothing)
+    examinations = await read("examinations", nothing) or []
+    requests = await read("requests", nothing)
+
+    failed = {r.get("document_id") for r in runs if r.get("status") == "failed"}
+    blocked = [d for d in documents if d.get("processing_status") == "failed" or d.get("document_id") in failed
+               or (d.get("halted") is True and d.get("halt_code") != "split_into_documents")]
+    needs = _need_a_person(tree) if tree else []
+    to_review = _values_to_review(tree) if tree else 0
+    counts: dict[str, int] = {}
+    for tab in ((requests or {}).get("tabCounts") or {}).values():
+        for name, n in (tab.get("statusCounts") or {}).items():
+            counts[name] = counts.get(name, 0) + n
+    reported = [c for c in (recalculation or {}).get("comparisons") or []
+                if c.get("key") in ("scope1_total", "scope2_location_total", "scope2_market_total")
+                and c.get("status") != "not_in_scope" and c.get("recalculated") is not None
+                and c.get("reported") is None]
+    examined = {str(p.get("dataPointId")) for p in (row.get("payload") or {} for row in examinations)
+                if p.get("examinationState") != "not_examined"}
+    examine = len([k for k in _examinable(recalculation) if k not in examined]) if recalculation else 0
+
+    items: list[dict[str, Any]] = []
+
+    def add(key: str, n: int, one: str, many: str, kind: str, page: str, found: list[dict[str, Any]] | None = None,
+            counted: bool = True) -> None:
+        if n <= 0:
+            return
+        prefix = {"engagement": "eng", "line": "line", "calculation": "calc", "request": "req"}[kind]
+        ref = f"{prefix}:attention:{key}"
+        refs.append(Ref(ref, kind, page))
+        named = []
+        for d in (found or [])[:MAX_ROWS]:
+            doc = f"doc:{d['document_id']}"
+            refs.append(Ref(doc, "document", clip(d.get("file_name"), 120) or "Document",
+                            document_id=str(d["document_id"])))
+            named.append({"ref": doc, "file_name": clip(d.get("file_name"), 120),
+                          **({"reason": said(d.get("halt_reason"), 200)} if d.get("halt_reason") else {})})
+        items.append({"order": len(items) + 1, "ref": ref, **({"count": n} if counted else {}),
+                      "what": one if n == 1 else many, **({"documents": named} if named else {})})
+
+    add("blocked", len(blocked), "document can't be read", "documents can't be read", "line", "Supporting documents",
+        blocked)
+    if items:
+        items[0]["blocking"] = True
+    add("setup", 0 if e.get("client_name") else 1, "Engagement setup is not done", "Engagement setup is not done",
+        "engagement", "Engagement setup", counted=False)
+    period = not (e.get("reporting_period_start") and e.get("reporting_period_end"))
+    add("period", int(period), "Reporting period needs a start and an end date",
+        "Reporting period needs a start and an end date", "engagement", "Engagement setup", counted=False)
+    add("unresolved", len(needs), "document needs a type or facility", "documents need a type or facility", "line",
+        "Supporting documents", needs)
+    add("review", to_review, "value waiting for review", "values waiting for review", "line", "Supporting documents")
+    add("unsent", counts.get("draft", 0), "request not sent yet", "requests not sent yet", "request", "Requests")
+    add("reported", len(reported), "Reported total not entered", "Reported totals not entered", "calculation",
+        "Verification")
+    add("examine", examine, "result not examined yet", "results not examined yet", "calculation", "Verification")
+    add("awaiting", counts.get("awaiting_client", 0), "request waiting on the client",
+        "requests waiting on the client", "request", "Requests")
+    return {"needs_attention": items, **({"could_not_read": unread} if unread else {})}
 
 
 async def list_request_categories(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
@@ -460,9 +857,12 @@ TOOLS: dict[str, Tool] = {
     "list_requests": list_requests,
     "get_methodology": get_methodology,
     "list_request_categories": list_request_categories,
+    "get_attention": get_attention,
 }
 assert set(TOOLS) == set(ask.TOOL_NAMES)
 
+# read for every question, before the model is asked: what Methodology review leaves out
+STANDING = (ToolCall(tool="get_methodology", arguments=ToolArgs.model_validate({"field": "exclusions"})),)
 FAILED = "This lookup failed, so its data is not available. Say what could not be read; do not guess."
 
 
@@ -485,11 +885,17 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
             logger.warning("ask_sustentra: lookup %s failed (%s)", call.tool, type(exc).__name__)
             refs.clear()
             result = {"error": FAILED}
-    text, _cut = ask.fit(result)
+    years = {Decimal(m[1]) for m in _ISO.finditer(ask.dump(result))}  # an answer may name the year of a date shown
+    limit = ask.MAX_RECALCULATION_CHARS if call.tool == "get_recalculation" else ask.MAX_TOOL_CHARS
+    text, _cut = ask.fit(shown_dates(result), limit)
     for ref in refs:
         if ref.ref in text:  # a source the cut dropped cannot be cited
             evidence.add_ref(ref)
     evidence.take(text)
+    evidence.numbers |= years
+    for row in result.get("exclusions") or []:
+        if row["ref"] in evidence.refs:
+            evidence.excluded[row["ref"]] = row["excluded"]
     return text
 
 

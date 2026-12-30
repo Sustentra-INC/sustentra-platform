@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -95,6 +96,26 @@ describe("punctuation after a chip", () => {
     cleanup();
     const again = render(<ServerAnswer text="See [doc:D0]. Then act." citations={[citation]} onOpen={vi.fn()} />);
     expect(again.container.textContent).toBe("See bill.pdf. Then act.");
+  });
+});
+
+describe("chips in the line of text", () => {
+  it("keeps the mark that follows a chip with it, so none is left alone on a line", () => {
+    const citation = { ref: "doc:D0", kind: "document" as const, label: "bill.pdf" };
+    const { container } = render(<ServerAnswer text={"See [doc:D0]: it is missing."} citations={[citation]} onOpen={vi.fn()} />);
+    const together = screen.getByRole("button", { name: /bill.pdf/ }).parentElement as HTMLElement;
+    expect(together).toHaveClass("s1-ai__cite");
+    expect(together.textContent).toBe("bill.pdf:");
+    expect(container.textContent).toBe("See bill.pdf: it is missing.");
+  });
+
+  it("lays the answer out as running text, not one row per part, and shortens a long name", () => {
+    const css = readFileSync("features/s1/styles/s1-workpaper.css", "utf8");
+    const rule = (selector: string) => css.match(new RegExp(`^${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`, "m"))?.[1] ?? "";
+    expect(rule(".s1-ai__plain")).toContain("display: block");
+    expect(rule(".s1-ai__cite")).toContain("white-space: nowrap");
+    expect(rule(".s1-ai__ref span")).toContain("text-overflow: ellipsis");
+    expect(css.indexOf(".s1-ai__plain {")).toBeGreaterThan(css.indexOf(".s1-ai__answer {"));
   });
 });
 

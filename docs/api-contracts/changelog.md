@@ -1,5 +1,15 @@
 # Changelog
 
+## Ask Sustentra: faults found on staging (29 Dec 2026)
+
+No migration, no new route or response field. **No number changes** on any screen. See `assistant.md`.
+
+- The Methodology exclusions are read for every question, so an excluded site is not answered as missing data.
+- "What needs my attention" reads the Dashboard's own list, in its order.
+- The recalculation is no longer cut to a few lines: every line and comparison, open items by kind with counts.
+- Figures are rounded as on screen, dates are MM/DD/YY, answers carry no bold or heading marks.
+- Citation `label`s of recalculation items now name the item (`Needs input: …`, `Quality check: …`). Chips sit in the line of text.
+
 ## A site at 0 no longer empties its line (28 Dec 2026)
 
 No migration, no new route, field or wording.

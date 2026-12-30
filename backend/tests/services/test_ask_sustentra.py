@@ -271,7 +271,7 @@ def test_a_long_result_is_cut_and_says_so() -> None:
     result = {"documents": [{"ref": f"doc:D{i}", "file_name": f"file-{i}.pdf", "note": "x" * 100} for i in range(500)],
               "count": 500}
     text, cut = ask.fit(result, 5000)
-    assert cut and len(text) <= 5000 and '"truncated"' in text and '"total":500' in text
+    assert cut and len(text) <= 5000 and '"not_all_shown"' in text and '"total":500' in text
     assert '"count":500' in text
 
 

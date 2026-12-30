@@ -181,7 +181,7 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
         line_ref = ref_of(refs, "line:")
         total = ref_of(refs, "calc:scope1")
         return (f"Kent's gas bill for 2025-01-16 to 2025-02-15 reads 310 MMBtu [{page_doc}], filed on the line "
-                f"[{line_ref}]. Scope 1 recalculates to 16.465495 t CO2e [{total}].", [page_doc, line_ref, total])
+                f"[{line_ref}]. Scope 1 recalculates to 16 t CO2e [{total}].", [page_doc, line_ref, total])
 
     model = FakeModel(FULL_LOOKUP, second, final(pick))
     use(monkeypatch, model)
@@ -189,7 +189,7 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "answered" and body["draft_request"] is None
-    assert "310 MMBtu" in body["answer"] and "16.465495" in body["answer"]
+    assert "310 MMBtu" in body["answer"] and "16 t CO2e" in body["answer"]
     cites = {c["ref"]: c for c in body["citations"]}
     assert cites["doc:D0#p1"]["document_id"] == "D0" and cites["doc:D0#p1"]["page"] == 1
     assert cites[f"line:{line}"]["kind"] == "line" and cites["calc:scope1"]["kind"] == "calculation"
@@ -197,7 +197,7 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
                                   "get_line_schedule", "get_document_values"]
     # the data the model saw is this engagement's: its documents, its facilities and its totals
     seen = model.contents[-1]
-    assert "gas-bill-0.pdf" in seen and "Kent Cannery" in seen and "16.465495" in seen
+    assert "gas-bill-0.pdf" in seen and "Kent Cannery" in seen and '"total_co2e_t":16,' in seen
     # every call is in the ledger, as Sustentra's AI feature, and nothing in the response names a model or a price
     assert [(u["feature"], u["provider"], u["outcome"], u["cost_microusd"]) for u in usage(eid)] == [
         ("ask_sustentra", "anthropic", "ok", COST)] * 3
@@ -253,7 +253,7 @@ def test_a_lookup_that_fails_tells_the_model_and_never_fails_the_question(
     eid = engagement(wired, docs=1)
     model = FakeModel(tools(("get_line_schedule", {"line_key": "s1:stationary:nothing:f9"}),
                             ("no_such_lookup", {}), ("get_document_values", {})),
-                      {"answerable": False, "answer": "Those lookups returned nothing usable."})
+                      {"answerable": False, "answer": "Nothing usable could be read."})
     use(monkeypatch, model)
     assert ask_it(eid).status_code == 200
     assert "does not exist" in model.contents[1] and "No lookup named" in model.contents[1]

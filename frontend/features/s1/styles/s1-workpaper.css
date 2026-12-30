@@ -3491,11 +3491,13 @@ html, body { margin: 0; padding: 0; }
 span.s1-ai__ref { cursor: default; color: var(--ink-2); background: var(--sf-sunken); border-color: var(--line); }
 .s1-meth-dep, .s1-meth-dep.s1-cp-pill { color: var(--methodology-purple); }
 .s1-xr-qty { display: flex; flex-direction: column; gap: var(--sp-1); }
-.s1-ai__plain { white-space: pre-wrap; }
+.s1-ai__plain { display: block; white-space: pre-wrap; }
+.s1-ai__cite { white-space: nowrap; }
+.s1-ai__cite .s1-ai__ref { max-width: calc(100% - 1.5ch); }
 button.s1-ai__ref:hover { background: var(--accent-line); }
 button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-ai__ref svg { width: 0.75rem; height: 0.75rem; flex: none; }
-.s1-ai__ref span { overflow: hidden; text-overflow: ellipsis; max-width: 16rem; }
+.s1-ai__ref span { overflow: hidden; text-overflow: ellipsis; max-width: 19rem; }
 .s1-ai__ref--req, .s1-ai__ref--chk { color: var(--state-open-fg); background: var(--state-open-bg); border-color: var(--state-open-line); }
 .s1-ai__disclaimer { display: block; margin-top: var(--sp-2); font-size: var(--text-sm); color: var(--ink-3); }
 .s1-ai__sug:disabled { opacity: 0.5; cursor: default; }

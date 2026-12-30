@@ -243,7 +243,7 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
     try:
         outcome = await asyncio.wait_for(ask.run(
             body.question, history, ask=ask_model, look=look, check_limit=check_limit, contacts=contacts,
-            category_ok=ask_tools.category_checker(engagement)), timeout=ask.MAX_SECONDS)
+            category_ok=ask_tools.category_checker(engagement), standing=ask_tools.STANDING), timeout=ask.MAX_SECONDS)
     except TimeoutError:
         await _audit(sessions, request, user, engagement, _meta(meta, "ask_timeout", [], totals["calls"], totals))
         return _refuse(504, "ask_timeout", ask.TIMEOUT)
