@@ -57,7 +57,7 @@ def test_the_ais_records_hold_the_total_to_their_tab() -> None:
     """The rules find a total on one tab, the AI the record on another: the total is not the record's."""
 
     book: dict[str, list[list[object]]] = {
-        "Burn notes": [list[object](["The boiler house used this much diesel in January 2025"]), ["Used", 120]],
+        "Burn notes": [list[object](["The boiler house used this much diesel in January 2025"]), ["Gallons used", 120]],
         "Overview": [TOTALS[0], ["Company-wide", "Diesel total", 505]]}
     from backend.app.services.company_column import locate
     from backend.app.services.company_column.ai import AiLocator

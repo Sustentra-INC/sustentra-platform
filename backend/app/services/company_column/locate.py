@@ -77,9 +77,11 @@ def locate(grid: grids.Grid, lines: Sequence[rules.LineRef], *, ai: AiLocator | 
     located = rules.locate(grid, lines, year, reporting, client)
     if ai is None:
         located.ai = "off"
-        return located
-    ai.fill(grid, lines, located, org_id=org_id, engagement_id=engagement_id, document_id=document_id)
-    for line in located.lines.values():  # the AI's records hold the rules' total to their tab, and the reverse
-        for value_id in cv.totals_off_the_records_tab({k: (v.sheet, v.value) for k, v in line.found.items()}):
-            del line.found[value_id]
+    else:
+        ai.fill(grid, lines, located, org_id=org_id, engagement_id=engagement_id, document_id=document_id)
+        for line in located.lines.values():  # the AI's records hold the rules' total to their tab, and the reverse
+            for value_id in cv.totals_off_the_records_tab({k: (v.sheet, v.value) for k, v in line.found.items()}):
+                del line.found[value_id]
+    for line in located.lines.values():  # last, so a dropped value is not asked of the AI again
+        cv.drop_uncertain_units(line.found)
     return located

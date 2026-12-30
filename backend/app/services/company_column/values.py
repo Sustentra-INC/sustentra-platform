@@ -158,6 +158,20 @@ class Located:
         return self.lines.setdefault(key, LineLocated())
 
 
+def _has_unit(value_id: str) -> bool:
+    return is_line_total(value_id) or value_id in ("carbon_content", "unit_conversion") or \
+        value_id.startswith(("activity.record.", "ef.", "hhv.", "category.", "scope1."))
+
+
+def drop_uncertain_units(found: dict[str, Found]) -> None:
+    """A number is filled in only when its unit is certain: one the workbook prints no unit for, or whose unit holds a
+    mass it does not print (``unit_assumed``), is left empty. ``lhv.*`` stays: it is never used, only remembered."""
+
+    for value_id, item in list(found.items()):
+        if _has_unit(value_id) and (not item.unit or item.unit_assumed or "None" in item.unit):
+            del found[value_id]
+
+
 def is_line_total(value_id: str) -> bool:
     """Whether a value adds a line's records up, as a quantity or as emissions."""
 

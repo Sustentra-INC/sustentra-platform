@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.app.adapters.llm.base import LlmClient
 from backend.app.core.config import Settings, get_settings
 from backend.app.services import document_parts as dp
+from backend.app.domain import fuel_units
 from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.grid import Cell, Grid, number_of, parse_a1
 from backend.app.services.company_column.rules import (
@@ -170,6 +171,8 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
         value = cell.number
     unit = None  # the reply's unit is never taken: an output's or a factor's is read from its header, else left unsaid
     head = value_id.split(".", 1)[0]
+    if head == "activity":
+        unit = _printed_unit(grid, cell)
     if head == "ef":
         unit = _factor_unit(grid, cell, value_id.partition(".")[2])
     if head == "hhv":
@@ -191,6 +194,16 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
 def _header_and_label(grid: Grid, cell: Cell) -> str:
     label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
     return f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label}"
+
+
+def _printed_unit(grid: Grid, cell: Cell) -> str | None:
+    """A quantity's unit as its column header or row labels print it; None when they print none, or two."""
+
+    texts = [_header_above(grid, cell.sheet, cell.row, cell.column)]
+    texts += [c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None]
+    units = {unit for text in texts if "/" not in text and " per " not in f" {norm(text)} "
+             and (unit := fuel_units.unit_named(text))}
+    return units.pop() if len(units) == 1 else None
 
 
 def _factor_unit(grid: Grid, cell: Cell, gas: str) -> str | None:
