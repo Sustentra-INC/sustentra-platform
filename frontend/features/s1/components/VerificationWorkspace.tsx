@@ -1490,7 +1490,6 @@ export function RecordExamination({
           Save
         </button>
       </div>
-      <p className="s1-muted s1-vw-help">Saves examiner, date and time to the facility row. The Examined count on the left updates.</p>
     </div>
   );
 }

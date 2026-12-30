@@ -37,7 +37,7 @@ describe("Saved copies on Output", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("lists date and time, who, size, a 12-character fingerprint with the full one in its title, and a download link", async () => {
+  it("lists date and time, who, size and a download link, with no fingerprint column", async () => {
     pages.list = [copy(2), copy(1)];
     render(<SavedCopies engagementId="E 1" refreshKey={0} busyId={null} onDownload={onDownload} />);
     const rows = await screen.findAllByRole("row");
@@ -45,11 +45,10 @@ describe("Saved copies on Output", () => {
     const first = within(rows[1]);
     expect(first.getByText("person2@firm.test")).toBeTruthy();
     expect(first.getByText("20 KB")).toBeTruthy();
-    const code = first.getByText("222222222222");
-    expect(code.getAttribute("title")).toBe("2".repeat(64));
+    expect(screen.queryByText("222222222222")).toBeNull();
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Saved", "By", "Size", "Download"]);
     fireEvent.click(first.getByRole("button", { name: /Download/ }));
     expect(onDownload).toHaveBeenCalledWith("copy-2", "/api/v1/engagements/E%201/workpaper-copies/copy-2/download");
-    expect(screen.getByText("Fingerprint").getAttribute("title")).toMatch(/identifies this exact file/);
     expect(pages.calls[0]).toBe("/engagements/E%201/workpaper-copies?limit=3&offset=0");
   });
 

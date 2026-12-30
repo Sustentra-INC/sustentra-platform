@@ -46,6 +46,8 @@ export function LoginFlow({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  // Off: the session cookie ends when the browser closes. The server's own limits apply either way.
+  const [keepSignedIn, setKeepSignedIn] = useState(true);
   // Held in component state only — never the URL or storage.
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -131,7 +133,7 @@ export function LoginFlow({
     setSubmitting(true);
     setError(null);
     try {
-      await verifyOtp(challengeId, value);
+      await verifyOtp(challengeId, value, keepSignedIn);
       // replace(): the login leaves the history, so Back does not return to it.
       const go = onAuthenticated ?? ((path: string) => window.location.replace(path));
       rememberRealm(realm); // lets the workpaper at `/` send an ended session back here (FE-007)
@@ -333,12 +335,12 @@ export function LoginFlow({
             </button>
           </div>
         </div>
-        {/* FLAG: Keep me signed in is visual-only, checked by default — not wired */}
         <label className={styles.keepSignedIn}>
           <input
             type="checkbox"
             className="s1-checkbox"
-            defaultChecked
+            checked={keepSignedIn}
+            onChange={(e) => setKeepSignedIn(e.target.checked)}
             aria-label="Keep me signed in"
           />
           Keep me signed in

@@ -8,9 +8,6 @@ import { listWorkpaperCopies, workpaperCopyHref, type WorkpaperCopy } from "../a
 const FIRST = 3; // the report below stays in view; the rest is one click away
 const PAGE = 10;
 const MOST = 100; // the API gives at most this many
-const FINGERPRINT_TITLE =
-  "A code that identifies this exact file (its SHA-256). A file with the same code is the same file. Hover a code to see all of it.";
-
 function when(iso: string | null): string {
   const date = iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return iso ?? "";
@@ -79,9 +76,6 @@ export function SavedCopies({
                   <th>Saved</th>
                   <th>By</th>
                   <th className="s1-out-num s1-out-hide-narrow">Size</th>
-                  <th className="s1-out-hide-narrow" title={FINGERPRINT_TITLE}>
-                    Fingerprint
-                  </th>
                   <th>
                     <span className="s1-sr-only">Download</span>
                   </th>
@@ -95,9 +89,6 @@ export function SavedCopies({
                       {copy.prepared_by ?? "Unknown"}
                     </td>
                     <td className="s1-out-num s1-out-hide-narrow">{size(copy.size_bytes)}</td>
-                    <td className="s1-out-hide-narrow s1-num" title={copy.sha256}>
-                      {copy.sha256.slice(0, 12)}
-                    </td>
                     <td className="s1-out-num">
                       <button
                         className="s1-linklike"
