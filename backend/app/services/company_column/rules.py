@@ -1997,12 +1997,81 @@ def skipped_sheets(grid: Grid, year: int | None = None) -> set[str]:
     return other
 
 
+_SITE_HEAD = re.compile(r"^(?:facility|site|plant|location|building)(?: name)?$")
+_EVERY_SITE = re.compile(r"\btotals?\b|^all (?:sites|facilities|locations|plants|buildings)\b|^(?:combined|overall|all)$")
+
+
+def _sites(reader: _Reader, line: LineRef) -> dict[str, tuple[str, set[tuple[str, int]]]]:
+    """``{name: (as written, its rows)}`` of the facilities the line's fuel is listed under, in the facility column of
+    every table that is read, rows about vehicles aside. A name that means all of them is not one."""
+
+    out: dict[str, tuple[str, set[tuple[str, int]]]] = {}
+    for view in reader.grid.sheets:
+        sheet = reader.name(view)
+        if sheet in reader.skipped:
+            continue
+        above: tuple[int, int, str] | None = None  # the last named row: (header, row, name)
+        for row in reader.grid.rows(view):
+            header = reader._header_row(view, row)  # noqa: SLF001
+            if header is None:
+                continue
+            heads, _ = reader._kinds(view, header)  # noqa: SLF001
+            columns = [c for c, text in heads.items() if _SITE_HEAD.match(norm(text.split("|")[-1]))]
+            if not columns:
+                continue
+            cells = {c.column: c for c in reader.grid.row(view, row)}
+            labels = [c.text for c in cells.values() if c.number is None]
+            named = [cells[c].text for c in columns if c in cells and cells[c].number is None]
+            if not named and above and above[:2] == (header, row - 1) and not any("total" in norm(t) for t in labels):
+                named = [above[2]]  # a facility's cell stands for the empty ones below it
+            if not named:
+                continue
+            above = (header, row, named[0])
+            fuels = {f for t in labels if (f := fuel_family(t))}
+            if not fuels:  # the fuel is the table's: a column headed by it, or the tab
+                fuels = {f for c, text in heads.items() if c in cells and cells[c].number is not None
+                         and (f := fuel_family(text))} or {f for f in [fuel_family(sheet)] if f}
+            if line.family in fuels and reader.topic(sheet, row) != about.VEHICLES:  # a doubtful row still says there is a site
+                out.setdefault(norm(named[0]), (named[0], set()))[1].add((sheet, row))
+    return out
+
+
 def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, reporting: periods.Span | None = None,
            client: str = "") -> Located:
     """Every company value the rules can place, per line and engagement-wide. Nothing is guessed. ``year``: the
     engagement's reporting year, when known. ``reporting``: its reporting period, for a record's month without a year.
-    ``client``: the company's name, which says nothing about a table it heads."""
+    ``client``: the company's name, which says nothing about a table it heads.
 
+    A company-wide line that is its fuel's only line, in a workbook that lists the fuel under one facility, is that
+    facility's too; under several, none of their rows is the line's, for Sustentra's AI either."""
+
+    located, reader = _locate(grid, lines, year, reporting, client)
+    for line in lines:
+        if not line.key.endswith(":company") or any(o.key != line.key and o.family == line.family for o in lines):
+            continue
+        sites = _sites(reader, line)
+        company = [name for name, (written, _) in sites.items() if reader.facilities.match(written) == line.facility]
+        sites = {name: site for name, site in sites.items() if name not in company and not _EVERY_SITE.search(name)}
+        if len(sites) == 1 and not company:  # read again with its name, for this line only: the others keep their own
+            (written, _), = sites.values()
+            named = replace(line, names=(*line.names, written))
+            again, _reader = _locate(grid, [named if o.key == line.key else o for o in lines], year, reporting, client)
+            located.lines[line.key] = again.lines[line.key]
+            located.refuses = _refusing(located.refuses, again.refuses, line.key)
+        elif len(sites) > 1:
+            theirs = {place for _, rows in sites.values() for place in rows}
+            located.refuses = _refusing(located.refuses, lambda _k, _v, sheet, row, them=theirs: (sheet, row) in them,
+                                        line.key)
+    return located
+
+
+def _refusing(before: Callable[[str, str, str, int], bool], mine: Callable[[str, str, str, int], bool],
+              key: str) -> Callable[[str, str, str, int], bool]:
+    return lambda k, v, sheet, row: (mine if k == key else before)(k, v, sheet, row)
+
+
+def _locate(grid: Grid, lines: Sequence[LineRef], year: int | None, reporting: periods.Span | None,
+            client: str) -> tuple[Located, _Reader]:
     reader = _Reader(grid, lines, client)
     reader.year = year
     reader.skipped = skipped_sheets(grid, year)
@@ -2044,4 +2113,4 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
         if got is not None:
             decider.line(line, got, out)
     decider.engagement(located)
-    return located
+    return located, reader

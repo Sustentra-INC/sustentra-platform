@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -200,7 +201,10 @@ def _printed_unit(grid: Grid, cell: Cell) -> str | None:
     """A quantity's unit as its column header or row labels print it; None when they print none, or two."""
 
     texts = [_header_above(grid, cell.sheet, cell.row, cell.column)]
-    texts += [c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None]
+    texts += [c.text for c in grid.row(cell.sheet, cell.row) if c.number is None and (
+        c.column < cell.column
+        or any((head := grid.get(c.sheet, r, c.column)) is not None and norm(head.text) in ("unit", "units", "uom")
+               for r in grid.rows(c.sheet) if r < c.row))]
     units = {unit for text in texts if "/" not in text and " per " not in f" {norm(text)} "
              and (unit := fuel_units.unit_named(text))}
     return units.pop() if len(units) == 1 else None
