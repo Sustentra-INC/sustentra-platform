@@ -23,6 +23,17 @@ No migration, no new route or field. **No figure moves.** On stationary lines th
 
 Only an accepted source can be picked, as before.
 
+## 2026-12-29: Undo accept on a Methodology box (PRO-159)
+
+No migration, no AI call, no calculation change.
+
+- New `POST .../methodology-review/boxes/{box}/undo-accept` `{ version }`; `GET .../methodology-review` adds `boxes[].version`.
+- `POST .../boxes/boundary/accept` takes an optional `{ signature, facilities }` and then accepts the facility list too; the response adds `facility_shares` and `list_refused`.
+- `settings.facilityShares` keeps the Accept before it under `previous`, and under `changed` what it changed in the facility list, its saved edits, the accepted-list record and the recalculation inputs; Undo accept gives these back wherever nothing was saved since.
+- `GET .../methodology-review` adds `facility_shares.emptied`.
+- A factor field's `database_source_id` is replaced by `database_sources` (`[{ id, name }]`, every source the calculation reads the value as).
+- New audit event `methodology_box_accept_undone`.
+
 ## The record and the calculation show quantities as the document prints them (PRO-161, 28 Dec 2026)
 
 No migration, no re-read, no new route. **No calculated figure changes, and no Accept is undone:** records are stored, accepted and calculated in the same units as before, and the printed number and unit are served beside them.

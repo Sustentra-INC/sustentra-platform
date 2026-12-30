@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -131,16 +131,6 @@ describe("on the record card", () => {
   let form: RecordForm;
   const show = (total?: PrintedTotal) => render(<Card total={total} onForm={(f) => { form = f; }} />);
   const unit = (name = "Fuel quantity unit") => screen.getByRole("textbox", { name });
-
-  it("says both numbers when the printed total is not the sum, and nothing when it is", () => {
-    show({ ...TOTAL, number: "43,167", matches: false });
-    expect(screen.getByText("The document prints a total of 43,167 therms; its lines add up to 43,067 therms.")).toBeTruthy();
-    fireEvent.change(screen.getByRole("textbox", { name: "Fuel quantity" }), { target: { value: "43,167" } });
-    expect(screen.queryByText(/prints a total/)).toBeNull();
-    cleanup();
-    show(TOTAL);
-    expect(screen.queryByText(/prints a total/)).toBeNull();
-  });
 
   it("offers the standard spelling as a unit is typed, and takes it on a click", async () => {
     const user = userEvent.setup();

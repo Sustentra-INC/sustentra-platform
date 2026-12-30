@@ -97,7 +97,7 @@ describe("Organizational boundary box without the entity table (PRO-4, PRO-21, P
     expect(screen.queryByDisplayValue("Larkspur Ltd")).toBeNull();
     expect(within(boundary).queryByRole("button", { name: "Source: Organizational boundary" })).toBeNull();
     // the stored row's suggestion is still pending: nobody can see it, so it does not hold the box open
-    expect(within(boundary).getByRole("button", { name: "Accepted: Organizational boundary" })).toBeDisabled();
+    expect(within(boundary).getByRole("button", { name: "Undo accept: Organizational boundary" })).toBeEnabled();
   });
 
   it("counts no entity row as waiting, for the header or a document's facts", () => {

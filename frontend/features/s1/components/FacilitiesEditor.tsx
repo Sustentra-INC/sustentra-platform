@@ -103,6 +103,14 @@ function newFacilityId(): string {
   return `facility-${Date.now().toString(36)}-${facilitySeq}`;
 }
 
+/** The list the box shows: the company's list while it waits (as the reviewer has edited it), else the engagement's. */
+export function shownFacilities(engagement: EngagementConfig, list: FacilityList | undefined): FacilityOption[] {
+  if (list?.state !== "pending") return engagement.facilities;
+  return engagement.facilityDraft?.signature === list.signature
+    ? engagement.facilityDraft.facilities
+    : list.facilities.map(({ source: _source, ...facility }) => facility);
+}
+
 export function FacilitiesEditor({
   engagement,
   onChange,
@@ -134,11 +142,7 @@ export function FacilitiesEditor({
 }) {
   const pending = list?.state === "pending";
   const draft = pending && engagement.facilityDraft?.signature === list.signature ? engagement.facilityDraft : undefined;
-  const facilities: FacilityOption[] = !pending
-    ? engagement.facilities
-    : draft
-      ? draft.facilities
-      : list.facilities.map(({ source: _source, ...facility }) => facility);
+  const facilities = shownFacilities(engagement, list);
   const removed = draft?.removed ?? list?.removed ?? [];
   const set = (next: FacilityOption[], gone: string[] = removed) =>
     onChange(pending ? { ...engagement, facilityDraft: { signature: list.signature, facilities: next, removed: gone } } : { ...engagement, facilities: next });
