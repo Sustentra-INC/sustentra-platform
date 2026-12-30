@@ -90,6 +90,8 @@ export interface RecordAnswer {
   counted_in_total: number[];
   /** The document's records this record does not hold: it is then the first one's own values, and these are reviewed one by one. */
   other_records: number[];
+  /** Of those, the ones the last accepted total counted: the record says they are waiting. */
+  waiting_from_total?: number[];
   /** Why the quantity is empty, when the records it is made of say so. */
   quantity_gap: "units_differ" | "unit_missing" | "number_missing" | null;
   /** Sent with every save and Accept: the server refuses when the document's values changed since. */

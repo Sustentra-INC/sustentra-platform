@@ -42,6 +42,7 @@ const server = {
   secondInMain: false,
   fields: FIELDS,
   others: [] as number[],
+  counted: [] as number[],
   gap: null as RecordAnswer["quantity_gap"],
   /** Answers the next call of a kind with this instead. */
   refuse: {} as Partial<Record<"GET" | "PUT" | "accept" | "undo", { status: number; body: unknown } | "offline">>,
@@ -53,7 +54,7 @@ const server = {
   most: 0,
 };
 const answer = (): RecordAnswer => ({
-  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields, second_in_main: server.secondInMain,
+  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, waiting_from_total: server.counted, quantity_gap: server.gap, version: server.version, fields: server.fields, second_in_main: server.secondInMain,
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -150,7 +151,7 @@ const ready = () => screen.findByRole("textbox", { name: "Fuel quantity" });
 const saved = (n = 1) => waitFor(() => expect(server.puts.length).toBeGreaterThanOrEqual(n), { timeout: 3000 });
 
 beforeEach(() => {
-  Object.assign(server, { record: RECORD, accepted: null, version: "1", secondInMain: false, fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
+  Object.assign(server, { record: RECORD, accepted: null, version: "1", secondInMain: false, fields: FIELDS, others: [], counted: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
   guard.current = null;
   clearKeptEdits();
   vi.stubGlobal("fetch", vi.fn(serve));
@@ -864,6 +865,14 @@ describe("a document with records of several fuels", () => {
   const several = [1, 2, 3].flatMap((n) => [
     reading({ id: `candidate:f${n}`, recordIndex: n, methodologyFieldId: "fuel_type", value: n === 1 ? "natural_gas" : "diesel" }),
   ]);
+  it("says which waiting records were in the accepted total", async () => {
+    server.others = [2, 3];
+    server.counted = [2, 3];
+    await openPanel({ readings: several });
+    await ready();
+    expect(await screen.findByText("Records 2 to 3 were in the accepted total and are waiting.")).toBeInTheDocument();
+  });
+
   it("the record is the first one's, as the server says; the others are reviewed one by one, and named", async () => {
     server.others = [2, 3];
     await openPanel({ readings: several });

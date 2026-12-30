@@ -5,6 +5,7 @@ Random usage tables; the AI (a fake) reads every row, some rows, one row wrongly
 from __future__ import annotations
 
 import random
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -185,3 +186,36 @@ def test_a_row_moved_or_corrected_counts_once_it_is_accepted(tmp_path: Path, mon
     says = {(row["record_index"], row["candidate_id"].split("::")[3]): row["reviewed_value"] for row in page.register()}
     moved = april["record_index"]
     assert says[(moved, "facility_name")] == "Birch Yard" and says[(moved, "activity_quantity")] == 99, says
+
+
+def test_the_record_says_which_waiting_rows_were_in_the_accepted_total(tmp_path: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [("2025-01-01", "2025-01-28", "1010"), ("2025-02-01", "2025-02-28", "1020"), ("2024-03-01", "2024-03-28", ""),
+            ("2024-04-01", "2024-04-28", "1040"), ("2024-05-01", "2024-05-28", "1050")]
+    text = "Start date,End date,Usage (therms)\n" + "".join(",".join(row) + "\n" for row in rows)
+    by_ai, by_rules = _read(tmp_path, text, rows, "all"), _read(tmp_path, text, rows, "fails")
+    page = _page(monkeypatch, by_ai)
+
+    def reread(items: list[dict[str, Any]]) -> None:
+        _store(page, items)
+        page.store.results[DOC][-1]["created_at"] = datetime.now(timezone.utc).isoformat()
+
+    assert page.accept()[0] == 200 and _counted(page) == 412  # 101, 102, 104, 105
+    reread(by_rules)  # the AI cannot be used: the total stays, and nothing waits from it
+    assert _counted(page) == 412 and page.show()["waiting_from_total"] == []
+    assert page.undo()[0] == 200
+    shown = page.show()
+    said = {i["record_index"]: i["normalized_value"] for i in by_rules if i["field_name"] == "activity_quantity"}
+    assert shown["record"]["quantity"]["number"] == 203
+    assert [said[n] for n in shown["waiting_from_total"]] == [104, 105]
+    assert set(shown["waiting_from_total"]) < set(shown["other_records"])  # the blank row was never counted
+    assert page.accept()[0] == 200 and page.show()["waiting_from_total"] == []  # the new total was made without them
+
+
+def test_rows_never_counted_are_not_said_to_have_been(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    text = ("Start date,End date,Usage (therms)\n2025-01-01,2025-01-28,1010\n2025-02-01,2025-02-28,1020\n"
+            "2024-03-01,2024-03-28,\n2024-04-01,2024-04-28,1040\n")
+    page = _page(monkeypatch, _rules(tmp_path, text)[1]["items"])
+    assert page.show()["waiting_from_total"] == []
+    assert page.accept()[0] == 200 and page.show()["waiting_from_total"] == []
+    assert page.undo()[0] == 200 and page.show()["waiting_from_total"] == []

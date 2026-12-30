@@ -35,6 +35,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -66,6 +67,7 @@ from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
+    ADDED_ROW,
     LEFT_OUT,
     REVIEWED,
     added_candidates,
@@ -75,6 +77,7 @@ from backend.app.services.reviewed_evidence import (
     retracted_ids,
     reviews_for_latest_type,
     READ_AT,
+    when,
 )
 
 register_coded_errors(__name__)
@@ -614,6 +617,38 @@ def _other_records(loaded: Loaded) -> list[int]:
     return sorted(i for i in every - held - loaded.reference if isinstance(i, int))
 
 
+def _waiting_from_total(loaded: Loaded) -> list[int]:
+    """Of the records the reader's second reading found that still wait, those the latest Accept of a total counted: the
+    read it was made on had them as ordinary rows. The screen says so, as the record's figure is lower without them."""
+
+    waiting = loaded.every_record - {i.get("record_index") for i in loaded.items}
+    accepted = [at for d in loaded.decisions if d.get(dt.DOCUMENT_TOTAL) and d.get("decision") != "retracted"
+                if (at := when(d.get("reviewed_at"))) is not None]
+    if not waiting or not accepted:
+        return []
+    made = max(accepted)
+    read = next((r for r in reversed(loaded.results) if (at := when(r.get("created_at"))) is None or at <= made), None)
+
+    def rows(items: list[dict[str, Any]]) -> dict[Any, tuple[str, ...]]:
+        said: dict[Any, dict[str, str]] = {}
+        for item in items:
+            if isinstance(item.get("record_index"), int):
+                said.setdefault(item["record_index"], {})[str(item.get("field_name"))] = str(item.get("normalized_value"))
+        return {index: tuple(v.get(n, "") for n in ("activity_quantity", "service_period_start", "service_period_end",
+                                                     "facility_name")) for index, v in said.items()}
+
+    before = [i for i in (read or {}).get("items") or [] if isinstance(i, dict)]
+    added = {i.get("record_index") for i in before if ADDED_ROW in (i.get("validation_flags") or [])}
+    had = Counter(row for index, row in rows(before).items() if index not in added)
+    now = rows(loaded.latest.get("items") or [])
+    out = []
+    for index in sorted(i for i in now if i in waiting):
+        if had[now[index]]:
+            had[now[index]] -= 1
+            out.append(index)
+    return out
+
+
 def _quantity_gap(loaded: Loaded) -> str | None:
     """Why the record's quantity is empty, when the records it is made of say so (``rec.quantity_gap``)."""
 
@@ -642,6 +677,7 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "counted_in_total": sorted(i for i in loaded.counted.in_total if i is not None),
         "version": _version(state, loaded),
         "other_records": _other_records(loaded),
+        "waiting_from_total": _waiting_from_total(loaded),
         "quantity_gap": _quantity_gap(loaded),
         "fields": rec.fields_of(loaded.canonical),
     }

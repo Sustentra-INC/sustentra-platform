@@ -1557,7 +1557,7 @@ def _trails(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {_doc_of(i): i[READ_TRAIL] for i in items if i.get(READ_TRAIL)}
 
 
-def _when(value: Any) -> datetime | None:
+def when(value: Any) -> datetime | None:
     moment = _moment(value)
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
@@ -1574,13 +1574,13 @@ def _read_of(decision: dict[str, Any], trail: dict[str, Any] | None) -> dict[str
     reads = [*trail["earlier"], {"at": trail["at"], "items": trail["now"]}]
     snapshot = decision.get("candidate_snapshot")
     snapshot = snapshot if isinstance(snapshot, dict) else {}
-    named = _when(snapshot.get(READ_AT))
-    found = next((r for r in reversed(reads) if _when(r["at"]) == named), None) if named is not None else None
-    made = _when(decision.get("reviewed_at"))
+    named = when(snapshot.get(READ_AT))
+    found = next((r for r in reversed(reads) if when(r["at"]) == named), None) if named is not None else None
+    made = when(decision.get("reviewed_at"))
     if found is None:
         if not trail["earlier"] or made is None:
             return None  # one stored read: the decision was made on it, also if it is older
-        timed = next((r for r in reversed(reads) if (at := _when(r["at"])) is not None and at <= made), None)
+        timed = next((r for r in reversed(reads) if (at := when(r["at"])) is not None and at <= made), None)
         place, key = place_of_value(snapshot), record_key_of(snapshot)
 
         def shows(read: dict[str, Any], same_record: bool) -> bool:

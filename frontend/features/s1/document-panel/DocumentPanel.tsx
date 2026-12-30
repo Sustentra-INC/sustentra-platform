@@ -143,10 +143,12 @@ export function DocumentReview({
 
   // The document's records its record does not hold, as the server says: they are reviewed one by one beside it.
   // Those in Block 1, of a document split between places, show nowhere here.
-  const [rest, setRest] = useState<{ revision: string; others: number[] } | null>(null);
+  const [rest, setRest] = useState<{ revision: string; others: number[]; counted: number[] } | null>(null);
   const onOthers = useCallback(
-    ({ other_records: others }: RecordAnswer) =>
-      setRest((cur) => (cur?.revision === revision && cur.others.join() === others.join() ? cur : { revision, others })),
+    ({ other_records: others, waiting_from_total: counted = [] }: RecordAnswer) =>
+      setRest((cur) =>
+        cur?.revision === revision && cur.others.join() === others.join() && cur.counted.join() === counted.join() ? cur : { revision, others, counted }
+      ),
     [revision]
   );
   const records = useMemo(() => recordNumbers(readings), [readings]);
@@ -208,6 +210,7 @@ export function DocumentReview({
   const restHere = mine.filter((n) => !own.includes(n));
   const both = hasRecord && onRecord.length > 0 && restHere.length > 0;
   const showRest = !onRecord.length || (both && (pick.rest ?? (at != null && restHere.includes(at))));
+  const wasCounted = restHere.filter((n) => rest?.counted.includes(n));
   /** Shows something else of the document, once what is typed is saved. */
   const choose = async (next: { line?: string; rest?: boolean }) => {
     if (await (guard.current?.ask() ?? Promise.resolve(true))) setPicked({ valueId, ...next });
@@ -247,6 +250,11 @@ export function DocumentReview({
               </button>
             ))}
           </div>
+        ) : null}
+        {wasCounted.length ? (
+          <span className="s1-dp-lines__one" role="status">
+            {recordsLabel(wasCounted)} {wasCounted.length === 1 ? "was" : "were"} in the accepted total and {wasCounted.length === 1 ? "is" : "are"} waiting.
+          </span>
         ) : null}
       </div>
       {several && !known ? (
