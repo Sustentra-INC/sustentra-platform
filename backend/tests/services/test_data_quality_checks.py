@@ -397,3 +397,45 @@ def test_a_year_of_empty_records_is_missing_every_month_and_a_zero_covers_its_mo
     empty = run_checks([replace(r, amounts=(None,)) for r in year], YEAR)
     assert len(next(f for f in empty if f["trigger"] == "missing_month")["detail"]["missing_months"]) == 12
     assert "missing_month" not in [f["trigger"] for f in run_checks([replace(r, amounts=(0.0,)) for r in year], YEAR)]
+
+
+# A record read by Sustentra's AI has no "meter column" id, so two meters of one bill were reported as counted twice.
+def _numbered(number: str | None, record: int, hint: str | None = None) -> EvidenceRecord:
+    from dataclasses import replace
+
+    return replace(_on(hint, record, None), meter_number=number)
+
+
+def test_two_clearly_read_meter_numbers_on_one_bill_are_not_counted_twice() -> None:
+    assert not _q004(_numbered("OE-551073", 1, "OE-551073"), _numbered("OE-551074", 2, "OE-551074"))
+    assert not _q004(_numbered("OE-551073", 1, "Toledo"), _numbered("OE-551074", 2, "Toledo"))
+
+
+@pytest.mark.parametrize(("one", "other"), [
+    ("OE-551073", "OE-551073"), ("OE-551073", "oe 551073"), ("OE-551073", "OE551073"), ("Main", "main"),
+    ("OE-551073", None), (None, None), ("", "OE-551073"),
+])
+def test_the_same_or_a_missing_meter_number_is_still_flagged(one: str | None, other: str | None) -> None:
+    assert _q004(_numbered(one, 1), _numbered(other, 2))
+
+
+@pytest.mark.parametrize(("item", "decision", "clear"), [
+    ({"normalized_value": "OE-1"}, None, "OE-1"),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_suggested"]}, None, "OE-1"),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_suggested", "ai_quote_not_found"]}, None, None),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_disagrees"]}, None, None),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_conflict"]}, None, None),
+    ({"normalized_value": "  "}, None, None),
+    ({"normalized_value": None}, None, None),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_disagrees"]},
+     {"decision": "edited", "reviewed_value": "OE-2"}, "OE-2"),
+    ({"normalized_value": "OE-1"}, {"decision": "rejected"}, None),
+])
+def test_which_meter_number_is_clearly_read(item: dict, decision: dict | None, clear: str | None) -> None:
+    from types import SimpleNamespace
+
+    from backend.app.services.engagement_recalculation_service import _clear_meter_number
+    from backend.app.services.reviewed_evidence import Resolution, reviewed_field
+
+    field = reviewed_field({"field_name": "meter_number", **item}, Resolution(decision=decision))
+    assert _clear_meter_number(SimpleNamespace(fields={"meter_number": field})) == clear  # type: ignore[arg-type]

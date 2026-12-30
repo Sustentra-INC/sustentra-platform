@@ -686,6 +686,22 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None, str
     return (meter or None), (int(page) if isinstance(page, int) else None), (str(kind) if kind and meter else None)
 
 
+def _clear_meter_number(record: ReviewedRecord) -> str | None:
+    """The record's meter number as far as it is clear: what a reviewer accepted or typed, else what was read with no
+    doubt on it (an identifier Sustentra's AI read and nobody has decided yet included: it feeds no figure)."""
+
+    field = record.fields.get("meter_number")
+    if field is None or field.outside_record or field.status in NOT_FOR_PLACEMENT:
+        return None
+    if field.status in REVIEWED:
+        value = field.value
+    elif field.read_in_doubt:
+        return None
+    else:
+        value = field.extracted if field.extracted not in (None, "") else next(iter(field.ai_reads), None)
+    return str(value).strip() or None if value is not None else None
+
+
 def record_key_of(record: ReviewedRecord) -> str:
     """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index; of a
     document's accepted total, which can be beside a record of the document that still waits, ``total`` for the index."""
@@ -3221,7 +3237,7 @@ class EngagementRecalculationService:
                               revises=str(record.best("supersedes_reference") or "") or None,
                               revises_key=_source_value(record, "supersedes_reference", "reference_key"),
                               bill_ids=tuple(_source_value(record, "activity_quantity", "bill_ids") or ()),
-                              meter=meter, page=page, meter_kind=meter_kind,
+                              meter=meter, page=page, meter_kind=meter_kind, meter_number=_clear_meter_number(record),
                               total_check=str(record.best("statement_total_check") or "") or None,
                               record_key=record_key_of(record),
                               count_state=("rejected" if counted_field in record.fields

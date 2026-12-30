@@ -904,6 +904,8 @@ class ReviewedField:
     # What Claude read here, not yet decided by a reviewer (identifier fields only; see AI_IDENTIFIER_FIELDS).
     # Never an input to a calculation: best(), reviewed() and unit_of() do not see it.
     ai_reads: list[Any] = field(default_factory=list)
+    # The read itself is in doubt: the two readers differ, or the AI's quote for it is not on the document.
+    read_in_doubt: bool = False
     # Sustentra's AI read a value here that nobody has decided yet (hidden from ``best()``, awaiting acceptance).
     ai_pending: bool = False
     # What Sustentra's AI suggested, while ``ai_pending`` (never an input to a calculation; B-11 only compares it
@@ -1907,6 +1909,10 @@ def unit_fields() -> frozenset[str]:
                       if c.value_type == "quantity" and c.expected_units} | {"alternate_quantity"})
 
 
+# Flags of a read value that leave it unclear (``ai_first_extraction``: AI_DISAGREES, AI_CONFLICT, AI_QUOTE_NOT_FOUND).
+_IN_DOUBT = frozenset({"ai_disagrees", "ai_conflict", "ai_quote_not_found"})
+
+
 def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: bool = False) -> ReviewedField:
     """One extracted value with the review decision that applies to it."""
 
@@ -1944,6 +1950,7 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         reread_changed=resolved.reread_changed,
         flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
         ai_pending=ai_pending, ai_value=ai_value,
+        read_in_doubt=not _IN_DOUBT.isdisjoint(item.get("validation_flags") or []),
         not_found_required="field_not_found" in (item.get("validation_flags") or []),
         unit_as_typed=bool(review and status in REVIEWED and not review.get("unit_by_name")),
         ai_check=_ai_check_state(item),
