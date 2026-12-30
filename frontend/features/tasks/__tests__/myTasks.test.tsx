@@ -63,6 +63,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("My tasks", () => {
+  it("has no subtitle under its title", () => {
+    render(<MyTasks orgId="o1" slug="acme" />);
+    expect(screen.getByRole("heading", { name: "My tasks" }).parentElement?.textContent).toBe("My tasks");
+  });
+
   it("lists open tasks assigned to me, with who asked, the engagement and a link", async () => {
     render(<MyTasks orgId="o1" slug="acme" />);
     const link = await screen.findByRole("link", { name: "Review Rechnung März 電気.pdf" });

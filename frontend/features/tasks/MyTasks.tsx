@@ -85,7 +85,6 @@ export function MyTasks({ orgId, slug }: { orgId: string; slug: string }) {
       <div className={styles.header}>
         <div>
           <h1 className={styles.title}>My tasks</h1>
-          <p className={styles.subtitle}>Work you were asked to do, and work you asked others to do.</p>
         </div>
       </div>
 
