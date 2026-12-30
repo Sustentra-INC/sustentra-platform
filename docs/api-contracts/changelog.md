@@ -1,5 +1,12 @@
 # Changelog
 
+## "Keep me signed in" works, and a picked team member's name is locked (29 Dec 2026)
+
+No migration, no AI call, no calculation change.
+
+- `POST /auth/login/verify` takes an optional `keep_signed_in` (default `true`). `false` leaves `Max-Age` off the session cookie, so it ends when the browser closes. The server's limits do not change: 8 hours idle, 7 days in all.
+- Saving the setup refuses a changed name (`422`) on a team member picked from the people list. A typed member's name stays editable.
+
 ## 2026-12-29: Undo accept on a Methodology box (PRO-159)
 
 No migration, no AI call, no calculation change.
