@@ -110,7 +110,7 @@ describe("boundary approach in the header's Details", () => {
     );
     return () => fireEvent.click(screen.getByRole("button", { name: /Details/ }));
   };
-  const value = () => screen.getByText("Boundary approach").parentElement?.textContent;
+  const value = () => screen.getByText("Organizational boundary approach").parentElement?.textContent;
 
   it("is read only when the Details open, and shows the accepted approach", async () => {
     server.approach = "Operational Control";
@@ -123,7 +123,7 @@ describe("boundary approach in the header's Details", () => {
   it("says Not set while none is accepted", async () => {
     server.approach = null;
     open()();
-    await vi.waitFor(() => expect(value()).toBe("Boundary approachNot set"));
+    await vi.waitFor(() => expect(value()).toBe("Organizational boundary approachNot set"));
   });
 
   const chrome = (current: "dashboard" | "setup", methodologyData?: unknown) => (
@@ -136,7 +136,7 @@ describe("boundary approach in the header's Details", () => {
     server.approach = null;
     const view = render(chrome("dashboard", []));
     fireEvent.click(screen.getByRole("button", { name: /Details/ }));
-    await vi.waitFor(() => expect(value()).toBe("Boundary approachNot set"));
+    await vi.waitFor(() => expect(value()).toBe("Organizational boundary approachNot set"));
     server.approach = "Financial Control";
     view.rerender(chrome("dashboard", []));
     await screen.findByText("Financial Control");

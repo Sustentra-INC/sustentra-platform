@@ -19,7 +19,6 @@ NOT_THE_MIX = ("Green-e renewable energy certificates", "RECs (Green-e)", "Green
 UNREAD_MIX = ("Green-e residual emissions rates", "Green-e Adjusted System Mix",
               "European residual mix", "Residual mix not available", "Residual mix not used", "residual mix (aib)",
               "AIB residual mix", "Green-e residual mix 2022", "2024 Green-e Residual Mix Emissions Rates",
-              "eGRID2023 and Green-e residual mix", "EPA Hub 2025 and Green-e residual mix",
               "Green-e certified residual mix", "Green-e / AIB residual mix")
 THE_MIX = ("Green-e", "Residual mix", "Green-e residual mix", "Green-e Residual Mix Emissions Rates",
            "2025 Green-e Residual Mix Emissions Rates (2023 Data)", "Green e residual mix, eGRID subregions",
@@ -110,3 +109,10 @@ def test_the_picked_source_is_still_read_whatever_the_words() -> None:
 
 def test_the_mix_by_name_does_move_the_market_based_figure() -> None:
     assert _figures(_result("EPA Hub 2025", "Green-e residual mix")) != _figures(_result("EPA Hub 2025"))
+
+
+@pytest.mark.parametrize("words", ("eGRID2023 and Green-e residual mix", "EPA Hub 2025 and Green-e residual mix"))
+def test_a_plain_list_naming_the_mix_reads_both(words: str) -> None:
+    choice = _choice(words)["s2"]
+    assert GREEN_E in choice["accepted_source_ids"] and len(choice["accepted_source_ids"]) == 2
+    assert "residual_unread" not in choice

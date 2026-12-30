@@ -787,7 +787,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         {generalNode(scope, category)}
         {props.writesEnabled && !filtered && !category.locked ? (
           <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, scopeLabel: scope.label, category })}>
-            <Plus aria-hidden /> New fuel
+            <Plus aria-hidden /> New {level2Words(category.category)[0]}
           </button>
         ) : null}
       </Fold>
@@ -1186,8 +1186,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
       {dialog?.kind === "renameFuel" ? (
         <TextDialog
-          title="Rename fuel"
-          label="Fuel name"
+          title={`Rename ${level2Words(dialog.category.category)[0]}`}
+          label={`${capital(level2Words(dialog.category.category)[0])} name`}
           initial={dialog.level2.label}
           action="Rename"
           maxLength={80}
@@ -1217,7 +1217,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                   ? "Its documents move to Unassigned supporting evidence. Their values stop counting until you place them again."
                   : `Its ${dialog.documents} documents move to Unassigned supporting evidence. Their values stop counting until you place them again.`
           }
-          action="Delete fuel"
+          action={`Delete ${level2Words(dialog.category.category)[0]}`}
           onError={onError}
           onCancel={() => setDialog(null)}
           onConfirm={async () => {
@@ -1366,6 +1366,17 @@ function lineDocuments(tree: EvidenceTreeData, lineKey: string): number {
   }
   return 0;
 }
+
+/** What a category's Level 2 is called (Claire's sheet: "fuel, substance, process, energy type or instrument type"),
+ *  with her example of one. */
+const LEVEL2_WORDS: Record<string, [word: string, example: string]> = {
+  fugitive: ["substance", "R-404A"],
+  process: ["process", "Lime production"],
+  purchased_energy: ["energy type", "Steam"],
+  contractual: ["instrument type", "REC"],
+};
+const level2Words = (category: string) => LEVEL2_WORDS[category] ?? (["fuel", "Fuel oil"] as const);
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 const FAMILY_WORDS: Record<CalculationFamily, string> = { stationary: "stationary fuel", mobile: "mobile fuel", electricity: "electricity", fugitive: "refrigerants", steam: "steam" };
 
@@ -1798,7 +1809,8 @@ function NewLineDialog({
   // A line this fuel already has at that anchor (a new fuel is checked by the server).
   const exists =
     ready && !isFuel && !typed && tree.lines.some((l) => l.category === category && l.level2 === dialog.level2.level2 && l.anchor_id === chosen!.id);
-  const title = isFuel ? "New fuel" : `New calculation line in ${dialog.level2.label}`;
+  const [word, example] = level2Words(category);
+  const title = isFuel ? `New ${word}` : `New calculation line in ${dialog.level2.label}`;
 
   const dialogIcon = isFuel ? <IconPlus size={18} /> : undefined;
   const dialogContext = isFuel ? `${dialog.scopeLabel} · ${dialog.category.label}` : undefined;
@@ -1827,8 +1839,8 @@ function NewLineDialog({
     <Dialog title={title} icon={dialogIcon} context={dialogContext} onClose={onCancel} closeDisabled={busy}>
       {isFuel ? (
         <label className="s1-modal__field">
-          <span>Fuel name</span>
-          <input className="s1-input" value={fuel} placeholder="e.g. Fuel oil" onChange={(e) => setFuel(e.target.value)} />
+          <span>{`${capital(word)} name`}</span>
+          <input className="s1-input" value={fuel} placeholder={`e.g. ${example}`} onChange={(e) => setFuel(e.target.value)} />
         </label>
       ) : null}
       {company ? null : (
@@ -1880,7 +1892,7 @@ function NewLineDialog({
             )
           }
         >
-          {isFuel ? "Add fuel" : "Add line"}
+          {isFuel ? `Add ${word}` : "Add line"}
         </button>
         <button className="s1-button" type="button" disabled={busy} onClick={onCancel}>
           Cancel

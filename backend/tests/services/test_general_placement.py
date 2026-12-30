@@ -169,12 +169,12 @@ def test_a_general_placed_record_is_reported_beside_the_lines_with_the_reason_it
 
 
 @pytest.mark.parametrize(("plants", "says"), [
-    (["Reno Depot"] * 3, "3 accepted records not counted in this category: Reno Depot is not in Setup. Add them in Setup."),
-    (["Reno Depot"], "1 accepted record not counted in this category: Reno Depot is not in Setup. Add it in Setup."),
-    (["Reno Depot", "RENO  depot", "Troy"], "3 accepted records not counted in this category: Reno Depot and Troy are not in Setup. Add them in Setup."),
-    ([None, None], "2 accepted records not counted in this category: its facility is not in Setup. Add them in Setup."),
-    (["Reno Depot", None], "2 accepted records not counted in this category: its facility is not in Setup (Reno Depot). Add them in Setup."),
-    ([f"Site {n}" for n in "ABCDEFG"], "7 accepted records not counted in this category: Site A, Site B, Site C, Site D, Site E and 2 more are not in Setup. Add them in Setup."),
+    (["Reno Depot"] * 3, "3 accepted records not counted in this category: Reno Depot is not in Methodology review. Add them in Methodology review."),
+    (["Reno Depot"], "1 accepted record not counted in this category: Reno Depot is not in Methodology review. Add it in Methodology review."),
+    (["Reno Depot", "RENO  depot", "Troy"], "3 accepted records not counted in this category: Reno Depot and Troy are not in Methodology review. Add them in Methodology review."),
+    ([None, None], "2 accepted records not counted in this category: its facility is not in Methodology review. Add them in Methodology review."),
+    (["Reno Depot", None], "2 accepted records not counted in this category: its facility is not in Methodology review (Reno Depot). Add them in Methodology review."),
+    ([f"Site {n}" for n in "ABCDEFG"], "7 accepted records not counted in this category: Site A, Site B, Site C, Site D, Site E and 2 more are not in Methodology review. Add them in Methodology review."),
 ])
 def test_the_open_item_names_the_facility_that_is_not_in_setup(plants: list[str | None], says: str) -> None:
     store = FakeStore()
