@@ -1,5 +1,9 @@
 # Changelog
 
+## Sources in Excel, CSV and Word files are highlighted (PRO-160, 29 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes.** `GET …/methodology-review/documents/{document_id}/locations` now locates quotes in workbook, CSV, Word, text and email files too (before: always `located: false`): each item has a new `anchors` list (sheet and cell, CSV row and column, or line and words); empty for a PDF. See `methodology-review.md`.
+
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
 No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.

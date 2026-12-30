@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import fitz
+import openpyxl
 import pytest
 
 from backend.app.api import documents as documents_api
@@ -92,3 +93,23 @@ def test_another_orgs_engagement_and_an_unknown_document_are_404(statement: Path
     _Upload.engagement = engagement
     assert locations(engagement, token="b_member").status_code == 404
     assert locations(engagement, document="nope").status_code == 404
+
+
+def test_a_workbook_source_gives_the_stored_sheet_and_cell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    book = openpyxl.Workbook()
+    book.active.title = "Gas"
+    book.active["A19"] = "Carbon dioxide (CO2) is reported."
+    sheet = book.create_sheet("Emission Factors")
+    sheet["A19"] = QUOTE
+    path = tmp_path / "inventory.xlsx"
+    book.save(path)
+    monkeypatch.setattr(documents_api, "current_upload_service", lambda: _Upload(path, ORG_A))
+    engagement = create()["id"]
+    _Upload.engagement = engagement
+    at = {"sheet_name": "Emission Factors", "cell_or_range": "A19"}
+    suggest(engagement, "gas:co2", {**source(QUOTE, 1), "source_reference": at})
+    suggest(engagement, "gas:ch4", {**source(QUOTE, 1), "source_reference": {}})  # printed twice, no cell: not guessed
+    items = {i["field_id"]: i for i in locations(engagement).json()["items"]}
+    assert items["gas:co2"]["located"] is True and items["gas:co2"]["rects"] == []
+    assert items["gas:co2"]["anchors"] == [{"kind": "cell", "sheet": "Emission Factors", "cell": "A19"}]
+    assert items["gas:ch4"]["located"] is False and items["gas:ch4"]["anchors"] == []

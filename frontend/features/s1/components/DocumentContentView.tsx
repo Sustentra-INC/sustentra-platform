@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { api, apiPath } from "../../../lib/api";
+import { placeOf } from "../document-panel/highlights";
 import type { PageMark } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
@@ -27,6 +28,14 @@ export interface SheetContent {
 export type DocumentContent =
   | { kind: "sheets"; sheets: SheetContent[]; truncated: boolean }
   | { kind: "lines"; lines: string[]; truncated: boolean };
+
+/** The source link that opened the document: a new object each time one is clicked, so its sheet shows again; `cell` when
+ *  the link names a cell that no value or fact of the page marks (a facility's row in a list). */
+export interface OpenedSource {
+  cell?: { sheet?: string; cell: string; label: string };
+}
+export const OpenedSourceContext = createContext<OpenedSource | null>(null);
+const SOURCE_ID = "opened-source";
 
 /** A mark resolved to its spot in the content. */
 interface Spot {
@@ -79,15 +88,18 @@ export function placeMarks(content: DocumentContent, marks: PageMark[]): Map<str
 
 export function DocumentContentView({
   documentId,
-  marks,
-  selectedId,
-  onPickAmong,
+  marks: given,
+  selectedId: askedId,
+  onPickAmong: pickGiven,
   load,
   failure,
   layout = false,
-  selectedIds,
+  selectedIds: askedIds,
   onLayoutSelect,
+  goTo,
 }: {
+  /** A new object shows the selected value's sheet again and brings it into view. */
+  goTo?: object | null;
   documentId: string;
   /** A Word or email file: its original layout is offered (B-9), with the lines as the other view. */
   layout?: boolean;
@@ -105,13 +117,37 @@ export function DocumentContentView({
 }) {
   const [content, setContent] = useState<DocumentContent | null>(null);
   const [failed, setFailed] = useState(false);
-  // A sheet tab the reviewer opened; forgotten as soon as another value is selected, so the
+  const opened = useContext(OpenedSourceContext);
+  // The source's cell stays selected until the reviewer picks something else, on the document or beside it.
+  const [source, setSource] = useState<{ of: OpenedSource | null; seen: string | null; left: boolean }>({ of: opened, seen: askedId, left: false });
+  if (source.of !== opened) setSource({ of: opened, seen: askedId, left: false });
+  else if (askedId !== null && source.seen !== askedId) setSource({ of: opened, seen: askedId, left: source.left || source.seen !== null });
+  const cell = opened?.cell;
+  const marks = useMemo<PageMark[]>(
+    () =>
+      cell
+        ? [...given, { id: SOURCE_ID, label: cell.label, reviewState: "to_review", ...placeOf({ kind: "cell", sheet: cell.sheet, cell: cell.cell }, "") }]
+        : given,
+    [given, cell]
+  );
+  const onSource = Boolean(cell) && !source.left;
+  const selectedId = onSource ? SOURCE_ID : askedId;
+  const selectedIds = useMemo(() => (onSource ? [SOURCE_ID] : askedIds), [onSource, askedIds]);
+  const onPickAmong = (ids: string[]) => {
+    const own = ids.filter((id) => id !== SOURCE_ID);
+    if (!own.length) return;
+    setSource((s) => ({ ...s, left: true }));
+    pickGiven?.(own);
+  };
+  const again = goTo ?? opened;
+  // A sheet tab the reviewer opened; forgotten as soon as another value is selected or a source is clicked, so the
   // selected value's own sheet always opens.
-  const [sheetChoice, setSheetChoice] = useState<{ forId: string | null; sheet: number | null }>({
+  const [sheetChoice, setSheetChoice] = useState<{ forId: string | null; again: object | null; sheet: number | null }>({
     forId: selectedId,
+    again,
     sheet: null,
   });
-  if (sheetChoice.forId !== selectedId) setSheetChoice({ forId: selectedId, sheet: null });
+  if (sheetChoice.forId !== selectedId || sheetChoice.again !== again) setSheetChoice({ forId: selectedId, again, sheet: null });
   const selectedRef = useRef<HTMLElement | null>(null);
   // B-9: the file in its original layout. null while it loads; "failed" falls back to the lines view without a word.
   const [rendered, setRendered] = useState<RenderedDocument | "failed" | null>(null);
@@ -162,10 +198,10 @@ export function DocumentContentView({
   const labelOf = (ids: string[]) => markName(marksOf(ids));
 
   // The selected value's sheet opens unless the reviewer picked another tab for it.
-  const sheet = (sheetChoice.forId === selectedId ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? 0;
+  const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? 0;
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
-  }, [selectedSpot, content, sheet]);
+  }, [selectedSpot, content, sheet, again]);
 
   if (failed && failure) return <>{failure}</>;
   if (failed) {
@@ -277,20 +313,11 @@ export function DocumentContentView({
   return (
     <div className="s1-cv">
       {content.sheets.length > 1 ? (
-        <div className="s1-cv__tabs" role="tablist" aria-label="Sheets">
-          {content.sheets.map((s, i) => (
-            <button
-              key={i}
-              type="button"
-              role="tab"
-              aria-selected={i === sheet}
-              className={`s1-cv__tab${i === sheet ? " s1-cv__tab--on" : ""}`}
-              onClick={() => setSheetChoice({ forId: selectedId, sheet: i })}
-            >
-              {s.name ?? `Sheet ${i + 1}`}
-            </button>
-          ))}
-        </div>
+        <SheetTabs
+          names={content.sheets.map((s, i) => s.name ?? `Sheet ${i + 1}`)}
+          active={sheet}
+          onOpen={(i) => setSheetChoice({ forId: selectedId, again, sheet: i })}
+        />
       ) : null}
       <div className="s1-cv__scroll">
         <table className="s1-cv__grid" data-sheet={current.name ?? ""}>
@@ -353,6 +380,59 @@ export function DocumentContentView({
         </table>
       </div>
       {content.truncated ? <p className="s1-muted s1-cv__note">Only the start of a large file is shown.</p> : null}
+    </div>
+  );
+}
+
+/** The sheets of a workbook, in one row that scrolls: by trackpad, by the wheel, and by the arrow keys, which open the
+ *  sheet they move to. The open sheet's tab is kept in view. */
+function SheetTabs({ names, active, onOpen }: { names: string[]; active: number; onOpen: (sheet: number) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = row.current;
+    const tab = list?.children[active] as HTMLElement | undefined;
+    if (!list || !tab) return;
+    const [outer, inner] = [list.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (inner.left < outer.left) list.scrollLeft -= outer.left - inner.left;
+    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right;
+  }, [active, names.length]);
+  // A mouse wheel turns up and down only: over the tabs it moves along them. (Not React's onWheel, which cannot stop the
+  // page scrolling.)
+  useEffect(() => {
+    const list = row.current;
+    if (!list) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const before = list.scrollLeft;
+      list.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      if (list.scrollLeft !== before) e.preventDefault();
+    };
+    list.addEventListener("wheel", onWheel, { passive: false });
+    return () => list.removeEventListener("wheel", onWheel);
+  }, []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const to = { ArrowRight: active + 1, ArrowLeft: active - 1, Home: 0, End: names.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(names.length - 1, to));
+    onOpen(next);
+    (row.current?.children[next] as HTMLElement | undefined)?.focus({ preventScroll: true });
+  };
+  return (
+    <div ref={row} className="s1-cv__tabs" role="tablist" aria-label="Sheets" onKeyDown={onKeyDown}>
+      {names.map((name, i) => (
+        <button
+          key={i}
+          type="button"
+          role="tab"
+          aria-selected={i === active}
+          tabIndex={i === active ? 0 : -1}
+          className={`s1-cv__tab${i === active ? " s1-cv__tab--on" : ""}`}
+          onClick={() => onOpen(i)}
+        >
+          {name}
+        </button>
+      ))}
     </div>
   );
 }

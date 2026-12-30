@@ -31,6 +31,7 @@ import asyncio
 import json
 from collections import Counter
 import logging
+from pathlib import Path
 import time
 from datetime import UTC, datetime
 import uuid
@@ -76,7 +77,8 @@ from backend.app.services import methodology_known as known
 from backend.app.services import methodology_prefill as prefill
 from backend.app.services import methodology_boxes as box_rules
 from backend.app.services import methodology_review as rules
-from backend.app.services import quote_locator
+from backend.app.services import quote_locator, source_anchors
+from backend.app.services.ai_locator import DocumentLine, document_lines
 from backend.app.services.methodology_gwp import EMBEDDED, use_of
 from backend.app.services.document_file_types import served_type
 from backend.app.services import workpaper_item_service
@@ -1001,8 +1003,10 @@ async def document_locations(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     """Where each methodology suggestion read from this document is printed on it, so the viewer can
-    highlight it. Located from the PDF's own text layer (``quote_locator``): a quote that is not printed
-    on its page comes back ``located: false``, never placed approximately. Reads the stored suggestions only."""
+    highlight it. A PDF is located from its own text layer (``quote_locator``: ``page`` and ``rects``); a workbook,
+    CSV, Word, text or email file from the stored sheet and cell or line (``source_anchors``: ``anchors``). A quote
+    that cannot be placed comes back ``located: false``, never placed approximately. Reads the stored suggestions
+    and the stored file only."""
 
     engagement = await _visible(db, engagement_id, user)
     upload = documents_api.current_upload_service()
@@ -1019,16 +1023,50 @@ async def document_locations(
             path = candidate if candidate.is_file() else None
     except ValueError:
         path = None
-    is_pdf = path is not None and served_type(path, document.get("file_name")).media_type == "application/pdf"
+    media = served_type(path, document.get("file_name")).media_type if path is not None else None
+    found: list[tuple[str, dict[str, Any]]] = [
+        (row["item_key"], source)
+        for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)
+        if not row["payload"].get("removed")
+        for source in quote_locator.sources_on_document(row["payload"], document_id)]
+    lines: list[DocumentLine] = []
+    delimiter: str | None = None
+    if found and path is not None and media != "application/pdf":
+        lines, delimiter = await run_in_threadpool(_content_lines, path, document_id, document.get("mime_type"))
     items: list[dict[str, Any]] = []
-    for row in await workpaper_item_service.list_items(db, engagement["id"], KIND):
-        if row["payload"].get("removed"):
-            continue
-        for source in quote_locator.sources_on_document(row["payload"], document_id):
-            placed = quote_locator.locate_on_pdf(path, source["quote"], source["page"]) if is_pdf and path else None
-            items.append({"field_id": row["item_key"], "entry": source["entry"], "page": placed.page if placed else source["page"],
-                          "located": placed is not None, "rects": placed.rects if placed else []})
+    for field_id, source in found:
+        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
+                  if media == "application/pdf" and path else None)
+        anchors = source_anchors.locate(lines, source["quote"], source["reference"], delimiter) if lines else []
+        items.append({"field_id": field_id, "entry": source["entry"], "page": placed.page if placed else source["page"],
+                      "located": placed is not None or bool(anchors), "rects": placed.rects if placed else [],
+                      "anchors": anchors})
     return {"document_id": document_id, "items": items}
+
+
+_ANCHORED_KINDS = ("excel", "xls", "csv", "docx", "doc", "text", "email")  # read from the file itself: no AI, no OCR
+_CONTENT_LINES: dict[tuple[str, str, int], tuple[list[DocumentLine], str | None]] = {}
+_CONTENT_LINES_MAX = 4  # a large workbook's lines are large: a few, for the sources clicked one after another
+
+
+def _content_lines(path: Path, document_id: str, mime_type: str | None) -> tuple[list[DocumentLine], str | None]:
+    """The file's numbered cells or lines and a CSV's delimiter; nothing for a file shown as pages or one that
+    cannot be read (its quotes are then not located)."""
+
+    try:
+        if ParserService.parser_kind(path, mime_type) not in _ANCHORED_KINDS:
+            return [], None
+        key = (document_id, str(path), path.stat().st_mtime_ns)
+        if key not in _CONTENT_LINES:
+            output = ParserService().parse_document(path, document_id, "source-locations", mime_type=mime_type)
+            if len(_CONTENT_LINES) >= _CONTENT_LINES_MAX:
+                _CONTENT_LINES.clear()
+            _CONTENT_LINES[key] = (document_lines(output), output.get("delimiter"))
+        return _CONTENT_LINES[key]
+    except Exception as exc:  # noqa: BLE001 - the page must open without highlights; log the type only
+        logging.getLogger(__name__).warning("methodology: document %s not read for sources (%s)", document_id,
+                                            type(exc).__name__)
+        return [], None
 
 
 # --- Claude's suggestions ---------------------------------------------------------------------

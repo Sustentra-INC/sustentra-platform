@@ -4533,7 +4533,8 @@ th .s1-cp-unit { white-space: nowrap; }
 
 /* --- Spreadsheet card and tabs (DocumentContentView) --- */
 .s1-cv { background: var(--sf-card); border-radius: var(--r-card); box-shadow: var(--shadow-doc); overflow: hidden; max-width: var(--cv-sheet-max-w); }
-.s1-cv__tabs { background: var(--sf-sunken); border-bottom: var(--border-hairline); padding: var(--sp-2) var(--sp-2) 0; gap: 0; border-radius: 0; flex-wrap: nowrap; }
+.s1-cv__tabs { background: var(--sf-sunken); border-bottom: var(--border-hairline); padding: var(--sp-2) var(--sp-2) 0; gap: 0; border-radius: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.s1-cv__tabs > .s1-cv__tab { flex: none; }
 .s1-cv__tab { height: var(--button-h-sm); border-radius: var(--r-sm) var(--r-sm) 0 0; padding: 0 var(--sp-3); color: var(--ink-2); font-size: var(--text-sm); background: transparent; box-shadow: none; }
 .s1-cv__tab--on { background: var(--sf-card); color: var(--ink); font-weight: var(--weight-strong); box-shadow: var(--shadow-tab-active); }
 /* Highlighted cell: inline chip within the cell instead of a full-cell block */

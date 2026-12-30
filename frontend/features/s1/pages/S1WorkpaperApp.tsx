@@ -65,7 +65,7 @@ import { apiRequestThreads, apiRequestTree, EvidenceRequests } from "../componen
 import { DEMO_USER_ID, demoRepliesSnapshot, demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
-import { DocumentContentView } from "../components/DocumentContentView";
+import { DocumentContentView, OpenedSourceContext } from "../components/DocumentContentView";
 import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } from "../components/SummaryDocumentReview";
 import { AddToRequestsModal } from "../components/AddToRequestsModal";
 import { useToast } from "../components/Toast";
@@ -1538,12 +1538,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [requestFor, setRequestFor] = useState<EvidenceItem | null>(null);
   const { show: flash, toast } = useToast();
 
-  function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string) {
+  // Counts the source links clicked, so one clicked again shows its place again.
+  const [sourceClicks, setSourceClicks] = useState(0);
+  const sourceCell = activeView.name === "extraction" ? activeView.sourceCell : undefined;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const openedSource = useMemo(() => ({ cell: sourceCell }), [sourceCell, sourceClicks]);
+
+  function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string, sourceCell?: { sheet?: string; cell: string; label: string }) {
+    if (at || sourceCell) setSourceClicks((n) => n + 1);
     const next: WorkpaperView = {
       name: "extraction",
       documentId,
       mode: "snippet",
       valueId,
+      ...(sourceCell ? { sourceCell } : {}),
       // A methodology source: open at the cited page with its quote highlighted.
       ...(at ? { field: at.fieldId, ...(at.entry !== null ? { entry: at.entry } : {}), ...(at.page ? { page: at.page } : {}) } : {}),
       ...(lineKey ? { lineKey } : {}),
@@ -2609,14 +2617,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 />
               ) : dataMode === "backend" && asContent ? (
                 // A workbook, CSV or Word file drawn as its cells or lines, the value marked.
-                <DocumentContentView
-                  key={documentId}
-                  documentId={documentId}
-                  layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
-                  marks={marks ?? []}
-                  selectedId={pick?.selectedId ?? null}
-                  onPickAmong={pick?.onPickAmong}
-                />
+                // On the Methodology facts tab the picked fact is the one selected, not the value behind the tab.
+                <>
+                  {pick?.pageNote ? <p className="s1-mb-notlocated" role="status">{pick.pageNote}</p> : null}
+                  <DocumentContentView
+                    key={documentId}
+                    documentId={documentId}
+                    layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
+                    marks={marks ?? []}
+                    selectedId={pick?.selectedMarkIds ? pick.selectedMarkIds[0] ?? null : pick?.selectedId ?? null}
+                    selectedIds={pick?.selectedMarkIds}
+                    goTo={pick?.goTo}
+                    onPickAmong={pick?.onPickAmong}
+                  />
+                </>
               ) : null;
             }}
           />
@@ -2674,7 +2688,19 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                   ) : (
                     <>
                       {viewer.pageNote ? <p className="s1-mb-notlocated" role="status">{viewer.pageNote}</p> : null}
-                      <DocumentContentView key={activeView.documentId} documentId={activeView.documentId} marks={[]} selectedId={null} />
+                      <DocumentContentView
+                        key={activeView.documentId}
+                        documentId={activeView.documentId}
+                        layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
+                        marks={viewer.marks}
+                        selectedId={viewer.selectedMarkIds[0] ?? null}
+                        selectedIds={viewer.selectedMarkIds}
+                        goTo={viewer.goTo}
+                        onPickAmong={(ids) => {
+                          const mark = viewer.marks.find((m) => m.id === ids[0]);
+                          if (mark) viewer.onPickMark(mark);
+                        }}
+                      />
                     </>
                   );
                 }}
@@ -2739,7 +2765,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return (
       <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close}>
         {lostEditBanner}
-        {body()}
+        <OpenedSourceContext.Provider value={openedSource}>{body()}</OpenedSourceContext.Provider>
       </DocumentPanel>
     );
   }
@@ -2925,7 +2951,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : shownView.name === "methodology" ? (
           <BackendMethodologyReview
             engagementId={engagement.engagementId}
-            onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
+            onOpenDocument={(documentId, at, cell) => openExtraction(documentId, undefined, at, undefined, cell)}
             onError={handleSessionEnded}
             onActivity={setMethodologyActivity}
             facilities={{

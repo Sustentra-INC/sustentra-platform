@@ -139,7 +139,7 @@ def sources_on_document(record: Mapping[str, Any], document_id: str) -> list[dic
             return
         reference = item.get("source_reference")
         page = reference.get("page_number") if isinstance(reference, Mapping) else None
-        out.append({"entry": entry, "quote": quote,
+        out.append({"entry": entry, "quote": quote, "reference": dict(reference) if isinstance(reference, Mapping) else {},
                     "page": page if isinstance(page, int) and not isinstance(page, bool) and page >= 1 else None})
 
     evidence = suggestion.get("evidence")

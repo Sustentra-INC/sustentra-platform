@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import type { PageMark, ValueReviewState } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
+import { findInText } from "../utils/sourceAnchor";
 
 /**
  * A Word or email file in its original layout (B-9, `GET /documents/{id}/rendered`).
@@ -158,7 +159,11 @@ export function outlineMarks(
     const block = doc.querySelector(`[data-b="${entry.block}"]`);
     if (!block) continue;
     const ids = lineMarks.map((m) => m.id);
-    const made = wrapRange(block, entry.start, entry.end, () => {
+    // The exact words, when the selected value's (or the line's only) words are printed on the line.
+    const wanted = lineMarks.find((m) => isSelected([m.id]))?.rawText ?? (lineMarks.length === 1 ? lineMarks[0].rawText : null);
+    const words = findInText((block.textContent ?? "").slice(entry.start, entry.end), wanted);
+    const [from, to] = words ? [entry.start + words[0], entry.start + words[1]] : [entry.start, entry.end];
+    const made = wrapRange(block, from, to, () => {
       const mark = doc.createElement("mark");
       mark.dataset.ids = ids.join(" ");
       if (isReferenceMark(lineMarks)) mark.dataset.kind = "reference";

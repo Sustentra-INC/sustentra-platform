@@ -102,6 +102,11 @@ function newFacilityId(): string {
   return `facility-${Date.now().toString(36)}-${facilitySeq}`;
 }
 
+/** The cell of the workbook or CSV that names a facility, when its document gives one. */
+function cellNaming(source: { sheet?: string; cell?: string }, name: string): { sheet?: string; cell: string; label: string } | undefined {
+  return source.cell && /^[A-Za-z]{1,3}\d+$/.test(source.cell) ? { sheet: source.sheet, cell: source.cell, label: name } : undefined;
+}
+
 export function FacilitiesEditor({
   engagement,
   onChange,
@@ -129,7 +134,7 @@ export function FacilitiesEditor({
   onAccept?: (shown: { signature: string; facilities: FacilityOption[] }) => void;
   /** An action is running (an Accept, for one): nothing can be changed or accepted meanwhile. */
   busy?: boolean;
-  onOpenDocument?: (documentId: string, at?: SourceAt) => void;
+  onOpenDocument?: (documentId: string, at?: SourceAt, cell?: { sheet?: string; cell: string; label: string }) => void;
 }) {
   const pending = list?.state === "pending";
   const draft = pending && engagement.facilityDraft?.signature === list.signature ? engagement.facilityDraft : undefined;
@@ -267,7 +272,7 @@ export function FacilitiesEditor({
                 ) : null}
                 {sourceOf(f) ? (
                   <span className="s1-mr-muted s1-fac__source">
-                    <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId)}>
+                    <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId, undefined, cellNaming(sourceOf(f)!, f.name))}>
                       {sourceOf(f)!.fileName}
                     </button>
                   </span>

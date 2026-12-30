@@ -1184,7 +1184,7 @@ export function BackendMethodologyReview({
   facilities,
 }: {
   engagementId: string;
-  onOpenDocument: (documentId: string, at?: SourceAt) => void;
+  onOpenDocument: (documentId: string, at?: SourceAt, cell?: { sheet?: string; cell: string; label: string }) => void;
   onError?: (error: unknown) => boolean;
   onActivity?: (entries: { at: string; who: string; what: string }[]) => void;
   /** The facility list, edited here (the "Facilities in the organizational boundary" box): the engagement and how it changes. */

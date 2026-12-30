@@ -34,6 +34,8 @@ export type WorkpaperView =
       page?: number;
       field?: string;
       entry?: number;
+      /** Opened from a facility's source: the cell that names it. Kept in the history entry, never in the address. */
+      sourceCell?: { sheet?: string; cell: string; label: string };
     }
   | { name: "glossary"; previous: Exclude<WorkpaperView, { name: "glossary" }> };
 
