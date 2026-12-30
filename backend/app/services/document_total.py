@@ -35,8 +35,10 @@ from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import line_plan
 from backend.app.services.bill_alternate import BASIS_FIELD
+from backend.app.services.read_trail import without_read_trail
 from backend.app.services.reviewed_evidence import (
     ADDED_ROW,
+    READ_TRAIL,
     AI_SUGGESTED,
     DOCUMENT_TOTAL,
     MOBILE,
@@ -249,11 +251,29 @@ def built_from(canonical_type_id: str, items: list[dict[str, Any]], reviews: lis
     Accepting a value as it was read changes nothing here, unless another quantity then counts; a re-read or a decision
     that changes, adds or removes a value does. ``items``: the read's."""
 
+    return _digest(sorted(map(_written, _entries(canonical_type_id, items, reviews).values())))
+
+
+def _written(row: list[Any]) -> tuple[str, str]:
+    """A record's entry of the digest: what it is ordered by, and its text."""
+
+    return repr(row), json.dumps(row, ensure_ascii=False)
+
+
+def _digest(written: list[tuple[str, str]]) -> str:
+    text = "[" + ", ".join(t for _, t in written) + "]"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _entries(canonical_type_id: str, items: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> dict[Any, list[Any]]:
+    """What each record puts into ``built_from``, by its number (a record added by hand: its identity, as its number
+    depends on how many records the read has)."""
+
     merged = items_with_added(rec.without_held(items, reviews), reviews)
     resolved_of = {id(i): r for i, r in zip(merged, resolve_decisions(merged, reviews))}
     names = rec.record_fields(canonical_type_id) | {BASIS_FIELD}
     of_the_figure = rec.usage_fields(canonical_type_id) | {"activity_quantity", BASIS_FIELD}
-    rows = []
+    rows: dict[Any, list[Any]] = {}
     groups, loose = rec.records_of(merged)
     swapped, turned_down = rec.counting_quantities(canonical_type_id, merged, reviews)
     for group in [*groups, loose]:
@@ -266,10 +286,10 @@ def built_from(canonical_type_id: str, items: list[dict[str, Any]], reviews: lis
             stand.pop("activity_unit", None)  # the unit beside a figure that has its own: no matter
         if rejected:
             stand = {n: held for n, held in stand.items() if n not in of_the_figure}
-        rows.append([record_name(group) if group else "", rejected, second,
-                     sorted([n, _plain(v), _plain(u)] for n, (v, u) in stand.items() if n in names and _plain(v))])
-    text = json.dumps(sorted(rows, key=repr), ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+        key = "loose" if group is loose else group[0].get("added_record") or group[0].get("record_index")
+        rows[key] = [record_name(group) if group else "", rejected, second,
+                     sorted([n, _plain(v), _plain(u)] for n, (v, u) in stand.items() if n in names and _plain(v))]
+    return rows
 
 
 def _plain(value: Any) -> str:
@@ -292,20 +312,68 @@ def with_released(canonical_type_id: str, items: list[dict[str, Any]], reviews: 
     if len(kept) == len(items) or canonical_type_id not in rec.TYPES:
         return items
     total = next((a for a in reversed(accepts_of(reviews, state, canonical_type_id)) if a.total and a.whole), None)
-    if total is None or total.built_from == built_from(canonical_type_id, items, reviews):
+    if total is None or total.built_from is None:
         return items
+    trail = next((i[READ_TRAIL] for i in items if i.get(READ_TRAIL)), None)  # on every item: written down once
+    asked = hashlib.sha256(json.dumps([canonical_type_id, total.built_from, without_read_trail(items), trail, reviews],
+                                      default=str).encode("utf-8")).hexdigest()
+    release = _RELEASED.get(asked)
+    if release is None:
+        release = _released_by(canonical_type_id, items, kept, reviews, total.built_from)
+        if len(_RELEASED) >= 256:
+            _RELEASED.clear()
+        _RELEASED[asked] = release
+    return _unmarked(items, release) if release else items
+
+
+# ``with_released`` is asked several times for one document in one request, and the answer depends on its inputs alone.
+_RELEASED: dict[str, frozenset[Any]] = {}
+
+
+def _unmarked(items: list[dict[str, Any]], release: frozenset[Any]) -> list[dict[str, Any]]:
+    return [{**i, "validation_flags": [f for f in i.get("validation_flags") or [] if f != ADDED_ROW]}
+            if i.get("record_index") in release else i for i in items]
+
+
+def _released_by(canonical_type_id: str, items: list[dict[str, Any]], kept: list[dict[str, Any]],
+                 reviews: list[dict[str, Any]], wanted: str) -> frozenset[Any]:
+    """The held records that, taken in, give the digest ``wanted``; empty when the kept ones give it or no choice does."""
+
+    without = _entries(canonical_type_id, kept, reviews)
+    if _digest(sorted(map(_written, without.values()))) == wanted:
+        return frozenset()
     held = {i.get("record_index") for i in items} - {i.get("record_index") for i in kept}
     figures = [i.get("record_index") for i in items if i.get("record_index") in held
                and i.get("field_name") == "activity_quantity" and i.get("normalized_value") is not None]
-    tries = [held, set(figures)]
+    tries = [frozenset(held), frozenset(figures)]
     if len(figures) <= 8:  # or only some of them: every choice, the most rows first
-        tries += [set(c) for n in range(len(figures) - 1, 0, -1) for c in combinations(figures, n)]
+        tries += [frozenset(c) for n in range(len(figures) - 1, 0, -1) for c in combinations(figures, n)]
+    every = _entries(canonical_type_id, _unmarked(items, frozenset(held)), reviews)
+    # A record's entry is the same whichever others are taken in, unless records share what a decision is matched by.
+    # Then each choice is worked out whole.
+    if (any(every.get(k) != row for k, row in without.items() if k not in held)
+            or _shared_by_held(items, held, reviews)):
+        return next((r for r in tries if built_from(canonical_type_id, _unmarked(items, r), reviews) == wanted),
+                    frozenset())
+    ordered = sorted([(*_written(row), k, False) for k, row in without.items()]
+                     + [(*_written(row), k, True) for k, row in every.items() if k in held])
     for release in tries:
-        out = [{**i, "validation_flags": [f for f in i.get("validation_flags") or [] if f != ADDED_ROW]}
-               if i.get("record_index") in release else i for i in items]
-        if built_from(canonical_type_id, out, reviews) == total.built_from:
-            return out
-    return items
+        if _digest([(by, text) for by, text, k, taken in ordered if taken == (k in release)]) == wanted:
+            return release
+    return frozenset()
+
+
+def _shared_by_held(items: list[dict[str, Any]], held: set[Any], reviews: list[dict[str, Any]]) -> bool:
+    """Whether a decision could be matched by an identity that only held records have, two of them or more: it applies
+    to one taken in alone and not beside the other."""
+
+    having: dict[str, set[Any]] = {}
+    for item in items:
+        if identity := record_identity(record_key_of(item)):
+            having.setdefault(identity, set()).add(item.get("record_index"))
+    twins = {k for k, records in having.items() if len(records) > 1 and records <= held}
+    return bool(twins) and any(record_identity(record_key_of(d.get("candidate_snapshot") or d)) in twins
+                               for d in reviews)
 
 
 def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[str, Any]],
