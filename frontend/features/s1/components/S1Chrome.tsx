@@ -764,7 +764,7 @@ function ContextBar({
           />
           <CtxItem label="Regulation" value={detail(engagement.regulation)} />
           <CtxItem label="Assurance level" value={detail(engagement.assuranceLevel)} />
-          <CtxItem label="Boundary approach" value={detail(boundaryApproach)} />
+          <CtxItem label="Organizational boundary approach" value={detail(boundaryApproach)} />
         </div>
       ) : null}
     </div>

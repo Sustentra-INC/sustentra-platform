@@ -35,6 +35,7 @@ Comment object:
   "body": "Check the unit on the March bill.",
   "author_user_id": "5d1c0000-0000-4000-8000-000000000001",
   "author_name": "Jane Doe",
+  "author_initials": "JD",
   "created_at": "2026-11-29T10:00:00Z",
   "edited": false,
   "edited_at": null,
@@ -44,7 +45,7 @@ Comment object:
 }
 ```
 
-`body` is `null` once deleted. `author_user_id` can be `null` if the author was erased.
+`body` is `null` once deleted. `author_user_id` can be `null` if the author was erased. `author_initials` are the initials the engagement's Setup team gives that name, as sign-off stamps have them (`""` when the name has no letter).
 
 ### GET /api/v1/engagements/{engagement_id}/comments  `[live on staging]`
 
@@ -96,7 +97,7 @@ Every body the comment had.
 
 ## Sign-off
 
-The reviewer signs a **target**: a page (`methodology_review` or `verification`), a verification block, or a calculation line. Signing and cancelling are add-only events. Anyone with write access may sign (no role is assigned; the same person may be preparer and reviewer). Several people may sign one target (PRO-79): each once, each cancelling only their own, and each signature reads stale or not on its own. A `calc_line` is the exception: it is accepted once; another person's `sign` is `409 already_signed` until that one needs review again, when theirs replaces it. The state lists the standing ones in `signatures` (signing order; `name`, `initials`, `user_id`, `at`, `mine`, `stale`, `stale_reason`, `stale_parts`); `by`, `at` and `stale` are the latest one's. The `role` is `"reviewer"`, except a summary document's Accept (`"preparer"`, PRO-62, see the changelog).
+The reviewer signs a **target**: a page (`methodology_review` or `verification`), a verification block, or a calculation line. Signing and cancelling are add-only events. Anyone with write access may sign (no role is assigned; the same person may be preparer and reviewer). Several people may sign one target (PRO-79): each once, each cancelling only their own, and each signature reads stale or not on its own. A `calc_line` is the exception: it is accepted once; another person's `sign` is `409 already_signed` until that one needs review again, when theirs replaces it. The state lists the standing ones in `signatures` (signing order; `name`, `initials`, `user_id`, `at`, `mine`, `stale`, `stale_reason`, `stale_parts`); `by`, `at` and `stale` are the latest one's. The `role` is `"reviewer"`, except a summary document's Accept (`"preparer"`, PRO-62, see the changelog). A `reviewer` sign-off on a summary document needs that Accept (`409 document_not_accepted`); the Accept lapses when the document's reading changes, or a reviewer edits or rejects one of its values or a Methodology fact quoted from it (PRO-163).
 
 A sign-off goes **stale** when anything it depends on changed after it was signed. It is never removed; the UI shows it as "signed, needs review again". Parts a target depends on (`stale_parts` codes): the Methodology page depends on `methodology` only; the Verification page, its blocks and the lines depend on `values`, `lines`, `methodology`, `settings` and `documents` (engagement-wide). Comments and requests do not count, nor do Setup contacts, team, regulation text and similar fields that cannot change a number.
 

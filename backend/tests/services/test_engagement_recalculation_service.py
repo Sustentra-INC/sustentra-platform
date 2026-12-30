@@ -852,9 +852,9 @@ def test_a_zip_with_several_subregions_asks_with_just_those() -> None:
 
 
 @pytest.mark.parametrize("own, chosen, expected", [
-    ("RFCE", "NYUP", ("RFCE", "set in Setup")),  # PRO-121: the facility's own wins over the choice saved earlier
-    ("RFCE", None, ("RFCE", "set in Setup")),
-    ("NYUP", "NYUP", ("NYUP", "set in Setup")),
+    ("RFCE", "NYUP", ("RFCE", "set in Methodology review")),  # PRO-121: the facility's own wins over the choice saved earlier
+    ("RFCE", None, ("RFCE", "set in Methodology review")),
+    ("NYUP", "NYUP", ("NYUP", "set in Methodology review")),
     (None, "NYUP", ("NYUP", "chosen by a reviewer")),
     ("", "NYUP", ("NYUP", "chosen by a reviewer")),
     (None, None, None),

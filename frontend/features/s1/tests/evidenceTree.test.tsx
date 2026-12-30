@@ -425,7 +425,18 @@ describe("the Evidence tree", () => {
     render(<Harness />);
     await expandAll();
     expect(open("Stationary combustion")).toHaveLength(0);
-    expect(screen.getAllByRole("button", { name: "New fuel" })).toHaveLength(before - 1);
+    expect(screen.queryAllByRole("button", { name: "New fuel" })).toHaveLength(before - 1);
+  });
+
+  it("names each category's own Level 2 on its add button and window (flag 43)", async () => {
+    mocks.byPath = { [TREE_PATH]: TREE };
+    render(<Harness />);
+    await expandAll();
+    const category = screen.getByText("Purchased energy").closest("section") as HTMLElement;
+    fireEvent.click(within(category).getByRole("button", { name: "New energy type" }));
+    const dialog = screen.getByRole("dialog", { name: "New energy type" });
+    expect(within(dialog).getByLabelText("Energy type name")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Add energy type" })).toBeInTheDocument();
   });
 
   it("says a locked category is not in scope: no counts, no bar, no 0%, no review on its lines (S-04)", async () => {
@@ -483,8 +494,8 @@ describe("the Evidence tree", () => {
     render(<Harness engagement={{ ...ENGAGEMENT, facilities: [] }} onOpenMethodology={onOpenMethodology} />);
     await expandAll();
     const category = screen.getByText("Purchased energy").closest("section") as HTMLElement;
-    fireEvent.click(within(category).getByRole("button", { name: "New fuel" }));
-    const dialog = screen.getByRole("dialog", { name: "New fuel" });
+    fireEvent.click(within(category).getByRole("button", { name: "New energy type" }));
+    const dialog = screen.getByRole("dialog", { name: "New energy type" });
     expect(dialog).toHaveTextContent("Accept the company's facility list in Methodology review first");
     expect(within(dialog).queryByRole("button", { name: "Open Engagement setup" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Methodology review" }));
@@ -2076,5 +2087,56 @@ describe("General folder keys", () => {
     expect(isGeneralKey("general:s1:stationary")).toBe(true);
     expect(isGeneralKey("s1:stationary:natural-gas:facility:fac-kc01")).toBe(false);
     expect(isGeneralKey("block:summary")).toBe(false);
+  });
+});
+
+describe("PRO-163: a click anywhere on a row opens it", () => {
+  it("folds from anywhere on the row's line, once, and not from its actions", async () => {
+    render(<Harness />);
+    const title = await screen.findByText("Scope 1");
+    const toggle = title.closest("button")!;
+    const head = toggle.closest(".s1-et-head") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(head.querySelector(".s1-et-n")!); // "3 documents"
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(head);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(head.querySelector(".s1-et-actions")!); // the blank column is the row too
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("opens a document from anywhere on its row, not from a button in it", async () => {
+    const onOpenExtraction = vi.fn();
+    render(<Harness onOpenExtraction={onOpenExtraction} />);
+    await expandAll();
+    const row = (await screen.findByRole("button", { name: "mar.pdf" })).closest(".s1-et-doc") as HTMLElement;
+    fireEvent.click(row.querySelector(".s1-et-doc__vals")!);
+    expect(onOpenExtraction).toHaveBeenCalledWith("mar", PLANT.key);
+    onOpenExtraction.mockClear();
+    fireEvent.click(within(row).getByRole("button", { name: "Add to request for mar.pdf" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Actions for mar.pdf" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" })); // a menu drawn from the row
+    expect(onOpenExtraction).not.toHaveBeenCalled();
+  });
+
+  it("opens a document from its blank space and plain text, but not with the click that closes a menu", async () => {
+    const onOpenExtraction = vi.fn();
+    render(<Harness onOpenExtraction={onOpenExtraction} />);
+    await expandAll();
+    const row = (await screen.findByRole("button", { name: "mar.pdf" })).closest(".s1-et-doc") as HTMLElement;
+    fireEvent.click(row.querySelector(".s1-et-actions")!);
+    expect(onOpenExtraction).toHaveBeenCalledTimes(1);
+    onOpenExtraction.mockClear();
+    fireEvent.click(within(row).getByRole("button", { name: "Actions for mar.pdf" }));
+    const text = row.querySelector(".s1-et-doc__vals")!;
+    fireEvent.pointerDown(text);
+    fireEvent.click(text);
+    expect(onOpenExtraction).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull(); // that click only closed it
+    fireEvent.pointerDown(text);
+    fireEvent.click(text);
+    expect(onOpenExtraction).toHaveBeenCalledTimes(1);
   });
 });

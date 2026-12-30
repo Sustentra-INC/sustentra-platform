@@ -71,12 +71,19 @@ FAMILY_CATEGORIES = {"stationary": {"stationary", "biogenic"}, "mobile": {"mobil
 ELECTRICITY_LEVEL2 = "Electricity"
 STEAM_LEVEL2 = "Steam"
 UNIT_SOURCE = "fuel_units conversion table"
-DISTANCE_SOURCE = "Vehicle group distance entered in Engagement setup"
+DISTANCE_SOURCE = "Vehicle group distance entered for this engagement"
 BIOGENIC_FLAG = "biogenic_co2_reported_separately"
 PERIOD_FLAGS_OF_COUNTED_RECORDS = frozenset({"counted_outside_reporting_period", "crosses_reporting_period"})
 log = logging.getLogger(__name__)
 NO_FIGURE_FLAG = "negative_activity_total"  # BE-11k
 ENTERED_ON_LINE = "Entered by a reviewer for this line"  # PRO-114
+
+
+def netted(total: float, gross: float) -> float:
+    """A sum of accepted quantities, with the float residue of records that cancel (0.3 − 0.1 − 0.2) read as 0.
+    ``gross``: the sum of their sizes."""
+
+    return 0.0 if abs(total) <= 1e-12 * max(1.0, gross) else total
 
 
 class Proposal(Protocol):
@@ -489,7 +496,8 @@ class _Builder:
         gwp_set = self.inputs.gwp_set
         family = bucket.family
         if family == "electricity":
-            mwh = sum(c.counted / 1000 if c.unit == "kWh" else c.counted for c in contribs)
+            amounts = [c.counted / 1000 if c.unit == "kWh" else c.counted for c in contribs]
+            mwh = netted(sum(amounts), sum(map(abs, amounts)))
             region = self.ledger.regions.get(sub[0]) or self._region_of(bucket, sub[0])
             if region is None:
                 raise calc.CalculationError(f"No eGRID subregion is known for {sub[0]}.")
@@ -506,7 +514,8 @@ class _Builder:
             } for gas in calc.GASES]
             return _Sub(sub, rows, result, "MWh", mwh)
         fuel, base = sub
-        quantity = sum(fuel_units.convert_exact(c.counted, c.unit, base) for c in contribs)
+        amounts = [fuel_units.convert_exact(c.counted, c.unit, base) for c in contribs]
+        quantity = netted(sum(amounts), sum(map(abs, amounts)))
         if family == "stationary":
             item = calc.StationaryFuel(fuel, calc.Measure(quantity, base))
             if source != DEFAULT_SOURCE_ID:  # the GWP stays the engagement's (``self.ref``); the factors are the source's
@@ -1673,8 +1682,9 @@ class _Builder:
 
         units = {c.unit for c in mine}
         total_unit = next(iter(units)) if len(units) == 1 else base
-        return sum(c.counted if c.unit == total_unit else fuel_units.convert_exact(c.counted, c.unit, total_unit)
-                   for c in mine), total_unit
+        amounts = [c.counted if c.unit == total_unit else fuel_units.convert_exact(c.counted, c.unit, total_unit)
+                   for c in mine]
+        return netted(sum(amounts), sum(map(abs, amounts))), total_unit
 
     def _step1(self, bucket: _Bucket, primary: _Sub | None, order: list[tuple[str, ...]] | None = None,
                calculated: set[tuple[str, ...]] | None = None,

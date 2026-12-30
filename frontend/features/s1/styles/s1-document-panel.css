@@ -138,3 +138,11 @@
 /* The value counts of today's review, narrower here than on a full page: no label is cut. */
 .s1-dp .s1-xr-filters { gap: var(--sp-1); }
 .s1-dp .s1-xr-filter { padding-inline: var(--sp-1); align-items: center; }
+
+/* One view for every Excel file: beside the values one by one, the file takes the same place and frame as beside a record. */
+@media (min-width: 48.0625rem) {
+  .s1-dp .s1-xr-grid:has(.s1-cv__grid) { grid-template-columns: minmax(0, 1fr) var(--dp-card-w); }
+}
+.s1-dp .s1-xr-source:has(.s1-cv__grid) { background: transparent; border: 0; border-radius: 0; }
+.s1-dp .s1-xr-source:has(.s1-cv__grid) .s1-xr-src-body { display: block; padding: 0; }
+.s1-dp .s1-xr-source:has(.s1-cv__grid) .s1-xr-realpage { max-width: none; box-shadow: none; }

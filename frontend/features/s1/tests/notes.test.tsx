@@ -143,6 +143,18 @@ describe("the comment routes (demo backend, comments-and-signoff.md)", () => {
 });
 
 describe("the note icon and its popover", () => {
+  it("shows the author's initials as Setup has them, else from the name (flag 42)", async () => {
+    seedOthers("Theirs.");
+    const api = demoNotesApi();
+    render(
+      <WithNotes api={{ ...api, list: async (t) => ({ items: (await api.list(t)).items.map((c) => ({ ...c, author_initials: "DXL" })) }) }}>
+        <NoteButton target={BOUNDARY} name="Organizational boundary" />
+      </WithNotes>
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "1 note on Organizational boundary" }, SOON));
+    expect(await within(screen.getByRole("dialog")).findByText("DXL", {}, SOON)).toBeInTheDocument();
+  });
+
   it("shows nothing without the app's notes", () => {
     render(<NoteButton target={BOUNDARY} name="Organizational boundary" />);
     expect(screen.queryByRole("button")).toBeNull();

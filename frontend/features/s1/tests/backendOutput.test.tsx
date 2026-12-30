@@ -197,7 +197,7 @@ describe("the live statement", () => {
 
   it("says 'Not set' for the boundary approach, without pointing to Setup (it has no such field)", async () => {
     renderOutput(LIVE, { boundaryApproach: "" });
-    const item = (await screen.findByText("Boundary approach")).parentElement as HTMLElement;
+    const item = (await screen.findByText("Organizational boundary approach")).parentElement as HTMLElement;
     expect(item.textContent).toContain("Not set");
     expect(item.textContent).not.toContain("Engagement setup");
   });

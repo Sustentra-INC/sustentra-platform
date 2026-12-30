@@ -104,6 +104,7 @@ export const DocumentSource = memo(function DocumentSource({
           marks={marks}
           selectedId={selectedIds[0] ?? null}
           selectedIds={selectedIds}
+          goTo={goTo}
           onPickAmong={(ids) => pick(ids[0])}
           onLayoutSelect={
             onSelect

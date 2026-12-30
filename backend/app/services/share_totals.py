@@ -244,6 +244,9 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
             return False
         if all(share_of(line) == 100.0 for line, _, _ in parts):
             continue  # this category line is exactly as the calculator made it
+        if all(share_of(line) > 0.0 and biogenic == 0.0 and all(mass.get(g, 0.0) == 0.0 for g in calc.GASES)
+               for line, mass, biogenic in parts):
+            continue  # a part of a real 0 is 0: not marked as taken to nothing by its share
         line_out = new_lines[position]
         for gas in calc.GASES:
             new = sum(scaled(m.get(gas, 0.0), line) for line, m, _ in parts)
