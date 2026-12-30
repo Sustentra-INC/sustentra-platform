@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from backend.app.services.bill_alternate import BASIS_FIELD
 from backend.tests.added_values_support import item
 from backend.tests.db.test_document_record_db import (  # noqa: F401 - the fixtures
     ALTERNATE_FIELD, BASE, DOC, EVIDENCE, ORG_A, S1Scope, add_document, call, candidate_of, co2, decisions, events,
@@ -18,13 +21,14 @@ FIELDS = [("fuel_type", "natural_gas", None), ("activity_quantity", 13620, "ther
           ("supplier_name", "Meridian Gas", None), ("account_number", "123", None), ("meter_number", "M1", None),
           ("statement_date", "2025-02-04", None)]
 SAM = "sam.cole@acme.test"
+DANA = "dana.reyes@acme.test"
 
 
 def _decide(candidate: dict[str, Any], decision: str, value: Any = None,  # noqa: ANN401
-            extra: dict[str, Any] | None = None) -> dict[str, Any]:
+            extra: dict[str, Any] | None = None, who: str = SAM) -> dict[str, Any]:
     with scoped(S1Scope.tenant(ORG_A)):
         return reviews_api.current_service().submit_decision(
-            candidate, decision, SAM, value, None, "checked" if decision != "accepted" else None, str(ORG_A), extra=extra)
+            candidate, decision, who, value, None, "checked" if decision != "accepted" else None, str(ORG_A), extra=extra)
 
 
 def _bill(store: Any,  # noqa: ANN401, F811
@@ -131,14 +135,28 @@ def test_two_meters_added_up_are_not_accepted_by_their_values(store) -> None:  #
     _still_offers_accept(eid)
 
 
-def test_an_edit_afterwards_goes_back_to_accept(store) -> None:  # noqa: ANN001, F811
-    eid, _items = _bill(store)
+def _save_quantity(eid: str, number: int) -> dict[str, Any]:
     shown = record_of(eid)
-    record = {**shown["record"], "quantity": {**shown["record"]["quantity"], "number": 13000}}
+    record = {**shown["record"], "quantity": {**shown["record"]["quantity"], "number": number}}
     saved = call("PUT", url(eid), "a_member", {**record, "version": shown["version"]})
     assert saved.status_code == 200, saved.text
-    _still_offers_accept(eid)
-    assert record_of(eid)["record"]["quantity"]["number"] == 13000 and _totals(eid)["to_review"] == 0
+    return saved.json()
+
+
+@pytest.mark.parametrize("numbers", [(15000,), (15000, 13620)], ids=["changed", "changed and changed back"])
+def test_any_edit_afterwards_clears_the_acceptance(store, numbers) -> None:  # noqa: ANN001, F811
+    eid, _items = _bill(store)
+    figure = co2(store, eid)
+    for number in numbers:
+        saved = _save_quantity(eid, number)
+    assert saved["accepted"] is None and saved["accepted_by_values"] is None
+    assert _totals(eid)["accepted"] == 0 and co2(store, eid) == 0
+    refused = call("POST", url(eid, "/undo-value-accepts"), "a_member", {"version": saved["version"]})
+    assert refused.status_code == 409 and refused.json()["detail"] == "not_accepted"
+    accepted = call("POST", url(eid, "/accept"), "a_member", {"version": saved["version"]})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["record"]["quantity"]["number"] == numbers[-1]
+    assert (co2(store, eid) == figure) == (numbers[-1] == 13620) and co2(store, eid) > 0
 
 
 def test_records_on_two_lines_are_judged_one_at_a_time(store) -> None:  # noqa: ANN001, F811
@@ -158,3 +176,69 @@ def test_records_on_two_lines_are_judged_one_at_a_time(store) -> None:  # noqa: 
     assert call("POST", url(eid, "/undo-value-accepts"), "a_member").status_code == 200
     taken = {d["retracts_review_decision_id"] for d in decisions() if d["decision"] == "retracted"}
     assert len(taken) == len(FIELDS) - 1 and _totals(eid)["accepted"] == 0
+
+
+def test_undo_with_a_saved_draft_leaves_accept_working(store) -> None:  # noqa: ANN001, F811
+    eid = make_engagement()
+    items = add_document(store, eid)
+    items[:] = [item(n, v, u, document_id=DOC, evidence_id=EVIDENCE) for n, v, u in FIELDS]
+    _save_quantity(eid, 15000)  # a draft, saved before anything was accepted
+    _save_quantity(eid, 13620)
+    for found in items:
+        _decide(candidate_of(found), "accepted")
+    stale = call("POST", url(eid, "/accept"), "a_member")  # the values moved under the draft: refused once, as before
+    assert stale.status_code == 409
+    shown = record_of(eid)
+    assert shown["accepted_by_values"] is not None
+    undone = call("POST", url(eid, "/undo-value-accepts"), "a_member", {"version": shown["version"]})
+    assert undone.status_code == 200, undone.text
+    accepted = call("POST", url(eid, "/accept"), "a_member", {"version": undone.json()["version"]})
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_everyone_whose_decision_counts_is_named_in_order(store) -> None:  # noqa: ANN001, F811
+    eid = make_engagement()
+    items = add_document(store, eid)
+    items[:] = [item(n, v, u, document_id=DOC, evidence_id=EVIDENCE) for n, v, u in FIELDS]
+    for index, found in enumerate(items):
+        _decide(candidate_of(found), "accepted", who=DANA if index in (0, 5) else SAM)
+    shown = record_of(eid)["accepted_by_values"]
+    assert shown["initials"] == "DR, SC" and shown["by"] == SAM
+
+
+def test_a_number_corrected_as_text_counts_as_the_same_figure(store) -> None:  # noqa: ANN001, F811
+    eid, items = _bill(store, leave_open="activity_quantity")
+    quantity = candidate_of(next(i for i in items if i["field_name"] == "activity_quantity"))
+    _decide(quantity, "edited", "14000")
+    assert record_of(eid)["accepted_by_values"] is not None
+
+
+def test_a_colleagues_accept_in_between_reads_as_out_of_date(store) -> None:  # noqa: ANN001, F811
+    eid, _items = _bill(store)
+    seen = record_of(eid)["version"]
+    theirs = call("POST", url(eid, "/accept"), "a_member")  # from a page loaded before the last value was decided
+    assert theirs.status_code == 200 and theirs.json()["accepted"] is not None
+    late = call("POST", url(eid, "/undo-value-accepts"), "a_member", {"version": seen})
+    assert late.status_code == 409 and late.json()["detail"] == "record_out_of_date"
+
+
+def test_support_sees_it_accepted_and_cannot_undo(store) -> None:  # noqa: ANN001, F811
+    eid, _items = _bill(store)
+    seen = call("GET", url(eid), "provider").json()
+    assert seen["accepted_by_values"] == record_of(eid)["accepted_by_values"] is not None
+    assert call("POST", url(eid, "/undo-value-accepts"), "provider").status_code == 403
+
+
+def test_the_choice_of_counting_quantity_stays_as_after_an_ordinary_undo(store) -> None:  # noqa: ANN001, F811
+    eid, items = _bill(store, extra=((ALTERNATE_FIELD, 1362, "MMBtu"), (BASIS_FIELD, "primary", None)))
+    alternate, basis = (candidate_of(i) for i in items[len(FIELDS):])
+    _decide(alternate, "accepted")
+    _decide(basis, "accepted")
+    assert record_of(eid)["accepted_by_values"] is not None
+    before = len(decisions())
+    assert call("POST", url(eid, "/undo-value-accepts"), "a_member").status_code == 200
+    assert BASIS_FIELD not in {d["field_name"] for d in decisions()[before:]}
+    assert call("POST", url(eid, "/accept"), "a_member").status_code == 200
+    before = len(decisions())
+    assert call("POST", url(eid, "/undo-accept"), "a_member").status_code == 200
+    assert BASIS_FIELD not in {d["field_name"] for d in decisions()[before:]}

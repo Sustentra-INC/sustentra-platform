@@ -4,7 +4,7 @@
 
 No migration. No figure moves; opening a document writes nothing.
 
-- Every answer of the record routes has a new `accepted_by_values` (`{ "by", "at", "initials" }` or null). `accepted` and `can_undo_accept` are unchanged.
+- Every answer of the record routes has a new `accepted_by_values` (`{ "by", "at", "initials" }` or null; `initials` lists everyone whose decision counts, e.g. "TH, MO"). `accepted` and `can_undo_accept` are unchanged.
 - New `POST …/documents/{document_id}/record/undo-value-accepts` (optional `{ "version" }`). See `supporting-documents.md`.
 
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
