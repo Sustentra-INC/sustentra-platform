@@ -39,6 +39,7 @@ import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
 import { ProvenanceLabel } from "./ProvenanceLabel";
+import { rowClick } from "../utils/rowClick";
 import { SignOffControl } from "./SignOff";
 import { RecordExamination } from "./VerificationWorkspace";
 
@@ -1152,7 +1153,7 @@ export function CalculationPanels({
                             <td colSpan={cols}>Biogenic CO₂, reported separately</td>
                           </tr>
                         ) : null}
-                        <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined}>
+                        <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined} onClick={rowClick(() => setOpenLine(isOpen ? null : line.key))}>
                           <td>{line.level2}</td>
                           <td>
                             <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
@@ -1217,7 +1218,7 @@ export function CalculationPanels({
                   })}
                   {panelUnplaced.length && !claire ? (
                     <>
-                      <tr className="s1-vw-group">
+                      <tr className="s1-vw-group s1-vw-group--opens" onClick={rowClick(() => setUnplacedOpen(unplacedOpen === panel.id ? null : panel.id))}>
                         <td colSpan={8}>
                           <button
                             className="s1-vw-rowbtn"

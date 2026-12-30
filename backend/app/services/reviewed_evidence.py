@@ -907,6 +907,7 @@ class ReviewedField:
     # Display only: no calculation reads either.
     ai_check: str | None = None
     ai_alternative: dict[str, Any] | None = None
+    read_unit: str | None = None  # the unit as read: ``unit`` is the reviewer's once they have decided
     outside_record: bool = False  # the document's record leaves it out (``outside_record``): no value to review
     # The other candidates of this field when the read gave it several (Sustentra's AI read it too, ``ai_conflict``):
     # the field stands for one of them (``_one_field``), but each is a value on the review screen with its own
@@ -1912,7 +1913,7 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         ai_value = extracted if ai_pending else None
         extracted, unit = None, None
     return ReviewedField(
-        name=str(item.get("field_name")), extracted=extracted, unit=unit,
+        name=str(item.get("field_name")), extracted=extracted, unit=unit, read_unit=item.get("unit"),
         status=status, value=value, source_reference=item.get("source_reference"),
         candidate_id=None if item.get("candidate_id") is None else str(item.get("candidate_id")),
         reviewer=review.get("reviewer_id") if review else None,

@@ -3778,6 +3778,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
   align-items: center; gap: var(--sp-3); padding-inline-end: var(--sp-3); min-height: var(--et-row);
 }
 /* A row with a document count only has no bar or percent: the title takes that room, the count ends by the actions. */
+.s1-et-head, .s1-et-doc, .s1-vw-group--opens { cursor: pointer; }
 .s1-et-head--count { grid-template-columns: minmax(12rem, 1fr) max-content var(--et-col-act); }
 .s1-et-head--count .s1-et-n { justify-self: end; }
 .s1-et-toggle {
@@ -3846,6 +3847,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-doc--aside { grid-template-columns: minmax(0, 1fr) var(--et-col-act); }
 /* A summary document's Accept and sign-off (PRO-62) sit before its status, ending where the other rows' columns start. */
 .s1-et-doc--checked { grid-template-columns: minmax(12rem, 1fr) minmax(0, auto) var(--et-col-pct) var(--et-col-act); }
+.s1-et-doc__accept > .s1-signoff.s1-signoff--many { align-items: flex-end; }
 .s1-et-doc__accept { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-1); }
 /* The name and what is known about the file: one line while it fits. A long name ends in "…" (the full one on hover). */
 .s1-et-doc__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; padding-block: var(--sp-2); }
@@ -4807,6 +4809,7 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-signoff { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 /* Several reviewers (PRO-79): Review, then one line each, in signing order. */
 .s1-signoff__row { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.s1-signoff__pair { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2); }
 .s1-signoff.s1-signoff--many { flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .s1-signoff__confirm { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); color: var(--ink-2); }
 @media (max-width: 64rem) { .s1-signoff__date { display: none; } }
