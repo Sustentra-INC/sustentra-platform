@@ -167,9 +167,9 @@ def test_facility_group_says_how_the_match_was_made() -> None:
     facility = _schedule(store, decisions=decisions)["identifier_groups"][0]
     assert [v["value"] for v in facility["values"]] == ["Kansas City Plant"]
     how = {d["document_id"]: d["matched_by"] for d in facility["values"][0]["documents"]}
-    assert how == {"BY-NAME": "Facility name in Setup", "BY-ADDRESS": "Service address in Setup",
+    assert how == {"BY-NAME": "Facility name in Methodology review", "BY-ADDRESS": "Service address in Methodology review",
                    "BY-CHOICE": "Chosen by the reviewer"}
-    assert facility["matched_by"] == ["Chosen by the reviewer", "Facility name in Setup", "Service address in Setup"]
+    assert facility["matched_by"] == ["Chosen by the reviewer", "Facility name in Methodology review", "Service address in Methodology review"]
 
 
 def _decided(decision: str | None, **extra: object) -> FakeStore:

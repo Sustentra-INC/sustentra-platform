@@ -294,10 +294,20 @@ Where each suggestion read from this document is printed on it, so the viewer ca
 - Who: readers. Response `200`:
 
 ```json
-{ "document_id": "document::…", "items": [ { "field_id": "consolidation_approach", "entry": null, "page": 12, "located": true, "rects": [ { "x": 0.12, "y": 0.4, "w": 0.6, "h": 0.02 } ] } ] }
+{ "document_id": "document::…", "items": [ { "field_id": "consolidation_approach", "entry": null, "page": 12, "located": true, "rects": [ { "x": 0.12, "y": 0.4, "w": 0.6, "h": 0.02 } ], "anchors": [], "place": null } ] }
 ```
 
-`entry` is the index of a list entry's quote, else `null`. `rects` are 0..1 fractions of the page, one per printed line. `located: false` means the quote is not printed on that page (or the page is not a PDF, or it is a scan with no text): show the quote text, do not draw a box.
+`entry` is the index of a list entry's quote, else `null`. `rects` are 0..1 fractions of the page, one per printed line. A workbook, CSV, Word, text or email file has no pages: `page` is the stored one (or null), `rects` is empty and `anchors` says where the quote is, numbered as `GET /documents/{id}/content` numbers it:
+
+```json
+{ "kind": "cell", "sheet": "Emission Factors", "cell": "A19" }
+{ "kind": "row", "row": 3, "column": 1 }
+{ "kind": "line", "line": 12, "text": "operational control" }
+```
+
+The stored sheet and cell (or line) is used first; otherwise a search of the file, and only when the quote is in one place. When the reference names a cell or row (the link shows it), the quote is located only if the highlight includes it. A quote over several cells or lines has one anchor for each. `column: null` marks the whole CSV row; `text: null` the whole line. Only what `GET /documents/{id}/content` draws (its limits on sheets, rows, columns and cells) counts as located. `located: false` means the quote cannot be placed (not printed there, printed twice with no usable reference, past what the viewer draws, or a scan with no text): show the quote text, highlight nothing.
+
+`place` is `{ "sheet": "Gas", "cell": "A19" }` for an unlocated source whose reference names a cell on a visible sheet of a workbook (never a hidden one), so the viewer can open there without a highlight; otherwise null.
 - Errors: `404 Document not found.`
 
 ## Mark a row or a box for client follow-up

@@ -31,12 +31,15 @@ import asyncio
 import json
 from collections import Counter
 import logging
+from pathlib import Path
 import time
 from datetime import UTC, datetime
 import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+import anyio
+import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -76,7 +79,7 @@ from backend.app.services import methodology_known as known
 from backend.app.services import methodology_prefill as prefill
 from backend.app.services import methodology_boxes as box_rules
 from backend.app.services import methodology_review as rules
-from backend.app.services import quote_locator
+from backend.app.services import quote_locator, source_anchors
 from backend.app.services.methodology_gwp import EMBEDDED, use_of
 from backend.app.services.document_file_types import served_type
 from backend.app.services import workpaper_item_service
@@ -1002,8 +1005,10 @@ async def document_locations(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     """Where each methodology suggestion read from this document is printed on it, so the viewer can
-    highlight it. Located from the PDF's own text layer (``quote_locator``): a quote that is not printed
-    on its page comes back ``located: false``, never placed approximately. Reads the stored suggestions only."""
+    highlight it. A PDF is located from its own text layer (``quote_locator``: ``page`` and ``rects``); a workbook,
+    CSV, Word, text or email file from the stored sheet and cell or line (``source_anchors``: ``anchors``). A quote
+    that cannot be placed comes back ``located: false``, never placed approximately. Reads the stored suggestions
+    and the stored file only."""
 
     engagement = await _visible(db, engagement_id, user)
     upload = documents_api.current_upload_service()
@@ -1020,16 +1025,48 @@ async def document_locations(
             path = candidate if candidate.is_file() else None
     except ValueError:
         path = None
-    is_pdf = path is not None and served_type(path, document.get("file_name")).media_type == "application/pdf"
-    items: list[dict[str, Any]] = []
-    for row in await workpaper_item_service.list_items(db, engagement["id"], KIND):
-        if row["payload"].get("removed"):
-            continue
-        for source in quote_locator.sources_on_document(row["payload"], document_id):
-            placed = quote_locator.locate_on_pdf(path, source["quote"], source["page"]) if is_pdf and path else None
-            items.append({"field_id": row["item_key"], "entry": source["entry"], "page": placed.page if placed else source["page"],
-                          "located": placed is not None, "rects": placed.rects if placed else []})
+    media = served_type(path, document.get("file_name")).media_type if path is not None else None
+    found: list[tuple[str, dict[str, Any]]] = [
+        (row["item_key"], source)
+        for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)
+        if not row["payload"].get("removed")
+        for source in quote_locator.sources_on_document(row["payload"], document_id)]
+    items = await _place_in_turn(found, path, media, document_id, document.get("mime_type"))
     return {"document_id": document_id, "items": items}
+
+
+# One file is read at a time (a large workbook is large in memory), and one PDF, which PyMuPDF needs. A request waits
+# for its turn here, holding no thread, and a PDF never behind a workbook.
+_PDF_TURN = anyio.CapacityLimiter(1)
+_FILE_TURN = anyio.CapacityLimiter(1)
+
+
+async def _place_in_turn(found: list[tuple[str, dict[str, Any]]], path: Path | None, media: str | None,
+                         document_id: str, mime_type: str | None) -> list[dict[str, Any]]:
+    if not found:
+        return []
+    return await anyio.to_thread.run_sync(_placed, found, path, media, document_id, mime_type,
+                                          limiter=_PDF_TURN if media == "application/pdf" else _FILE_TURN)
+
+
+def _placed(found: list[tuple[str, dict[str, Any]]], path: Path | None, media: str | None, document_id: str,
+            mime_type: str | None) -> list[dict[str, Any]]:
+    """Each source's page and rects, or its cells, rows or lines. Blocking: a large file takes seconds."""
+
+    source_file = (source_anchors.read_source(path, document_id, mime_type)
+                   if found and path is not None and media != "application/pdf" else None)
+    items: list[dict[str, Any]] = []
+    for field_id, source in found:
+        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
+                  if media == "application/pdf" and path else None)
+        anchors = source_anchors.locate(source_file, source["quote"], source["reference"]) if source_file else []
+        items.append({"field_id": field_id, "entry": source["entry"],
+                      "page": placed.page if placed else source["page"],
+                      "located": placed is not None or bool(anchors), "rects": placed.rects if placed else [],
+                      "anchors": anchors,
+                      "place": source_anchors.place(source_file, source["reference"])
+                      if source_file and not anchors else None})
+    return items
 
 
 # --- Claude's suggestions ---------------------------------------------------------------------

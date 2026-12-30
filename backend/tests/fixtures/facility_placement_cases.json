@@ -72,7 +72,7 @@
  ],
  "cases": [
   {
-   "id": "annex: an address that is not in Setup is never overridden by an account number",
+   "id": "annex: an address that is not in Methodology review is never overridden by an account number",
    "records": [
     {
      "service_address": [
@@ -90,13 +90,13 @@
      null
     ],
     "note": [
-     "Account 2001-7788 is listed on Tacoma Plant, but this bill's address (2210 Port of Tacoma Rd) is not in Setup. Choose the facility."
+     "Account 2001-7788 is listed on Tacoma Plant, but this bill's address (2210 Port of Tacoma Rd) is not in Methodology review. Choose the facility."
     ],
     "reason": "no_facility_match"
    }
   },
   {
-   "id": "a name that is not in Setup is not overridden either",
+   "id": "a name that is not in Methodology review is not overridden either",
    "records": [
     {
      "facility_name": [
@@ -114,7 +114,7 @@
      null
     ],
     "note": [
-     "Account 2001-7788 is listed on Tacoma Plant, but this bill's facility name (Müller Käserei – Zürich) is not in Setup"
+     "Account 2001-7788 is listed on Tacoma Plant, but this bill's facility name (Müller Käserei – Zürich) is not in Methodology review"
     ],
     "reason": "no_facility_match"
    }
@@ -609,7 +609,7 @@
      "fac-kent"
     ],
     "note": [
-     "is not in Setup",
+     "is not in Methodology review",
      null
     ]
    }
@@ -764,7 +764,7 @@
      null
     ],
     "note": [
-     "Account GRG-77120 is listed on Kent Cannery, but this bill's facility name (Other Foods LLC - Kent Cannery) is not in Setup"
+     "Account GRG-77120 is listed on Kent Cannery, but this bill's facility name (Other Foods LLC - Kent Cannery) is not in Methodology review"
     ],
     "reason": "no_facility_match"
    }
@@ -1046,7 +1046,7 @@
    }
   },
   {
-   "id": "an electricity bill whose address is not in Setup is not placed by its account number",
+   "id": "an electricity bill whose address is not in Methodology review is not placed by its account number",
    "type": "electricity",
    "records": [
     {
@@ -1065,7 +1065,7 @@
      null
     ],
     "note": [
-     "is not in Setup"
+     "is not in Methodology review"
     ]
    }
   },
@@ -1091,7 +1091,7 @@
    }
   },
   {
-   "id": "without a company the name that is not in Setup still blocks the account number",
+   "id": "without a company the name that is not in Methodology review still blocks the account number",
    "company": null,
    "records": [
     {
@@ -1110,7 +1110,7 @@
      null
     ],
     "note": [
-     "Account GRG-77120 is listed on Kent Cannery, but this bill's facility name (Northgate Provisions Inc. - Kent Cannery) is not in Setup"
+     "Account GRG-77120 is listed on Kent Cannery, but this bill's facility name (Northgate Provisions Inc. - Kent Cannery) is not in Methodology review"
     ],
     "reason": "no_facility_match"
    }
@@ -1231,7 +1231,7 @@
    }
   },
   {
-   "id": "a bill whose own name is not in Setup shows no suggestion (the annex case)",
+   "id": "a bill whose own name is not in Methodology review shows no suggestion (the annex case)",
    "records": [
     {
      "facility_name": [

@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
 import { RenderedDocumentView, selectedLineHasBlock, type LayoutSelection, type RenderedDocument } from "./RenderedDocumentView";
-import { columnLetter, findTokens, lineParts, sameText } from "../utils/sourceAnchor";
+import { columnLetter, findInLine, sameText, type OpenedPlace } from "../utils/sourceAnchor";
 
 /**
  * A workbook, CSV, Word or text file as the parsers read it, with every extracted value
@@ -27,6 +27,47 @@ export interface SheetContent {
 export type DocumentContent =
   | { kind: "sheets"; sheets: SheetContent[]; truncated: boolean }
   | { kind: "lines"; lines: string[]; truncated: boolean };
+
+/** The source link that opened the document: a new object each time one is clicked, so its place shows again; `at` when
+ *  the link names a place no value or fact of the page marks (a facility's row in a list). */
+export interface OpenedSource {
+  at?: OpenedPlace;
+}
+export const OpenedSourceContext = createContext<OpenedSource | null>(null);
+const SOURCE_ID = "opened-source";
+// What was selected when a link opened, and whether the reviewer has picked something since: kept by the link, as a
+// viewer is drawn again for another page or value.
+const PICKED = new WeakMap<OpenedSource, { seen: string | null; left: boolean }>();
+
+/** The opened link's mark beside the page's own, selected until the reviewer picks something else, on the document or
+ *  beside it. `asked` is what the page has selected. */
+export function useOpenedSource(given: PageMark[], asked: string | null) {
+  const opened = useContext(OpenedSourceContext);
+  const [, setLeft] = useState<OpenedSource | null>(null);
+  const at = opened?.at;
+  let state = opened && at ? PICKED.get(opened) : undefined;
+  if (opened && at && !state) PICKED.set(opened, (state = { seen: asked, left: false }));
+  else if (state && asked !== null && state.seen !== asked) {
+    state.left = state.left || state.seen !== null;
+    state.seen = asked;
+  }
+  const marks = useMemo<PageMark[]>(
+    () => (at && (at.anchor || at.span) ? [...given, { id: SOURCE_ID, label: at.label, reviewState: "to_review", span: at.span, anchor: at.anchor, rawText: at.rawText }] : given),
+    [given, at]
+  );
+  const on = Boolean(at) && !state?.left;
+  /** A click on the document: the ids that are not the link's own. */
+  const leave = (ids: string[]) => {
+    const own = ids.filter((id) => id !== SOURCE_ID);
+    if (own.length && state && opened) {
+      state.left = true;
+      setLeft(opened);
+    }
+    return own;
+  };
+  return { opened, at: on ? at : undefined, marks, selectedIds: on ? SOURCE_IDS : null, leave };
+}
+const SOURCE_IDS = [SOURCE_ID];
 
 /** A mark resolved to its spot in the content. */
 interface Spot {
@@ -79,15 +120,21 @@ export function placeMarks(content: DocumentContent, marks: PageMark[]): Map<str
 
 export function DocumentContentView({
   documentId,
-  marks,
-  selectedId,
-  onPickAmong,
+  marks: given,
+  selectedId: askedId,
+  onPickAmong: pickGiven,
   load,
   failure,
   layout = false,
-  selectedIds,
+  selectedIds: askedIds,
   onLayoutSelect,
+  goTo,
+  place,
 }: {
+  /** A quote that is not located: the sheet and cell its link names, opened and brought into view, nothing marked. */
+  place?: { sheet: string; cell: string } | null;
+  /** A new object shows the selected value's sheet again and brings it into view. */
+  goTo?: object | null;
   documentId: string;
   /** A Word or email file: its original layout is offered (B-9), with the lines as the other view. */
   layout?: boolean;
@@ -105,13 +152,23 @@ export function DocumentContentView({
 }) {
   const [content, setContent] = useState<DocumentContent | null>(null);
   const [failed, setFailed] = useState(false);
-  // A sheet tab the reviewer opened; forgotten as soon as another value is selected, so the
+  const link = useOpenedSource(given, askedId);
+  const { opened, marks } = link;
+  const selectedId = link.selectedIds ? link.selectedIds[0] : askedId;
+  const selectedIds = link.selectedIds ?? askedIds;
+  const onPickAmong = (ids: string[]) => {
+    const own = link.leave(ids);
+    if (own.length) pickGiven?.(own);
+  };
+  const again = goTo ?? opened;
+  // A sheet tab the reviewer opened; forgotten as soon as another value is selected or a source is clicked, so the
   // selected value's own sheet always opens.
-  const [sheetChoice, setSheetChoice] = useState<{ forId: string | null; sheet: number | null }>({
+  const [sheetChoice, setSheetChoice] = useState<{ forId: string | null; again: object | null; sheet: number | null }>({
     forId: selectedId,
+    again,
     sheet: null,
   });
-  if (sheetChoice.forId !== selectedId) setSheetChoice({ forId: selectedId, sheet: null });
+  if (sheetChoice.forId !== selectedId || sheetChoice.again !== again) setSheetChoice({ forId: selectedId, again, sheet: null });
   const selectedRef = useRef<HTMLElement | null>(null);
   // B-9: the file in its original layout. null while it loads; "failed" falls back to the lines view without a word.
   const [rendered, setRendered] = useState<RenderedDocument | "failed" | null>(null);
@@ -162,10 +219,15 @@ export function DocumentContentView({
   const labelOf = (ids: string[]) => markName(marksOf(ids));
 
   // The selected value's sheet opens unless the reviewer picked another tab for it.
-  const sheet = (sheetChoice.forId === selectedId ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? 0;
+  const named = !selectedSpot && place && content?.kind === "sheets" ? content.sheets.findIndex((x) => x.name === place.sheet) : -1;
+  const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? Math.max(named, 0);
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
-  }, [selectedSpot, content, sheet]);
+  }, [selectedSpot, content, sheet, again, place]);
+
+  const showNamed = (node: HTMLElement | null) => {
+    if (node) selectedRef.current = node;
+  };
 
   if (failed && failure) return <>{failure}</>;
   if (failed) {
@@ -277,20 +339,11 @@ export function DocumentContentView({
   return (
     <div className="s1-cv">
       {content.sheets.length > 1 ? (
-        <div className="s1-cv__tabs" role="tablist" aria-label="Sheets">
-          {content.sheets.map((s, i) => (
-            <button
-              key={i}
-              type="button"
-              role="tab"
-              aria-selected={i === sheet}
-              className={`s1-cv__tab${i === sheet ? " s1-cv__tab--on" : ""}`}
-              onClick={() => setSheetChoice({ forId: selectedId, sheet: i })}
-            >
-              {s.name ?? `Sheet ${i + 1}`}
-            </button>
-          ))}
-        </div>
+        <SheetTabs
+          names={content.sheets.map((s, i) => s.name ?? `Sheet ${i + 1}`)}
+          active={sheet}
+          onOpen={(i) => setSheetChoice({ forId: selectedId, again, sheet: i })}
+        />
       ) : null}
       <div className="s1-cv__scroll">
         <table className="s1-cv__grid" data-sheet={current.name ?? ""}>
@@ -329,7 +382,12 @@ export function DocumentContentView({
                     const text = row.cells[c] ?? "";
                     const entry = row.number !== null ? spots.get(`s${sheet}:r${row.number}:c${c}`) : undefined;
                     return (
-                      <td key={c} className={entry ? "s1-cv__cell--marked" : undefined} data-cell={row.number !== null ? `${columnLetter(c)}${row.number}` : undefined}>
+                      <td
+                        key={c}
+                        ref={named === sheet && `${columnLetter(c)}${row.number}` === place?.cell ? showNamed : undefined}
+                        className={entry ? "s1-cv__cell--marked" : undefined}
+                        data-cell={row.number !== null ? `${columnLetter(c)}${row.number}` : undefined}
+                      >
                         {entry ? (
                           <TextMark
                             markRef={markRef(entry.ids)}
@@ -357,31 +415,63 @@ export function DocumentContentView({
   );
 }
 
+/** The sheets of a workbook, in one row that scrolls: by trackpad, by the wheel, and by the arrow keys, which open the
+ *  sheet they move to. The open sheet's tab is kept in view. */
+function SheetTabs({ names, active, onOpen }: { names: string[]; active: number; onOpen: (sheet: number) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = row.current;
+    const tab = list?.children[active] as HTMLElement | undefined;
+    if (!list || !tab) return;
+    const [outer, inner] = [list.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (inner.left < outer.left) list.scrollLeft -= outer.left - inner.left;
+    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right;
+  }, [active, names.length]);
+  // A mouse wheel turns up and down only: over the tabs it moves along them. (Not React's onWheel, which cannot stop the
+  // page scrolling.)
+  useEffect(() => {
+    const list = row.current;
+    if (!list) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const before = list.scrollLeft;
+      list.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      if (list.scrollLeft !== before) e.preventDefault();
+    };
+    list.addEventListener("wheel", onWheel, { passive: false });
+    return () => list.removeEventListener("wheel", onWheel);
+  }, []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const to = { ArrowRight: active + 1, ArrowLeft: active - 1, Home: 0, End: names.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(names.length - 1, to));
+    onOpen(next);
+    (row.current?.children[next] as HTMLElement | undefined)?.focus({ preventScroll: true });
+  };
+  return (
+    <div ref={row} className="s1-cv__tabs" role="tablist" aria-label="Sheets" onKeyDown={onKeyDown}>
+      {names.map((name, i) => (
+        <button
+          key={i}
+          type="button"
+          role="tab"
+          aria-selected={i === active}
+          tabIndex={i === active ? 0 : -1}
+          className={`s1-cv__tab${i === active ? " s1-cv__tab--on" : ""}`}
+          onClick={() => onOpen(i)}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** The one cell whose whole text is the value, or -1 (none, or more than one). */
 function onlyCell(cells: (string | null)[], rawText: string | null | undefined): number {
   const matches = cells.flatMap((cell, i) => (cell !== null && sameText(cell, rawText) ? [i] : []));
   return matches.length === 1 ? matches[0] : -1;
-}
-
-/**
- * Where a value sits in its line. The extractor says which part of the line it read (parts
- * split on tabs, 2+ spaces or pipes): the value is looked for in that part, and the whole part
- * is marked if its words differ. Without a part, a label's word is skipped: the value comes
- * after the last tab, else after a ":" or "=", else it is the last match ("kWh" in "Total kWh
- * Used: 96,000 kWh" is the unit, not the label).
- */
-function findInLine(text: string, rawText: string | null | undefined, part?: number): [number, number] | null {
-  const span = part !== undefined ? lineParts(text).get(part) : undefined;
-  if (span) {
-    const inPart = findTokens(text.slice(span[0], span[1]), rawText);
-    const pick = inPart[inPart.length - 1];
-    return pick ? [pick[0] + span[0], pick[1] + span[0]] : span;
-  }
-  const found = findTokens(text, rawText);
-  if (!found.length) return null;
-  const tab = text.lastIndexOf("\t");
-  const label = tab >= 0 ? tab : Math.max(text.indexOf(":"), text.indexOf("="));
-  return found.find(([start]) => label >= 0 && start > label) ?? found[found.length - 1];
 }
 
 /** A highlight on words of the file. Not a button element, whose text a browser will not let the reviewer select. */
