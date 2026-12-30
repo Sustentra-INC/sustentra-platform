@@ -512,7 +512,7 @@ export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
   no_vehicle_group: "not on a calculation line yet",
   fuel_shared_by_vehicle_groups: "not on a calculation line yet",
   facility_not_in_setup: "facility not in Methodology review",
-  identifier_on_several_facilities: "the account or meter number is listed on more than one listed facility",
+  identifier_on_several_facilities: "the account or meter number is on more than one listed facility",
   facility_ambiguous: "more than one listed facility matches the name or address",
   facility_suggested_not_confirmed: "Sustentra's AI suggested a facility and nobody has confirmed it",
   row_names_other_facility: "the whole document was placed on one facility, but the row names another",
