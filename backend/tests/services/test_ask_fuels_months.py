@@ -329,3 +329,119 @@ def test_a_share_of_both_scopes_may_be_said_of_all_emissions(monkeypatch: pytest
     shares = [r for r in held.refs if r.startswith("calc:worked")]
     assert len(shares) == 2, held.figures.keys()
     assert check(held, "Natural gas is 52.3% of all emissions [calc:worked:2].") == []
+
+
+def test_a_share_does_not_take_another_side_or_a_reversed_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    held = inventory(monkeypatch)
+    work(monkeypatch, held, "share", "line:s1:stationary:natural-gas:F1|total_co2e_t", "calc:scope1|total_co2e_t")
+    ref = "[calc:worked:1]"
+    for right in ("Of Scope 1, natural gas is 92%", "The natural gas share of Scope 1 is 92%",
+                  "Scope 1 is 92% natural gas", "Natural gas is 92% of recalculated Scope 1"):
+        assert check(held, f"{right} {ref}.") == [], right
+    for wrong in ("Natural gas is 92% of reported Scope 1", "Scope 1 as a share of natural gas is 92%",
+                  "92% of Scope 1 is fuel oil", "Kent's natural gas is 92% of Scope 2"):
+        assert check(held, f"{wrong} {ref}."), wrong
+
+
+def test_a_tolerance_breach_does_not_swap_the_two_percentages(monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = f"Both scopes are outside tolerance: Scope 1 by 11.3% and Scope 2 by 21.2% {S1}{S2}."
+    assert check(inventory(monkeypatch), answer)
+
+
+# --- a worked share names its own whole ----------------------------------------------------------------------------
+
+UNNAMED_WHOLE = [
+    "Natural gas is 92% of all emissions",
+    "Natural gas is responsible for 92% of everything the company emits",
+    "Across the whole company, natural gas makes up 92%",
+    "Natural gas is 92% of company-wide emissions",
+    "Natural gas is 92% of the client's emissions",
+    "Natural gas is 92% of the reported year's emissions",
+    "Natural gas causes 92% of the emissions in this engagement",
+    "Natural gas is 92% of the combined total",
+    "Natural gas is 92% of Scopes 1 & 2",
+    "Natural gas is 92% of Scope 1+2",
+    "Overall, natural gas is 92% of what the company emits",
+    "Natural gas is 92% of the grand total",
+    "Natural gas is 92% of total GHG emissions",
+    "Natural gas is 92% of the company's CO2e",
+    "Of all the company's emissions, 92% come from natural gas",
+    "92% of emissions come from natural gas",
+    "Nearly all emissions, 92%, are from natural gas",
+    "Natural gas dominates the footprint at 92%",
+    "Natural gas is 92% of the two scopes together",
+    "Natural gas is 92% of the greenhouse gas total",
+    "Natural gas is 92%",
+    "Natural gas is 92% of Scope 2",
+    "Scope 1 as a share of natural gas is 92%",
+    "92% of Scope 1 is fuel oil",
+    "Natural gas is 92% of reported Scope 1",
+]
+
+
+def share(monkeypatch: pytest.MonkeyPatch, part: str, whole: str) -> Evidence:
+    held = inventory(monkeypatch)
+    work(monkeypatch, held, "share", part, whole)
+    return held
+
+
+GAS_LINE, OIL_LINE = ("line:s1:stationary:natural-gas:F1|total_co2e_t",
+                      "line:s1:stationary:distillate-fuel-oil-no-2:F1|total_co2e_t")
+
+
+@pytest.mark.parametrize("answer", [*UNNAMED_WHOLE, "Natural gas is 92% of company-wide emissions",
+                                    "Natural gas is 92% of the footprint", "Kent's natural gas share is 92%",
+                                    "Natural gas is 92% of Scope 1 and of all emissions",
+                                    "Natural gas is 92% of all emissions in Scope 1 and 2"])
+def test_a_share_that_does_not_name_its_whole_is_refused(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    held = share(monkeypatch, GAS_LINE, "calc:scope1|total_co2e_t")
+    assert check(held, f"{answer} [calc:worked:1].")
+
+
+@pytest.mark.parametrize("answer", [
+    "Natural gas is 92% of Scope 1", "Natural gas is 92% of the company's Scope 1 emissions",
+    "Natural gas is 92% of emissions in Scope 1", "Natural gas is 92% of all emissions in Scope 1",
+    "Natural gas is 92% of Scope 1, not of all emissions",
+    "Natural gas makes up 92% of Scope 1 rather than of total emissions", "In Scope 1, natural gas makes up 92%",
+])
+def test_a_share_that_names_its_whole_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    held = share(monkeypatch, GAS_LINE, "calc:scope1|total_co2e_t")
+    assert check(held, f"{answer} [calc:worked:1].") == []
+
+
+def test_a_share_of_a_category_or_a_line_names_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers(monkeypatch, recalculation_api, "get_recalculation", {
+        "comparisons": [point("stationary_combustion_total", "Stationary combustion", 60.0, 61.0)],
+        "calculation_lines": [_line("natural-gas", 56.0)]})
+    held = Evidence()
+    read(monkeypatch, held, "get_recalculation", engagement=SITES)
+    work(monkeypatch, held, "share", GAS_LINE, "calc:stationary_combustion_total|recalculated")
+    ref = "[calc:worked:1]"
+    assert check(held, f"Natural gas is 91.8% of stationary combustion {ref}.") == []
+    for wrong in ("Natural gas is 91.8% of Scope 1", "Natural gas is 91.8%"):
+        assert check(held, f"{wrong} {ref}."), wrong
+
+
+@pytest.mark.parametrize("answer", [
+    "Natural gas is 52.3% of all emissions", "Natural gas is 52.3% of everything the company emits",
+    "Of the two scopes together, natural gas is 52.3%", "Natural gas is 52.3% of the grand total",
+    "Natural gas is 52.3% of Scope 1 and 2 emissions",
+])
+def test_a_true_share_of_both_scopes_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    held = inventory(monkeypatch)
+    work(monkeypatch, held, "sum", "calc:scope1|total_co2e_t", "calc:scope2_location|total_co2e_t")
+    work(monkeypatch, held, "share", GAS_LINE, "calc:worked:1|result")
+    assert check(held, f"{answer} [calc:worked:2].") == []
+    for wrong in ("Natural gas is 52.3% of Scope 1", "Of Scope 1, natural gas is 52.3%"):
+        assert check(held, f"{wrong} [calc:worked:2]."), wrong
+
+
+def test_a_whole_that_says_nothing_of_itself_is_named_by_its_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    held = Evidence()
+    held.figures.update({
+        "calc:a|x": ask.Figure(ask.Decimal(1), "t CO2e", "Sample A", measure="co2e", covers=ask_tools.emissions("1", "mobile")),
+        "calc:b|x": ask.Figure(ask.Decimal(4), "t CO2e", "Sample B", measure="co2e", covers=ask_tools.emissions("1"))})
+    held.take(ask.dump(ask_tools.calculate(ask.ToolArgs(operation="share", values="calc:a|x; calc:b|x"), held)))
+    assert check(held, "Sample A is 25% of Sample B [calc:worked:1].") == []
+    for wrong in ("Sample A is 25%", "Sample A is 25% of everything"):
+        assert check(held, f"{wrong} [calc:worked:1]."), wrong

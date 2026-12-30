@@ -308,7 +308,7 @@ def combined(figures: Collection[Any], operation: str) -> Tags:
     if operation == "share":  # the part's figure, in the whole: the words after "of" name the whole
         part, whole = list(figures)
         kept = {(k, v) for k, v in part.about if k != "side"} | {("basis", f.basis) for f in (part, whole) if f.basis}
-        named = [*whole.about, ("basis", whole.basis), ("side", whole.side)]
+        named = [*whole.about, ("basis", whole.basis), ("side", whole.side), ("label", whole.label.casefold())]
         return frozenset({("share", "yes")} | kept | {("whole:" + k, v) for k, v in named if v})
     out: set[tuple[str, str]] = {("sum", "yes")} if operation == "sum" else set()
     for kind in ("scope", "category", "fuel", "gas", "site", "month", "basis"):
@@ -342,14 +342,25 @@ _OWNED = r"\bcompany(?:'s)?\s+(?:own\s+)?(?=scope[\s-]*[12]\b)"
 # "with Scope 2 on a location basis": how a total of both scopes was added up, not what it is a total of
 _ON_BASIS = re.compile(r"\bwith\s+scope[\s-]*2\s+(?:on\s+(?:a|the)\s+)?(?:location|market)[\s-]+(?:basis|based)\b",
                        re.IGNORECASE)
+# Scope 1 and 2 named together
+_BOTH_SCOPES = (r"\bscopes?[\s-]*1\s*(?:and|&|\+|plus|,)\s*(?:scope[\s-]*)?2\b|"
+                r"\b(?:both|two|all)\s+(?:the\s+)?scopes\b")
+# "… emissions in Scope 1" are Scope 1's, not everything
+_WITHIN = (r"(?!\s+(?:in|from|within|under)\s+(?:the\s+)?(?:company's\s+)?(?:scope[\s-]*[12]\b(?!\s*(?:and|&|\+|,))|"
+           r"stationary|mobile|fugitive|process|electricity))")
 # a share said to be of everything the company emits: only a share of both scopes is that
 _EVERYTHING = re.compile(
-    r"\bscopes?[\s-]*1\s*(?:and|&|\+|plus|,)\s*(?:scope[\s-]*)?2\b|\b(?:both|all)\s+(?:the\s+)?scopes\b|"
-    r"\b(?:all|total|overall|entire|whole)\s+(?:of\s+)?(?:the\s+|its\s+|our\s+|their\s+)?(?:company(?:'s)?\s+)?"
-    r"(?:ghg\s+|greenhouse\s+gas\s+|carbon\s+|CO2e?\s+)?(?:emissions?|inventory|footprint)\b|"
-    r"\bof\s+(?:the\s+|its\s+|our\s+|their\s+)?(?:company(?:'s)?\s+)?(?:ghg\s+|greenhouse\s+gas\s+|carbon\s+|CO2e?\s+)?"
-    r"(?:emissions?|inventory|footprint)\b|"
-    r"\bof\s+(?:the\s+)?(?:company(?:'s)?\s+)?(?:total|everything|overall)\b(?!\s+(?:for\s+)?scope)", re.IGNORECASE)
+    _BOTH_SCOPES + r"|\b(?:all|total|overall|entire|whole)\s+(?:of\s+)?(?:the\s+|its\s+|our\s+|their\s+)?"
+    r"(?:company(?:'s)?\s+)?(?:ghg\s+|greenhouse\s+gas\s+|carbon\s+|CO2e?\s+)?(?:emissions?|inventory|footprint)\b" + _WITHIN
+    + r"|\bof\s+(?:the\s+|its\s+|our\s+|their\s+)?(?:company(?:'s)?\s+)?(?:ghg\s+|greenhouse\s+gas\s+|carbon\s+|CO2e?\s+)?"
+    r"(?:emissions?|inventory|footprint)\b" + _WITHIN
+    + r"|\bof\s+(?:the\s+)?(?:company(?:'s)?\s+)?(?:total|everything|overall)\b(?!\s+(?:for\s+)?scope)", re.IGNORECASE)
+# "… of Scope 1, not of all emissions"
+_NOT_EVERYTHING = re.compile(r"\b(?:not|rather\s+than|instead\s+of)\s+(?:of\s+)?(?:(?:all|total|the|its|overall|company(?:'s)?)\s+)*"
+                             r"(?:emissions?|inventory|footprint|total)\b", re.IGNORECASE)
+# what leads to a share's whole: "of the company's …", "in …"
+_LEADS = re.compile(r"\b(?:of|in|within)\s+(?:(?:the|all|its|that|[\w-]+'s)\s+)*(?:(?:total|recalculated|reported)\s+)?$",
+                    re.IGNORECASE)
 _MONTH = (r"(?:(?-i:January|February|March|April|May|June|July|August|September|October|November|December)|"
           r"(?-i:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\b\.?)")
 _SPAN = re.compile(r"\b" + _MONTH + r"(?![A-Za-z])(?:\s*(?P<join>and|to|through|-|–)\s*" + _MONTH + r"(?![A-Za-z]))?",
@@ -438,6 +449,7 @@ class _Sentence:
         self.found["category"] = [(where, v) for where, v in self.found["category"]
                                   if not any(m.start() <= where < m.end() for m in fuels)]
         owned = {m.start() for m in re.finditer(_OWNED, text, re.IGNORECASE)}
+        self.owned = owned
         self.found["side"] = [(where, side) for where, side in self.found["side"]
                               if where not in owned or not self._recalculated(where)]
         self.months: list[tuple[int, int, frozenset[str], bool]] = []  # start, end, months, whether after a figure
@@ -511,22 +523,59 @@ class _Sentence:
         return {before[-1]} if before else set()
 
     def _share_fits(self, fact: Fact, at: int) -> bool:
-        """Words right after "of" name the whole; the others name the part, or the whole that holds it."""
+        """The sentence names the share's own whole, unless that is both scopes. Words right after "of" name the
+        whole; the others name the part, or the whole that holds it."""
 
-        if fact.get("whole:scope") != {"1", "2"} and _EVERYTHING.search(self.text):
-            return False
         of = re.compile(r"[\d,.]+\s*%?(?:\s+share)?\s+of\s+").match(self.text, at)
         end = of and re.compile(r"\s+(?:is|are|comes?|came|was|were|from)\b|[.;(]|,\s|$").search(self.text, of.end())
+
+        def after_of(where: int) -> bool:
+            return of is not None and end is not None and of.end() <= where < end.start()
+
+        def as_whole(where: int) -> bool:
+            return after_of(where) or _LEADS.search(self.text[:where]) is not None
+
+        both = fact.get("whole:scope") == {"1", "2"}
+        if both:
+            named = {word for where, word in self.found["scope"] if as_whole(where)}
+            if len(named) == 1 and not re.search(_BOTH_SCOPES, self.text, re.IGNORECASE):
+                return False  # one scope named as the whole of a share of both
+        elif _EVERYTHING.search(_blank(_NOT_EVERYTHING, self.text)) or not self._names_whole(fact, at, as_whole):
+            return False
         for kind in ("side", *_ENTITIES):
             part, whole = fact.get(kind), fact.get("whole:" + kind)
             for where, word in self.found[kind]:
-                if of is not None and end is not None:
-                    inside = of.end() <= where < end.start()
-                else:  # "as a share of natural gas": what an earlier "of" leads to is the whole
-                    inside = re.search(r"\bof\s+(?:the\s+)?$", self.text[:where], re.IGNORECASE) is not None
+                if kind == "side" and where in self.owned:
+                    continue  # "the company's Scope 1": whose it is, in a share
+                inside = after_of(where) if of is not None and end is not None else (
+                    # "as a share of natural gas": what an earlier "of" leads to is the whole
+                    re.search(r"\bof\s+(?:the\s+)?$", self.text[:where], re.IGNORECASE) is not None)
                 if not _named(kind, {word}, whole if inside else part | whole):
                     return False
         return True
+
+    def _names_whole(self, fact: Fact, at: int, as_whole: Callable[[int], bool]) -> bool:
+        """Whether the whole is named where a whole goes: its line's fuel, site or gas; else every category it is
+        of; else its scope. "Scope 1 is 92% natural gas" names it too."""
+
+        part_first = re.compile(r"[\d,.]+\s*%\s+(?!of\b)(?:from\s+)?").match(self.text, at)
+        subject = part_first is not None and any(
+            where == part_first.end() for kind in _ENTITIES for where, _ in self.found[kind])
+
+        def named(kind: str) -> list[str]:
+            whole = fact.get("whole:" + kind)
+            return [word for where, word in self.found[kind]
+                    if (as_whole(where) or subject and where < at) and _named(kind, {word}, whole)]
+
+        narrow = [kind for kind in ("gas", "fuel", "site") if fact.get("whole:" + kind)]
+        if narrow:
+            return any(named(kind) for kind in narrow) or re.search(
+                r"\b(?:of|in)\s+(?:(?:the|that|its|this)\s+)?line\b", self.text, re.IGNORECASE) is not None
+        kind = "category" if fact.get("whole:category") else "scope"
+        if not fact.get("whole:" + kind):  # a figure that says nothing of itself is named by its label, after "of"
+            return any(re.search(r"\bof\s+(?:the\s+)?" + re.escape(label) + r"(?!\w)", self.text, re.IGNORECASE) is not None
+                       for label in fact.get("whole:label"))
+        return fact.get("whole:" + kind) <= set(named(kind))
 
     def _better_line(self, fact: Fact, at: int, lines: Collection[tuple[str, str, str]]) -> bool:
         """Whether another fuel's line fits a fuel word of this figure as well as or better than its source does. Only
