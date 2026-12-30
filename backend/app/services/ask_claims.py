@@ -433,11 +433,19 @@ def site_patterns(sites: Collection[str]) -> tuple[tuple[str, re.Pattern[str]], 
     return tuple(out)
 
 
+# how many bills were added, as a sentence may say it
+_COUNTS = {2: "two|both", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten",
+           11: "eleven", 12: "twelve"}
+# "gas" alone for natural gas, in a share's words ("Kent's gas")
+_PLAIN_GAS = re.compile(r"(?<![\w-])(?<!greenhouse )(?<!fuel )(?<!propane )gas(?![\w-])(?!\s+oil)", re.IGNORECASE)
+
+
 class _Sentence:
     """The labels one sentence holds, and which of them go with a figure in it."""
 
-    def __init__(self, text: str, sites: tuple[tuple[str, re.Pattern[str]], ...]) -> None:
+    def __init__(self, text: str, sites: tuple[tuple[str, re.Pattern[str]], ...], raw: str = "") -> None:
         self.text = text
+        self.raw = raw or text  # with its file names, at the same places
         patterns = {**_LABELS, "site": sites}
         self.found = {kind: sorted((m.start(), value) for value, pattern in held for m in pattern.finditer(text))
                       for kind, held in patterns.items()}
@@ -527,7 +535,8 @@ class _Sentence:
         whole; the others name the part, or the whole that holds it."""
 
         of = re.compile(r"[\d,.]+\s*%?(?:\s+share)?\s+of\s+").match(self.text, at)
-        end = of and re.compile(r"\s+(?:is|are|comes?|came|was|were|from)\b|[.;(]|,\s|$").search(self.text, of.end())
+        end = of and re.compile(r"\s+(?:is|are|comes?|came|was|were|from(?!\s+" + _MONTH + r"))\b|[.;(]|,\s(?!" + _MONTH
+                                + r")|$").search(self.text, of.end())
 
         def after_of(where: int) -> bool:
             return of is not None and end is not None and of.end() <= where < end.start()
@@ -540,7 +549,9 @@ class _Sentence:
             named = {word for where, word in self.found["scope"] if as_whole(where)}
             if len(named) == 1 and not re.search(_BOTH_SCOPES, self.text, re.IGNORECASE):
                 return False  # one scope named as the whole of a share of both
-        elif _EVERYTHING.search(_blank(_NOT_EVERYTHING, self.text)) or not self._names_whole(fact, at, as_whole):
+        elif _EVERYTHING.search(_blank(_NOT_EVERYTHING, self.text)):
+            return False
+        if not self._names_whole(fact, at, as_whole, after_of, both) or not self._subject_is_the_part(fact, at):
             return False
         for kind in ("side", *_ENTITIES):
             part, whole = fact.get(kind), fact.get("whole:" + kind)
@@ -554,28 +565,99 @@ class _Sentence:
                     return False
         return True
 
-    def _names_whole(self, fact: Fact, at: int, as_whole: Callable[[int], bool]) -> bool:
-        """Whether the whole is named where a whole goes: its line's fuel, site or gas; else every category it is
-        of; else its scope. "Scope 1 is 92% natural gas" names it too."""
+    def _names_added(self, fact: Fact, at: int) -> bool:
+        """"… of the two bills together", or every document that was added, named after "of"."""
+
+        for count in fact.get("whole:bills"):
+            words = _COUNTS.get(int(count))
+            number = f"(?:{words}|{count})" if words else count
+            if re.search(r"\bof\s+(?:(?:the|these|those)\s+)?" + number +
+                         r"\s+(?:(?!and\b)[\w']+\s+){0,3}?(?:bills|invoices|documents|records)\b", self.text[at:],
+                         re.IGNORECASE):
+                return True
+        files, tail = fact.get("whole:file"), self.raw[at:].casefold()
+        return len(files) > 1 and " of " in tail and all(name in tail[tail.index(" of "):] for name in files)
+
+    def _months_fit(self, fact: Fact, after_of: Callable[[int], bool], needed: bool) -> bool:
+        """The months of a share of some bills: the added months are those after "of", or named as one; any other
+        month named is the part's. ``needed``: the added months must be named."""
+
+        whole, part = fact.get("whole:month"), fact.get("month")
+        inside = frozenset().union(*(m[2] for m in self.months if after_of(m[0])))
+        outside = [m[2] for m in self.months if not after_of(m[0])]
+        # outside "of", the whole's months may only open the sentence ("For January and February, …")
+        leading = re.match(r"\s*(?:of|in|across|for|from|over|between)\b[^,:]*[,:]", self.text, re.IGNORECASE)
+        allowed = [m[2] for m in self.months if not after_of(m[0])
+                   and (m[2] <= part or m[2] == whole and leading is not None and m[0] < leading.end())]
+        if not inside <= whole or len(allowed) != len(outside):
+            return False
+        return not needed or bool(whole) and (inside == whole if inside else whole in outside)
+
+    def _names_whole(self, fact: Fact, at: int, as_whole: Callable[[int], bool], after_of: Callable[[int], bool],
+                     both: bool) -> bool:
+        """Whether the whole is named: every fuel, site and gas it carries (one of them where a whole goes), or "the
+        line" when it is one; else every category it is of; else its scope. A sum of only some of a line's records
+        also names what was added. "Scope 1 is 92% natural gas" names it too."""
+
+        added = self._names_added(fact, at)
+        partial = bool(fact.get("whole:partial")) and not added
+        if fact.get("whole:month") and not self._months_fit(fact, after_of, partial):
+            return False
+        if added:
+            return True
+        if partial and not fact.get("whole:month"):
+            return False
+        if both:
+            return True
 
         part_first = re.compile(r"[\d,.]+\s*%\s+(?!of\b)(?:from\s+)?").match(self.text, at)
         subject = part_first is not None and any(
             where == part_first.end() for kind in _ENTITIES for where, _ in self.found[kind])
 
+        def words_of(kind: str) -> list[tuple[int, str]]:
+            found = list(self.found[kind])
+            if kind == "fuel" and "natural gas" in fact.get("whole:fuel"):
+                taken = [(where, where + len(word)) for where, word in found]
+                found += [(m.start(), "natural gas") for m in _PLAIN_GAS.finditer(self.text)
+                          if not any(a <= m.start() < b for a, b in taken)]
+            return found
+
         def named(kind: str) -> list[str]:
             whole = fact.get("whole:" + kind)
-            return [word for where, word in self.found[kind]
+            return [word for where, word in words_of(kind)
                     if (as_whole(where) or subject and where < at) and _named(kind, {word}, whole)]
 
         narrow = [kind for kind in ("gas", "fuel", "site") if fact.get("whole:" + kind)]
         if narrow:
-            return any(named(kind) for kind in narrow) or re.search(
-                r"\b(?:of|in)\s+(?:(?:the|that|its|this)\s+)?line\b", self.text, re.IGNORECASE) is not None
+            if fact.get("whole:line") and re.search(r"\b(?:of|in)\s+(?:(?:the|that|its|this)\s+)?line\b", self.text,
+                                                    re.IGNORECASE):
+                return True
+            for kind in narrow:
+                values = fact.get("whole:" + kind)
+                if len(values) == 2 and re.search(rf"\b(?:both|two)\s+{kind}s\b", self.text, re.IGNORECASE):
+                    continue
+                if not all(any(_named(kind, {word}, {value}) for _, word in words_of(kind)) for value in values):
+                    return False
+            return any(named(kind) for kind in narrow) or bool(
+                re.search(r"\b(?:both|two)\s+(?:sites|fuels)\b", self.text, re.IGNORECASE))
         kind = "category" if fact.get("whole:category") else "scope"
         if not fact.get("whole:" + kind):  # a figure that says nothing of itself is named by its label, after "of"
             return any(re.search(r"\bof\s+(?:the\s+)?" + re.escape(label) + r"(?!\w)", self.text, re.IGNORECASE) is not None
                        for label in fact.get("whole:label"))
         return fact.get("whole:" + kind) <= set(named(kind))
+
+    def _subject_is_the_part(self, fact: Fact, at: int) -> bool:
+        """"Tacoma's bill is …": a site or fuel the sentence opens with, before its verb, is the part's."""
+
+        others = fact.get("whole:file") - fact.get("part:file")
+        if fact.get("part:file") and any(name in self.raw[:at].casefold() for name in others):
+            return False  # another of the added documents, named as the part
+        verb = re.search(r"\b(?:is|was|are|were|makes?\s+up|made\s+up|accounts?\s+for|comes?\s+to|used)\b", self.text[:at])
+        if verb is None or re.match(r"\s*(?:of|in|within|across|for|from)\b", self.text, re.IGNORECASE):
+            return True
+        start = max(self.text.rfind(c, 0, verb.start()) for c in ":;,") + 1
+        return all(_named(kind, {word}, fact.get(kind)) for kind in ("site", "fuel") if fact.get(kind)
+                   for where, word in self.found[kind] if start <= where < verb.start())
 
     def _better_line(self, fact: Fact, at: int, lines: Collection[tuple[str, str, str]]) -> bool:
         """Whether another fuel's line fits a fuel word of this figure as well as or better than its source does. Only
@@ -594,7 +676,7 @@ class _Sentence:
         if not fact.get("difference") and self._better_line(fact, at, lines):
             return False
         months = fact.get("month")
-        if months and not self.month_said(at) <= months:
+        if months and not (fact.get("share") and fact.get("whole:month")) and not self.month_said(at) <= months:
             return False
         if fact.get("share"):
             return self._share_fits(fact, at)
@@ -797,7 +879,7 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
         plain = _blank(marker, part)
         if file_name is not None:
             plain = _blank(file_name, plain)
-        sentence = _Sentence(plain, patterns)
+        sentence = _Sentence(plain, patterns, _blank(marker, part))
         masked = _blank(_NOT_FIGURE, _blank(_DATE, _blank(exempt, _blank(ask_fuels.pattern(), plain))))
         if sources:
             out += [f"{why}." for why in (_direction(sentence, refs, pairs, worked or {}), _limit(plain, refs, facts))
