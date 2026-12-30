@@ -37,7 +37,7 @@ from backend.app.services.company_column.about import norm
 from backend.app.services.company_column.grid import (
     Cell, Grid, parse_a1, says_higher_basis, says_lower_basis,
 )
-from backend.app.services.company_column.values import GASES, Found, LineLocated, Located
+from backend.app.services.company_column.values import GASES, Found, LineLocated, Located, adds_up
 
 ORIGIN = "rules"
 MAX_LABEL_CHARS = 60  # a facility or fuel cell is a short label, never a note
@@ -1190,7 +1190,7 @@ class _Reader:
         if months and (got.records_source is None or got.records_source == signature):
             got.records_source = signature
             got.records.extend([_Copy(c.cell, Kind("activity"), c.unit, (self.month_heads[(table[0], table[1], c.cell.column)],
-                                                                         None))] for c in months)
+                                                                         None), table=table)] for c in months)
         for copy in copies:
             if copy.kind.name != "month":
                 got.totals[copy.kind.name if copy.kind.gas is None else f"{copy.kind.name}.{copy.kind.gas}"].append(copy)
@@ -1325,6 +1325,8 @@ class _Reader:
 
 
 # --- deciding ---------------------------------------------------------------------------------------------------
+# what adds a line's records up, as quantities or emissions (factors and heat contents are rates, not totals)
+_TOTAL_KINDS = ("activity", "converted", "total", "sum_co2e", "co2e_total", "co2e_plain", "mass", "mass_share", "co2e")
 def _same(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
 
@@ -1435,6 +1437,7 @@ class _Decider:
                     out.ambiguous.setdefault(value_id, []).extend((c.cell.sheet, c.cell.ref) for c in copies)
             got.totals = defaultdict(list)
             got.identity = None
+        self._totals_beside_records(got, unit)
         identity = got.identity or got.records_identity
         if identity:
             facility = next(c for w, c in identity if w == "facility")
@@ -1486,6 +1489,28 @@ class _Decider:
         if unsaid:
             out.ambiguous["share"] = [(c.sheet, c.ref) for c in unsaid]
             self.r.unsaid.add(line.key)
+
+    @staticmethod
+    def _totals_beside_records(got: _Collected, unit: str | None) -> None:
+        """A line with records of its own takes its totals from their tab and table, or from a table whose quantity
+        is what those records add up to (a year's table over monthly logs). Any other table gives none."""
+
+        records = [c for record in got.records for c in record if c.kind.name == "activity" and c.cell.number is not None]
+        if not records:
+            return
+        home = {c.table for c in records}
+        sums = [math.fsum(_amount(c, unit) for c in records)]
+        if got.recorded:
+            sums.append(math.fsum(_amount(c, unit) for cs in got.recorded.values() for c in cs))
+        theirs = {c.table for c in got.totals.get("activity", []) if c.cell.number is not None
+                  and any(adds_up(_amount(c, unit), s) for s in sums)}
+        if len(home) == 1:
+            theirs |= home
+        for name, copies in list(got.totals.items()):
+            if name.split(".")[0] in _TOTAL_KINDS:
+                got.totals[name] = [c for c in copies if c.table in theirs]
+        if not got.tables <= theirs | home:
+            got.identity = None
 
     def _is_a_fleets(self, line: LineRef, got: _Collected) -> bool:
         """The figure is the one a table of vehicles gives for this fuel, and nothing says it is of stationary equipment."""

@@ -6,9 +6,11 @@ A value id names one company value of a stationary calculation line (``activity.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 GASES = ("CO2", "CH4", "N2O")
 GAS_LABEL = {"CO2": "CO₂", "CH4": "CH₄", "N2O": "N₂O"}
@@ -154,3 +156,30 @@ class Located:
 
     def line(self, key: str) -> LineLocated:
         return self.lines.setdefault(key, LineLocated())
+
+
+def is_line_total(value_id: str) -> bool:
+    """Whether a value adds a line's records up, as a quantity or as emissions."""
+
+    return value_id in ("activity.total", "activity.converted", "total", "sum_co2e") or \
+        value_id.startswith(("mass.", "co2e.", "mass_share."))
+
+
+def adds_up(total: float, records: float) -> bool:
+    return math.isclose(total, records, rel_tol=0.001)
+
+
+def totals_off_the_records_tab(found: Mapping[str, tuple[Any, Any]]) -> list[str]:
+    """Of ``{value id: (sheet, value)}``, the totals that are not the line's records' own: not on the one tab the records
+    are on, nor on a tab whose activity total is what they add up to."""
+
+    records = [(str(sheet), value) for k, (sheet, value) in found.items() if k.startswith("activity.record.")]
+    if not records:
+        return []
+    tabs = {sheet for sheet, _ in records}
+    theirs = tabs if len(tabs) == 1 else set()
+    total, amounts = found.get("activity.total"), [v for _, v in records]
+    if total is not None and isinstance(total[1], (int, float)) and all(isinstance(v, (int, float)) for v in amounts) \
+            and adds_up(total[1], math.fsum(amounts)):
+        theirs = theirs | {str(total[0])}
+    return [k for k, (sheet, _) in found.items() if is_line_total(k) and str(sheet) not in theirs]

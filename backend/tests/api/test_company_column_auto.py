@@ -245,3 +245,24 @@ def test_a_workbook_that_no_longer_opens_keeps_what_was_read(act_as, company: Ro
         assert company.events == before and background.jobs == [] and auto._running == set()  # and it asks for no other run
         assert client.post(f"{BASE}/locate", json={"document_id": "WB-1"}).status_code == 422
         assert company.events == before and shown(client)["activity.total"]["suggestion"]["value"] == 1000
+
+
+def test_a_total_the_new_read_gives_elsewhere_can_be_accepted_again(act_as, company: Rows,  # noqa: ANN001, F811
+                                                                    background: Background) -> None:
+    """A total that stopped counting shows as a suggestion, so Accept takes it: the old decision does not refuse it."""
+
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        client.get(RECALCULATION)
+        background.run()
+        body = {"line_key": GAS_KC, "action": "accept"}
+        assert client.post(f"{BASE}/values/activity.total", json=body).status_code == 200
+        decided = next(e for e in company.events if e["target_id"] == "activity.total")
+        for part in ("decision", "suggestion"):  # as it was taken: another cell, another figure
+            decided["record"][part].update({"value": 505.0})
+        decided["record"]["decision"]["cell"] = "Z99"
+        decided["record"]["suggestion"]["source"]["cell"] = "Z99"
+        assert shown(client)["activity.total"]["status"] == "suggested"
+        again = client.post(f"{BASE}/values/activity.total", json=body)
+        assert again.status_code == 200, again.text
+        assert shown(client)["activity.total"]["status"] == "accepted"
