@@ -276,3 +276,19 @@ def test_a_figure_entered_in_therms_on_the_panel_is_kept_in_mmbtu(page: MemoryDr
             make({k: v for k, v in line["trace"].items() if k != "as_printed"})  # a line not shown in therms refuses them
 
 
+
+
+def test_a_read_again_that_finds_the_printed_total_keeps_the_accept(page: MemoryDriver, tmp_path: Any) -> None:
+    """A document accepted before this was built, and read again after: the same figures, now with the total's place."""
+
+    parsed = sheet([HEAD, *ROWS, ["Total", None, 4010, 202]], tmp_path)
+    answer_of(page, parsed)
+    stored = page.store.results[DOC][0]
+    new = [dict(i) for i in stored["items"]]
+    stored["items"] = [{**i, "source_reference": {k: v for k, v in i["source_reference"].items() if k not in ("printed_total", "gas_volumes")}} for i in new]
+    assert page.show()["printed_total"] is None and page.accept()[0] == 200
+    lines = page.lines()
+    stored["items"] = new
+    answer = page.show()
+    assert answer["accepted"] is not None and answer["printed_total"]["matches"] is True
+    assert page.lines() == lines
