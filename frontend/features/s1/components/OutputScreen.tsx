@@ -142,7 +142,7 @@ export function OutputScreen({
           <MetaItem label="Reporting period" value={period} />
           <MetaItem label="Regulation" value={engagement?.regulation || NOT_SET} />
           <MetaItem label="Assurance level" value={engagement?.assuranceLevel || NOT_SET} />
-          <MetaItem label="Boundary approach" value={live.boundaryApproach || NOT_SET} />
+          <MetaItem label="Organizational boundary approach" value={live.boundaryApproach || NOT_SET} />
           <MetaItem label="Methodology" value={engagement?.methodology || "GHG Protocol Corporate Standard"} />
           {live.efSourceRows?.length ? (
             live.efSourceRows.map((row) => <MetaItem key={row.label} label={row.label} value={row.value} />)

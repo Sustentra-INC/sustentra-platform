@@ -9,6 +9,15 @@ No migration, no AI call, no calculation change.
 - `settings.facilityShares` keeps the Accept before it under `previous`, which Undo accept restores.
 - New audit event `methodology_box_accept_undone`.
 
+## A site at 0 no longer empties its line (28 Dec 2026)
+
+No migration, no new route, field or wording.
+
+- A calculation line that holds several sites' bills, or several units of one fuel, showed no figure as soon as **one** of them netted to 0 (one bill of 0 kWh emptied a company's Scope 2). A part at exactly 0 now counts 0 and the rest of the line is counted: line, category, both Scope 2 totals, panel, export.
+- Unchanged: a line with nothing above 0, and a line with a part **below** 0 (a credit larger than its bills), show no figure (`negative_activity_total`), with the same words. Steam has one line per facility, so a facility at 0 shows no figure on its own line, as before.
+- Records that cancel to within floating-point residue (0.3 − 0.1 − 0.2) are exactly 0. A 0 MWh site on such a line asks for no grid region (it still asks where a reviewer's saved decision leaves one of its bills' total other than 0, or the line's total is decided), and a share below 100% on a 0 does not flag its category line `consolidated_share_applied`.
+- The calculation rules version is now `2026-12-28-zero-site-and-green-e`: verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.
+
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
 No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.
@@ -19,6 +28,18 @@ No migration, no new route, field or text. A record with no hand-added line unde
 ## Reviewer initials on review decisions (PRO-76, 28 Dec 2026)
 
 No migration, no new route. `GET /documents/{id}/reviews` and each `reviews` list of `GET /engagements/{id}/documents/review-state` carry a new key on every decision, `reviewer_initials` (string or null): the Engagement setup team member's initials for `reviewer_id`, else initials worked from the e-mail; null when there is no reviewer, or the decision is stored under an id that names nobody. `reviewer_id` is unchanged, and so is the workpaper.
+
+## Two sources named in one accepted row (flags 70 and 80, 28 Dec 2026)
+
+No migration or new route. **A figure can appear or change only where one accepted row names more than one source.** "EPA Hub 2025 and Green-e residual mix" now reads both: location-based on the Hub, market-based CO2 on Green-e (its CO2e total stays empty, Green-e has CO2 only). Two sources that supply the same line ("EPA Hub 2025 and eGRID2023" for electricity) wait for a pick on the line. The calculation rules version is now `2026-12-28-several-sources-and-plain-residual-mix`, so Verification sign-offs given before it read "changed since signing".
+
+## Accepted sources that cannot be read, initials on notes, and screen wording (flags 41 to 43, 65 and 67, 28 Dec 2026)
+
+No migration or new route. **No figure or count moves.**
+
+- An accepted emission factor source that is not read stays held as before. `methodology_gate` gains `unread` (`{"ef_source_s1": "…"}`, only when there is one), and that sentence replaces "Awaiting Accept …" in `messages`, each category, the lines and the workpaper: the source is not one Sustentra has, its year is unclear, or it is not clear which source is meant.
+- Comments gain `author_initials` (see `comments-and-signoff.md`).
+- Screen wording: "Organizational boundary approach"; the Evidence tree names each category's own Level 2; messages about facilities point to Methodology review, not Setup.
 
 ## Green-e is read only from the residual mix's own name (28 Dec 2026)
 

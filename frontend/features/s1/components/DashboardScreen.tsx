@@ -178,7 +178,7 @@ export function DashboardScreen({
             <span className="s1-dash__detail-value">{engagement.assuranceLevel}</span>
           </div>
           <div className="s1-dash__detail-item">
-            <span className="s1-dash__detail-label">Boundary approach</span>
+            <span className="s1-dash__detail-label">Organizational boundary approach</span>
             <span className="s1-dash__detail-value">{boundaryApproach}</span>
           </div>
         </section>
