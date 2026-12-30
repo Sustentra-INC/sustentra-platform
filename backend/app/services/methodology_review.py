@@ -258,7 +258,8 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
         {"key": "source_id", "label": "Emission factor source used", "kind": "enum",
          "allowed": list(EF_SOURCE_OFFERED), "optional": True,
          # PRO-115: the name each offered id is shown as (the catalog's name), so no screen shows the raw id.
-         "allowed_labels": {sid: emission_factor_loader.source_catalog()[sid]["name"] for sid in EF_SOURCE_OFFERED}},
+         # Named for every id a row may hold, so a retired one shows by name on the row that has it.
+         "allowed_labels": {sid: emission_factor_loader.source_catalog()[sid]["name"] for sid in EF_SOURCE_IDS}},
     ],
     "multiselect": [
         {"key": "option", "label": "Option", "kind": "text"},

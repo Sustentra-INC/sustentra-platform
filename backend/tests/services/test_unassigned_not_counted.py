@@ -300,7 +300,7 @@ def test_the_open_item_hint_matches_each_reason() -> None:
     assert _hint(moved).endswith("Place it in Supporting documents.")
     unsettled = _run(_store(("COAL", [_gas(5, fuel="unobtainium")])))
     assert _reason(unsettled) == "no_calculation_line"
-    assert _hint(unsettled).endswith("Answer the fuel or energy type question in Supporting documents.")
+    assert _hint(unsettled).endswith("Open it from Supporting documents, correct its fuel, energy or refrigerant type, and accept it.")
 
 
 def test_a_number_on_several_facilities_is_not_a_facility_missing_from_setup() -> None:

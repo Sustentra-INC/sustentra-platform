@@ -87,10 +87,21 @@ def test_five_saves_within_two_minutes_show_one_row_and_the_csv_keeps_five() -> 
     assert len(got) == 1
     assert got[0]["count"] == 5 and len(got[0]["event_ids"]) == 5
     assert got[0]["first_at"].startswith("2030-08-20T12:00:00") and got[0]["at"].startswith("2030-08-20T12:02:00")
-    assert got[0]["summary"] == "Claire Q. changed Setup (5 saves): facilities, name"
+    assert got[0]["summary"] == "Claire Q. changed Setup (5 saves): name, and the facilities in Methodology review"
     csv_text = call("GET", f"{BASE}/{eng}/activity/export.csv", "a_member").text
     rows = [r for r in csv.DictReader(io.StringIO(csv_text)) if r["event"] == "engagement_updated"]
     assert len(rows) == 5
+
+
+def test_saves_that_change_only_the_facilities_name_methodology_review() -> None:
+    eng = create()["id"]
+    ev(eng, "engagement_updated", {"fields": ["settings"], "changedKeys": ["facilities", "facilityDraft"]}, at=T0)
+    got = [i for i in items(eng) if i["event_type"] == "engagement_updated"]
+    assert got[0]["summary"] == "Claire Q. changed the facilities in Methodology review"
+    _save(eng, 1, ["settings"])
+    _save(eng, 2, ["settings"])
+    got = [i for i in items(eng) if i["event_type"] == "engagement_updated"]
+    assert [i["summary"] for i in got] == ["Claire Q. changed the facilities in Methodology review (3 saves)"]
 
 
 def test_another_persons_event_or_a_long_pause_starts_a_new_row() -> None:

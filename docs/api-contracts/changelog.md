@@ -30,6 +30,14 @@ No migration, no new route, field or wording.
 - Records that cancel to within floating-point residue (0.3 − 0.1 − 0.2) are exactly 0. A 0 MWh site on such a line asks for no grid region (it still asks where a reviewer's saved decision leaves one of its bills' total other than 0, or the line's total is decided), and a share below 100% on a 0 does not flag its category line `consolidated_share_applied`.
 - The calculation rules version is now `2026-12-28-zero-site-and-green-e`: verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.
 
+## Sources in Excel, CSV and Word files are highlighted (PRO-160, 29 Dec 2026)
+
+No migration, no new route, no AI call. **No number changes.** `GET …/methodology-review/documents/{document_id}/locations` now locates quotes in workbook, CSV, Word, text and email files too (before: always `located: false`): each item has a new `anchors` list (sheet and cell, CSV row and column, or line and words); empty for a PDF. An unlocated source that names a visible sheet and cell also has `place`. See `methodology-review.md`.
+
+## An edit takes a summary document's Accept back (PRO-163, 28 Dec 2026)
+
+No migration, no new route or field. `accepted_by_preparer` turns `null`, and each sign-off on that document reads stale (`stale_parts` `["accept"]`), once a reviewer edits or rejects one of its values, or a Methodology fact quoted from it. Accepting a value or fact as read changes nothing. `sign` with role `reviewer` is then `409 document_not_accepted` until the document is accepted again. Undoing the edit brings the earlier Accept back, as a reading that changes back does. A changed unit is an edit. An Accept given before this lapses for an edit or reject still standing that was made after it, or for one that stood when it was given and has been taken back since. `sign` with role `reviewer` on a summary document now replaces the caller's own stale sign-off (201) instead of `409 already_signed`.
+
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
 No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.

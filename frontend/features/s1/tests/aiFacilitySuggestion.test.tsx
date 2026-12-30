@@ -187,7 +187,7 @@ describe("demo backend: place on a facility", () => {
     vi.unstubAllEnvs();
   });
 
-  it("saves the reviewer's decision, logs it, and refuses a facility that is not in Setup", async () => {
+  it("saves the reviewer's decision, logs it, and refuses a facility that is not in Methodology review", async () => {
     const id = engagementConfig.engagementId;
     const tree = await demoApi<TreeData>(`/engagements/${id}/evidence-tree`);
     const first = [...tree.blocks.unassigned, ...tree.blocks.supporting.unassigned][0] ??

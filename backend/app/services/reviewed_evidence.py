@@ -710,7 +710,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
 
         exact = [f for f in facilities if same(f.get("name")) == same(name)]
         if len(exact) == 1:
-            return FacilityPlacement(exact[0], "Facility name in Setup", by="facility_name",
+            return FacilityPlacement(exact[0], "Facility name in Methodology review", by="facility_name",
                                      reason=name_matches_sentence("Facility name", exact[0].get("name")))
         return FacilityPlacement()
     found, ambiguous = match_facility_state(name, address, facilities, company)
@@ -762,7 +762,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                          f"address matches {found.get('name')}. Choose the facility.",
                     candidates=(found, named), conflict=True)
         return FacilityPlacement(
-            found, "Facility name in Setup" if by_name else "Service address in Setup",
+            found, "Facility name in Methodology review" if by_name else "Service address in Methodology review",
             by="facility_name" if by_name else "service_address",
             reason=name_matches_sentence("Facility name" if by_name else "Service address", found.get("name")))
     if ambiguous:
@@ -784,7 +784,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                                  reason=matches_sentence(by_number.kind, by_number.facility.get("name")))
     shown = " ".join(str(given[1]).split())
     return FacilityPlacement(note=f"{by_number.what} is listed on {by_number.facility.get('name')}, but this bill's "
-                                  f"{given[0]} ({shown}) is not in Setup. Choose the facility.")
+                                  f"{given[0]} ({shown}) is not in Methodology review. Choose the facility.")
 
 
 def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = False, conflict: bool = False,
@@ -906,6 +906,7 @@ class ReviewedField:
     # Display only: no calculation reads either.
     ai_check: str | None = None
     ai_alternative: dict[str, Any] | None = None
+    read_unit: str | None = None  # the unit as read: ``unit`` is the reviewer's once they have decided
     outside_record: bool = False  # the document's record leaves it out (``outside_record``): no value to review
     # The other candidates of this field when the read gave it several (Sustentra's AI read it too, ``ai_conflict``):
     # the field stands for one of them (``_one_field``), but each is a value on the review screen with its own
@@ -1909,7 +1910,7 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         ai_value = extracted if ai_pending else None
         extracted, unit = None, None
     return ReviewedField(
-        name=str(item.get("field_name")), extracted=extracted, unit=unit,
+        name=str(item.get("field_name")), extracted=extracted, unit=unit, read_unit=item.get("unit"),
         status=status, value=value, source_reference=item.get("source_reference"),
         candidate_id=None if item.get("candidate_id") is None else str(item.get("candidate_id")),
         reviewer=review.get("reviewer_id") if review else None,

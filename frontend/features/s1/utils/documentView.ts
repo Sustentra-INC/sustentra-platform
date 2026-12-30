@@ -124,7 +124,7 @@ export function placeRecord(rec: RecordFacts, facilities: FacilityOption[], comp
   const own = isCompany(name, company); // the company is no site's name
   const given = normText(address) ? (["address", address] as const) : !own && normText(name) ? (["facility name", name] as const) : null;
   if (!given) return { ...none, facility: byNumber.facility, how: byNumber.reason };
-  return { ...none, note: `${byNumber.what} is listed on ${byNumber.facility.name}, but this bill's ${given[0]} (${squash(given[1])}) is not in Setup. Choose the facility.` };
+  return { ...none, note: `${byNumber.what} is listed on ${byNumber.facility.name}, but this bill's ${given[0]} (${squash(given[1])}) is not in Methodology review. Choose the facility.` };
 }
 
 /** The record facts of a document's facts: its records, or the document-level fields standing for one record. */
