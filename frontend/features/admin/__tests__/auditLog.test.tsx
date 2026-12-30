@@ -30,6 +30,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("AuditLog (COMP-002 contract)", () => {
+  it("has no subtitle under its title", () => {
+    fetchMock.mockResolvedValue(page([EVENT], null));
+    render(<AuditLog orgId="o1" />);
+    expect(screen.getByRole("heading", { name: "Audit log" }).parentElement?.textContent).toBe("Audit log");
+  });
+
   it("shows labelled events and loads the next page with the cursor", async () => {
     fetchMock
       .mockResolvedValueOnce(page([EVENT], "CURSOR1"))

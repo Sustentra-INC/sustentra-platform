@@ -25,6 +25,7 @@ def _contact(n: int = 1, **extra: Any) -> dict:
 
 
 def test_contacts_and_team_round_trip_with_stable_ids() -> None:
+    asyncio.run(_admin("UPDATE users SET first_name = 'Dana', last_name = 'Reyes' WHERE id = $1", A_MEMBER))
     eng = create()
     sent = {"clientContacts": [_contact(1, company="Acme", title="CFO", phone="+1 555"), _contact(2)],
             "engagementTeam": [{"name": "Dana Reyes", "initials": "d.r.", "title": "Lead", "email": "Dana@V.test",
@@ -45,6 +46,40 @@ def test_contacts_and_team_round_trip_with_stable_ids() -> None:
     assert [c["id"] for c in again["clientContacts"][:2]] == [c["id"] for c in contacts]
     assert again["clientContacts"][2]["id"] not in {c["id"] for c in contacts}
     assert again["engagementTeam"][0]["id"] == team[0]["id"]
+
+
+def test_a_picked_members_name_cannot_be_typed_over() -> None:
+    """A member picked from the company's people carries their account: another name on that account would put
+    one person's initials on another's sign-off. Remove the row and pick again to change the person."""
+
+    asyncio.run(_admin("UPDATE users SET first_name = 'Dana', last_name = 'Reyes' WHERE id = $1", A_MEMBER))
+    eng = create()
+    picked = {"name": "Dana Reyes", "login": "member@acme.test", "email": "member@acme.test", "userId": str(A_MEMBER)}
+    # typed over before the first save
+    response = _patch(eng["id"], {"engagementTeam": [{**picked, "name": "Sam Poe"}]})
+    assert response.status_code == 422, response.text
+    assert response.json() == {"detail": "team_name_invalid",
+                               "entry": {"list": "engagementTeam", "index": 0, "id": None}}
+    saved = _patch(eng["id"], {"engagementTeam": [picked]}).json()["settings"]["engagementTeam"][0]
+    # typed over after it, with the account kept, dropped, or dropped together with the row's id
+    without_user = {k: v for k, v in saved.items() if k != "userId"}
+    for entry in ({**saved, "name": "Sam Poe"}, {**without_user, "name": "Sam Poe"},
+                  {k: v for k, v in {**without_user, "name": "Sam Poe"}.items() if k != "id"}):
+        response = _patch(eng["id"], {"engagementTeam": [entry]})
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "team_name_invalid"
+    # the rest of the row is still editable, and so is a typed member's name
+    typed = {"name": "Typed Person", "login": "login1"}
+    ok = _patch(eng["id"], {"engagementTeam": [{**saved, "title": "Lead", "initials": "DX"}, typed]})
+    assert ok.status_code == 200, ok.text
+    first, second = ok.json()["settings"]["engagementTeam"]
+    assert (first["name"], first["title"], first["initials"]) == ("Dana Reyes", "Lead", "DX")
+    renamed = _patch(eng["id"], {"engagementTeam": [first, {**second, "name": "Another Name"}]})
+    assert renamed.status_code == 200, renamed.text
+    # the account's own new name is taken when the person is picked again
+    asyncio.run(_admin("UPDATE users SET last_name = 'Reyes-Lee' WHERE id = $1", A_MEMBER))
+    again = _patch(eng["id"], {"engagementTeam": [{**picked, "name": "Dana Reyes-Lee"}]})
+    assert again.status_code == 200, again.text
 
 
 def test_old_client_contact_is_read_as_a_list_with_a_stable_id() -> None:
