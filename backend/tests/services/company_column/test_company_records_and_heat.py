@@ -143,3 +143,56 @@ def test_a_record_accepted_before_periods_were_read_stands_beside_its_bill() -> 
     assert paired(status="edited", kind="workbook_cell", **{**cell, "cell": january})["period"]["text"] == "Jan"  # its own cell's
     for elsewhere in ({"cell": "Z99"}, {"document_id": "WB-0"}):  # not read there: no period is made up
         assert "row_id" not in paired(kind="workbook_cell", **{**cell, **elsewhere})
+
+
+@pytest.mark.parametrize("header", [
+    "Low heating value (MMBtu/gal)", "Heat content, lower (MMBtu/gal)", "Heat content (inferior)",
+    "Heat content (MMBtu/gal, net)", "Heating value - low (MMBtu/gal)", "Inferior calorific value (MMBtu/gal)",
+    "Calorific value (net) MMBtu/gal", "NCV (MMBtu/gal)", "LCV (MMBtu/gal)", "Heat content LCV (MMBtu/gal)",
+])
+def test_every_wording_of_a_lower_heating_value(header: str) -> None:
+    found = heat(header, 0.084)
+    assert "hhv.1" not in found.found and found.found["lhv.1"].value == 0.084
+    assert panel.heat_contents({v["id"]: v for v in shown(found)}) == []
+
+
+PLAIN: list[list[object]] = [["Site", "Fuel", "Annual quantity", "Unit", "Heat content (MMBtu/gal)"],
+         ["Kansas City Plant", "Propane", 385, "gal", 0.084]]
+
+
+@pytest.mark.parametrize("note", [
+    "Heat content on an LHV basis", "All heat contents are lower heating values.", "Net calorific values used",
+    "Heat contents are on a net basis.", "All heat contents are net.", "Heat contents are LHV, not HHV.",
+])
+@pytest.mark.parametrize("place", ["above", "below", "labelled"])
+def test_a_note_on_the_sheet_says_the_heat_contents_are_lower(note: str, place: str) -> None:
+    said: list[object] = [note]
+    rows: dict[str, list[list[object]]] = {"above": [said, [], *PLAIN], "below": [*PLAIN, [], said],
+                                           "labelled": [*PLAIN, [], ["Note", *said]]}
+    found = read(rows[place]).found
+    assert "hhv.1" not in found and found["lhv.1"].value == 0.084
+
+
+@pytest.mark.parametrize("note", [
+    "Net usage is shown.", "Low sulfur diesel is used.", "Heat content of low sulfur diesel", "Net heating oil delivered",
+    "All heat contents are higher heating values.", "Gross calorific values used", "Heat contents are HHV, not LHV.",
+    "Converted from LHV to HHV.", "LCV fleet fuel is listed separately.",
+])
+def test_a_note_that_does_not_say_lower(note: str) -> None:
+    said: list[object] = [note]
+    found = read([said, [], *PLAIN]).found
+    assert "lhv.1" not in found and found["hhv.1"].value == 0.084
+
+
+@pytest.mark.parametrize("header", [
+    "Higher heating value (MMBtu/gal)", "Gross calorific value (MMBtu/gal)", "Heat content, low sulfur diesel (MMBtu/gal)",
+    "Low sulfur heating oil heat content (MMBtu/gal)",
+])
+def test_a_header_that_does_not_say_lower(header: str) -> None:
+    found = heat(header, 0.138).found
+    assert "lhv.1" not in found and found["hhv.1"].value == 0.138
+
+
+def test_a_note_on_another_sheet_says_nothing_of_this_one() -> None:
+    found = rules.locate(grid_of({"Fuel": PLAIN, "Notes": [list[object](["Net calorific values used"])]}), [LINE], 2025, YEAR).line(KEY)
+    assert "hhv.1" in found.found and "lhv.1" not in found.found

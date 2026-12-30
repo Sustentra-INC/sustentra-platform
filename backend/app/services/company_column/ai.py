@@ -174,7 +174,8 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
         unit = _factor_unit(grid, cell, value_id.partition(".")[2])
     if head == "hhv":
         kind = classify(_header_and_label(grid, cell))
-        if is_lower_heating(_header_and_label(grid, cell)) or (kind is not None and kind.lower):
+        if is_lower_heating(_header_and_label(grid, cell)) or (kind is not None and kind.lower) or \
+                located.says_lower(cell.sheet):
             return "lower_heating_value"  # never taken for a higher one
         if kind is not None and kind.name == "heat":
             unit = _rate_unit(kind, None)

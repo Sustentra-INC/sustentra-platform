@@ -214,7 +214,20 @@ _ENERGY_WORD = re.compile(r"(?<![a-z0-9])(mmbtus?|mm btus?|million btus?|kbtus?|
 _ENERGY_NAME = {"mmbtu": "MMBtu", "mm btu": "MMBtu", "million btu": "MMBtu", "kbtu": "kBtu", "thousand btu": "kBtu",
                 "mbtu": "MBtu", "btu": "Btu", "therm": "therm", "dekatherm": "Dth", "dth": "Dth", "gj": "GJ", "mj": "MJ",
                 "mwh": "MWh", "kwh": "kWh"}
-_LOWER = re.compile(r"\b(?:lhv|ncv|lower heat\w*|lower calorific|net heat\w*|net calorific|net cv)\b")
+# "low", "lower", "inferior" or "net" beside heat, heating or calorific, on either side; not "net heating oil" (a fuel),
+# "heating oil, low sulfur" or "heat content, net usage", and not an LCV that is a light commercial vehicle
+_LOW = r"(?:low|lower|inferior|net)"
+_LOWER_TERM = (
+    r"\b(?:lhv|ncv|net cv|lcv(?![\s-]*(?:fleet|vans?|vehicles?|trucks?)))\b"
+    rf"|\b{_LOW}[\s)-]+(?:heat|heating|calorific)\b(?![\s-]*(?:fuel )?oil)"
+    rf"|\b(?:heat|heating|calorific)(?:[\s-]+(?:content|value)s?)?(?:\s*\([^()]*\))?[\s,;:|(\[-]+{_LOW}\b"
+    r"(?![\s-]*(?:sul(?:f|ph)ur|usage|use|consum|quantity|volume|gallons?|therms?|amount))")
+_LOWER = re.compile(_LOWER_TERM)
+# in a note: what it rules out does not count, and "on a net basis" or "are net" says it of heat contents too
+_NOT_LOWER = re.compile(rf"\b(?:not|no|rather than|instead of)\s+(?:(?:the|a|an|on|in|as)\s+)?(?:{_LOWER_TERM})"
+                        rf"|\bfrom\s+(?:{_LOWER_TERM})(?:\s+values?)?\s+to\s+(?:hhv|higher|gross)"
+                        rf"|(?:{_LOWER_TERM})(?:\s+values?)?\s+(?:is|are|was|were)\s+not\b")
+_LOWER_SAID = re.compile(rf"\b{_LOW}[\s-]+basis\b|\b(?:are|is)\s+(?:all\s+)?{_LOW}(?=\s*(?:[.;,)]|$|values?\b))")
 _PER = re.compile(r"(?:\bper\s+|/\s*)((?:short|metric|long) tons?|(?:standard )?cubic (?:feet|foot|meters?|metres?)|cu\.? ft|"
                   r"us gal(?:lons?)?|\d[\d,.^]*|[a-z][a-z0-9]*)")
 
@@ -223,6 +236,14 @@ def is_lower_heating(text: str | None) -> bool:
     """The text says a lower (net) heating value ("LHV", "net calorific value")."""
 
     return bool(text) and _LOWER.search(norm(str(text))) is not None
+
+
+def _note_says_lower(text: str) -> bool:
+    """A note says the heat contents are lower (net) heating values."""
+
+    said = _NOT_LOWER.sub(" ", norm(text))
+    return _LOWER.search(said) is not None or \
+        (re.search(r"\b(?:heat|heating|calorific)\b", said) is not None and _LOWER_SAID.search(said) is not None)
 
 
 def _energy(text: str) -> str | None:
@@ -331,6 +352,7 @@ def classify(context: str) -> Kind | None:
         return Kind("ef", gas, numerator=numerator, per=per_unit, lower=is_lower_heating(text) or "net" in words)
     if "heat content" in text or "hhv" in words or "heating value" in text or "conversion" in words or \
             "calorific" in text or "lhv" in words or "ncv" in words or "gcv" in words or \
+            ("lcv" in words and (len(words) == 1 or _ENERGY_WORD.search(text) is not None)) or \
             re.search(r"\b(mm)?btu per\b", text):
         energy = _energy(text)
         return Kind("heat", per=_heat_per(text, energy), energy=energy,
@@ -491,12 +513,29 @@ class _Reader:
         self._shares: dict[str, list[Cell]] | None = None
         self.refused: set[tuple[str, int]] = set()  # (sheet, row): a total that has vehicles in it, or may have
         self._headers: dict[str, dict[int, int | None]] = {}
+        self._lower_sheets: dict[str, bool] = {}
         self.year: int | None = None  # the reporting year, when known
         self.skipped: set[str] = set()  # sheets of another year, a comparison, budget or plan: no line is read there
 
     def line_of(self, facility: str | None, family: str | None) -> LineRef | None:
         found = self.by.get((facility or "", family or ""), [])
         return found[0] if len(found) == 1 else None
+
+    def says_lower(self, sheet: str) -> bool:
+        """A note on the sheet puts its heat contents on a lower (net) basis: a text alone in its row, a sentence, or one
+        labelled "Note". A column's header and a short remark on a row speak for their own column and row only."""
+
+        name = self.name(sheet)
+        if name not in self._lower_sheets:
+            self._lower_sheets[name] = False
+            for view in self.views_of.get(name, [name]):
+                for row in self.grid.rows(view):
+                    cells = self.grid.row(view, row)
+                    alone = len(cells) == 1 or (len(cells) == 2 and norm(cells[0].text).startswith("note"))
+                    if any(c.number is None and (alone or about.is_sentence(c.text)) and _note_says_lower(c.text)
+                           for c in cells):
+                        self._lower_sheets[name] = True
+        return self._lower_sheets[name]
 
     # --- what a row is about ----------------------------------------------------------------------------------
     def titles(self, sheet: str, header: int) -> list[Cell]:
@@ -1544,8 +1583,11 @@ class _Decider:
     def _heat(self, got: _Collected, unit: str | None, out: LineLocated) -> None:
         line_level = [c for c in got.totals.get("heat", []) if c.cell.number is not None]
         per_record = [c for record in got.records for c in record if c.kind.name == "heat" and c.cell.number is not None]
-        lower = [c for c in (line_level or per_record) if c.kind.lower]
-        line_level, per_record = [c for c in line_level if not c.kind.lower], [c for c in per_record if not c.kind.lower]
+        def on_lower(copy: _Copy) -> bool:
+            return copy.kind.lower or self.r.says_lower(copy.cell.sheet)
+
+        lower = [c for c in (line_level or per_record) if on_lower(c)]
+        line_level, per_record = [c for c in line_level if not on_lower(c)], [c for c in per_record if not on_lower(c)]
         for n, copy in enumerate(lower, start=1):
             out.found[f"lhv.{n}"] = _found(f"lhv.{n}", copy.cell, "a lower (net) heating value",
                                            unit=_rate_unit(copy.kind, copy.unit or unit))
@@ -1933,7 +1975,7 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
         line = keyed.get(line_key)
         return line is not None and reader.refuses(line, value_id, sheet, row)
 
-    located = Located(refuses=refuses)
+    located = Located(refuses=refuses, says_lower=reader.says_lower)
     for line in lines:
         out = located.line(line.key)
         got = reader.collected.get(line.key)

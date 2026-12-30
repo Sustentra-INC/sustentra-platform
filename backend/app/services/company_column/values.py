@@ -148,6 +148,7 @@ class Located:
     read_in_part: bool = False
     # (line key, value id, sheet, row) -> the row is not this line's to read: about vehicles, or it may be
     refuses: Callable[[str, str, str, int], bool] = field(default=lambda *_: False, repr=False, compare=False)
+    says_lower: Callable[[str], bool] = field(default=lambda _: False, repr=False, compare=False)  # a note on the sheet does
     dropped: dict[str, int] = field(default_factory=dict)  # AI answers dropped by the cell check, by reason
 
     def line(self, key: str) -> LineLocated:

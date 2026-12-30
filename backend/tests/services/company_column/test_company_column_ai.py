@@ -165,3 +165,17 @@ def test_an_ai_located_factor_takes_a_unit_only_when_the_header_prints_all_of_it
     ai = AiLocator(settings=settings(), client_factory=lambda s: client, ledger=ledger)
     located = locate.locate(grid, [LINE], ai=ai, org_id=ORG, engagement_id=ENG, document_id="DOC-1")
     assert located.line(LINE.key).found["ef.CO2"].unit == unit
+
+
+@pytest.mark.parametrize("note", ["All heat contents are lower heating values.", ""])
+def test_a_note_on_the_sheet_keeps_a_heat_content_from_being_taken_for_a_higher_one(note: str) -> None:
+    grid = grids.Grid()
+    for row, cells in enumerate([["Fuel burned at the North Plant boiler house, natural gas"],
+                                 ["MMBtu each therm, roughly", "0.09"], [note]], start=1):
+        for column, text in enumerate(filter(None, cells), start=1):
+            grid.add("Notes", row, column, text)
+    ai = AiLocator(settings=settings(), client_factory=lambda s: FakeClient([answer("hhv.1", "B2", "0.09")]),
+                   ledger=FakeLedger())
+    located = locate.locate(grid, [LINE], ai=ai, org_id=ORG, document_id="D")
+    assert ("hhv.1" in located.line(LINE.key).found) is (not note)
+    assert located.dropped == ({"lower_heating_value": 1} if note else {})
