@@ -343,7 +343,8 @@ function StepView({ step, trace, onOpenDocument }: { step: TraceStep; trace: Lin
         {step.note ? <span className="s1-muted">{step.note}</span> : null}
       </summary>
       <div className="s1-cp-tstep__body">
-        {(step.blocks ?? []).map((b) => (
+        {/* Biogenic CO₂ has no row of its own (Claire: "don't do anything yet"); the trace still carries it. */}
+        {(step.blocks ?? []).filter((b) => !b.id.endsWith(".biogenic")).map((b) => (
           <BlockView key={b.id} block={b} step={step} trace={trace} onOpenDocument={onOpenDocument} />
         ))}
       </div>

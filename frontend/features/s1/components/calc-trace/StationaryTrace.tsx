@@ -897,7 +897,6 @@ function Results({ blocks, ctx, notCounted, noFactor, name, waiting }: { blocks:
       }
     >
       {gases.map((gas) => {
-        const biogenic = find(`results.gas.${gas}.biogenic`);
         return (
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
@@ -909,7 +908,6 @@ function Results({ blocks, ctx, notCounted, noFactor, name, waiting }: { blocks:
                 ))}
             </div>
             <EquationTable cols={perGas(gas)} name={`Results · ${GAS_LABEL[gas] ?? gas}`} even />
-            {biogenic ? <EquationTable cols={blockCols(waiting.has(gas) ? { ...biogenic, recomputed: undefined } : biogenic, ctx, { share: RESULT_HEADS.share })} name={biogenic.display_name ?? biogenic.label} /> : null}
           </div>
         );
       })}

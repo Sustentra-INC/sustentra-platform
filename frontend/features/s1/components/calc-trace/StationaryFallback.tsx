@@ -77,7 +77,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
     const sub = GAS_LABEL[gas];
     // The worked part of a line is not compared with the company's whole figure.
     const difference = g && !line.failed_runs?.length ? differenceText(g.difference_to_company_t, g.co2e_t, FIXED) : null;
-    return [
+    const cols: Col[] = [
       { key: "activity", head: "Activity data (unit converted)", company: val(c, (x) => `${qty(x.activity.value)} ${x.activity.unit}`), recomputed: val(g, (x) => `${qty(x.activity.value)} ${x.activity.unit}`), op: "×" },
       { key: "ef", head: "Emission factor", company: val(c, factor), recomputed: val(g, factor), op: "×" },
       { key: "conv", head: "Unit conversion", company: val(c, stepThree), recomputed: val(g, stepThree), op: "=" },
@@ -98,6 +98,8 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
         result: true,
       },
     ];
+    // Biogenic CO₂ stops at its mass, as in the working: it has no GWP and counts 0.
+    return g?.biogenic ? cols.slice(0, 4).map((col) => (col.key === "mass" ? { ...col, op: undefined } : col)) : cols;
   };
   const perResult = (gas: CalcGas): Col[] => [
     { key: "mass", head: RESULT_HEADS.mass, company: mass(company?.results.mass_t[gas], line.results?.mass_t[gas]), recomputed: mass(line.results?.mass_t[gas], company?.results.mass_t[gas]) },

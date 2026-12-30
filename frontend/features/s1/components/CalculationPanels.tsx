@@ -646,7 +646,6 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
           </thead>
           <tbody>
             {GASES.map((gas) => row(`${GAS_LABEL[gas]} mass (t)`, (r) => r.mass_t[gas]))}
-            {line.results.biogenic_co2_t !== 0 ? row("Biogenic CO₂ (t), reported separately", (r) => r.biogenic_co2_t) : null}
             {GASES.map((gas) => row(`${GAS_LABEL[gas]} as CO₂e (t)`, (r) => r.gas_co2e_t[gas]))}
             {row("CO₂e, sum of gases (t)", (r) => r.sum_co2e_t)}
             <tr>

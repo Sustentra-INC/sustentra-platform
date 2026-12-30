@@ -375,10 +375,22 @@ describe("Results (PRO-112)", () => {
     expect(recomputed).toEqual(["Recomputed", "—", "+", "—", "+", "—", "=", "—"]);
   });
 
-  it("shows no company figure on a line the company reported nothing for, and biogenic CO₂ apart", async () => {
+  it("shows no company figure on a line the company reported nothing for, and no biogenic CO₂ row", async () => {
     await open(traceOf("wood"));
     expect(grid("Results · CO₂")[1]).toEqual(["Company", "—", "—", "×", "—", "=", "—", "", "—"]);
-    expect(grid("Biogenic CO₂ (mt) (share-adjusted)")[2]).toEqual(["Recomputed", "1,640 mt", "×", "50%", "=", "820 mt"]);
+    expect(screen.getByRole("region", { name: "Results" }).textContent).not.toMatch(/biogenic (CO₂|mass)/i);
+    // The CO₂ still counts 0: its Step 3 stops at the mass, and the Total is CH₄ and N₂O.
+    expect(grid("Step 3 · CO₂")[0].at(-1)).toBe("Mass (mt)");
+    expect(grid("Results · CO₂")[2].at(-1)).toBe("0.00 mtCO₂e");
+    expect(grid(/^Total mtCO₂e of/)[2].filter((c) => c?.includes("mtCO₂e"))).toEqual(["0.00 mtCO₂e", "1.76 mtCO₂e", "8.35 mtCO₂e", "10.11 mtCO₂e"]);
+  });
+
+  it("gives biogenic CO₂ no GWP and no CO₂e on the summary either, as the working does", () => {
+    const line = lineOf("credit");
+    Object.assign(line.step3!.gases.find((g) => g.gas === "CO2")!, { biogenic: true, co2e_t: 0 });
+    render(<StationaryFallback line={line} extras={extras()} />);
+    expect(grid("Step 3 · CO₂")[0].at(-1)).toBe("Mass (mt)");
+    expect(grid("Step 3 · CH₄")[0].at(-1)).toBe("CH₄ (mtCO₂e)");
   });
 
   it("keeps the notes left on the old Gases added box reachable, and shows no button without any", async () => {
