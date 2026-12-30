@@ -3755,14 +3755,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-supp__leg-item--review::before   { background: var(--dot-warning); }
 .s1-et-supp__leg-item--blocked::before  { background: var(--dot-danger); }
 /* Column header row */
-.s1-et-supp__cols {
-  display: grid; grid-template-columns: minmax(0, 1fr) var(--et-col-docs) var(--et-col-bar) var(--et-col-pct) var(--et-col-act);
-  align-items: center; gap: var(--sp-3); padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-4);
-  background: var(--sf-sunken); border-top: var(--border-hairline);
-  font-size: var(--text-xs); font-weight: var(--weight-strong); color: var(--ink-3);
-  text-transform: uppercase; letter-spacing: 0.06em;
-}
-.s1-et-supp__col-pct { text-align: right; }
 /* Data-point review button: indigo tint icon button (--sp-6 wide/tall) */
 /* Line document rows: 3-col grid inside supporting tree */
 .s1-et-doc-tag {
@@ -4731,7 +4723,6 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-et-supp > .s1-et-nofac { padding-inline-start: var(--sp-4); }
 @media (max-width: 64rem) {
   .s1-et-supp .s1-et-head { grid-template-columns: 1fr auto auto; }
-  .s1-et-supp__cols { display: none; }
 }
 /* The page tabs and the tree's toolbar share one row; the toolbar wraps before it can widen the page. */
 .s1-ws { grid-template-columns: auto minmax(0, 1fr); }

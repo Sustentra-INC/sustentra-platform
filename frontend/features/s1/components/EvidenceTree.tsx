@@ -987,13 +987,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               <span className="s1-et-supp__leg-item s1-et-supp__leg-item--blocked">Blocked</span>
             </div>
           </div>
-          <div className="s1-et-supp__cols" aria-hidden>
-            <span>Data point</span>
-            <span>Documents</span>
-            <span />
-            <span className="s1-et-supp__col-pct">Accepted</span>
-            <span />
-          </div>
           {tree.facilities.length === 0 ? (
             <p className="s1-et-none s1-et-nofac">
               Upload the company&apos;s facility list, then accept it on Methodology review.{" "}
