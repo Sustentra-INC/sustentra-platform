@@ -290,8 +290,8 @@ def test_the_open_item_hint_matches_each_reason() -> None:
     from backend.tests.services.test_recalculation_lines import GROUP_OFF, GROUP_ROAD, _mobile_store
 
     # two records, so the hint is plural
-    assert _hint(_run(_store(("X", [NOWHERE, NOWHERE])))).endswith("Add them in Setup.")
-    assert _hint(_run(_store(("X", [NOWHERE])))).endswith("Add it in Setup.")
+    assert _hint(_run(_store(("X", [NOWHERE, NOWHERE])))).endswith("Add them in Methodology review.")
+    assert _hint(_run(_store(("X", [NOWHERE])))).endswith("Add it in Methodology review.")
     shared = _service(_mobile_store()).recalculate(
         _engagement_with(recalculation={"vehicle_groups": [GROUP_ROAD, GROUP_OFF]}), _own)
     assert _hint(shared).endswith("Place them in Supporting documents.")
@@ -309,7 +309,7 @@ def test_a_number_on_several_facilities_is_not_a_facility_missing_from_setup() -
     result = _run(_store(("D", [bill])), facilities=both)
     assert _reason(result) == "identifier_on_several_facilities"
     assert _hint(result).endswith(
-        "Choose the facility in Supporting documents (its account or meter number is on more than one facility in Setup).")
+        "Choose the facility in Supporting documents (its account or meter number is on more than one facility in Methodology review).")
     # the same number on one facility only places the bill: counted, nothing left out
     one = _run(_store(("D", [bill])), facilities=[{**KC, "accountNumbers": ["4417 2290 31"]}, STL])
     assert one["uncounted_values"]["accepted_records"] == 0
