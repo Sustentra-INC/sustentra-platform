@@ -17,7 +17,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 import { api } from "../../../lib/api";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
 
-/** PRO-45 (Claire, 17 Dec): an accepted box says "Accepted" in the done colour; an edit in it switches both back. */
+/** PRO-45 (Claire, 17 Dec): an accepted box is in the done colour; an edit in it switches it back. PRO-159: its button is "Undo accept". */
 
 const by = { name: "M. Osei", login: "mosei" };
 const at = "2026-12-17T10:00:00Z";
@@ -44,7 +44,7 @@ function page(lines: Record<string, Line>) {
 
 const BOX = "Base year and recalculation";
 const card = (label = BOX) => screen.getByRole("region", { name: label });
-const shows = (word: "Accept" | "Accepted", label = BOX) => within(card(label)).findByRole("button", { name: `${word}: ${label}` });
+const shows = (word: "Accept" | "Undo accept", label = BOX) => within(card(label)).findByRole("button", { name: `${word}: ${label}` });
 
 async function open(data: unknown, label = BOX) {
   mock.data = data;
@@ -56,16 +56,16 @@ beforeEach(() => vi.mocked(api).mockClear());
 afterEach(cleanup);
 
 describe("an accepted Methodology box (PRO-45)", () => {
-  it("reads Accepted after Accept, switches back on an edit, and reads Accepted again after the next Accept", async () => {
+  it("reads Undo accept after Accept, switches back on an edit, and again after the next Accept", async () => {
     await open(page({ "base_year:year": { suggestion: suggestion(2019) }, "base_year:policy": { suggestion: suggestion("Five percent") } }));
     expect(await shows("Accept")).toBeEnabled();
     expect(card()).not.toHaveClass("is-accepted");
 
     mock.after = page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": { decision: accepted("Five percent") } });
     fireEvent.click(await shows("Accept"));
-    const done = await shows("Accepted");
-    expect(done).toBeDisabled();
-    expect(done).toHaveTextContent(/^Accepted$/);
+    const done = await shows("Undo accept");
+    expect(done).toBeEnabled();
+    expect(done).toHaveTextContent(/^Undo accept$/);
     expect(card()).toHaveClass("is-accepted");
 
     mock.after = page({ "base_year:year": { decision: edited(2020) }, "base_year:policy": { decision: accepted("Five percent") } });
@@ -81,9 +81,19 @@ describe("an accepted Methodology box (PRO-45)", () => {
 
     mock.after = page({ "base_year:year": { decision: accepted(2020, true) }, "base_year:policy": { decision: accepted("Five percent") } });
     fireEvent.click(again);
-    expect(await shows("Accepted")).toBeDisabled();
+    expect(await shows("Undo accept")).toBeEnabled();
     expect(card()).toHaveClass("is-accepted");
     expect(within(card()).getByText("Edited")).toBeInTheDocument();
+  });
+
+  it("Undo accept sends the box as this page read it, and the box is back on Accept", async () => {
+    const data = page({ "base_year:year": { decision: accepted(2019) } });
+    await open({ ...data, boxes: [{ ...data.boxes[0], version: "v-1" }] });
+    mock.after = page({ "base_year:year": { suggestion: suggestion(2019) } });
+    fireEvent.click(await shows("Undo accept"));
+    expect(await shows("Accept")).toBeEnabled();
+    expect(api).toHaveBeenCalledWith("/engagements/e1/methodology-review/boxes/base_year/undo-accept", { method: "POST", body: { version: "v-1" } });
+    expect(card()).not.toHaveClass("is-accepted");
   });
 
   it("is not accepted while an issue is open, even on an accepted line", async () => {
@@ -101,7 +111,7 @@ describe("an accepted Methodology box (PRO-45)", () => {
 
   it("ignores a line with no value, and a box with no value at all stays on Accept", async () => {
     await open(page({ "base_year:year": { decision: accepted(2019) }, "base_year:policy": {} }));
-    expect(await shows("Accepted")).toBeDisabled();
+    expect(await shows("Undo accept")).toBeEnabled();
     cleanup();
     await open(page({ "base_year:year": {}, "base_year:policy": {} }));
     expect(await shows("Accept")).toBeEnabled();

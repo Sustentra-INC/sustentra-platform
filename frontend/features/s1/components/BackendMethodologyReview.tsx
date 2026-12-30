@@ -11,6 +11,7 @@ import { userFacingApiError } from "../api/s1Backend";
 import {
   acceptBox,
   boxAccepted,
+  undoAcceptBox,
   addRow,
   getBoxHistory,
   skippedOfError,
@@ -52,7 +53,7 @@ import { AiExplainPopover } from "./AiExplainPopover";
 import { SHOW_METHODOLOGY_BIOGENIC } from "../constants/features";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
-import { FacilitiesEditor } from "./FacilitiesEditor";
+import { FacilitiesEditor, shownFacilities } from "./FacilitiesEditor";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
@@ -1314,18 +1315,58 @@ export function BackendMethodologyReview({
     }
   }
 
+  // The Organizational boundary box holds the facility list, so any change of the list (a row added, changed or removed)
+  // clears the box's accept, and the box's Accept covers the list too.
+  const listed = (facilities && shownFacilities(facilities.engagement, data?.facilityList)) || [];
+  const listWaits =
+    listed.length > 0 &&
+    !!data?.facilityShares &&
+    (data.facilityList?.state === "pending" ||
+      data.facilityShares.state !== "accepted" ||
+      facilities?.save?.state === "saving" ||
+      facilities?.save?.state === "error" ||
+      listed.some((f) => !String(f?.name ?? "").trim()));
+
+  // A line that was accepted or rejected before is not news when the box is accepted again (28 Dec): only why a line
+  // that still waits was left is said under it.
+  const stillWaiting = (skipped: BoxSkipped[]) => skipped.filter((s) => s.code !== "already_decided");
+
   /** Accept every pending field of one box, and every edited field waiting for Accept. A refusal (nothing to accept, someone else saving) shows its sentence in the box. */
   async function acceptWholeBox(box: MethodologyBox) {
     setBusy(true);
     setNotice(null);
     setBoxResults({});
+    const withList = box.box === "boundary" && listed.length > 0 ? facilities : undefined;
     try {
-      const answer = await acceptBox(engagementId, box.box);
+      // What is accepted is what this page shows and the server has.
+      if (withList && !((await withList.settle?.()) ?? true)) throw new Error("Your facility changes aren't saved, so the list was not accepted.");
+      const answer = await acceptBox(engagementId, box.box, withList ? { signature: data?.facilityList?.signature ?? "", facilities: listed } : undefined);
+      if (answer.facilities) withList?.onAccepted?.(answer.facilities);
       await load();
-      setBoxResults({ [box.box]: { message: null, skipped: answer.skipped } });
+      setBoxResults({ [box.box]: { message: answer.listRefused ?? null, skipped: stillWaiting(answer.skipped) } });
+    } catch (error) {
+      if (withList) withList.onRefused?.();
+      if (!onError?.(error)) {
+        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: stillWaiting(skippedOfError(error)) } });
+        await load();
+      }
+    } finally {
+      setBusy(false);
+      signOffs?.refresh();
+    }
+  }
+
+  /** "Undo accept" on a whole box. */
+  async function undoWholeBox(box: MethodologyBox) {
+    setBusy(true);
+    setNotice(null);
+    setBoxResults({});
+    try {
+      await undoAcceptBox(engagementId, box.box, box.version ?? "");
+      await load();
     } catch (error) {
       if (!onError?.(error)) {
-        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: skippedOfError(error) } });
+        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: [] } });
         await load();
       }
     } finally {
@@ -1590,7 +1631,7 @@ export function BackendMethodologyReview({
         const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
         const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
         // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
-        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
+        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId))) && !(box.box === "boundary" && listWaits);
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
         const sources = defs.filter((d) => d.kind !== "entity").flatMap((d) => {
           const r = records.get(d.fieldId);
@@ -1672,8 +1713,8 @@ export function BackendMethodologyReview({
                 <button type="button" className="s1-button s1-button--compact" aria-expanded={historyOpen} aria-label={`History: ${box.label}`} onClick={() => setHistoryOf(historyOpen ? null : box.box)}>
                   History
                 </button>
-                <button type="button" className="s1-button s1-button--compact" disabled={busy || accepted || issueLines.length > 0} title={issueNote} aria-label={`${accepted ? "Accepted" : "Accept"}: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
-                  {accepted ? "Accepted" : "Accept"}
+                <button type="button" className="s1-button s1-button--compact" disabled={busy || (!accepted && issueLines.length > 0)} title={accepted ? undefined : issueNote} aria-label={`${accepted ? "Undo accept" : "Accept"}: ${box.label}`} onClick={() => void (accepted ? undoWholeBox(box) : acceptWholeBox(box))}>
+                  {accepted ? "Undo accept" : "Accept"}
                 </button>
               </span>
             </div>

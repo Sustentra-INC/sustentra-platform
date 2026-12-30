@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-29: Undo accept on a Methodology box (PRO-159)
+
+No migration, no AI call, no calculation change.
+
+- New `POST .../methodology-review/boxes/{box}/undo-accept` `{ version }`; `GET .../methodology-review` adds `boxes[].version`.
+- `POST .../boxes/boundary/accept` takes an optional `{ signature, facilities }` and then accepts the facility list too; the response adds `facility_shares` and `list_refused`.
+- `settings.facilityShares` keeps the Accept before it under `previous`, which Undo accept restores.
+- New audit event `methodology_box_accept_undone`.
+
 ## Reviewer initials on review decisions (PRO-76, 28 Dec 2026)
 
 No migration, no new route. `GET /documents/{id}/reviews` and each `reviews` list of `GET /engagements/{id}/documents/review-state` carry a new key on every decision, `reviewer_initials` (string or null): the Engagement setup team member's initials for `reviewer_id`, else initials worked from the e-mail; null when there is no reviewer, or the decision is stored under an id that names nobody. `reviewer_id` is unchanged, and so is the workpaper.

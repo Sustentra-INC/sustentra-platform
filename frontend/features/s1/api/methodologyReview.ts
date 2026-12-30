@@ -256,6 +256,8 @@ export interface MethodologyBox {
   notesKey: string;
   /** The `source.fieldKey` of a client request on the whole box (`box:<id>`). */
   requestKey: string;
+  /** The box's decisions as this page read them: Undo accept is refused when they have moved since. */
+  version?: string;
 }
 
 /** Notes filed under a section that is no longer a box (the old combined Scope 2): counts only. */
@@ -351,7 +353,7 @@ type WireRecord = { field_id: string; user_added?: boolean; display_state?: stri
   MethodologyRecord,
   "fieldId" | "userAdded" | "displayState" | "databaseName"
 >;
-type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string };
+type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string; version?: string };
 type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null; target_type?: "methodology_field"; label?: string };
 type WireDef = { field_id: string; group_label: string; allowed_labels?: CatalogField["allowedLabels"]; user_added?: boolean } & Omit<
   CatalogField,
@@ -363,7 +365,7 @@ function readRecord({ field_id, user_added, display_state, database_name, ...res
 }
 
 function readBox(b: WireBox): MethodologyBox {
-  return { box: b.box, label: b.label, fieldIds: b.field_ids, rowGroups: b.row_groups ?? [], shown: b.shown, notesKey: b.notes_key, requestKey: b.request_key };
+  return { box: b.box, label: b.label, fieldIds: b.field_ids, rowGroups: b.row_groups ?? [], shown: b.shown, notesKey: b.notes_key, requestKey: b.request_key, version: b.version };
 }
 
 function readDef({ field_id, group_label, allowed_labels, user_added, ...rest }: WireDef): CatalogField {
@@ -408,14 +410,9 @@ export interface AcceptedFacilities {
   updatedAt?: string;
 }
 
-/** The one Accept for the whole facility list, as the page shows it. A suggested one takes over the facility list (the
- *  answer's `facilities`). A 409 (no approach accepted, a share missing, the server's list is another) throws an ApiError
- *  with the server's sentence. */
-export async function acceptFacilityShares(
-  engagementId: string,
-  shown: { signature: string; facilities: FacilityOption[] }
-): Promise<FacilityShares & AcceptedFacilities> {
-  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; recalculation?: RecalculationSettings; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
+type WireAcceptedShares = WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; recalculation?: RecalculationSettings; facilities_rev?: string; updated_at?: string };
+
+function readAcceptedShares(wire: WireAcceptedShares): FacilityShares & AcceptedFacilities {
   return {
     ...readFacilityShares(wire),
     ...(wire.facilities ? { facilities: wire.facilities } : {}),
@@ -424,6 +421,16 @@ export async function acceptFacilityShares(
     rev: wire.facilities_rev,
     updatedAt: wire.updated_at,
   };
+}
+
+/** The one Accept for the whole facility list, as the page shows it. A suggested one takes over the facility list (the
+ *  answer's `facilities`). A 409 (no approach accepted, a share missing, the server's list is another) throws an ApiError
+ *  with the server's sentence. */
+export async function acceptFacilityShares(
+  engagementId: string,
+  shown: { signature: string; facilities: FacilityOption[] }
+): Promise<FacilityShares & AcceptedFacilities> {
+  return readAcceptedShares(await api<WireAcceptedShares>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown }));
 }
 
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */
@@ -533,6 +540,10 @@ export interface BoxAcceptResult {
   label: string;
   accepted: string[];
   skipped: BoxSkipped[];
+  /** The facility list's Accept, when the Organizational boundary box's Accept made it too. */
+  facilities?: (FacilityShares & AcceptedFacilities) | null;
+  /** Why the list was not accepted with the box's fields. */
+  listRefused?: string | null;
 }
 
 type WireSkipped = { field_id: string; label: string; code: string; reason: string };
@@ -542,9 +553,19 @@ export const readSkipped = (items: unknown): BoxSkipped[] =>
 
 /** Accept every pending field of a box that has something to accept. A 409 (nothing to accept, the box is hidden, someone else is saving)
  *  throws an ApiError whose message is the server's sentence; its `body.detail.skipped` says what was left. */
-export async function acceptBox(engagementId: string, box: string): Promise<BoxAcceptResult> {
-  const wire = await api<{ box: string; label: string; accepted: string[]; skipped: WireSkipped[] }>(`${base(engagementId)}/boxes/${encodeURIComponent(box)}/accept`, { method: "POST", body: {} });
-  return { box: wire.box, label: wire.label, accepted: wire.accepted ?? [], skipped: readSkipped(wire.skipped) };
+export async function acceptBox(engagementId: string, box: string, shown?: { signature: string; facilities: FacilityOption[] }): Promise<BoxAcceptResult> {
+  const wire = await api<{ box: string; label: string; accepted: string[]; skipped: WireSkipped[]; facility_shares?: WireAcceptedShares | null; list_refused?: string | null }>(`${base(engagementId)}/boxes/${encodeURIComponent(box)}/accept`, { method: "POST", body: shown ?? {} });
+  return {
+    box: wire.box, label: wire.label, accepted: wire.accepted ?? [], skipped: readSkipped(wire.skipped),
+    facilities: wire.facility_shares ? readAcceptedShares(wire.facility_shares) : null,
+    listRefused: wire.list_refused ?? null,
+  };
+}
+
+/** "Undo accept" on a whole box: every field of its latest Accept goes back to what it was just before it, values kept.
+ *  A 409 (somebody changed the box since `version` was read) throws an ApiError with the server's sentence. */
+export async function undoAcceptBox(engagementId: string, box: string, version: string): Promise<void> {
+  await api(`${base(engagementId)}/boxes/${encodeURIComponent(box)}/undo-accept`, { method: "POST", body: { version } });
 }
 
 /** The skipped list a 409 carries in `detail`. */
