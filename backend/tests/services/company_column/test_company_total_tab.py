@@ -127,7 +127,9 @@ def counts(events: list[dict[str, Any]]) -> Any:
 
 def test_a_total_the_workbook_no_longer_supports_stops_counting() -> None:
     decided = move()
-    events = [located_event({"activity.total": RIGHT}, seq=2), decided]
+    read = located_event({"activity.total": RIGHT}, seq=2)
+    read["record"]["refused"] = ["Vehicles!6"]  # as a read of a vehicles tab stores its rows
+    events = [read, decided]
     value = shown(events)
     assert (value["status"], value["value"], value["suggestion"]["value"]) == ("suggested", None, 210.0)
     assert counts(events) is None
@@ -142,8 +144,9 @@ def test_a_total_the_workbook_no_longer_supports_stops_counting() -> None:
 @pytest.mark.parametrize("value_id", ["total", "sum_co2e"])
 def test_the_same_for_the_companys_emissions_total(value_id: str) -> None:
     was = cell("Vehicles", "L6", 5.1, value_id, "t CO2e")
-    events = [located_event({value_id: cell("Generators", "L5", 2.9, value_id, "t CO2e")}, seq=2),
-              move(value_id, was=was)]
+    read = located_event({value_id: cell("Generators", "L5", 2.9, value_id, "t CO2e")}, seq=2)
+    read["record"]["refused"] = ["Vehicles!6"]
+    events = [read, move(value_id, was=was)]
     assert shown(events, value_id)["status"] == "suggested"
 
 

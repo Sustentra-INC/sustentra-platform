@@ -262,6 +262,8 @@ def test_a_total_the_new_read_gives_elsewhere_can_be_accepted_again(act_as, comp
             decided["record"][part].update({"value": 505.0})
         decided["record"]["decision"]["cell"] = "Z99"
         decided["record"]["suggestion"]["source"]["cell"] = "Z99"
+        read = next(e for e in company.events if e["target_id"] == "located" and e["line_key"] == GAS_KC)
+        read["record"]["refused"] = [f"{decided['record']['suggestion']['source']['sheet']}!99"]  # a vehicles' row
         assert shown(client)["activity.total"]["status"] == "suggested"
         again = client.post(f"{BASE}/values/activity.total", json=body)
         assert again.status_code == 200, again.text

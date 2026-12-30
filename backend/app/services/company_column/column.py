@@ -495,8 +495,8 @@ def _document_reads(events: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str]
 def _no_longer_read(value_id: str, record: Mapping[str, Any],
                     reads: Mapping[tuple[str, str], Mapping[str, Any]], line_key: str) -> bool:
     """A line total a reviewer took as suggested (not one they typed, or a cell they picked) that this reader, on the
-    same workbook, now gives as a different figure, or whose row it now refuses (vehicles). A read that is only unsure
-    of it, or gives no unit for it, takes nothing away."""
+    same workbook, now refuses the row of (vehicles) without giving the same figure. Another figure elsewhere, or a
+    read that is only unsure or gives no unit, takes nothing away."""
 
     decision, suggestion = record.get("decision") or {}, record.get("suggestion") or {}
     cell = _cell_of(suggestion.get("source"))
@@ -508,8 +508,8 @@ def _no_longer_read(value_id: str, record: Mapping[str, Any],
     if read is None or read.get("reader") != READER:
         return False
     now = (read.get("found") or {}).get(value_id)
-    if now is not None:
-        return _another_figure(now, suggestion)
+    if now is not None and not _another_figure(now, suggestion):
+        return False
     place = parse_a1(cell[2])
     return place is not None and f"{cell[1]}!{place[0]}" in (read.get("refused") or ())
 

@@ -38,10 +38,11 @@ def stored(found: LineLocated) -> dict[str, Any]:
 
 
 def staging(value: float, sheet: str, cell: str, value_id: str = "activity.total", unit: str | None = None,
-            action: str = "accept", typed: float | None = None, typed_unit: str | None = None) -> dict[str, Any]:
+            action: str = "accept", typed: float | None = None, typed_unit: str | None = None,
+            origin: str = "rules") -> dict[str, Any]:
     """A decision as staging stored it: its read had no reader number and no refused rows."""
 
-    before = stored(LineLocated({value_id: Found(value_id, value, unit, sheet, cell, str(value), "rules", "x")}))
+    before = stored(LineLocated({value_id: Found(value_id, value, unit, sheet, cell, str(value), origin, "x")}))
     del before["reader"]
     record = column.decide(column.seeded(None, value_id, before), cv.spec(value_id, cv.LINE), action,  # type: ignore[arg-type]
                            value=typed, unit=typed_unit, read_cell=lambda *_: str(value),
@@ -71,6 +72,18 @@ def test_an_accepted_annual_total_stays_when_the_records_tab_lists_only_some_mon
     accepted = [staging(285.1, "Summary", "C2", unit="gal"), staging(2.92, "Summary", "D2", "sum_co2e", "t CO2e")]
     at = state({"Log": MONTHS, "Summary": summary("Gallons", co2e=True)}, accepted)
     assert value_of(at) == ("accepted", 285.1) and value_of(at, "sum_co2e") == ("accepted", 2.92)
+
+
+def test_an_annual_row_the_ai_found_stays_beside_a_partial_months_total() -> None:
+    head: list[object] = ["Facility", "Fuel", "Period", "Gallons", "CO2e (t)"]
+    book: dict[str, list[list[object]]] = {"Log": [
+        head, ["Company-wide", "Diesel", "Jan 2025", 100], ["Company-wide", "Diesel total", None, 100],
+        ["Company-wide", "Diesel annual", None, 285.1, 2.92]]}
+    accepted = [staging(285.1, "Log", "D4", unit="gal", origin="ai"),
+                staging(2.92, "Log", "E4", "sum_co2e", "t CO2e", origin="ai")]
+    at = state(book, accepted)
+    assert value_of(at) == ("accepted", 285.1) and value_of(at, "sum_co2e") == ("accepted", 2.92)
+    assert company_side.workbook_figures(at, ["gal"]).activity == {"quantity": 285.1, "unit": "gal"}
 
 
 def test_an_accepted_total_with_no_unit_printed_stays() -> None:

@@ -2,7 +2,7 @@
 
 ## A company total a reviewer took stays unless the workbook now says otherwise (30 Dec 2026)
 
-- An accepted total stops counting only when the latest read of its workbook gives a different figure, or its row is one about vehicles (`refused` on the located record). A typed figure is never superseded.
+- An accepted total stops counting only when the latest read of its workbook refuses its row as one about vehicles (`refused` on the located record) and does not give the same figure. Another figure read elsewhere takes nothing away. A typed figure is never superseded.
 - Where a reviewer's own figure no longer multiplies out with the workbook's on a company row, the workbook's result (or, beside a typed result, the workbook's terms) is left empty.
 
 ## A company number needs a certain unit; no new wording for lower heating values (30 Dec 2026)
@@ -23,7 +23,7 @@ No migration. **A line whose workbook heat content (a higher one) was already ac
 No migration, no new route or field. **No recomputed figure moves**; the company's side of a line can.
 
 - A line with activity records takes its totals (activity, converted activity, masses, CO2e) from their tab and table, or from a table whose activity total is what those records add up to (a year's table over monthly logs). Otherwise none is offered.
-- A total accepted as suggested, which a new read of the same workbook gives elsewhere with another figure or no longer gives, stops counting: `company_values[]` shows it `suggested` (the new figure) or `not_found`. A figure the reviewer typed, or a cell they picked, stays. The stored decision is kept.
+- A total accepted as suggested, from a row that a new read of the same workbook refuses as one about vehicles, stops counting: `company_values[]` shows it `suggested` (the new figure) or `not_found`. A figure the reviewer typed, or a cell they picked, stays. The stored decision is kept.
 - A workbook already read is read again by itself once.
 
 ## The company workbook: what a table is about is read from its structure (29 Dec 2026)
