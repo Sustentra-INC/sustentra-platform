@@ -217,24 +217,27 @@ def _years(figures: Sequence[dict[str, Any]], items: Sequence[dict[str, Any]]) -
     return frozenset(ends.get(i.get("record_index"), "") for i in figures) - {""}
 
 
-def noted(result: dict[str, Any], parser_output: dict[str, Any]) -> dict[str, Any]:
+def noted(result: dict[str, Any], parser_output: dict[str, Any], why: list[str] | None = None) -> dict[str, Any]:
     """The read's result with the printed total kept on the first figure of each column that has one. The values and
-    their order do not change."""
+    their order do not change. ``why``: given a list, it is told why a column has none."""
 
     try:
-        return _noted(result, parser_output)
+        return _noted(result, parser_output, why if why is not None else [])
     except Exception as exc:  # noqa: BLE001 - a total that cannot be found is a record as before, never a failed read
         log.warning("printed total not looked for: %s", type(exc).__name__)
+        if why is not None:
+            why.append("finder_failed")
         return result
 
 
-def _noted(result: dict[str, Any], parser_output: dict[str, Any]) -> dict[str, Any]:
+def _noted(result: dict[str, Any], parser_output: dict[str, Any], why: list[str]) -> dict[str, Any]:
     from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
 
     items = [i for i in result.get("items") or [] if isinstance(i, dict)]
     figures = {name: [i for i in items if i.get("field_name") == name and i.get("normalized_value") is not None]
                for name in FIELDS}
     if not any(len(found) > 1 for found in figures.values()):
+        why.append("no_repeated_figure")
         return result
     extractor = StationaryCombustionExtractor()
     rows = extractor._rows(parser_output)
@@ -250,14 +253,19 @@ def _noted(result: dict[str, Any], parser_output: dict[str, Any]) -> dict[str, A
     kept: dict[int, dict[str, Any]] = {}
     for found in figures.values():
         if len({i.get("record_index") for i in found}) != len(found) or len(found) < 2:
+            if found:
+                why.append("figures_not_one_a_record")
             continue
         cells = [_cell_of(i, by_block, reference_of) for i in found]
         if any(c is None for c in cells):
+            why.append("value_not_located")
             continue
         total = _find(rows, Column([c for c in cells if c is not None], _units(found, items), _years(found, items)))
         if total is not None:
             row, cell, differs = total
             kept[id(found[0])] = {"number": f"{_amount(cell.text)}", **reference_of(row, cell), **({DIFFERS: True} if differs else {})}
+        else:
+            why.append("no_total_row")
     if not kept:
         return result
     return {**result, "items": [
