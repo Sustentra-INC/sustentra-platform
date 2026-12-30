@@ -81,7 +81,8 @@ def test_the_line_offers_the_choice_calculates_on_it_and_asks_again_after_revert
         assert said and all("Choose one on the line." in m and "Awaiting Accept" not in m for m in said), said
         choice = pick(client, key)
         assert choice["label"] == "Emission factor source" and not choice.get("chosen")  # nothing pre-chosen
-        assert [o["id"] for o in choice["options"] if o["available"]] == [HUB25, HUB24]
+        assert [o["id"] for o in choice["options"] if o["available"]] == [
+            HUB25, HUB24, *(["epa_40cfr98_subpart_c"] if kind == "stationary" else [])]  # PRO-162: a stationary line's own
         posted = client.post(f"{BASE}/{key}/choices/ef_source",
                              json={"action": "choose", "option_id": HUB25, "reason": "the company's database"})
         assert posted.status_code == 200, posted.text

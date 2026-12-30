@@ -39,6 +39,7 @@ import type {
   ResultLine,
   ResultState,
   SourceRef,
+  TraceSource,
 } from "../types/verificationResults";
 import {
   buildResultBoxes,
@@ -64,6 +65,7 @@ import { NoteButton } from "./Notes";
 import { rowClick } from "../utils/rowClick";
 import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
+import { SourceBoxContext } from "./calc-trace/panelEditing";
 
 /**
  * Verification results. The four boxes (Reported vs recomputed) fill the page and fold
@@ -208,10 +210,22 @@ export function VerificationWorkspace({
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, close]);
 
-  // On narrow screens Source stacks under Calculation: bring an opened document into view.
+  // A value of a line's working fills the Source box; one opened to be edited leaves the panel as it is.
+  const { setMaximized } = panelSize;
   const sourcePane = useRef<HTMLElement | null>(null);
+  const showSource = useCallback(
+    (next: TraceSource | null) => {
+      if (next && !next.quiet) setMaximized(false);
+      setSource(next);
+      const box = sourcePane.current?.getBoundingClientRect();
+      return Boolean(box && box.height > 0 && box.top >= 0 && box.top + SOURCE_READ_HEIGHT <= window.innerHeight);
+    },
+    [setMaximized]
+  );
+
+  // On narrow screens Source stacks under Calculation: bring an opened document into view.
   useEffect(() => {
-    if (source) sourcePane.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    if (source && !(source.kind === "trace" && source.quiet)) sourcePane.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [source]);
 
   return (
@@ -251,6 +265,7 @@ export function VerificationWorkspace({
           <div className="s1-vw-panel__scroll">
           <div className="s1-vw-panel__grid">
             <section className="s1-vw-pane" aria-label="Calculation">
+              <SourceBoxContext.Provider value={showSource}>
               <CalculationPane
                 key={selected.id}
                 line={selected}
@@ -271,6 +286,7 @@ export function VerificationWorkspace({
                 head={detailHead?.(selected) ?? null}
                 readOnly={readOnly}
               />
+              </SourceBoxContext.Provider>
             </section>
             <section ref={sourcePane} className="s1-vw-pane s1-vw-pane--source" aria-label="Source">
               <h2 className="s1-vw-pane__title">Source</h2>
@@ -1264,7 +1280,11 @@ function CalculationPane({
   );
 }
 
+/** What a value's source takes of the box, in px (its title, kind, file and words): less than this on screen can't be read. */
+const SOURCE_READ_HEIGHT = 240;
+
 const SOURCE_ICON: Record<SourceRef["kind"], LucideIcon> = {
+  trace: FileText,
   workbook: FileSpreadsheet,
   records: Files,
   document: FileText,
@@ -1490,7 +1510,6 @@ export function RecordExamination({
           Save
         </button>
       </div>
-      <p className="s1-muted s1-vw-help">Saves examiner, date and time to the facility row. The Examined count on the left updates.</p>
     </div>
   );
 }

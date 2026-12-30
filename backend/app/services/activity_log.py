@@ -34,7 +34,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.services import audit_query
+from backend.app.services import audit_query, ef_source, line_gwp
 from backend.app.services import methodology_review as methodology_rules
 from backend.app.services import workpaper_item_service
 
@@ -671,6 +671,18 @@ def _keys(meta: Mapping[str, Any], *, without: frozenset[str] = frozenset()) -> 
     return ", ".join(names[:8]) + (" and more" if len(names) > 8 else "")
 
 
+def _picked(meta: Mapping[str, Any]) -> str | None:
+    """The emission factor source or GWP set picked for a line, by name. None for another choice, for a line put back on
+    Methodology review's, and for an event written before the option was kept with it."""
+
+    option, choice = meta.get("option"), meta.get("id")
+    if choice == line_gwp.CHOICE_ID:
+        return line_gwp.label_of(option) if option in line_gwp.OPTIONS else None
+    if choice == ef_source.CHOICE_ID:
+        return ef_source.label_of(option) if option in ef_source.LINE_SOURCE_IDS else None
+    return None
+
+
 def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, automatic: bool) -> str:
     """The sentence for one event. ``a`` is the actor as it reads in a sentence. Only whitelisted keys are used."""
 
@@ -760,7 +772,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} accepted the facility shares"
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
-            return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"
+            line = _line(ctx, meta.get("line_key"))
+            picked = _picked(meta) if meta.get("action") == "choose" else None
+            return f"{a} {verb} {line}" + (f": {picked}" if picked else "")
         case "company_workbook_located":
             return f"{a} asked {AI} to find the company's values in its workbook"
         case "company_value_decision":

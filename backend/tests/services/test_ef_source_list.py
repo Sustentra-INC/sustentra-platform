@@ -245,7 +245,8 @@ def test_an_engagement_on_retired_hub_2024_keeps_its_hub_2024_numbers() -> None:
 def test_the_response_lists_sources_with_a_deprecated_year_that_prints_cleanly() -> None:
     response = _recalculate(None)  # the fixture's accepted Hub 2025
     options = response["ef_sources"]["options"]
-    assert options == [{"id": HUB25, "label": NAMES[HUB25], "edition": "2025"}]  # never "": the client prints (edition)
+    assert options[0] == {"id": HUB25, "label": NAMES[HUB25], "edition": "2025"}  # never "": the client prints (edition)
+    assert [o["id"] for o in options] == [HUB25, HUB24, CFR]  # PRO-162: and what a stationary line can be moved to
     assert all(o["edition"] for o in options)
 
 

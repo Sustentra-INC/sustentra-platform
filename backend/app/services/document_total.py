@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from typing import Any
 
@@ -44,11 +44,14 @@ from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DOCUMENT_TOTAL,
     MOBILE,
+    PLACEMENT_FIELDS,
     RETRACTED,
     REVIEWED,
     DocumentPlaces,
     Resolution,
     ReviewedRecord,
+    _norm_text,
+    _row_site,
     group_reviewed_records,
     items_with_added,
     record_identity,
@@ -401,7 +404,9 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
         if total is None or total.built_from != built_from(canonical_type_id, items, reviews):
             return Counted(records)
         parts = group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
-        return _with_total(document, canonical_type_id, records, parts, total, with_history, held)
+        out = _with_total(document, canonical_type_id, records, parts, total, with_history, held)
+        _apply_typed_lines(canonical_type_id, out.records[0], total.record, placing)
+        return out
     merged = items_with_added(items, reviews)
     standing: dict[Any, set[str]] = {}
     for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
@@ -416,7 +421,64 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
             if taken <= ids:
                 one.record_index = index
                 holding[index] = one
+    _place_by_typed_lines(canonical_type_id, records, accepts, merged, reviews, placing)
     return Counted(records, holding.get(rec.record_index_of(items)), accepts=list(holding.values()))
+
+
+def _place_by_typed_lines(canonical_type_id: str, records: list[ReviewedRecord], accepts: list[Accept],
+                          merged: list[dict[str, Any]], reviews: list[dict[str, Any]], placing: Placing) -> None:
+    """What the typed facility lines of each record's Accept say, on the record its decisions stand on now (a re-read
+    can renumber the records). The latest such Accept counts, also when another of its values was decided again since;
+    a facility decided on the record after it is the later word, and the lines say nothing."""
+
+    standing: dict[Any, set[str]] = {}
+    facility: dict[Any, set[str]] = {}
+    for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
+        if resolved.decision is None:
+            continue
+        decided = str(resolved.decision["review_decision_id"])
+        standing.setdefault(item.get("record_index"), set()).add(decided)
+        if item.get("field_name") == "facility_name":
+            facility.setdefault(item.get("record_index"), set()).add(decided)
+    latest: dict[Any, Accept] = {}
+    for one in accepts:  # oldest first
+        if one.total:
+            continue
+        taken = {str(d["review_decision_id"]) for d in one.values}
+        for index, ids in standing.items():
+            if taken & ids:
+                latest[index] = one
+    for record in records:
+        found = latest.get(record.record_index)
+        if found is None:
+            continue
+        taken = {str(d["review_decision_id"]) for d in found.values}
+        if facility.get(record.record_index, set()) <= taken:
+            _apply_typed_lines(canonical_type_id, record, found.record, placing)
+
+
+def _apply_typed_lines(canonical_type_id: str, record: ReviewedRecord, accepted: dict[str, Any],
+                       placing: Placing) -> None:
+    """Two names are one facility when the app's own matching finds the same listed one, or they read the same."""
+
+    if not isinstance(accepted.get("reference"), list):
+        return
+    names = rec.typed_facility_names(canonical_type_id, accepted)
+    if not names:
+        return
+    mobile = canonical_type_id == MOBILE
+    found = set()
+    for name in names:
+        site = _row_site(placing.facilities, name, None, mobile, placing.company)
+        found.add(("listed", str(site.get("facilityId"))) if site is not None else ("name", _norm_text(name)))
+    # every name it was accepted with keeps the other rows safe from a choice made for the whole document
+    places = record.document_places
+    if places is not None:
+        record.document_places = DocumentPlaces((*places.pairs, *((name, None) for name in names)), mobile=mobile)
+    if len(found) > 1:
+        record.facility_lines_disagree = True
+    elif record.best("facility_name") is None:
+        record.typed_facility = names[0]
 
 
 def accepts_on(accepts: Iterable[Accept], items: list[dict[str, Any]], reviews: list[dict[str, Any]],
@@ -469,6 +531,10 @@ def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[
     pairs = [(dict(d["candidate_snapshot"]), Resolution(d, history=[d])) for d in total.values]
     fields = {f.name: f for f in (reviewed_field(item, resolved, with_history) for item, resolved in pairs)}
     _printed_sums(fields, [p for p in parts if not rec.is_turned_down(p)])
+    for part in parts:  # what the accepted total does not hold places none of the records it counts
+        for name in PLACEMENT_FIELDS:
+            if name in rec.record_fields(canonical_type_id) and name not in fields and name in part.fields:
+                part.fields[name] = replace(part.fields[name], taken_out=True)
     record = ReviewedRecord(str(document.get("document_id")), document.get("file_name"), canonical_type_id, None, fields,
                             basis_decided=total.basis_decided, holds_total=True, parts=parts)
     named = (record.for_placement("facility_name"), record.for_placement("service_address"))

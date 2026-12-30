@@ -23,7 +23,7 @@ import { NoteButton } from "../Notes";
 import { InputActions } from "./InputActions";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
 import { SuggestionChip } from "./TraceActions";
-import { TraceSourceNote } from "./TraceSourceNote";
+import { EmptyValue, TraceSourceNote } from "./TraceSourceNote";
 
 /**
  * The step-by-step calculation of one line, drawn from its trace (api/calcTrace.ts): method pills,
@@ -88,7 +88,7 @@ export function OperandValue({
     const empty = blank ?? <em className="s1-muted">{side === "company" ? "not reported" : "Awaiting review"}</em>;
     if (companyRegion) return <InputActions input={companyRegion} forSide="company" onOpenDocument={onOpenDocument}>{empty}</InputActions>;
     // A value a reviewer must enter (a blend component's GWP the reference data lacks) is entered where it is awaited.
-    if (side === "recomputed" && input?.recomputed && input.decidable === true && operand.value === null) return <InputActions input={input} onOpenDocument={onOpenDocument}>{empty}</InputActions>;
+    if (side === "recomputed" && input?.recomputed && input.decidable === true && operand.value === null) return <InputActions input={input} onOpenDocument={onOpenDocument}><EmptyValue>{empty}</EmptyValue></InputActions>;
     return empty;
   }
   const diff =
@@ -343,7 +343,8 @@ function StepView({ step, trace, onOpenDocument }: { step: TraceStep; trace: Lin
         {step.note ? <span className="s1-muted">{step.note}</span> : null}
       </summary>
       <div className="s1-cp-tstep__body">
-        {(step.blocks ?? []).map((b) => (
+        {/* Biogenic CO₂ has no row of its own (Claire: "don't do anything yet"); the trace still carries it. */}
+        {(step.blocks ?? []).filter((b) => !b.id.endsWith(".biogenic")).map((b) => (
           <BlockView key={b.id} block={b} step={step} trace={trace} onOpenDocument={onOpenDocument} />
         ))}
       </div>

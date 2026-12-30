@@ -23,6 +23,44 @@ No migration and no new route. One new flag code, `found_on_second_read`, and on
 - The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
 
+## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
+
+No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.
+
+- `ef_source` on a stationary line: `epa_ghg_hub_2025`, `epa_ghg_hub_2024` and `epa_40cfr98_subpart_c` can be picked whether Methodology accepted them or not; one with no factor for the line stays unavailable with its reason. `ef_sources.options` and an `ef_source_choice` item's `options` list them too. **A line moved earlier to one of these that Methodology no longer accepts was empty and now has its figure.**
+- `ef_sources.options` on the recalculation lists `epa_ghg_hub_2024` and `epa_40cfr98_subpart_c` again once Scope 1 has an accepted source. Lines of other categories still offer accepted sources only.
+- New choice `gwp_set` on every stationary line, new line key `gwp_set`, new entries in `details.line_gwp`, new `needs_input` kind `line_gwp_set`: see `verification.md`.
+- Both are picked in one click on a stationary line: `reason` is optional (it was required for `ef_source`). Such a pick is stored with `decision.kind: "line_pick"`. A pick stored before with no reason still follows Methodology review.
+- On a line of several fuels or units, `ef_source` now shows the reviewer's pick as `chosen` (it showed the default, though the line was worked on the pick).
+- A GWP typed on a line: its entry in `details.line_gwp` now has `category_line`, so the fuel's row in the results counts it as its total does. No total moves.
+- A `not_applied` entry with `reason: "stale"` about a factor or GWP typed on a stationary line has `entered` (`{ value, unit }`): what was typed and is not in use.
+- The dropdown option `epa_ghg_hub_2025` of a stationary line is labelled "EPA GHG Emission Factors Hub 2025", like Hub 2024's. The source keeps its database name everywhere else.
+- The audit event `calc_line_decision` carries `option` (the id picked) for these two choices, and the activity log names it. The workpaper's Summary lists each line that is on its own source or set.
+- The calculation rules version is now `2026-12-30-line-source-gwp-and-printed`: every verification sign-off and accept given before reads "changed since signing" (`calculation rules`).
+
+## A stationary line's emission factor source shows the accepted source, also when it gives no factor (PRO-162, 29 Dec 2026)
+
+No migration, no new route or field. **No figure moves.** On stationary lines the choice `ef_source`:
+
+- also lists an accepted source that is not a line's own (Green-e) or whose values are not loaded, as an unavailable option with its reason (`code: "ef_source_not_loaded"` when not loaded). It was left out before, so the dropdown said "Choose…" though a source was accepted.
+- has that source as `chosen` when it is the only accepted one. With several accepted sources the pick stays the reviewer's (`""`).
+
+Only an accepted source can be picked, as before.
+
+## A record whose values were all accepted one at a time reads as accepted (28 Dec 2026)
+
+No migration. No figure moves; opening a document writes nothing.
+
+- Every answer of the record routes has a new `accepted_by_values` (`{ "by", "at", "initials" }` or null; `initials` lists everyone whose decision counts, e.g. "TH, MO"). `accepted` and `can_undo_accept` are unchanged.
+- New `POST …/documents/{document_id}/record/undo-value-accepts` (optional `{ "version" }`). See `supporting-documents.md`.
+
+## "Keep me signed in" works, and a picked team member's name is locked (29 Dec 2026)
+
+No migration, no AI call, no calculation change.
+
+- `POST /auth/login/verify` takes an optional `keep_signed_in` (default `true`). `false` leaves `Max-Age` off the session cookie, so it ends when the browser closes. The server's limits do not change: 8 hours idle, 7 days in all.
+- Saving the setup refuses a changed name (`422`) on a team member picked from the people list. A typed member's name stays editable.
+
 ## 2026-12-29: Undo accept on a Methodology box (PRO-159)
 
 No migration, no AI call, no calculation change.
@@ -44,6 +82,21 @@ No migration, no re-read, no new route. **No calculated figure changes, and no A
 - Line trace, stationary: `as_printed` is new; a Step 1 record or total, and the Step 2 factor, can be edited in the unit they are shown in. `calculation_lines[].step1.rows[].printed` (`{ quantity, unit }`) is new. See `verification.md`.
 - `printed_totals` of a document read before this are looked up in its stored text when the record is served: nothing is read again or written. One with no stored text shows its months as before.
 - Schedule: `accepted_values.rows[].activity_quantity[]` and `.other_values[]` have `printed` (`{ number, unit }`), only on a figure stored in another unit than the document prints.
+
+## A deleted facility, address, account or meter line places the record no longer (PRO-157, 29 Dec 2026)
+
+No migration, route or new field. **Figures can move with no input changed** (calculation rules version `2026-12-29-taken-out-places`, after `2026-12-29-several-sources-and-zero-site`, so earlier sign-offs read as changed).
+
+- An accepted record whose facility, address, account or meter line the reviewer had deleted is placed by what remains on it, by the reviewer's "Choose facility", or by nothing, with the question asked. It stays out when a value of that Accept is decided again on its own.
+- **Not covered:** an Accept saved before what it left out was recorded (before PRO-101, 27 Dec) still counts where the deleted line put it, until it is accepted again. Stored data does not tell a deleted line from one the read had not found.
+- A facility choice for a whole document no longer moves another listed site's row, also when the other rows' facility lines were deleted: that row is not counted and is asked about, as any row the choice contradicts.
+- Typed "Facility or site name" lines that disagree place the record nowhere and say "Choose the facility in Supporting documents." (`grid_region` item; `uncounted_values` reason `facility_lines_disagree`). Lines that name one listed facility in different spellings agree; a blank or "-" line names none. The lines of the latest Accept of the record count, unless a facility was decided on it afterwards.
+- A record on no line because its facility line was deleted reads "the document is not on a calculation line" (reason `not_on_a_line`), not that its facility is missing from Methodology review.
+- A record accepted untouched does not move.
+
+## Disagreeing facility lines place a record nowhere (PRO-157, 28 Dec 2026)
+
+No migration, route, field or new text. When the accepted record has no facility line from the read and the typed "Facility or site name" lines disagree, the record has no facility from the document (not the line the reviewer deleted, its address, or its account or meter number) until one is chosen or the lines agree.
 
 ## A site at 0 no longer empties its line (28 Dec 2026)
 

@@ -71,7 +71,6 @@ export function OrgTasks({ orgId, slug }: { orgId: string; slug: string }) {
       <div className={styles.header}>
         <div>
           <h1 className={styles.title}>Tasks</h1>
-          <p className={styles.subtitle}>Every task and notification in this organization.</p>
         </div>
       </div>
 
