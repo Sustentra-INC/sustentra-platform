@@ -114,7 +114,6 @@ def test_a_line_takes_another_gwp_set_for_every_gas_and_every_total_follows(page
     assert (shown["chosen"], shown["chosen_by"], shown["depends_on"]) == ("AR5", "default", ["gwp_set"])
     assert [(o["id"], o["label"], o["available"]) for o in shown["options"]] == [
         ("AR6", "IPCC AR6", True), ("AR5", "IPCC AR5", True), ("AR4", "IPCC AR4", True)]
-    page.pick(key, "gwp_set", gwp_set, reason=None, status=422)  # as a source: a pick says why
     page.pick(key, "gwp_set", gwp_set)
     line = page.line("natural-gas")
     assert line["gwp_set"] == {"id": gwp_set, "scope_default": "AR5", "chosen_by": "reviewer"}
@@ -251,6 +250,47 @@ def test_a_line_of_two_units_and_a_share_takes_its_set_once(page: Page, wired: F
         page.take_back(key, change)
     page.revert(key, "gwp_set")
     assert page.total() == before
+
+
+@pytest.mark.parametrize(("choice_id", "first", "second"), [("gwp_set", "AR6", "AR4"), ("ef_source", CFR, HUB24)])
+def test_a_pick_is_one_click_and_is_the_line_s_own_with_no_reason(  # noqa: PLR0913
+        choice_id: str, first: str, second: str, page: Page, wired: FakeStore,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Claire's calculation panel spec, note L5: "in one click"."""
+
+    add_fuel(wired, "Petroleum Coke (Solid)", 1000, "MMBtu", "COKE")
+    add_fuel(wired, "Wood and Wood Residuals", 1000, "MMBtu", "WOOD")
+    for fuel in ("petroleum-coke", "wood"):
+        key = next(ln["key"] for ln in page.body()["calculation_lines"] if fuel in ln["key"])
+        page.pick(key, choice_id, first, reason=None)
+        shown = page.choice(key, choice_id)
+        assert (shown["chosen"], shown["chosen_by"], shown["decision"]["value"]) == (first, "reviewer", first)
+        page.pick(key, choice_id, second, reason=None)
+        page.revert(key, choice_id)  # to the pick before it, not to Methodology's
+        assert page.choice(key, choice_id)["chosen"] == first
+        moves = page.client.get(f"{BASE}/{key}/history").json()["history"]
+        assert [m["new_value"] for m in moves] == [first, second, first]
+        assert all(m["by"] and m["at"] and m["reason"] is None for m in moves)
+        picked = page.trace(key)["trace"]["result"]["recomputed"]
+        methodology(monkeypatch, "AR4", (HUB24,))
+        assert page.trace(key)["trace"]["result"]["recomputed"] is not None
+        assert page.choice(key, choice_id)["chosen"] == first
+        methodology(monkeypatch, "AR5", (HUB25,))
+        assert page.trace(key)["trace"]["result"]["recomputed"] == picked
+        page.pick(key, choice_id, second, reason="Said anyway")  # a caller may still say why
+        assert page.client.get(f"{BASE}/{key}/history").json()["history"][0]["reason"] == "Said anyway"
+    assert_adds_up(page.body())
+
+
+@pytest.mark.parametrize("choice_id", ["gwp_set", "ef_source"])
+def test_an_old_pick_with_no_reason_still_follows_methodology(choice_id: str) -> None:
+    from backend.app.services import ef_source, line_gwp
+
+    module, value = (line_gwp, "AR6") if choice_id == "gwp_set" else (ef_source, HUB24)
+    old = {"status": "edited", "value": value}
+    assert module.line_override({f"choice|{choice_id}|": {"decision": old}}) is None
+    assert module.line_override({f"choice|{choice_id}|": {"decision": {**old, "reason": "x"}}}) == value
+    assert module.line_override({f"choice|{choice_id}|": {"decision": {**old, "kind": line_gwp.PICKED}}}) == value
 
 
 def test_a_source_picked_on_a_line_of_two_units_shows_as_picked(page: Page, wired: FakeStore) -> None:  # noqa: F811

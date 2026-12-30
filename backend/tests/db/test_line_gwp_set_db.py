@@ -43,9 +43,7 @@ def test_a_pick_is_stored_needs_review_again_and_is_taken_back(choice: str, opti
 
     assert post(eid, "calc_line", key).status_code == 201 and post(eid).status_code == 201
     assert [s for s, _ in stale()] == [False, False]
-    assert call("POST", url, "a_member", {"action": "choose", "option_id": option}).status_code == 422  # no reason given
-    assert [s for s, _ in stale()] == [False, False]
-    posted = call("POST", url, "a_member", {"action": "choose", "option_id": option, "reason": "The company's method"})
+    posted = call("POST", url, "a_member", {"action": "choose", "option_id": option})  # one click: no reason
     assert posted.status_code == 200, posted.text
     assert stale() == [(True, "calculation lines")] * 2
     stored = call("GET", f"{BASE}/{eid}/calculation-lines/decisions", "a_member").json()["decisions"]
@@ -53,6 +51,6 @@ def test_a_pick_is_stored_needs_review_again_and_is_taken_back(choice: str, opti
     assert call("POST", url, "a_member", {"action": "revert"}).status_code == 200
     history = call("GET", f"{BASE}/{eid}/calculation-lines/{key}/history", "a_member").json()
     assert [(i["new_value"], i["reason"], i["by"], bool(i["at"])) for i in history["history"]] == [
-        (None, None, "member@acme.test", True), (option, "The company's method", "member@acme.test", True)]
+        (None, None, "member@acme.test", True), (option, None, "member@acme.test", True)]
     logged = [json.loads(a["metadata"]) for a in audit("calc_line_decision")]
-    assert logged[0]["option"] == option and "The company's method" not in json.dumps(logged)
+    assert logged[0]["option"] == option

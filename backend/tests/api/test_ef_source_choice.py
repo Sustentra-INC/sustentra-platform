@@ -74,9 +74,7 @@ def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as
         before_ch4 = line["results"]["mass_t"]["CH4"]
         assert before_ch4 == pytest.approx(0.032, rel=1e-12)
 
-        # a pick needs a reason; one request switches every gas
-        no_reason = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": CFR})
-        assert no_reason.status_code == 422 and "reason" in no_reason.json()["detail"], no_reason.text
+        # one request switches every gas
         chosen = client.post(f"{BASE}/{key}/choices/ef_source",
                              json={"action": "choose", "option_id": CFR, "reason": "The company reports on 40 CFR 98"})
         assert chosen.status_code == 200, chosen.text

@@ -877,14 +877,14 @@ def _equation_overrides(trace: LineTrace, values: dict[str, Any], outcome: Outco
 def _ef_source(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, context: dict[str, Any] | None) -> None:
     """A line's emission factor source choice (BE-11e). The line was already calculated on the source (its figures,
     its category and its totals: ``recalculation_lines``), so nothing is worked again here: the pick is shown as the
-    line's choice, with what it moved. A choice to follow the scope (or a pick with no reason, which is the same)
+    line's choice, with what it moved. A choice to follow the scope (or an old pick with no reason, which is the same)
     leaves the line on its scope's source. A source with no factor for the line is never used: it is reported, and
     the line stays without a number for the reviewer to pick again."""
 
     status = str(decision.get("status"))
     picked = decision.get("value")
     info = (context or {}).get("ef_source") or {}
-    if picked == sources.FOLLOW_SCOPE or not str(decision.get("reason") or "").strip():
+    if not line_gwp.is_pick(decision):
         outcome.applied.append(_entry("choice", choice.id, None, status=status, value=sources.FOLLOW_SCOPE,
                                       decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
                                       uses="the line follows its scope's emission factor source"))
@@ -918,7 +918,7 @@ def _gwp_set_pick(choice: Choice, decision: Mapping[str, Any], outcome: Outcome,
     is shown as the line's choice, or said to be unused where the line was not."""
 
     status, picked = str(decision.get("status")), decision.get("value")
-    if picked == line_gwp.FOLLOW_SCOPE or not str(decision.get("reason") or "").strip():
+    if not line_gwp.is_pick(decision):
         outcome.applied.append(_entry("choice", choice.id, None, status=status, value=line_gwp.FOLLOW_SCOPE,
                                       decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
                                       uses="the line follows the GWP set accepted on Methodology review"))

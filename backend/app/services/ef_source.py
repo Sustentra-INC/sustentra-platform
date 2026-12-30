@@ -37,7 +37,7 @@ from backend.app.reference.emission_factor_loader import (  # noqa: F401 - DEFAU
     DEFAULT_SOURCE_ID, KNOWN_SOURCE_IDS, NO_SOURCE, NO_SOURCE_NAME, OFFERED_SOURCE_IDS, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError,
     emission_factor_source, fuel_key, is_available, source_catalog, source_supplies,
 )
-from backend.app.services import workpaper_item_service
+from backend.app.services import line_gwp, workpaper_item_service
 
 KIND = "methodology"
 SOURCE_IDS: tuple[str, ...] = tuple(SOURCE_PATHS)  # the sources whose values are loaded (retired ones included)
@@ -407,16 +407,16 @@ STREAM = f"choice|{CHOICE_ID}|"
 
 def line_override(records: Mapping[str, Mapping[str, Any]] | None) -> str | None:
     """The source a reviewer pinned a line to: the value of an accepted or edited ``ef_source`` decision that names
-    one of the loaded sources and was made with a reason. Anything else follows the scope: ``follow_scope`` (the
-    reviewer switched the line back), and a pick with no reason, which is what a pick of the scope's own source was
-    (a source other than the scope's needs a reason). Checked here, at every recompute, not only when it is posted."""
+    one of the loaded sources and is the line's own (``line_gwp.is_pick``). Anything else follows the scope:
+    ``follow_scope`` (the reviewer switched the line back), and an old pick with no reason, which is what a pick of the
+    scope's own source was. Checked here, at every recompute, not only when it is posted."""
 
     record = (records or {}).get(STREAM)
     decision = record.get("decision") if isinstance(record, Mapping) else None
     if not isinstance(decision, Mapping) or decision.get("status") not in ("accepted", "edited"):
         return None
     value = decision.get("value")
-    if not isinstance(value, str) or value not in LINE_SOURCE_IDS or not str(decision.get("reason") or "").strip():
+    if not isinstance(value, str) or value not in LINE_SOURCE_IDS or not line_gwp.is_pick(decision):
         return None
     return value
 

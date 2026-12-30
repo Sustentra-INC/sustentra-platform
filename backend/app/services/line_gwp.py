@@ -17,6 +17,7 @@ from backend.app.reference.emission_factor_loader import GWP_SETS
 CHOICE_ID = "gwp_set"  # the line choice
 STREAM = f"choice|{CHOICE_ID}|"
 FOLLOW_SCOPE = "follow_scope"  # = ef_source.FOLLOW_SCOPE: a line's stored choice to follow Methodology review
+PICKED = "line_pick"  # ``kind`` of a pick made in one click (28 Dec 2026): it needs no reason
 OPTIONS = ("AR6", "AR5", "AR4")  # in the order of Claire's sheet
 NOT_ACCEPTED = "No GWP set is accepted on Methodology review."
 
@@ -37,15 +38,23 @@ def why_not(gwp_set: str, default: str | None) -> str | None:
     return None if is_loaded(gwp_set) else f"{label_of(gwp_set)} isn't available in Sustentra yet."
 
 
+def is_pick(decision: Mapping[str, Any]) -> bool:
+    """Whether a stored source or set is the line's own. One stored before ``PICKED`` with no reason was a pick of the
+    accepted one, which follows it: it stays so when the accepted one changes."""
+
+    return decision.get("value") != FOLLOW_SCOPE and (
+        decision.get("kind") == PICKED or bool(str(decision.get("reason") or "").strip()))
+
+
 def line_override(records: Mapping[str, Mapping[str, Any]] | None) -> str | None:
     """The set a reviewer picked for the line, as ``ef_source.line_override`` reads a source: an accepted or edited
-    decision that names one of the sets and gives a reason. Checked at every recalculation, not only when it is posted."""
+    decision that names one of the sets and is the line's own (``is_pick``). Checked at every recalculation, not only when it is posted."""
 
     record = (records or {}).get(STREAM)
     decision = record.get("decision") if isinstance(record, Mapping) else None
     if not isinstance(decision, Mapping) or decision.get("status") not in ("accepted", "edited"):
         return None
     value = decision.get("value")
-    if value not in OPTIONS or not is_loaded(str(value)) or not str(decision.get("reason") or "").strip():
+    if value not in OPTIONS or not is_loaded(str(value)) or not is_pick(decision):
         return None
     return str(value)

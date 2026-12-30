@@ -3,7 +3,7 @@ import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-l
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ trace: null as unknown, posts: [] as { path: string; body: unknown }[], reads: 0, fail: "" }));
+const server = vi.hoisted(() => ({ trace: null as unknown, posts: [] as { path: string; body: unknown }[], reads: 0, fail: "", refusal: "" }));
 vi.mock("../../../lib/api", async (importActual) => {
   const actual = await importActual<typeof import("../../../lib/api")>();
   return {
@@ -11,6 +11,7 @@ vi.mock("../../../lib/api", async (importActual) => {
     api: vi.fn(async (path: string, options?: { method?: string; body?: unknown }) => {
       if (options?.method === "POST") {
         server.posts.push({ path, body: options.body });
+        if (server.refusal) throw new actual.ApiError(422, server.refusal, { detail: server.refusal }, null);
         if (server.fail && path.includes(server.fail)) throw new actual.ApiError(500, "boom", null, null);
         return {};
       }
@@ -54,6 +55,7 @@ const last = (name: string) => rows(name)[2].at(-1);
 beforeEach(() => {
   server.posts = [];
   server.fail = "";
+  server.refusal = "";
   shownSource.mockClear();
 });
 afterEach(cleanup);
@@ -269,6 +271,17 @@ describe("what is on screen is what is saved and signed", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
     expect(screen.getByText("Enter a number that is not negative")).toBeTruthy();
   });
+
+  it("says beside the field why the server refuses a carbon content of 0, and keeps it open", async () => {
+    const user = userEvent.setup();
+    server.refusal = "'Carbon content (recomputed)': enter a number above 0."; // the server's own sentence
+    await open(traceOf("eq2"));
+    await typeCarbon(user, "0");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const field = screen.getByLabelText<HTMLInputElement>(/^Value: .*carbon content/i);
+    expect((await within(field.closest("form")!).findByRole("alert")).textContent).toBe(server.refusal);
+    expect(field.value).toBe("0");
+  });
 });
 
 describe("Step 2's conversion", () => {
@@ -290,8 +303,7 @@ describe("Step 2's conversion", () => {
 describe("the GWP set", () => {
   const set = (more: Partial<LineTrace["choices"][number]> = {}) => ({ id: "gwp_set", label: "GWP set", chosen: "AR5", chosen_by: "default", options: ["AR6", "AR5", "AR4"].map((id) => ({ id, label: `IPCC ${id}`, available: true })), ...more }) as LineTrace["choices"][number];
 
-  it("is picked for the line, every gas at once, with a reason", async () => {
-    const user = userEvent.setup();
+  it("is picked for the line, every gas at once, in one click with no reason asked", async () => {
     const trace = traceOf("eq2");
     trace.choices.push(set());
     await open(trace);
@@ -299,9 +311,8 @@ describe("the GWP set", () => {
     expect(shownIn(field)).toBe("IPCC AR5");
     expect(optionsOf(field).map((o) => [o.label, o.disabled])).toEqual([["IPCC AR6", false], ["IPCC AR5", false], ["IPCC AR4", false]]);
     choose(field, "AR6");
-    await user.type(screen.getByLabelText("Reason: GWP set"), "The company reports on AR6");
-    await user.click(screen.getByRole("button", { name: "Use IPCC AR6" }));
-    await waitFor(() => expect(server.posts).toEqual([{ path: expect.stringContaining("/choices/gwp_set"), body: { action: "choose", option_id: "AR6", reason: "The company reports on AR6" } }]));
+    await waitFor(() => expect(server.posts).toEqual([{ path: expect.stringContaining("/choices/gwp_set"), body: { action: "choose", option_id: "AR6" } }]));
+    expect(screen.queryByLabelText(/^Reason:/)).toBeNull();
   });
 
   it("a line's own set can be taken back", async () => {

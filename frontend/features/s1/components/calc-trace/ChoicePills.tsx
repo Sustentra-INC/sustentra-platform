@@ -46,6 +46,8 @@ export function ChoicePills({
 }) {
   const actions = useTraceActions();
   const canReject = useContext(EditModeContext) === "menu";
+  // "In one click" (Claire's calculation panel spec, L5): a stationary line's source and GWP set ask for no reason.
+  const oneClick = !canReject && (choice.id === "ef_source" || choice.id === "gwp_set");
   const notApplied = useNotApplied("choice", choice.id);
   const [mode, setMode] = useState<Mode>(null);
   const editable = Boolean(actions);
@@ -63,7 +65,7 @@ export function ChoicePills({
 
   function pick(option: TraceChoiceOption) {
     if (!option.available || option.id === shown) return;
-    if (option.id === automaticOption(choice)) void post({ action: "choose", option_id: option.id });
+    if (oneClick || option.id === automaticOption(choice)) void post({ action: "choose", option_id: option.id });
     else setMode({ kind: "choose", option });
   }
 

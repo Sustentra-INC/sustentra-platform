@@ -162,7 +162,7 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
                 choice = {**choice, "id": name}
             made = rules.decide_choice(record, choice, action, option_id=inputs.get("option_id"),
                                        reason=inputs.get("reason"), actor=actor, now=now,
-                                       basis=rules.basis_of(trace, choice=choice))
+                                       basis=rules.basis_of(trace, choice=choice), panel=str(trace.get("panel") or "") or None)
             return made if action == "revert" else rules.named(made, trace)
         found = rules.find_input(trace, target_id)
         if found is None:

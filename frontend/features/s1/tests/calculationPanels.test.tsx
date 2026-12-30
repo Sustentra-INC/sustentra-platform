@@ -287,8 +287,8 @@ describe("calculation panels in Verification results", () => {
     expect(within(step3).getByText("Heat content source")).toBeTruthy();
     await pick("CH4 equation", "eq_2", "Eq2 · Fuel × HHV × EF", "The company used the heat content.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("equation:CH4"), { method: "POST", body: { action: "choose", option_id: "eq_2", reason: "The company used the heat content." } }));
-    await pick("Emission factor source", "epa_2024", "EPA GHG Emission Factors Hub 2024", "Last year's edition.");
-    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024", reason: "Last year's edition." } }));
+    choose(screen.getByRole("button", { name: "Emission factor source" }), "epa_2024"); // one click: no reason asked
+    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024" } }));
     await pick("Heat content source", "bill", "Heat content on the bills", "The bills print it.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("hhv_source"), { method: "POST", body: { action: "choose", option_id: "bill", reason: "The bills print it." } }));
   });
