@@ -35,6 +35,8 @@ export interface Comment {
   /** Null when the author was erased. */
   author_user_id: string | null;
   author_name: string;
+  /** The initials the engagement's Setup team has for the author. Absent on an older server. */
+  author_initials?: string;
   created_at: string;
   edited: boolean;
   edited_at: string | null;

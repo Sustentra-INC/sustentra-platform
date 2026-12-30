@@ -288,7 +288,7 @@ def test_a_figure_of_an_unknown_place_is_not_added_to_a_known_one(page: MemoryDr
     read(page, {**gas(100), "facility_name": "Kent Cannery"}, second)
     page.accept_all()
     before = [n["message"] for n in page.recalculated()["needs_input"] if n["kind"] == "not_on_a_line"]
-    assert "its facility is not in Setup" in before[0]
+    assert "its facility is not in Methodology review" in before[0]
     body = accept(page)
     assert body["record"]["quantity"]["number"] == 100 and body["counted_in_total"] == []
     assert page.lines() == {("F1", "natural-gas"): 100}
