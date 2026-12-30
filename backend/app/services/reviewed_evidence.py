@@ -808,6 +808,11 @@ DATE_FIELDS = (*PERIOD_FIELDS, "transaction_date")
 
 
 NO_PLACE, TAKEN_OUT = "no_place", "taken_out"
+# What can place a record on a facility. One the reviewer took out of the accepted record places it no longer; the two
+# that also name it (a label, the grid region question) are gone for every reader.
+NAME_FIELDS = ("facility_name", "service_address")
+PLACEMENT_FIELDS = (*NAME_FIELDS, "account_number", "meter_number")
+FACILITY_LINES_DISAGREE = "The facility lines on this record name different facilities. Choose the facility."
 
 
 def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> list[str | None]:
@@ -908,6 +913,7 @@ class ReviewedField:
     ai_check: str | None = None
     ai_alternative: dict[str, Any] | None = None
     outside_record: bool = False  # the document's record leaves it out (``outside_record``): no value to review
+    taken_out: bool = False  # a placement value the reviewer took out of the accepted record
     # The other candidates of this field when the read gave it several (Sustentra's AI read it too, ``ai_conflict``):
     # the field stands for one of them (``_one_field``), but each is a value on the review screen with its own
     # decision, so the counts go through ``each()``. Empty for a field with one candidate.
@@ -1044,7 +1050,7 @@ class ReviewedRecord:
         """Reviewed value when there is one, else the extracted value (descriptive fields)."""
 
         item = self.fields.get(name)
-        if item is None or (item.outside_record and name in DATE_FIELDS) or (
+        if item is None or (item.outside_record and name in DATE_FIELDS) or (item.taken_out and name in NAME_FIELDS) or (
                 self.facility_lines_disagree and name == "facility_name"):
             return None
         return item.value if item.status in REVIEWED else item.extracted
@@ -1132,7 +1138,7 @@ class ReviewedRecord:
         (``best``), but nothing a reviewer rejected or asked for more evidence on."""
 
         item = self.fields.get(name)
-        if item is None or item.status in NOT_FOR_PLACEMENT:
+        if item is None or item.taken_out or item.status in NOT_FOR_PLACEMENT:
             return None
         return self.best(name)
 
@@ -1945,6 +1951,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     for item, resolved, outside in zip(items, decided, outside_record(canonical_type_id, items, decided)):
         value = reviewed_field(item, resolved, with_history)
         value.outside_record = outside is not None
+        value.taken_out = outside == TAKEN_OUT and value.name in PLACEMENT_FIELDS
         candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(value)
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
@@ -2033,7 +2040,7 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
         return chosen
     return ReviewedField(name=first.name, extracted=None, unit=None, status="unreviewed", value=None,
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True,
-                         outside_record=first.outside_record)
+                         outside_record=first.outside_record, taken_out=first.taken_out)
 
 
 def _own_set_aside(decision: Any) -> str | None:

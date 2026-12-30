@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
@@ -38,6 +38,7 @@ from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DOCUMENT_TOTAL,
     MOBILE,
+    PLACEMENT_FIELDS,
     RETRACTED,
     DocumentPlaces,
     Resolution,
@@ -349,6 +350,10 @@ def _with_total(document: dict[str, Any], canonical_type_id: str, records: list[
     parts = [p for p in parts if p.record_index not in apart]
     pairs = [(dict(d["candidate_snapshot"]), Resolution(d, history=[d])) for d in total.values]
     fields = {f.name: f for f in (reviewed_field(item, resolved, with_history) for item, resolved in pairs)}
+    for part in parts:  # what the accepted total does not hold places none of the records it counts
+        for name in PLACEMENT_FIELDS:
+            if name in rec.record_fields(canonical_type_id) and name not in fields and name in part.fields:
+                part.fields[name] = replace(part.fields[name], taken_out=True)
     record = ReviewedRecord(str(document.get("document_id")), document.get("file_name"), canonical_type_id, None, fields,
                             basis_decided=total.basis_decided, holds_total=True, parts=parts,
                             facility_lines_disagree=accepted_lines_disagree(canonical_type_id, None, total.values))

@@ -162,7 +162,9 @@ PART_NAMES = {
 # after "heat-content-after-sf6".
 # "egrid-and-green-e": PRO-151, PRO-154, eGRID2023 and the 2025 Green-e residual mix have factors, so electricity on
 # either is worked where it was empty before. It comes after "lines-company-wide".
-CALCULATION_RULES_VERSION = "2026-12-28-egrid-and-green-e"
+# "taken-out-places": PRO-157, a facility, address, account or meter line the reviewer deleted from an accepted record
+# places it no longer, and disagreeing typed facility lines place it nowhere. It comes after "egrid-and-green-e".
+CALCULATION_RULES_VERSION = "2026-12-28-taken-out-places"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

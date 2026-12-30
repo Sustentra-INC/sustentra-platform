@@ -495,6 +495,7 @@ export type UncountedReason =
   | "facility_not_in_setup"
   | "identifier_on_several_facilities"
   | "facility_ambiguous"
+  | "facility_lines_disagree"
   | "facility_suggested_not_confirmed"
   | "row_names_other_facility"
   | "no_calculation_line";
@@ -514,6 +515,7 @@ export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
   facility_not_in_setup: "facility not in Methodology review",
   identifier_on_several_facilities: "the account or meter number is listed on more than one listed facility",
   facility_ambiguous: "more than one listed facility matches the name or address",
+  facility_lines_disagree: "the facility lines on this record name different facilities",
   facility_suggested_not_confirmed: "Sustentra's AI suggested a facility and nobody has confirmed it",
   row_names_other_facility: "the whole document was placed on one facility, but the row names another",
   no_calculation_line: "no calculation line for it yet",
@@ -532,6 +534,7 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
     facility_not_in_setup: `Add ${it} in Methodology review.`,
     identifier_on_several_facilities: `Choose the facility in Supporting documents (${one ? "its" : "their"} account or meter number is on more than one facility in Methodology review).`,
     facility_ambiguous: "Choose the facility in Supporting documents.",
+    facility_lines_disagree: "Choose the facility.",
     facility_suggested_not_confirmed: "Confirm the suggested facility in Supporting documents.",
     row_names_other_facility: `Remove the document's facility choice, or move ${it} to the facility ${one ? "its row names" : "their rows name"}, in Supporting documents.`,
   };

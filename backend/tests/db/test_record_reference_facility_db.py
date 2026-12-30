@@ -20,6 +20,7 @@ from backend.tests.db.test_engagements import BASE, ORG_A, call, pytestmark  # n
 from backend.tests.services.test_engagement_recalculation_service import _engagement, _service
 
 NAME = "Facility or site name"
+SAID = "The facility lines on this record name different facilities. Choose the facility."
 FACILITIES = [
     {"facilityId": "F-M", "name": "Missoula Plant", "address": "3105 Larch Basin Way, Missoula, MT 59808",
      "gridRegion": "NWPP", "meterNumbers": ["BL-730266"]},
@@ -221,7 +222,7 @@ def test_a_deleted_facility_does_not_count_when_the_typed_lines_disagree(store: 
     retype(engagement_id, "Missoula Plant", "Toledo Plant")
     accept(engagement_id)
     nowhere, asked = calculated(store, engagement_id)
-    assert nowhere == 0 and "Unnamed facility" in asked[0]  # nor by the meter number, nor under the deleted name
+    assert nowhere == 0 and asked == [SAID]  # nor by the meter number, nor under the deleted name
     assert facility_values() == []
     assert calculated(store, engagement_id, chosen="F-T")[0] == pytest.approx(at_toledo)
 
@@ -249,4 +250,14 @@ def test_disagreeing_lines_place_a_document_total_nowhere(store: Any) -> None:
     retype(engagement_id, "Missoula Plant", "Toledo Plant")
     accept(engagement_id)
     value, asked = calculated(store, engagement_id)
-    assert value == 0 and "Unnamed facility" in asked[0]
+    assert value == 0 and asked == [SAID]
+
+
+def test_only_disagreeing_lines_get_the_sentence(store: Any) -> None:
+    engagement_id = set_up(store, bill())
+    accept(engagement_id)
+    assert "Unnamed facility" in calculated(store, engagement_id)[1][0]  # nothing typed: the question as before
+    add_line(engagement_id, "Missoula Plant")
+    add_line(engagement_id, "Toledo Plant")
+    accept(engagement_id)
+    assert calculated(store, engagement_id)[1] == [SAID]

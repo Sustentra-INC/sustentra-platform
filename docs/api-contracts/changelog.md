@@ -1,5 +1,9 @@
 # Changelog
 
+## A deleted facility, address, account or meter line places the record no longer (PRO-157, 28 Dec 2026)
+
+No migration or route. **Figures can move with no input changed** (calculation rules version `2026-12-28-taken-out-places`, so earlier sign-offs read as changed): an accepted record whose facility, address, account or meter line the reviewer had deleted is placed by what remains on it, by the reviewer's "Choose facility", or by nothing, with the question asked. A record accepted untouched does not move. Where typed facility lines disagree, the `grid_region` item reads "The facility lines on this record name different facilities. Choose the facility.", and `uncounted_values` has a new reason `facility_lines_disagree` with the same words.
+
 ## Disagreeing facility lines place a record nowhere (PRO-157, 28 Dec 2026)
 
 No migration, route, field or new text. When the accepted record has no facility line from the read and the typed "Facility or site name" lines disagree, the record has no facility from the document (not the line the reviewer deleted, its address, or its account or meter number) until one is chosen or the lines agree.
