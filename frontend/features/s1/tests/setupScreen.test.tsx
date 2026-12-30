@@ -246,10 +246,10 @@ describe("Engagement setup: materiality", () => {
 describe("Engagement team columns (PRO-125: Name, Initial, Title)", () => {
   const start: EngagementConfig = { ...engagementConfig, engagementTeam: [{ name: "Ada Lee", login: "ada@acme.test", userId: "u-1" }] };
   const directory = (error: string | null) => ({ orgName: "Acme", members: [], error, canInvite: false, invite: vi.fn() });
-  const open = (error: string | null) => {
+  const open = (error: string | null, team?: EngagementConfig["engagementTeam"]) => {
     const saved: EngagementConfig[] = [];
     function Harness() {
-      const [engagement, setEngagement] = useState(start);
+      const [engagement, setEngagement] = useState(team ? { ...start, engagementTeam: team } : start);
       return (
         <SetupScreen
           engagement={engagement}
@@ -277,10 +277,28 @@ describe("Engagement team columns (PRO-125: Name, Initial, Title)", () => {
     expect(saved.at(-1)!.engagementTeam).toEqual([{ name: "Ada Lee", login: "ada@acme.test", userId: "u-1", title: "Manager" }]);
   });
 
-  it("keeps a member's saved login when their name is edited", () => {
-    const saved = open(null);
-    fireEvent.change(within(card(/^Engagement team/)).getByRole("textbox", { name: "Name" }), { target: { value: "Ada L. Lee" } });
-    expect(saved.at(-1)!.engagementTeam).toEqual([{ name: "Ada L. Lee", login: "ada@acme.test", userId: "u-1" }]);
+  it("does not let a picked person's name be typed over: the row is removed and picked again", () => {
+    open(null);
+    expect(within(card(/^Engagement team/)).getByRole("textbox", { name: "Name" })).toHaveAttribute("readonly");
+    expect(within(card(/^Engagement team/)).getByRole("button", { name: "Remove Ada Lee" })).toBeEnabled();
+  });
+
+  it("locks the name of a person picked by invitation too, who has no userId yet", () => {
+    open(null, [{ name: "ivy@acme.test", login: "ivy@acme.test", email: "ivy@acme.test" }]);
+    expect(within(card(/^Engagement team/)).getByRole("textbox", { name: "Name" })).toHaveAttribute("readonly");
+  });
+
+  it("keeps a picked person's name locked when the people list can't load", () => {
+    open("Couldn't load your company's people. Add members by name for now.");
+    expect(within(card(/^Engagement team/)).getByRole("textbox", { name: "Name" })).toHaveAttribute("readonly");
+  });
+
+  it("keeps a typed member's name editable, and their saved login", () => {
+    const saved = open(null, [{ name: "M. Osei", login: "mosei" }]);
+    const name = within(card(/^Engagement team/)).getByRole("textbox", { name: "Name" });
+    expect(name).not.toHaveAttribute("readonly");
+    fireEvent.change(name, { target: { value: "M. K. Osei" } });
+    expect(saved.at(-1)!.engagementTeam).toEqual([{ name: "M. K. Osei", login: "mosei" }]);
   });
 
   it("has Login when the people list can't load and members are typed in", () => {

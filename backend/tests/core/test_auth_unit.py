@@ -90,6 +90,16 @@ def test_session_cookie_attributes() -> None:
     assert "domain=" not in header.lower()  # __Host- cookies must not set Domain
 
 
+def test_cookie_without_keep_signed_in_ends_with_the_browser() -> None:
+    response = Response()
+    set_session_cookie(response, "tok", keep_signed_in=False)
+    header = response.headers["set-cookie"].lower()
+    assert "max-age" not in header and "expires" not in header  # a browser-session cookie
+    for attribute in ("HttpOnly", "Secure", "SameSite=strict", "Path=/"):
+        assert attribute.lower() in header
+    assert "domain=" not in header
+
+
 def test_clear_cookie_sets_max_age_zero() -> None:
     response = Response()
     clear_session_cookie(response)

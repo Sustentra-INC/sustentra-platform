@@ -430,6 +430,17 @@ class Model:
         self.drop_own(self.replaceable())
         return found
 
+    def take_back_edited(self, by_values: bool) -> None:
+        """What an edit of an accepted record takes back: its Accept, and every accept or correction on the same values,
+        under that Accept or (the record read as accepted by its values) with none. A rejection stays, and a total's
+        Accept leaves what was decided on its meters."""
+
+        edited = {*self.replaceable(), *([self.meters[0].key] if by_values else [])}
+        self.take_back_replaced()
+        for (key, name), entries in self.log.items():
+            if key in edited and name != BASIS:  # which quantity counts is a choice, not one of the record's values
+                entries[:] = [e for e in entries if e.kind == "rejected"]
+
     def accepted(self, value: float, unit: str) -> None:
         has_second = self.shown_second()
         self.take_back_replaced()
@@ -600,15 +611,16 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
         if move == "type":
             value, unit = rng.choice([155, 12.5, 100.1, 150.3]), rng.choice([unit or "MMBtu", *TYPED_UNITS])
             record["quantity"] = {**record["quantity"], "number": value, "unit": unit}
-        takes_back = model.total is not None or bool(model.replaceable())
+        by_values = shown.get("accepted_by_values") is not None
+        takes_back = by_values or model.total is not None or bool(model.replaceable())
         sent = {**(turned_over(record) if turned else record), "second_in_main": shown["second_in_main"]}
         status, body = driver.save(sent, shown["version"])
         if takes_back and lost:
             assert status == 503, (where, body)
             if fault == "after":
-                model.take_back_replaced()
+                model.take_back_edited(by_values)
             return
-        model.take_back_replaced()
+        model.take_back_edited(by_values)
         if fault == "draft":
             assert status == 503, (where, body)
             return

@@ -731,7 +731,6 @@ button.s1-state:focus-visible { outline: var(--focus-ring); outline-offset: var(
 .s1-glossary__head.s1-ws-header { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3-5); margin: 0; padding: 0 var(--sp-1); }
 .s1-glossary__titles { flex: 1 1 var(--glossary-title-basis); display: flex; flex-direction: column; gap: var(--sp-1-5); min-width: 0; }
 .s1-glossary__head .s1-ws-header__id h1 { line-height: var(--leading-tight); }
-.s1-glossary__intro { margin: 0; max-width: var(--measure-prose); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--ink-2); }
 .s1-glossary__tabs { flex: none; }
 .s1-glossary__tabs .s1-ws-factab { gap: var(--sp-2); }
 .s1-glossary__print-title { display: none; }
