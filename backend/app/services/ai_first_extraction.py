@@ -85,6 +85,7 @@ from backend.app.services.statement_segments import _accounts
 from backend.app.services.stationary_combustion_extractor import (
     StationaryCombustionExtractor,
     _norm as _plain,
+    is_sum_label,
     names_purchased_thermal,
 )
 from backend.app.services.thermal_extractor import (
@@ -1886,6 +1887,21 @@ _TOTAL_WORDS = re.compile(r"\b(?:grand total|sub[ -]?totals?|totals?|sum|(?:all|
 _USAGE_WORDS = re.compile(r"\b(?:billed usage|usage|consumption|used)\b")
 _ENERGY_WORDS = re.compile(rf"\b(?:{_UNIT_WORD}|electric(?:ity)?|energy|natural gas|gas|steam|chilled water|hot water|"
                            r"propane|diesel)\b")
+def _printed_as_table_total(value: Value, printed: Sequence[str]) -> bool:
+    """A line prints this figure with nothing else beside it, or with a total's label."""
+
+    decimal_comma = pn.document_convention(printed)
+    figure = pn.read_number(str(value.raw), decimal_comma)
+    for line in printed:
+        for match in pn.TOKEN.finditer(line):
+            if figure is None or pn.read_number(match.group(0), decimal_comma) != figure:
+                continue
+            rest = f"{line[:match.start()]} {line[match.end():]}"
+            if not re.search(r"[^\W_]", rest) or is_sum_label(rest):
+                return True
+    return False
+
+
 def _figure(ai: AiRecord | None, spec: TypeSpec) -> str:
     """A left-out record's quantity, as printed and as stored, with its site."""
 
@@ -1964,8 +1980,9 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
     Only a record the AI alone found, with no meter of its own, can be a total. Both must hold: its quantity is exactly
     the sum, in the same unit and for the same fuel, of every other record of its site with the same end date and a
     start that is the same or not read (a record with no site, in a document of one account: of every record of that
-    end date), two records or more; and the document prints that figure as a total (``_printed_as_total``). One a
-    person may have decided on stays."""
+    end date), two records or more; and the document prints that figure as a total (``_printed_as_total``). One with
+    no period at all adds up every record of its site, all of them dated: its line is bare or labelled a total, else it
+    is flagged. One a person may have decided on stays."""
 
     none: tuple[set[int], set[int], set[int]] = (set(), set(), set())
     if len(spec.period) != 2 or spec.keep_order or tuple(spec.record_measures) != ("activity_quantity",):
@@ -1998,8 +2015,8 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
         return ai is not None and j is not None
 
     every = range(len(rows))
-    one_account = len({_code(a) for a in accounts}
-                      | {_code(a) for p in every if (a := get(p)("account_number"))}) == 1
+    held_accounts = {_code(a) for a in accounts} | {_code(a) for p in every if (a := get(p)("account_number"))}
+    one_account = len(held_accounts) == 1
     names = {str(name) for p in every if (name := get(p)(spec.facility_field))}
     loose = [p for p, (ai, j) in enumerate(rows)
              if ai is not None and j is None and not ai.get(spec.meter_field) and quantity(p) is not None]
@@ -2018,17 +2035,23 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
         assert own is not None
         scope = [p for p in every if p != position and p not in totals and p not in repeats
                  and (site(p) == where if where else True)]
-        same = [p for p in scope if end and period(p)[1] == end and (not start or period(p)[0] in (None, "", start))]
+        undated = not start and not end  # a table's last row, under rows that each have their period
+        if undated:  # a blank month beside it adds nothing
+            scope = [p for p in scope if quantity(p) is not None]
+        same = [p for p in scope if (period(p)[1] if undated else
+                                     end and period(p)[1] == end and (not start or period(p)[0] in (None, "", start)))]
         figures = [q for p in same if (q := quantity(p)) is not None]
         fuels = {str(value) for p in [*same, position] if (value := get(p)(spec.kind_field))}
-        dated = any(period(p)[0] == end for p in [*same, position])  # one day each: purchases, not lines of a bill
-        adds_up = not dated and (bool(where) or one_account) and len(figures) == len(same) and len(fuels) <= 1 \
+        dated = not undated and any(period(p)[0] == end for p in [*same, position])  # one day each: purchases, not lines of a bill
+        adds_up = (not undated or len(same) == len(scope)) and not dated and (bool(where) or one_account or (undated and not held_accounts)) and len(figures) == len(same) and len(fuels) <= 1 \
             and all(unit == own[1] for _, unit in figures) and sum((n for n, _ in figures), Decimal(0)) == own[0]
         ai = rows[position][0]
         assert ai is not None
         mine = {name for name in names if _code(name) == where} if where else set()
-        total = adds_up and len(same) >= 2 and _printed_as_total(
-            ai.values["activity_quantity"], sorted(mine), sorted(names - mine), printed)
+        figure = ai.values["activity_quantity"]
+        total = adds_up and len(same) >= 2 and (
+            _printed_as_table_total(figure, printed) if undated else
+            _printed_as_total(figure, sorted(mine), sorted(names - mine), printed))
         if total and not _decided(position, rows, rules, spec, standing):
             totals.add(position)
             parts.update(same)
@@ -2036,6 +2059,8 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
         if adds_up and len(same) == 1 and where:
             repeats.add(position)
         others = [p for p in scope if _overlap(period(position), period(p))]
+        if undated and adds_up and len(same) >= 2:
+            others = same
         if others:
             # The doubtful record is flagged; a record both readers agree on only when its own period is not whole.
             unsure.add(position)

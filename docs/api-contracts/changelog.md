@@ -1,5 +1,12 @@
 # Changelog
 
+## A table's own total row is never usage (29 Dec 2026, PRO-137)
+
+- A usage table's last row labelled "Sum" counted as one more month (21,727 therms read as 43,454). A row that adds up the rows above it is now left out when it is labelled as a total (sum, total, annual, yearly, grand, overall, combined, cumulative, 12-month) or has no date, meter or word of its own. A row with its own date or meter is usage, whatever it adds up to.
+- A row with no date or meter but some other word is kept and flagged `possible_summary_or_continuation` ("possible summary line").
+- Sustentra's AI: a record it alone read with no period, equal to the sum of every dated record, whose line is bare or labelled as a total, is left out as the document's printed total.
+- No new route, field or screen text. Records already read keep the row until the document is read again.
+
 ## Rows a usage table missed are read, flagged, and count only once accepted by hand (28 Dec 2026, PRO-137)
 
 No migration and no new route. One new flag code, `found_on_second_read`, one new record field and one new sentence in the panel (below). A document already read keeps what is stored.

@@ -143,6 +143,22 @@ _NET_WORDING_RE = re.compile(
 _GROSS_USAGE_LABEL_RE = re.compile(r"\b(?:total|usage|use|used|consumption|consumed|billed)\b")
 _GLUED_HYPHEN_RE = re.compile(r"^\s*[A-Za-z][A-Za-z \t()/.]*[A-Za-z)]-\s?\d")
 SIGN_AMBIGUOUS = "sign_ambiguous"
+POSSIBLE_SUMMARY = "possible_summary_or_continuation"  # the screen's "possible summary line"
+# What a row that adds up the rows above calls itself. Only read together with the arithmetic.
+_SUM_ROW_LABEL = re.compile(
+    r"\b(?:sum|(?:sub-?\s?)?totals?|annual(?:ly)?|yearly|year|grand|overall|combined|cumulative|aggregate|ytd|12[- ]?months?|"
+    r"twelve[- ]months?)\b|^\s*\u03a3", re.IGNORECASE)
+# The other words such a label may hold. Any word besides ("total output rates", "Grand Ave") and it is no such label.
+_SUM_ROW_FILLER = re.compile(
+    r"\b(?:fy|cy)(?=\d)|\b(?:usage|use|used|consumption|billed|natural|gas|fuel|electricity|energy|therms?|kwh|mwh|gallons?|ccf|mmbtu|"
+    r"for|the|of|to|date|fy|cy|calendar|fiscal|period|months?|meters?|sites?|all|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|"
+    r"apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.IGNORECASE)
+
+
+def is_sum_label(text: str) -> bool:
+    """Whether a cell says only that its row is a total ("Sum", "Annual usage", "2025 Total (therms)")."""
+
+    return bool(_SUM_ROW_LABEL.search(text)) and not re.search(r"[^\W\d_]", _SUM_ROW_FILLER.sub("", _SUM_ROW_LABEL.sub("", text)))
 _COUNT_HEADER_RE = re.compile(r"\b(?:cylinders?|bottles?|cylinder\s+exchanges?|counts?|number\s+of)\b")
 _DOC_NET_WORDING: ContextVar[bool] = ContextVar("stationary_doc_net_wording", default=True)
 
@@ -828,6 +844,7 @@ class UsageRecord:
     layout_wide: bool = False  # read by table_layout from a table with several quantity columns, or a pivot or long format
     net_generation: bool = False  # read from a "Net usage" line only: energy net of on-site generation, flagged
     quantity_cell: bool = False  # its quantity was read from a cell known to hold a quantity: a space-grouped "1 250" is one number
+    may_be_summary: bool = False  # it adds up the rows above and has no date or meter of its own: kept, flagged
     sign_ambiguous: bool = False  # a hyphen glued to the number was taken for a separator, not a minus sign: flagged for review
     # A dated table row whose quantity is blank or unreadable: its quantity stays empty. Such rows are not in the
     # readers' lists (no rule that adds, compares or dedupes figures sees them); each hangs off the row read beside it.
@@ -4776,20 +4793,7 @@ class StationaryCombustionExtractor:
                     seen_quantities.setdefault(repeat_key, []).append(blocks)
                 kept.append(record)
             records = kept
-        if len(records) >= 3:
-            # An unlabelled total: the last line has no date and no identifier, every line above it has one, and its
-            # quantity is the sum of them. It restates them, so it is not a record. (A table whose lines carry no
-            # dates at all is not judged this way: a third line may equal the first two by chance.)
-            last = records[-1]
-            parsed = [record_number(r) for r in records]
-            if (last.start is None and last.end is None and not last.hint and all(parsed)
-                    and all(r.start is not None or r.hint for r in records[:-1])
-                    and last.quantity.row is not None
-                    and all(not c.text.strip() or parse_number(c.text) is not None
-                            for c in last.quantity.row.cells)  # a line naming a merchant or vehicle is a fill
-                    and (summed := math.fsum(p[0] for p in parsed[:-1] if p)) > 0
-                    and parsed[-1] is not None and abs(parsed[-1][0] - summed) <= SUMMARY_TOLERANCE * summed):
-                records = records[:-1]
+        records = self._without_adding_rows(records)
         if labels and any(self._MONTH_LABEL.match(t) or self._MONTH_SHORT_YEAR.match(t) for t in labels.values()):
             # months and quarters together: the quarters are subtotals of the months (as in the period-row read)
             records = self._left_out(records, [
@@ -4799,6 +4803,62 @@ class StationaryCombustionExtractor:
         if blank and records:
             records[-1].blank_after = tuple(blank)
         return records
+
+    def _without_adding_rows(self, records: list[UsageRecord]) -> list[UsageRecord]:
+        """``records`` without the rows that add up the rows above them: a table's own total is never usage, whatever it
+        is called. The sum alone never decides: the row must also be labelled as a total, or have no date, meter or word
+        of its own. A row with a date or meter is usage (100 and 100; 50, 50, 100). One that only has some other word is
+        kept and flagged as a possible summary line. The sum is of the rows since the last total (a meter's subtotal)
+        or of every row (a grand total)."""
+
+        kept: list[UsageRecord] = []
+        since = 0
+        for record in records:
+            number, row = record_number(record), record.quantity.row
+            texts = [t for c in (row.cells if row is not None else ()) if (t := c.text.strip())]
+            label = any(is_sum_label(t) for t in texts)
+            above = None
+            for part in (kept[since:], kept):
+                figures = [p[0] for r in part if (p := record_number(r)) is not None]
+                if (number is not None and len(figures) == len(part) >= (1 if label else 2)
+                        and (summed := math.fsum(figures)) > 0
+                        and abs(number[0] - summed) <= SUMMARY_TOLERANCE * summed):
+                    above = part
+                    break
+            if above is not None and row is not None:
+                dated = bool(record.start or record.end) or any(
+                    parse_date(t) is not None or _whole_month(t) or self._MONTH_LABEL.match(t)
+                    or self._MONTH_SHORT_YEAR.match(t) or self._QUARTER_LABEL.match(t) for t in texts)
+                others_named = all(r.start is not None or r.hint for r in above)
+                if label:
+                    total = not dated or self._period_covers(record, above)
+                    record.may_be_summary = not total  # "Total" on a row with a date of its own: kept, and said
+                else:
+                    total = (not dated and not record.hint and others_named
+                             and all(parse_number(t) is not None for t in texts))
+                    if (not total and not dated and others_named
+                            and (not record.hint or _SUM_ROW_LABEL.search(record.hint))):
+                        record.may_be_summary = True
+                if total:
+                    since = len(kept)
+                    if kept:  # blank rows beside it stay in the table
+                        kept[-1].blank_after = (*kept[-1].blank_after, *record.blank_before, *record.blank_after)
+                    continue
+            kept.append(record)
+        return kept
+
+    @staticmethod
+    def _period_covers(record: UsageRecord, above: Sequence[UsageRecord]) -> bool:
+        """Whether the row's own period holds the periods of every dated row above it ("12-month total" with dates)."""
+
+        def day(located: Located | None) -> str | None:
+            parsed = parse_date(located.raw) if located is not None else None
+            return parsed[0] if parsed else None
+
+        start, end = day(record.start), day(record.end)
+        starts = [d for r in above if (d := day(r.start))]
+        ends = [d for r in above if (d := day(r.end))]
+        return bool(start and end and start != end and starts and ends and start <= min(starts) and end >= max(ends))
 
     _STATED_UNIT = re.compile(
         r"^(?:all\s+)?(?:units?(?:\s+of\s+measure)?|uom)\s*[:=\-]\s*(?P<a>[^:=]{1,25})$"
@@ -6445,6 +6505,9 @@ class StationaryCombustionExtractor:
             if (record.sign_ambiguous and candidate.get("field_name") == "activity_quantity"
                     and SIGN_AMBIGUOUS not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], SIGN_AMBIGUOUS]
+            if (record.may_be_summary and candidate.get("field_name") == "activity_quantity"
+                    and POSSIBLE_SUMMARY not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], POSSIBLE_SUMMARY]
             if (record.planned and candidate.get("field_name") == "activity_quantity"
                     and PLANNED_QUANTITY not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], PLANNED_QUANTITY]

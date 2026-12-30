@@ -219,3 +219,26 @@ def test_rows_never_counted_are_not_said_to_have_been(tmp_path: Path, monkeypatc
     assert page.show()["waiting_from_total"] == []
     assert page.accept()[0] == 200 and page.show()["waiting_from_total"] == []
     assert page.undo()[0] == 200 and page.show()["waiting_from_total"] == []
+
+
+@pytest.mark.parametrize("label", ["Sum", "Annual", ""])
+@pytest.mark.parametrize("ai_reads_the_total", [False, True])
+def test_a_table_s_own_total_is_counted_by_neither_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                          label: str, ai_reads_the_total: bool) -> None:
+    rows = [("2025-01-01", "2025-01-28", "1010"), ("2025-02-01", "2025-02-28", "1020"),
+            ("2025-03-01", "2025-03-28", "1030"), ("2025-04-01", "2025-04-28", "1040")]
+    text = "Start date,End date,Usage (therms)\n" + "".join(",".join(r) + "\n" for r in rows) + f"{label},,4100\n"
+    page = _page(monkeypatch, _read(tmp_path, text, [*rows, ("", "", "4100")] if ai_reads_the_total else rows, "all"))
+    assert page.show()["record"]["quantity"]["number"] == 410
+    assert page.accept()[0] == 200 and page.undo()[0] == 200
+    assert page.show()["waiting_from_total"] == []  # a total left out is no row that was dropped
+
+
+def test_a_total_after_a_blank_month_is_not_said_to_be_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    text = ("Start date,End date,Usage (therms)\n2025-01-01,2025-01-28,1010\n2025-02-01,2025-02-28,1020\n"
+            "2025-03-01,2025-03-28,\n2025-04-01,2025-04-28,1040\nSum,,3070\n")
+    items = _rules(tmp_path, text)[1]["items"]
+    assert sorted(i["normalized_value"] for i in items
+                  if i["field_name"] == "activity_quantity" and i["normalized_value"] is not None) == [101, 102, 104]
+    page = _page(monkeypatch, items)
+    assert page.show()["waiting_from_total"] == []
