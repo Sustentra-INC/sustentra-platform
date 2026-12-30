@@ -1,5 +1,13 @@
 # Changelog
 
+## The company workbook: a tab per fuel or site is read, a fleet's fuel is not (28 Dec 2026)
+
+No migration, no new route or field. **No recomputed figure moves by itself**; the company's side of a stationary line can.
+
+- `trace.company_values[]` of a stationary line no longer takes a value from a table about vehicles. Before, a diesel line could show the fleet's gallons as `activity.total`, with the fleet's mass and CO2e.
+- A workbook with a tab per fuel or site now gives the records, the total, the conversion, the factors, the masses and the CO2e of each line, with their units. Before, only what a summary row said.
+- A workbook already read is read again by itself once, for these. What reviewers decided stays, also a value they accepted from a vehicle table: revert it on the line. What Sustentra's AI found stays, except in a vehicle table.
+
 ## A company value counts everywhere at once; the company's side is on the line's equation (28 Dec 2026)
 
 No migration, no new route or field.

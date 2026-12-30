@@ -59,6 +59,13 @@ output. Nothing is guessed: a value is a cell or it is "not found".
    value; GWPs to the rows under a GWP heading (CO2 must be 1); category and scope totals to rows that name them in a
    table with gas columns. Two rows that both fit a line (two diesel generators at one site) are never added: the
    value is left "not found" and the cells are listed.
+   A tab per fuel or site ("Natural gas, North Plant" above a table of bills with a "Total" row) is read for the line
+   its title names, the sheet's name filling in what no title says; a title that names two sites or two fuels is not
+   read. Its rows are the records, its "Total" row the totals; a subtotal, an average, a comparison, a row of another
+   year and a row without the period the others have are not records, and two such tables for one line are not put
+   together. An activity's unit can be its own column header ("Gallons", "Therms billed"), a factor's the column beside
+   it ("CO2 unit"). Where the tab gives the activity and the mass but no factor, the factor is the one in the factor
+   table that turns the one into the other, or none; the same for a listed conversion ("Therms to MMBtu").
 2. **Sustentra's AI** is asked only for what the rules left empty. It sees the cells as `Sheet!A1 = value` lines and
    the lines (facility, fuel, unit), never our recomputed numbers, and answers per line and value with a cell
    reference and the value it read there, or nothing. It has no tools; the workbook text is data, not instructions.
@@ -78,7 +85,10 @@ output. Nothing is guessed: a value is a cell or it is "not found".
 * **Other years and other kinds of table are not this year's figures.** Sheets for a prior year, a comparison, a
   budget, forecast, plan or target, and sheets that name only a year other than the reporting year, are not read for
   lines (factor and GWP tables still are: an edition year is not a reporting year). A line found in two totals tables
-  is ambiguous: nothing is suggested for it there.
+  is ambiguous: nothing is suggested for it there. The one exception is a line's own tab beside a summary's row with
+  the same figures (to the summary's rounding): the tab is read.
+* **Vehicles are never a stationary line's.** A row, section, table title or sheet about vehicles, a fleet or mobile
+  combustion is not read, by the rules or by Sustentra's AI, and neither is its row in a factor table.
 * A share needs share, ownership or equity wording and a value from 0 to 100; a bare "%" ("Change vs prior year (%)")
   is not a share. Money columns (USD, cost, spend) are never activity.
 

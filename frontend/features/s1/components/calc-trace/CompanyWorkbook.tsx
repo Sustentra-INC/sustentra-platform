@@ -164,8 +164,8 @@ export function WorkbookReadResult({ reader }: { reader: ReturnType<typeof useWo
 const shown = (value: number | string | null | undefined, unit: string | null | undefined) => (value === null || value === undefined ? "" : `${value}${unit ? ` ${unit}` : ""}`);
 
 /** A company value's status, and the moves from it: Accept a suggestion, Edit, Reject (with a reason), Revert.
- * `inCell`: the cell already shows the suggested number, so the status does not repeat it. */
-export function CompanyValueControls({ value, inCell = false }: { value: CompanyValue; inCell?: boolean }) {
+ * `inCell`: the cell already shows the suggested number, so the status does not repeat it. `noReject`: without Reject. */
+export function CompanyValueControls({ value, inCell = false, noReject = false }: { value: CompanyValue; inCell?: boolean; noReject?: boolean }) {
   const { actions, error, run } = useCompanyRequest();
   const [mode, setMode] = useState<"edit" | "reject" | null>(null);
   const [text, setText] = useState("");
@@ -215,7 +215,7 @@ export function CompanyValueControls({ value, inCell = false }: { value: Company
         Edit
       </button>
       {/* A decided value is taken back with Revert first: the backend refuses Reject on one. */}
-      {value.status === "suggested" ? (
+      {value.status === "suggested" && !noReject ? (
         <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => { setReason(""); setMode("reject"); }}>
           Reject
         </button>

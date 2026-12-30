@@ -146,6 +146,7 @@ class Located:
     engagement: LineLocated = field(default_factory=LineLocated)
     ai: str = "off"  # off | not_needed | used | limit_reached | failed
     read_in_part: bool = False
+    vehicle_rows: set[tuple[str, int]] = field(default_factory=set)  # (sheet, row) about vehicles: never a stationary line's
     dropped: dict[str, int] = field(default_factory=dict)  # AI answers dropped by the cell check, by reason
 
     def line(self, key: str) -> LineLocated:

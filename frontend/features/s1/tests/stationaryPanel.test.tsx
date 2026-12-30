@@ -512,6 +512,12 @@ describe("what the review of 27 December found", () => {
     expect(step3().getByText("Workbook heat content")).toBeTruthy();
     expect(step3().getByRole("button", { name: "1030 Btu/scf" })).toBeTruthy();
     expect(step3().getByText("Eq. 2 once accepted")).toBeTruthy();
+    const moves = () => within(step3().getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent);
+    expect(moves()).toEqual(["Accept", "Edit"]); // no Reject (Claire, 28 Dec)
+    cleanup();
+    trace.company_values = [heat("hhv.1", "accepted", 1030)];
+    await open(structuredClone(trace));
+    expect(moves()).toEqual(["Edit", "Revert"]);
     cleanup();
     delete trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits;
     trace.company_values = [heat("lhv.1", "suggested", 930), heat("lhv.2", "suggested", 930)];
