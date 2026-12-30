@@ -6,6 +6,8 @@ const content = vi.hoisted(() => ({ body: {} as unknown }));
 vi.mock("../../../lib/api", () => ({ api: vi.fn(() => Promise.resolve(content.body)), apiPath: (path: string) => path }));
 
 import { DocumentContentView } from "../components/DocumentContentView";
+import type { RecordMark } from "../document-panel/highlights";
+import { DocumentSource } from "../document-panel/DocumentSource";
 import type { PageMark } from "../types/review";
 
 /** A marked printed total far down and to the right of a workbook is brought into the viewer, and only the viewer. */
@@ -71,5 +73,29 @@ describe("the marked quantity is kept in sight", () => {
     render(view(null, null, []));
     await waitFor(() => expect(document.querySelector("table")).toBeTruthy());
     expect([scroller().scrollLeft, scroller().scrollTop]).toEqual([0, 0]);
+  });
+});
+
+describe("on opening, only a marked printed total is scrolled to", () => {
+  const quantity = (total: boolean): RecordMark => ({ ...mark(total ? "quantity|number" : "quantity|number|0", "Gas", [14, 3]), field: "quantity", kind: "record", ...(total ? { total: true as const } : {}) });
+  const file = { documentId: "D", filename: "gas.xlsx", format: "xlsx" as const };
+  const source = (marks: RecordMark[], selected: string | null = null) => (
+    <DocumentSource file={file} marks={marks} selected={selected} goTo={selected ? { field: selected } : null} onPick={() => {}} />
+  );
+  const drawn = () => waitFor(() => expect(document.querySelector("table")).toBeTruthy());
+
+  it("scrolls to a total", async () => {
+    render(source([quantity(true)]));
+    await waitFor(() => expect(scroller().scrollLeft).toBe(200));
+  });
+
+  it("opens where it always has without one, and still brings the cell into view when the box is asked for", async () => {
+    const marks = [quantity(false)];
+    const shown = render(source(marks));
+    await drawn();
+    expect([scroller().scrollLeft, scroller().scrollTop]).toEqual([0, 0]);
+    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Summary");
+    shown.rerender(source(marks, "quantity"));
+    await waitFor(() => expect(scroller().scrollLeft).toBe(200));
   });
 });

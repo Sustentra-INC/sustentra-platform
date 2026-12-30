@@ -12,6 +12,8 @@ import { HAS_UNIT, partLabel, readDate, type FormPair, type RecordForm } from ".
 export interface RecordMark extends PageMark {
   field: string;
   kind: "record" | "reference";
+  /** The mark is the total the table prints, not a value read. */
+  total?: true;
 }
 
 const FIELD_OF_OTHER: Record<string, string> = { heat_content: "heat_content", distance: "distance", vehicle_type: "vehicle_type", model_year: "model_year" };
@@ -158,7 +160,7 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
       if (printed) {
         const name = partLabel(field, form, fields);
         keep(`${field}|number`, [name, printed, reviewState], () => [
-          { field, kind: "record", reviewState, label: `${name}: ${printed.text}`, id: `${field}|number`, span: printed.span, anchor: printed.anchor, rawText: printed.rawText },
+          { field, kind: "record", total: true, reviewState, label: `${name}: ${printed.text}`, id: `${field}|number`, span: printed.span, anchor: printed.anchor, rawText: printed.rawText },
         ]);
       } else add(field, "number", text, p.numberLocation, numberFrom, "record");
       add(field, "unit", text, p.unitLocation, unitFrom, "record", printed ? new Set(numberFrom.flatMap((f) => byField.get(f) ?? []).map(placeKey)) : undefined);

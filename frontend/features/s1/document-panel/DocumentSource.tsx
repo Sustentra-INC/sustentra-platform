@@ -72,11 +72,12 @@ export const DocumentSource = memo(function DocumentSource({
   const selectedIds = useMemo(() => marks.filter((m) => m.field === selected).map((m) => m.id), [marks, selected]);
   // Where the field was when it was asked for: a highlight moved by an edit does not turn the page.
   const turn = useMemo(() => (goTo ? { page: firstSpan(marks, goTo.field)?.page ?? null } : null), [goTo]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The quantity whose number to keep in sight: the one asked for, or on opening the record's own.
+  // The quantity whose number to keep in sight: the one asked for. On opening, only a marked printed total is brought into
+  // view; without one the file opens where it always has.
   const reveal = useMemo(() => {
-    const field = selected ?? (marks.some((m) => m.field === "quantity") ? "quantity" : "quantity_second");
+    const field = selected ?? (marks.some((m) => m.field === "quantity" && m.total) ? "quantity" : "quantity_second");
     if (field !== "quantity" && field !== "quantity_second") return undefined;
-    const ids = marks.filter((m) => m.field === field && m.id.startsWith(`${field}|number`)).map((m) => m.id);
+    const ids = marks.filter((m) => m.field === field && m.id.startsWith(`${field}|number`) && (selected !== null || m.total)).map((m) => m.id);
     return ids.length ? ids : undefined;
   }, [marks, selected]);
   const pick = (id: string) => {
