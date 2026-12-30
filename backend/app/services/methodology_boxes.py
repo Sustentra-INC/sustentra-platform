@@ -161,7 +161,8 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
             skipped.append(_skip(field, ALREADY_DECIDED, f"'{label}' is already {status}."))
             continue
         try:
-            updated = rules.accept(record, field, actor, now, max_year, box=box)
+            updated = rules.accept(record, field, actor, now, max_year, box=box,
+                                   only_set=rules.only_gwp_set(field_id, stored))
         except rules.MethodologyConflict:  # pending with no suggestion and no value (or nothing left of an older one)
             skipped.append(_skip(field, NOTHING_TO_ACCEPT, f"There is nothing to accept for '{label}'."))
             continue

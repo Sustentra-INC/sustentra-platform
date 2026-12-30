@@ -375,8 +375,8 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     for row in merged.values():
         row["excluded"] = row["excluded"] and not unread and not unread_documents and key_of(row["name"]) in said
     # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
-    says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"],
-                   *filter(None, [_region_of(r)])]  # only when stated, so a list without one keeps its signature
+    # A grid region is not part of it: a list already accepted stays accepted with what it was accepted with.
+    says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
                   for k, r in merged.items())
     signature = hashlib.sha256(json.dumps(says).encode()).hexdigest()[:16]
     added = [list_key(name, _address_of(f)) for f in existing if f.get("added")

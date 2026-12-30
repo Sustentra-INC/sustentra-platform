@@ -13,7 +13,7 @@ import pytest
 
 from backend.app.api import methodology_review as api
 from backend.app.services import facility_list, facility_tables
-from backend.tests.db.test_engagements import BASE, _call, call, create, pytestmark, seeded  # noqa: F401
+from backend.tests.db.test_engagements import BASE, _admin, _call, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_facility_shares_db import accept, approach
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _own, _service
 from backend.tests.services.test_facility_tables import grid
@@ -793,3 +793,60 @@ def test_an_older_page_cannot_remove_a_value_that_moved_to_the_facilitys_id_and_
         assert inputs_of(eid)["steam_heat_content"] == {"facility-depot": 1100}
     saved(call("PATCH", f"{BASE}/{eid}", "a_member", {"settings": {"recalculation": {"steam_heat_content": {}}}}))
     assert inputs_of(eid)["steam_heat_content"] == {"facility-depot": 1100}
+
+
+@pytest.mark.parametrize("accepted_before_reports", [True, False])
+def test_an_accepted_list_stays_accepted_when_a_report_states_a_grid_region(
+        monkeypatch: pytest.MonkeyPatch, accepted_before_reports: bool) -> None:
+    """A list accepted before the tables in reports were read (no ``reports`` mark on its shares) stays as it was even when a report
+    names a further facility; one accepted since goes back to waiting for that, and never for a grid region."""
+
+    def rows(*names: str, region: str = "", report: bool = False) -> None:
+        source = {"document_id": "d2" if report else "d1", "file_name": "Plan.docx", "quote": "x"}
+        found = [{**facility_tables.row_of(name, source), **({"region": region} if region else {}),
+                  **({"report": True} if report else {})} for name in names]
+        monkeypatch.setattr(api, "_workbook_rows", lambda *a, **k: found)
+
+    rows("Kent Cannery")
+    eid = create()["id"]
+    pending = listing(eid)
+    assert all("gridRegion" not in f for f in pending["facilities"])
+    approach(eid, "Operational Control")
+    assert send(eid, *chosen_of(eid)).status_code == 200
+    if accepted_before_reports:
+        asyncio.run(_admin("UPDATE engagements SET settings = settings #- '{facilityShares,reports}' WHERE id = $1::uuid", eid))
+    stored = facilities_of(eid)
+    rows("Kent Cannery", region="NWPP", report=True)
+    for _ in ("first load", "reload"):
+        assert listing(eid)["state"] == "accepted" and facilities_of(eid) == stored
+    rows("Kent Cannery", "Birch Annex", region="NWPP", report=True)
+    assert listing(eid)["state"] == ("accepted" if accepted_before_reports else "pending")
+    assert facilities_of(eid) == stored
+    version = next(b for b in review(eid).json()["boxes"] if b["box"] == "boundary")["version"]
+    undone = call("POST", f"{BASE}/{eid}/methodology-review/boxes/boundary/undo-accept", "a_member", {"version": version})
+    assert undone.status_code == 200, undone.text
+    found = listing(eid)
+    assert found["state"] == "pending"
+    assert {f["name"]: f.get("gridRegion") for f in found["facilities"]}["Kent Cannery"] == "NWPP"
+
+
+def test_a_typed_list_accepted_before_report_tables_were_read_does_not_go_back_to_waiting(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    found: list[dict[str, Any]] = []
+    monkeypatch.setattr(api, "_workbook_rows", lambda *a, **k: found)
+
+    async def loaded(db: Any, engagement: Any, user: Any) -> Any:
+        doc = SimpleNamespace(document_id="d2", document={"file_name": "Plan.docx"}, slots=[], records=[],
+                              canonical_type_id="CT-GHG-FACSRCLIST")
+        return SimpleNamespace(docs=[doc])
+
+    monkeypatch.setattr(api, "_loaded", loaded)
+    eid = create(settings={"facilities": [{"facilityId": "F1", "name": "Typed Depot"}]})["id"]
+    approach(eid, "Operational Control")
+    assert accept(eid).status_code == 200
+    asyncio.run(_admin("UPDATE engagements SET settings = settings #- '{facilityShares,reports}' WHERE id = $1::uuid", eid))
+    found.append({**facility_tables.row_of("Birch Annex", {"document_id": "d2", "file_name": "Plan.docx", "quote": "x"}),
+                  "report": True})
+    assert listing(eid)["state"] == "none" and [f["name"] for f in facilities_of(eid)] == ["Typed Depot"]
+    assert accept(eid).status_code == 200  # accepting the same list again leaves it read as before
+    assert listing(eid)["state"] == "none"

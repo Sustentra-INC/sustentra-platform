@@ -79,7 +79,8 @@ def test_a_workbook_table_gives_its_stated_grid_region_and_the_reviewers_own_sta
     mine = [{"facilityId": "facility-larch-works", "name": "Larch Works", "gridRegion": "SRVC"}]
     assert facility_list.suggest([], rows, mine)["facilities"][0]["gridRegion"] == "SRVC"
     plain = [{k: v for k, v in r.items() if k != "region"} for r in rows]
-    assert facility_list.suggest([], plain)["signature"] != facility_list.suggest([], rows)["signature"]
+    # a region is not part of what was accepted, so it never sends an accepted list back to waiting
+    assert facility_list.suggest([], plain)["signature"] == facility_list.suggest([], rows)["signature"]
     other = [{**r, "region": "CAMX"} if r["name"] == "Larch Works" else r for r in rows]
     assert "gridRegion" not in facility_list.suggest([], [*rows, *[{**r, "rest": {}} for r in other]])["facilities"][0]
 

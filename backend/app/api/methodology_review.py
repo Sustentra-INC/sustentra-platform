@@ -501,8 +501,8 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
                                                            mime_type=document.get("mime_type")))
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
-            _WORKBOOK_ROWS[key] = facility_tables.from_document(written, document_id, document.get("file_name"),
-                                                                inventory, is_list)
+            _WORKBOOK_ROWS[key] = [{**row, "report": True} for row in facility_tables.from_document(
+                written, document_id, document.get("file_name"), inventory, is_list)]
         if key not in _WORKBOOK_ROWS:
             parsed = ParserService().parse_document(path, document_id, "facility-list", mime_type=document.get("mime_type"))
             grid = facility_tables.grid_of(parsed)
@@ -555,9 +555,27 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
                 unread.append({"document_id": str(doc.document_id), "file_name": doc.document.get("file_name") or "",
                                "is_list": is_list})
             tables += rows or []
-    return facility_list.suggest(
-        facility_list.from_records(docs), tables, unread_documents=unread,
-        exclusions=known.exclusions_of(stored.get(known.EXCLUSION_ID)), **facility_list.reviewer_of(engagement.get("settings")))
+    settings = engagement.get("settings")
+    records = facility_list.from_records(docs)
+
+    def suggested(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        return facility_list.suggest(
+            records, rows, unread_documents=unread,
+            exclusions=known.exclusions_of(stored.get(known.EXCLUSION_ID)), **facility_list.reviewer_of(settings))
+
+    if _accepted_without_reports(settings) and any(row.get("report") for row in tables):
+        before = suggested([row for row in tables if not row.get("report")])
+        if facility_list.state_of(before, settings) != "pending":
+            return before
+    return suggested(tables)
+
+
+def _accepted_without_reports(settings: dict[str, Any] | None) -> bool:
+    """A list accepted before the tables in reports were read: it is read as it was then, so it stays accepted, until
+    the other documents change or the Accept is undone."""
+
+    shares = (settings or {}).get(consolidation_basis.ACCEPTED_KEY)
+    return bool(shares) and not shares.get("reports")
 
 
 async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, loaded: Any,
@@ -797,6 +815,8 @@ async def _accept_list(db: AsyncSession, request: Request, user: CurrentUser, en
     except consolidation_basis.AcceptRefused as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     before = settings.get(consolidation_basis.ACCEPTED_KEY)
+    if pending or not _accepted_without_reports(found):  # this Accept was made with the report tables read
+        record = {**record, "reports": True}
     if before:  # one step back, for Undo accept
         record = {**record, "previous": {k: v for k, v in before.items() if k != "previous"}}
     # A share chosen under another control approach ends here: back under it, the facility is at 100 until one is chosen again.
