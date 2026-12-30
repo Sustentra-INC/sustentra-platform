@@ -2364,6 +2364,8 @@ class StationaryCombustionExtractor:
             read_fuels |= fuels(record.quantity_header or "")
             if record.fuel is not None:
                 read_fuels |= fuels(record.fuel.raw)
+        if not read_fuels and (document := self._document_fuel(rows)) is not None:
+            read_fuels = fuels(document.raw)  # lines that name no fuel of their own are the document's
         tables: list[tuple[Row, int, list[Row]]] = []  # each table's header, its quantity column and the rows under it
         for row in rows:
             columns = self._usage_header(row, two_columns=True)

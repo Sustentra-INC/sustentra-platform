@@ -46,6 +46,14 @@ def test_an_unread_table_of_another_fuel_holds_the_document(tmp_path: Path, rows
     assert outcome.halt_reason["code"] == stationary.HALT_UNSUPPORTED
 
 
+def test_a_second_table_of_the_documents_own_fuel_does_not_hold_it(tmp_path: Path) -> None:
+    """The read lines name no fuel of their own; the file's is diesel, and so is the second table's."""
+
+    outcome = _read(tmp_path, [["Diesel fuel"], ["Vehicle", "Gallons"], ["TRK-1", 10], [], ["Tank", "Diesel gallons"],
+                               ["T-1", 30]])
+    assert outcome.halt_reason is None and _gallons(outcome) == [10]
+
+
 def test_the_same_holds_for_two_boiler_tables(tmp_path: Path) -> None:
     outcome = _read(tmp_path, [["Boiler fuel log"], ["Boiler", "Diesel gallons"], ["B-1", 10], ["B-2", 20], [],
                                ["Boiler", "Propane gallons"], ["B-3", 30]], stationary)
