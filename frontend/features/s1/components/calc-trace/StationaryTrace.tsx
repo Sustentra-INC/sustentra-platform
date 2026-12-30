@@ -571,22 +571,22 @@ function asksHeatSource(trace: LineTrace, choice: TraceChoice): boolean {
 }
 
 /** A gas's emissions and CO₂e on one row: the emission working to its mass, then × GWP = CO₂e. */
-function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined, ctx: Ctx, converted: ReactNode): Col[] {
+function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined, ctx: Ctx, converted: ReactNode, /** What the heat content reads while the line has none. */ noHeat: ReactNode): Col[] {
   // What a line waiting for its source or GWP set does have: its converted activity, and any value entered on it.
-  const own = (id: string, column: string) => {
+  const own = (id: string, column: string, empty: ReactNode = DASH) => {
     const input = ctx.inputs[id];
     const side = input?.recomputed;
     if (!input || !side) return undefined;
     // Nothing to show and nothing to enter: the dash still says why (a GWP waits for the GWP set).
-    if (side.value === null && input.decidable === false) return <InputActions input={input}>{DASH}</InputActions>;
-    return <OperandValue operand={shownOperand({ column, value: side.value ?? null, unit: side.unit, input_id: id })} side="recomputed" inputs={ctx.inputs} withDifference={false} empty={DASH} onOpenDocument={ctx.onOpenDocument} />;
+    if (side.value === null && input.decidable === false) return <InputActions input={input}>{empty}</InputActions>;
+    return <OperandValue operand={shownOperand({ column, value: side.value ?? null, unit: side.unit, input_id: id })} side="recomputed" inputs={ctx.inputs} withDifference={false} empty={empty} onOpenDocument={ctx.onOpenDocument} />;
   };
   const mixed = emissions.id.includes("#");
   const ef = `${emissions.columns.some((c) => c.key === "hhv") ? "ef2" : "ef"}.${gas}`;
   const from = massUnit(ctx.inputs[ef]?.recomputed?.unit?.split("/")[0]);
   const known: Record<string, ReactNode> = mixed
     ? { activity: converted }
-    : { activity: converted, ef: own(ef, "ef"), hhv: own("hhv", "hhv"), cc: own("cc", "cc"), conversion: from ? <MassConversion from={from} name={`Unit conversion · ${emissions.label}`} /> : undefined };
+    : { activity: converted, ef: own(ef, "ef"), hhv: own("hhv", "hhv", noHeat) ?? noHeat, cc: own("cc", "cc"), conversion: from ? <MassConversion from={from} name={`Unit conversion · ${emissions.label}`} /> : undefined };
   const first = blockCols(emissions, ctx, HEADS, known);
   const second = gwp ? blockCols(gwp, ctx, { gwp: "GWP" }, mixed ? {} : { gwp: own(`gwp.${gas}`, "gwp") }) : [];
   const mass = first[first.length - 1];
@@ -601,11 +601,16 @@ function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined
 
 const conversionsOf = (blocks: TraceBlock[]) => blocks.filter((b) => b.id.split("#")[0] === "conversion");
 
-/** The heat content of the company's workbook: accepting it puts the gases that wait for it on the company's Eq. 2. A lower
- *  heating value is shown as that, with nothing to accept. */
-function WorkbookHeat({ trace, ctx }: { trace: LineTrace; ctx: Ctx }) {
+/** The company's heat content the line waits for a reviewer to accept. */
+const heatAwaited = (trace: LineTrace) => (trace.choices ?? []).map((c) => c.company_awaits).find(Boolean);
+
+/**
+ * The company cell of the line's "Heat content (HHV)": the workbook's value, taken there. Accepting it puts the gases that
+ * wait for it on the company's Eq. 2. A lower heating value is shown as that, with nothing to accept.
+ */
+function WorkbookHeat({ trace, ctx, empty, children }: { trace: LineTrace; ctx: Ctx; /** The working has no single value for it. */ empty: boolean; /** The cell as the working has it. */ children: ReactNode }) {
   const values = trace.company_values ?? [];
-  const awaited = (trace.choices ?? []).map((c) => c.company_awaits).find(Boolean);
+  const awaited = heatAwaited(trace);
   const heat = values.filter((v) => v.id.startsWith("hhv.") && (v.id === awaited || v.status === "accepted" || v.status === "edited" || v.status === "rejected"));
   const lower = values.filter((v) => v.id.startsWith("lhv.") && statedOf(v));
   // Records that print one and the same lower heating value say it once.
@@ -616,15 +621,14 @@ function WorkbookHeat({ trace, ctx }: { trace: LineTrace; ctx: Ctx }) {
   };
   return (
     <>
+      {empty && (once.length || heat.some(statedOf)) ? null : children}
       {heat.map((v) => (
-        <span key={v.id} className="s1-sp-pick">
-          <span className="s1-sp-pick__label">Workbook heat content</span> {note(v)} <CompanyValueControls value={v} inCell={Boolean(statedOf(v))} />
-        </span>
+        <div key={v.id}>
+          {empty ? note(v) : null} <CompanyValueControls value={v} inCell={Boolean(statedOf(v))} />
+        </div>
       ))}
       {once.map((v) => (
-        <span key={v.id} className="s1-sp-pick">
-          <span className="s1-sp-pick__label">Workbook heat content (LHV)</span> {note(v)}
-        </span>
+        <div key={v.id}>{note(v)} (LHV)</div>
       ))}
     </>
   );
@@ -642,6 +646,13 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
   });
   const efChoice = (trace.choices ?? []).find((c) => c.id === "ef_source");
   const hhvChoice = (trace.choices ?? []).find((c) => c.id === "hhv_source");
+  const awaited = heatAwaited(trace);
+  const tables = new Map(gases.flatMap((gas) => emissions(gas).map((b, i) => [b.id, gasCols(gas, b, gwpOf(b), ctx, converted[i], awaited ? <em className="s1-muted">Awaiting review</em> : DASH)] as const)));
+  // The workbook's heat content is the line's: it is taken once, in the first table that has the column.
+  const heatAt = [...tables].find(([, cols]) => cols.some((c) => c.heat))?.[0];
+  const statesHeat = (b: TraceBlock) => isNumber(b.company?.terms.find((t) => t.operand.column === "hhv")?.operand.value);
+  const colsOf = (b: TraceBlock) =>
+    (tables.get(b.id) ?? []).map((c) => (c.heat && b.id === heatAt ? { ...c, company: <WorkbookHeat trace={trace} ctx={ctx} empty={!statesHeat(b)}>{c.company}</WorkbookHeat> } : c));
   // Of a line of several parts, each part's is asked beside its own emissions (the first gas).
   const heatOf = (b: TraceBlock) => (trace.choices ?? []).find((c) => c.id === `hhv_source${tagOf(b.id)}` && tagOf(b.id) && asksHeatSource(trace, c));
   return (
@@ -665,7 +676,6 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
               <ChoicePills choice={hhvChoice} compact as="select" onOpenDocument={ctx.onOpenDocument} />
             </span>
           ) : null}
-          <WorkbookHeat trace={trace} ctx={ctx} />
           <span className="s1-sp-pick">
             <span className="s1-sp-pick__label">GWP set</span> {gwpSet ?? DASH}
           </span>
@@ -710,7 +720,7 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, noFactor }: { trace: Line
                   <ChoicePills choice={equationChoice(own, gas)} compact as="select" onOpenDocument={ctx.onOpenDocument} />
                 </div>
               ) : null}
-              <EquationTable cols={gasCols(gas, b, gwpOf(b), ctx, converted[i])} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
+              <EquationTable cols={colsOf(b)} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
               </Fragment>
               );
             })}

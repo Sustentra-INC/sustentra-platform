@@ -181,7 +181,7 @@ factor on that basis, and another value than the heat content that only Sustentr
 
 * **The heat content moves a figure only once a reviewer has accepted it.** Until then the line stays on Eq. 1, its
   equations carry the company's as `choices[].company` with `company_awaits: "hhv.1"`, and Step 3 offers the workbook's
-  heat content to accept. It is
+  heat content to accept, in the company cell of "Heat content (HHV)". It is
   also offered where a reviewer chose Eq. 2 first, which until then runs on the source's typical heat content. Accepted:
   `chosen_by: "company"` and
   `inputs.hhv.recomputed.source` is the workbook cell. Never the source's typical heat content in its place: one that

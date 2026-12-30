@@ -496,34 +496,74 @@ describe("what the review of 27 December found", () => {
     expect(within(screen.getByRole("table", { name: "Step 1 · Activity data" })).getByText("Workbook withdrawn")).toBeTruthy();
   });
 
-  it("offers the workbook's heat content to accept while the line stays on Eq. 1, and shows a lower one as that only", async () => {
+  /** Step 3 with the company's working as the server fills it: the workbook's heat content is a term of each gas. */
+  const withHeat = (chosen: "eq_1" | "eq_2", said: number | null = 1030) => {
     const trace = traceOf("added");
     const cell = { kind: "workbook_cell" as const, document_id: "WB", file_name: "a.xlsx", sheet: "Calc", cell: "E2" };
+    for (const gas of ["CO2", "CH4", "N2O"]) {
+      const block = trace.steps.flatMap((s) => s.blocks).find((b) => b.id === `emissions.${gas}`)!;
+      const terms = [
+        { op: null, operand: { column: "activity", value: null } },
+        { op: "×", operand: { column: "hhv", value: said, unit: "Btu/scf", source: said === null ? undefined : cell } },
+        { op: "×", operand: { column: "ef", value: null } },
+        { op: "×", operand: { column: "conversion", value: null } },
+      ];
+      if (said !== null) block.company = { terms, result: { column: "mass", value: null } } as never;
+      if (chosen === "eq_2") block.recomputed!.terms.splice(1, 0, { op: "×", operand: { column: "hhv", value: 0.001026, unit: "MMBtu/scf", input_id: "hhv" } } as never);
+      trace.choices.find((c) => c.id === `equation:${gas}`)!.chosen = chosen;
+    }
     const heat = (id: string, status: string, value: number) => ({
-      id, level: "line", step: "emissions", label: id, status, value: null, unit: null, suggestion: { value, unit: "Btu/scf", source: cell },
+      id, level: "line", step: "emissions", label: id, status, value: status === "suggested" ? null : value, unit: "Btu/scf", source: cell, suggestion: { value, unit: "Btu/scf", source: cell },
     }) as unknown as NonNullable<LineTrace["company_values"]>[number];
-    const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+    return { trace, heat };
+  };
+  const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+  const heatCell = (gas: string) => {
+    const table = step3().getByRole("table", { name: `Step 3 · ${gas}` });
+    const at = within(table).getAllByRole("columnheader").findIndex((h) => h.textContent === "Heat content (HHV)");
+    return at < 0 ? null : (within(table).getAllByRole("row")[1].children[at] as HTMLElement);
+  };
+
+  it.each(["eq_1", "eq_2"] as const)("takes the workbook's heat content on its own Heat content (HHV) field, once (%s)", async (chosen) => {
+    const { trace, heat } = withHeat(chosen);
     trace.company_values = [heat("hhv.1", "suggested", 1030)];
     await open(structuredClone(trace));
-    expect(step3().queryByText("Workbook heat content")).toBeNull(); // nothing waits for it
+    expect(step3().queryByRole("group", { name: "Company value hhv.1" })).toBeNull(); // nothing waits for it
     cleanup();
     trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits = "hhv.1";
     await open(structuredClone(trace));
-    expect(step3().getByText("Workbook heat content")).toBeTruthy();
-    expect(step3().getByRole("button", { name: "1030 Btu/scf" })).toBeTruthy();
-    const moves = () => within(step3().getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent);
+    expect(document.body.textContent).not.toContain("Workbook heat content");
+    const moves = () => within(within(heatCell("CO₂")!).getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent);
+    expect(within(heatCell("CO₂")!).getAllByRole("button", { name: /1,?030.* Btu\/scf/ })).toHaveLength(1);
+    expect(heatCell("CO₂")!.textContent).toContain("Suggested");
     expect(moves()).toEqual(["Accept", "Edit"]); // no Reject (Claire, 28 Dec)
+    expect(step3().getAllByRole("group", { name: "Company value hhv.1" })).toHaveLength(1); // not once per gas
+    // What the line waits for, in the recomputed cell; on Eq. 2 the source's typical value stands there until then.
+    expect(within(step3().getByRole("table", { name: "Step 3 · CO₂" })).queryAllByText("Awaiting review")).toHaveLength(chosen === "eq_1" ? 1 : 0);
     cleanup();
+    delete trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits;
     trace.company_values = [heat("hhv.1", "accepted", 1030)];
     await open(structuredClone(trace));
     expect(moves()).toEqual(["Edit", "Revert"]);
-    cleanup();
-    delete trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits;
+  });
+
+  it("shows each heat content once where the workbook's records state different ones", async () => {
+    const { trace, heat } = withHeat("eq_1");
+    for (const b of trace.steps.flatMap((s) => s.blocks)) for (const t of b.company?.terms ?? []) if (t.operand.column === "hhv") t.operand.value = null;
+    trace.company_values = [heat("hhv.1", "accepted", 1030), heat("hhv.2", "accepted", 1040)];
+    await open(trace);
+    expect(within(heatCell("CO₂")!).getAllByRole("button", { name: /Btu\/scf/ }).map((b) => b.textContent)).toEqual(["1030 Btu/scf", "1040 Btu/scf"]);
+    expect(heatCell("CO₂")!.textContent).not.toContain("—");
+  });
+
+  it("shows a lower heating value on the same field as that only, once, with nothing to accept", async () => {
+    const { trace, heat } = withHeat("eq_2", null);
     trace.company_values = [heat("lhv.1", "suggested", 930), heat("lhv.2", "suggested", 930)];
     await open(trace);
-    expect(step3().getAllByText("Workbook heat content (LHV)")).toHaveLength(1);
-    expect(step3().queryByText("Workbook heat content")).toBeNull();
+    expect(heatCell("CO₂")!.textContent).toBe("930 Btu/scf (LHV)");
+    expect(within(heatCell("CO₂")!).queryByRole("button", { name: "Accept" })).toBeNull();
     expect(step3().queryByText("Suggested")).toBeNull();
+    expect(document.body.textContent).not.toContain("Workbook heat content");
   });
 
   it("adds no words beside a default the company's workbook gave", async () => {
@@ -531,20 +571,6 @@ describe("what the review of 27 December found", () => {
     trace.choices.find((c) => c.id === "equation:CO2")!.chosen_by = "company";
     await open(trace);
     expect(within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).queryByText("From the workbook")).toBeNull();
-  });
-
-  it("still offers the workbook's heat content where a reviewer chose Eq. 2 first", async () => {
-    const trace = traceOf("added");
-    const equation = trace.choices.find((c) => c.id === "equation:CO2")!;
-    Object.assign(equation, { chosen: "eq_2", company_awaits: "hhv.1" });
-    trace.company_values = [{
-      id: "hhv.1", level: "line", step: "emissions", label: "hhv.1", status: "suggested", value: null, unit: null,
-      suggestion: { value: 1030, unit: "Btu/scf", source: { kind: "workbook_cell", document_id: "WB", file_name: "a.xlsx", sheet: "Calc", cell: "E2" } },
-    }] as unknown as LineTrace["company_values"];
-    await open(trace);
-    const step3 = within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
-    expect(within(step3.getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Accept", "Edit"]);
-    expect(step3.queryByText("Eq. 2 once accepted")).toBeNull();
   });
 
   it("says Edited on a typed share once, not once per gas", async () => {
