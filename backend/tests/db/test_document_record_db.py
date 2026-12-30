@@ -1455,7 +1455,8 @@ def test_an_accept_of_one_record_after_a_refused_one_keeps_what_the_first_accept
     assert review(engagement_id, first, 155, "MMBtu").status_code == 200
     assert out_of_date(engagement_id) == ["quantity.number"]
     accept(engagement_id)  # replaces the first Accept, and takes the facility back again itself
-    assert not other_counts("facility_name") and co2(store, engagement_id) == total_co2(155)
+    # the line the reviewer removed places the bill no longer, and nothing else on the record names a facility
+    assert not other_counts("facility_name") and co2(store, engagement_id) == pytest.approx(0)
     undo(engagement_id)
     assert other_counts("facility_name") and record_of(engagement_id)["can_undo_accept"] is False
     # the reviewer's own 155 is the only quantity left standing

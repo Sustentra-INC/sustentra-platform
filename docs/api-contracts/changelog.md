@@ -22,6 +22,21 @@ No migration, no re-read, no new route. **No calculated figure changes, and no A
 - `printed_totals` of a document read before this are looked up in its stored text when the record is served: nothing is read again or written. One with no stored text shows its months as before.
 - Schedule: `accepted_values.rows[].activity_quantity[]` and `.other_values[]` have `printed` (`{ number, unit }`), only on a figure stored in another unit than the document prints.
 
+## A deleted facility, address, account or meter line places the record no longer (PRO-157, 29 Dec 2026)
+
+No migration, route or new field. **Figures can move with no input changed** (calculation rules version `2026-12-29-taken-out-places`, after `2026-12-29-several-sources-and-zero-site`, so earlier sign-offs read as changed).
+
+- An accepted record whose facility, address, account or meter line the reviewer had deleted is placed by what remains on it, by the reviewer's "Choose facility", or by nothing, with the question asked. It stays out when a value of that Accept is decided again on its own.
+- **Not covered:** an Accept saved before what it left out was recorded (before PRO-101, 27 Dec) still counts where the deleted line put it, until it is accepted again. Stored data does not tell a deleted line from one the read had not found.
+- A facility choice for a whole document no longer moves another listed site's row, also when the other rows' facility lines were deleted: that row is not counted and is asked about, as any row the choice contradicts.
+- Typed "Facility or site name" lines that disagree place the record nowhere and say "The facility lines on this record name different facilities. Choose the facility." (`grid_region` item; `uncounted_values` reason `facility_lines_disagree`). Lines that name one listed facility in different spellings agree; a blank or "-" line names none. The lines of the latest Accept of the record count, unless a facility was decided on it afterwards.
+- A record on no line because its facility line was deleted reads "the document is not on a calculation line" (reason `not_on_a_line`), not that its facility is missing from Methodology review.
+- A record accepted untouched does not move.
+
+## Disagreeing facility lines place a record nowhere (PRO-157, 28 Dec 2026)
+
+No migration, route, field or new text. When the accepted record has no facility line from the read and the typed "Facility or site name" lines disagree, the record has no facility from the document (not the line the reviewer deleted, its address, or its account or meter number) until one is chosen or the lines agree.
+
 ## A site at 0 no longer empties its line (28 Dec 2026)
 
 No migration, no new route, field or wording.
