@@ -1421,6 +1421,7 @@ class _Decider:
         if len(got.tables) > 1:
             self._one_table(got, unit)
         if self._is_a_fleets(line, got):
+            out.refused |= {f"{c.cell.sheet}!{c.cell.row}" for copies in got.totals.values() for c in copies}
             got.records = []
             self.r.blocked.add(line.key)
         elif not self._records_agree(got, unit):
@@ -2034,8 +2035,11 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
         return (kind is not None and kind.lower) or grid.mentions_lower()
 
     located = Located(refuses=refuses, lower_at=lower_at)
+    vehicles = {f"{sheet}!{row}" for sheet in grid.sheets for row in grid.rows(sheet)
+                if reader.topic(sheet, row) == about.VEHICLES}
     for line in lines:
         out = located.line(line.key)
+        out.refused |= vehicles
         got = reader.collected.get(line.key)
         if got is not None:
             decider.line(line, got, out)

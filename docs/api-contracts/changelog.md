@@ -1,5 +1,10 @@
 # Changelog
 
+## A company total a reviewer took stays unless the workbook now says otherwise (30 Dec 2026)
+
+- An accepted total stops counting only when the latest read of its workbook gives a different figure, or its row is one about vehicles (`refused` on the located record). A typed figure is never superseded.
+- Where a reviewer's own figure no longer multiplies out with the workbook's on a company row, the workbook's result (or, beside a typed result, the workbook's terms) is left empty.
+
 ## A company number needs a certain unit; no new wording for lower heating values (30 Dec 2026)
 
 - A located activity, factor, heat content, carbon content, unit conversion or emissions figure with no unit printed, or whose unit holds a mass the workbook does not print, is left empty. An AI-located quantity takes the unit its header or row prints.
@@ -10,7 +15,7 @@
 No migration. **A line whose workbook heat content (a higher one) was already accepted or edited on staging moves once its workbook has been read again**, with no new decision by anyone. Before, that acceptance moved no recomputed figure; now it puts the line on the company's Eq. 2 with that heat content, where the workbook's factors and units support it. In the test (propane, 385 gal at 0.18 MMBtu/gal) the line goes from 2.2102 to 4.3737 t CO2e. The line's totals, the roll-ups and the export follow. This includes a line already decided on or signed, because accepting the heat content was itself a decision on it. Where the entries below say no recomputed figure moves by itself, this is the exception.
 
 - The read is the automatic one, started when the engagement is first opened, so that first answer still has the earlier figure. Until a workbook has been read by these rules no company heat content moves a line. A locked category, an archived engagement or an organization with automatic reading off is not read by itself, so nothing moves there until "Read workbook".
-- **A lower (net) value accepted or edited earlier as a heat content is not used on any line**, signed or decided on included: the recomputed figure and a valid sign-off stay as they were. It shows once, as `lhv.<n>` (no Accept); the earlier `hhv.<n>` entry is no longer sent. The stored decision is kept. This is judged by its workbook cell; a value typed over such a suggestion counts as that cell's.
+- **A lower (net) value accepted or edited earlier as a heat content is not used on any line**, signed or decided on included: the recomputed figure and a valid sign-off stay as they were. Neither it (`lhv.<n>`) nor the earlier `hhv.<n>` entry is sent to the screen. The stored decision is kept. This is judged by its workbook cell; a value typed over such a suggestion counts as that cell's.
 - A heat content is `lhv.<n>`, never `hhv.<n>`, when its column header or row says so ("low", "lower", "inferior" or "net" beside heat, heating or calorific, LHV, NCV, LCV), or a note does: one on its sheet, or one for the whole workbook (a note on a tab without figures, or a sentence saying "all", that names no facility and quotes no figure). A column whose own header says HHV, higher or gross is not affected by a note or by an LHV table.
 
 ## The company workbook: a line's totals come from its records' tab (30 Dec 2026)

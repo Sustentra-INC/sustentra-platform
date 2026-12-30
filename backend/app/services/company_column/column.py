@@ -74,6 +74,8 @@ def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | 
         "ambiguous": {k: [{"sheet": s, "cell": c} for s, c in cells[:MAX_ALSO_IN]]
                       for k, cells in sorted(found.ambiguous.items())},
     }
+    if found.refused:
+        out["refused"] = sorted(found.refused)
     if cut:
         out["records_cut"] = True
     return out
@@ -121,7 +123,8 @@ def same_located(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> bool:
 
     def plain(record: Mapping[str, Any]) -> Any:
         found = {k: {f: v for f, v in s.items() if f != "suggested_at"} for k, s in (record.get("found") or {}).items()}
-        return (record.get("document_id"), record.get("reader"), found, record.get("not_found"), record.get("ambiguous"))
+        return (record.get("document_id"), record.get("reader"), found, record.get("not_found"), record.get("ambiguous"),
+                record.get("refused"))
 
     return plain(old) == plain(new)
 
@@ -491,25 +494,37 @@ def _document_reads(events: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str]
 
 def _no_longer_read(value_id: str, record: Mapping[str, Any],
                     reads: Mapping[tuple[str, str], Mapping[str, Any]], line_key: str) -> bool:
-    """A line total a reviewer took as suggested (the figure, not one of their own or a cell they picked) that this
-    reader, on the same workbook, gives elsewhere with another figure, or no longer gives. One Sustentra's AI found
-    goes only when it is off the tab the line's records are on: a later read need not repeat it."""
+    """A line total a reviewer took as suggested (not one they typed, or a cell they picked) that this reader, on the
+    same workbook, now gives as a different figure, or whose row it now refuses (vehicles). A read that is only unsure
+    of it, or gives no unit for it, takes nothing away."""
 
     decision, suggestion = record.get("decision") or {}, record.get("suggestion") or {}
     cell = _cell_of(suggestion.get("source"))
-    if not cv.is_line_total(value_id) or cell is None or decision.get("value") != suggestion.get("value") \
+    if not cv.is_line_total(value_id) or cell is None or decision.get("kind") == ENTERED \
+            or decision.get("value") != suggestion.get("value") \
             or (decision.get("kind") == WORKBOOK_CELL and _cell_of(decision) != cell):
         return False
     read = reads.get((line_key, cell[0]))
     if read is None or read.get("reader") != READER:
         return False
-    found = read.get("found") or {}
-    now = found.get(value_id)
-    if now is not None and (_cell_of(now.get("source")) == cell or now.get("value") == suggestion.get("value")):
+    now = (read.get("found") or {}).get(value_id)
+    if now is not None:
+        return _another_figure(now, suggestion)
+    place = parse_a1(cell[2])
+    return place is not None and f"{cell[1]}!{place[0]}" in (read.get("refused") or ())
+
+
+def _another_figure(now: Mapping[str, Any], was: Mapping[str, Any]) -> bool:
+    """Whether two readings are different quantities: not the same one written in another unit."""
+
+    value, before = now.get("value"), was.get("value")
+    if value == before:
         return False
-    if suggestion.get("origin") != "ai":
-        return True
-    return value_id in cv.totals_off_the_records_tab({**_places(found), value_id: (cell[1], suggestion.get("value"))})
+    unit, old = now.get("unit"), was.get("unit")
+    if isinstance(value, (int, float)) and isinstance(before, (int, float)) and unit and old and unit != old:
+        same = _converted(value, unit, old)
+        return same is None or not math.isclose(same, before, rel_tol=1e-6)
+    return True
 
 
 def _cells_of(record: Mapping[str, Any], prefix: str) -> set[tuple[str, str, str]]:

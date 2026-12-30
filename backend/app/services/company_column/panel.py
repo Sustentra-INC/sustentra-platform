@@ -27,6 +27,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from backend.app.domain import fuel_units
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import normalise_unit
 from backend.app.services.company_column import column
@@ -54,7 +55,12 @@ def stated(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
         return None
     if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number):
         return None
-    return {"value": float(number), "unit": unit, "source": source}
+    out = {"value": float(number), "unit": unit, "source": source}
+    if value.get("status") == "edited":
+        was = value.get("suggestion") or {}
+        if (was.get("value"), was.get("unit")) != (number, unit):
+            out["own"] = True  # the reviewer's figure, not the workbook's: the workbook's results were not worked from it
+    return out
 
 
 def _shown_unit(unit: Any, column_unit: str | None) -> str | None:
@@ -84,17 +90,52 @@ def _operand(name: str, found: Mapping[str, Any] | None, column_unit: str | None
         out["unit"] = shown
     if found["source"] is not None:
         out["source"] = dict(found["source"])
+    if found.get("own"):
+        out["_own"] = True  # taken off again by ``_put``
     return out
 
 
 def _put(block: dict[str, Any] | None, terms: list[dict[str, Any]], result: dict[str, Any], op: str = "×") -> None:
     """The company's working on ``block``, when the workbook states any of it, and the result's difference."""
 
+    changed = [bool(o.pop("_own", False)) for o in (*terms, result)]
     if block is None or all(o["value"] is None for o in (*terms, result)):
         return
+    if any(changed) and not _multiplies_out(terms, result):
+        # never an equation that is false: the workbook's result goes, or beside a typed result the workbook's terms
+        for o in ([result] if not changed[-1] else [t for t, mine in zip(terms, changed, strict=False) if not mine]):
+            for key in ("unit", "source"):
+                o.pop(key, None)
+            o["value"] = None
     block["company"] = {"terms": [{"op": op if i else None, "operand": o} for i, o in enumerate(terms)],
                         "result": result}
     _difference((block.get("recomputed") or {}).get("result"), result)
+
+
+# what a rate's numerator is in the unit of the result (t for a mass, MMBtu for energy)
+_SCALE = {"t": 1.0, "t CO2e": 1.0, "kg": 0.001, "g": 1e-6, "lb": 0.00045359237, "MMBtu": 1.0, "Btu": 1e-6}
+
+
+def _multiplies_out(terms: list[dict[str, Any]], result: Mapping[str, Any]) -> bool:
+    """Whether the company's row is true as written. A row with a factor or result missing states no equation."""
+
+    given = [t for t in terms if t["column"] != "conversion"]  # no cell of a workbook: always empty
+    if result["value"] is None or not given or any(t["value"] is None for t in given):
+        return True
+    product, counted_in = 1.0, None
+    for term in given:
+        unit = normalise_unit(term["unit"]) if isinstance(term.get("unit"), str) else ""
+        if "/" in unit:
+            numerator, per = unit.split("/", 1)
+            if numerator not in _SCALE or (counted_in is not None and numerator != "t CO2e"
+                                           and fuel_units.canonical_unit(per) != counted_in):
+                return False
+            product *= term["value"] * _SCALE[numerator]
+            counted_in = fuel_units.canonical_unit(numerator)
+        else:
+            product *= term["value"]
+            counted_in = fuel_units.canonical_unit(unit) or counted_in
+    return math.isclose(product, result["value"], rel_tol=1e-6)
 
 
 def _difference(mine: dict[str, Any] | None, theirs: Mapping[str, Any]) -> None:

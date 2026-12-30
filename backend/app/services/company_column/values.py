@@ -138,6 +138,7 @@ class Found:
 class LineLocated:
     found: dict[str, Found] = field(default_factory=dict)
     ambiguous: dict[str, list[tuple[str, str]]] = field(default_factory=dict)  # value id -> cells that all fit
+    refused: set[str] = field(default_factory=set)  # "sheet!row" of rows that are not the line's: vehicles
 
 
 @dataclass

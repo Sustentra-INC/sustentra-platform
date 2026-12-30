@@ -125,16 +125,18 @@ def counts(events: list[dict[str, Any]]) -> Any:
     return company_side.workbook_figures(state, ["gal"]).activity
 
 
-@pytest.mark.parametrize("decided", [move(), move(status="edited", value=505.0, unit="gal")],
-                         ids=["accepted", "the same figure typed with its unit"])
-def test_a_total_the_workbook_no_longer_supports_stops_counting(decided: dict[str, Any]) -> None:
+def test_a_total_the_workbook_no_longer_supports_stops_counting() -> None:
+    decided = move()
     events = [located_event({"activity.total": RIGHT}, seq=2), decided]
     value = shown(events)
     assert (value["status"], value["value"], value["suggestion"]["value"]) == ("suggested", None, 210.0)
     assert counts(events) is None
     assert decided["record"]["decision"]["value"] == 505.0  # kept as it was stored
-    gone = [located_event({}, seq=2), decided]
-    assert shown(gone)["status"] == "not_found" and counts(gone) is None
+    refused = located_event({}, seq=2)
+    refused["record"]["refused"] = ["Vehicles!6"]
+    assert shown([refused, decided])["status"] == "not_found" and counts([refused, decided]) is None
+    unsure = [located_event({}, seq=2), decided]  # the new read says nothing of it: it stays
+    assert shown(unsure)["status"] == "accepted"
 
 
 @pytest.mark.parametrize("value_id", ["total", "sum_co2e"])
@@ -150,7 +152,8 @@ def test_what_still_counts() -> None:
     typed = move(status="edited", value=215.0, unit="gal")  # the reviewer's own figure
     picked = move(status="edited", value=505.0, link=cell("Vehicles", "B7", 505.0), unit="gal")  # a cell they picked
     still = move(was=cell("Generators", "B5", 210.0))
-    for decided, value in ((typed, 215.0), (picked, 505.0), (still, 210.0)):
+    over = move(status="edited", value=505.0, unit="gal")  # typed, the same figure as the suggestion
+    for decided, value in ((typed, 215.0), (picked, 505.0), (still, 210.0), (over, 505.0)):
         assert counts([now, decided]) == {"quantity": value, "unit": "gal"}
     # the same figure, now read in another cell
     assert shown([now, move(was=cell("Summary", "C3", 210.0))])["status"] == "accepted"
@@ -162,4 +165,4 @@ def test_what_still_counts() -> None:
     # the AI's answer that a later read without it does not repeat, with no records elsewhere
     assert shown([located_event({}, seq=2), move(was=cell("Generators", "B5", 210.0, origin="ai"))])["status"] == "accepted"
     records = {"activity.record.1": cell("Generators", "B2", 120.0, "activity.record.1")}
-    assert shown([located_event(records, seq=2), move(was=cell("Vehicles", "B6", 505.0, origin="ai"))])["status"] == "not_found"
+    assert shown([located_event(records, seq=2), move(was=cell("Vehicles", "B6", 505.0, origin="ai"))])["status"] == "accepted"

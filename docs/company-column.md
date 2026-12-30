@@ -116,7 +116,7 @@ output. Nothing is guessed: a value is a cell or it is "not found".
   otherwise on a row of its own. "Jan" is the calendar month: a bill for 01/03 to 02/02 is not that period.
 * **A heat content's unit is the one its header prints** (Btu, kBtu, MMBtu, therm, GJ ... per gallon, scf, ton, or the
   row's unit), and empty when none is printed. "MBtu", "MJ" and a bare "ton" are shown but never converted. A lower or
-  net heating value (LHV, NCV) is `lhv.<n>`: shown as that, never used as an HHV.
+  net heating value (LHV, NCV) is `lhv.<n>`: not put on the screen, never used as an HHV.
 
 **How well it does.** On Claire's two samples the rules place 128 of 128 key values in each (0 wrong). That is an
 in-sample score: the rules were built while reading those two workbooks. On three invented workbooks laid out
