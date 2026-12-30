@@ -1188,6 +1188,9 @@ class EngagementRecalculationService:
                 categories["purchased_electricity_market_based"] = calc.electricity_market_based(
                     electricity, certificates, self.reference, gwp_set=inputs.gwp_set,
                     uncounted_mwh=self._ledger.boundary_mwh)
+                market_part = categories["purchased_electricity_market_based"]
+                if market_part and (unread_mix := (ef_choice.get("s2") or {}).get("residual_unread")):
+                    market_part.details["residual_unread"] = unread_mix
             except calc.CalculationError as exc:  # no market-based figure and an open item, never the whole page
                 log.warning("market-based electricity failed: %s", type(exc).__name__)
                 needs_input.append({
@@ -1348,6 +1351,11 @@ class EngagementRecalculationService:
                 gated[name] = [c for c in (*gated.get(name, []), code)]
                 if whys:
                     why_waits[name] = " ".join(whys)
+        market_side = "purchased_electricity_market_based"
+        unread_mix = (ef_choice.get("s2") or {}).get("residual_unread")
+        if unread_mix and market_side in gated:  # nothing else on Scope 2 was read either: both are said
+            why_waits[market_side] = " ".join(filter(None, (why_waits.get(market_side) or methodology_gate.message(gated[market_side]),
+                                                       unread_mix)))
         worked = {k for k in gated if categories[k] is not None}  # had evidence worked before the gate emptied it
         for name in gated:
             categories[name] = None
@@ -2668,6 +2676,8 @@ class EngagementRecalculationService:
         location-based does). Accepted: its factors for ``region``, and nothing else. A gas it does not give (Green-e
         gives CO2 only), or a region it has no rate for, stays unknown."""
 
+        if (inputs.ef_choice.get("s2") or {}).get("residual_unread"):
+            return {}  # a residual mix that can't be read: market-based stays empty, never on another row's source
         accepted = (inputs.ef_choice.get("s2") or {}).get("accepted_source_ids") or []
         if not scope2_source.residual_sources(accepted):
             return None
@@ -3364,7 +3374,8 @@ class EngagementRecalculationService:
             elif math.isnan(value):  # a factor is missing (market-based): no total, never a part of one
                 item = {"data_point": label, "reported": reported, "recalculated": None, "difference": None,
                         "difference_pct": None, "status": "not_recalculated", "reason": rollup.NO_FACTOR,
-                        "message": NO_MARKET_FACTOR}
+                        "message": getattr(categories.get("purchased_electricity_market_based"), "details", {}).get(
+                            "residual_unread", NO_MARKET_FACTOR)}
             else:
                 item = calc.compare(label, reported, value, tolerance)
             if key in not_in_scope:  # Setup says the engagement does not cover it: shown, never judged
