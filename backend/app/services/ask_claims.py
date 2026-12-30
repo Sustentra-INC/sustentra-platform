@@ -14,18 +14,24 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
+Tags = frozenset[tuple[str, str]]  # what a figure is about: (kind, value)
+_NONE: Tags = frozenset()
+
+
 @dataclass(frozen=True)
 class Fact:
-    """One figure a lookup returned. ``ref`` is the source it belongs to ("" when none is named); ``shown`` is set when
-    ``value`` was rounded for a screen and ``raw`` is what it was rounded from."""
+    """One figure a lookup returned. ``ref`` is the source it belongs to ("" when none is named); ``raw`` is set when
+    ``value`` was rounded for a screen. ``tags`` say what it is about: scope, basis, side, category, fuel, gas, site,
+    whether it is a difference, and a comparison's tolerance status."""
 
     value: Decimal
     unit: str = ""  # normalised ("t", "%", "mmbtu"); "" for a plain number
     ref: str = ""
-    side: str = ""  # "recalculated" | "reported"
-    basis: str = ""  # "location" | "market" | "unknown"
-    scope: str = ""  # "1" | "2"
+    tags: Tags = _NONE
     raw: Decimal | None = None
+
+    def get(self, kind: str) -> set[str]:
+        return {value for k, value in self.tags if k == kind}
 
 
 # --- units ----------------------------------------------------------------------------------------------------
@@ -77,18 +83,51 @@ def unit_name(unit: Any) -> str:
 
 # --- what the lookups hold ------------------------------------------------------------------------------------
 
-def _labels_of_ref(ref: str) -> tuple[str, str]:
-    """(scope, basis) a recalculation ref names."""
+_CATEGORY_KEYS = (("stationary", "stationary"), ("mobile", "mobile"), ("fugitive", "fugitive"), ("process", "process"),
+                  ("electricity", "electricity"), ("steam", "steam"), ("heating", "heating"), ("cooling", "cooling"))
+_FUELS = {"natural-gas": "natural gas", "diesel": "diesel", "propane": "propane", "gasoline": "gasoline",
+          "fuel-oil": "fuel oil", "coal": "coal", "kerosene": "kerosene", "jet-fuel": "jet fuel", "lpg": "lpg"}
 
-    key = ref.partition(":")[2].lower()
-    if ref.startswith("line:"):
-        return {"s1": "1", "s2": "2"}.get(key.partition(":")[0], ""), ""
-    if not ref.startswith("calc:") or key.startswith(("worked", "attention")):
-        return "", ""
+
+def tags_of_ref(ref: str) -> Tags:
+    """What a recalculation ref, or a line's key, names."""
+
+    kind, _, key = ref.partition(":")
+    key, out = key.lower(), set()
+    if kind == "line":
+        parts = key.split(":")
+        if len(parts) >= 3 and parts[0] in ("s1", "s2"):
+            out.add(("scope", parts[0][1]))
+            category = parts[2] if parts[1] == "purchased_energy" else parts[1]
+            out |= {("category", name) for start, name in _CATEGORY_KEYS if category.startswith(start)}
+            if parts[2] in _FUELS:
+                out.add(("fuel", _FUELS[parts[2]]))
+        return frozenset(out)
+    if kind != "calc" or key.startswith(("worked", "attention")):
+        return _NONE
     scope = ("1" if key.startswith(("scope1", "stationary", "mobile", "fugitive", "process", "biogenic")) else
              "2" if key.startswith(("scope2", "purchased")) else "")
-    basis = "" if scope != "2" else "market" if "market" in key else "location"
-    return scope, basis
+    if scope:
+        out.add(("scope", scope))
+    if scope == "2":
+        out.add(("basis", "market" if "market" in key else "location"))
+    out |= {("category", name) for start, name in _CATEGORY_KEYS if start in key}
+    out |= {("gas", gas) for gas in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3") if key.endswith("_" + gas)}
+    if "biogenic" in key:
+        out.add(("gas", "biogenic"))
+    return frozenset(out)
+
+
+def row_tags(row: Mapping[str, Any]) -> Tags:
+    """What a lookup's row says it is about: the line(s) it is filed on and its site."""
+
+    out: set[tuple[str, str]] = set()
+    lines = row.get("on_line") or ([row["line_key"]] if isinstance(row.get("line_key"), str) else [])
+    for key in lines:
+        out |= tags_of_ref(f"line:{key}")
+    if isinstance(row.get("site"), str):
+        out.add(("site", row["site"].casefold()))
+    return frozenset(out)
 
 
 _NUMBER_TEXT = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?|(?<![\w.])\.\d+")
@@ -100,6 +139,9 @@ def _decimal(value: Any) -> Decimal | None:
     except InvalidOperation:
         return None
     return number if number.is_finite() else None
+
+
+_VALUE_KEYS = ("quantity", "value", "as_read", "ai_read")
 
 
 def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]:
@@ -120,186 +162,278 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
         for raw in shown_from:
             out_facts.append(Fact(number, raw=raw, **at))
 
-    def walk(node: Any, ref: str, unit: str, scope: str, basis: str, side: str, key: str) -> None:
+    def walk(node: Any, ref: str, unit: str, tags: Tags, key: str) -> None:
         if isinstance(node, dict):
             named = node.get("ref")
             if isinstance(named, str) and ":" in named:
-                ref = named
-                scope, basis = _labels_of_ref(named)
-                unit, side = "", ""
-            scope = {"s1": "1", "s2": "2"}.get(str(node.get("scope") or ""), scope)
+                ref, unit, tags = named, "", tags_of_ref(named)
+            tags = tags | row_tags(node)
+            if node.get("scope") in ("s1", "s2"):
+                tags = tags | {("scope", node["scope"][1])}
+            if node.get("status") in ("within_tolerance", "exceeds_tolerance"):
+                add(0, unit="status", ref=ref, tags=frozenset({("status", node["status"])}))
             unit = unit_name(node["unit"]) if isinstance(node.get("unit"), str) else unit
             for k, v in node.items():
-                if k not in ("result", "ref"):  # a worked result is held by evidence.figures, with its identity
-                    walk(v, ref, unit, scope, basis, side, str(k))
+                if k in ("categories", "co2e_t_by_gas"):
+                    for gas, number in _leaves(v, ""):
+                        about = tags | {("side", "recalculated")}
+                        if k == "co2e_t_by_gas" and gas:
+                            about = about | {("gas", gas.lower())}
+                        add(number, unit="t", ref=ref, tags=about)
+                elif k not in ("result", "ref"):  # a worked result is held by evidence.figures, with its identity
+                    walk(v, ref, unit, tags, str(k))
             return
         if isinstance(node, list):
             for item in node:
-                walk(item, ref, unit, scope, basis, side, key)
+                walk(item, ref, unit, tags, key)
             return
-        is_number = isinstance(node, (int, float)) and not isinstance(node, bool)
-        if isinstance(node, str) and not (key in ("value", "quantity", "as_read", "ai_read") and _decimal(node) is not None):
+        if isinstance(node, str) and not (key in _VALUE_KEYS and _decimal(node) is not None):
             for m in _NUMBER_TEXT.finditer(node):
-                add(m.group(0), unit=unit_after(node, m.end()), ref=ref)
+                add(m.group(0), unit=unit_after(node, m.end()), ref=ref, tags=tags)
             return
-        if not is_number and not isinstance(node, str):
+        if isinstance(node, bool) or not isinstance(node, (int, float, str)):
             return
-        own, of_side, of_basis = "", side, basis
+        own = ""
         if key.endswith("_pct"):
             own = "%"
         elif key.endswith("_t") or key.startswith("total_co2e"):
             own = "t"
-        elif key in ("reported", "recalculated", "difference", "quantity", "value", "as_read", "ai_read"):
+        elif key in ("reported", "recalculated", "difference", *_VALUE_KEYS):
             own = unit
         if key.startswith("reported"):
-            of_side, of_basis = "reported", "unknown" if scope == "2" and ref.startswith("line:") else basis
+            tags = frozenset(t for t in tags if not (t[0] == "basis" and ref.startswith("line:"))) | {("side", "reported")}
+            if ref.startswith("line:") and ("scope", "2") in tags:
+                tags = tags | {("basis", "unknown")}  # which basis the company reported is not said
         elif key == "recalculated" or key in ("total_co2e_t", "total_co2e"):
-            of_side = "recalculated"
-        add(node, unit=own, ref=ref, side=of_side, basis=of_basis, scope=scope)
+            tags = tags | {("side", "recalculated")}
+            if ref.startswith("line:") and ("scope", "2") in tags:
+                tags = tags | {("basis", "location")}
+        elif key.startswith("difference"):
+            tags = tags | {("difference", "yes")}
+        add(node, unit=own, ref=ref, tags=tags)
 
-    walk(result, "", "", "", "", "", "")
-    # the tonnes of each category and gas, whose keys are names
-    def tonnes_maps(node: Any, ref: str) -> None:
-        if isinstance(node, dict):
-            ref = node["ref"] if isinstance(node.get("ref"), str) else ref
-            scope, basis = _labels_of_ref(ref)
-            for k, v in node.items():
-                if k in ("categories", "co2e_t_by_gas"):
-                    for number in _leaves(v):
-                        add(number, unit="t", ref=ref, side="recalculated", basis=basis, scope=scope)
-                else:
-                    tonnes_maps(v, ref)
-        elif isinstance(node, list):
-            for item in node:
-                tonnes_maps(item, ref)
-
-    tonnes_maps(result, "")
+    walk(result, "", "", _NONE, "")
     return out_facts
 
 
-def _leaves(node: Any) -> Iterable[Any]:
+def _leaves(node: Any, name: str) -> Iterable[tuple[str, Any]]:
     if isinstance(node, dict):
-        for v in node.values():
-            yield from _leaves(v)
+        for k, v in node.items():
+            yield from _leaves(v, str(k))
     elif isinstance(node, (int, float)) and not isinstance(node, bool):
-        yield node
+        yield name, node
 
 
 def facts_of_figures(figures: Mapping[str, Any]) -> list[Fact]:
-    """The figures ``calculate`` may use, unrounded and with their identity."""
+    """The figures ``calculate`` may use, unrounded and with what they are about."""
 
     out = []
     for name, figure in figures.items():
         ref = name.rsplit("|", 1)[0]
         if not ref.startswith(("doc:", "line:", "calc:")):
             ref = name.split("|", 1)[0]
-        scopes = {c[1] for c in figure.covers if c[0] == "em"}
-        scope = scopes.pop() if len(scopes) == 1 else _labels_of_ref(ref)[0]
-        out.append(Fact(figure.value, unit_name(figure.unit), ref, figure.side, figure.basis, scope))
+        tags = set(figure.about)
+        for kind, held in (("side", figure.side), ("basis", figure.basis)):
+            if held:
+                tags = {t for t in tags if t[0] != kind} | {(kind, held)}
+        out.append(Fact(figure.value, unit_name(figure.unit), ref, frozenset(tags)))
     return out
+
+
+def combined(figures: Collection[Any], operation: str) -> Tags:
+    """What a worked sum or share is about: every part's, and only where every part says (a basis: where any does). A
+    difference is about neither."""
+
+    if operation == "difference":  # about either of its two figures, and only ever stated as a difference
+        return frozenset({("difference", "yes")} | {t for f in figures for t in f.about if t[0] != "side"}
+                         | {("basis", f.basis) for f in figures if f.basis})
+    out: set[tuple[str, str]] = {("sum", "yes")} if operation == "sum" else set()
+    for kind in ("scope", "category", "fuel", "gas", "site", "basis"):
+        held = [{v for k, v in f.about if k == kind} | ({f.basis} - {""} if kind == "basis" else set()) for f in figures]
+        if all(held) or (kind == "basis" and any(held)):
+            out |= {(kind, v) for values in held for v in values}
+    return frozenset(out)
 
 
 # --- what the answer says -------------------------------------------------------------------------------------
 
 _SCALE = re.compile(
     r"\b(?:hundred|thousand|million|billion|trillion|dozen|lakh|crore)(?:s(?!\s+separator)|th)?\b"
-    r"|\d\s?(?:(?-i:k|K|M|bn|mn|mm)|(?-i:m)(?=\s*(?:t\b|tonnes?|CO2))|grand)(?![A-Za-z0-9²³])", re.IGNORECASE)
+    r"|\d\s?(?:(?-i:k|K|M|bn|mn|mm)|(?-i:m)(?=\s*(?:t\b|tonnes?|CO2))|grand)(?![A-Za-z0-9²³])"
+    r"|\b\d+(?-i:[OI])+\d*\b", re.IGNORECASE)  # a letter written for a digit ("1OO")
 _WORD_NUMBER = (r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
                 r"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|half|"
                 r"third|quarter)")
 _SPELLED = re.compile(
     r"\b" + _WORD_NUMBER + r"(?:[\s-]+(?:a|an|of\s+a|point\s+\w+))?[\s-]+" + _ANY_UNIT
     + r"|(?<!first )(?<!second )\b(?:half|a\s+third|two[\s-]thirds|a\s+quarter|three[\s-]quarters)\s+(?:of|as)\b"
-    r"|\b(?:twice|thrice|doubled?(?![\s-]+count)|tripled?|halved|" + _WORD_NUMBER + r"[\s-]+times|\d+(?:\.\d+)?\s*(?:x(?![A-Za-z])|times\b|-?fold\b))",
-    re.IGNORECASE)
+    r"|\b(?:twice|thrice|doubled?(?![\s-]+count)|tripled?|halved|" + _WORD_NUMBER
+    + r"[\s-]+times|\d+(?:\.\d+)?\s*(?:x(?![A-Za-z])|times\b|-?fold\b))", re.IGNORECASE)
+# a change over time: no lookup returns one
+_TREND = re.compile(
+    r"\b(?:went|gone|go(?:es|ing)?)\s+(?:up|down)\b|\bincreas(?:e|es|ed|ing)\b|\bdecreas(?:e|es|ed|ing)\b|\brose\b|"
+    r"\brisen\b|\bfell(?!\s+short)\b|\bfallen\b|\bdropped\b|\bgrew\b|\bdeclined\b|\b(?:is|was|are|were)\s+(?:up|down)\b|"
+    r"\b(?:up|down)\s+(?:by\s+)?\d|\b(?:last|previous|prior)\s+year\b|\byear[\s-](?:on|over)[\s-]year\b", re.IGNORECASE)
 _LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
-    "basis": (("location", re.compile(r"\blocation[\s-]+based\b", re.IGNORECASE)),
-              ("market", re.compile(r"\bmarket[\s-]+based\b", re.IGNORECASE))),
-    "side": (("reported", re.compile(r"\breported\b|\bworkbook\b|\bcompany(?:'s)?\s+(?:figure|total|number)\b",
-                                     re.IGNORECASE)),
-             ("recalculated", re.compile(r"\bre-?calculat\w+|\bre-?comput\w+|\bours\b|\bsustentra(?:'s)?\s+(?:figure|total|number)\b", re.IGNORECASE))),
-    "scope": (("1", re.compile(r"\bscope[\s-]*1\b", re.IGNORECASE)), ("2", re.compile(r"\bscope[\s-]*2\b", re.IGNORECASE))),
-}
-_BREAK = re.compile(r";|,\s|\b(?:and|but|while|whereas|versus|vs\.?|against|than|compared)\b", re.IGNORECASE)
+    kind: tuple((value, re.compile(pattern, re.IGNORECASE)) for value, pattern in found)
+    for kind, found in {
+        "basis": (("location", r"\blocation[\s-]+based\b"), ("market", r"\bmarket[\s-]+based\b")),
+        "side": (("reported", r"(?<![\w-])reported\b|\bworkbook\b|\bcompany(?:'s)?\s+(?:figure|total|number)\b"),
+                 ("recalculated", r"\bre-?calculat\w+|\bre-?comput\w+|\bours\b|\bour\s+(?:figure|total|number|calculation)\b|"
+                                  r"\bwe\s+(?:get|got|calculated?|computed?|work(?:ed)?\s+(?:it\s+)?out|make\s+it)\b|"
+                                  r"\bsustentra(?:'s)?\s+(?:figure|total|number)\b")),
+        "scope": (("1", r"\bscope[\s-]*1\b"), ("2", r"\bscope[\s-]*2\b")),
+        "category": (("stationary", r"\bstationary\b"), ("mobile", r"\bmobile\b"),
+                     ("fugitive", r"\bfugitive\b|\brefrigerants?\b"), ("process", r"\bprocess\s+emissions?\b"),
+                     ("electricity", r"\belectricity\b|\bpower\b"), ("steam", r"\bsteam\b"),
+                     ("heating", r"\bpurchased\s+heating\b"), ("cooling", r"\bcooling\b")),
+        "fuel": tuple((name, r"\b" + name.replace(" ", r"[\s-]+") + r"\b") for name in _FUELS.values()),
+        "gas": (("co2", r"\bCO2\b(?!\s*-?\s*e)|\bcarbon\s+dioxide\b(?!\s+equivalent)"), ("ch4", r"\bCH4\b|\bmethane\b"),
+                ("n2o", r"\bN2O\b|\bnitrous\s+oxide\b"), ("hfcs", r"\bHFCs?\b"), ("pfcs", r"\bPFCs?\b"), ("sf6", r"\bSF6\b"),
+                ("nf3", r"\bNF3\b"), ("biogenic", r"\bbiogenic\b")),
+    }.items()}
+_ENTITIES = ("scope", "category", "fuel", "gas", "site", "basis")
+_BREAK = re.compile(r";|,\s|:\s(?=\d)|\b(?:and|but|while|whereas|versus|vs\.?|against|than|compared)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\[\"'])|\n+")
 _DATE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:19|20)\d\d\b(?![.,]\d)")
 _NOT_FIGURE = re.compile(r"\b(?:pages?|p\.|requests?|row|line|item|step)\s*#?\s*\d+\b|#\d+|\bQ[1-4]\b", re.IGNORECASE)
 _COUNTED = re.compile(r"\s+(?:(?:more|other|open|accepted|uploaded)\s+)?(?:documents?|bills?|values?|files?|records?|lines?|"
                       r"requests?|findings?|items?|sites?|facilities|months?|checks?|inputs?|sources?|rows?|meters?|"
                       r"vehicles?|invoices?|gaps?|days?)\b", re.IGNORECASE)
-_UP = r"(?:above|higher|greater|more\s+than|exceed(?:s|ed|ing)?|over(?=\s+(?:the\s+)?(?:report|recalc|company))|overstat\w+)"
-_DOWN = r"(?:below|lower|smaller|less\s+than|fewer\s+than|short\s+of|under(?=\s+(?:the\s+)?(?:report|recalc|company))|understat\w+)"
-_DIRECTION = re.compile(r"\b(?:(?P<up>" + _UP + r")|(?P<down>" + _DOWN + r"))(?![\s-]+(?:the\s+|our\s+|a\s+)?"
-                        r"(?:\w+\s+)?(?:tolerance|threshold|materiality|limit))", re.IGNORECASE)
+_GENERIC_SITE = frozenset("company facility site depot plant office warehouse yard centre center building works "
+                          "north south east west the main new old".split())
+
+# "a is above b": word -> (up, the side it speaks of, or "" for the one the sentence names before it)
+_UP = (r"above|higher|greater|more\s+than|exceed(?:s|ed|ing)?|over(?=\s+(?:the\s+)?(?:report|recalc|company))|"
+       r"(?<=\d\s)more|(?<=\d\st\s)more|(?<=CO2e\s)more|too\s+high")
+_DOWN = (r"below|lower|smaller|less\s+than|fewer\s+than|short\s+of|fell\s+short|falls\s+short|"
+         r"under(?=\s+(?:the\s+)?(?:report|recalc|company))|(?<=\d\s)less|(?<=\d\st\s)less|(?<=CO2e\s)less|too\s+low")
+_OVER = r"over[\s-]?report\w*|overstat\w+"
+_UNDER = r"under[\s-]?report\w*|understat\w+"
+_DIRECTION = re.compile(r"\b(?:(?P<over>" + _OVER + r")|(?P<under>" + _UNDER + r")|(?P<up>" + _UP + r")|(?P<down>" + _DOWN
+                        + r"))\b(?![\s-]+(?:the\s+|our\s+|a\s+)?(?:\w+\s+)?(?:tolerance|threshold|materiality|limit))",
+                        re.IGNORECASE)
+_BETWEEN = re.compile(r"\b(?:differ\w*|gap|variance|minus|less|more|apart|short)\b", re.IGNORECASE)
+_SAME = re.compile(r"\b(?:agrees?|match(?:es)?|the\s+same|equals?|identical|reconciles?)\b", re.IGNORECASE)
+_LIMIT = re.compile(r"\b(?:(?P<inside>within)|(?P<outside>exceed\w*|outside|above|over|beyond|breach\w*))\s+"
+                    r"(?:the\s+|its\s+|a\s+)?(?:\d+(?:\.\d+)?\s*%\s+)?(?:\w+\s+)?(?P<what>tolerance|threshold|materiality|limit)\b",
+                    re.IGNORECASE)
+_PAIR = re.compile(r"(\d[\d,.]*)(?:\s*(?:t|%|" + _ANY_UNIT + r"))?\s+(?:against|versus|vs\.?|compared\s+with)\s+"
+                   r"(\d[\d,.]*)", re.IGNORECASE)
 
 
 def _blank(pattern: re.Pattern[str], text: str) -> str:
     return pattern.sub(lambda m: " " * len(m.group(0)), text)
 
 
-def _found(kind: str, text: str) -> list[tuple[int, str]]:
-    return sorted((m.start(), value) for value, pattern in _LABELS[kind] for m in pattern.finditer(text))
+def site_patterns(sites: Collection[str]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """Each listed site by its whole name, or by a word of it that no other site has."""
+
+    out = []
+    words = [w for name in sites for w in set(re.findall(r"\w+", name.casefold()))]
+    for name in sites:
+        called = [re.escape(name)] + [re.escape(w) for w in re.findall(r"\w+", name)
+                                      if len(w) >= 3 and w.casefold() not in _GENERIC_SITE and words.count(w.casefold()) == 1]
+        out.append((name.casefold(), re.compile(r"(?<!\w)(?:" + "|".join(called) + r")(?!\w)", re.IGNORECASE)))
+    return tuple(out)
 
 
-def _said(kind: str, sentence: str, at: int) -> set[str]:
-    """The label of ``kind`` that goes with the figure at ``at``: its own clause's, else the nearest one before it."""
+class _Sentence:
+    """The labels one sentence holds, and which of them go with a figure in it."""
 
-    everywhere = _found(kind, sentence)
-    if not everywhere:
-        return set()
-    edges = [0, *(m.end() for m in _BREAK.finditer(sentence)), len(sentence) + 1]
-    start, end = next((a, b) for a, b in zip(edges, edges[1:], strict=False) if a <= at < b)
-    here = [(where, value) for where, value in everywhere if start <= where < end]
-    own = {value for _, value in here}
-    if len(own) > 1 and re.search(r"\d", sentence[here[0][0]:here[-1][0]].replace("Scope 1", "").replace("Scope 2", "")):
-        # each label has a figure of its own ("the reported 96 t is below the recalculated 100 t"): the one before
-        own = {value for where, value in here if where <= at} and {[v for w, v in here if w <= at][-1]} or own
-    if own:
-        return own
-    before = [value for where, value in everywhere if where < start]
-    return {before[-1]} if before else set()
+    def __init__(self, text: str, sites: tuple[tuple[str, re.Pattern[str]], ...]) -> None:
+        self.text = text
+        patterns = {**_LABELS, "site": sites}
+        self.found = {kind: sorted((m.start(), value) for value, pattern in held for m in pattern.finditer(text))
+                      for kind, held in patterns.items()}
+        self.edges = [0, *(m.end() for m in _BREAK.finditer(text)), len(text) + 1]
+        self.paired: dict[int, str] = {}  # "(100 t against 96 t)": the sides in the order the sentence named them
+        sides = list(dict.fromkeys(value for _, value in self.found["side"]))
+        if len(sides) == 2:
+            for m in _PAIR.finditer(text):
+                if not any(m.start() - 2 <= where < m.end() for where, _ in self.found["side"]):
+                    self.paired[m.start(1)], self.paired[m.start(2)] = sides[0], sides[1]
+
+    def every(self, kind: str) -> set[str]:
+        return {value for _, value in self.found[kind]}
+
+    def said(self, kind: str, at: int, total: bool = False) -> set[str]:
+        """The labels of ``kind`` that go with the figure at ``at``: its clause's own, else the nearest one before it,
+        unless the clause speaks of something else."""
+
+        if kind == "side" and at in self.paired:
+            return {self.paired[at]}
+        held = self.found[kind]
+        if not held:
+            return set()
+        start, end = next((a, b) for a, b in zip(self.edges, self.edges[1:], strict=False) if a <= at < b)
+        here = [(where, value) for where, value in held if start <= where < end]
+        if total and kind != "side":  # a sum: a word that goes with one of its parts' figures does not name the sum
+            here = [(where, value) for where, value in here if where > at or not re.search(
+                r"\d", re.sub(r"(?i)scope\s*[12]|CO2|CH4|N2O", "", self.text[where:at]))]
+        own = {value for _, value in here}
+        if len(own) > 1 and re.search(r"\d", re.sub(r"(?i)scope\s*[12]|CO2|CH4|N2O", "", self.text[here[0][0]:here[-1][0]])):
+            # each has a figure of its own ("the reported 96 t is below the recalculated 100 t"): the one before
+            before = [value for where, value in here if where <= at]
+            return {before[-1]} if before else own
+        if own:
+            return own
+        if kind == "basis":  # "… 28 t for this line, market-based": a label after the figure, with none of its own
+            after = [value for where, value in held if where >= end]
+            later = next(((a, b) for a, b in zip(self.edges, self.edges[1:], strict=False) if a == end), None)
+            if after and later and not re.search(r"\d", re.sub(r"(?i)scope\s*[12]", "", self.text[later[0]:later[1]])) \
+                    and not any(where < start for where, _ in held):
+                return {value for where, value in held if later[0] <= where < later[1]}
+        if kind != "side" and any(start <= where < end for k in _ENTITIES for where, _ in self.found[k]):
+            return set()
+        before = [] if total and kind != "side" else [value for where, value in held if where < start]
+        return {before[-1]} if before else set()
+
+    def fits(self, fact: Fact, at: int) -> bool:
+        for kind in ("side", *_ENTITIES):
+            words, held = self.said(kind, at, total=bool(fact.get("sum"))), fact.get(kind)
+            if fact.get("difference") and len(held) > 1 and kind != "side":
+                if words <= held:  # a difference is between its two figures: either may be named
+                    continue
+                return False
+            if not words and not (kind != "side" and len(held) > 1 and self.every(kind)):
+                continue
+            if not held:
+                if kind == "side":
+                    continue
+                return False
+            if len(held) > 1:
+                if not (held <= self.every(kind) and words <= held):
+                    return False
+            elif words != held:
+                return False
+        return True
 
 
 def _in_refs(fact: Fact, refs: Collection[str]) -> bool:
     return not fact.ref or any(fact.ref == r or fact.ref.startswith(f"{r}#") for r in refs)
 
 
-def _same(token: str, fact: Fact, grounded: Callable[..., bool]) -> bool:
-    value = abs(fact.value)
-    if fact.raw is None:
-        return grounded(token, {value})
-    places = len(format(value, "f").partition(".")[2])
-    return grounded(token, {abs(fact.raw)}, {(value, places)})
+class _Index:
+    """The facts by the text of the number that would state them, so a long answer is checked quickly."""
 
+    def __init__(self, facts: Collection[Fact], grounded: Callable[..., bool]) -> None:
+        self.facts = [f for f in dict.fromkeys(facts) if f.unit != "status"]
+        self.grounded = grounded
+        self.by_token: dict[str, list[Fact]] = {}
 
-def _direction(sentence: str, refs: Collection[str], facts: Collection[Fact],
-               pairs: Mapping[str, tuple[Decimal, Decimal]]) -> str | None:
-    """Above or below between the reported and the recalculated figure, against the cited source."""
+    def same(self, token: str) -> list[Fact]:
+        held = self.by_token.get(token)
+        if held is None:
+            held = self.by_token[token] = [f for f in self.facts if self._same(token, f)]
+        return held
 
-    for match in _DIRECTION.finditer(sentence):
-        sides = _found("side", sentence)
-        before = [v for where, v in sides if where < match.start()]
-        after = [v for where, v in sides if where >= match.end()]
-        if not sides:  # "more than 5 …" is a bound on a figure; anything else compares two things
-            if re.match(r"\s*(?:than\s+)?\d", sentence[match.end():]):
-                continue
-            return f"'{match.group(0)}' compares two things, which cannot be checked; give each figure instead"
-        other = {"reported": "recalculated", "recalculated": "reported"}
-        word = match.group(0).lower()
-        subject = before[-1] if before else other[after[0]] if after else ""
-        if word.startswith(("overstat", "understat")) and not before:
-            subject = ""
-        if not subject or (before and after and before[-1] == after[0]) \
-                or re.search(r"\bnot\b|n't\b", sentence[:match.start()][-20:], re.IGNORECASE):
-            return f"'{word}' cannot be checked here; give each figure instead"
-        held = [p for r, p in pairs.items() if r in refs]
-        signs = {(recalculated > reported) - (recalculated < reported) for reported, recalculated in held}
-        if len(signs) != 1:
-            return f"'{word}' cannot be checked against the cited source; cite the comparison it comes from"
-        sign = signs.pop() * (1 if subject == "recalculated" else -1)
-        if sign != (1 if match.group("up") else -1):
-            return f"'{word}' is the wrong way round: check which of reported and recalculated is larger"
-    return None
+    def _same(self, token: str, fact: Fact) -> bool:
+        value = abs(fact.value)
+        if fact.raw is None:
+            return self.grounded(token, {value})
+        places = len(format(value, "f").partition(".")[2])
+        return self.grounded(token, {abs(fact.raw)}, {(value, places)})
 
 
 def _pairs(facts: Collection[Fact]) -> dict[str, tuple[Decimal, Decimal]]:
@@ -307,33 +441,142 @@ def _pairs(facts: Collection[Fact]) -> dict[str, tuple[Decimal, Decimal]]:
 
     held: dict[str, dict[str, Decimal]] = {}
     for f in facts:
-        if f.ref and f.side and f.unit:
-            sides = held.setdefault(f.ref, {})
-            sides[f.side] = f.raw if f.raw is not None else f.value
+        side = f.get("side")
+        if f.ref and f.unit and len(side) == 1:
+            held.setdefault(f.ref, {})[next(iter(side))] = f.raw if f.raw is not None else f.value
     return {ref: (s["reported"], s["recalculated"]) for ref, s in held.items() if len(s) == 2}
 
 
+@dataclass(frozen=True)
+class Difference:
+    """A difference ``calculate`` worked out: what its two figures are about, and their values, first minus second."""
+
+    first: Tags
+    second: Tags
+    values: tuple[Decimal, Decimal]
+
+    @property
+    def sided(self) -> tuple[Decimal, Decimal] | None:
+        """(reported, recalculated), when the two figures are one of each."""
+
+        sides = {value: number for tags, number in ((self.first, self.values[0]), (self.second, self.values[1]))
+                 for kind, value in tags if kind == "side"}
+        return (sides["reported"], sides["recalculated"]) if len(sides) == 2 else None
+
+
+def _orientation(sentence: _Sentence, match: re.Match[str], worked: Difference) -> int | None:
+    """+1 when the words before the direction name the first figure of the difference, -1 the second; None if unclear."""
+
+    def names(start: int, end: int) -> set[tuple[str, str]]:
+        return {(kind, value) for kind in _ENTITIES for where, value in sentence.found[kind] if start <= where < end}
+
+    subject, other = names(0, match.start()), names(match.end(), len(sentence.text))
+    if not subject and not other:
+        return None
+
+    def agrees(words: set[tuple[str, str]], tags: Tags) -> bool:
+        return all(word in tags for word in words)
+
+    forward = agrees(subject, worked.first) and agrees(other, worked.second)
+    backward = agrees(subject, worked.second) and agrees(other, worked.first)
+    return 1 if forward and not backward else -1 if backward and not forward else None
+
+
+def _direction(sentence: _Sentence, refs: Collection[str], pairs: Mapping[str, tuple[Decimal, Decimal]],
+               worked: Mapping[str, Difference]) -> str | None:
+    """Above, below or the same, against the cited source."""
+
+    text, sides = sentence.text, sentence.found["side"]
+    held = [p for r, p in pairs.items() if r in refs] or [
+        d.sided for r, d in worked.items() if r in refs and d.sided is not None]
+    for match in _DIRECTION.finditer(text):
+        word = " ".join(match.group(0).lower().split())
+        negated = re.search(r"\bnot\b|n't\b", text[:match.start()][-20:], re.IGNORECASE)
+        cannot = f"'{word}' cannot be checked here; give each figure instead"
+        up = bool(match.group("up") or match.group("over"))
+        if negated:
+            return cannot
+        if match.group("over") or match.group("under"):
+            subject = "reported"
+            if any(v == "recalculated" for where, v in sides if where < match.start()) \
+                    and not re.search(r"report|company", text, re.IGNORECASE):
+                return cannot
+        elif not sides:
+            if re.match(r"\s*(?:than\s+)?\d", text[match.end():]) and word.endswith("than"):
+                continue  # "more than 5 …": a bound on a figure
+            found = [(d, o) for r, d in worked.items() if r in refs and (o := _orientation(sentence, match, d))]
+            if len(found) != 1:
+                return f"'{word}' compares two things that cannot be checked; give each figure instead"
+            difference, way = found[0]
+            sign = ((difference.values[0] > difference.values[1]) - (difference.values[0] < difference.values[1])) * way
+            if sign != (1 if up else -1):
+                return f"'{word}' is the wrong way round"
+            continue
+        else:
+            before = [v for where, v in sides if where < match.start()]
+            after = [v for where, v in sides if where >= match.end()]
+            subject = before[-1] if before else {"reported": "recalculated", "recalculated": "reported"}[after[0]]
+            if before and after and before[-1] == after[0]:
+                return cannot
+        signs = {(recalculated > reported) - (recalculated < reported) for reported, recalculated in held}
+        if len(signs) != 1:
+            return f"'{word}' cannot be checked against the cited source; cite the comparison it comes from"
+        if signs.pop() * (1 if subject == "recalculated" else -1) != (1 if up else -1):
+            return f"'{word}' is the wrong way round: check which of reported and recalculated is larger"
+    if (same := _SAME.search(text)) and len(sentence.every("side")) == 2:
+        if re.search(r"\bnot\b|n't\b", text[:same.start()][-20:], re.IGNORECASE) or not held \
+                or any(abs(a - b) >= Decimal("0.5") for a, b in held):
+            return f"'{same.group(0)}' is not what the cited comparison shows"
+    return None
+
+
+def _limit(sentence: str, refs: Collection[str], facts: Collection[Fact]) -> str | None:
+    """"Within" or "exceeds" tolerance, against the cited comparisons' own status."""
+
+    for match in _LIMIT.finditer(sentence):
+        if match.group("what").lower() != "tolerance" or re.search(
+                r"\bnot\b|n't\b", sentence[:match.start()][-20:], re.IGNORECASE):
+            return f"'{match.group(0)}' cannot be checked; give the figures instead"
+        wanted = "within_tolerance" if match.group("inside") else "exceeds_tolerance"
+        statuses = {value for f in facts if f.unit == "status" and f.ref in refs for value in f.get("status")}
+        if statuses != {wanted}:
+            return f"'{match.group(0)}' is not the status of every comparison cited for it"
+    return None
+
+
 def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, marker: re.Pattern[str],
-             number: re.Pattern[str], exempt: re.Pattern[str], grounded: Callable[..., bool],
-             sources: bool = True, worked: Mapping[str, tuple[Decimal, Decimal]] | None = None) -> list[str]:
+             number: re.Pattern[str], exempt: re.Pattern[str], grounded: Callable[..., bool], sources: bool = True,
+             worked: Mapping[str, Difference] | None = None, sites: Collection[str] = (),
+             file_name: re.Pattern[str] | None = None) -> list[str]:
     """Why the answer's figures do not fit what it cites. ``sources`` is False for a draft, which cites nothing."""
 
     out: list[str] = []
     text = re.sub(r"([.!?])((?:\s*" + marker.pattern + r")+)", r"\2\1", answer)  # a ref after the full stop
     bare = _blank(marker, text)
+    if file_name is not None:
+        bare = _blank(file_name, bare)
     if _SCALE.search(_blank(_DATE, bare)) or _SPELLED.search(bare):
         out.append("Write every quantity in digits exactly as a lookup returned it: no words for numbers, no "
                    "thousand or million, no k or M, no 'half' or 'twice'.")
-    pairs = {**_pairs(facts), **(worked or {})}
-    for sentence in _SENTENCE.split(text):
-        refs = set(marker.findall(sentence)) or set(cited)
-        plain = _blank(marker, sentence)
+    if sources and (trend := _TREND.search(bare)):
+        out.append(f"'{trend.group(0)}' says something changed over time, which no lookup gives. Leave it out.")
+    index = _Index(facts, grounded)
+    pairs = _pairs(index.facts)
+    patterns = site_patterns(sites)
+    for part in _SENTENCE.split(text):
+        refs = set(marker.findall(part)) or set(cited)
+        plain = _blank(marker, part)
+        if file_name is not None:
+            plain = _blank(file_name, plain)
+        sentence = _Sentence(plain, patterns)
         masked = _blank(_NOT_FIGURE, _blank(_DATE, _blank(exempt, plain)))
-        if sources and (wrong := _direction(plain, refs, facts, pairs)):
-            out.append(wrong + ".")
+        if sources:
+            out += [f"{why}." for why in (_direction(sentence, refs, pairs, worked or {}), _limit(plain, refs, facts))
+                    if why]
         for found in number.finditer(masked):
-            token, unit = found.group(0).rstrip(",."), unit_after(plain, found.start() + len(found.group(0).rstrip(",.")))
-            same = [f for f in facts if _same(token, f, grounded)]
+            token = found.group(0).rstrip(",.")
+            unit = unit_after(plain, found.start() + len(token))
+            same = index.same(token)
             if unit:
                 same = [f for f in same if f.unit == unit]
                 if not same:
@@ -341,15 +584,25 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
                     continue
             elif not any(f.unit for f in same) or _COUNTED.match(plain, found.end()):
                 continue  # a count, or a number that is no measured figure
+            if re.search(r"(?:\bminus|\bnegative|(?<![\w])-)\s*$", plain[:found.start()], re.IGNORECASE) \
+                    and all(f.value >= 0 for f in same):
+                out.append(f"{token} is not a negative figure.")
             if not sources:
                 continue
             here = [f for f in same if _in_refs(f, refs)]
             if not here:
                 out.append(f"{token} does not come from the source cited for it; cite the ref that gave it.")
                 continue
-            said = {kind: _said(kind, plain, found.start()) for kind in _LABELS}
-            if not any(all(not getattr(f, kind) or not words or words == {getattr(f, kind)}
-                           for kind, words in said.items()) for f in here):
-                out.append(f"{token} is not what the words around it say (reported or recalculated, location- or "
-                           "market-based, Scope 1 or 2). Name it as the source does, one figure to a clause.")
+            if re.search(r"\b(?:difference|gap|variance)\s+(?:is|of|was)\s*(?:about\s+)?$", plain[:found.start()],
+                         re.IGNORECASE):
+                here = [f for f in here if f.get("difference")]
+            if not (_DIRECTION.search(plain) or _BETWEEN.search(plain)):
+                here = [f for f in here if not f.get("difference")]
+            fitting = [f for f in here if sentence.fits(f, found.start())]
+            if not fitting:
+                out.append(f"{token} is not what the words around it name (site, gas, category, scope, basis, reported "
+                           "or recalculated). Name it as its source does, one figure to a clause.")
+            elif all(f.get("side") == {"reported"} for f in fitting) and "reported" not in sentence.said(
+                    "side", found.start()):
+                out.append(f"{token} is the company's reported figure; say reported.")
     return list(dict.fromkeys(out))

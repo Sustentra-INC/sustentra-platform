@@ -253,7 +253,7 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
             body.question, history, ask=ask_model, look=look, check_limit=check_limit, contacts=contacts,
             category_ok=ask_tools.category_checker(engagement), standing=ask_tools.STANDING,
             own_names=lambda: ask_tools.own_names(context),
-            ask_isolated=ask_isolated), timeout=ask.MAX_SECONDS)
+            ask_isolated=ask_isolated, own_sentences=ask_tools.OWN_SENTENCES), timeout=ask.MAX_SECONDS)
     except TimeoutError:
         await _audit(sessions, request, user, engagement, _meta(meta, "ask_timeout", [], totals["calls"], totals))
         return _refuse(504, "ask_timeout", ask.TIMEOUT)

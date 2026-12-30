@@ -20,9 +20,10 @@ import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import partial
 from typing import Any
 
 from fastapi import HTTPException
@@ -66,6 +67,7 @@ class Context:
     engagement: dict[str, Any]
     user: CurrentUser
     sessions: async_sessionmaker[AsyncSession]
+    read: dict[str, Any] = field(default_factory=dict)  # what one question has already read (a Context serves one)
 
     @property
     def engagement_id(self) -> str:
@@ -148,11 +150,50 @@ class _Totals:
     duplicates: dict[str, set[str]]  # record key -> the keys it is flagged against, unless resolved
 
 
+async def _loaded(ctx: Context, db: AsyncSession) -> Any:
+    """The engagement's documents and where they are filed, read once a question."""
+
+    from backend.app.api import evidence_tree as tree_api
+    from backend.app.api.engagements import _visible
+
+    if "loaded" not in ctx.read:
+        engagement = await _visible(db, ctx.engagement_id, ctx.user)
+        service = tree_api._service()
+        stamp = await service.cache_stamp(db, engagement)
+        ctx.read["loaded"], _ = await tree_api.loaded_for(db, engagement, ctx.user, service, stamp)
+    return ctx.read["loaded"]
+
+
+def _sites(engagement: dict[str, Any]) -> list[dict[str, Any]]:
+    settings = engagement.get("settings")
+    listed = settings.get("facilities") if isinstance(settings, dict) else None
+    return [f for f in listed or [] if isinstance(f, dict) and f.get("name")]
+
+
+def _site_of(ctx: Context, anchor: Any) -> str:
+    """The listed facility a record or a line is anchored to; "" for the company or an unknown one."""
+
+    if not anchor:
+        return ""
+    if str(anchor).startswith("label:"):
+        names = tuple(str(f["name"]) for f in _sites(ctx.engagement))
+        called = [name for name, pattern in ask_claims.site_patterns(names) if pattern.search(str(anchor)[6:])]
+        return next((n for n in names if n.casefold() == called[0]), "") if len(called) == 1 else ""
+    for f in _sites(ctx.engagement):
+        ids = {cl.facility_anchor_id(f), cl.slug(cl.facility_anchor_id(f)), cl.slug(cl.planned_facility_anchor(f))}
+        if str(anchor) in ids:
+            return str(f["name"])
+    return ""
+
+
 async def _totals(ctx: Context, db: AsyncSession) -> _Totals | None:
     """None when the recalculation cannot be read: then no record's value is added to another."""
 
     from backend.app.api import recalculation as recalculation_api
 
+    if "totals" in ctx.read:
+        held: _Totals = ctx.read["totals"]
+        return held
     try:
         r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
     except Exception as exc:  # noqa: BLE001
@@ -161,12 +202,13 @@ async def _totals(ctx: Context, db: AsyncSession) -> _Totals | None:
     duplicates: dict[str, set[str]] = {}
     for key, flags in data_quality_checks.flags_by_record(r.get("quality_checks") or []).items():
         for flag in flags:
-            if flag["flag"] == "possible_duplicate_of" and not flag.get("resolved"):
+            if not flag.get("resolved"):  # a possible duplicate, or an overlap nobody has decided
                 duplicates.setdefault(key, set()).add(flag["other_record_key"])
-    return _Totals(
+    ctx.read["totals"] = _Totals(
         {str(ln.get("key")) for ln in r.get("calculation_lines") or []
          if ln.get("excluded_from_boundary") or ln.get("locked")},
         {(str(x.get("document_id")), str(x.get("record"))) for x in r.get("excluded") or []}, duplicates)
+    return await _totals(ctx, db)
 
 
 def _record_standing(doc: Any, position: int, record: Any, aside: bool, totals: _Totals) -> str:
@@ -386,8 +428,6 @@ def _field_label(name: str) -> str:
 
 
 async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
-    from backend.app.api import evidence_tree as tree_api
-    from backend.app.api.engagements import _visible
     from backend.app.services import ai_value_check
     from backend.app.services.engagement_recalculation_service import record_key_of
     from backend.app.services.reviewed_evidence import REVIEWED
@@ -396,10 +436,7 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
     wanted = args.document_id.strip().removeprefix("doc:")
     if not wanted:
         return {"error": "document_id is required (take it from list_documents)."}
-    engagement = await _visible(db, ctx.engagement_id, ctx.user)
-    service = tree_api._service()
-    stamp = await service.cache_stamp(db, engagement)
-    loaded, _ = await tree_api.loaded_for(db, engagement, ctx.user, service, stamp)
+    loaded = await _loaded(ctx, db)
     doc = next((d for d in [*loaded.docs, *loaded.aside] if d.document_id == wanted), None)
     if doc is None:
         return {"error": "No such document on this engagement.", "document_id": clip(wanted, 100)}
@@ -411,6 +448,9 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
         standing = "unknown" if totals is None else _record_standing(doc, position, record, doc in loaded.aside, totals)
         keys = frozenset(record_key_of(x) for x in (record.parts or [record]))
         flagged = frozenset().union(*((totals.duplicates.get(k, set()) for k in keys) if totals else ()))
+        on_line = sorted({slot.target for slot in doc.slots if position in slot.records} - cl.FIXED_TARGETS)
+        site = _site_of(ctx, doc.facility_ids[position] if position < len(doc.facility_ids) else None)
+        where = {**({"on_line": on_line} if on_line else {}), **({"site": site} if site else {})}
         for name, item in record.fields.items():
             reviewed = item.status in REVIEWED
             ref_page = (item.source_reference or {}).get("page_number")
@@ -426,13 +466,13 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
                 _figure(refs, ref, f"{_field_label(name)}|{record.record_index}", shown, item.unit, _field_label(name),
                         measure="activity" if name == "activity_quantity" else f"field:{name}",
                         covers=bill("", wanted, f"r:{record.record_index}"), standing=standing, records=keys,
-                        duplicates=flagged,
+                        duplicates=flagged, about=ask_claims.row_tags(where),
                         pending=frozenset() if reviewed else frozenset({f"{wanted}:{record.record_index}"}))
             values.append({
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
                 "unit": item.unit, "review_state": item.status,
                 **({"in_totals": _STANDING[standing]} if standing in _STANDING else {}),
-                **({"possible_duplicate": True} if flagged else {}),
+                **({"possible_duplicate_or_overlap": True} if flagged else {}), **where,
                 **({"as_read": clip(item.extracted, 200)} if reviewed and item.extracted != item.value else {}),
                 **({"flags": list(item.flags)} if item.flags else {}),
                 **(_ai_check(item) if check_on else {})})
@@ -503,6 +543,15 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         standing = "not_counted"
     else:
         standing = "counted"
+    anchor = _site_of(ctx, key.rsplit(":", 1)[-1])
+    loaded = None
+    if not anchor:
+        try:
+            loaded = await _loaded(ctx, db)
+        except Exception as exc:  # noqa: BLE001 - the schedule stands without sites; a site named is then refused
+            logger.warning("ask_sustentra: sites not read (%s)", type(exc).__name__)
+    docs = {} if loaded is None else {d.document_id: {_site_of(ctx, f) for f in getattr(d, "facility_ids", [])}
+                                      for d in loaded.docs}
     coverage = []
     for month in schedule.get("coverage") or []:
         row = _pick(month, ("month", "status", "quantity", "unit", "document_ids", "flags", "waiting_on"))
@@ -514,22 +563,25 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         refs.append(Ref(ref, "document", f"{clip(v.get('file_name'), 80) or 'Document'}"
                         + (f", p. {v['page']}" if v.get("page") else ""), document_id=did,
                         page=v.get("page") if isinstance(v.get("page"), int) else None, line_key=key))
+        here = docs.get(did) or set()
+        site = anchor or (next(iter(here)) if len(here) == 1 else "")
+        where = {"line_key": key, **({"site": site} if site else {})}
         picked = _pick(v, ("service_period_start", "service_period_end", "quantity", "unit", "file_name",
                            "decided_by", "decided_at", "decision", "waiting_on", "rejected_fields", "ai_check"))
         if "quantity" in picked:
             month = _ISO.sub(_us_date, str(v.get("service_period_start") or ""))
             accepted = v.get("decision") in REVIEWED and not v.get("waiting_on")
             flagged = frozenset(str(f.get("other_record_key")) for f in v.get("quality") or []
-                                if isinstance(f, dict) and f.get("flag") == "possible_duplicate_of" and not f.get("resolved"))
+                                if isinstance(f, dict) and not f.get("resolved"))
             if v.get("decision") != "rejected":
                 _figure(refs, ref, f"quantity|{month}", picked["quantity"], picked.get("unit"),
                         f"{clip(v.get('file_name'), 40)} {month}".strip(), measure="activity",
                         covers=bill(key, did, f"s:{month}:{v.get('page')}"), standing=standing,
                         records=frozenset({str(v["record_key"])}) if v.get("record_key") else frozenset(),
-                        duplicates=flagged,
+                        duplicates=flagged, about=ask_claims.row_tags(where),
                         pending=frozenset() if accepted else frozenset({f"{did}:{month}:{v.get('page')}"}))
             picked["quantity"] = quantity(picked["quantity"])
-        values.append({"ref": ref, **picked,
+        values.append({"ref": ref, **picked, **where,
                        **({"in_totals": _STANDING[standing]} if standing in _STANDING else {}),
                        **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
                           if v.get("ai_check") == "disagree" and v.get("ai_read") else {}),
@@ -645,7 +697,8 @@ def _line_source(line: dict[str, Any]) -> str:
     return towards if towards in _LINE_NODES else ""
 
 
-def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[dict[str, Any]]]:
+def _recalculation_rows(r: dict[str, Any], refs: Collector,
+                        sites: Callable[[str], str] = lambda anchor: "") -> dict[str, list[dict[str, Any]]]:
     """Every list of the recalculation, whole, as the model reads it."""
 
     comparisons = []
@@ -663,7 +716,8 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[di
         for name in ("reported", "recalculated"):
             if _number(row.get(name)):
                 _figure(refs, ref, name, row[name], c.get("unit"), f"{label}, {name}",
-                        lacking if name == "recalculated" else (), side=name, **identity)
+                        lacking if name == "recalculated" else (), side=name, about=ask_claims.tags_of_ref(ref),
+                        **identity)
         for name in ("reported", "recalculated", "difference"):
             if name in row:
                 row[name] = round_to(row[name])
@@ -692,17 +746,26 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[di
         raw = (ln.get("step1") or {}).get("total")  # unrounded, for calculate
         step1 = raw if isinstance(raw, dict) else {}
         scope = {"s1": "1", "s2": "2", "scope1": "1", "scope2": "2"}.get(str(ln.get("scope") or ""), "")
+        # the key's anchor, or the line's own label where it is a listed facility's name
+        site = sites(key.rsplit(":", 1)[-1]) or sites(f"label:{ln.get('label') or ''}")
+        where = {"line_key": key, **({"site": site} if site else {})}
+        about = ask_claims.row_tags(where)
+        if scope:
+            about = about | {("scope", scope)}
+        if source:
+            about = about | ask_claims.tags_of_ref(f"calc:{source}" if source in ("stationary", "mobile", "fugitive")
+                                                   else f"calc:purchased_{source}") - {("basis", "location")}
         held: dict[str, Any] = {}  # a line left out of the boundary, or of no known source, has no place in a total
         if scope and source and not ln.get("excluded_from_boundary") and ln.get("category") != "biogenic":
             held = {"measure": "co2e", "covers": emissions(scope, source, key)}
         _figure(refs, ref, "total_co2e_t", results.get("total_co2e_t"), "t CO2e", label, lacking,
-                side="recalculated", basis="location" if scope == "2" else "", **held)
+                side="recalculated", basis="location" if scope == "2" else "", about=about, **held)
         _figure(refs, ref, "reported_total_co2e_t", ln.get("reported_total_co2e_t"), "t CO2e", label,
-                side="reported", basis="unknown" if scope == "2" else "", **held)  # which basis was reported is not said
+                side="reported", basis="unknown" if scope == "2" else "", about=about, **held)  # which basis was reported is not said
         _figure(refs, ref, "activity_total", step1.get("quantity"), step1.get("unit"), label, lacking,
-                measure="activity", covers=usage(key),
+                measure="activity", covers=usage(key), about=about,
                 standing="not_counted" if ln.get("excluded_from_boundary") else "counted")
-        row = {"ref": ref, "line_key": key,
+        row = {"ref": ref, **where,
                **_pick(ln, ("label", "scope", "category", "level2", "counts_toward", "status")),
                "reported_total_co2e_t": tonnes(ln.get("reported_total_co2e_t")),
                "difference_t": tonnes(ln.get("difference_t")),
@@ -796,11 +859,12 @@ async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs
     from backend.app.api import recalculation as recalculation_api
 
     r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
-    return await asyncio.to_thread(_recalculation, r, args, refs)  # a large engagement: off the event loop
+    return await asyncio.to_thread(_recalculation, r, args, refs, partial(_site_of, ctx))  # a large engagement: off the event loop
 
 
-def _recalculation(r: dict[str, Any], args: ToolArgs, refs: Collector) -> dict[str, Any]:
-    rows = _recalculation_rows(r, refs)
+def _recalculation(r: dict[str, Any], args: ToolArgs, refs: Collector,
+                   sites: Callable[[str], str] = lambda anchor: "") -> dict[str, Any]:
+    rows = _recalculation_rows(r, refs, sites)
     wanted = args.query.strip().lower()
     if wanted in SECTIONS:
         return _page(wanted, rows[wanted], args.start.strip())
@@ -813,7 +877,8 @@ def _recalculation(r: dict[str, Any], args: ToolArgs, refs: Collector) -> dict[s
         t = (r.get("scope_totals") or {}).get(name)
         if isinstance(t, dict) and _number(t.get("total_co2e")):
             _figure(refs, f"calc:{name}", "total_co2e_t", t["total_co2e"], "t CO2e", f"{label} total",
-                    _gaps(r, f"{name}_total"), side="recalculated", **_point_identity(f"{name}_total", "t CO2e"))
+                    _gaps(r, f"{name}_total"), side="recalculated", about=ask_claims.tags_of_ref(f"calc:{name}"),
+                    **_point_identity(f"{name}_total", "t CO2e"))
         totals[name] = None if not isinstance(t, dict) else {
             "ref": _calc_ref(refs, f"calc:{name}", f"{label} total", ), "total_co2e_t": tonnes(t.get("total_co2e")),
             "categories": _totals_of(t.get("categories"))}
@@ -1130,6 +1195,20 @@ def _named_figure(name: str, evidence: Evidence) -> str:
     return found[0] if len(found) == 1 else name
 
 
+SUMMARY_REFUSAL = "A value from a summary document or company workbook is reference only and is never added to others."
+UNCOUNTED_REFUSAL = "Only values that are in the totals can be added together."
+FLAGGED_REFUSAL = "The quality check flags two of these records as duplicates or overlapping, so they are not added."
+MEASURE_REFUSAL = "These measure different things and cannot be combined."
+SIDE_REFUSAL = "A reported figure and a recalculated one can only be compared (difference)."
+BASIS_REFUSAL = "Location-based and market-based figures can only be compared (difference)."
+ZERO_REFUSAL = "A share of zero or of a negative figure cannot be worked out."
+PART_REFUSAL = "The first figure is not a part of the second, so it has no share of it."
+OVERLAP_REFUSAL = "These overlap (the same figure, or a total and one of its parts), so adding them counts twice."
+# the sentences of its own that a "no data" reply may repeat: nothing in them comes from a document
+OWN_SENTENCES = (SUMMARY_REFUSAL, UNCOUNTED_REFUSAL, FLAGGED_REFUSAL, MEASURE_REFUSAL, SIDE_REFUSAL, BASIS_REFUSAL,
+                 ZERO_REFUSAL, PART_REFUSAL, OVERLAP_REFUSAL)
+
+
 def _refusal(operation: str, figures: list[Figure]) -> str | None:
     """Why these figures may not be combined this way; None when they may."""
 
@@ -1141,31 +1220,31 @@ def _refusal(operation: str, figures: list[Figure]) -> str | None:
     if unknown:
         return "What these figures hold is not known, so they cannot be combined: " + clip("; ".join(unknown), 200)
     if len({f.measure for f in figures}) > 1:
-        return "These measure different things and cannot be combined."
+        return MEASURE_REFUSAL
     if operation == "difference":
         return None
     if operation == "sum":
         if any(f.standing == "summary" for f in figures):
-            return "A value from a summary document or company workbook is reference only and is never added to others."
-        if any(f.standing == "unknown" for f in figures) or len({f.standing == "counted" for f in figures}) > 1:
-            return "Values in the totals and values left out of them cannot be added together."
+            return SUMMARY_REFUSAL
+        if any(f.standing != "counted" for f in figures):
+            return UNCOUNTED_REFUSAL
         if any(a.duplicates & b.records for a in figures for b in figures):
-            return "The quality check flags two of these records as duplicates, so adding them may count one twice."
+            return FLAGGED_REFUSAL
     if len({f.side for f in figures}) > 1:
-        return "A reported figure and a recalculated one can only be compared (difference)."
+        return SIDE_REFUSAL
     if len({f.basis for f in figures if f.basis}) > 1:
-        return "Location-based and market-based figures can only be compared (difference)."
+        return BASIS_REFUSAL
     if operation == "share":
         part, base = figures
         if base.value <= 0:
-            return "A share of zero or of a negative figure cannot be worked out."
+            return ZERO_REFUSAL
         if part.covers == base.covers or not all(any(_inside(p, b) for b in base.covers) for p in part.covers):
-            return "The first figure is not a part of the second, so it has no share of it."
+            return PART_REFUSAL
         return None
     held: list[tuple[str, ...]] = []
     for figure in figures:
         if any(_meet(a, b) for a in figure.covers for b in held):
-            return "These overlap (the same figure, or a total and one of its parts), so adding them counts twice."
+            return OVERLAP_REFUSAL
         held.extend(figure.covers)
     return None
 
@@ -1213,10 +1292,12 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
         "covers": frozenset().union(*(f.covers for f in figures)), "standing": figures[0].standing,
         "records": frozenset().union(*(f.records for f in figures)),
         "duplicates": frozenset().union(*(f.duplicates for f in figures))}
-    sides = {f.side: f.value for f in figures}
-    if operation == "difference" and set(sides) == {"reported", "recalculated"}:
-        evidence.compared[ref] = (sides["reported"], sides["recalculated"])
-    evidence.figures[f"{ref}|result"] = Figure(result, unit, words, missing, pending=pending, **identity)
+    if operation == "difference":
+        first, second = (f.about | {(kind, held) for kind, held in (("basis", f.basis), ("side", f.side)) if held}
+                         for f in figures)
+        evidence.compared[ref] = ask_claims.Difference(frozenset(first), frozenset(second), (values[0], values[1]))
+    evidence.figures[f"{ref}|result"] = Figure(result, unit, words, missing, pending=pending,
+                                              about=ask_claims.combined(figures, operation), **identity)
     if missing:
         evidence.incomplete[ref] = (ask.dump(shown), missing)
     return {"ref": ref, "operation": operation, "result": shown, "unit": unit,
@@ -1301,6 +1382,7 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     evidence.numbers |= found | raws
     evidence.chars += len(text)
     evidence.numbers |= years
+    evidence.sites = tuple(str(f["name"]) for f in _sites(ctx.engagement))
     evidence.facts += ask_claims.facts_of(shown_dates(result), rounded)
     for row in result.get("exclusions") or []:
         if row["ref"] in evidence.refs:

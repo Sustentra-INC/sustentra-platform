@@ -90,7 +90,7 @@ def test_citations_are_the_cited_refs_in_the_answers_order_without_repeats() -> 
 
 
 def test_a_rounded_display_of_a_returned_number_is_still_grounded() -> None:
-    out = go(Script(LOOKUP, step(answer="Scope 1 was 16.5 t CO2e [doc:D1#p1] and 16.465 in detail [doc:D1#p1].",
+    out = go(Script(LOOKUP, step(answer="It was 16.5 t CO2e [doc:D1#p1] and 16.465 in detail [doc:D1#p1].",
                                  cited=["doc:D1#p1"])))
     assert out.status == "answered"
 

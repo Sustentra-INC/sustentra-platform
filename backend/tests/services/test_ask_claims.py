@@ -99,14 +99,3 @@ def test_a_sum_and_a_difference_from_calculate_pass_in_their_unit(monkeypatch: p
 def test_a_no_data_reply_shows_only_the_servers_sentence(claim: str) -> None:
     out = go(Script(LOOKUP, step(answerable=False, answer=claim)))
     assert out.status == "no_data" and out.answer == ask.NO_DATA_NOTE and out.citations == [] and out.model_calls == 2
-
-
-def test_a_no_data_reply_keeps_a_sentence_a_lookup_returned() -> None:
-    async def look(c: ask.ToolCall, evidence: Evidence) -> str:
-        text = '{"note": "No methodology suggestion has been made yet."}'
-        evidence.take(text)
-        return text
-
-    reply = step(answerable=False, answer="No methodology suggestion has been made yet. Nothing was provided by Kent.")
-    out = go(Script(LOOKUP, reply), look=look)
-    assert out.answer == "No methodology suggestion has been made yet."

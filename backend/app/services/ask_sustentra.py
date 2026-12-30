@@ -21,6 +21,7 @@ This module is pure (no database, no I/O): the loop's one outside call is the ``
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
@@ -253,7 +254,8 @@ class Figure:
     pending: frozenset[str] = frozenset()  # the values in it that are not accepted yet
     standing: str = "counted"  # of a record's value: "counted" | "not_counted" | "summary" | "unknown"
     records: frozenset[str] = frozenset()  # the record keys behind it
-    duplicates: frozenset[str] = frozenset()  # the records the quality check flags against those
+    duplicates: frozenset[str] = frozenset()  # the records the quality check flags against those, or as overlapping
+    about: ask_claims.Tags = frozenset()  # what it is about (scope, category, fuel, gas, site), for the answer check
 
 
 @dataclass
@@ -267,7 +269,8 @@ class Evidence:
     figures: dict[str, Figure] = field(default_factory=dict)  # by "ref|key", what calculate may use
     incomplete: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)  # result ref -> (figure, gaps)
     facts: list[ask_claims.Fact] = field(default_factory=list)  # each figure with its unit, labels and source
-    compared: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)  # worked difference: reported, recalculated
+    compared: dict[str, ask_claims.Difference] = field(default_factory=dict)  # the differences calculate worked out
+    sites: tuple[str, ...] = ()  # the engagement's listed facilities
     chars: int = 0
 
     def add_ref(self, ref: Ref) -> str:
@@ -697,7 +700,8 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
                         + ". State only numbers the lookups returned, exactly as returned; do not compute.")
     if answer:
         facts = [*evidence.facts, *ask_claims.facts_of_figures(evidence.figures)]
-        rules: dict[str, Any] = {"marker": MARKER, "number": _NUMBER, "exempt": _EXEMPT, "grounded": grounded}
+        rules: dict[str, Any] = {"marker": MARKER, "number": _NUMBER, "exempt": _EXEMPT, "grounded": grounded,
+                                 "sites": evidence.sites, "file_name": _FILE}
         if step.answerable:
             problems.extend(ask_claims.problems(answer, valid, facts, worked=evidence.compared, **rules))
         for draft in step.draft_request:
@@ -705,13 +709,12 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
     return valid, problems
 
 
-def _as_returned(answer: str, results: Sequence[str]) -> str:
-    """A "the data does not answer" reply: the server's own sentence. The model's words cannot be checked, so only a
-    sentence a lookup itself returned, word for word, is kept."""
+def _as_returned(answer: str, results: Sequence[str], said: Collection[str]) -> str:
+    """A "the data does not answer" reply: the server's own sentence. The model's words cannot be checked. A sentence
+    of its reply stays only when it is one the server writes itself (``said``) and a lookup of this question gave it."""
 
-    held = [" ".join(result.split()).casefold() for result in results]
-    kept = [s for s in re.split(r"(?<=[.!?])\s+", " ".join(answer.split()))
-            if len(s) > 20 and any(f'"{s.casefold()}"' in r for r in held)]
+    held = {s for s in said if any(f'"error":{json.dumps(s, ensure_ascii=False)}' in r for r in results)}
+    kept = [s for s in re.split(r"(?<=[.!?])\s+", " ".join(answer.split())) if s in held]
     return " ".join(kept) or NO_DATA_NOTE
 
 
@@ -831,7 +834,7 @@ Isolated = Callable[[str, str], Awaitable[GeneralReply]]  # (instructions, the q
 async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker, look: Looker, check_limit: Limiter,
               contacts: Contacts, category_ok: Callable[[str], bool], standing: Sequence[ToolCall] = (),
               own_names: Callable[[], Awaitable[set[str]]] | None = None,
-              ask_isolated: Isolated | None = None) -> Outcome:
+              ask_isolated: Isolated | None = None, own_sentences: Collection[str] = ()) -> Outcome:
     """The loop. Raises ``LimitReached`` before a call the limit forbids and ``ModelFailed`` when the model cannot be
     used; neither loses the calls already made (the route records each as it returns)."""
 
@@ -884,7 +887,8 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
                                model_calls=calls, tool_calls=len(done) - len(standing))
             valid, problems = [], [f"{why} Set general to false and answer from lookups with their refs."]
         else:
-            valid, problems = check_answer(step, evidence, looked_up=looked_up)
+            # off the event loop: a long answer over a large engagement takes a while to check
+            valid, problems = await asyncio.to_thread(check_answer, step, evidence, looked_up=looked_up)
             problems += _denial_problems(step, clean_answer(step.answer), evidence, question)
         if not rejected and step.answerable:
             problems += _wording_problems(clean_answer(step.answer))
@@ -892,7 +896,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
             if step.answerable:
                 answer = _not_complete(clean_answer(step.answer), valid, evidence)
             else:
-                answer, valid = _as_returned(clean_answer(step.answer), [result for _, result in done]), []
+                answer, valid = _as_returned(clean_answer(step.answer), [r for _, r in done], own_sentences), []
             draft = next((d for d in (normalise_draft(x, contacts, category_ok) for x in step.draft_request[:1])
                           if d is not None), None)
             return Outcome(

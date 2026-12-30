@@ -326,7 +326,7 @@ def test_a_failed_separate_call_gives_the_usual_no_answer_reply(monkeypatch: pyt
 # --- summaries, what is in the totals, duplicates -------------------------------------------------------------
 
 def documents(monkeypatch: pytest.MonkeyPatch, *docs: tuple[str, str, str, float], aside: tuple[str, ...] = (),
-              **recalc: Any) -> tuple[Evidence, str]:
+              engagement: dict[str, Any] = SITES, sites: dict[str, str] | None = None, **recalc: Any) -> tuple[Evidence, str]:
     """Each doc: (id, type, where it sits, quantity). Reads every one with get_document_values."""
 
     from types import SimpleNamespace as NS
@@ -341,12 +341,13 @@ def documents(monkeypatch: pytest.MonkeyPatch, *docs: tuple[str, str, str, float
         record = NS(document_id=did, record_index=0, label=f"{did}.pdf", parts=[], holds_total=False,
                     fields={"activity_quantity": item})
         states.append(NS(document={"file_name": f"{did}.pdf"}, document_id=did, canonical_type_id=kind,
-                         records=[record], slots=[cl.Slot(target, {0})]))
+                         records=[record], slots=[cl.Slot(target, {0})],
+                         facility_ids=[(sites or {}).get(did)]))
     loaded = NS(docs=[d for d in states if d.document_id not in aside],
                 aside=[d for d in states if d.document_id in aside], lines=[])
 
     async def visible(*_: Any) -> dict[str, Any]:
-        return SITES
+        return engagement
 
     async def stamp(*_: Any) -> str:
         return "s"
@@ -360,7 +361,7 @@ def documents(monkeypatch: pytest.MonkeyPatch, *docs: tuple[str, str, str, float
     answers(monkeypatch, recalculation_api, "get_recalculation", {"calculation_lines": [], **recalc})
     evidence, text = Evidence(), ""
     for did, *_ in docs:
-        text += read(monkeypatch, evidence, "get_document_values", document_id=did)
+        text += read(monkeypatch, evidence, "get_document_values", engagement, document_id=did)
     return evidence, text
 
 
