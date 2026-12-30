@@ -3,7 +3,7 @@
 A general answer never comes from the call that reads the engagement. That call may only say that the question is
 general; the answer is written by a second call that is given the question and the fixed instructions below and nothing
 else, so it has no engagement data to repeat. The server still refuses to make that call for a question that refers to
-this engagement, and refuses an answer that states a figure, holds a link or names a model or a company that makes one.
+this engagement, and refuses an answer that states a quantity or a factor, holds a link or names a model or a company that makes one.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Collection
+
+from backend.app.services import ask_claims
 
 # The app's Glossary page (``components/GlossaryPage.tsx``), word for word; a test keeps the two the same.
 GLOSSARY = (
@@ -31,9 +33,10 @@ INSTRUCTIONS = "\n".join([
     "means, how two methods differ, or which category something belongs to.",
     "You have no information about any company, engagement, site or document, and the answer must not suggest that you "
     "do. Write 'a company', never 'the company' or 'your'.",
-    "Rules: plain text, a few short sentences, at most 900 characters. No figures, in digits or words: no factors, no "
-    "GWP values, no percentages, no dates. Scope and gas names such as Scope 1 or CH4 are fine. No links or web "
-    "addresses. Never name a model or the company that made you.",
+    "Rules: plain text, a few short sentences, at most 900 characters. State a figure only when it is well established "
+    "in the standards, such as a global warming potential's time horizon or a number of categories. Never state an "
+    "emission factor or a quantity of fuel, energy or emissions. No links or web addresses. Never name a model or the "
+    "company that made you.",
     "If the question is not about greenhouse-gas accounting or verification, or asks about a particular company's own "
     "records, set answerable to false and leave answer empty.",
     "Where this Glossary of the app has the term, use its meaning:",
@@ -89,11 +92,11 @@ _ASKS_ABOUT_US = re.compile(
 _NAMES_WITH_DIGITS = re.compile(
     r"\bscopes?\s*[123](?:\s*(?:/|,|and|or|&)\s*[123](?![\d.,]))*|\bAR[4-6]\b|\bGWP[-\s]?(?:100\b|20\b)?"
     r"|\bISO\s*14064(?:-[123])?\b|\b(?:CO2e?|CH4|N2O|H2O|SF6|NF3)\b", re.IGNORECASE)
-_NUMBER_WORDS = re.compile(
-    r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
-    r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|"
-    r"millions?|billions?|dozens?|half|halves|quarter|twice|double|triple|percent|per cent)\b|[%‰]", re.IGNORECASE)
-_ROMAN = re.compile(r"\b(?=[IVXL]{2,}\b)[IVXL]+\b")
+# what no general answer states: a decimal (a factor), or a share or multiple put in words
+_A_FINDING = re.compile(r"\d\.\d|\b(?:half|halves|quarter|twice|double|triple)\b|‰", re.IGNORECASE)
+_NUMBER_OR_WORD = re.compile(
+    r"\d[\d,]*(?:\.\d+)?|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|"
+    r"fifty|hundred|thousand|million|billion)\b", re.IGNORECASE)
 LINK = re.compile(r"://|\bwww\.|\S+@\S+\.\S+|\S\[\.\]\S|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
 MODEL_TALK = re.compile(
     r"\b(?:claude|anthropic|open ?ai|chat ?gpt|gpt(?:-?\d\w*)?|gemini|llama|mistral|language model|llm)\b",
@@ -171,6 +174,6 @@ def answer_refusal(answer: str) -> str | None:
     if MODEL_TALK.search(said) or _WHO_MADE.search(said):
         return "it says who or what is behind the assistant"
     bare = _NAMES_WITH_DIGITS.sub(" ", said)
-    if re.search(r"\d", bare) or _NUMBER_WORDS.search(bare) or _ROMAN.search(bare):
-        return "it states a figure"
+    if _A_FINDING.search(bare) or any(ask_claims.unit_after(bare, m.end()) not in ("", "%") for m in _NUMBER_OR_WORD.finditer(bare)):
+        return "it states a quantity or a factor"
     return None

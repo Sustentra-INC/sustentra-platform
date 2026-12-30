@@ -38,13 +38,13 @@ def test_a_general_question_gets_an_answer_that_says_it_is_general() -> None:
 
 @pytest.mark.parametrize("sneaky", [
     "Kent used 310 MMBtu.",  # a figure from memory
-    "The GWP of methane is 27.9.",  # a GWP value from memory
+    "Its factor is 53.06 kg CO2 per MMBtu.",  # an emission factor from memory
     "Market-based [doc:D1#p1] differs.",
 ])
-def test_a_general_answer_holds_no_figure(sneaky: str) -> None:
+def test_a_general_answer_holds_no_quantity(sneaky: str) -> None:
     out = go(Script(step(general=True)), question=ASKED, isolated=separate(sneaky),
              history=[{"role": "assistant", "text": "Kent used 310 MMBtu."}])
-    assert out.status == "unverified" and "310" not in out.answer and "27.9" not in out.answer
+    assert out.status == "unverified" and "310" not in out.answer and "53.06" not in out.answer
 
 
 def test_an_off_topic_question_is_still_declined() -> None:

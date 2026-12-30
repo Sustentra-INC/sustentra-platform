@@ -204,6 +204,16 @@ def _decimal(value: Any) -> Decimal | None:
 _VALUE_KEYS = ("quantity", "value", "as_read", "ai_read")
 
 
+def _check_tags(row: Mapping[str, Any]) -> Tags:
+    """What a quality check's coverage is about: its facility, its category and the fuel its message names."""
+
+    site = str(row.get("facility") or "")
+    message = str(row.get("message") or "").replace(site, " ") if site else str(row.get("message") or "")
+    out = {t for t in tags_of_ref(f"calc:{row.get('category')}") if t[0] != "basis"}
+    out |= {("fuel", ask_fuels.key_of(m.group(0))) for m in ask_fuels.pattern().finditer(message)}
+    return frozenset(out | ({("site", site.casefold())} if site else set()))
+
+
 def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]:
     """Every figure of one lookup's result, with the unit and labels its place gives it."""
 
@@ -228,6 +238,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
             if isinstance(named, str) and ":" in named:
                 ref, unit, tags = named, "", tags_of_ref(named)
             tags = tags | row_tags(node)
+            if "coverage_percent" in node:
+                tags = tags | _check_tags(node)
             if node.get("scope") in ("s1", "s2"):
                 tags = tags | {("scope", node["scope"][1])}
             if node.get("status") in ("within_tolerance", "exceeds_tolerance"):
@@ -270,6 +282,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
                 tags = tags | {("basis", "location")}
         elif key.startswith("difference"):
             tags = tags | {("difference", "yes")}
+        elif key == "tolerance_pct":
+            tags = tags | {("setting", "tolerance")}
         add(node, unit=own, ref=ref, tags=tags)
 
     walk(result, "", "", _NONE, "")
@@ -407,14 +421,18 @@ _DOWN = (r"below|lower|smaller|less\s+than|fewer\s+than|short\s+of|fell\s+short|
          r"under(?=\s+(?:the\s+)?(?:report|recalc|company))|(?<=\d\s)less|(?<=\d\st\s)less|(?<=CO2e\s)less|too\s+low")
 _OVER = r"over[\s-]?report\w*|overstat\w+"
 _UNDER = r"under[\s-]?report\w*|understat\w+"
+_NOT_A_LIMIT = (r"(?![\s-]+(?:the\s+|our\s+|a\s+)?(?:\d+(?:\.\d+)?\s*%\s+)?(?:\w+\s+)?"
+                r"(?:tolerance|threshold|materiality|limit))")
 _DIRECTION = re.compile(r"\b(?:(?P<over>" + _OVER + r")|(?P<under>" + _UNDER + r")|(?P<up>" + _UP + r")|(?P<down>" + _DOWN
-                        + r"))\b(?![\s-]+(?:the\s+|our\s+|a\s+)?(?:\w+\s+)?(?:tolerance|threshold|materiality|limit))",
+                        + r"))\b" + _NOT_A_LIMIT,
                         re.IGNORECASE)
 _BETWEEN = re.compile(r"\b(?:differ\w*|gap|variance|minus|less|more|fewer|larger|bigger|apart|short)\b", re.IGNORECASE)
 # a worked difference between two figures that are not reported and recalculated: every comparing word is checked
 _COMPARED = re.compile(r"\b(?:(?P<up>more|higher|greater|larger|bigger|above|exceed(?:s|ed|ing)?|minus)|"
                        r"(?P<down>less|fewer|lower|smaller|below|short\s+of))\b"
-                       r"(?![\s-]+(?:the\s+|our\s+|a\s+)?(?:\w+\s+)?(?:tolerance|threshold|materiality|limit))", re.IGNORECASE)
+                       + _NOT_A_LIMIT, re.IGNORECASE)
+_COMPARATOR = re.compile(r"\b(?:versus|vs\.?|against|compared\s+(?:with|to)|relative\s+to)\s", re.IGNORECASE)
+_COMPARATOR_END = re.compile(r"[,;(]|\.\s|\b(?:and|but|while)\b")
 _AGAINST = re.compile(r"\b(?:than|compared\s+(?:with|to)|relative\s+to|above|below|exceed(?:s|ed|ing)?|short\s+of|minus)\b",
                       re.IGNORECASE)
 _SAME = re.compile(r"\b(?:agrees?|match(?:es)?|the\s+same|equals?|identical|reconciles?)\b", re.IGNORECASE)
@@ -423,6 +441,10 @@ _LIMIT = re.compile(r"\b(?:(?P<inside>within)|(?P<outside>exceed\w*|outside|abov
                     re.IGNORECASE)
 _PAIR = re.compile(r"(\d[\d,.]*)(?:\s*(?:t|%|" + _ANY_UNIT + r"))?\s+(?:against|versus|vs\.?|compared\s+with)\s+"
                    r"(\d[\d,.]*)", re.IGNORECASE)
+
+
+def _has_figure(text: str) -> bool:
+    return re.search(r"\d", re.sub(r"(?i)scope\s*[123]|CO2|CH4|N2O|SF6|NF3", "", text)) is not None
 
 
 def _blank(pattern: re.Pattern[str], text: str) -> str:
@@ -484,7 +506,14 @@ class _Sentence:
                 first, last = _MONTHS.index(months[0]), _MONTHS.index(months[-1])
                 months = [_MONTHS[(first + n) % 12] for n in range((last - first) % 12 + 1)]
             self.months.append((m.start(), m.end(), frozenset(months), bool(_AFTER_FIGURE.search(text[:m.start()]))))
-        self.edges = [0, *(m.end() for m in _BREAK.finditer(text)), len(text) + 1]
+        edges = {m.end() for m in _BREAK.finditer(text)}
+        # "Scope 1 is 61 t: natural gas 56 t …": figures on both sides of a colon, so what follows is a breakdown
+        edges |= {m.end() for m in re.finditer(r":\s", text)
+                  if _has_figure(text[max((e for e in edges if e <= m.start()), default=0):m.start()])
+                  and _has_figure(text[m.end():])}
+        self.edges = sorted({0, *edges, len(text) + 1})
+        # "(reported: 50 t)": a figure in brackets has its own words, and they are no other figure's
+        self.brackets = [m.span() for m in re.finditer(r"\([^()]*\)", text) if _has_figure(m.group(0))]
         self.paired: dict[int, str] = {}  # "(100 t against 96 t)": the sides in the order the sentence named them
         sides = list(dict.fromkeys(value for _, value in self.found["side"]))
         if len(sides) == 2:
@@ -521,10 +550,13 @@ class _Sentence:
 
         if kind == "side" and at in self.paired:
             return {self.paired[at]}
-        held = self.found[kind]
+        inside = next(((a, b) for a, b in self.brackets if a <= at < b), None)
+        apart = [(a, b) for a, b in self.brackets if (a, b) != inside]
+        held = [(where, value) for where, value in self.found[kind] if not any(a <= where < b for a, b in apart)]
         if not held:
             return set()
-        start, end = next((a, b) for a, b in zip(self.edges, self.edges[1:], strict=False) if a <= at < b)
+        edges = sorted({e for e in self.edges if not any(a < e < b for a, b in apart)} | set(inside or ()))
+        start, end = next((a, b) for a, b in zip(edges, edges[1:], strict=False) if a <= at < b)
         here = [(where, value) for where, value in held if start <= where < end]
         if total and kind != "side":  # a sum: a word that goes with one of its parts' figures does not name the sum
             here = [(where, value) for where, value in here if where > at or not re.search(
@@ -538,7 +570,7 @@ class _Sentence:
             return own
         if kind == "basis":  # "… 28 t for this line, market-based": a label after the figure, with none of its own
             after = [value for where, value in held if where >= end]
-            later = next(((a, b) for a, b in zip(self.edges, self.edges[1:], strict=False) if a == end), None)
+            later = next(((a, b) for a, b in zip(edges, edges[1:], strict=False) if a == end), None)
             if after and later and not re.search(r"\d", re.sub(r"(?i)scope\s*[12]", "", self.text[later[0]:later[1]])) \
                     and not any(where < start for where, _ in held):
                 return {value for where, value in held if later[0] <= where < later[1]}
@@ -676,6 +708,9 @@ class _Sentence:
         return False
 
     def fits(self, fact: Fact, at: int, lines: Collection[tuple[str, str, str]] = ()) -> bool:
+        if fact.get("setting") and (re.match(r"[\d.]+\s*%\s+(?:\w+\s+)?tolerance", self.text[at:], re.IGNORECASE)
+                                    or re.search(r"tolerance\s+(?:of|is|at)\s+$", self.text[:at], re.IGNORECASE)):
+            return True  # the tolerance itself, called that
         if not fact.get("difference") and self._better_line(fact, at, lines):
             return False
         months = fact.get("month")
@@ -830,9 +865,17 @@ def _direction(sentence: _Sentence, refs: Collection[str], pairs: Mapping[str, t
         else:
             before = [v for where, v in sides if where < match.start()]
             after = [v for where, v in sides if where >= match.end()]
-            subject = before[-1] if before else {"reported": "recalculated", "recalculated": "reported"}[after[0]]
+            other = {"reported": "recalculated", "recalculated": "reported"}
+            subject = before[-1] if before else other[after[0]]
             if before and after and before[-1] == after[0]:
                 return cannot
+            # "A versus B, 6 t lower": with no side in its own clause, the word is about what was compared, not B
+            start = max(e for e in sentence.edges if e <= match.start())
+            against = _COMPARATOR.search(text)
+            if against and not any(start <= where < match.start() for where, _ in sides):
+                stretch = _COMPARATOR_END.search(text, against.end())
+                named = [v for where, v in sides if against.end() <= where < (stretch.start() if stretch else len(text))]
+                subject = other[named[0]] if named else subject
         signs = {(recalculated > reported) - (recalculated < reported) for reported, recalculated in held}
         if len(signs) != 1:
             return f"'{word}' cannot be checked against the cited source; cite the comparison it comes from"
@@ -860,6 +903,15 @@ def _limit(sentence: str, refs: Collection[str], facts: Collection[Fact]) -> str
         if statuses != {wanted} or (neither and len({f.ref for f in held}) < 2):
             return f"'{match.group(0)}' is not the status of every comparison cited for it"
     return None
+
+
+def _total_of_cited(same: Collection[Fact], refs: Collection[str]) -> list[Fact]:
+    """A scope total that was looked up but not cited, where every ref cited is a line of that scope: its breakdown.
+    The words around it are still checked."""
+
+    return [f for f in same if f.ref.startswith(("calc:scope1", "calc:scope2")) and "_" not in f.ref.replace(
+        "scope2_location", "").replace("scope2_market", "") and refs and all(
+        r.startswith(f"line:s{next(iter(f.get('scope')), '')}:") for r in refs)]
 
 
 def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, marker: re.Pattern[str],
@@ -911,7 +963,7 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
                 out.append(f"{token} is not a negative figure.")
             if not sources:
                 continue
-            here = [f for f in same if _in_refs(f, refs)]
+            here = [f for f in same if _in_refs(f, refs)] or _total_of_cited(same, refs)
             if not here:
                 out.append(f"{token} does not come from the source cited for it; cite the ref that gave it.")
                 continue

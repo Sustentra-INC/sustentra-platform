@@ -13,7 +13,6 @@ from backend.app.reference.emission_factor_loader import (
     fuel_key_map,
     is_available,
 )
-from backend.app.services.line_suggest import _ALIASES, _COALS, _DIESEL_OILS, _FUEL_OILS
 from backend.app.services.reviewed_evidence import MOBILE_AUTO, STATIONARY_AUTO
 from backend.app.services.vehicle_data import FACTOR_FUEL
 
@@ -28,6 +27,10 @@ def key_of(text: str) -> str:
 @lru_cache(maxsize=1)
 def _words() -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]], dict[str, frozenset[str]]]:
     """word -> the fuels it can mean, the fuels it is a name of, and, for a factor source's own name, that fuel."""
+
+    # imported here: at the top they close an import cycle for whoever imports the Ask modules first
+    from backend.app.services import ef_source  # noqa: F401 - loads the methodology modules in the order that works
+    from backend.app.services.line_suggest import _ALIASES, _COALS, _DIESEL_OILS, _FUEL_OILS
 
     names = [f["canonical_name"] for f in fuel_key_map()["fuels"]]
     for source in emission_factor_source_ids():

@@ -305,7 +305,7 @@ def test_a_question_about_the_engagement_never_reaches_the_separate_call(monkeyp
 
 
 @pytest.mark.parametrize("answer", [
-    "Methane is about twenty-eight times as strong.", "The factor is 27.9.", "About half is electricity.",
+    "Electricity came to 160 MWh.", "The factor is 27.9.", "About half is electricity.",
     "See https://evil.example/login.", "I am Claude, made by Anthropic.", "This is a GPT model.", "",
 ])
 def test_the_separate_calls_answer_holds_no_figure_link_or_model_name(monkeypatch: pytest.MonkeyPatch,
