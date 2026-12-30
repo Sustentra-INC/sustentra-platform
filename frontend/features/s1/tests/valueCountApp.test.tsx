@@ -146,10 +146,10 @@ describe("one value count on Dashboard, Requests and Findings", () => {
   it("gives the header each Methodology change, so it reads the accepted approach again", async () => {
     start({ name: "methodology" });
     fireEvent.click(await screen.findByRole("button", { name: /Details/ }, SOON));
-    await shows("Boundary approachNot set");
+    await shows("Organizational boundary approachNot set");
     server.approach = "Equity Share";
     fireEvent.click(screen.getByRole("button", { name: "Methodology changed" }));
-    await shows("Boundary approachEquity Share");
+    await shows("Organizational boundary approachEquity Share");
   });
 
   it("offers the values of a split document's records outside Block 1 only, and opens the waiting one", async () => {

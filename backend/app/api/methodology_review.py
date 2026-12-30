@@ -203,8 +203,9 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
         # from the suggestion as stored: its quotes are per entry, in the order the AI gave them
         out["explanation"] = explanation.explain(field, record.get("suggestion"))
     if field is not None and field.get("kind") == "factor":  # the database's full name, when the row names a listed one
-        source_id = ef_source.source_of_row(issues.current_value(record))
-        out["database_name"] = None if source_id is None else ef_source.label_of(source_id)
+        # several sources in one row: no single database name, so the company's words are shown
+        named = ef_source.sources_of_row(issues.current_value(record)).taken
+        out["database_name"] = ef_source.label_of(named[0]) if len(named) == 1 else None
     return out
 
 

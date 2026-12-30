@@ -29,6 +29,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import comment_service as comments
 from backend.app.services.comment_service import CommentError
+from backend.app.services.engagement_setup import initials_of_signer
 
 register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
 router = APIRouter(prefix="/v1", tags=["engagement-comments"])
@@ -57,6 +58,7 @@ class CommentResponse(BaseModel):
     body: str | None  # null once deleted
     author_user_id: uuid.UUID | None
     author_name: str
+    author_initials: str = ""  # the engagement's Setup team's, as stamps have them
     created_at: datetime
     edited: bool
     edited_at: datetime | None
@@ -116,6 +118,11 @@ async def _engagement(db: AsyncSession, engagement_id: str, user: CurrentUser, *
         raise
 
 
+def _shown(item: dict[str, Any], engagement: dict[str, Any]) -> CommentResponse:
+    initials = initials_of_signer(engagement.get("settings"), item["author_name"])
+    return CommentResponse(**item, author_initials=initials)
+
+
 def _meta(request: Request) -> dict[str, Any]:
     return {
         "request_id": getattr(request.state, "request_id", None),
@@ -139,7 +146,7 @@ async def list_comments(
                                              limit=limit)
     except CommentError as exc:
         raise _fail(exc) from exc
-    return CommentListResponse(items=[CommentResponse(**item) for item in found["items"]], total=found["total"],
+    return CommentListResponse(items=[_shown(item, engagement) for item in found["items"]], total=found["total"],
                                truncated=found["truncated"])
 
 
@@ -175,7 +182,7 @@ async def add_comment(
         raise _fail(exc) from exc
     if not created:
         response.status_code = 200  # a double submit: the comment that is already there
-    return CommentResponse(**item)
+    return _shown(item, engagement)
 
 
 @router.patch("/engagements/{engagement_id}/comments/{comment_id}", response_model=CommentResponse)
@@ -192,7 +199,7 @@ async def edit_comment(
         item = await comments.edit(db, engagement, user, comment_id, body=payload.body, meta=_meta(request))
     except CommentError as exc:
         raise _fail(exc) from exc
-    return CommentResponse(**item)
+    return _shown(item, engagement)
 
 
 @router.delete("/engagements/{engagement_id}/comments/{comment_id}", response_model=CommentResponse)
@@ -208,7 +215,7 @@ async def delete_comment(
         item = await comments.delete(db, engagement, user, comment_id, meta=_meta(request))
     except CommentError as exc:
         raise _fail(exc) from exc
-    return CommentResponse(**item)
+    return _shown(item, engagement)
 
 
 @router.get("/engagements/{engagement_id}/comments/{comment_id}/versions", response_model=VersionListResponse)
