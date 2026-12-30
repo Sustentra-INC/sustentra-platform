@@ -814,7 +814,7 @@ NO_PLACE, TAKEN_OUT = "no_place", "taken_out"
 # that also name it (a label, the grid region question) are gone for every reader.
 NAME_FIELDS = ("facility_name", "service_address")
 PLACEMENT_FIELDS = (*NAME_FIELDS, "account_number", "meter_number")
-FACILITY_LINES_DISAGREE = "The facility lines on this record name different facilities. Choose the facility."
+FACILITY_LINES_DISAGREE = "Choose the facility in Supporting documents."
 
 
 def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> list[str | None]:

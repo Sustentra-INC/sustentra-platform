@@ -110,7 +110,7 @@ PLACEMENT_SOURCES = ("stationary_combustion", "mobile_combustion", "purchased_el
 # Why a record is on no line, and what to do about it (the Results open item for its category). In a hint,
 # {it} / {them} / {its} follow the number of records.
 ROW_NAMES_OTHER_FACILITY = "row_names_other_facility"
-LINES_DISAGREE = "facility_lines_disagree"  # said as ``FACILITY_LINES_DISAGREE``, split into why and what to do
+LINES_DISAGREE = "facility_lines_disagree"  # said in the words of ``facility_ambiguous``
 NOT_ON_A_LINE_WHY = {
     "not_on_a_line": "the document is not on a calculation line",
     "in_general": "the document is in Unassigned, which feeds no calculation",
@@ -121,7 +121,7 @@ NOT_ON_A_LINE_WHY = {
     "facility_not_in_setup": "its facility is not in Methodology review",
     "identifier_on_several_facilities": "the account or meter number is on more than one listed facility",
     "facility_ambiguous": "more than one listed facility matches the name or address",
-    LINES_DISAGREE: "the facility lines on this record name different facilities",
+    LINES_DISAGREE: "more than one listed facility matches the name or address",
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
     "row_names_other_facility": "the whole document was placed on one facility, but the row names another",
 }
@@ -136,7 +136,7 @@ NOT_ON_A_LINE_HINT = {
     "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number is on "
                                         "more than one facility in Methodology review).",
     "facility_ambiguous": "Choose the facility in Supporting documents.",
-    LINES_DISAGREE: "Choose the facility.",
+    LINES_DISAGREE: "Choose the facility in Supporting documents.",
     "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
     "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row names, "
                                 "in Supporting documents.",

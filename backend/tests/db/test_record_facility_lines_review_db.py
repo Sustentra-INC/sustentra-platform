@@ -27,7 +27,7 @@ FACILITIES = [
     {"facilityId": "F-M", "name": "Missoula Plant", "address": "3105 Larch Basin Way, Missoula, MT 59808", "gridRegion": "NWPP"},
     {"facilityId": "F-T", "name": "Toledo Plant", "address": "12 Ferry St, Toledo, OH 43605", "gridRegion": "RFCW"},
 ]
-LINES = "The facility lines on this record name different facilities. Choose the facility."
+LINES = "Choose the facility in Supporting documents."
 
 
 @pytest.fixture(autouse=True)
@@ -141,7 +141,8 @@ def test_a_reread_that_swaps_the_rows_keeps_the_question_on_the_same_bill(store:
     read_again(store, sorted(swapped, key=lambda one: one["record_index"]))
     assert co2(store, engagement_id, by_site=True) == 11.461
     [asked] = [n["message"] for n in result_of(store, engagement_id, by_site=True)["needs_input"]]
-    assert asked == f"1 accepted record not counted in this category: t{LINES[1:]}"
+    assert asked == ("1 accepted record not counted in this category: more than one listed facility matches the name "
+                     f"or address. {LINES}")
 
 
 @pytest.mark.parametrize("second", ["Toledo Plant.", "-", "  ", "Acme Foods - Toledo Plant"])

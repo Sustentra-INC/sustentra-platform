@@ -34,7 +34,7 @@ def test_not_counted_hints_send_the_reviewer_to_supporting_documents() -> None:
         "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number "
                                             "is on more than one facility in Methodology review).",
         "facility_ambiguous": "Choose the facility in Supporting documents.",
-        "facility_lines_disagree": "Choose the facility.",
+        "facility_lines_disagree": "Choose the facility in Supporting documents.",
         "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
         "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row "
                                     "names, in Supporting documents.",

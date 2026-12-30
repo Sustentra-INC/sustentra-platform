@@ -20,7 +20,7 @@ from backend.tests.db.test_engagements import BASE, ORG_A, call, pytestmark  # n
 from backend.tests.services.test_engagement_recalculation_service import _engagement, _service
 
 NAME = "Facility or site name"
-SAID = "The facility lines on this record name different facilities. Choose the facility."
+SAID = "Choose the facility in Supporting documents."
 FACILITIES = [
     {"facilityId": "F-M", "name": "Missoula Plant", "address": "3105 Larch Basin Way, Missoula, MT 59808",
      "gridRegion": "NWPP", "meterNumbers": ["BL-730266"]},
