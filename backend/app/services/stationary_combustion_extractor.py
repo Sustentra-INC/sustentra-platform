@@ -889,6 +889,36 @@ def _no_figure(cell: Cell | None) -> bool:
     return cell is None or cell.text.strip().lower() in (*_BLANK_PART, "n/a", "na", "tbd")
 
 
+def _decimal_places(text: str) -> int:
+    return len(text.strip().rsplit(".", 1)[1]) if re.search(r"\.\d", text) else 0
+
+
+class _MetersRead:
+    """What the meters of a table's records so far look like, kept as each record is added."""
+
+    def __init__(self) -> None:
+        self.shapes: set[tuple] = set()
+        self.unflagged_shapes: set[tuple] = set()  # of meters not themselves read as a wider next number
+        self.keys: set[str] = set()
+        self.flagged_keys: set[str] = set()
+        self.last_hint: str | None = None
+        self.most_places = 0  # the finest usage figure read
+
+    def add(self, record: "UsageRecord") -> None:
+        self.most_places = max(self.most_places, _decimal_places(record.quantity.raw))
+        if not record.hint:
+            return
+        self.last_hint = record.hint
+        shape = StationaryCombustionExtractor._id_shape(record.hint)
+        key = StationaryCombustionExtractor._meter_key(record.hint)
+        self.shapes.add(shape)
+        self.keys.add(key)
+        if record.id_length_differs:
+            self.flagged_keys.add(key)
+        else:
+            self.unflagged_shapes.add(shape)
+
+
 class _TableShape:
     """What the rows read so far look like. Once a row with no quantity has been passed over, reading goes on only to
     rows that look the same: a caption, another table, last year's rows or a yearly figure ends it, as a blank did."""
@@ -1351,6 +1381,34 @@ def parse_number(text: str, *, quantity: bool = False) -> tuple[float, str] | No
         match.group("trail")
     )
     return (-value if negative else value), match.group(0).strip()
+
+
+class _RunningSum:
+    """``math.fsum`` of figures added one at a time: the exact sum is kept, as a whole number of the smallest step a
+    float has, and rounded when it is asked for. ``without`` counts the rows that had no figure."""
+
+    _STEPS = 1 << 1074  # every finite float is a whole number of 2**-1074
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.without = 0
+        self._exact = 0
+        self._not_finite: list[float] = []
+
+    def add(self, figure: float | None) -> None:
+        self.count += 1
+        if figure is None:
+            self.without += 1
+        elif not math.isfinite(figure):
+            self._not_finite.append(figure)
+        else:
+            over, under = figure.as_integer_ratio()
+            self._exact += over * (self._STEPS // under)
+
+    def value(self) -> float:
+        if self._not_finite:
+            return math.fsum(self._not_finite)  # infinity or not a number, whatever the finite ones add to
+        return self._exact / self._STEPS
 
 
 def record_number(record: "UsageRecord") -> tuple[float, str] | None:
@@ -2791,6 +2849,7 @@ class StationaryCombustionExtractor:
 
         candidates: list[dict] = []
         reasons: dict[str, str | None] = {}
+        run_headers: dict[tuple[str | None, int | None], list[Row]] | None = None  # found once, when first asked for
         multi = len(record_list) > 1 if multi is None else multi
         for index, record in enumerate(record_list, start=first_index):
             record_values = self._record_values(record, self._record_period(rows, record, period), doc_fuel, unit_hint,
@@ -2805,7 +2864,9 @@ class StationaryCombustionExtractor:
                     own = self._record_own_value(field_id, record)
                     if field_id == "facility_name" and own is None and record is not None \
                             and (header is None or header.last_resort):  # the document names no facility of its own
-                        own = self._run_log_location(rows, record)
+                        if run_headers is None:
+                            run_headers = self._run_log_headers(rows)
+                        own = self._run_log_location(run_headers, record)
                     if field_id == "facility_name" and header is not None and header.last_resort and record is not None \
                             and record.extra.get("address") is not None:
                         header = None  # the customer is not a site: a record with its own address is placed by it
@@ -4373,22 +4434,30 @@ class StationaryCombustionExtractor:
         return result
 
     def _dated_rows_follow(self, rows: Sequence[Row], position: int, header_cells: Sequence[Cell],
-                           columns: dict[str, int]) -> bool:
+                           columns: dict[str, int], looked: dict[int, tuple[int, int]]) -> bool:
         """Whether a later line of this table has a date and a quantity of its own: a real transaction. Only a
         table with a date column of its own is judged this way (a transaction list); other tables keep the
-        rule that a total ends reading unless a new meter starts."""
+        rule that a total ends reading unless a new meter starts.
+
+        ``looked`` keeps, for each header, the last look (where it started and what it found), so a table of many total
+        lines is not read again from each of them."""
 
         if not {"date", "start", "end", "range"} & columns.keys():
             return False
         if "id" in columns and _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS:
             return False  # a table of meters: after a Total, only a new meter goes on (see _starts_new_meter)
-        for later in rows[position:]:
-            assigned = self._assign_columns(later, header_cells)
-            qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
-            if (qty is not None and parse_number(qty.text, quantity=True) is not None
-                    and any(parse_date(c.text) for c in later.cells)):
-                return True
-        return False
+        start, found = looked.get(id(header_cells), (None, -1))
+        if start is None or position < start or 0 <= found < position:
+            found = -1
+            for at in range(position, len(rows)):
+                assigned = self._assign_columns(rows[at], header_cells)
+                qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
+                if (qty is not None and parse_number(qty.text, quantity=True) is not None
+                        and any(parse_date(c.text) for c in rows[at].cells)):
+                    found = at
+                    break
+            looked[id(header_cells)] = (position, found)
+        return found >= 0
 
     @staticmethod
     def _total_label_at(row: Row, date_cells: Sequence[Cell] = ()) -> int | None:
@@ -4575,6 +4644,8 @@ class StationaryCombustionExtractor:
         after_total = False
         skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
+        meters = _MetersRead()  # of ``records``, so each row is not compared with all of them again
+        looked: dict[int, tuple[int, int]] = {}  # see ``_dated_rows_follow``
         labels: dict[int, str] = {}  # a two-column table's period label, by record
         first_header = header_row.index
         fuel_header = (_norm(header_cells[columns["product"]].text).strip(" :#") if "product" in columns else "")
@@ -4616,7 +4687,8 @@ class StationaryCombustionExtractor:
                 # A total or summary line is skipped, never a stop, when a dated line with a quantity follows it in
                 # this table (a subtotal per card, a total per product). With none after it, it ends the table (the
                 # statement total and the summary blocks below it). Undated lines under it are not transactions.
-                if not self._dated_rows_follow(rows, position, header_cells, columns):
+                if not self._dated_rows_follow(rows, position, header_cells, columns,
+                                               looked):
                     if first_is_total:
                         widened = False
                         after_total = True
@@ -4637,12 +4709,11 @@ class StationaryCombustionExtractor:
             if after_total:
                 # Past a Total row, reading goes on only when this row starts a new meter. A balance, payment, rate,
                 # fee, history or summary line under a total is not usage.
-                if not self._starts_new_meter(row, assigned, columns, records):
+                if not self._starts_new_meter(row, assigned, columns, meters):
                     break
                 after_total = False
                 # Flagged when no confirmed (unflagged) meter has this shape: G-10 after G-9, and G-11 after that G-10
-                widened = not self._same_shape_as_read(assigned[columns["id"]].text.strip(),
-                                                       [r for r in records if not r.id_length_differs])
+                widened = self._id_shape(assigned[columns["id"]].text.strip()) not in meters.unflagged_shapes
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
                     and not any(parse_date(c.text) for c in row.cells)):
                 continue
@@ -4704,7 +4775,8 @@ class StationaryCombustionExtractor:
                 number, qty_cells = (0.0, ""), []  # no figure: the empty text reads as no number, never as 0
             elif qty_cell is None or number is None:
                 if (self.SKIP_QUANTITYLESS_DATED_ROWS and records and dated
-                        and self._dated_rows_follow(rows, position, header_cells, columns)):
+                        and self._dated_rows_follow(rows, position, header_cells, columns,
+                                               looked)):
                     continue  # a dated purchase with no quantity (oil, parts) inside a transaction list
                 break  # a usage table's data starts right under its header
             last_top = row.top
@@ -4760,9 +4832,9 @@ class StationaryCombustionExtractor:
                 estimated=bool(re.search(r"\b(?:est|estimat\w*)\b", _norm(header_text))),
                 # two-column tables refuse these headers outright (_two_column_header_is_usage); wider ones read and flag
                 planned=len(header_cells) > 2 and bool(re.search(r"\b(?:budget\w*|ordered|planned|forecast\w*)\b", _norm(header_text))),
-                id_length_differs=widened or (hint_cell is not None and any(
-                    r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
-                    for r in records)),  # the whole block of a flagged meter, not its first row only
+                # the whole block of a flagged meter, not its first row only
+                id_length_differs=widened or (hint_cell is not None and bool(meters.flagged_keys)
+                                              and self._meter_key(hint_cell.text) in meters.flagged_keys),
             )
             for key in self.EXTRA_COLUMNS:
                 cell = assigned.get(columns[key]) if key in columns else None
@@ -4782,6 +4854,7 @@ class StationaryCombustionExtractor:
                 continue
             record.blank_before, blank = tuple(blank), []
             records.append(record)
+            meters.add(record)
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
         # the product column is a fuel column when its header says so, or another line's cell in it names a fuel
@@ -4831,15 +4904,15 @@ class StationaryCombustionExtractor:
 
         kept: list[UsageRecord] = []
         since = 0
+        every, run = _RunningSum(), _RunningSum()  # of ``kept`` and of ``kept[since:]``
         for record in records:
             number, row = record_number(record), record.quantity.row
             above: list[UsageRecord] | None = None
-            for part in (kept[since:], kept):
-                figures = [p[0] for r in part if (p := record_number(r)) is not None]
-                if (number is not None and figures and len(figures) == len(part) and (summed := math.fsum(figures)) > 0
+            for total_of, start in ((run, since), (every, 0)):
+                if (number is not None and total_of.count and not total_of.without and (summed := total_of.value()) > 0
                         and abs(number[0] - summed) <= SUMMARY_TOLERANCE * summed):
-                    above = part
-                    if len(part) > 1:
+                    above = kept[start:]
+                    if len(above) > 1:
                         break
             if above is not None and row is not None:
                 quantity = {id(c) for c in record.quantity.cells}  # "2030" there is a figure, not a year
@@ -4863,11 +4936,15 @@ class StationaryCombustionExtractor:
                                   and all(parse_number(c.text) is not None for c in row.cells if c.text.strip()))
                 if total:
                     since = len(kept)
+                    run = _RunningSum()
                     if kept:  # blank rows beside it stay in the table
                         kept[-1].blank_after = (*kept[-1].blank_after, *record.blank_before, *record.blank_after)
                     continue
                 record.may_be_summary = nameless or any(_SUM_ROW_LABEL.search(c.text) for c in words)
             kept.append(record)
+            figure = None if number is None else number[0]
+            every.add(figure)
+            run.add(figure)
         return kept
 
     def _repeats_above(self, cell: Cell, above: Sequence[UsageRecord]) -> bool:
@@ -4961,16 +5038,12 @@ class StationaryCombustionExtractor:
         return (tuple(r.upper() for r in re.findall(r"[A-Za-z]+", text)),
                 tuple(len(r) for r in re.findall(r"\d+", text)))
 
-    def _same_shape_as_read(self, text: str, records: Sequence[UsageRecord]) -> bool:
-        return any(r.hint and self._id_shape(r.hint) == self._id_shape(text) for r in records)
-
-    def _next_number_id(self, text: str, records: Sequence[UsageRecord]) -> bool:
+    def _next_number_id(self, text: str, previous: str | None) -> bool:
         """The one wider shape read after a Total: the same letters and a single digit run that is exactly the previous
         meter's number plus one, written without a leading zero (G-9 -> G-10, MTR-99 -> MTR-100). A different prefix,
         a jump (G-12, G-2025), a zero-padded run, a numeric-only id or an id with a suffix is never read: such rows
         are fees, taxes, riders, accounts and invoices as often as meters."""
 
-        previous = next((r.hint for r in reversed(records) if r.hint), None)
         if previous is None:
             return False
         new, old = re.fullmatch(r"([A-Za-z]+)[\s\-_#]?(\d+)", text.strip()), re.fullmatch(r"([A-Za-z]+)[\s\-_#]?(\d+)", previous.strip())
@@ -4987,7 +5060,7 @@ class StationaryCombustionExtractor:
         return re.sub(r"\d+", lambda m: str(int(m.group())), re.sub(r"[\s\-_]", "", text).upper())
 
     def _starts_new_meter(self, row: Row, assigned: dict[int, Cell], columns: dict[str, int],
-                          records: Sequence[UsageRecord]) -> bool:
+                          meters: _MetersRead) -> bool:
         """Whether ``row``, right after a Total row, begins another meter of the table: its id cell looks like an id
         (one token with a digit and a letter or hyphen, or a long number; not a date, not a plain amount), is not one
         already read, and, when the table has date columns, the row's dates read."""
@@ -5000,15 +5073,13 @@ class StationaryCombustionExtractor:
                 or _whole_month(text) or re.fullmatch(r"\d+\.\d+", text)
                 or not (re.search(r"[A-Za-z\-]", text) or len(text) >= 5)):
             return False
-        if not (self._same_shape_as_read(text, records) or self._next_number_id(text, records)):
+        if not (self._id_shape(text) in meters.shapes or self._next_number_id(text, meters.last_hint)):
             return False  # an account, invoice or rate code: not the shape of the meters already read (G-1 -> G-2)
         qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
         if qty is not None:
-            places = lambda t: len(t.strip().rsplit(".", 1)[1]) if re.search(r"\.\d", t) else 0  # noqa: E731
-            if "$" in qty.text or places(qty.text) > max((places(r.quantity.raw) for r in records), default=0):
+            if "$" in qty.text or _decimal_places(qty.text) > meters.most_places:
                 return False  # an amount, or a figure finer than any usage read before
-        key = self._meter_key(text)
-        if any(r.hint and self._meter_key(r.hint) == key for r in records):
+        if self._meter_key(text) in meters.keys:
             return False
         dated = [columns[k] for k in ("range", "start", "end", "date") if k in columns]
         if dated and not any((c := assigned.get(i)) is not None and (parse_date(c.text) or _whole_month(c.text))
@@ -6655,22 +6726,34 @@ class StationaryCombustionExtractor:
             return None  # a ledger code or a description ("6100 Fuel Expense") in an "Account" column is no account
         return found
 
-    def _run_log_location(self, rows: Sequence[Row], record: UsageRecord) -> Located | None:
+    def _run_log_headers(self, rows: Sequence[Row]) -> dict[tuple[str | None, int | None], list[Row]]:
+        """The headers of generator run logs (a "Location" and a run hours column), by sheet and page, in order."""
+
+        found: dict[tuple[str | None, int | None], list[Row]] = {}
+        for row in rows:
+            texts = [" ".join(_norm(c.text).replace("_", " ").split()).strip(" :#") for c in row.cells]
+            if "location" in texts and any(_RUN_HOURS_RE.search(t) for t in texts):
+                found.setdefault((row.sheet, row.page), []).append(row)
+        return found
+
+    def _run_log_location(self, run_headers: dict[tuple[str | None, int | None], list[Row]],
+                          record: UsageRecord) -> Located | None:
         """The site in a generator run log's "Location" column, on the record's own row."""
 
         row = record.quantity.row
         if row is None:
             return None
-        for header in reversed([r for r in rows if (r.sheet, r.page) == (row.sheet, row.page) and r.index < row.index]):
-            texts = [" ".join(_norm(c.text).replace("_", " ").split()).strip(" :#") for c in header.cells]
-            if "location" not in texts or not any(_RUN_HOURS_RE.search(t) for t in texts):
-                continue
-            column = self._column_of(header.cells[texts.index("location")])
-            cell = next((c for c in row.cells if column is not None and self._column_of(c) == column), None)
-            if cell is None or not _is_site_of_a_run(cell.text):
-                return None
-            return Located(cell.text, [cell], row, CONF_TABLE, context=cell.text)
-        return None
+        headers = run_headers.get((row.sheet, row.page), [])
+        above = bisect.bisect_left(headers, row.index, key=lambda r: r.index)  # rows are in the order of their index
+        if not above:
+            return None
+        header = headers[above - 1]
+        texts = [" ".join(_norm(c.text).replace("_", " ").split()).strip(" :#") for c in header.cells]
+        column = self._column_of(header.cells[texts.index("location")])
+        cell = next((c for c in row.cells if column is not None and self._column_of(c) == column), None)
+        if cell is None or not _is_site_of_a_run(cell.text):
+            return None
+        return Located(cell.text, [cell], row, CONF_TABLE, context=cell.text)
 
     @staticmethod
     def _same_header_value(field_id: str, record_value: str, header_value: str) -> bool:

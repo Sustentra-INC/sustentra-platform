@@ -740,7 +740,9 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             return records  # the bill's own labelled total-usage line is read before the lines of its charges
         wider = super()._table_records_core(
             rows, header_row, {k: v for k, v in columns.items() if k not in ("product", "product_alt")})
-        kept = [r for r in wider if r.quantity.row is not None and _join_spaced(r.quantity.raw) is not None and self._is_electric_line(rows, r)]
+        sections = self._electric_sections(rows)
+        kept = [r for r in wider if r.quantity.row is not None and _join_spaced(r.quantity.raw) is not None
+                and self._is_electric_line(rows, r, sections)]
         chosen = kept if len(kept) > len(records) else records
         chosen = [r for r in chosen if (n := parse_number(r.quantity.raw)) is None or n[0] != 0]  # a fee row is no usage
         # A line that describes another period's energy ("December energy", "Prior period adjustment", "Reverse
@@ -1062,7 +1064,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         ends = parse_dates(last.raw)
         return (starts[0], ends[-1]) if starts and ends else None
 
-    def _is_electric_line(self, rows: Sequence[Row], record: UsageRecord) -> bool:
+    def _is_electric_line(self, rows: Sequence[Row], record: UsageRecord, sections: Sequence[bool]) -> bool:
         """A kWh or MWh line of a table whose description names no other service."""
 
         row = record.quantity.row
@@ -1074,7 +1076,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             label = _FUEL_CHARGE_RE.sub(" ", label)
             if _OTHER_SERVICE_HEADING_RE.search(label) and not _ELECTRIC_HEADING_RE.search(label):
                 return False
-        return row.index < len(rows) and self._in_electric_section(rows, row.index)
+        return row.index < len(rows) and sections[row.index]
 
     def _vetted(self, rows: Sequence[Row], records: list[UsageRecord]) -> list[UsageRecord]:
         """The labelled read, checked against what surrounds it: a figure that is another period's (a "Your last 12
@@ -1138,23 +1140,34 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             return [replace(record, quantity=quantity, unit_raw=unit_raw)]
         return [record]
 
-    def _in_electric_section(self, rows: Sequence[Row], position: int) -> bool:
-        """False when the nearest service heading above the row on its page names another service (gas, water, steam,
-        fuel) and not electricity: a gas statement billed in kWh is not purchased electricity."""
+    def _electric_sections(self, rows: Sequence[Row]) -> list[bool]:
+        """For each row, False when the nearest service heading at or above it on its page names another service (gas,
+        water, steam, fuel) and not electricity: a gas statement billed in kWh is not purchased electricity. One pass:
+        each row takes the heading it prints itself, else the one in force on the row above."""
 
-        page = rows[position].page
-        for above in range(position, -1, -1):
-            if rows[above].page != page:
-                break
-            for cell in reversed(rows[above].cells):
-                text = _FUEL_CHARGE_RE.sub(" ", _norm(cell.text)).strip()  # "Fuel adjustment clause" is a charge, not a service
-                if not text or len(text.split()) > 8 or re.search(r"\d", text):
-                    continue
-                if _ELECTRIC_HEADING_RE.search(text):
-                    return True
-                if _OTHER_SERVICE_HEADING_RE.search(text):
-                    return False
-        return True
+        sections: list[bool] = []
+        electric = True
+        for position, row in enumerate(rows):
+            if position and rows[position - 1].page != row.page:
+                electric = True
+            named = self._service_named(row)
+            if named is not None:
+                electric = named
+            sections.append(electric)
+        return sections
+
+    def _service_named(self, row: Row) -> bool | None:
+        """True or False when a short heading of the row names electricity or another service; None without one."""
+
+        for cell in reversed(row.cells):
+            text = _FUEL_CHARGE_RE.sub(" ", _norm(cell.text)).strip()  # "Fuel adjustment clause" is a charge, not a service
+            if not text or len(text.split()) > 8 or re.search(r"\d", text):
+                continue
+            if _ELECTRIC_HEADING_RE.search(text):
+                return True
+            if _OTHER_SERVICE_HEADING_RE.search(text):
+                return False
+        return None
 
     def _total_usage_line(self, rows: Sequence[Row]) -> list[UsageRecord]:
         return self._usage_lines(rows)[0]
@@ -1170,8 +1183,9 @@ class ElectricityExtractor(StationaryCombustionExtractor):
 
         found: list[tuple[int, UsageRecord]] = []
         other_period = False
+        sections = self._electric_sections(rows)
         for position, row in enumerate(rows):
-            if row.hidden or not self._in_electric_section(rows, position):
+            if row.hidden or not sections[position]:
                 continue
             for at, cell in enumerate(row.cells):
                 text = " ".join(cell.text.split())

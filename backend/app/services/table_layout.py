@@ -20,6 +20,7 @@ type-specific extractors keep the ones whose unit and fuel they read, as they do
 
 from __future__ import annotations
 
+import bisect
 import math
 import re
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from typing import Callable, Sequence
 from backend.app.domain import fuel_units
 from backend.app.services.stationary_combustion_extractor import (
     _MONTHS,
+    _RunningSum,
     CONF_TABLE,
     Cell,
     Located,
@@ -522,17 +524,73 @@ def _mark_totals(table: _Table) -> set[int]:
             total_rows.add(index)
             continue
     # a row with no label of its own that is the sum of every row above it
+    above = {c.key: _Above(series[c.key]) for c in measures}
     for index, row in enumerate(table.cells):
         if index in total_rows or index < 2:
             continue
         mine = [(c, series[c.key][index]) for c in measures if not c.total and not math.isnan(series[c.key][index])]
-        if mine and all(
-            abs(sum(v for v in series[c.key][:index] if not math.isnan(v)) - value) <= SUM_TOLERANCE * abs(value or 1)
-            for c, value in mine) and all(value != 0 for _, value in mine) \
+        if mine and all(value != 0 for _, value in mine) \
                 and not any(row[k].text.strip() for k in label_keys if k in row and parse_period(
-                    row[k].text, table.year, table.day_first)):
+                    row[k].text, table.year, table.day_first)) \
+                and all(above[c.key].adds_to(index, value) for c, value in mine):
             total_rows.add(index)
     return total_rows
+
+
+class _Above:
+    """Whether the figures above a row add to it. The rows above are added up once, as they are passed; they are added
+    again, exactly as ``sum`` does it, only for a row the running total says may be theirs."""
+
+    def __init__(self, values: list[float]) -> None:
+        self.values = values
+        self.upto = 0
+        self.total, self.size = _RunningSum(), _RunningSum()
+
+    def adds_to(self, index: int, value: float) -> bool:
+        for figure in self.values[self.upto:index]:
+            if not math.isnan(figure):
+                self.total.add(figure)
+                self.size.add(abs(figure))
+        self.upto = max(self.upto, index)
+        allowed = SUM_TOLERANCE * abs(value or 1)
+        try:
+            # ``sum`` rounds as it goes: it is never further from the exact total than this margin
+            if abs(self.total.value() - value) > allowed + 1e-9 * self.size.value():
+                return False
+        except (OverflowError, ValueError):
+            pass  # figures past the largest number: ``sum`` judges them
+        return abs(sum(v for v in self.values[:index] if not math.isnan(v)) - value) <= allowed
+
+
+def _covered_rows(periods: list[tuple[date, date] | None]) -> Callable[[tuple[date, date]], tuple[int, ...]]:
+    """For a period, the rows whose own period lies inside it and differs from it. Each period is looked up once, among
+    the different periods in order of their first day."""
+
+    by_period: dict[tuple[date, date], list[int]] = {}
+    for index, found in enumerate(periods):
+        if found is not None:
+            by_period.setdefault(found, []).append(index)
+    ordered = sorted(p for p in by_period if p[0] <= p[1])
+    backwards = [p for p in by_period if p[0] > p[1]]  # a row that ends before it starts: looked at every time
+    firsts = [p[0] for p in ordered]
+    known: dict[tuple[date, date], tuple[int, ...]] = {}
+
+    def covered(outer: tuple[date, date]) -> tuple[int, ...]:
+        if outer not in known:
+            inside: list[int] = []
+            for position in range(bisect.bisect_left(firsts, outer[0]), len(ordered)):
+                inner = ordered[position]
+                if inner[0] > outer[1]:
+                    break
+                if inner[1] <= outer[1] and inner != outer:
+                    inside.extend(by_period[inner])
+            for inner in backwards:
+                if outer[0] <= inner[0] and inner[1] <= outer[1] and inner != outer:
+                    inside.extend(by_period[inner])
+            known[outer] = tuple(inside)
+        return known[outer]
+
+    return covered
 
 
 def _title_facility(table: _Table, sheet_name: str | None) -> str | None:
@@ -703,11 +761,12 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
     # figures equal the sum of the rows it covers; a covering row that is neither is a reading of its own (a quarterly bill
     # beside monthly ones) and stays
     covering: set[int] = set()
+    covered_by = _covered_rows(rows_period)
+    part_sums: dict[tuple[tuple[date, date], int], float | None] = {}  # of the covered rows, by period and column
     for index, found in enumerate(rows_period):
         if found is None:
             continue
-        covered = [o for o, g in enumerate(rows_period) if o != index and g is not None
-                   and found[0] <= g[0] and g[1] <= found[1] and g != found]
+        covered = covered_by(found)
         if len(covered) < 2:
             continue
         label = " ".join(c.text for k, c in table.cells[index].items()
@@ -719,9 +778,14 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
         sums = []
         for column in use:
             mine = _number(table.cells[index][column.key].text, european) if column.key in table.cells[index] else None
-            parts = [_number(table.cells[o][column.key].text, european) for o in covered if column.key in table.cells[o]]
-            if mine is not None and parts and all(parts):
-                sums.append(abs(math.fsum(p[0] for p in parts if p) - mine[0]) <= SUM_TOLERANCE * abs(mine[0] or 1))
+            if mine is None:
+                continue
+            if (found, column.key) not in part_sums:
+                parts = [_number(table.cells[o][column.key].text, european) for o in covered if column.key in table.cells[o]]
+                part_sums[found, column.key] = math.fsum(p[0] for p in parts if p) if parts and all(parts) else None
+            summed = part_sums[found, column.key]
+            if summed is not None:
+                sums.append(abs(summed - mine[0]) <= SUM_TOLERANCE * abs(mine[0] or 1))
         if sums and all(sums):
             total_rows.add(index)
         else:
