@@ -133,8 +133,7 @@ async def locate_company_values(
     category_lock.require_unlocked(engagement.get("settings"), STATIONARY_CATEGORY)  # BE-14: a locked category
     document, path = _workbook(body.document_id, user, engagement)
     if str(document["document_id"]) in await set_aside(db, engagement):
-        raise HTTPException(status_code=409, detail="This workbook was withdrawn or replaced. Restore it or choose "
-                                                    "another one.")
+        raise HTTPException(status_code=409, detail="The document is in Excluded documents.")
     result = await recalculation_api.run_recalculation(db, engagement, user)
     lines = locator.line_refs(result.get("calculation_lines") or [], setup_facilities(engagement.get("settings")))
     if not lines:
@@ -219,6 +218,22 @@ async def current_events(db: AsyncSession, engagement: dict[str, Any]) -> list[d
     return column.counted(events, await set_aside(db, engagement)) if events else events
 
 
+def shown(values: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The values the screen is given. A lower heating value, and a suggested figure stated on that basis, stay off it
+    (they are stored, and no method is read from them); one a reviewer took keeps its unit as the screen writes units."""
+
+    out: list[dict[str, Any]] = []
+    for value in values:
+        unit = str(value.get("unit") or (value.get("suggestion") or {}).get("unit") or "")
+        lower = unit.endswith(" (LHV)")
+        if str(value["id"]).startswith("lhv.") or (lower and value.get("status") == "suggested"):
+            continue
+        if lower:
+            value = {**value, "unit": unit.removesuffix(" (LHV)")}
+        out.append(value)
+    return out
+
+
 def _states(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return column.by_line(events)
 
@@ -249,8 +264,8 @@ async def get_company_values(
     for line in result.get("calculation_lines") or []:
         if line.get("counts_toward") != locator.STATIONARY or not line.get("key"):
             continue
-        lines[str(line["key"])] = column.company_values(states.get(str(line["key"])), shared, line.get("trace"),
-                                                        tolerance, levels=(cv.LINE,))
+        lines[str(line["key"])] = shown(column.company_values(states.get(str(line["key"])), shared, line.get("trace"),
+                                                              tolerance, levels=(cv.LINE,)))
     located = (shared or {}).get("located") or {}
     return {"document_id": located.get("document_id"), "located_at": located.get("located_at"), "lines": lines,
             "inventory_workbooks": await run_in_threadpool(_inventory_workbooks, engagement_id),
@@ -264,7 +279,7 @@ async def with_company_values(db: AsyncSession, engagement: dict[str, Any], line
     filled from them (``panel.fill``). Display only."""
 
     states = _states(await current_events(db, engagement))
-    values = column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace, tolerance_pct)
+    values = shown(column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace, tolerance_pct))
     panel.pair_records(trace, values)
     return {**panel.fill(trace, values), "company_values": values}
 
@@ -343,8 +358,7 @@ async def decide_company_value(
         kept = {**kept, "decision": None}
     record = column.seeded(kept, value_id, read_in)
     if body.document_id in aside:
-        raise HTTPException(status_code=409, detail="This workbook was withdrawn or replaced. Restore it or choose "
-                                                    "another one.")
+        raise HTTPException(status_code=409, detail="The document is in Excluded documents.")
     now, actor = datetime.now(UTC), actor_of(user)
     with _refusals():
         updated = await run_in_threadpool(partial(

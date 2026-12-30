@@ -713,10 +713,7 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
         return
     item.recomputed = Side(value, unit, "reference", source)
     if basis == hhv_source.COMPANY and offer.company is not None:
-        said = f"Default: {offer.company.value:g} {offer.company.unit}, the "
-        item.assumption = said + (
-            f"heat content in the company's workbook ({source.file_name or 'workbook'}, {source.sheet}!{source.cell}), "
-            "accepted by a reviewer." if source.cell else "company's heat content, entered by a reviewer.")
+        item.assumption = None  # no sentence of its own for it: the value's source says where it was read
         return
     why = ""
     if theirs.basis() == hhv_source.BILL and not offer.bill_usable:

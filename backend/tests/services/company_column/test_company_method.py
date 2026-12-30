@@ -140,7 +140,7 @@ def test_a_company_on_eq2_puts_the_line_on_eq2_with_its_own_heat_content() -> No
     assert equations(after) == dict.fromkeys(cv.GASES, ("eq_2", "company", "eq_2"))
     used = after["trace"]["inputs"]["hhv"]["recomputed"]
     assert used["value"] == pytest.approx(0.092) and used["source"]["kind"] == "workbook_cell"
-    assert "company's workbook" in after["trace"]["inputs"]["hhv"]["assumption"]
+    assert not after["trace"]["inputs"]["hhv"].get("assumption")  # no sentence: the value's source says it
     assert "reviewer_decisions_applied" not in after["flags"]
     jsonschema.validate(after["trace"], SCHEMA)
 
@@ -206,7 +206,7 @@ def test_an_unaccepted_heat_content_is_offered_and_moves_nothing(hhv: float) -> 
     jsonschema.validate(line["trace"], SCHEMA)
     after = line_of(run(propane_store(), ok(cells(hhv=hhv))), PROPANE)
     assert after["results"]["mass_t"]["CO2"] == pytest.approx(385 * hhv * 62.87 / 1e3, rel=1e-12) and awaits(after) == {None}
-    assert after["trace"]["inputs"]["hhv"]["assumption"].endswith("accepted by a reviewer.")
+    assert not after["trace"]["inputs"]["hhv"].get("assumption")  # no sentence: the value's source says it
 
 
 def test_a_btu_workbook_reaches_the_same_figure() -> None:
@@ -215,7 +215,7 @@ def test_a_btu_workbook_reaches_the_same_figure() -> None:
     after = line_of(run(propane_store(), ok(line)), PROPANE)
     assert after["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.091 * 62.87 / 1e3, rel=1e-12)
     assert after["trace"]["inputs"]["hhv"]["recomputed"]["value"] == pytest.approx(0.091)
-    assert "91000 Btu/gal" in after["trace"]["inputs"]["hhv"]["assumption"]
+    assert not after["trace"]["inputs"]["hhv"].get("assumption")  # no sentence: the value's source says it
     thousand = ok(cells(hhv=91, hhv_unit="kBtu/gal"))
     assert line_of(run(propane_store(), thousand), PROPANE)["results"] == after["results"]
 
@@ -277,7 +277,7 @@ def test_a_later_unrelated_accept_changes_nothing_on_a_signed_line() -> None:
     assert heat_of(events, [], {PROPANE: T2}) == (0.095, True)  # it went back to the workbook's 0.091
     shown = line_of(run(propane_store(), method.in_force(events, [], {PROPANE: T2})[PROPANE]), PROPANE)
     assert shown["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.095 * 62.87 / 1e3, rel=1e-12)
-    assert shown["trace"]["inputs"]["hhv"]["assumption"].endswith("company's heat content, entered by a reviewer.")
+    assert not shown["trace"]["inputs"]["hhv"].get("assumption")  # no sentence: the value's source says it
 
 
 def test_a_rejected_heat_content_does_not_come_back_into_force() -> None:

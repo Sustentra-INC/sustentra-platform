@@ -46,3 +46,15 @@ def test_the_ais_number_with_no_unit_is_left_empty_too() -> None:
     found = locate.locate(grid_of(book), [LINE], ai=ai, org_id="11111111-1111-1111-1111-111111111111",
                           document_id="WB").line(KEY)
     assert "activity.total" not in found.found
+
+
+def test_a_lower_heating_value_is_not_put_on_the_screen() -> None:
+    from backend.app.api import company_column
+
+    values: list[dict[str, object]] = [
+        {"id": "lhv.1", "status": "suggested", "unit": "Btu/gal"},
+        {"id": "ef.CO2", "status": "suggested", "unit": "kg/MMBtu (LHV)"},
+        {"id": "ef.CH4", "status": "accepted", "unit": "g/MMBtu (LHV)"},
+        {"id": "activity.total", "status": "suggested", "unit": "gal"}]
+    shown = company_column.shown(values)
+    assert [(v["id"], v["unit"]) for v in shown] == [("ef.CH4", "g/MMBtu"), ("activity.total", "gal")]
