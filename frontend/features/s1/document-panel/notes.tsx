@@ -73,7 +73,7 @@ function sameUnit(a: string, b: string, units: RecordFields["units"], kind: Unit
 
 /** What "was" says of an edited value: what the document prints, not the figure that is stored for it. null: nothing, the
  *  edit is that same value. undefined: no value was read, the reviewer entered it. */
-function wasOf(v: ReviewValue, units: RecordFields["units"]): string | null | undefined {
+function wasOf(v: ReviewValue, units: RecordFields["units"], readings: ReviewValue[]): string | null | undefined {
   const stored = v.originalValue;
   if (!stored) return undefined;
   const field = v.methodologyFieldId ?? "";
@@ -82,13 +82,21 @@ function wasOf(v: ReviewValue, units: RecordFields["units"]): string | null | un
   const printed = v.originalAs?.converted || field !== "heat_content" || !v.rawText || sameNumber(toNumber(v.rawText), toNumber(stored))
     ? v.originalAs ?? { value: stored, unit: "" }
     : { value: v.rawText, unit: "" };
-  if (field === "activity_unit")
-    return [printed.value, stored].some((unit) => sameUnit(v.value, unit, units, "quantity")) ? null : printed.value;
+  if (field === "activity_unit") {
+    if (sameUnit(v.value, printed.value, units, "quantity")) return null;
+    // The stored unit is the same quantity only with the stored number: 2,468 therms put as 2,468 MMBtu is a change.
+    const restated = readings.some((q) => q.methodologyFieldId === "activity_quantity" && q.recordIndex === v.recordIndex &&
+      q.reviewState === "corrected" && Boolean(q.originalValue) && sameNumber(toNumber(q.value), toNumber(q.originalValue ?? "")));
+    return restated && sameUnit(v.value, stored, units, "quantity") ? null : printed.value;
+  }
   const kind = field === "heat_content" ? "heat_content" : "quantity";
   const same = [printed, { value: stored, unit: v.readUnit ?? "" }].some(
-    (read) => sameNumber(toNumber(v.value), toNumber(read.value)) && (!v.unit || !read.unit || sameUnit(v.unit, read.unit, units, kind))
+    (read) => sameNumber(toNumber(v.value), toNumber(read.value)) &&
+      (!v.unit || (read.unit ? sameUnit(v.unit, read.unit, units, kind) : kind === "quantity"))
   );
-  return same ? null : printed.value;
+  if (same) return null;
+  // A heat content is one value with its unit: where only the unit was changed, the unit is what it was.
+  return kind === "heat_content" && printed.unit && sameNumber(toNumber(v.value), toNumber(printed.value)) ? printed.unit : printed.value;
 }
 
 const onSeveral = (v: ReviewValue, readings: ReviewValue[]) => (indexOf(readings).records.get(v.methodologyFieldId ?? "") ?? 0) > 1;
@@ -140,7 +148,7 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
     if (waiting && !box?.trim() && unsaid("missing")) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
   } else {
     const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")).filter(unsaid) : [];
-    const was = v.reviewState === "corrected" ? wasOf(v, units) : null;
+    const was = v.reviewState === "corrected" ? wasOf(v, units, readings) : null;
     if (was !== null)
       parts.push([`was ${was ?? ""}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
     if (v.reviewState === "rejected") parts.push(["rejected", () => <div key="rejected">{REJECT.notUsed}</div>]);

@@ -63,6 +63,16 @@ describe("was, under an edited value", () => {
     expect(was(unitWord("CCF"))).toEqual(["was therms"]);
   });
 
+  it("says the printed unit when the same number is put in the unit it is stored in", () => {
+    expect(was(quantity("2468", "MMBtu"), unitWord("MMBtu"))).toEqual(["was 2,468", "was therms"]);
+    expect(was(unitWord("MMBtu"))).toEqual(["was therms"]);
+  });
+
+  it("says the unit of a heat content when only that was changed, and the number when no unit is printed", () => {
+    expect(was(heat("1.0370", "MMBtu/CCF"))).toEqual(["was therms/CCF"]);
+    expect(was(heat("1.037", "MMBtu/scf", ""))).toEqual(["was 1.0370"]);
+  });
+
   it("is the same for a figure stored as it is printed", () => {
     const ccf = { name: "activity_quantity", raw: "9781", stored: 9781, unit: "ccf", converted: false };
     expect(was({ ...ccf, to: "1781" })).toEqual(["was 9,781"]);
