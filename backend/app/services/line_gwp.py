@@ -13,13 +13,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from backend.app.reference.emission_factor_loader import GWP_SETS
+from backend.app.services import methodology_gate
 
 CHOICE_ID = "gwp_set"  # the line choice
 STREAM = f"choice|{CHOICE_ID}|"
 FOLLOW_SCOPE = "follow_scope"  # = ef_source.FOLLOW_SCOPE: a line's stored choice to follow Methodology review
 PICKED = "line_pick"  # ``kind`` of a pick made in one click (28 Dec 2026): it needs no reason
 OPTIONS = ("AR6", "AR5", "AR4")  # in the order of Claire's sheet
-NOT_ACCEPTED = "No GWP set is accepted on Methodology review."
 
 
 def label_of(gwp_set: str) -> str:
@@ -34,7 +34,7 @@ def why_not(gwp_set: str, default: str | None) -> str | None:
     """Why the set can't be picked on a line (None: it can)."""
 
     if default is None:
-        return NOT_ACCEPTED
+        return methodology_gate.MESSAGES[methodology_gate.GWP]
     return None if is_loaded(gwp_set) else f"{label_of(gwp_set)} isn't available in Sustentra yet."
 
 

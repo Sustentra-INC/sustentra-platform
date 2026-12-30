@@ -40,13 +40,10 @@ export interface TraceActions {
   act: (run: () => Promise<unknown>, options?: { inline?: boolean; entered?: string }) => Promise<string | null>;
 }
 
-/** The first of two requests was saved and the second was not: what is on the server now has to be fetched and said. */
+/** The first of two requests was saved and the second was not: what is on the server now has to be fetched. */
 export class PartlySaved extends Error {
-  constructor(
-    readonly saved: string,
-    readonly failure: unknown,
-  ) {
-    super(saved);
+  constructor(readonly failure: unknown) {
+    super("partly saved");
   }
 }
 
@@ -92,7 +89,7 @@ export function useTraceDecisions(engagementId: string, lineKey: string, onSaved
       return null;
     } catch (error) {
       if (error instanceof PartlySaved) {
-        setNotice({ kind: "error", text: `${error.saved} ${userFacingApiError(error.failure)}` });
+        setNotice({ kind: "error", text: `Not saved. ${userFacingApiError(error.failure)}` });
         saved.current();
         return null;
       }

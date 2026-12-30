@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.app.services import activity_log, ef_source, workpaper_export_service
+from backend.app.services import activity_log, ef_source, line_totals, methodology_gate, workpaper_export_service
 from backend.tests.api.conftest import ORG_A
 from backend.tests.api.test_calculation_line_review import BASE, Rows, rows  # noqa: F401 - the fixtures
 from backend.tests.api.test_ef_source_choice import CFR, HUB24, HUB25, LINES, add_fuel, stationary
@@ -132,9 +132,9 @@ def test_a_line_takes_another_gwp_set_for_every_gas_and_every_total_follows(page
     assert_adds_up(after)
     oil = next(ln for ln in after["calculation_lines"] if "distillate" in ln["key"])
     assert oil == next(ln for ln in before["calculation_lines"] if "distillate" in ln["key"])  # the other line stays
-    step = next(s for s in after["categories"]["stationary_combustion"]["steps"] if s["label"].startswith("Total CH4")
-                and "calculation lines" in s["label"])
-    assert f"of IPCC {gwp_set}, the line's set" in step["inputs"][key]["source"]  # the Working sheet names it
+    step = next(s for s in after["categories"]["stationary_combustion"]["steps"] if key in s["inputs"]
+                and s["label"] == "Total CH4 emissions, in CO2e")
+    assert step["inputs"][key]["source"] == f"GWP {GWP[gwp_set]['CH4']:g}, IPCC {gwp_set}"  # the Working sheet names it
     chosen = page.choice(key, "gwp_set")
     assert (chosen["chosen"], chosen["chosen_by"], chosen["decision"]["value"]) == (gwp_set, "reviewer", gwp_set)
     page.revert(key, "gwp_set")
@@ -182,7 +182,7 @@ def test_nothing_is_worked_or_offered_while_no_set_is_accepted(
     shown = page.choice(key, "gwp_set")
     assert shown["chosen"] == "" and not any(o["available"] for o in shown["options"])
     refused = page.pick(key, "gwp_set", "AR4", status=409)
-    assert "No GWP set is accepted on Methodology review" in refused["detail"]
+    assert methodology_gate.MESSAGES[methodology_gate.GWP].rstrip(".") in refused["detail"]
 
 
 def test_a_typed_gwp_is_the_line_s_only_under_the_set_it_was_typed_over(page: Page, wired: FakeStore) -> None:  # noqa: F811
@@ -367,6 +367,25 @@ def test_no_source_is_offered_before_one_is_accepted(page: Page, wired: FakeStor
     page.pick(key, "ef_source", CFR, status=409)
 
 
+@pytest.mark.parametrize("adds_up, said", [
+    (False, "GWP set: this category's lines do not add up to its total, so a change on one line cannot be counted. Check the "
+            "lines marked as not calculated."),
+    (True, "GWP set: the decision could not be counted in the totals. Try again, and report it if it persists.")])
+def test_a_set_that_could_not_be_counted_says_so_as_any_decision_does(  # noqa: PLR0913
+        page: Page, wired: FakeStore, monkeypatch: pytest.MonkeyPatch, adds_up: bool, said: str) -> None:  # noqa: F811
+    add_fuel(wired, "natural_gas", 1000, "MMBtu", "GAS")
+    page.pick(page.line("natural-gas")["key"], "gwp_set", "AR6")
+
+    def broken(*args: Any, **kwargs: Any) -> bool:  # noqa: ANN401
+        if adds_up:
+            raise ValueError("x")
+        return False
+
+    monkeypatch.setattr(line_totals, "adds_up", broken)
+    item = next(n for n in page.body()["needs_input"] if n["kind"] == "line_gwp_set")
+    assert item["message"] == said
+
+
 # --- what is said about it ------------------------------------------------------------------------------------------------
 
 def test_history_activity_log_and_workpaper_name_what_the_line_is_on(page: Page, rows: Rows, wired: FakeStore) -> None:  # noqa: F811
@@ -389,8 +408,8 @@ def test_history_activity_log_and_workpaper_name_what_the_line_is_on(page: Page,
     assert all(e["by"] and e["at"] and e["reason"] for e in history)
     context = activity_log.Context("E", {}, {}, {key: "Natural Gas"}, {})
     said = [activity_log._summary(a["event_type"], "Claire", a["metadata"], context, automatic=False) for a in rows.audit]
-    assert said == ["Claire chose the GWP set IPCC AR6 for Natural Gas",
-                    f"Claire chose the emission factor source {ef_source.label_of(CFR)} for Natural Gas"]
+    assert said == ["Claire chose an option for Natural Gas: IPCC AR6",
+                    f"Claire chose an option for Natural Gas: {ef_source.label_of(CFR)}"]
     assert "reports on it" not in repr(rows.audit)
     named = summary_rows()
     added = {k: v for k, v in named.items() if k not in plain}

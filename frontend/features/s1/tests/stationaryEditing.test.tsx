@@ -60,13 +60,16 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** The button a value of Step 3 is: named by the value itself. */
+const EF = /^274 g/;
+const valueOf = (value: RegExp) => step3().getByRole("button", { name: value });
+
 describe("a value is changed by clicking it", () => {
-  const EF = "Edit CH₄ emission factor";
 
   it("opens the field from the keyboard, Escape closes it with nothing sent and gives the focus back", async () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
-    const value = step3().getByTitle(EF);
+    const value = valueOf(EF);
     value.focus();
     await user.keyboard("{Enter}");
     const field = screen.getByLabelText<HTMLInputElement>("Value: CH₄ emission factor");
@@ -75,7 +78,7 @@ describe("a value is changed by clicking it", () => {
     await user.type(field, "300");
     await user.keyboard("{Escape}");
     expect(screen.queryByLabelText("Value: CH₄ emission factor")).toBeNull();
-    expect(document.activeElement).toBe(step3().getByTitle(EF));
+    expect(document.activeElement).toBe(valueOf(EF));
     expect(server.posts).toEqual([]);
     // The same click filled the Source box, and left the page where the reviewer types.
     expect(shownSource).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "trace", quiet: true }));
@@ -106,7 +109,6 @@ describe("a value is changed by clicking it", () => {
   it("only shows the source to someone who can't act", async () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"), { canDecide: false });
-    expect(step3().queryByTitle(EF)).toBeNull();
     await user.click(within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByRole("button", { name: /274/ }));
     expect(screen.queryByLabelText("Value: CH₄ emission factor")).toBeNull();
     expect(shownSource).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "trace", quiet: false }));
@@ -147,7 +149,7 @@ describe("the equation of each gas is a template", () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
     choose(equation("CO2"), "eq_3");
-    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^Edit .*carbon content/i }));
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^carbon content/i }));
     await user.type(screen.getByLabelText(/^Value: .*carbon content/i), "75");
     await user.type(screen.getByLabelText(/^Reason: .*carbon content/i), "Lab report");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -166,13 +168,12 @@ describe("the equation of each gas is a template", () => {
 });
 
 describe("the source of a value while it is edited", () => {
-  const EF = "Edit CH₄ emission factor";
   const beside = () => document.querySelector(".s1-cp-pop");
 
   it("stands beside the field when the box is off screen, and takes neither the focus nor what is typed", async () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
-    await user.click(step3().getByTitle(EF));
+    await user.click(valueOf(EF));
     const field = screen.getByLabelText<HTMLInputElement>("Value: CH₄ emission factor");
     expect(beside()?.textContent).toMatch(/Citation: \S/);
     expect(document.activeElement).toBe(field);
@@ -190,8 +191,8 @@ describe("the source of a value while it is edited", () => {
   it("is placed on every opening, not only the first", async () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
-    for (const title of [EF, "Edit N₂O emission factor", EF]) {
-      await user.click(step3().getByTitle(title));
+    for (const title of [EF, /^40 g/, EF]) {
+      await user.click(valueOf(title));
       expect((beside() as HTMLElement).style.top).not.toBe("");
       await user.keyboard("{Escape}");
     }
@@ -201,7 +202,7 @@ describe("the source of a value while it is edited", () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
     shownSource.mockReturnValueOnce(true);
-    await user.click(step3().getByTitle(EF));
+    await user.click(valueOf(EF));
     expect(screen.getByLabelText("Value: CH₄ emission factor")).toBeTruthy();
     expect(beside()).toBeNull();
   });
@@ -217,9 +218,9 @@ describe("the source of a value while it is edited", () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
     choose(equation("CO2"), "eq_3");
-    await user.click(step3().getByTitle(EF));
+    await user.click(valueOf(EF));
     await user.keyboard("{Escape}");
-    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^Edit .*carbon content/i }));
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^carbon content/i }));
     expect(shownSource).toHaveBeenLastCalledWith(null);
     expect(beside()).toBeNull();
   });
@@ -228,20 +229,20 @@ describe("the source of a value while it is edited", () => {
 describe("what is on screen is what is saved and signed", () => {
   async function typeCarbon(user: ReturnType<typeof userEvent.setup>, value: string) {
     choose(equation("CO2"), "eq_3");
-    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^Edit .*carbon content/i }));
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CO₂" })).getByRole("button", { name: /^carbon content/i }));
     await user.type(screen.getByLabelText(/^Value: .*carbon content/i), value);
     await user.type(screen.getByLabelText(/^Reason: .*carbon content/i), "Lab report");
   }
 
-  it("says the value was saved when only the equation was not, and reads the line again", async () => {
+  it("gives the usual save error when only the equation was not saved, and reads the line again", async () => {
     const user = userEvent.setup();
     await open(traceOf("eq2"));
     const reads = server.reads;
     server.fail = "/choices/";
     await typeCarbon(user, "75");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/^Carbon content was saved\. The equation was not changed\./)).toBeTruthy();
-    expect(screen.queryByText(/Not saved/)).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Not saved\. /);
+    expect(document.body.textContent).not.toMatch(/was saved|was not changed/);
     await waitFor(() => expect(server.reads).toBeGreaterThan(reads));
   });
 
@@ -251,6 +252,7 @@ describe("what is on screen is what is saved and signed", () => {
     expect(accept().disabled).toBe(false);
     choose(equation("CO2"), "eq_3");
     expect(accept().disabled).toBe(true);
+    expect(accept().title).toBe("");
     choose(equation("CO2"), "eq_2");
     expect(accept().disabled).toBe(false);
   });
@@ -269,7 +271,7 @@ describe("what is on screen is what is saved and signed", () => {
     await open(traceOf("eq2"));
     await typeCarbon(user, "-5");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
-    expect(screen.getByText("Enter a number that is not negative")).toBeTruthy();
+    expect(screen.getByText("Enter a number")).toBeTruthy();
   });
 
   it("says beside the field why the server refuses a carbon content of 0, and keeps it open", async () => {
@@ -297,6 +299,21 @@ describe("Step 2's conversion", () => {
     await user.type(screen.getByLabelText("Reason: Unit conversion"), "Supplier's own factor");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(server.posts).toEqual([{ path: expect.stringContaining("/inputs/unit_conversion/recomputed"), body: expect.objectContaining({ action: "edit", value: 1.02 }) }]));
+  });
+});
+
+describe("a very small factor", () => {
+  it("opens as a plain decimal, and can be saved as it is", async () => {
+    const user = userEvent.setup();
+    const trace = traceOf("eq2");
+    trace.inputs["ef.CH4"].recomputed!.value = 1e-7;
+    for (const b of trace.steps.flatMap((s) => s.blocks)) for (const term of b.recomputed?.terms ?? []) if (term.operand.input_id === "ef.CH4") term.operand.value = 1e-7;
+    await open(trace);
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByRole("button", { name: /^0\.0000001 / }));
+    expect(screen.getByLabelText<HTMLInputElement>("Value: CH₄ emission factor").value).toBe("0.0000001");
+    await user.type(screen.getByLabelText("Reason: CH₄ emission factor"), "Checked");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.posts[0]?.body).toMatchObject({ action: "edit", value: 1e-7 }));
   });
 });
 

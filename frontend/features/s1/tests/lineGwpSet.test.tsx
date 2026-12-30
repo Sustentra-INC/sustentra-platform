@@ -18,6 +18,7 @@ function moved(entries: object[]): Recalculation {
   const result = structuredClone(live) as unknown as Recalculation;
   const category = result.categories.stationary_combustion!;
   category.details = { ...category.details, line_gwp: entries as never };
+  result.calculation_lines = [{ ...result.calculation_lines?.[0], key: "k", level2: "Natural gas", label: "Plant A" } as CalculationLine];
   return result;
 }
 const ENTRIES = [
@@ -32,14 +33,14 @@ describe("a fuel row with a line on its own GWP set", () => {
     const row = gas(moved(ENTRIES));
     expect(row.recomputed! - plain.recomputed!).toBeCloseTo(EXTRA, 9);
     const how = (r: typeof row) => r.steps.at(-1)!.how.map((c) => c.text).join("");
-    expect(how(row)).toBe(`${how(plain)} − 0.0048 tCO₂e for lines on their own GWP set`);
+    expect(how(row)).toBe(`${how(plain)} − 0.0048 tCO₂e (IPCC AR6 · Natural gas · Plant A)`);
   });
 
   it("counts a GWP typed on a line too, said apart", () => {
     const plain = gas(moved([]));
     const row = gas(moved([ENTRIES[0], { line_key: "k", gas: "N2O", gwp: 300, category_line: 0, co2e_t: 0.0024 * (300 - 265) }]));
     expect(row.recomputed! - plain.recomputed!).toBeCloseTo(-0.024 + 0.084, 9);
-    expect(row.steps.at(-1)!.how.map((c) => c.text).join("")).toMatch(/265 − 0.024 tCO₂e for lines on their own GWP set \+ 0.084 tCO₂e for GWPs entered on lines$/);
+    expect(row.steps.at(-1)!.how.map((c) => c.text).join("")).toMatch(/265 − 0.024 tCO₂e \(IPCC AR6 · Natural gas · Plant A\) \+ 0.084 tCO₂e \(GWP 300 entered on the line\)$/);
   });
 
   it("leaves another fuel's entry, and one that names no fuel row, out of it", () => {
@@ -54,7 +55,7 @@ describe("the GWP set the results name", () => {
 
   it("adds each line on another set, and nothing for a line on the same one or with no figure", () => {
     expect(basis(line())).toBe("IPCC AR5");
-    expect(basis(line({ id: "AR6", scope_default: "AR5", chosen_by: "reviewer" }), line())).toBe("IPCC AR5; IPCC AR6 on Natural gas, Plant A");
+    expect(basis(line({ id: "AR6", scope_default: "AR5", chosen_by: "reviewer" }), line())).toBe("IPCC AR5; IPCC AR6 · Natural gas · Plant A");
     expect(basis(line({ id: "AR5", scope_default: "AR5", chosen_by: "reviewer" }))).toBe("IPCC AR5");
     expect(basis(line({ id: "AR6", scope_default: "AR5", chosen_by: "reviewer" }, null))).toBe("IPCC AR5");
   });

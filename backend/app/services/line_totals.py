@@ -279,7 +279,8 @@ def count_line_sets(categories: dict[str, calc.CategoryResult | None], built: Bu
         return []
     every = [*built.lines, *built.unplaced]
     if not adds_up(line_sums(every, COUNTS_TOWARD["stationary"], after_share=False), category):
-        return [line_set_item("Its calculation lines do not add up to it. Check the lines marked as not calculated.")]
+        return [line_set_item("this category's lines do not add up to its total, so a change on one line cannot be "
+                              "counted. Check the lines marked as not calculated.")]
     decided = {id(item.line): item for item in built.decided if FLAG in item.line.get("flags", [])}
     entries: list[dict[str, Any]] = []
     for line in own:
@@ -301,7 +302,7 @@ def count_line_sets(categories: dict[str, calc.CategoryResult | None], built: Bu
 
 def line_set_item(why: str) -> dict[str, Any]:
     return {"kind": "line_gwp_set", "key": "line_gwp_set:stationary", "category": "stationary_combustion",
-            "message": f"A GWP set chosen on a calculation line could not be counted in this category's total. {why}"}
+            "message": f"GWP set: {why}"}
 
 
 def _runs_of(line: Mapping[str, Any], item: DecidedLine | None, built: Built

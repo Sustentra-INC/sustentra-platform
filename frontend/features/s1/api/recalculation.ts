@@ -924,10 +924,13 @@ export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): 
   return result.gwp_label ?? result.gwp_set ?? "not set";
 }
 
+/** "Natural gas · Kent Cannery": the fuel and the facility of a line. */
+export const lineName = (line: Pick<CalculationLine, "level2" | "label">): string => `${line.level2} · ${line.label}`;
+
 /** The GWP set the totals are worked on, and each line that is worked on a set of its own. */
 export function gwpBasis(result: Pick<Recalculation, "gwp_set" | "gwp_label" | "calculation_lines">): string {
   const own = (result.calculation_lines ?? []).filter((line) => line.gwp_set && line.results && line.gwp_set.id !== line.gwp_set.scope_default);
-  return [gwpLabel(result), ...own.map((line) => `IPCC ${line.gwp_set?.id} on ${line.level2}, ${line.label}`)].join("; ");
+  return [gwpLabel(result), ...own.map((line) => `IPCC ${line.gwp_set?.id} · ${lineName(line)}`)].join("; ");
 }
 
 export interface Rollup {

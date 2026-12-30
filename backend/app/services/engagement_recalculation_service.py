@@ -1283,7 +1283,8 @@ class EngagementRecalculationService:
             unset = line_totals.count_line_sets(categories, built, ref=self.reference)
         except Exception as exc:  # noqa: BLE001 - as the decisions and the shares: said, never half counted
             log.warning("the lines' GWP sets could not be counted: %s", type(exc).__name__)
-            unset = [line_totals.line_set_item("Try again, and report it if it persists.")]
+            unset = [line_totals.line_set_item("the decision could not be counted in the totals. Try again, "
+                                                "and report it if it persists.")]
         if unset:
             needs_input.extend(unset)
             open_items = count_open()

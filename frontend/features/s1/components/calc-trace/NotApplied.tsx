@@ -35,12 +35,11 @@ export function notAppliedText(entry: DecisionEntry, choice?: TraceChoice): stri
   const [then, now] = [figure(entry.automatic_then, choice), figure(entry.automatic_now, choice)];
   // A GWP says which set changed, and a number that is the same did not change: both are in the server's own sentence.
   const worded = Boolean(entry.message) && (entry.id.startsWith("gwp.") || then === now);
-  const typed = entry.entered ? ` (${entry.entered.value}${entry.entered.unit && !entry.id.startsWith("gwp.") ? ` ${prettyUnit(entry.entered.unit)}` : ""})` : "";
   if (entry.reason === "stale" && !worded) {
-    return `Your edit${typed} was made when the automatic value was ${then}; it's now ${now}, so it wasn't applied.`;
+    return `Your edit was made when the automatic value was ${then}; it's now ${now}, so it wasn't applied.`;
   }
   const why = (entry.message ?? entry.reason ?? "").replace(/^Not applied:\s*/i, "").trim();
-  return `Your edit${typed} was not applied${why ? `: ${why}` : "."}`;
+  return `Your edit was not applied${why ? `: ${why}` : "."}`;
 }
 
 export function NotAppliedNote({ entries, choice }: { entries: DecisionEntry[]; choice?: TraceChoice }) {

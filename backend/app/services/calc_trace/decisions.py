@@ -44,7 +44,7 @@ from typing import Any
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services import ef_source as sources
-from backend.app.services import line_gwp
+from backend.app.services import line_gwp, methodology_gate
 from backend.app.services.calc_trace import _thermal_ef, electricity, fugitive, mobile, ops, stationary, steam
 from backend.app.services.calc_trace._line import _annotate, normalise_unit, reference_source, signed_sum
 from backend.app.services.calc_trace.model import (
@@ -222,7 +222,7 @@ def _stationary_refusal(trace: LineTrace, input_id: str, context: dict[str, Any]
     if input_id.startswith("gwp."):  # no GWP set accepted yet: nothing on the line is worked with a GWP, typed or not
         side = trace.inputs[input_id].recomputed if input_id in trace.inputs else None
         if side is not None and (side.value is None or side.value != side.value):
-            return GWP_ELSEWHERE
+            return methodology_gate.MESSAGES[methodology_gate.GWP]
     return None
 
 
@@ -326,7 +326,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             why = _stationary_refusal(out, target_id, context)
         if why is not None:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="set_elsewhere",
-                                              message=f"Not applied: {why}."))
+                                              message=f"Not applied: {why.rstrip('.')}."))
             continue
         if status == "rejected":
             rejected.append(target_id)
@@ -926,7 +926,7 @@ def _gwp_set_pick(choice: Choice, decision: Mapping[str, Any], outcome: Outcome,
         return
     option = next((o for o in choice.options if o.id == picked), None)
     if option is None or not option.available or ((context or {}).get("gwp_set") or {}).get("effective") != picked:
-        why = (option.why_unavailable if option is not None else None) or "that GWP set can't be used for this line."
+        why = (option.why_unavailable if option is not None else None) or "that option is not available for this line."
         outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="option_not_available",
                                           message=f"Not applied: {why}"))
         return

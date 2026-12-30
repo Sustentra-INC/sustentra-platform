@@ -302,7 +302,7 @@ describe("the calculation panel", () => {
     const trace = structuredClone(real.traces.eq2) as unknown as LineTrace;
     await open(trace);
     const heat = trace.inputs.hhv.recomputed!;
-    const button = document.querySelector<HTMLElement>('[title="Edit Site heat content (HHV)"]')!;
+    const button = screen.getAllByRole("button").find((b) => Math.abs(Number.parseFloat(b.textContent!.replace(/,/g, "")) - Number(heat.value)) < 0.005)!;
     const shown = button.textContent!;
     await user.click(button);
     const [value, unit] = await save(user);

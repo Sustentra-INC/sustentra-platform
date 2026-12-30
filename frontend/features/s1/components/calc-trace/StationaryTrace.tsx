@@ -616,13 +616,10 @@ function TemplateInput({ choice, option, ctx, onUsed }: { choice: TraceChoice; o
     <InputActions
       input={input}
       onOpenDocument={ctx.onOpenDocument}
-      afterEdit={{
-        failed: "The equation was not changed.",
-        run: async (reason) => {
-          if (!actions) return;
-          await decideChoice(actions.engagementId, actions.lineKey, choice.id, { action: "choose", option_id: option, reason });
-          onUsed();
-        },
+      afterEdit={async (reason) => {
+        if (!actions) return;
+        await decideChoice(actions.engagementId, actions.lineKey, choice.id, { action: "choose", option_id: option, reason });
+        onUsed();
       }}
     >
       {text === null ? <EmptyValue>{DASH}</EmptyValue> : <TraceSourceNote label={text} source={side.source} onOpenDocument={ctx.onOpenDocument} />}
@@ -679,7 +676,7 @@ function GwpSetShown({ value }: { value: string | null }) {
       placeholder={DASH}
       disabled={!actions}
       onChange={() => undefined}
-      options={sets.map((set) => ({ value: set, label: set, disabled: set !== value, description: set === value ? undefined : "The GWP is chosen for the whole engagement on Methodology review" }))}
+      options={sets.map((set) => ({ value: set, label: set, disabled: set !== value }))}
     />
   );
 }
@@ -1065,7 +1062,7 @@ function AcceptButton({ accept, target, name, unsaved }: { accept: AcceptProps; 
     <>
       {signed ? <SignOffControl target={target} name={name} statusOnly /> : null}
       {accept.readOnly || (signed && !stale && (examined || theirs)) ? null : (
-        <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} disabled={saving || unsaved} title={unsaved ? "The equation shown is not saved yet" : undefined} onClick={() => void run()}>
+        <button className="s1-button s1-button--pri" type="button" aria-label={`Accept ${name}`} disabled={saving || unsaved} onClick={() => void run()}>
           Accept
         </button>
       )}

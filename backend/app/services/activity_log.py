@@ -672,18 +672,14 @@ def _keys(meta: Mapping[str, Any], *, without: frozenset[str] = frozenset()) -> 
 
 
 def _picked(meta: Mapping[str, Any]) -> str | None:
-    """The emission factor source or GWP set picked for a line, by name. None for another choice, and for an event
-    written before the option was kept with it."""
+    """The emission factor source or GWP set picked for a line, by name. None for another choice, for a line put back on
+    Methodology review's, and for an event written before the option was kept with it."""
 
     option, choice = meta.get("option"), meta.get("id")
     if choice == line_gwp.CHOICE_ID:
-        if option == line_gwp.FOLLOW_SCOPE:
-            return "the GWP set of Methodology review"
-        return f"the GWP set {line_gwp.label_of(option)}" if option in line_gwp.OPTIONS else None
+        return line_gwp.label_of(option) if option in line_gwp.OPTIONS else None
     if choice == ef_source.CHOICE_ID:
-        if option == ef_source.FOLLOW_SCOPE:
-            return "the emission factor source of Methodology review"
-        return f"the emission factor source {ef_source.label_of(option)}" if option in ef_source.LINE_SOURCE_IDS else None
+        return ef_source.label_of(option) if option in ef_source.LINE_SOURCE_IDS else None
     return None
 
 
@@ -778,7 +774,7 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             verb = _VERBS.get(str(meta.get("action")), "changed")
             line = _line(ctx, meta.get("line_key"))
             picked = _picked(meta) if meta.get("action") == "choose" else None
-            return f"{a} chose {picked} for {line}" if picked else f"{a} {verb} {line}"
+            return f"{a} {verb} {line}" + (f": {picked}" if picked else "")
         case "company_workbook_located":
             return f"{a} asked {AI} to find the company's values in its workbook"
         case "company_value_decision":

@@ -2,6 +2,7 @@ import {
   describeLeftOut,
   FLAG_NOTE,
   isLockedLine,
+  lineName,
   type CategoryKey,
   type CountedAsZeroKey,
   FACTOR_NOT_AVAILABLE,
@@ -373,10 +374,10 @@ function uniqueIds(names: string[]): string[] {
   });
 }
 
-/** What calculation lines on their own GWP set ("set"), or with a GWP typed on them ("typed"), add to this category line's CO₂e; 0 when none has one. */
-function ownGwpCo2e(category: RecalcCategory, line: RecalcLine, kind: "set" | "typed"): number {
+/** What calculation lines on their own GWP set, or with a GWP typed on them, add to this category line's CO₂e. */
+function ownGwps(category: RecalcCategory, line: RecalcLine) {
   const at = category.lines.indexOf(line);
-  return (category.details.line_gwp ?? []).filter((e) => Boolean(e.gwp_set) === (kind === "set") && e.category_line === at).reduce((sum, e) => sum + e.co2e_t, 0);
+  return (category.details.line_gwp ?? []).filter((e) => e.category_line === at);
 }
 
 /** A line's CO₂e as the totals count it: the roll-up's split into the 7 gases, else mass × GWP. */
@@ -388,7 +389,7 @@ function lineCo2e(category: RecalcCategory, line: RecalcLine, rollup: RollupCate
       .filter(([gas, mass]) => !(mass === null && notWorked(line, gas)))
       .map(([gas, mass]) => (mass === null ? null : mass * (category.gwp[gas]?.value ?? 0)))
   );
-  return worked === null ? null : worked + ownGwpCo2e(category, line, "set") + ownGwpCo2e(category, line, "typed");
+  return worked === null ? null : ownGwps(category, line).reduce((sum, e) => sum + e.co2e_t, worked);
 }
 
 /** A vehicle line's CH₄ or N₂O that no record gave: empty, and the line's CO₂e is what was worked. A gas with a
@@ -417,7 +418,7 @@ function breakdown(result: Recalculation, key: CategoryKey, source: RollupSource
       ...(byFuel ? { activity: line.key } : {}),
       reported: null,
       recomputed: co2e,
-      steps: stepsOf(category, line, input, co2e),
+      steps: stepsOf(category, line, input, co2e, result.calculation_lines ?? []),
       cause: why.cause,
       causeBy: "system" as const,
       causeTone: why.tone,
@@ -613,7 +614,7 @@ function howCells(step: RecalcStep, line: RecalcLine, evidence: CategoryInput | 
 }
 
 /** The line's steps as the card's rows; the CO₂e total last, with each GWP underlined to its source. */
-function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryInput | undefined, co2e: number | null): CalcStep[] {
+function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryInput | undefined, co2e: number | null, lines: CalculationLine[]): CalcStep[] {
   const steps: CalcStep[] = line.steps.map((step) => ({
     step: chemistry(step.label),
     how: howCells(step, line, evidence),
@@ -642,10 +643,14 @@ function stepsOf(category: RecalcCategory, line: RecalcLine, evidence: CategoryI
     );
     return term;
   });
-  for (const [kind, why] of [["set", "for lines on their own GWP set"], ["typed", "for GWPs entered on lines"]] as const) {
-    const own = ownGwpCo2e(category, line, kind);
-    if (own) how.push({ text: ` ${own < 0 ? "−" : "+"} ${inputAmount(Math.abs(own), "t CO2e")} ${why}` });
+  // By line and set, or typed GWP: the set and the line, or the calculator's own words for a typed one.
+  const own = new Map<string, number>();
+  for (const e of ownGwps(category, line)) {
+    const of = lines.find((l) => l.key === e.line_key);
+    const why = e.gwp_set ? [`IPCC ${e.gwp_set}`, ...(of ? [lineName(of)] : [])].join(" · ") : `GWP ${formatQuantity(e.gwp)} entered on the line`;
+    own.set(why, (own.get(why) ?? 0) + e.co2e_t);
   }
+  for (const [why, co2] of own) if (co2) how.push({ text: ` ${co2 < 0 ? "−" : "+"} ${inputAmount(Math.abs(co2), "t CO2e")} (${why})` });
   steps.push({ step: "Total CO₂e", how, reported: null, recomputed: { text: amount(co2e, "t CO2e") }, total: true });
   return steps;
 }

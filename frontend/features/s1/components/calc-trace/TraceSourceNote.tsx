@@ -191,7 +191,7 @@ export function TraceSourceNote({
 
   return (
     <>
-      <button ref={edit ? edit.attach : button} className="s1-cp-src" type="button" title={edit ? `Edit ${edit.label}` : undefined} aria-expanded={edit ? edit.editing : boxed ? undefined : Boolean(at)} onClick={toggle}>
+      <button ref={edit ? edit.attach : button} className="s1-cp-src" type="button" aria-expanded={edit ? edit.editing : boxed ? undefined : Boolean(at)} onClick={toggle}>
         {label}
       </button>
       {at || editing
@@ -233,7 +233,7 @@ export function EmptyValue({ children }: { children: ReactNode }) {
   if (!edit) return <>{children}</>;
   const { attach, label, editing, open } = edit;
   return (
-    <button ref={attach} className="s1-cp-src" type="button" aria-label={`Edit ${label}`} aria-expanded={editing} onClick={() => {
+    <button ref={attach} className="s1-cp-src" type="button" aria-label={label} aria-expanded={editing} onClick={() => {
       showInBox?.(null); // it has no source: the one of the value looked at before is not its own
       open();
     }}>

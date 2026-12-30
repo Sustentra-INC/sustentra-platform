@@ -8,7 +8,7 @@ import { ActionMenu, type ActionMenuEntry } from "../ActionMenu";
 import { NotAppliedNote, useNotApplied } from "./NotApplied";
 import { PartlySaved, ReasonRow, SuggestionChip, useTraceActions } from "./TraceActions";
 import { EditModeContext, ValueEditContext } from "./panelEditing";
-import { prettyUnit } from "./format";
+import { plainNumber, prettyUnit } from "./format";
 
 /**
  * The decision state and the actions of a recomputed input's cell: a quiet check when accepted, an "Edited"
@@ -58,8 +58,8 @@ export function InputActions({
   row?: TraceInputRow;
   /** The same input is drawn more than once (the share, once per gas): its mark and its note are said on the first only. */
   repeated?: boolean;
-  /** Runs once the value is saved, as part of the same save (an equation that waited for it). `failed`: what is said when only this part was not saved. */
-  afterEdit?: { run: (reason: string) => Promise<unknown>; failed: string };
+  /** Runs once the value is saved, as part of the same save (an equation that waited for it). */
+  afterEdit?: (reason: string) => Promise<unknown>;
   /** The value is not a number to click (Step 2's dropdown): Edit stays in the menu, so a factor can be typed. */
   editInMenu?: boolean;
   /** The cell's value, drawn by the panel. */
@@ -86,8 +86,8 @@ export function InputActions({
   const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(printed?.unit ?? rawUnit) : "";
   const numeric = isNumeric(sides);
 
-  // A typed factor or GWP that is not in use (another source or set is picked): the value shown is not the reviewer's, and
-  // the note names the one typed.
+  // A typed factor or GWP that is not in use (another source or set is picked): the value shown is not the reviewer's,
+  // and the note says so.
   const unused = notApplied.some((e) => e.entered);
   const mark = decision && !repeated && !unused ? (
     <span className="s1-cp-mark s1-cp-mark--word" tabIndex={0}>
@@ -120,7 +120,7 @@ export function InputActions({
         try {
           await then?.();
         } catch (error) {
-          throw new PartlySaved(`${label} was saved. ${afterEdit?.failed ?? ""}`.trim(), error);
+          throw new PartlySaved(error);
         }
       },
       { inline: true, entered },
@@ -142,7 +142,7 @@ export function InputActions({
   const byClick = editMode === "click" && !company;
   const startEdit = () => {
     if (actions.busy || mode === "edit") return;
-    setValue(opened === null || opened === undefined ? "" : String(opened));
+    setValue(opened === null || opened === undefined ? "" : plainNumber(opened));
     setMode("edit");
   };
   const entries: ActionMenuEntry[] = [
@@ -160,7 +160,7 @@ export function InputActions({
   const valueOk = numeric ? Number.isFinite(parsed) && !negative : value.trim() !== "";
   // The heat content's box is too narrow to read its hint inside the reason field: it wraps on its own line instead.
   const hint = !company && input.id.split("#")[0] === "hhv" ? input.source_hint : null;
-  const valueError = entered && "error" in entered ? entered.error : negative ? "Enter a number that is not negative" : "";
+  const valueError = entered && "error" in entered ? entered.error : negative ? "Enter a number" : "";
 
   return (
     <>
@@ -178,7 +178,7 @@ export function InputActions({
           form={form}
           onCancel={close}
           onSubmit={async (reason) => {
-            const message = await post({ action: "edit", value: numeric ? signed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim(), afterEdit && (() => afterEdit.run(reason)));
+            const message = await post({ action: "edit", value: numeric ? signed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim(), afterEdit && (() => afterEdit(reason)));
             if (!message) close();
             return message;
           }}

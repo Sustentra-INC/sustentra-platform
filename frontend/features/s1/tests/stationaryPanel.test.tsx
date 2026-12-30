@@ -314,7 +314,7 @@ describe("the panel as Claire's sheet has it", () => {
   it("offers an edit on the GWP and the consolidated share, with no unit on the GWP (PRO-114)", async () => {
     const user = userEvent.setup();
     await open(traceOf("added"));
-    await user.click(step3().getByTitle("Edit CH₄ global warming potential"));
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getAllByRole("button", { name: "28" }).at(-1)!);
     const field = screen.getByLabelText("Value: CH₄ global warming potential");
     await user.clear(field);
     await user.type(field, "30");
@@ -323,7 +323,8 @@ describe("the panel as Claire's sheet has it", () => {
     await user.click(screen.getByRole("button", { name: /^Save/ }));
     await waitFor(() => expect(server.posts).toHaveLength(1));
     expect(server.posts[0]).toMatchObject({ path: "/engagements/E1/calculation-lines/k/inputs/gwp.CH4/recomputed", body: { action: "edit", value: 30, reason: "Fossil methane" } });
-    expect(within(screen.getByRole("region", { name: "Results" })).getAllByTitle(/^Edit .*[Ss]hare/).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("table", { name: "Results · CO₂" })).getAllByRole("button", { name: "60%" }).at(-1)!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[title^="Edit "]')).toBeNull();
   });
 
   it("has one Notes icon per box, and keeps a gas's own notes reachable while it has some (A8)", async () => {
@@ -546,6 +547,8 @@ describe("what the review of 27 December found", () => {
     render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), gwpSet: null }} />);
     await screen.findByRole("region", { name: "Results" });
     expect(step3().textContent).toMatch(/GWP set ?—/);
+    expect(optionsOf(within(step3()).getByRole("button", { name: "GWP set" })).map((o) => o.label)).toEqual(["IPCC AR6", "IPCC AR5", "IPCC AR4"]);
+    expect(document.body.textContent).not.toMatch(/whole engagement/);
   });
 
   it("shows — for a facility with no share, never null%", () => {
@@ -702,10 +705,10 @@ describe("what the review of 27 December found", () => {
     expect(screen.getByRole("option", { selected: true }).textContent).toMatch(/has no per-gallon factor/);
   });
 
-  it("does not take a GWP before a set is accepted, and says where it is chosen", async () => {
+  it("does not take a GWP before a set is accepted, and says what it waits for", async () => {
     await open(traceOf("waiting_gwp"));
     expect(screen.queryByRole("button", { name: /^Actions for .*warming potential/ })).toBeNull();
-    const cell = within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByTitle(/the GWP is chosen for the whole engagement on Methodology review/);
+    const cell = within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByTitle(/accept the GWP set there to calculate CO₂e/);
     expect(cell.textContent).toBe("—");
     // The share-adjusted mass needs no GWP.
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "2,387.70 mt", "—", "×", "100%", "=", "2,387.70 mt (−53.06)", "", "—"]);
@@ -720,7 +723,7 @@ describe("what the review of 27 December found", () => {
     expect(document.body.textContent).not.toMatch(/t CO₂e\/t/);
   });
 
-  it("names a typed GWP that another set put out of use, and does not mark the set's own number as edited", async () => {
+  it("says a typed GWP that another set put out of use was not applied, and does not mark the set's own number as edited", async () => {
     const decided = { status: "edited", by: "Dana", at: "2026-12-29T10:00:00.000Z", value: 30, reason: "Lab" };
     const line = (inUse: boolean) => {
       const trace = traceOf("added");
@@ -734,7 +737,7 @@ describe("what the review of 27 December found", () => {
     cleanup();
     await open(line(false));
     expect(marks()).toBe(0);
-    expect(screen.getByText("Your edit (30) was not applied: the GWP set changed.")).toBeTruthy();
+    expect(screen.getByText("Your edit was not applied: the GWP set changed.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Actions for .*CH₄.*(GWP|warming)/i })).toBeTruthy(); // Revert stays
   });
 

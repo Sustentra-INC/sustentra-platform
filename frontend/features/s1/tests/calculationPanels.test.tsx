@@ -783,7 +783,7 @@ describe("calculation panels in Verification results", () => {
     expect(block("Results").textContent).toContain("3,452.44");
   });
 
-  it("names the GWP set chosen in Methodology review in Step 3, the one set its dropdown takes", async () => {
+  it("names the GWP set accepted on Methodology review in Step 3", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
     await panel("Scope 1 › Stationary combustion");
