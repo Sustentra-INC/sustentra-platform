@@ -506,6 +506,38 @@ describe("the emission factor sources offered on a factor row", () => {
   });
 });
 
+describe("a factor row holding a retired source", () => {
+  const part = {
+    key: "source_id", label: "Emission factor source used", kind: "enum", optional: true,
+    allowed: ["epa_ghg_hub_2025"],
+    allowed_labels: { epa_ghg_hub_2025: "2025 GHG Emission Factors Hub", epa_ghg_hub_2024: "EPA GHG Emission Factors Hub 2024" },
+  };
+  const openRow = async (held: string | null) => {
+    const d = fixture() as { catalog: Record<string, unknown>[]; fields: Record<string, unknown>[] };
+    d.catalog.find((c) => c.field_id === "factor:scope1:r1")!.parts = [{ key: "database", label: "Database", kind: "text" }, part];
+    if (held) {
+      const record = d.fields.find((f) => f.field_id === "factor:scope1:r1");
+      const decision = { status: "accepted", value: { database: "Hub", source_id: held }, by: { name: "A" }, at: "2026-11-01T10:00:00Z" };
+      if (record) record.decision = decision;
+      else d.fields.push({ field_id: "factor:scope1:r1", user_added: true, display_state: "accepted", shown: true, suggestion: null, decision, history: [] });
+    }
+    await open(vi.fn(), d);
+    rowAction(row("Scope 1 factor row 1"), "Edit", "Scope 1 factor row 1");
+    return screen.getByLabelText("Scope 1 factor row 1: Emission factor source used");
+  };
+
+  it("shows that source's name as the current choice", async () => {
+    const source = await openRow("epa_ghg_hub_2024");
+    expect(source.textContent).toBe("EPA GHG Emission Factors Hub 2024");
+    expect(optionsOf(source).map((o) => o.value)).toEqual(["", "epa_ghg_hub_2025", "epa_ghg_hub_2024"]);
+  });
+
+  it("does not offer it on a row that does not hold it", async () => {
+    const source = await openRow(null);
+    expect(optionsOf(source).map((o) => o.value)).toEqual(["", "epa_ghg_hub_2025"]);
+  });
+});
+
 describe("a reporting period with an implied start", () => {
   const impliedFixture = (value: unknown, quote = "for the year ended December 31, 2024") => {
     const d = fixture() as { fields: Record<string, unknown>[] };

@@ -9,10 +9,13 @@ import {
   isEntityRow,
   prefillMethodology,
   type MethodologyReviewData,
+  type QuoteAnchor,
   type QuoteLocation,
   type SourceAt,
 } from "../api/methodologyReview";
+import { placeOf } from "../document-panel/highlights";
 import type { PageMark, ReviewSpan, ValueReviewState } from "../types/review";
+import { columnLetter } from "../utils/sourceAnchor";
 import { aiStatusWords, FieldRow } from "./BackendMethodologyReview";
 
 /**
@@ -39,6 +42,10 @@ export interface SummaryViewerProps {
   onPickMark: (mark: PageMark) => void;
   /** Changes with the selection, so a viewer can open again at the new page. */
   viewerKey: string;
+  /** A new object each time a quote is picked: a viewer that stays open shows its place again. */
+  goTo?: object | null;
+  /** A quote not located in a workbook: where its link says it is, to open there without a highlight. */
+  place?: { sheet: string; cell: string } | null;
 }
 
 const NOT_LOCATED = "Quote not located";
@@ -46,6 +53,15 @@ const NOT_LOCATED_ON_PAGE = "Quote not located on this page";
 
 const markId = (fieldId: string, entry: number | null, index: number) => `${fieldId}#${entry ?? ""}#${index}`;
 const locKey = (fieldId: string, entry: number | null) => `${fieldId}|${entry ?? ""}`;
+
+/** A quote's place in a file with no pages, as the content view marks it. */
+function placeOfAnchor(a: QuoteAnchor): Pick<PageMark, "span" | "anchor" | "rawText"> {
+  if (a.kind === "cell") return placeOf({ kind: "cell", sheet: a.sheet, cell: a.cell }, "");
+  if (a.kind === "line") return { span: null, anchor: { kind: "line", line: a.line }, rawText: a.text };
+  return a.column === null
+    ? { span: null, anchor: { kind: "row", row: a.row }, rawText: null }
+    : placeOf({ kind: "cell", cell: `${columnLetter(a.column)}${a.row}` }, "");
+}
 
 /** A waiting edit still needs Accept; an accepted edit is marked as corrected. */
 export function reviewState(decision: { status?: string; edited?: boolean } | null | undefined): ValueReviewState {
@@ -67,6 +83,8 @@ export interface MethodologyFacts {
   /** True once a fact was selected (a deep link, a click on a row or on its highlight). */
   hasSelection: boolean;
   viewerKey: string;
+  goTo?: object | null;
+  place?: { sheet: string; cell: string } | null;
   /** Selects the fact a highlight belongs to (its row scrolls into view). */
   pick: (mark: PageMark) => void;
   /** A fact's editor holds something typed that is not saved. */
@@ -190,21 +208,18 @@ export function useMethodologyFacts({
 
   const marks = useMemo<PageMark[]>(() => {
     const label = new Map((data?.catalog ?? []).map((d) => [d.fieldId, d.label]));
-    return (locations ?? []).flatMap((l) =>
-      l.located && l.page
-        ? l.rects.map((r, i) => ({
-            id: markId(l.fieldId, l.entry, i),
-            span: { page: l.page as number, ...r },
-            label: label.get(l.fieldId) ?? l.fieldId,
-            reviewState: reviewState(records.get(l.fieldId)?.decision),
-          }))
-        : []
-    );
+    return (locations ?? []).flatMap((l) => {
+      if (!l.located) return [];
+      const common = { label: label.get(l.fieldId) ?? l.fieldId, reviewState: reviewState(records.get(l.fieldId)?.decision) };
+      const boxes = l.page ? l.rects.map((r) => ({ span: { page: l.page as number, ...r } })) : [];
+      return [...boxes, ...(l.anchors ?? []).map(placeOfAnchor)].map((place, i) => ({ id: markId(l.fieldId, l.entry, i), ...common, ...place }));
+    });
   }, [locations, data, records]);
 
   const ready = Boolean(data && locations);
-  const selected = sel ? byKey.get(locKey(sel.fieldId, sel.entry)) : undefined;
-  const selectedMarkIds = sel && selected?.located ? marks.filter((m) => m.id.startsWith(`${sel.fieldId}#${sel.entry ?? ""}#`)).map((m) => m.id) : [];
+  // A list suggestion's own quote is its first entry's: the box's Source button names no entry.
+  const selected = sel ? byKey.get(locKey(sel.fieldId, sel.entry)) ?? (sel.entry === null ? byKey.get(locKey(sel.fieldId, 0)) : undefined) : undefined;
+  const selectedMarkIds = selected?.located ? marks.filter((m) => m.id.startsWith(`${selected.fieldId}#${selected.entry ?? ""}#`)).map((m) => m.id) : [];
   const firstBox = selectedMarkIds.length ? marks.find((m) => m.id === selectedMarkIds[0])?.span ?? null : null;
   const page = selected?.page ?? citedPage;
   const pageNote = sel && !selected?.located ? (page ? NOT_LOCATED_ON_PAGE : NOT_LOCATED) : null;
@@ -283,6 +298,8 @@ export function useMethodologyFacts({
     pageNote,
     hasSelection: sel !== null,
     viewerKey: `${sel?.fieldId ?? ""}|${sel?.entry ?? ""}|${page ?? ""}`,
+    goTo: sel,
+    place: sel && !selected?.located ? selected?.place ?? null : null,
     pick: (mark) => {
       const [fieldId, entry] = mark.id.split("#");
       select(fieldId, entry === "" ? null : Number(entry));
@@ -338,6 +355,8 @@ export function SummaryDocumentReview({
                   selectedMarkIds: facts.selectedMarkIds,
                   pageNote: facts.pageNote,
                   viewerKey: facts.viewerKey,
+                  goTo: facts.goTo,
+                  place: facts.place,
                   onPickMark: facts.pick,
                 })}
               </div>

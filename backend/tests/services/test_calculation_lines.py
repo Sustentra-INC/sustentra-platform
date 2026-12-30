@@ -954,10 +954,10 @@ def test_a_vehicle_group_line_follows_the_groups_in_the_same_settings() -> None:
     groups = [{"vehicle_type": "Truck", "factor_fuel_type": "Diesel", "label": "Delivery vans", "fuel": "Diesel Fuel"}]
     mobile = {"category": "mobile", "level2_label": "Diesel Fuel", "anchor_kind": "vehicle_group", "label": "Vans"}
     _check([{**mobile, "anchor_id": "vg-delivery-vans"}], groups=groups)
-    _refused([{**mobile, "anchor_id": "vg-delivery-vans"}], "vehicle group isn't in Setup")  # no groups
+    _refused([{**mobile, "anchor_id": "vg-delivery-vans"}], "vehicle group isn't on this engagement")  # no groups
     # the group is renamed in Setup: the old anchor is refused as new, the stored line is left alone
     renamed = [{**groups[0], "label": "Courier vans"}]
-    _refused([{**mobile, "anchor_id": "vg-delivery-vans"}], "vehicle group isn't in Setup", groups=renamed)
+    _refused([{**mobile, "anchor_id": "vg-delivery-vans"}], "vehicle group isn't on this engagement", groups=renamed)
     _check([{**mobile, "anchor_id": "vg-delivery-vans"}], groups=renamed,
            stored={"s1:mobile:diesel-fuel:vg-delivery-vans"})
     twins = [groups[0], dict(groups[0])]

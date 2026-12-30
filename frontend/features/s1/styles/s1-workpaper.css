@@ -4536,7 +4536,8 @@ th .s1-cp-unit { white-space: nowrap; }
 
 /* --- Spreadsheet card and tabs (DocumentContentView) --- */
 .s1-cv { background: var(--sf-card); border-radius: var(--r-card); box-shadow: var(--shadow-doc); overflow: hidden; max-width: var(--cv-sheet-max-w); }
-.s1-cv__tabs { background: var(--sf-sunken); border-bottom: var(--border-hairline); padding: var(--sp-2) var(--sp-2) 0; gap: 0; border-radius: 0; flex-wrap: nowrap; }
+.s1-cv__tabs { background: var(--sf-sunken); border-bottom: var(--border-hairline); padding: var(--sp-2) var(--sp-2) 0; gap: 0; border-radius: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.s1-cv__tabs > .s1-cv__tab { flex: none; }
 .s1-cv__tab { height: var(--button-h-sm); border-radius: var(--r-sm) var(--r-sm) 0 0; padding: 0 var(--sp-3); color: var(--ink-2); font-size: var(--text-sm); background: transparent; box-shadow: none; }
 .s1-cv__tab--on { background: var(--sf-card); color: var(--ink); font-weight: var(--weight-strong); box-shadow: var(--shadow-tab-active); }
 /* Highlighted cell: inline chip within the cell instead of a full-cell block */
@@ -5140,3 +5141,17 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-cp-detail { padding-inline: var(--sp-3); }
 .s1-sp-detail { padding-inline: var(--sp-2); }
 .s1-sp-eq .s1-sp-sidecol, .s1-sp-eq .s1-sp-side { min-width: 0; }
+
+/* Methodology facts in a document's panel: everything wraps inside its card, a long word or file name too, and nothing
+   is cut off. The panel is narrow, so a fact's buttons sit under it. */
+.s1-xr-values .s1-mb-row { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.s1-xr-values .s1-mb-actions { justify-content: flex-start; flex-wrap: wrap; }
+.s1-xr-values .s1-mb-suggest { flex-wrap: nowrap; align-items: stretch; min-width: 0; }
+.s1-xr-values .s1-mb-srcline { flex-wrap: wrap; }
+.s1-xr-values .s1-mb-srcline > * { min-width: 0; max-width: 100%; }
+.s1-xr-values .s1-mb-quote.is-clamped { white-space: normal; overflow: visible; }
+.s1-xr-values .s1-mb-quote-wrap { flex-wrap: wrap; }
+.s1-xr-values .s1-mb-trail { flex: 0 1 auto; min-width: 0; white-space: normal; }
+.s1-xr-values .s1-mb-quote { flex: 1 1 10rem; max-width: max-content; } /* a short link stays beside its quote */
+.s1-xr-values .s1-mb-source { white-space: normal; text-align: left; }
+.s1-dd__opt-primary { overflow-wrap: anywhere; }

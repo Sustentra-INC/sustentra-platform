@@ -59,6 +59,11 @@ class Gate:
     """Which Methodology choices are not accepted yet (an empty ``missing``: every recomputed number may show)."""
 
     missing: set[str] = field(default_factory=set)
+    # a missing choice whose row is accepted and could not be read: why, said instead of asking for an accept
+    unread: dict[str, str] = field(default_factory=dict)
+
+    def why(self, code: str) -> str:
+        return self.unread.get(code) or MESSAGES[code]
 
     def needs(self, choices: Iterable[str]) -> list[str]:
         return [c for c in (GWP, EF_S1, EF_S2) if c in self.missing and c in set(choices)]
@@ -74,7 +79,8 @@ class Gate:
         return {"gwp_set_accepted": GWP not in self.missing,
                 "ef_source_accepted": {"s1": EF_S1 not in self.missing, "s2": EF_S2 not in self.missing},
                 "awaiting": [c for c in (GWP, EF_S1, EF_S2) if c in self.missing],
-                "messages": [MESSAGES[c] for c in (GWP, EF_S1, EF_S2) if c in self.missing]}
+                "messages": list(dict.fromkeys(self.why(c) for c in (GWP, EF_S1, EF_S2) if c in self.missing)),
+                **({"unread": self.unread} if self.unread else {})}
 
 
 def has_unknown(value: Any) -> bool:
@@ -104,16 +110,22 @@ def emptied(value: Any) -> Any:
 
 def gate_of(gwp_choice: GwpChoice, ef_choice: Mapping[str, Mapping[str, Any]]) -> Gate:
     missing: set[str] = set()
+    unread: dict[str, str] = {}
     if not methodology_gwp.accepted(gwp_choice):
         missing.add(GWP)
     for scope, code in (("s1", EF_S1), ("s2", EF_S2)):
-        if str((ef_choice.get(scope) or {}).get("origin")) != "methodology":
+        choice = ef_choice.get(scope) or {}
+        # accepted is a source that was read, never only an accepted row
+        if str(choice.get("origin")) != "methodology" or not choice.get("accepted_source_ids"):
             missing.add(code)
-    return Gate(missing)
+            tables = choice.get("tables") or {}
+            if said := next((t["message"] for t in tables.values() if t.get("message")), None):
+                unread[code] = said
+    return Gate(missing, unread)
 
 
-def message(missing: Iterable[str]) -> str:
-    return " ".join(MESSAGES[c] for c in missing)
+def message(missing: Iterable[str], unread: Mapping[str, str] | None = None) -> str:
+    return " ".join(dict.fromkeys((unread or {}).get(c) or MESSAGES[c] for c in missing))
 
 
 # --- a serialised trace -------------------------------------------------------------------------------------------
@@ -282,11 +294,11 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
     if missing:
         _empty_line_results(line, mass_too=uncalculated or any(c in (EF_S1, EF_S2) for c in missing))
         _empty_company_computed(line, mass_too=any(c in (EF_S1, EF_S2) for c in missing))
-        text = " ".join(dict.fromkeys(own if own and c in (EF_S1, EF_S2) else MESSAGES[c] for c in missing))
+        text = " ".join(dict.fromkeys(own if own and c in (EF_S1, EF_S2) else gate.why(c) for c in missing))
         line["recomputed_awaiting"] = {"reason": REASON, "awaiting": missing, "message": text}
         if line.get("status") in ("within", "above"):
             line["status"] = "awaiting_review"
-        line["trace"] = mask_trace(line.get("trace"), missing, own) if "trace" in line else line.get("trace")
+        line["trace"] = mask_trace(line.get("trace"), missing, own or gate.unread.get(FAMILY_EF.get(family) or "", "")) if "trace" in line else line.get("trace")
     elif no_evidence or uncalculated:
         _empty_line_results(line, mass_too=True, rows_too=no_evidence or not worked_rows)
         if line.get("status") in ("within", "above"):  # nothing recomputed to judge against the company's figure

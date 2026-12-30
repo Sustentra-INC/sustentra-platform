@@ -115,9 +115,9 @@ NOT_ON_A_LINE_WHY = {
     "no_calculation_line": "no calculation line exists for it yet",
     "no_vehicle_group": "the document is not on a calculation line",
     "fuel_shared_by_vehicle_groups": "the document is not on a calculation line",
-    "facility_not_in_setup": "its facility is not in Setup",
-    "identifier_on_several_facilities": "the account or meter number is listed on more than one Setup facility",
-    "facility_ambiguous": "more than one Setup facility matches the name or address",
+    "facility_not_in_setup": "its facility is not in Methodology review",
+    "identifier_on_several_facilities": "the account or meter number is on more than one listed facility",
+    "facility_ambiguous": "more than one listed facility matches the name or address",
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
     "row_names_other_facility": "the whole document was placed on one facility, but the row names another",
 }
@@ -125,12 +125,12 @@ NOT_ON_A_LINE_HINT = {
     "not_on_a_line": "Place {them} in Supporting documents.",
     "in_general": "Move {them} from Unassigned onto a calculation line in Supporting documents.",
     "awaiting_reread": "Re-read in Supporting documents.",
-    "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
+    "no_calculation_line": "Open {them} from Supporting documents, correct {its} fuel, energy or refrigerant type, and accept {them}.",
     "no_vehicle_group": "Place {them} in Supporting documents.",
     "fuel_shared_by_vehicle_groups": "Place {them} in Supporting documents.",
-    "facility_not_in_setup": "Add {it} in Setup.",
+    "facility_not_in_setup": "Add {it} in Methodology review.",
     "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number is on "
-                                        "more than one facility in Setup).",
+                                        "more than one facility in Methodology review).",
     "facility_ambiguous": "Choose the facility in Supporting documents.",
     "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
     "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row names, "
@@ -150,7 +150,7 @@ def not_on_a_line_hint(reason: str, count: int) -> str:
 
 
 def _why_not_on_a_line(reason: str, names: Sequence[str] | None) -> str:
-    """Why, with the names behind it: "Reno Depot is not in Setup"."""
+    """Why, with the names behind it: "Reno Depot is not in Methodology review"."""
 
     said = [n if len(n) <= 80 else f"{n[:79].rstrip()}…" for n in names or [] if n]
     if not said:
@@ -158,7 +158,7 @@ def _why_not_on_a_line(reason: str, names: Sequence[str] | None) -> str:
     more = f" and {len(said) - 5} more" if len(said) > 5 else ""
     if reason == "facility_not_in_setup" and "" not in (names or []):  # each of the records gives a name
         listed = ", ".join(said[:5]) + more if more else " and ".join([", ".join(said[:-1]), said[-1]] if said[1:] else said)
-        return f"{listed} {'is' if len(said) == 1 else 'are'} not in Setup"
+        return f"{listed} {'is' if len(said) == 1 else 'are'} not in Methodology review"
     return f"{NOT_ON_A_LINE_WHY[reason]} ({', '.join(said[:5])}{more})"
 
 
@@ -1368,8 +1368,8 @@ class EngagementRecalculationService:
         market_side = "purchased_electricity_market_based"
         unread_mix = (ef_choice.get("s2") or {}).get("residual_unread")
         if unread_mix and market_side in gated:  # nothing else on Scope 2 was read either: both are said
-            why_waits[market_side] = " ".join(filter(None, (why_waits.get(market_side) or methodology_gate.message(gated[market_side]),
-                                                       unread_mix)))
+            asked = why_waits.get(market_side) or methodology_gate.message(gated[market_side], gate.unread)
+            why_waits[market_side] = f"{asked} {unread_mix}"
         worked = {k for k in gated if categories[k] is not None}  # had evidence worked before the gate emptied it
         for name in gated:
             categories[name] = None
@@ -1397,7 +1397,8 @@ class EngagementRecalculationService:
                 {"id": s, "label": ef_source.label_of(s), "edition": ef_source.SHORT_EDITION.get(s, "")}  # edition: deprecated
                 for s in self._ef_source_options(ef_choice)],
                 # an accepted source that is listed but not loaded yet, in plain words (never used for a number)
-                "open_items": ef_source.not_loaded_items(ef_choice)},
+                "open_items": ef_source.not_loaded_items(ef_choice)
+                + ef_source.not_taken_items(ef_choice)},
             # R-3: the sources the numbers were actually calculated on, per scope and per category
             "ef_sources_used": ef_sources_used.build(categories, {
                 **ef_used, "stationary_combustion": stationary_source_ids}),
@@ -1450,7 +1451,7 @@ class EngagementRecalculationService:
         vehicle_data.blank_totals(response, categories)
         response["methodology_gate"] = {**gate.to_dict(), "categories": {
             k: {"reason": rollup.NO_FACTOR if k in lacking else methodology_gate.REASON,
-                "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v)}
+                "awaiting": [] if k in lacking else v, "message": why_waits.get(k) or methodology_gate.message(v, gate.unread)}
             for k, v in gated.items()}}
         if gated:
             self._gate_response(response, gated, why_waits, lacking)
@@ -1829,8 +1830,10 @@ class EngagementRecalculationService:
                               decisions: dict[str, dict[str, Any]],
                               line_decisions: Iterable[Mapping[str, Any]] | None, locked: frozenset[str]
                               ) -> tuple[set[str], list[Contribution]]:
-        """The calculation lines (fuel x facility, vehicle group, electricity x facility) whose accepted records net
-        to 0 or below, and their contributions. Judged per line: a credit never offsets another line. Also the lines
+        """The calculation lines (fuel x facility, vehicle group, electricity x facility) whose accepted records give
+        no figure, and their contributions: a part of the line (a site's electricity, a fuel and unit) nets below 0, or
+        no part is above 0. A part at exactly 0 beside others counts 0 and takes nothing from them. Judged per line: a
+        credit never offsets another line. Also the lines
         a reviewer's stored decisions bring to 0 or below. The categories are worked on a scratch ledger here and the
         numbers thrown away, as ``_off_line_questions`` does."""
 
@@ -1844,6 +1847,7 @@ class EngagementRecalculationService:
             self._electricity(records, inputs, period, scratch_needs, scratch_wait, {}, {})
             contributions = list(self._ledger.contributions)
             nets: dict[tuple[str, tuple[str, ...]], float] = {}
+            gross: dict[tuple[str, tuple[str, ...]], float] = {}
             keys: dict[int, str] = {}
             for c in contributions:
                 line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
@@ -1855,7 +1859,11 @@ class EngagementRecalculationService:
                 else:
                     amount = fuel_units.convert_exact(c.counted, c.unit, c.sub[1])
                 nets[(line.key, c.sub)] = nets.get((line.key, c.sub), 0.0) + amount
-            bad = {key for (key, _), net in nets.items() if net <= 0}
+                gross[(line.key, c.sub)] = gross.get((line.key, c.sub), 0.0) + abs(amount)
+            parts_of: dict[str, list[float]] = {}
+            for (key, part), net in nets.items():
+                parts_of.setdefault(key, []).append(recalculation_lines.netted(net, gross[(key, part)]))
+            bad = {key for key, parts in parts_of.items() if min(parts) < 0 or max(parts) <= 0}
             events = [e for e in line_decisions or [] if isinstance(e, Mapping) and e.get("line_key") is not None
                       and category_lock.category_of_target(str(e["line_key"])) not in locked]
             if events:  # decisions stored earlier may bring a line to 0 or below, too
@@ -2130,6 +2138,8 @@ class EngagementRecalculationService:
             return None
         usable: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
         for (fuel, base, source, hhv), entry in totals.items():
+            entry["quantity"] = recalculation_lines.netted(entry["quantity"], sum(
+                abs(fuel_units.convert_exact(d["quantity"], d["unit"], base)) for d in entry["documents"]))
             if source != DEFAULT_SOURCE_ID:
                 # BE-11e: a source other than the default (the scope's, or a line's own) with no factor for the fuel,
                 # gas or unit is never replaced by another one: the reviewer is asked to pick (a coded reason).
@@ -2270,6 +2280,9 @@ class EngagementRecalculationService:
                     "message": f"{fuel_name}, {group.get('label') or group.get('vehicle_type')}: there are no reviewed "
                                f"{fuel_name} records in the reporting period, so this vehicle group is not used.",
                 })
+        for (_fuel, base, _source), entry in totals.items():
+            entry["quantity"] = recalculation_lines.netted(entry["quantity"], sum(
+                abs(fuel_units.convert_exact(d["quantity"], d["unit"], base)) for d in entry["documents"]))
         if not totals:
             return None
         per_record = self._per_record_vehicles(totals, inputs, needs_input)
@@ -2581,6 +2594,9 @@ class EngagementRecalculationService:
                 [flag] if flag else [],
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
                                      record.date_missing)))
+        for entry in facilities.values():
+            entry["mwh"] = recalculation_lines.netted(entry["mwh"], sum(
+                abs(d["quantity"] / 1000 if d["unit"] == "kWh" else d["quantity"]) for d in entry["documents"]))
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
             # one source per facility: its bills' lines follow one, else nothing is calculated for it
@@ -2603,6 +2619,14 @@ class EngagementRecalculationService:
             candidates = egrid_zip.subregions_for_zip(zip_code)
             if not region and len(candidates) == 1:
                 region, source = candidates[0], f"ZIP {zip_code} ({egrid_zip.DATASET})"
+            no_row = scope2_source.no_region_message(factor_source, region) if region else None
+            if (not region or no_row) and entry["mwh"] == 0 and self._beside_others(
+                    entry.get("ledger", []), [e.get("ledger", []) for e in facilities.values() if e["mwh"] > 0]) \
+                    and self._zero_as_decided(entry.get("ledger", [])):
+                # 0 MWh emits 0 in any region: it asks nothing and holds nothing back from the sites beside it
+                self._ledger.contributions.extend(_set_aside(entry))
+                self._ledger.boundary_only.add(key)
+                continue
             if not region:
                 where = f" ({entry['address']})" if entry.get("address") else ""
                 if len(candidates) > 1:
@@ -2623,7 +2647,6 @@ class EngagementRecalculationService:
                         r["egrid_subregion"] for r in self.reference.egrid_subregions()],
                 })
                 continue
-            no_row = scope2_source.no_region_message(factor_source, region)
             if no_row:  # the source has no row for this region (eGRID2023 has no "US Average"): never another's
                 self._ledger.contributions.extend(_set_aside(entry))
                 self._ledger.no_region_row.add(key)
@@ -2668,6 +2691,45 @@ class EngagementRecalculationService:
             if share.unmapped or share.pct != 0.0:
                 return False
         return True
+
+    def _beside_others(self, mine: list[Contribution], others: list[list[Contribution]]) -> bool:
+        """Every one of these bills sits on a line of several facilities that also holds one of ``others``' bills."""
+
+        filing = getattr(self, "_filing", None)
+        if filing is None or not mine:
+            return False
+
+        def lines_of(contribs: list[Contribution]) -> list[cl.CalculationLine | None]:
+            return [recalculation_lines.line_for(filing.known, filing.slot_of, c) for c in contribs]
+
+        held = {line.key for contribs in others for line in lines_of(contribs) if line is not None}
+        return all(line is not None and cl.spans_facilities(line) and line.key in held for line in lines_of(mine))
+
+    def _zero_as_decided(self, bills: list[Contribution]) -> bool:
+        """These electricity bills still net to 0 MWh with the reviewer's decisions on their lines read in. A decided
+        line total says nothing of one site's amount, so with one the site is never taken to be 0."""
+
+        filing = self._filing
+        if filing is None:
+            return False
+        amounts: list[float] = []
+        for c in bills:
+            line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            saved = self._line_decisions.get(line.key, {}) if line is not None else {}
+
+            def decided(input_id: str) -> Mapping[str, Any] | None:
+                decision = (saved.get(f"input|{input_id}|recomputed") or {}).get("decision") or {}
+                return decision if decision.get("status") in ("accepted", "edited") else None
+
+            if decided("activity.total") is not None:
+                return False
+            own = decided(f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
+            quantity, unit = (own.get("value"), own.get("unit") or "MWh") if own is not None else (c.counted, c.unit)
+            number = _number(quantity)
+            if number is None:
+                return False
+            amounts.append(number / 1000 if str(unit).strip().lower() == "kwh" else number)
+        return recalculation_lines.netted(sum(amounts), sum(map(abs, amounts))) == 0
 
     def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
         """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
@@ -2783,9 +2845,10 @@ class EngagementRecalculationService:
                                     "category": source,
                                     "message": f"{record.label}: {unit} is not a thermal energy unit."})
                 continue
-            entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "documents": [], "sources": set()})
+            entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "gross": 0.0, "documents": [], "sources": set()})
             entry["sources"].add(factor_source)
             entry["mmbtu"] += mmbtu
+            entry["gross"] += abs(mmbtu)
             entry.setdefault("records", []).append(part)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": 1.0})
@@ -2801,6 +2864,8 @@ class EngagementRecalculationService:
             if (not any(source == category for source, _ in totals)
                     and not self._share_of_nothing(lacking_parts.get(category, []), inputs)):
                 self._no_factor[(category, "")] = scope2_source.missing_message(found, scope2_source.THERMAL)
+        for entry in totals.values():
+            entry["mmbtu"] = recalculation_lines.netted(entry["mmbtu"], entry["gross"])
         for (source, facility), entry in totals.items():
             factor_source = self._one_source(entry["sources"], source, facility)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
@@ -3101,7 +3166,7 @@ class EngagementRecalculationService:
         elif record.best("facility_name"):
             facility = " ".join(str(record.best("facility_name")).split())
         elif record.best("service_address"):  # no site name: the address says where, and Setup does not list it
-            facility = " ".join(str(record.best("service_address")).split()) + " (not in Setup)"
+            facility = " ".join(str(record.best("service_address")).split()) + " (not in Methodology review)"
         else:
             facility = "Facility not known"
         amounts: tuple[float | None, ...]
@@ -3209,7 +3274,8 @@ class EngagementRecalculationService:
         not recalculated, with the reason, never a 0. The rollup is emptied per scope: every node of a scope with a
         waiting category, and the inventory totals that add that scope; a scope with nothing waiting keeps its figures."""
 
-        text = " ".join(dict.fromkeys(reasons.get(k) or methodology_gate.message(v) for k, v in gated.items()))
+        unread = (response.get("methodology_gate") or {}).get("unread")
+        text = " ".join(dict.fromkeys(reasons.get(k) or methodology_gate.message(v, unread) for k, v in gated.items()))
 
         def code_of(names: tuple[str, ...]) -> str:
             held = [n for n in names if n in gated]
@@ -3319,7 +3385,7 @@ class EngagementRecalculationService:
             source["status"] = methodology_gate.AWAITING_STATUS
             source["reason"] = rollup.NO_FACTOR if all(n in lacking for n in names) else methodology_gate.REASON
             source["message"] = " ".join(dict.fromkeys(reasons[n] for n in names if n in reasons)) \
-                or methodology_gate.message(waiting)
+                or methodology_gate.message(waiting, (response.get("methodology_gate") or {}).get("unread"))
 
     @staticmethod
     def _scope_totals(categories: dict[str, calc.CategoryResult | None]) -> dict[str, Any]:

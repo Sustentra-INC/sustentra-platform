@@ -118,7 +118,7 @@ def test_an_engagement_that_accepted_a_retired_source_still_calculates_on_it() -
     ("DESNZ UK conversion factors, October 2024", "", None),
     ("2025 GHG Emission Factors Hub", "", HUB25),
     ("EPA Hub 2025", "", HUB25),
-    ("EPA Hub 2025 (eGRID2023 rates)", "", None),  # eGRID beside the Hub is not a second source, but two years: not guessed
+    ("EPA Hub 2025 (eGRID2023 rates)", "", HUB25),  # eGRID describes the Hub, and its year is its own
     ("EPA Hub 2025 and DEFRA 2026", "", None),  # two sources: ambiguous
     ("Green-e and DESNZ", "", None),
     ("EPA GHG Emission Factors Hub", "2024", HUB24),  # as before
@@ -245,7 +245,8 @@ def test_an_engagement_on_retired_hub_2024_keeps_its_hub_2024_numbers() -> None:
 def test_the_response_lists_sources_with_a_deprecated_year_that_prints_cleanly() -> None:
     response = _recalculate(None)  # the fixture's accepted Hub 2025
     options = response["ef_sources"]["options"]
-    assert options == [{"id": HUB25, "label": NAMES[HUB25], "edition": "2025"}]  # never "": the client prints (edition)
+    assert options[0] == {"id": HUB25, "label": NAMES[HUB25], "edition": "2025"}  # never "": the client prints (edition)
+    assert [o["id"] for o in options] == [HUB25, HUB24, CFR]  # PRO-162: and what a stationary line can be moved to
     assert all(o["edition"] for o in options)
 
 

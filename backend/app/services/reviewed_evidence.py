@@ -711,7 +711,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
 
         exact = [f for f in facilities if same(f.get("name")) == same(name)]
         if len(exact) == 1:
-            return FacilityPlacement(exact[0], "Facility name in Setup", by="facility_name",
+            return FacilityPlacement(exact[0], "Facility name in Methodology review", by="facility_name",
                                      reason=name_matches_sentence("Facility name", exact[0].get("name")))
         return FacilityPlacement()
     found, ambiguous = match_facility_state(name, address, facilities, company)
@@ -763,7 +763,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                          f"address matches {found.get('name')}. Choose the facility.",
                     candidates=(found, named), conflict=True)
         return FacilityPlacement(
-            found, "Facility name in Setup" if by_name else "Service address in Setup",
+            found, "Facility name in Methodology review" if by_name else "Service address in Methodology review",
             by="facility_name" if by_name else "service_address",
             reason=name_matches_sentence("Facility name" if by_name else "Service address", found.get("name")))
     if ambiguous:
@@ -785,7 +785,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                                  reason=matches_sentence(by_number.kind, by_number.facility.get("name")))
     shown = " ".join(str(given[1]).split())
     return FacilityPlacement(note=f"{by_number.what} is listed on {by_number.facility.get('name')}, but this bill's "
-                                  f"{given[0]} ({shown}) is not in Setup. Choose the facility.")
+                                  f"{given[0]} ({shown}) is not in Methodology review. Choose the facility.")
 
 
 def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = False, conflict: bool = False,

@@ -519,7 +519,7 @@ export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
   no_vehicle_group: "not on a calculation line yet",
   fuel_shared_by_vehicle_groups: "not on a calculation line yet",
   facility_not_in_setup: "facility not in Methodology review",
-  identifier_on_several_facilities: "the account or meter number is listed on more than one listed facility",
+  identifier_on_several_facilities: "the account or meter number is on more than one listed facility",
   facility_ambiguous: "more than one listed facility matches the name or address",
   facility_suggested_not_confirmed: "Sustentra's AI suggested a facility and nobody has confirmed it",
   row_names_other_facility: "the whole document was placed on one facility, but the row names another",
@@ -533,7 +533,7 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
   const hints: Record<UncountedReason, string> = {
     not_on_a_line: `Place ${it} in Supporting documents.`,
     awaiting_reread: "Re-read in Supporting documents.",
-    no_calculation_line: "Answer the fuel or energy type question in Supporting documents.",
+    no_calculation_line: `Open ${it} from Supporting documents, correct ${one ? "its" : "their"} fuel, energy or refrigerant type, and accept ${it}.`,
     no_vehicle_group: `Place ${it} in Supporting documents.`,
     fuel_shared_by_vehicle_groups: `Place ${it} in Supporting documents.`,
     facility_not_in_setup: `Add ${it} in Methodology review.`,

@@ -33,6 +33,7 @@ FUEL, POWER = "CT-S1-FUELQTY", "CT-S2-ELEC"
 UNITS = {FUEL: ("therm", "Dth", "MMBtu", "kWh", "MWh", "GJ", "Btu", "ccf", "Mcf", "scf", "m3"), POWER: ("kWh", "MWh")}
 MONTHS = (1284.0, 9781.0, 43067.3)
 WAYS = ("accepted", "edited", "bulk", "read_again", "one_by_one", "one_record")
+SHARE_FOLLOWS = "the consolidated share follows the consolidation approach confirmed in Methodology review"
 SHOWN_ONLY = {"printed", "as_printed"}  # what the change adds beside the figures
 
 
@@ -77,6 +78,8 @@ def without_line_choices(value: dict[str, Any]) -> dict[str, Any]:
 
     if isinstance(value.get("choices"), list):
         value = {**value, "choices": [c for c in value["choices"] if c["id"] != "gwp_set"]}
+    if value.get("why_not") == SHARE_FOLLOWS:  # its words since 29 Dec: a share typed in Setup is no longer named
+        value = {**value, "why_not": f"{SHARE_FOLLOWS} (or the share typed in Setup when none is)"}
     if value.get("id") == "ef_source" and "options" in value:
         value = {**value, "options": [o if o["id"] == value["chosen"] else {
             **{k: v for k, v in o.items() if k not in ("code", "why_unavailable")}, "available": False,
