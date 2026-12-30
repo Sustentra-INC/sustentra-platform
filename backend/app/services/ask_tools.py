@@ -1204,9 +1204,10 @@ BASIS_REFUSAL = "Location-based and market-based figures can only be compared (d
 ZERO_REFUSAL = "A share of zero or of a negative figure cannot be worked out."
 PART_REFUSAL = "The first figure is not a part of the second, so it has no share of it."
 OVERLAP_REFUSAL = "These overlap (the same figure, or a total and one of its parts), so adding them counts twice."
-# the sentences of its own that a "no data" reply may repeat: nothing in them comes from a document
-OWN_SENTENCES = (SUMMARY_REFUSAL, UNCOUNTED_REFUSAL, FLAGGED_REFUSAL, MEASURE_REFUSAL, SIDE_REFUSAL, BASIS_REFUSAL,
-                 ZERO_REFUSAL, PART_REFUSAL, OVERLAP_REFUSAL)
+# the sentences of its own that a "no data" reply may repeat: nothing in them comes from a document. The two newer
+# refusals (uncounted, flagged) are left out until their wording is approved for the screen.
+OWN_SENTENCES = (SUMMARY_REFUSAL, MEASURE_REFUSAL, SIDE_REFUSAL, BASIS_REFUSAL, ZERO_REFUSAL, PART_REFUSAL,
+                 OVERLAP_REFUSAL)
 
 
 def _refusal(operation: str, figures: list[Figure]) -> str | None:
