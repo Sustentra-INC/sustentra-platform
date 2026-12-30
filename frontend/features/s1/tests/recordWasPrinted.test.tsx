@@ -22,15 +22,15 @@ const pair = { number: "1", unit: "therms", numberLocation: null, unitLocation: 
 const FORM = { dateKind: "period", start: "", end: "", date: "", quantity: pair, second: null, secondInMain: false, description: "", reference: [],
   others: [{ id: "other-heat_content", type: "heat_content", label: "Heat content (HHV)", value: "", number: "1", unit: "" }] } as unknown as RecordForm;
 
-interface Edit { name: string; raw: string; stored: string | number; unit: string | null; to: string; toUnit?: string; printedUnit?: string; converted?: boolean }
+interface Edit { name: string; raw: string; stored: string | number; unit: string | null; to: string; toUnit?: string; printedUnit?: string; converted?: boolean; accepted?: boolean }
 
 function was(...edits: Edit[]): string[] {
-  const fields = edits.map(({ name, raw, stored, unit, to, toUnit, printedUnit, converted = true }) => {
+  const fields = edits.map(({ name, raw, stored, unit, to, toUnit, printedUnit, converted = true, accepted = false }) => {
     const candidate = { candidate_id: `candidate::E::D::${name}`, evidence_id: "E", document_id: "D", field_name: name, display_label: name,
       raw_value: raw, normalized_value: stored, unit, validation_flags: converted ? ["unit_converted"] : [] } as BackendExtractionCandidateLike;
     return { documentId: "D", canonicalTypeId: "CT-S1-FUELQTY", fieldKey: `candidate:${candidate.candidate_id}`, reviewToken: encodeReviewCandidateToken(candidate),
       fieldLabel: name, value: String(stored), unit, ...(printedUnit ? { printedUnit } : {}), valueProperties: [], fieldState: "populated", snippet: null,
-      reviewStatus: "corrected", correctedValue: to, correctedUnit: toUnit ?? null, valueOrigin: "extracted", recordIndex: null } as unknown as ExtractedField;
+      reviewStatus: accepted ? "accepted" : "corrected", correctedValue: accepted ? null : to, correctedUnit: toUnit ?? null, valueOrigin: "extracted", recordIndex: null } as unknown as ExtractedField;
   });
   const readings = reviewValuesFromFields(fields, []);
   render(
@@ -64,7 +64,10 @@ describe("was, under an edited value", () => {
   });
 
   it("says the printed unit when the same number is put in the unit it is stored in", () => {
-    expect(was(quantity("2468", "MMBtu"), unitWord("MMBtu"))).toEqual(["was 2,468", "was therms"]);
+    expect(was(quantity("2468", "MMBtu"), unitWord("MMBtu"))).toEqual(["was therms"]);
+    // as Accept saves it: the unit equals the stored one, so it is accepted and only the number is edited
+    expect(was(quantity("2468", "MMBtu"), { ...unitWord("MMBtu"), accepted: true })).toEqual(["was therms"]);
+    expect(was(quantity("2468", "CCF"), unitWord("CCF"))).toEqual(["was therms"]);
     expect(was(unitWord("MMBtu"))).toEqual(["was therms"]);
   });
 

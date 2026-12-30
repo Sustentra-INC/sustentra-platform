@@ -95,8 +95,9 @@ function wasOf(v: ReviewValue, units: RecordFields["units"], readings: ReviewVal
       (!v.unit || (read.unit ? sameUnit(v.unit, read.unit, units, kind) : kind === "quantity"))
   );
   if (same) return null;
-  // A heat content is one value with its unit: where only the unit was changed, the unit is what it was.
-  return kind === "heat_content" && printed.unit && sameNumber(toNumber(v.value), toNumber(printed.value)) ? printed.unit : printed.value;
+  // Where only the unit was changed, the unit is what it was. Said of the number: Accept saves a unit that equals the
+  // stored one as accepted, not edited, so the unit itself has no "was".
+  return printed.unit && sameNumber(toNumber(v.value), toNumber(printed.value)) ? printed.unit : printed.value;
 }
 
 const onSeveral = (v: ReviewValue, readings: ReviewValue[]) => (indexOf(readings).records.get(v.methodologyFieldId ?? "") ?? 0) > 1;
