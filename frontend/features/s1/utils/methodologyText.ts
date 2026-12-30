@@ -1,5 +1,9 @@
 import type { CatalogField, MethodologyValue } from "../api/methodologyReview";
 
+/** A label without what may differ between two writings of it: case, spaces, hyphens, brackets and one final full
+ * stop. Any other mark (?, *, <, %) says something, so it stays. */
+const bare = (text: string) => text.toLowerCase().replace(/[\s\-\u2010\u2011()[\]{}]+/g, "").replace(/\.$/, "");
+
 export function valueText(value: MethodologyValue | undefined): string {
   if (value === null || value === undefined || value === "") return "";
   if (Array.isArray(value)) {
@@ -10,7 +14,7 @@ export function valueText(value: MethodologyValue | undefined): string {
           v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.source_type === "string"
             ? `${v.source_type}: ${valueText(v.method as MethodologyValue)}`
             : v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.option === "string"
-              ? `${v.option}${v.wording ? ` (${valueText(v.wording as MethodologyValue)})` : ""}`
+              ? optionText(v.option, valueText(v.wording as MethodologyValue))
               : valueText(v as MethodologyValue)
         )
         .join("; ");
@@ -45,6 +49,12 @@ export function valueText(value: MethodologyValue | undefined): string {
       .join(" · ");
   }
   return String(value);
+}
+
+
+/** An option with the company's wording beside it; wording that only repeats the option's own words is left off. */
+function optionText(option: string, wording: string): string {
+  return wording && bare(wording) !== bare(option) ? `${option} (${wording})` : option;
 }
 
 

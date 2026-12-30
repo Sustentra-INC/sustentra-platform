@@ -6,7 +6,7 @@ export const HALT_REASONS = {
   scanLimitReached: "Not read: this month's AI and scan limit is reached. It can be read later.",
   scanLimitUnchecked: "Not read: the scan limit could not be checked. It will be retried.",
   passwordProtected: "Password-protected: ask the client for a copy without a password.",
-  noTemplate: "No extraction template exists for this document type.",
+  noTemplate: "No values could be read from this document type yet.",
   typeUnknown: "We couldn't tell what kind of document this is. Choose its type in Supporting documents.",
   multiFacility: "Multi-facility document · splitting is not supported in V1.",
   pipeline: "Processing failed. Retry available.",
