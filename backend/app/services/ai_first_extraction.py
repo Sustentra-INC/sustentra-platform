@@ -1888,18 +1888,13 @@ _USAGE_WORDS = re.compile(r"\b(?:billed usage|usage|consumption|used)\b")
 _ENERGY_WORDS = re.compile(rf"\b(?:{_UNIT_WORD}|electric(?:ity)?|energy|natural gas|gas|steam|chilled water|hot water|"
                            r"propane|diesel)\b")
 def _printed_as_table_total(value: Value, printed: Sequence[str]) -> bool:
-    """A line prints this figure with nothing else beside it, or with a total's label."""
+    """Every line that prints this figure has nothing else beside it, or a total's label."""
 
     decimal_comma = pn.document_convention(printed)
     figure = pn.read_number(str(value.raw), decimal_comma)
-    for line in printed:
-        for match in pn.TOKEN.finditer(line):
-            if figure is None or pn.read_number(match.group(0), decimal_comma) != figure:
-                continue
-            rest = f"{line[:match.start()]} {line[match.end():]}"
-            if not re.search(r"[^\W_]", rest) or is_sum_label(rest):
-                return True
-    return False
+    found = [f"{line[:match.start()]} {line[match.end():]}" for line in printed for match in pn.TOKEN.finditer(line)
+             if figure is not None and pn.read_number(match.group(0), decimal_comma) == figure]
+    return bool(found) and all(not re.search(r"[^\W_]", rest) or is_sum_label(rest) for rest in found)
 
 
 def _figure(ai: AiRecord | None, spec: TypeSpec) -> str:
@@ -2050,7 +2045,7 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
         mine = {name for name in names if _code(name) == where} if where else set()
         figure = ai.values["activity_quantity"]
         total = adds_up and len(same) >= 2 and (
-            _printed_as_table_total(figure, printed) if undated else
+            not where and _printed_as_table_total(figure, printed) if undated else
             _printed_as_total(figure, sorted(mine), sorted(names - mine), printed))
         if total and not _decided(position, rows, rules, spec, standing):
             totals.add(position)

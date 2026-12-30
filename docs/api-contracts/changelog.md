@@ -2,9 +2,10 @@
 
 ## A table's own total row is never usage (29 Dec 2026, PRO-137)
 
-- A usage table's last row labelled "Sum" counted as one more month (21,727 therms read as 43,454). A row that adds up the rows above it is now left out when it is labelled as a total (sum, total, annual, yearly, grand, overall, combined, cumulative, 12-month) or has no date, meter or word of its own. A row with its own date or meter is usage, whatever it adds up to.
-- A row with no date or meter but some other word is kept and flagged `possible_summary_or_continuation` ("possible summary line").
-- Sustentra's AI: a record it alone read with no period, equal to the sum of every dated record, whose line is bare or labelled as a total, is left out as the document's printed total.
+- A usage table's last row labelled "Sum" counted as one more month (21,727 therms read as 43,454). Two kinds of row are now left out: one that adds up two or more rows above it and holds only a total label (its first words, not repeated down its column) and figures; and, as before, a last row with no date, meter or word at all.
+- A row naming its own meter, site, class or anything else is never left out. Words like "Annual" or "Combined" under a column of names are not taken for a total. A row that still looks like a total is kept and flagged `possible_summary_or_continuation` ("possible summary line").
+- Sustentra's AI: a record it alone read with no period and no site, equal to the sum of every dated record, whose every line is bare or labelled as a total, is left out as the document's printed total.
+- `waiting_from_total` leaves out rows rejected before the Accept or since.
 - No new route, field or screen text. Records already read keep the row until the document is read again.
 
 ## Rows a usage table missed are read, flagged, and count only once accepted by hand (28 Dec 2026, PRO-137)

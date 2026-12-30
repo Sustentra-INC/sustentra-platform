@@ -31,9 +31,10 @@ def _read(tmp_path: Path, rows: list[list[str]], kind: str = "csv") -> tuple[lis
         pdf = pymupdf.open()
         page = pdf.new_page()
         page.insert_text((72, 60), "Natural gas usage", fontsize=14)
+        wide = min(130, 520 // len(rows[0]))
         for y, row in enumerate(rows):
             for x, cell in enumerate(row):
-                box = pymupdf.Rect(72 + 130 * x, 90 + 20 * y, 202 + 130 * x, 110 + 20 * y)
+                box = pymupdf.Rect(40 + wide * x, 90 + 20 * y, 40 + wide * (x + 1), 110 + 20 * y)
                 page.draw_rect(box)
                 if cell:
                     page.insert_text((box.x0 + 4, box.y0 + 14), cell, fontsize=10)
@@ -55,7 +56,15 @@ def test_a_table_s_own_total_is_no_month(tmp_path: Path, kind: str, label: str) 
 
 
 def test_a_total_dated_over_the_whole_year_is_no_month(tmp_path: Path) -> None:
-    assert sum(_read(tmp_path, [*DATED, ["2025-01-01", "2025-12-28", "21727", "Sum"]])[0]) == 21727
+    rows = [["Meter", *DATED[0]], *[["G-100", *row] for row in DATED[1:]],
+            ["12-month total", "2025-01-01", "2025-12-28", "21727"]]
+    assert sum(_read(tmp_path, rows)[0]) == 21727
+
+
+def test_a_total_word_after_the_figure_leaves_the_row_in_and_says_so(tmp_path: Path) -> None:
+    figures, flags = _read(tmp_path, [*DATED, ["2025-01-01", "2025-12-28", "21727", "Sum"]])
+    assert sum(figures) == 2 * 21727
+    assert SUMMARY in flags
 
 
 def test_a_meter_s_subtotal_and_the_grand_total_are_no_readings(tmp_path: Path) -> None:
@@ -101,3 +110,57 @@ def test_a_total_row_with_one_date_of_its_own_is_kept_and_says_so(tmp_path: Path
     figures, flags = _read(tmp_path, rows)
     assert figures == [100, 110, 210]
     assert SUMMARY in flags
+
+
+METERS = ["Meter", "Start date", "End date", "Usage (therms)", "Rate class"]
+
+
+def _meters(*rows: tuple[str, int, str], start: str = "2025-01-01", end: str = "2025-12-31") -> list[list[str]]:
+    return [METERS, *[[meter, start, end, str(v), word] for meter, v, word in rows]]
+
+
+# Rows with their own meter or site are usage, whatever word sits elsewhere on them (review of bc6f379b).
+@pytest.mark.parametrize("kind", ["csv", "xlsx", "pdf"])
+@pytest.mark.parametrize("rows", [
+    _meters(("G-100", 5000, "Annual"), ("G-200", 7000, "Annual"), ("G-300", 12000, "Annual")),
+    _meters(("G-100", 500, "Combined"), ("G-200", 500, "Combined"), end="2025-01-31"),
+    _meters(("G-100", 500, "Total gas"), ("G-200", 300, "Total gas"), ("G-300", 800, "Total gas"), end="2025-01-31"),
+    [["Site", "Period", "Therms"], ["North Plant", "Annual", "500"], ["South Plant", "Annual", "700"],
+     ["East Plant", "Annual", "1200"]],
+    [["Site", "Period", "Therms"], ["North Plant", "Annual 2025", "1200"], ["South Plant", "Annual 2025", "1200"]],
+    [["Site", "Usage type", "Therms"], ["North Plant", "Total", "500"], ["South Plant", "Total", "500"]],
+    [["Site", "Therms"], ["North Plant", "50"], ["Combined", "50"]],
+    [["Site", "Start date", "End date", "Usage (therms)", "Frequency"],
+     ["North Plant", "2025-01-01", "2025-12-31", "300", "Annual"],
+     ["South Plant", "2025-01-01", "2025-12-31", "600", "Annual"],
+     ["East Plant", "2025-01-01", "2025-12-31", "900", "Annual"]],
+])
+def test_a_row_with_its_own_meter_or_site_is_never_left_out(tmp_path: Path, kind: str, rows: list[list[str]]) -> None:
+    if kind == "pdf" and len(rows[0]) == 2:
+        pytest.skip("a two-column PDF table this small is not read at all, on staging either")
+    at = rows[0].index("Usage (therms)" if "Usage (therms)" in rows[0] else "Therms")
+    assert _read(tmp_path, rows, kind)[0] == [float(row[at]) for row in rows[1:]]
+
+
+@pytest.mark.parametrize("kind", ["csv", "xlsx", "pdf"])
+@pytest.mark.parametrize("label", ["", "Sum"])
+def test_a_total_that_looks_like_a_year_is_no_month(tmp_path: Path, kind: str, label: str) -> None:
+    rows = [*DATED[:3], ["2025-01-01", "2025-01-28", "1010"], ["2025-02-01", "2025-02-28", "1020"]]
+    rows = [rows[0], *rows[3:], [label, "", "2030"]]
+    assert _read(tmp_path, rows, kind)[0] == [1010, 1020]
+
+
+def test_one_row_above_is_not_enough_to_leave_a_row_out(tmp_path: Path) -> None:
+    figures, flags = _read(tmp_path, [*DATED[:2], ["Sum", "", "3012"]])
+    assert figures == [3012, 3012]
+    assert SUMMARY in flags
+
+
+@pytest.mark.parametrize("rows", [
+    [["Site", *DATED[0]], ["North Plant", "2025-01-01", "2025-12-31", "50"],
+     ["South Plant", "2025-01-01", "2025-12-31", "50"], ["Combined", "2025-01-01", "2025-12-31", "100"]],
+    [["Rate class", *DATED[0]], ["GS-2", "2025-01-01", "2025-12-31", "50"],
+     ["Annual", "2025-01-01", "2025-12-31", "50"], ["Combined", "2025-01-01", "2025-12-31", "100"]],
+])
+def test_a_site_or_class_called_combined_is_not_left_out(tmp_path: Path, rows: list[list[str]]) -> None:
+    assert _read(tmp_path, rows)[0] == [50, 50, 100]

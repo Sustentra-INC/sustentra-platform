@@ -155,6 +155,10 @@ _SUM_ROW_FILLER = re.compile(
     r"apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.IGNORECASE)
 
 
+_SUM_SURE_RE = re.compile(r"\b(?:sum|(?:sub-?\s?)?totals?|grand)\b|^\s*\u03a3", re.IGNORECASE)
+_FIGURE_RE = re.compile(r"[$\u20ac\u00a3]?\s*\(?-?\s*\d[\d,.\s]*\)?\s*%?")  # a cell that is only a number or an amount
+
+
 def is_sum_label(text: str) -> bool:
     """Whether a cell says only that its row is a total ("Sum", "Annual usage", "2025 Total (therms)")."""
 
@@ -4805,47 +4809,73 @@ class StationaryCombustionExtractor:
         return records
 
     def _without_adding_rows(self, records: list[UsageRecord]) -> list[UsageRecord]:
-        """``records`` without the rows that add up the rows above them: a table's own total is never usage, whatever it
-        is called. The sum alone never decides: the row must also be labelled as a total, or have no date, meter or word
-        of its own. A row with a date or meter is usage (100 and 100; 50, 50, 100). One that only has some other word is
-        kept and flagged as a possible summary line. The sum is of the rows since the last total (a meter's subtotal)
-        or of every row (a grand total)."""
+        """``records`` without the rows that are a table's own total. A dropped row is not seen again, so only two are
+        left out: one that adds up two or more rows above it and is nothing but a total label and figures (its label
+        first, and not a word its column repeats), and a last row with no date, meter or word at all. Any row naming its
+        own meter, site or anything else stays; one that still looks like a total is flagged. The sum is of the rows
+        since the last total (a meter's subtotal) or of every row (a grand total)."""
 
         kept: list[UsageRecord] = []
         since = 0
         for record in records:
             number, row = record_number(record), record.quantity.row
-            texts = [t for c in (row.cells if row is not None else ()) if (t := c.text.strip())]
-            label = any(is_sum_label(t) for t in texts)
-            above = None
+            above: list[UsageRecord] | None = None
             for part in (kept[since:], kept):
                 figures = [p[0] for r in part if (p := record_number(r)) is not None]
-                if (number is not None and len(figures) == len(part) >= (1 if label else 2)
-                        and (summed := math.fsum(figures)) > 0
+                if (number is not None and figures and len(figures) == len(part) and (summed := math.fsum(figures)) > 0
                         and abs(number[0] - summed) <= SUMMARY_TOLERANCE * summed):
                     above = part
-                    break
+                    if len(part) > 1:
+                        break
             if above is not None and row is not None:
-                dated = bool(record.start or record.end) or any(
-                    parse_date(t) is not None or _whole_month(t) or self._MONTH_LABEL.match(t)
-                    or self._MONTH_SHORT_YEAR.match(t) or self._QUARTER_LABEL.match(t) for t in texts)
-                others_named = all(r.start is not None or r.hint for r in above)
-                if label:
-                    total = not dated or self._period_covers(record, above)
-                    record.may_be_summary = not total  # "Total" on a row with a date of its own: kept, and said
-                else:
-                    total = (not dated and not record.hint and others_named
-                             and all(parse_number(t) is not None for t in texts))
-                    if (not total and not dated and others_named
-                            and (not record.hint or _SUM_ROW_LABEL.search(record.hint))):
-                        record.may_be_summary = True
+                quantity = {id(c) for c in record.quantity.cells}  # "2030" there is a figure, not a year
+                others = [c for c in row.cells if id(c) not in quantity and c.text.strip()]
+                words = [c for c in others if not self._repeats_above(c, kept)]
+                label = bool(others) and others[0] in words and is_sum_label(others[0].text.strip())
+                # "Combined" or "Annual" under a column of names may be a site: only "total" or "sum" is sure there.
+                label = label and (bool(_SUM_SURE_RE.search(others[0].text)) or not self._names_above(others[0], kept))
+                dates = [c for c in others if self._says_a_date(c.text.strip())]
+                dated = bool(record.start or record.end or dates)
+                named = [c for c in others[1 if label else 0:]
+                         if c not in dates and not _FIGURE_RE.fullmatch(c.text.strip())
+                         and not self._canonical_unit(c.text.strip())]
+                several = len(above) > 1
+                nameless = several and not dated and not record.hint and all(r.start is not None or r.hint for r in above)
+                total = several and label and not named and (not dated or self._period_covers(record, above))
+                total = total or (nameless and record is records[-1] and len(records) >= 3
+                                  and all(parse_number(c.text) is not None for c in row.cells if c.text.strip()))
                 if total:
                     since = len(kept)
                     if kept:  # blank rows beside it stay in the table
                         kept[-1].blank_after = (*kept[-1].blank_after, *record.blank_before, *record.blank_after)
                     continue
+                record.may_be_summary = nameless or any(_SUM_ROW_LABEL.search(c.text) for c in words)
             kept.append(record)
         return kept
+
+    def _repeats_above(self, cell: Cell, above: Sequence[UsageRecord]) -> bool:
+        """Whether a row above says the same in this column: a category or a rate class then, not this row's label."""
+
+        said = _norm(cell.text).strip()
+        return any(_norm(c.text).strip() == said and self._one_above_other(c, cell)
+                   for r in above if not r.may_be_summary and r.quantity.row is not None for c in r.quantity.row.cells)
+
+    def _names_above(self, cell: Cell, above: Sequence[UsageRecord]) -> bool:
+        """Whether the rows above hold words other than dates in this column."""
+
+        return any(self._one_above_other(c, cell) and re.search(r"[^\W\d_]", c.text) and not self._says_a_date(c.text.strip())
+                   for r in above if r.quantity.row is not None for c in r.quantity.row.cells)
+
+    def _one_above_other(self, a: Cell, b: Cell) -> bool:
+        """A cell of a page has no column number: it shares a column when it sits above or below the other."""
+
+        if a.box and b.box:
+            return bool(a.left < b.right and b.left < a.right)
+        return self._column_of(a) == self._column_of(b)
+
+    def _says_a_date(self, text: str) -> bool:
+        return bool(parse_date(text) is not None or _whole_month(text) or self._MONTH_LABEL.match(text)
+                    or self._MONTH_SHORT_YEAR.match(text) or self._QUARTER_LABEL.match(text))
 
     @staticmethod
     def _period_covers(record: UsageRecord, above: Sequence[UsageRecord]) -> bool:

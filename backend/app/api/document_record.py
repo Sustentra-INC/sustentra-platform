@@ -619,7 +619,8 @@ def _other_records(loaded: Loaded) -> list[int]:
 
 def _waiting_from_total(loaded: Loaded) -> list[int]:
     """Of the records the reader's second reading found that still wait, those the latest Accept of a total counted: the
-    read it was made on had them as ordinary rows. The screen says so, as the record's figure is lower without them."""
+    read it was made on had them as ordinary rows, and nobody had rejected them. A row rejected since is not waiting.
+    The screen says so, as the record's figure is lower without them."""
 
     waiting = loaded.every_record - {i.get("record_index") for i in loaded.items}
     accepted = [at for d in loaded.decisions if d.get(dt.DOCUMENT_TOTAL) and d.get("decision") != "retracted"
@@ -639,6 +640,9 @@ def _waiting_from_total(loaded: Loaded) -> list[int]:
 
     before = [i for i in (read or {}).get("items") or [] if isinstance(i, dict)]
     added = {i.get("record_index") for i in before if ADDED_ROW in (i.get("validation_flags") or [])}
+    then = [d for d in loaded.decisions if (at := when(d.get("reviewed_at"))) is None or at <= made]
+    added |= rec.counting_quantities(loaded.canonical, before, then)[1]  # rejected before it: in no total
+    waiting -= rec.counting_quantities(loaded.canonical, loaded.latest.get("items") or [], loaded.decisions)[1]
     had = Counter(row for index, row in rows(before).items() if index not in added)
     now = rows(loaded.latest.get("items") or [])
     out = []

@@ -242,3 +242,29 @@ def test_a_total_after_a_blank_month_is_not_said_to_be_waiting(tmp_path: Path, m
                   if i["field_name"] == "activity_quantity" and i["normalized_value"] is not None) == [101, 102, 104]
     page = _page(monkeypatch, items)
     assert page.show()["waiting_from_total"] == []
+
+
+@pytest.mark.parametrize("before_accept", [True, False])
+def test_a_rejected_row_is_not_said_to_be_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  before_accept: bool) -> None:
+    rows = [("2025-01-01", "2025-01-28", "1010"), ("2025-02-01", "2025-02-28", "1020"), ("2024-03-01", "2024-03-28", ""),
+            ("2024-04-01", "2024-04-28", "1040"), ("2024-05-01", "2024-05-28", "1050")]
+    text = "Start date,End date,Usage (therms)\n" + "".join(",".join(row) + "\n" for row in rows)
+    by_ai, by_rules = _read(tmp_path, text, rows, "all"), _read(tmp_path, text, rows, "fails")
+    page = _page(monkeypatch, by_ai)
+
+    def reject(value: int) -> None:
+        item = next(i for i in page.store.results[DOC][-1]["items"]
+                    if i["field_name"] == "activity_quantity" and i["normalized_value"] == value)
+        assert page.decide(item, "rejected", None, None)[0] == 200
+
+    if before_accept:
+        reject(104)
+    assert page.accept()[0] == 200
+    _store(page, by_rules)
+    page.store.results[DOC][-1]["created_at"] = datetime.now(timezone.utc).isoformat()
+    assert page.undo()[0] == 200
+    if not before_accept:
+        reject(104)
+    said = {i["record_index"]: i["normalized_value"] for i in by_rules if i["field_name"] == "activity_quantity"}
+    assert [said[n] for n in page.show()["waiting_from_total"]] == [105]
