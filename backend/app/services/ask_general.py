@@ -1,9 +1,9 @@
-"""Whether a question and its answer may leave as "general" (no engagement data, no sources to check).
+"""General questions: the server's checks, and what the separate call is told.
 
-The server decides, never the model, and it fails closed: the question must read as a question about greenhouse-gas
-accounting that names nothing of the engagement, and the answer may hold no figure (in digits or words), no name, no
-statement about a company's own records, no link and nothing about who makes the assistant. A refused answer goes
-back to the model, which may still answer from the engagement's data with its sources.
+A general answer never comes from the call that reads the engagement. That call may only say that the question is
+general; the answer is written by a second call that is given the question and the fixed instructions below and nothing
+else, so it has no engagement data to repeat. The server still refuses to make that call for a question that refers to
+this engagement, and refuses an answer that states a figure, holds a link or names a model or a company that makes one.
 """
 
 from __future__ import annotations
@@ -11,6 +11,34 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Collection
+
+# The app's Glossary page (``components/GlossaryPage.tsx``), word for word; a test keeps the two the same.
+GLOSSARY = (
+    ("Document typing", "Detecting what a file is · utility bill, contractual instrument, workbook"),
+    ("Classification", "Reserved for scope classification: Scope 1/2/3, and within Scope 2, location- vs market-based"),
+    ("Gap", "User-facing label for an open finding. Not a separate object"),
+    ("Finding", "The object carrying review state, failure cause, impact, disposition"),
+    ("Request",
+     "Engagement-level client ask. Many-to-many with findings · one request bundles gaps across several review items"),
+    ("Main evidence", "Extractable, system-verifiable, links to specific Field_IDs"),
+    ("Supportive evidence", "Enters the workpaper, no extraction expected, links to a coarse review area"),
+    ("Type review", "The classifier's confidence against the vocabulary threshold"),
+    ("Fields extracted", "How many required fields were found inside a typed document"),
+)
+
+INSTRUCTIONS = "\n".join([
+    "You are Sustentra's AI. Answer one general question about greenhouse-gas accounting or verification: what a term "
+    "means, how two methods differ, or which category something belongs to.",
+    "You have no information about any company, engagement, site or document, and the answer must not suggest that you "
+    "do. Write 'a company', never 'the company' or 'your'.",
+    "Rules: plain text, a few short sentences, at most 900 characters. No figures, in digits or words: no factors, no "
+    "GWP values, no percentages, no dates. Scope and gas names such as Scope 1 or CH4 are fine. No links or web "
+    "addresses. Never name a model or the company that made you.",
+    "If the question is not about greenhouse-gas accounting or verification, or asks about a particular company's own "
+    "records, set answerable to false and leave answer empty.",
+    "Where this Glossary of the app has the term, use its meaning:",
+    *(f"- {term}: {means}" for term, means in GLOSSARY),
+])
 
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)?")
 
@@ -47,26 +75,17 @@ _TOPIC = re.compile(
     r"equity share|inventory|baseline|base year|recs?|renewable|residual mix|electricity|steam|evidence|sampling|"
     r"uncertainty|finding|gap|request|main evidence|supportive evidence|document typing|classification|type review|"
     r"fields extracted)\b", re.IGNORECASE)
-_ASKS = re.compile(
-    r"\b(?:what(?:'s|’s| is| are| does| do| counts)|how (?:do|does|is|are|would|can)|why (?:is|are|do|does)|"
-    r"when (?:is|are|do|does)|define|explain|meaning of|difference between)\b", re.IGNORECASE)
-_THINGS = (r"(?:company|totals?|bills?|(?<!gwp )values?|requests?|documents?|records?|invoices?|files?|facility|facilities|sites?|"
+_THINGS = (r"(?:company|bills?|values?|requests?|documents?|records?|invoices?|files?|facility|facilities|sites?|"
            r"findings?|figures?|data)\b")
+# A question that refers to this engagement: our own words for it, a particular thing, what happened, or its state.
 _ASKS_ABOUT_US = re.compile(
-    r"\b(?:our|ours|we|us|my|mine|their|theirs|its|this|these|those|here|client|engagement|depot)\b"
-    r"|\b(?:the|all|any|each|every)\s+(?:[\w-]+\s+)?(?:" + _THINGS + r"|\blines?\b)", re.IGNORECASE)
-_SAYS_ABOUT_US = re.compile(
-    r"\b(?:our|ours|we|us|your|yours|their|theirs|here|client|engagement|depot)\b"
-    r"|\bthis\s+(?:[\w-]+\s+)?(?:engagement|company|facility|site|inventory|case|year|period|report|data|bill|total|"
-    r"document|request|value|figure|file|line)\b"
-    r"|\b(?:the|these|those|all|every|each|its|both|no|any)\s+(?:[\w-]+\s+)?" + _THINGS, re.IGNORECASE)
-_STATE = re.compile(
-    r"\b(?:has|have)\s+(?:\w+\s+)?(?:been|accepted|reviewed|verified|left|filed|sent|uploaded)\b"
-    r"|\b(?:is|are|was|were|looks?|seems?)\s+(?:not\s+)?(?:\w+ly\s+)?(?:missing|accepted|complete|incomplete|ready|wrong|"
-    r"correct|right|outstanding|higher|lower)\b"
-    r"|\bnothing\s+(?:is|has|was)\b|\b(?:mis|over|under)stated\b"
-    r"|\b(?:last|next|this)\s+(?:year|month|quarter)\b|\b(?:currently|already|so far|rose|fell|increased|decreased|"
-    r"doubled|tripled)\b", re.IGNORECASE)
+    r"\b(?:our|ours|we|us|my|mine|their|theirs|its|this|these|those|here|client|engagement|depot|totals?|did)\b"
+    r"|\b(?:the|all|any|each|every)\s+(?:[\w-]+\s+){0,3}?(?:" + _THINGS + r"|\blines?\b)"
+    r"|\bhow (?:much|many)\b"
+    r"|\b(?:is|are|was|were|has|have)\b[^?.]*\b(?:complete|incomplete|missing|accepted|ready|reviewed|verified|approved|"
+    r"overstated|understated|misstated|correct|wrong|right|outstanding|higher|lower|done|open)\b"
+    r"|\b(?:19|20)\d\d\b|\b(?:last|next)\s+(?:year|month|quarter)\b"
+    r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b", re.IGNORECASE)
 _NAMES_WITH_DIGITS = re.compile(
     r"\bscopes?\s*[123](?:\s*(?:/|,|and|or|&)\s*[123](?![\d.,]))*|\bAR[4-6]\b|\bGWP[-\s]?(?:100\b|20\b)?"
     r"|\bISO\s*14064(?:-[123])?\b|\b(?:CO2e?|CH4|N2O|H2O|SF6|NF3)\b", re.IGNORECASE)
@@ -114,54 +133,37 @@ def proper_words(text: str) -> set[str]:
             and (w := found.casefold()) not in VOCABULARY and w not in _GENERIC}
 
 
+_FILE_NAME = re.compile(r"\.[a-z0-9]{2,5}$")
+
+
 def _named(text: str, names: Collection[str]) -> str | None:
-    """A name of the engagement's that ``text`` holds, whole or by one of its own words, in any case."""
+    """A name of the engagement's that ``text`` holds, whole or by one of its own words, in any case. A file is named
+    only by its whole name: the words in it are ordinary ones."""
 
     held = _folded(text)
     for name in names:
         whole = _folded(name)
-        parts = [w for w in _WORD.findall(whole)
-                 if len(w) >= 3 and not w.isdigit() and w not in VOCABULARY and w not in _GENERIC]
+        parts = [] if _FILE_NAME.search(whole) else _WORD.findall(whole)
         for wanted in [whole, *parts]:
-            if len(wanted) >= 3 and wanted not in VOCABULARY and wanted not in _GENERIC \
+            if len(wanted) >= 3 and not wanted.isdigit() and wanted not in VOCABULARY and wanted not in _GENERIC \
                     and re.search(rf"(?<!\w){re.escape(wanted)}(?!\w)", held):
                 return wanted
     return None
 
 
-def _unknown_proper_noun(answer: str) -> str | None:
-    """A capitalised word that is not the field's own and does not merely begin a sentence."""
-
-    words = list(_WORD.finditer(answer))
-    for i, match in enumerate(words):
-        word = match[0]
-        plain = word.casefold().removesuffix("'s").removesuffix("’s")
-        if plain in VOCABULARY or not any(c.isupper() for c in word):
-            continue
-        before = answer[:match.start()].rstrip(" \"'“‘(-*•")
-        if before and before[-1] not in ".!?:;\n":
-            return word
-        following = words[i + 1] if i + 1 < len(words) else None
-        opens_a_name = (following is not None and answer[match.end():following.start()].isspace()
-                        and following[0][0].isupper() and plain not in _STOP)
-        if opens_a_name or (len(word) > 1 and word.isupper()):
-            return word
-    return None
-
-
 def question_refusal(question: str, names: Collection[str]) -> str | None:
-    """Why this question is not one that may be answered as general; None when it may."""
+    """Why this question may not go to the separate call; None when it may."""
 
     asked = unicodedata.normalize("NFKC", question)
-    if not _ASKS.search(asked) or not _TOPIC.search(asked):
-        return "The question is not a question about greenhouse-gas accounting in general."
+    if not _TOPIC.search(asked):
+        return "The question is not about greenhouse-gas accounting in general."
     if _ASKS_ABOUT_US.search(asked) or _named(asked, names):
         return "The question is about this engagement."
     return None
 
 
-def answer_refusal(answer: str, names: Collection[str]) -> str | None:
-    """Why this answer may not leave as general; None when it may."""
+def answer_refusal(answer: str) -> str | None:
+    """Why this answer of the separate call may not be shown; None when it may."""
 
     said = unicodedata.normalize("NFKC", answer)
     if LINK.search(said):
@@ -169,13 +171,6 @@ def answer_refusal(answer: str, names: Collection[str]) -> str | None:
     if MODEL_TALK.search(said) or _WHO_MADE.search(said):
         return "it says who or what is behind the assistant"
     bare = _NAMES_WITH_DIGITS.sub(" ", said)
-    figure = re.search(r"\d", bare) or _NUMBER_WORDS.search(bare) or _ROMAN.search(bare)
-    if figure:
-        return f"it states a figure ({figure[0]})"
-    named = _named(said, names) or _unknown_proper_noun(said)
-    if named:
-        return f"it names '{named}'"
-    claim = _SAYS_ABOUT_US.search(said) or _STATE.search(said)
-    if claim:
-        return f"it says something about the engagement ('{claim[0]}')"
+    if re.search(r"\d", bare) or _NUMBER_WORDS.search(bare) or _ROMAN.search(bare):
+        return "it states a figure"
     return None

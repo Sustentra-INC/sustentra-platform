@@ -34,6 +34,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from backend.app.services import ask_general
+from backend.app.services.ask_general import INSTRUCTIONS as GENERAL_INSTRUCTIONS
 
 FEATURE = "ask_sustentra"
 EVENT = "assistant_question"
@@ -184,6 +185,13 @@ class Step(_Strict):
         return out
 
 
+class GeneralReply(_Strict):
+    """The separate call's reply to a general question: it is given the question and nothing about the engagement."""
+
+    answerable: bool
+    answer: str
+
+
 # --- refs ----------------------------------------------------------------------------------------------------
 
 @dataclass
@@ -243,6 +251,9 @@ class Figure:
     basis: str = ""  # "location" | "market" | ""
     covers: frozenset[tuple[str, ...]] = frozenset()  # what of the inventory or of the bills the figure holds
     pending: frozenset[str] = frozenset()  # the values in it that are not accepted yet
+    standing: str = "counted"  # of a record's value: "counted" | "not_counted" | "summary" | "unknown"
+    records: frozenset[str] = frozenset()  # the record keys behind it
+    duplicates: frozenset[str] = frozenset()  # the records the quality check flags against those
 
 
 @dataclass
@@ -499,11 +510,10 @@ def system_prompt() -> str:
         "not shown to you, say how many there are and how many you read.",
         "- Plain text only: no Markdown, so no asterisks for bold, no headings, no tables.",
         "- A general question about greenhouse-gas accounting or verification (what a term means, how two methods "
-        "differ) that asks nothing about this engagement: set general to true and answer shortly and plainly, with no "
-        "refs, no figures (not in words either), no factors and no GWP values, no name of a company, site, file or "
-        "supplier, and nothing about this engagement (write 'a company', never 'the company'). The server checks this "
-        "and refuses the answer otherwise. Use get_glossary first and its words where it has the term. If it needs this engagement's data or any figure, general is false. A "
-        "question on any other subject is declined (answerable false, general false).",
+        "differ, which scope something falls in) that asks nothing about this engagement: set general to true and leave "
+        "answer empty. The server has it answered separately, so do not answer it yourself. If it needs this "
+        "engagement's data, general is false. A question on any other subject is declined (answerable false, general "
+        "false).",
         "- Sums, differences and shares: ask calculate and state its result, citing its ref. Never work one out.",
         "- Look things up before answering anything about this engagement. Never answer from memory, and never invent "
         "a figure, a document, a facility, a request or a status. If the lookups do not answer the question, set "
@@ -611,30 +621,33 @@ def _wording_problems(answer: str) -> list[str]:
     return [f"Use plain words a reviewer knows, not '{found.group(0)}'."] if found else []
 
 
-async def _general_problems(step: Step, question: str, evidence: Evidence,
-                            own_names: Callable[[], Awaitable[set[str]]] | None) -> list[str]:
-    """A general answer has no source to check, so the server decides whether it is one (``ask_general``)."""
+async def _general_refusal(question: str, evidence: Evidence,
+                           own_names: Callable[[], Awaitable[set[str]]] | None) -> str | None:
+    """Why the question may not be answered as general; None when the separate call may be made."""
 
-    answer = clean_answer(step.answer)
-    if not answer:
-        return ["The answer is empty."]
     try:
         names = set(await own_names()) if own_names else set()
-    except Exception:  # noqa: BLE001 - names that cannot be read: no answer goes out unchecked
-        return ["A general answer cannot be checked now: set general to false and answer from lookups."]
+    except Exception:  # noqa: BLE001 - names that cannot be read: the question is not treated as general
+        return "A general question cannot be checked now."
     for value in evidence.excluded.values():
         names |= ask_general.proper_words(value)
-    why = ask_general.question_refusal(question, names)
-    if why is None and hides_digits(step.answer):
-        why = "its figures cannot be checked"
-    if why is None and (len(answer) > MAX_GENERAL or MARKER.findall(answer) or step.cited):
-        why = f"it is over {MAX_GENERAL} characters or cites a source"
-    if why is None:
-        why = ask_general.answer_refusal(answer, names)
-    if why is None:
-        return []
-    return [f"This cannot be a general answer: {why.rstrip('.')}. Set general to false and answer from lookups with their refs, "
-            "or answer in general words with no figure, no name and nothing about any company."]
+    return ask_general.question_refusal(question, names)
+
+
+async def _general_answer(question: str, isolated: Isolated | None) -> str | None:
+    """The separate call's answer to the question alone, or None when there is none to show."""
+
+    if isolated is None:
+        return None
+    try:
+        reply = await isolated(GENERAL_INSTRUCTIONS, question)
+    except (ModelFailed, BadReply, TimeoutError):
+        return None
+    answer = clean_answer(reply.answer)
+    if (not reply.answerable or not answer or len(answer) > MAX_GENERAL or MARKER.findall(answer)
+            or hides_digits(reply.answer) or ask_general.answer_refusal(answer)):
+        return None
+    return answer
 
 
 def _not_complete(answer: str, cited: Sequence[str], evidence: Evidence) -> str:
@@ -812,11 +825,13 @@ class Outcome:
 Asker = Callable[[str, str], Awaitable[Step]]  # (system, content) -> Step
 Looker = Callable[[ToolCall, Evidence], Awaitable[str]]  # runs a lookup, registers its refs, returns its JSON text
 Limiter = Callable[[], Awaitable[None]]  # raises LimitReached
+Isolated = Callable[[str, str], Awaitable[GeneralReply]]  # (instructions, the question): the general answer
 
 
 async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker, look: Looker, check_limit: Limiter,
               contacts: Contacts, category_ok: Callable[[str], bool], standing: Sequence[ToolCall] = (),
-              own_names: Callable[[], Awaitable[set[str]]] | None = None) -> Outcome:
+              own_names: Callable[[], Awaitable[set[str]]] | None = None,
+              ask_isolated: Isolated | None = None) -> Outcome:
     """The loop. Raises ``LimitReached`` before a call the limit forbids and ``ModelFailed`` when the model cannot be
     used; neither loses the calls already made (the route records each as it returns)."""
 
@@ -858,19 +873,23 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
             r in evidence.excluded for r in [*step.cited, *MARKER.findall(step.answer)])
         general = step.general and step.answerable
         valid: list[str]
-        if general:
-            valid, problems = [], await _general_problems(step, question, evidence, own_names)
+        if general:  # nothing this call wrote is shown: the answer comes from a call that sees only the question
+            why = await _general_refusal(question, evidence, own_names)
+            if why is None:
+                await check_limit()
+                calls += 1
+                answer = await _general_answer(question, ask_isolated)
+                return Outcome(status="general" if answer else "unverified",
+                               answer=f"{GENERAL_NOTE}\n\n{answer}" if answer else UNVERIFIED, tools_used=used,
+                               model_calls=calls, tool_calls=len(done) - len(standing))
+            valid, problems = [], [f"{why} Set general to false and answer from lookups with their refs."]
         else:
             valid, problems = check_answer(step, evidence, looked_up=looked_up)
             problems += _denial_problems(step, clean_answer(step.answer), evidence, question)
         if not rejected:
             problems += _wording_problems(clean_answer(step.answer))
         if not problems:
-            answer = clean_answer(step.answer)
-            if general:
-                return Outcome(status="general", answer=f"{GENERAL_NOTE}\n\n{answer}", tools_used=used,
-                               model_calls=calls, tool_calls=len(done) - len(standing))
-            answer = _not_complete(answer, valid, evidence)
+            answer = _not_complete(clean_answer(step.answer), valid, evidence)
             draft = next((d for d in (normalise_draft(x, contacts, category_ok) for x in step.draft_request[:1])
                           if d is not None), None)
             return Outcome(

@@ -23,21 +23,27 @@ ASKED = "How do location-based and market-based differ?"
 
 # --- general questions ----------------------------------------------------------------------------------------
 
+def separate(answer: str) -> Any:
+    async def reply(system: str, content: str) -> ask.GeneralReply:
+        return ask.GeneralReply(answerable=True, answer=answer)
+
+    return reply
+
+
 def test_a_general_question_gets_an_answer_that_says_it_is_general() -> None:
-    out = go(Script(step(general=True, answer=GENERAL)), question=ASKED)
-    assert out.status == "general" and out.citations == [] and out.model_calls == 1
+    out = go(Script(step(general=True)), question=ASKED, isolated=separate(GENERAL))
+    assert out.status == "general" and out.citations == [] and out.model_calls == 2
     assert out.answer == f"{ask.GENERAL_NOTE}\n\n{GENERAL}"
 
 
 @pytest.mark.parametrize("sneaky", [
-    "Kent used 310 MMBtu.",  # an engagement figure from memory
+    "Kent used 310 MMBtu.",  # a figure from memory
     "The GWP of methane is 27.9.",  # a GWP value from memory
-    "Your Scope 1 total is higher than last year.",  # a claim about the engagement
     "Market-based [doc:D1#p1] differs.",
 ])
-def test_a_general_answer_holds_no_figure_and_nothing_about_the_engagement(sneaky: str) -> None:
-    bad = step(general=True, answer=sneaky)
-    out = go(Script(bad, bad, bad), question=ASKED, history=[{"role": "assistant", "text": "Kent used 310 MMBtu."}])
+def test_a_general_answer_holds_no_figure(sneaky: str) -> None:
+    out = go(Script(step(general=True)), question=ASKED, isolated=separate(sneaky),
+             history=[{"role": "assistant", "text": "Kent used 310 MMBtu."}])
     assert out.status == "unverified" and "310" not in out.answer and "27.9" not in out.answer
 
 
@@ -98,10 +104,11 @@ def test_typed_or_unknown_figures_are_refused(monkeypatch: pytest.MonkeyPatch, v
 
 
 def test_a_share_of_an_incomplete_total_says_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    result = {**totals(), "rollup": {"nodes": {"scope1_total": {"status": "partial", "missing": []}}}}
+    result = {**totals(), "rollup": {"nodes": {"scope1_total": {"status": "partial", "missing": [
+        {"source": "mobile_combustion", "reason": "awaiting_inputs"}]}}}}
     evidence = looked(monkeypatch, result)
     out = work(evidence, "share", "line:a|total_co2e_t", "calc:scope1|total_co2e_t")
-    assert out["result"] == 100.0 and out["unit"] == "%" and out["missing"] == ["some of its inputs are still open"]
+    assert out["result"] == 100.0 and out["unit"] == "%" and out["missing"] == ["mobile combustion: awaiting inputs"]
 
 
 def test_the_answer_itself_says_what_is_missing() -> None:

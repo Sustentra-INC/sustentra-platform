@@ -55,10 +55,12 @@ class FakeModel:
         self.replies, self.cost, self.fail, self.contents = list(replies), cost, fail, []
         self.outcomes, self.delay = list(outcomes or []), delay
         self.error: BaseException | None = None
+        self.systems: list[str] = []
 
     def structured(self, *, system: str, content: str, output_type: Any, max_tokens: int) -> StructuredReply[Any]:
-        assert output_type is ask.Step and max_tokens == ask.MAX_STEP_TOKENS
+        assert output_type in (ask.Step, ask.GeneralReply) and max_tokens == ask.MAX_STEP_TOKENS
         self.contents.append(content)
+        self.systems.append(system)
         if self.delay:
             time.sleep(self.delay)
         if self.fail:
@@ -71,7 +73,7 @@ class FakeModel:
             print("FAKE MODEL SCRIPT ERROR", repr(exc))
             raise
         outcome = self.outcomes.pop(0) if self.outcomes else "ok"
-        return StructuredReply(outcome=outcome, output=ask.Step.model_validate(step) if outcome == "ok" else None, model="claude-sonnet-5-5",
+        return StructuredReply(outcome=outcome, output=output_type.model_validate(step) if outcome == "ok" else None, model="claude-sonnet-5-5",
                                usage=TokenUsage(input_tokens=2_000, output_tokens=300), cost_microusd=self.cost,
                                request_id="req-ask", stop_reason="end_turn")
 
@@ -205,16 +207,53 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
         assert hidden not in response.text.lower()
 
 
-def test_a_general_answer_may_not_name_anything_read_from_the_engagement(wired: FakeStore,
-                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_general_answer_comes_from_a_recorded_call_that_gets_only_the_question(
+        wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired)
-    said = {"general": True, "answer": "Scope 1 is fuel burned on site."}
-    use(monkeypatch, FakeModel(said))
+    plain = {"answerable": True, "answer": "Scope 1 is fuel a company burns on site."}
+    model = FakeModel({"general": True}, plain)
+    use(monkeypatch, model)
     ok = ask_it(eid, "What is Scope 1?")
     assert ok.status_code == 200 and ok.json()["status"] == "general", ok.text
-    named = {"general": True, "answer": "Scope 1 is what tacoma burns."}  # a facility of this engagement
-    use(monkeypatch, FakeModel(named, named, named))
-    assert ask_it(eid, "What is Scope 1?").json()["status"] == "unverified"
+    assert ok.json()["answer"].endswith(plain["answer"])
+    assert model.systems[1] == ask.GENERAL_INSTRUCTIONS and model.contents[1] == "What is Scope 1?"
+    assert len(usage(eid)) == 2  # both calls are in the usage ledger
+    for question in ("What does Tacoma burn in Scope 1?", "Is our Scope 1 complete?"):  # never the separate call
+        model = FakeModel({"general": True}, {"general": True}, {"general": True})
+        use(monkeypatch, model)
+        assert ask_it(eid, question).json()["status"] == "unverified"
+        assert ask.GENERAL_INSTRUCTIONS not in model.systems
+
+
+def test_a_summary_workbook_is_never_added_to_the_bills(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=2)
+    wired.add_document("W1", "CT-GHG-WORKBOOK", [_gas(621, "2025-01-16", "2025-02-15", plant="Kent Cannery")],
+                       engagement_id=eid, org_id=str(ORG_A))
+    seen: list[str] = []
+
+    def add(content: str) -> dict[str, Any]:
+        refs = [r for r in refs_in(content) if r.startswith(("doc:D0", "doc:D1", "doc:W1"))]
+        picked = {r.split("#")[0]: r for r in refs}
+        names = [f"{picked[d]}|Activity quantity" for d in ("doc:D0", "doc:D1", "doc:W1")]
+        return tools(("calculate", {"operation": "sum", "values": ";".join(names)}))
+
+    def bills_alone(content: str) -> dict[str, Any]:
+        seen.append(content)
+        step = add(content)
+        arguments = step["tool_calls"][0]["arguments"]
+        arguments["values"] = arguments["values"].rsplit(";", 1)[0]
+        return step
+
+    def done(content: str) -> dict[str, Any]:
+        seen.append(content)
+        return {"answerable": False, "answer": "The data does not give that sum."}
+
+    use(monkeypatch, FakeModel(tools(*[("get_document_values", {"document_id": d}) for d in ("D0", "D1", "W1")]),
+                               add, bills_alone, done))
+    assert ask_it(eid, "What did the bills and the workbook add up to?").status_code == 200
+    refused, summed = (content.split("### Lookup")[-1] for content in seen)
+    assert "reference only" in seen[0] and "summary document" in refused and '"result"' not in refused
+    assert '"result":621' in summed  # the two bills are in the totals and add up
 
 
 def test_a_question_the_data_cannot_answer_is_answered_plainly_without_inventing(

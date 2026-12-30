@@ -32,7 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import set_tenant
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import consolidation_basis, engagement_setup, methodology_review, workpaper_item_service
+from backend.app.services.ask_general import GLOSSARY
+from backend.app.services import calculation_lines as cl
+from backend.app.services import category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
@@ -134,6 +136,55 @@ def _meet(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
 
 def _inside(part: tuple[str, ...], base: tuple[str, ...]) -> bool:
     return part[0] == base[0] and all(not b or p == b for p, b in zip(part[1:], base[1:]))
+
+
+@dataclass
+class _Totals:
+    """What the recalculation says about single records: which are left out of the totals, and which its quality check
+    flags as duplicates of each other."""
+
+    lines_left_out: set[str]
+    records_left_out: set[tuple[str, str]]  # (document, record label)
+    duplicates: dict[str, set[str]]  # record key -> the keys it is flagged against, unless resolved
+
+
+async def _totals(ctx: Context, db: AsyncSession) -> _Totals | None:
+    """None when the recalculation cannot be read: then no record's value is added to another."""
+
+    from backend.app.api import recalculation as recalculation_api
+
+    try:
+        r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ask_sustentra: totals not read (%s)", type(exc).__name__)
+        return None
+    duplicates: dict[str, set[str]] = {}
+    for key, flags in data_quality_checks.flags_by_record(r.get("quality_checks") or []).items():
+        for flag in flags:
+            if flag["flag"] == "possible_duplicate_of" and not flag.get("resolved"):
+                duplicates.setdefault(key, set()).add(flag["other_record_key"])
+    return _Totals(
+        {str(ln.get("key")) for ln in r.get("calculation_lines") or []
+         if ln.get("excluded_from_boundary") or ln.get("locked")},
+        {(str(x.get("document_id")), str(x.get("record"))) for x in r.get("excluded") or []}, duplicates)
+
+
+def _record_standing(doc: Any, position: int, record: Any, aside: bool, totals: _Totals) -> str:
+    """"summary" (a summary document or company workbook), "counted", or "not_counted"."""
+
+    targets = {slot.target for slot in doc.slots if position in slot.records}
+    if doc.canonical_type_id in cl.SUMMARY_TYPES or cl.BLOCK_SUMMARY in targets:
+        return "summary"
+    lines = targets - cl.FIXED_TARGETS
+    if (aside or not lines or lines <= totals.lines_left_out
+            or (doc.document_id, record.label) in totals.records_left_out):
+        return "not_counted"
+    return "counted"
+
+
+_STANDING = {"summary": "summary document or company workbook: reference only, never added to other values",
+             "not_counted": "no: left out of the totals (not filed to a line, excluded or set aside)",
+             "unknown": "not known"}
 
 
 def _line_tag(label: Any, level2: Any) -> str:
@@ -338,6 +389,7 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
     from backend.app.api import evidence_tree as tree_api
     from backend.app.api.engagements import _visible
     from backend.app.services import ai_value_check
+    from backend.app.services.engagement_recalculation_service import record_key_of
     from backend.app.services.reviewed_evidence import REVIEWED
 
     check_on = ai_value_check.enabled()
@@ -351,10 +403,14 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
     doc = next((d for d in [*loaded.docs, *loaded.aside] if d.document_id == wanted), None)
     if doc is None:
         return {"error": "No such document on this engagement.", "document_id": clip(wanted, 100)}
+    totals = await _totals(ctx, db)
     base = f"doc:{wanted}"
     refs.append(Ref(base, "document", clip(doc.document.get("file_name"), 120) or "Document", document_id=wanted))
     values: list[dict[str, Any]] = []
-    for record in doc.records:
+    for position, record in enumerate(doc.records):
+        standing = "unknown" if totals is None else _record_standing(doc, position, record, doc in loaded.aside, totals)
+        keys = frozenset(record_key_of(x) for x in (record.parts or [record]))
+        flagged = frozenset().union(*((totals.duplicates.get(k, set()) for k in keys) if totals else ()))
         for name, item in record.fields.items():
             reviewed = item.status in REVIEWED
             ref_page = (item.source_reference or {}).get("page_number")
@@ -369,12 +425,14 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
             if item.status != "rejected":
                 _figure(refs, ref, f"{_field_label(name)}|{record.record_index}", shown, item.unit, _field_label(name),
                         measure="activity" if name == "activity_quantity" else f"field:{name}",
-                        # a set-aside document is no part of anything: its values are never combined
-                        covers=frozenset() if doc in loaded.aside else bill("", wanted, f"r:{record.record_index}"),
+                        covers=bill("", wanted, f"r:{record.record_index}"), standing=standing, records=keys,
+                        duplicates=flagged,
                         pending=frozenset() if reviewed else frozenset({f"{wanted}:{record.record_index}"}))
             values.append({
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
                 "unit": item.unit, "review_state": item.status,
+                **({"in_totals": _STANDING[standing]} if standing in _STANDING else {}),
+                **({"possible_duplicate": True} if flagged else {}),
                 **({"as_read": clip(item.extracted, 200)} if reviewed and item.extracted != item.value else {}),
                 **({"flags": list(item.flags)} if item.flags else {}),
                 **(_ai_check(item) if check_on else {})})
@@ -438,6 +496,13 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
     line = schedule.get("line") or {}
     tag = _line_tag(line.get("label"), line.get("level2_label"))
     refs.append(Ref(line_ref, "line", clip(tag, 120) or key, line_key=key))
+    totals = await _totals(ctx, db)
+    if totals is None:
+        standing = "unknown"
+    elif key in totals.lines_left_out or key.endswith(cl.GENERAL_SUFFIX) or key in cl.FIXED_TARGETS:
+        standing = "not_counted"
+    else:
+        standing = "counted"
     coverage = []
     for month in schedule.get("coverage") or []:
         row = _pick(month, ("month", "status", "quantity", "unit", "document_ids", "flags", "waiting_on"))
@@ -454,13 +519,18 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
         if "quantity" in picked:
             month = _ISO.sub(_us_date, str(v.get("service_period_start") or ""))
             accepted = v.get("decision") in REVIEWED and not v.get("waiting_on")
+            flagged = frozenset(str(f.get("other_record_key")) for f in v.get("quality") or []
+                                if isinstance(f, dict) and f.get("flag") == "possible_duplicate_of" and not f.get("resolved"))
             if v.get("decision") != "rejected":
                 _figure(refs, ref, f"quantity|{month}", picked["quantity"], picked.get("unit"),
                         f"{clip(v.get('file_name'), 40)} {month}".strip(), measure="activity",
-                        covers=bill(key, did, f"s:{month}:{v.get('page')}"),
+                        covers=bill(key, did, f"s:{month}:{v.get('page')}"), standing=standing,
+                        records=frozenset({str(v["record_key"])}) if v.get("record_key") else frozenset(),
+                        duplicates=flagged,
                         pending=frozenset() if accepted else frozenset({f"{did}:{month}:{v.get('page')}"}))
             picked["quantity"] = quantity(picked["quantity"])
         values.append({"ref": ref, **picked,
+                       **({"in_totals": _STANDING[standing]} if standing in _STANDING else {}),
                        **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
                           if v.get("ai_check") == "disagree" and v.get("ai_read") else {}),
                        **({"date_missing": True} if v.get("date_missing") else {}),
@@ -516,26 +586,22 @@ def _totals_of(node: Any) -> Any:
     return tonnes(node) if isinstance(node, float) else node
 
 
-def _gaps(r: dict[str, Any], node_key: str, flagged: bool = False) -> tuple[str, ...]:
-    """What this one total still lacks, from its own node of the roll-up; empty when it is complete. ``flagged`` (the
-    recalculation's "inputs incomplete", which covers the whole engagement) counts only where the total has no node."""
+def _gaps(r: dict[str, Any], node_key: str) -> tuple[str, ...]:
+    """What is really still open on this one total, from its own node of the roll-up; empty when nothing can be named.
+    A switched-off category is not open, though it leaves its total "partial"."""
 
     rollup: dict[str, Any] = r.get("rollup") or {}
     nodes: dict[str, Any] = rollup.get("nodes") or {}
     node: dict[str, Any] | None = nodes.get(node_key)
-    status = (node or {}).get("status")
     if node is None:
         outputs: list[dict[str, Any]] = rollup.get("final_outputs") or []
         empty: dict[str, Any] = {}
         node = next((f for f in outputs if f.get("key") == node_key), empty)
-        status = node.get("completeness")
-    if status == "complete":
+    if (node.get("status") or node.get("completeness")) == "complete":
         return ()
-    found = tuple(f"{str(m.get('source') or '').replace('_', ' ')}: {str(m.get('reason') or 'open').replace('_', ' ')}"
-                  for m in node.get("missing") or [])
-    if found or status in ("partial", "incomplete") or flagged:
-        return found or ("some of its inputs are still open",)
-    return ()
+    off = set(node.get("excludes_locked") or [])
+    return tuple(f"{str(m.get('source') or '').replace('_', ' ')}: {str(m.get('reason') or 'open').replace('_', ' ')}"
+                 for m in node.get("missing") or [] if category_lock.SOURCE_CATEGORY.get(str(m.get("source"))) not in off)
 
 
 _POINT_SOURCES = {"stationary_combustion_total": ("1", "stationary"), "mobile_combustion_total": ("1", "mobile"),
@@ -591,7 +657,7 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[di
         row = _pick(c, ("data_point", "unit", "reported", "recalculated", "difference", "difference_pct", "status",
                         "reason", "message"))
         round_to = gas_tonnes if _GAS_POINT.match(key) else tonnes
-        lacking = _gaps(r, key, bool(c.get("inputs_incomplete")))
+        lacking = _gaps(r, key)
         label = clip(c.get("data_point"), 80) or key
         identity = _point_identity(key, str(c.get("unit") or ""))
         for name in ("reported", "recalculated"):
@@ -622,7 +688,7 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[di
         label = clip(tag, 80) or key
         source = _line_source(ln)
         node_key = _LINE_NODES.get(source) or (f"purchased_{source}_total" if source else "")
-        lacking = _gaps(r, node_key, True) if ln.get("inputs_incomplete") else ()
+        lacking = _gaps(r, node_key) if ln.get("inputs_incomplete") else ()
         raw = (ln.get("step1") or {}).get("total")  # unrounded, for calculate
         step1 = raw if isinstance(raw, dict) else {}
         scope = {"s1": "1", "s2": "2", "scope1": "1", "scope2": "2"}.get(str(ln.get("scope") or ""), "")
@@ -632,9 +698,10 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector) -> dict[str, list[di
         _figure(refs, ref, "total_co2e_t", results.get("total_co2e_t"), "t CO2e", label, lacking,
                 side="recalculated", basis="location" if scope == "2" else "", **held)
         _figure(refs, ref, "reported_total_co2e_t", ln.get("reported_total_co2e_t"), "t CO2e", label,
-                side="reported", **held)
+                side="reported", basis="unknown" if scope == "2" else "", **held)  # which basis was reported is not said
         _figure(refs, ref, "activity_total", step1.get("quantity"), step1.get("unit"), label, lacking,
-                measure="activity", covers=usage(key))
+                measure="activity", covers=usage(key),
+                standing="not_counted" if ln.get("excluded_from_boundary") else "counted")
         row = {"ref": ref, "line_key": key,
                **_pick(ln, ("label", "scope", "category", "level2", "counts_toward", "status")),
                "reported_total_co2e_t": tonnes(ln.get("reported_total_co2e_t")),
@@ -1046,21 +1113,6 @@ async def get_attention(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
     return {"needs_attention": items, **({"could_not_read": unread} if unread else {})}
 
 
-# The app's Glossary page (``components/GlossaryPage.tsx``), word for word; a test keeps the two the same.
-GLOSSARY = (
-    ("Document typing", "Detecting what a file is · utility bill, contractual instrument, workbook"),
-    ("Classification", "Reserved for scope classification: Scope 1/2/3, and within Scope 2, location- vs market-based"),
-    ("Gap", "User-facing label for an open finding. Not a separate object"),
-    ("Finding", "The object carrying review state, failure cause, impact, disposition"),
-    ("Request",
-     "Engagement-level client ask. Many-to-many with findings · one request bundles gaps across several review items"),
-    ("Main evidence", "Extractable, system-verifiable, links to specific Field_IDs"),
-    ("Supportive evidence", "Enters the workpaper, no extraction expected, links to a coarse review area"),
-    ("Type review", "The classifier's confidence against the vocabulary threshold"),
-    ("Fields extracted", "How many required fields were found inside a typed document"),
-)
-
-
 async def get_glossary(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
     return {"terms": [{"term": term, "means": means} for term, means in GLOSSARY]}
 
@@ -1092,6 +1144,13 @@ def _refusal(operation: str, figures: list[Figure]) -> str | None:
         return "These measure different things and cannot be combined."
     if operation == "difference":
         return None
+    if operation == "sum":
+        if any(f.standing == "summary" for f in figures):
+            return "A value from a summary document or company workbook is reference only and is never added to others."
+        if any(f.standing == "unknown" for f in figures) or len({f.standing == "counted" for f in figures}) > 1:
+            return "Values in the totals and values left out of them cannot be added together."
+        if any(a.duplicates & b.records for a in figures for b in figures):
+            return "The quality check flags two of these records as duplicates, so adding them may count one twice."
     if len({f.side for f in figures}) > 1:
         return "A reported figure and a recalculated one can only be compared (difference)."
     if len({f.basis for f in figures if f.basis}) > 1:
@@ -1151,7 +1210,9 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
     identity: dict[str, Any] = {} if operation != "sum" else {
         "measure": figures[0].measure, "side": figures[0].side,
         "basis": next((f.basis for f in figures if f.basis), ""),
-        "covers": frozenset().union(*(f.covers for f in figures))}
+        "covers": frozenset().union(*(f.covers for f in figures)), "standing": figures[0].standing,
+        "records": frozenset().union(*(f.records for f in figures)),
+        "duplicates": frozenset().union(*(f.duplicates for f in figures))}
     evidence.figures[f"{ref}|result"] = Figure(result, unit, words, missing, pending=pending, **identity)
     if missing:
         evidence.incomplete[ref] = (ask.dump(shown), missing)
@@ -1244,8 +1305,8 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
 
 
 async def own_names(ctx: Context) -> set[str]:
-    """The engagement's own names (client, facilities, contacts, files, lines, suppliers), which a general answer may
-    not hold. Raises when they cannot be read: then no general answer goes out."""
+    """The engagement's own names (client, facilities, contacts, suppliers, whole file names): a question that holds
+    one is about this engagement. Raises when they cannot be read: then no question is treated as general."""
 
     from backend.app.api import evidence_tree as tree_api
     from backend.app.api.engagements import _visible
@@ -1264,7 +1325,7 @@ async def own_names(ctx: Context) -> set[str]:
         stamp = await service.cache_stamp(db, engagement)
         loaded, _ = await tree_api.loaded_for(db, engagement, ctx.user, service, stamp)
     for doc in [*loaded.docs, *loaded.aside]:
-        names.add(str(doc.document.get("file_name") or "").rsplit(".", 1)[0])
+        names.add(str(doc.document.get("file_name") or ""))
         for record in doc.records:
             for name, item in record.fields.items():
                 if re.search(r"supplier|vendor|utility|provider|account_holder|customer", name):

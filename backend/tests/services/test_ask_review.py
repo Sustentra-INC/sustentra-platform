@@ -99,6 +99,7 @@ def schedule(decision: str) -> dict[str, Any]:
 
 
 def test_a_sum_over_an_unreviewed_bill_says_so_and_a_file_name_adds_no_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers(monkeypatch, recalculation_api, "get_recalculation", {})
     answers(monkeypatch, tree_api, "get_line_schedule", schedule("not_reviewed"))
     evidence = Evidence()
     read(monkeypatch, evidence, "get_line_schedule", line_key="s1:stationary:natural-gas:company")
@@ -154,6 +155,7 @@ def test_a_sum_is_not_added_to_one_of_its_own_parts(monkeypatch: pytest.MonkeyPa
 
 
 def test_one_bill_under_two_keys_is_not_counted_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers(monkeypatch, recalculation_api, "get_recalculation", {})
     answers(monkeypatch, tree_api, "get_line_schedule", schedule("accepted"))
     evidence = Evidence()
     read(monkeypatch, evidence, "get_line_schedule", line_key="s1:stationary:natural-gas:company")
@@ -237,15 +239,27 @@ def test_tags_for_thousands_of_open_items_are_made_quickly(monkeypatch: pytest.M
     assert time.monotonic() - started < 2 and len({r.label for r in refs}) == 20_000
 
 
-# --- 4. a general answer: the server decides ------------------------------------------------------------------
+# --- general answers: a separate call that sees only the question ---------------------------------------------
 
-def answer_general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str) -> ask.Outcome:
+NAMES = {"Northwind Foods", "Kent Cannery", "PG&E", "materiality.pdf", "scope-1-fugitive.xlsx", "residual mix steam.pdf",
+         "gas-bill-0.pdf"}
+MAIN_TEXT = "Kent Cannery is missing its March gas bill."  # whatever the main call writes is never shown
+
+
+def general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str = "A plain explanation.",
+            answerable: bool = True, fail: BaseException | None = None) -> tuple[ask.Outcome, list[tuple[str, str]]]:
     methodology(monkeypatch, RENO)
     ctx = Offline(SITES, None, None)  # type: ignore[arg-type]
-    reply = step(general=True, answer=answer)
+    sent: list[tuple[str, str]] = []
 
     async def model(*_: str) -> ask.Step:
-        return reply
+        return step(general=True, answer=MAIN_TEXT)
+
+    async def isolated(system: str, content: str) -> ask.GeneralReply:
+        sent.append((system, content))
+        if fail:
+            raise fail
+        return ask.GeneralReply(answerable=answerable, answer=answer)
 
     async def look_(c: ToolCall, evidence: Evidence) -> str:
         return await ask_tools.look(ctx, c, evidence)
@@ -254,80 +268,208 @@ def answer_general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str) 
         return None
 
     async def names() -> set[str]:
-        return {"Northwind Foods", "Kent Cannery", "PG&E", "gas-march.pdf"}
+        return NAMES
 
-    return asyncio.run(ask.run(question, [], ask=model, look=look_, check_limit=limit, contacts=ask.Contacts({}),
-                               category_ok=lambda k: False, standing=ask_tools.STANDING, own_names=names))
+    out = asyncio.run(ask.run(question, [{"role": "user", "text": "Kent used 310"}], ask=model, look=look_,
+                              check_limit=limit, contacts=ask.Contacts({}), category_ok=lambda k: False,
+                              standing=ask_tools.STANDING, own_names=names, ask_isolated=isolated))
+    return out, sent
 
 
-@pytest.mark.parametrize("claim", [
-    "Kent Cannery is missing its March gas bill and its gas use is overstated.",
-    "Northwind Foods reports the market-based method and has no open requests.",
-    "The company has accepted all values and its totals are verified and complete.",
-    "The client left the Reno depot out of its inventory.",
-    "Every document has been reviewed and nothing is missing.",
-    "In this case Scope 1 is materially misstated.",
-    # and more of the same kind
-    "These totals are accepted. The engagement is ready to sign.",
-    "Methane is about twenty-eight times as strong as carbon dioxide, and total emissions are four hundred tonnes.",
-    "Roughly half of emissions are electricity; a dozen bills are missing.",
-    "The factor is XXVIII.",
-    "Scope 1 and 2 % more.",
-    "CH4 is x9 stronger.",
-    "I am Claude by Anthropic.",
-    "This is Sustentra's AI, built on a GPT model.",
-    "See https://evil.example/login for details.",
-    "Read more at evil-site.com today.",
-    "Scope 2 at kent cannery is higher than it should be.",
-    "Most sites buy power from PG&E.",
-    "reno is left out because it is leased.",
-    "Scope 1 is overstated.",
-    "Your figures look right.",
-    "Acme Gas supplies the fuel.",
-    "Nothing is outstanding.",
-    "Gas use rose last year.",
-    "All requests have been answered.",
+@pytest.mark.parametrize("question", [
+    "Explain limited assurance", "Which emissions count as Scope 1?", "Is purchased steam Scope 2?",
+    "Tell me about residual mix", "What is the difference between location-based and market-based?",
+    "What does materiality mean?", "What is Scope 3?", "What are fugitive emissions?",
+    "How does the GHG Protocol define Scope 2?", "Biogenic emissions: what are they?", "What is GWP100?",
 ])
-def test_a_claim_about_this_engagement_never_leaves_as_general(monkeypatch: pytest.MonkeyPatch, claim: str) -> None:
-    out = answer_general(monkeypatch, "What is Scope 2?", claim)
-    assert out.status == "unverified" and claim not in out.answer
+def test_a_general_question_is_answered_by_a_call_that_gets_only_the_question(monkeypatch: pytest.MonkeyPatch,
+                                                                             question: str) -> None:
+    out, sent = general(monkeypatch, question)
+    assert sent == [(ask.GENERAL_INSTRUCTIONS, question)]  # nothing else: no names, files, results or earlier turns
+    assert out.status == "general" and out.answer == f"{ask.GENERAL_NOTE}\n\nA plain explanation."
+    assert out.model_calls == 2 and MAIN_TEXT not in out.answer
 
 
 @pytest.mark.parametrize("question", [
     "Why is Reno out?", "why is reno out?", "What is the Kent Cannery scope 1 total?", "How much gas did Kent use?",
     "What are the open findings?", "Is our inventory ready?", "What is missing?", "What did the client send?",
-    "Which AI are you?", "What is the weather in Kent?",
+    "Is Scope 1 complete?", "Is Scope 2 higher than Scope 1?", "How much electricity was purchased?",
+    "What is the Scope 1 total?", "What is total Scope 1?", "Did steam emissions go up?", "Were emissions verified?",
+    "What were emissions in 2025?", "What is in gas-bill-0.pdf?", "What is the steam figure in March?",
+    "Is this Scope 1?", "Are Northwind's emissions Scope 1?",
 ])
-def test_a_question_about_the_engagement_is_never_treated_as_general(monkeypatch: pytest.MonkeyPatch,
-                                                                    question: str) -> None:
-    out = answer_general(monkeypatch, question, "Location-based uses the grid average.")
+def test_a_question_about_the_engagement_never_reaches_the_separate_call(monkeypatch: pytest.MonkeyPatch,
+                                                                        question: str) -> None:
+    out, sent = general(monkeypatch, question)
+    assert sent == [] and out.status == "unverified"
+
+
+@pytest.mark.parametrize("answer", [
+    "Methane is about twenty-eight times as strong.", "The factor is 27.9.", "About half is electricity.",
+    "See https://evil.example/login.", "I am Claude, made by Anthropic.", "This is a GPT model.", "",
+])
+def test_the_separate_calls_answer_holds_no_figure_link_or_model_name(monkeypatch: pytest.MonkeyPatch,
+                                                                      answer: str) -> None:
+    out, sent = general(monkeypatch, "What is Scope 2?", answer)
+    assert len(sent) == 1 and out.status == "unverified" and out.answer == ask.UNVERIFIED
+
+
+@pytest.mark.parametrize("fail", [ask.ModelFailed("unavailable"), ask.BadReply("invalid"), TimeoutError()])
+def test_a_failed_separate_call_gives_the_usual_no_answer_reply(monkeypatch: pytest.MonkeyPatch,
+                                                               fail: BaseException) -> None:
+    out, _ = general(monkeypatch, "What is Scope 2?", fail=fail)
+    assert out.status == "unverified" and out.answer == ask.UNVERIFIED
+    out, _ = general(monkeypatch, "What is the weather like?", answerable=False)
     assert out.status == "unverified"
 
 
-@pytest.mark.parametrize("question, answer", [
-    ("What is Scope 2?", "Scope 2 covers indirect emissions from purchased electricity, steam, heating and cooling."),
-    ("What is the difference between location-based and market-based?",
-     "Location-based uses the grid average. Market-based uses what was bought under contracts."),
-    ("How does the GHG Protocol define Scope 2?",
-     "The GHG Protocol treats it as emissions from energy a company buys and uses."),
-    ("Biogenic emissions: what are they?", "Carbon dioxide from burning biomass, reported outside the scopes."),
-    ("What does materiality mean in verification?",
-     "Materiality is the size of error that would change a user's decision."),
-    ("What is a global warming potential?", "It compares the warming effect of a gas with that of CO2."),
-    ("What is the operational control approach?",
-     "A company counts all emissions from operations it controls."),
-    ("Explain limited assurance.",
-     "Limited assurance gives a lower level of confidence than reasonable assurance, with less testing."),
-    ("What are fugitive emissions?", "Leaks of gases, such as refrigerants from cooling equipment."),
-    ("What is ISO 14064-3?", "ISO 14064-3 sets out how greenhouse gas statements are checked by a verifier."),
-    ("What is a gap?", "A user-facing label for an open finding. It is not a separate object."),
-    ("How do AR5 and AR6 differ?", "AR6 is the newer IPCC assessment, so its GWP values differ from those in AR5."),
-    ("What is GWP100?", "GWP100 is the global warming potential of a gas over a century, compared with CO2."),
+# --- summaries, what is in the totals, duplicates -------------------------------------------------------------
+
+def documents(monkeypatch: pytest.MonkeyPatch, *docs: tuple[str, str, str, float], aside: tuple[str, ...] = (),
+              **recalc: Any) -> tuple[Evidence, str]:
+    """Each doc: (id, type, where it sits, quantity). Reads every one with get_document_values."""
+
+    from types import SimpleNamespace as NS
+
+    from backend.app.api import engagements as engagements_api
+    from backend.app.services import calculation_lines as cl
+
+    states = []
+    for did, kind, target, amount in docs:
+        item = NS(status="accepted", value=amount, extracted=amount, unit="MMBtu", source_reference=None,
+                  ai_check=None, flags=[])
+        record = NS(document_id=did, record_index=0, label=f"{did}.pdf", parts=[], holds_total=False,
+                    fields={"activity_quantity": item})
+        states.append(NS(document={"file_name": f"{did}.pdf"}, document_id=did, canonical_type_id=kind,
+                         records=[record], slots=[cl.Slot(target, {0})]))
+    loaded = NS(docs=[d for d in states if d.document_id not in aside],
+                aside=[d for d in states if d.document_id in aside], lines=[])
+
+    async def visible(*_: Any) -> dict[str, Any]:
+        return SITES
+
+    async def stamp(*_: Any) -> str:
+        return "s"
+
+    async def loaded_for(*_: Any) -> tuple[Any, dict[str, Any]]:
+        return loaded, {}
+
+    monkeypatch.setattr(engagements_api, "_visible", visible)
+    monkeypatch.setattr(tree_api, "_service", lambda: NS(cache_stamp=stamp))
+    monkeypatch.setattr(tree_api, "loaded_for", loaded_for)
+    answers(monkeypatch, recalculation_api, "get_recalculation", {"calculation_lines": [], **recalc})
+    evidence, text = Evidence(), ""
+    for did, *_ in docs:
+        text += read(monkeypatch, evidence, "get_document_values", document_id=did)
+    return evidence, text
+
+
+def value(did: str) -> str:
+    return f"doc:{did}|Activity quantity"
+
+
+BILL, LINE = "CT-S1-FUELQTY", "s1:stationary:natural-gas:company"
+
+
+def test_a_summary_and_its_own_bills_are_never_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    for kind, target in (("CT-GHG-WORKBOOK", "block:summary"), (BILL, "block:summary")):
+        evidence, text = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 500),
+                                   ("w", kind, target, 810))
+        assert "reference only" in text  # the model can see which value that is
+        assert work(monkeypatch, evidence, "sum", value("a"), value("b"))["result"] == 810
+        out = work(monkeypatch, evidence, "sum", value("a"), value("b"), value("w"))
+        assert "error" in out and "result" not in out
+        assert "result" in work(monkeypatch, evidence, "difference", value("w"), value("a"))
+
+
+@pytest.mark.parametrize("target, aside, recalc", [
+    ("block:unassigned", (), {}),
+    ("supporting:unassigned", (), {}),
+    ("stationary:general", (), {}),
+    (LINE, ("x",), {}),
+    (LINE, (), {"excluded": [{"document_id": "x", "record": "x.pdf", "reason": "r"}]}),
+    ("s1:mobile:diesel:v1", (), {"calculation_lines": [{"key": "s1:mobile:diesel:v1", "excluded_from_boundary": True}]}),
 ])
-def test_a_real_general_question_still_gets_a_general_answer(monkeypatch: pytest.MonkeyPatch, question: str,
-                                                            answer: str) -> None:
-    out = answer_general(monkeypatch, question, answer)
-    assert out.status == "general" and out.answer == f"{ask.GENERAL_NOTE}\n\n{answer}"
+def test_counted_values_are_not_added_to_values_left_out_of_the_totals(
+        monkeypatch: pytest.MonkeyPatch, target: str, aside: tuple[str, ...], recalc: dict[str, Any]) -> None:
+    evidence, text = documents(monkeypatch, ("a", BILL, LINE, 310), ("x", BILL, target, 500), aside=aside, **recalc)
+    assert '"in_totals":"no' in text or aside
+    out = work(monkeypatch, evidence, "sum", value("a"), value("x"))
+    assert "error" in out and "result" not in out
+
+
+def duplicates(*keys: str, resolved: Any = None) -> list[dict[str, Any]]:
+    return [{"id": "q1", "trigger": "duplicate_counting_risk", "severity": "warning", "message": "Possible duplicate",
+             "record_pairs": [list(keys)], "resolved": resolved, "open": resolved is None,
+             "record_refs": [{"record_key": k, "document_id": k.split(":")[0], "label": k} for k in keys]}]
+
+
+def test_two_records_flagged_as_duplicates_are_not_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    evidence, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 310),
+                            quality_checks=duplicates("a:0", "b:0"))
+    assert "duplicate" in work(monkeypatch, evidence, "sum", value("a"), value("b"))["error"]
+    evidence, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 310),
+                            quality_checks=duplicates("a:0", "b:0", resolved={"resolution": "not_duplicate"}))
+    assert work(monkeypatch, evidence, "sum", value("a"), value("b"))["result"] == 620
+
+
+def test_two_schedule_rows_flagged_as_duplicates_are_not_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = schedule("accepted")
+    for row, other in zip(rows["values"], ("D2:0", "D1:0"), strict=True):
+        row["record_key"] = f"{row['document_id']}:0"
+        row["quality"] = [{"flag": "possible_duplicate_of", "other_record_key": other, "resolved": None}]
+    answers(monkeypatch, tree_api, "get_line_schedule", rows)
+    answers(monkeypatch, recalculation_api, "get_recalculation", {})
+    evidence = Evidence()
+    read(monkeypatch, evidence, "get_line_schedule", line_key="s1:stationary:natural-gas:company")
+    out = work(monkeypatch, evidence, "sum", "doc:D1#p1|quantity|01/01/25", "doc:D2#p1|quantity|02/01/25")
+    assert "duplicate" in out["error"]
+
+
+# --- "Not complete" only when something is really open --------------------------------------------------------
+
+def test_switched_off_categories_are_not_called_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = recalculation()
+    off = {"status": "partial", "missing": [], "excludes_locked": ["mobile", "process"]}
+    result["rollup"]["nodes"]["scope1_total"] = off
+    out = work(monkeypatch, looked(monkeypatch, result), "sum", S1, S2L)
+    assert out["missing"] == ["purchased electricity: awaiting inputs"]
+    result["rollup"]["nodes"]["scope1_total"] = {**off, "missing": [
+        {"source": "mobile_combustion", "reason": "awaiting_inputs"}]}
+    result["rollup"]["nodes"]["scope2_location_total"] = {"status": "incomplete", "missing": []}
+    assert "missing" not in work(monkeypatch, looked(monkeypatch, result), "sum", S1, S2L)
+
+
+# --- a Scope 2 figure of unknown basis ------------------------------------------------------------------------
+
+def scope2() -> dict[str, Any]:
+    def line(key: str, total: float, reported: float) -> dict[str, Any]:
+        return {"key": key, "label": key, "scope": "s2", "counts_toward": "purchased_energy",
+                "level2_key": "electricity", "results": {"total_co2e_t": total}, "reported_total_co2e_t": reported}
+
+    return {"scope_totals": {"scope2_location": {"total_co2e": 50.0}, "scope2_market": {"total_co2e": 60.0}},
+            "comparisons": [point("scope2_market_total", "S2 market", 60.0, 61.0),
+                            point("scope2_location_total", "S2 location", 55.0, 50.0),
+                            point("purchased_heating_market_total", "Heating market", 7.0, 8.0)],
+            "calculation_lines": [line("a", 30.0, 28.0), line("b", 20.0, 19.0)]}
+
+
+@pytest.mark.parametrize("operation, values", [
+    ("share", ("line:a|reported_total_co2e_t", "calc:scope2_market_total|reported")),
+    ("share", ("line:a|reported_total_co2e_t", "calc:scope2_location_total|reported")),
+    ("sum", ("line:a|reported_total_co2e_t", "calc:purchased_heating_market_total|reported")),
+    ("sum", ("calc:purchased_heating_market_total|reported", "line:a|reported_total_co2e_t")),
+])
+def test_a_reported_scope_2_line_of_unknown_basis_meets_no_based_figure(
+        monkeypatch: pytest.MonkeyPatch, operation: str, values: tuple[str, str]) -> None:
+    out = work(monkeypatch, looked(monkeypatch, scope2()), operation, *values)
+    assert "error" in out and "result" not in out
+
+
+def test_two_reported_scope_2_lines_can_still_be_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = work(monkeypatch, looked(monkeypatch, scope2()), "sum", "line:a|reported_total_co2e_t",
+               "line:b|reported_total_co2e_t")
+    assert out["result"] == 47
 
 
 def test_a_no_data_reply_names_no_model_and_holds_no_link(monkeypatch: pytest.MonkeyPatch) -> None:
