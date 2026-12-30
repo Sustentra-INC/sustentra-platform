@@ -2333,9 +2333,62 @@ class StationaryCombustionExtractor:
                 part_notes.extend(n for n in more if n not in part_notes)
             return ExtractionOutcome(candidates=candidates, records=first_index - 1, notes=part_notes)
 
+        if self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID and records and self._unread_table_of_another_fuel(rows, records):
+            return ExtractionOutcome(candidates=[], halt_reason={
+                "code": HALT_UNSUPPORTED,
+                "message": "The title, the header and the row of the table name different fuels, so which fuel the "
+                "quantities are is not clear and nothing was read. Check the document.",
+            })
+
         candidates = self._statement_candidates(rows, parser_output, targets, evidence_id, document_id, doc_fuel,
                                                 list(records) if records else [None], unit_hint)
         return ExtractionOutcome(candidates=candidates, records=len(with_blank_rows(records)), notes=notes)
+
+    def _unread_table_of_another_fuel(self, rows: Sequence[Row], records: Sequence[UsageRecord]) -> bool:
+        """Whether the file holds a usage table whose quantity column (or title) names a fuel none of the read lines is, with a
+        figure that was not read: a "Gasoline gallons" table under the "Diesel gallons" one. Reading the first alone
+        would give a total that is too low and looks complete (PRO-146)."""
+
+        def fuels(text: str) -> set[str]:
+            found = self._fuels_in(text)
+            if (named := self._fuel(text)) is not None:  # a reader's own fuels too (gasoline on a vehicle log)
+                found.add(self._fuel_family(named[0]))
+            return found
+
+        read_rows: set[int] = set()
+        read_fuels: set[str] = set()
+        for record in records:
+            for line in (record, *record.blank_before):
+                if line.quantity.row is not None:
+                    read_rows.add(line.quantity.row.index)
+            read_fuels |= fuels(record.quantity_header or "")
+            if record.fuel is not None:
+                read_fuels |= fuels(record.fuel.raw)
+        tables: list[tuple[Row, int, list[Row]]] = []  # each table's header, its quantity column and the rows under it
+        for row in rows:
+            columns = self._usage_header(row, two_columns=True)
+            if columns is not None and not any(re.search(r"\d", c.text) for c in row.cells):
+                tables.append((row, columns["quantity"], []))
+            elif tables:
+                tables[-1][2].append(row)
+        for header, column, under in tables:
+            if header.hidden or any(row.index in read_rows for row in under):
+                continue  # a table some line of which was read: what was left of it is that reading's own business
+            # the fuel its quantity column names, else the one-cell title right above it
+            named_fuels = fuels(header.cells[column].text)
+            above = rows[header.index - 1] if header.index else None
+            if not named_fuels and above is not None and len(above.cells) == 1 and above.sheet == header.sheet:
+                named_fuels = fuels(above.text)
+            if not named_fuels or not named_fuels.isdisjoint(read_fuels):
+                continue
+            for row in under:
+                if row.hidden or row.sheet != header.sheet or self._total_label_at(row) is not None:
+                    continue
+                cell = StationaryCombustionExtractor._assign_columns(row, header.cells).get(column)
+                figure = parse_number(cell.text, quantity=True) if cell is not None else None
+                if figure is not None and figure[0] != 0:
+                    return True
+        return False
 
     # --- a file of several statements (EXT-015) -------------------------------------------------------------
     def _part_records(self, rows: Sequence[Row], unit_hint: Located | None) -> tuple[list[UsageRecord], list[str]]:

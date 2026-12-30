@@ -1,0 +1,64 @@
+"""PRO-146: a vehicle log with a "Diesel gallons" table and a "Gasoline gallons" table under it was read for the first
+table only and looked complete. A table of another fuel that was not read holds the document for a person."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import openpyxl
+import pytest
+
+from backend.app.services import mobile_combustion_extractor as mobile
+from backend.app.services import stationary_combustion_extractor as stationary
+from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.parser_service import ParserService
+
+DIESEL = [["Vehicle", "Diesel gallons"], ["TRK-1", 10], ["TRK-2", 20]]
+GASOLINE = [["Vehicle", "Gasoline gallons"], ["CAR-1", 30], ["CAR-2", 40]]
+
+
+def _read(tmp_path: Path, rows: list[list[Any]], module: Any = mobile) -> Any:
+    book = openpyxl.Workbook()
+    for row in rows:
+        book.active.append(row)
+    path = tmp_path / "log.xlsx"
+    book.save(path)
+    reader = (module.MobileCombustionExtractor if module is mobile else module.StationaryCombustionExtractor)()
+    targets = ExtractionTargetService().get_targets_for_canonical_type(module.CANONICAL_TYPE_ID)
+    return reader.extract(ParserService().parse_document(path, "D", "R"), targets, "EV")
+
+
+def _gallons(outcome: Any) -> list[float]:
+    return [c["normalized_value"] for c in outcome.candidates if c["field_name"] == "activity_quantity"]
+
+
+@pytest.mark.parametrize("rows", [
+    DIESEL + GASOLINE,
+    DIESEL + [[]] + GASOLINE,
+    DIESEL + [["Total", 30]] + [[]] + GASOLINE,
+    [["Diesel fuel"]] + DIESEL + [[]] + [["Company cars"]] + GASOLINE,
+    [["Diesel fuel"], ["Vehicle", "Gallons"], ["TRK-1", 10], [], ["Gasoline"], ["Unit", "Gallons"], ["CAR-1", 30]],
+])
+def test_an_unread_table_of_another_fuel_holds_the_document(tmp_path: Path, rows: list[list[Any]]) -> None:
+    outcome = _read(tmp_path, rows)
+    assert not outcome.candidates
+    assert outcome.halt_reason["code"] == stationary.HALT_UNSUPPORTED
+
+
+def test_the_same_holds_for_two_boiler_tables(tmp_path: Path) -> None:
+    outcome = _read(tmp_path, [["Boiler fuel log"], ["Boiler", "Diesel gallons"], ["B-1", 10], ["B-2", 20], [],
+                               ["Boiler", "Propane gallons"], ["B-3", 30]], stationary)
+    assert not outcome.candidates and outcome.halt_reason["code"] == stationary.HALT_UNSUPPORTED
+
+
+@pytest.mark.parametrize("below", [
+    [],
+    [[], ["Vehicle", "Gasoline gallons"]],  # a heading with nothing under it
+    [[], ["Vehicle", "Gasoline gallons"], ["CAR-1", None], ["Total", 0]],  # no figure to lose
+    [[], ["Note", "Gasoline card was cancelled"]],
+])
+def test_one_table_is_read_as_before(tmp_path: Path, below: list[list[Any]]) -> None:
+    outcome = _read(tmp_path, DIESEL + below)
+    assert outcome.halt_reason is None
+    assert _gallons(outcome) == [10, 20]
