@@ -180,9 +180,9 @@ def test_dates_are_shown_as_month_day_year(monkeypatch: pytest.MonkeyPatch) -> N
     answers(monkeypatch, documents_api, "list_documents", {"items": [
         {"document_id": "D1", "file_name": "bill 2025-01-16.pdf", "uploaded_at": "2026-12-29T16:31:58.942478+00:00"}]})
     methodology(monkeypatch, {})
-    text, evidence = look("list_documents")
-    assert '"uploaded_at":"12/29/26"' in text and "bill 2025-01-16.pdf" in text
-    assert ask.ungrounded_numbers("Uploaded 12/29/26, in December 2026", evidence.numbers) == []
+    text, _ = look("list_documents")
+    # a time is left out (its day is the reader's, not the server's); a file name is left as written
+    assert "uploaded_at" not in text and "bill 2025-01-16.pdf" in text
 
 
 # --- 5 and 6. plain words, plain text -------------------------------------------------------------------------

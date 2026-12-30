@@ -15,6 +15,12 @@ PRO-165, same day:
 - New `status` value `general`: a general accounting question, answered without engagement data; the answer says so.
 - Sums, differences and shares are worked out by the server from looked-up figures; incomplete inputs are named in the answer.
 
+After review, same day:
+
+- Figures that overlap, mix bases or have no known identity are not combined; "Not complete" comes from the total's own status.
+- The server decides whether an answer is general, and refuses when in doubt. A false "not in the data" reply never goes out.
+- Rounding is once, from the unrounded figure; ties round away from zero; times of day are left out; company-wide line labels name the fuel.
+
 ## A site at 0 no longer empties its line (28 Dec 2026)
 
 No migration, no new route, field or wording.

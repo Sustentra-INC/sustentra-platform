@@ -205,6 +205,18 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
         assert hidden not in response.text.lower()
 
 
+def test_a_general_answer_may_not_name_anything_read_from_the_engagement(wired: FakeStore,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired)
+    said = {"general": True, "answer": "Scope 1 is fuel burned on site."}
+    use(monkeypatch, FakeModel(said))
+    ok = ask_it(eid, "What is Scope 1?")
+    assert ok.status_code == 200 and ok.json()["status"] == "general", ok.text
+    named = {"general": True, "answer": "Scope 1 is what tacoma burns."}  # a facility of this engagement
+    use(monkeypatch, FakeModel(named, named, named))
+    assert ask_it(eid, "What is Scope 1?").json()["status"] == "unverified"
+
+
 def test_a_question_the_data_cannot_answer_is_answered_plainly_without_inventing(
         wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)

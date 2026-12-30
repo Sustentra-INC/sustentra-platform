@@ -60,9 +60,9 @@ async def never_limited() -> None:
     return None
 
 
-def go(script: Script, *, look: Any = fake_look, limit: Any = never_limited, history: list[dict[str, str]] | None = None,
+def go(script: Script, *, question: str = "How much gas did Kent use?", look: Any = fake_look, limit: Any = never_limited, history: list[dict[str, str]] | None = None,
        category_ok: Callable[[str], bool] = lambda key: key == "root:documents") -> ask.Outcome:
-    return asyncio.run(ask.run("How much gas did Kent use?", history or [], ask=script, look=look, check_limit=limit,
+    return asyncio.run(ask.run(question, history or [], ask=script, look=look, check_limit=limit,
                                contacts=CONTACTS, category_ok=category_ok))
 
 

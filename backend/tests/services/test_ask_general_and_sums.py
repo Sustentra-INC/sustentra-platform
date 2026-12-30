@@ -17,13 +17,14 @@ from backend.app.services.ask_sustentra import Evidence, Figure, ToolCall
 from backend.tests.services.test_ask_faults import ENGAGEMENT, Offline, answers
 from backend.tests.services.test_ask_sustentra import Script, call, go, step
 
-GENERAL = "Location-based uses the grid's average. Market-based uses what the company bought. Both are Scope 2."
+GENERAL = "Location-based uses the grid's average. Market-based uses what a company bought. Both are Scope 2."
+ASKED = "How do location-based and market-based differ?"
 
 
 # --- general questions ----------------------------------------------------------------------------------------
 
 def test_a_general_question_gets_an_answer_that_says_it_is_general() -> None:
-    out = go(Script(step(general=True, answer=GENERAL)))
+    out = go(Script(step(general=True, answer=GENERAL)), question=ASKED)
     assert out.status == "general" and out.citations == [] and out.model_calls == 1
     assert out.answer == f"{ask.GENERAL_NOTE}\n\n{GENERAL}"
 
@@ -36,7 +37,7 @@ def test_a_general_question_gets_an_answer_that_says_it_is_general() -> None:
 ])
 def test_a_general_answer_holds_no_figure_and_nothing_about_the_engagement(sneaky: str) -> None:
     bad = step(general=True, answer=sneaky)
-    out = go(Script(bad, bad, bad), history=[{"role": "assistant", "text": "Kent used 310 MMBtu."}])
+    out = go(Script(bad, bad, bad), question=ASKED, history=[{"role": "assistant", "text": "Kent used 310 MMBtu."}])
     assert out.status == "unverified" and "310" not in out.answer and "27.9" not in out.answer
 
 
@@ -56,7 +57,8 @@ def test_the_glossary_lookup_is_the_glossary_pages_own_text() -> None:
 
 def totals() -> dict[str, Any]:
     return {"scope_totals": {"scope1": {"total_co2e": 100.4}, "scope2_location": {"total_co2e": 50.4}},
-            "calculation_lines": [{"key": "a", "label": "Gas", "step1": {"total": {"quantity": 10, "unit": "MMBtu"}},
+            "calculation_lines": [{"key": "a", "label": "Gas", "scope": "s1", "counts_toward": "stationary",
+                                   "step1": {"total": {"quantity": 10, "unit": "MMBtu"}},
                                    "results": {"total_co2e_t": 100.4}}]}
 
 
@@ -96,16 +98,18 @@ def test_typed_or_unknown_figures_are_refused(monkeypatch: pytest.MonkeyPatch, v
 
 
 def test_a_share_of_an_incomplete_total_says_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    result = {**totals(), "needs_input": [{"kind": "quantity", "category": "stationary_combustion", "message": "x"}]}
+    result = {**totals(), "rollup": {"nodes": {"scope1_total": {"status": "partial", "missing": []}}}}
     evidence = looked(monkeypatch, result)
     out = work(evidence, "share", "line:a|total_co2e_t", "calc:scope1|total_co2e_t")
-    assert out["result"] == 100.0 and out["unit"] == "%" and out["missing"] == ["1 item needs input"]
+    assert out["result"] == 100.0 and out["unit"] == "%" and out["missing"] == ["some of its inputs are still open"]
 
 
 def test_the_answer_itself_says_what_is_missing() -> None:
     async def fake(c: ToolCall, evidence: Evidence) -> str:
-        evidence.figures.update({"calc:a|x": Figure(ask.Decimal(1), "t CO2e", "A", ("1 item needs input",)),
-                                 "calc:b|x": Figure(ask.Decimal(4), "t CO2e", "B")})
+        evidence.figures.update({
+            "calc:a|x": Figure(ask.Decimal(1), "t CO2e", "A", ("1 item needs input",), "co2e",
+                               covers=ask_tools.emissions("1", "mobile")),
+            "calc:b|x": Figure(ask.Decimal(4), "t CO2e", "B", measure="co2e", covers=ask_tools.emissions("1"))})
         text = ask.dump(ask_tools.calculate(c.arguments, evidence))
         evidence.take(text)
         return text

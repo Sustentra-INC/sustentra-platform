@@ -26,12 +26,14 @@ import math
 import re
 import secrets
 import unicodedata
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
+
+from backend.app.services import ask_general
 
 FEATURE = "ask_sustentra"
 EVENT = "assistant_question"
@@ -229,12 +231,18 @@ def _token(part: Any) -> str:
 
 @dataclass
 class Figure:
-    """One number a lookup returned that ``calculate`` may use: its value unrounded, its unit and what it still lacks."""
+    """One number a lookup returned that ``calculate`` may use: its value unrounded, its unit, what it still lacks and
+    its identity. Without ``measure`` and ``covers`` it has no known identity and is never combined."""
 
     value: Decimal
     unit: str
     label: str
     missing: tuple[str, ...] = ()
+    measure: str = ""  # what is measured: "co2e", "mass:ch4", "activity", "field:<name>"
+    side: str = ""  # "recalculated" | "reported" | ""
+    basis: str = ""  # "location" | "market" | ""
+    covers: frozenset[tuple[str, ...]] = frozenset()  # what of the inventory or of the bills the figure holds
+    pending: frozenset[str] = frozenset()  # the values in it that are not accepted yet
 
 
 @dataclass
@@ -242,7 +250,8 @@ class Evidence:
     """What this question's lookups returned: the refs the answer may cite and the numbers it may state."""
 
     refs: dict[str, Ref] = field(default_factory=dict)
-    numbers: set[Decimal] = field(default_factory=set)
+    numbers: set[Decimal] = field(default_factory=set)  # unrounded: an answer may round one of these once
+    shown: set[tuple[Decimal, int]] = field(default_factory=set)  # rounded for a screen: only exactly as shown
     excluded: dict[str, str] = field(default_factory=dict)  # Methodology exclusions: ref -> the text that names them
     figures: dict[str, Figure] = field(default_factory=dict)  # by "ref|key", what calculate may use
     incomplete: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)  # result ref -> (figure, gaps)
@@ -344,12 +353,13 @@ def _places(token: str) -> int:
     return len(token.split(".", 1)[1]) if "." in token else 0
 
 
-def grounded(token: str, known: set[Decimal]) -> bool:
-    """A stated figure is grounded when a lookup returned that very number, or a number that rounds (half up) to it
-    at the places the answer shows (so 1,185.4 is fine for a returned 1185.3999)."""
+def grounded(token: str, known: set[Decimal], shown: Collection[tuple[Decimal, int]] = ()) -> bool:
+    """A stated figure is grounded when a lookup returned that very number, when it is a screen's rounding exactly as
+    shown (the same decimals), or when it is one rounding (half up) of an unrounded number at the decimals the answer
+    shows. A rounded figure is never rounded again, and never gains decimals."""
 
     value = _decimal(token)
-    if value is None or value in known:
+    if value is None or value in known or (value, _places(token)) in shown:
         return True
     if not _figure_sized(value):  # 1e999999999 is not a figure any lookup returned
         return False
@@ -367,10 +377,10 @@ def _decimals(value: Decimal) -> int:
     return -exponent if isinstance(exponent, int) else 0
 
 
-def ungrounded_numbers(text: str, known: set[Decimal]) -> list[str]:
+def ungrounded_numbers(text: str, known: set[Decimal], shown: Collection[tuple[Decimal, int]] = ()) -> list[str]:
     seen: list[str] = []
     for token in _stated_numbers(text):
-        if token not in seen and not grounded(token, known):
+        if token not in seen and not grounded(token, known, shown):
             seen.append(token)
     return seen
 
@@ -490,8 +500,9 @@ def system_prompt() -> str:
         "- Plain text only: no Markdown, so no asterisks for bold, no headings, no tables.",
         "- A general question about greenhouse-gas accounting or verification (what a term means, how two methods "
         "differ) that asks nothing about this engagement: set general to true and answer shortly and plainly, with no "
-        "refs, no figures, no factors and no GWP values, and nothing about this engagement. Use get_glossary first and "
-        "its words where it has the term. If it needs this engagement's data or any figure, general is false. A "
+        "refs, no figures (not in words either), no factors and no GWP values, no name of a company, site, file or "
+        "supplier, and nothing about this engagement (write 'a company', never 'the company'). The server checks this "
+        "and refuses the answer otherwise. Use get_glossary first and its words where it has the term. If it needs this engagement's data or any figure, general is false. A "
         "question on any other subject is declined (answerable false, general false).",
         "- Sums, differences and shares: ask calculate and state its result, citing its ref. Never work one out.",
         "- Look things up before answering anything about this engagement. Never answer from memory, and never invent "
@@ -574,58 +585,56 @@ def clean_answer(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()[:MAX_ANSWER]
 
 
-_PLACE_WORDS = frozenset("what which where when does about this that have with from were they there their site sites "
-                         "facility facilities document documents source sources data list listed counted count "
-                         "included include excluded exclude missing total totals scope emissions gas electricity "
-                         "company engagement".split())
+_DENIES = re.compile(
+    r"\bnot (?:in|part of|found in|mentioned in|listed in|included in) (?:this engagement'?s |the )?data\b"
+    r"|\b(?:data|engagement) (?:does not|doesn't) (?:mention|include|list|have|say)\b", re.IGNORECASE)
 
 
-def _names_in(question: str, value: str) -> list[str]:
-    """Capitalised words of the question (a site, a document, a source) that an exclusion also names."""
+def _denial_problems(step: Step, answer: str, evidence: Evidence, question: str) -> list[str]:
+    """"Not in the data" about something the Methodology exclusions name. Never goes out, however often it comes back."""
 
-    said = set(re.findall(r"\w+", value.casefold()))
-    return [w for w in re.findall(r"\b[^\W\d_]\w{3,}", question)
-            if w[0].isupper() and w.casefold() in said and w.casefold() not in _PLACE_WORDS]
+    if step.answerable and not _DENIES.search(answer):
+        return []
+    cited = {*step.cited, *MARKER.findall(answer)}
+    for ref, value in evidence.excluded.items():
+        names = ask_general.excluded_names(question, value)
+        if names and ref not in cited:
+            return [f"The Methodology exclusions name {names[0]}. Set answerable to true and answer from them, "
+                    f"citing [{ref}]."]
+    return []
 
 
-def _wording_problems(step: Step, answer: str, evidence: Evidence, question: str) -> list[str]:
-    """Problems that send an answer back once, never twice: words a reviewer cannot use, and "not in the data" about
-    something the Methodology exclusions name."""
+def _wording_problems(answer: str) -> list[str]:
+    """Words a reviewer cannot use: sent back once, never twice."""
 
-    out: list[str] = []
     found = _JARGON.search(MARKER.sub(" ", answer))
-    if found:
-        out.append(f"Use plain words a reviewer knows, not '{found.group(0)}'.")
-    if not step.answerable:
-        for ref, value in evidence.excluded.items():
-            names = _names_in(question, value)
-            if names:
-                out.append(f"The Methodology exclusions name {names[0]}. Set answerable to true and answer from them, "
-                           f"citing [{ref}].")
-                break
-    return out
+    return [f"Use plain words a reviewer knows, not '{found.group(0)}'."] if found else []
 
 
-_SCOPES = re.compile(r"\bscopes?\s*[123](?:\s*(?:/|,|and|or|&)\s*[123](?![\d.,]))*", re.IGNORECASE)
-_ENGAGEMENT_TALK = re.compile(r"\b(?:your|our|this (?:engagement|company|client|facility|site|inventory))\b", re.IGNORECASE)
-
-
-def _general_problems(step: Step, question: str, evidence: Evidence) -> list[str]:
-    """A general answer has no source to check, so it may hold no figure, no ref and nothing about this engagement."""
+async def _general_problems(step: Step, question: str, evidence: Evidence,
+                            own_names: Callable[[], Awaitable[set[str]]] | None) -> list[str]:
+    """A general answer has no source to check, so the server decides whether it is one (``ask_general``)."""
 
     answer = clean_answer(step.answer)
-    out: list[str] = []
     if not answer:
         return ["The answer is empty."]
-    figures = _stated_numbers(_SCOPES.sub(" ", answer))
-    if figures or hides_digits(step.answer):
-        out.append(f"A general answer states no figure ({', '.join(figures[:5])}). Leave figures, factors and GWP values "
-                   "out, or set general to false and answer from lookups with their refs.")
-    if (len(answer) > MAX_GENERAL or MARKER.findall(answer) or step.cited or _ENGAGEMENT_TALK.search(answer)
-            or any(_names_in(question, value) for value in evidence.excluded.values())):
-        out.append(f"A general answer is at most {MAX_GENERAL} characters, cites nothing and says nothing about this "
-                   "engagement. For anything about this engagement set general to false and answer from lookups.")
-    return out
+    try:
+        names = set(await own_names()) if own_names else set()
+    except Exception:  # noqa: BLE001 - names that cannot be read: no answer goes out unchecked
+        return ["A general answer cannot be checked now: set general to false and answer from lookups."]
+    for value in evidence.excluded.values():
+        names |= ask_general.proper_words(value)
+    why = ask_general.question_refusal(question, names)
+    if why is None and hides_digits(step.answer):
+        why = "its figures cannot be checked"
+    if why is None and (len(answer) > MAX_GENERAL or MARKER.findall(answer) or step.cited):
+        why = f"it is over {MAX_GENERAL} characters or cites a source"
+    if why is None:
+        why = ask_general.answer_refusal(answer, names)
+    if why is None:
+        return []
+    return [f"This cannot be a general answer: {why.rstrip('.')}. Set general to false and answer from lookups with their refs, "
+            "or answer in general words with no figure, no name and nothing about any company."]
 
 
 def _not_complete(answer: str, cited: Sequence[str], evidence: Evidence) -> str:
@@ -652,6 +661,10 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
     valid = [r for r in cited if r in evidence.refs]
     if not step.answerable:
         problems.extend(_no_data_problems(answer, cited))
+        if ask_general.LINK.search(MARKER.sub(" ", _FILE.sub(" ", answer))):
+            problems.append("Give no link or web address.")
+    if ask_general.MODEL_TALK.search(answer):
+        problems.append("Say Sustentra's AI, never the name of a model or a company that made it.")
     if step.answerable:
         if not looked_up:
             problems.append("You answered without looking anything up. Use the lookups first.")
@@ -662,7 +675,7 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
     if hides_digits(raw):
         problems.append("The text has invisible characters next to digits, so its numbers cannot be checked. Write "
                         "numbers plainly.")
-    bad = ungrounded_numbers(answer + " " + " ".join(_draft_text(d) for d in step.draft_request), evidence.numbers)
+    bad = ungrounded_numbers(answer + " " + " ".join(_draft_text(d) for d in step.draft_request), evidence.numbers, evidence.shown)
     if bad:
         problems.append("These numbers are not in any lookup result: " + ", ".join(bad[:8])
                         + ". State only numbers the lookups returned, exactly as returned; do not compute.")
@@ -802,7 +815,8 @@ Limiter = Callable[[], Awaitable[None]]  # raises LimitReached
 
 
 async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker, look: Looker, check_limit: Limiter,
-              contacts: Contacts, category_ok: Callable[[str], bool], standing: Sequence[ToolCall] = ()) -> Outcome:
+              contacts: Contacts, category_ok: Callable[[str], bool], standing: Sequence[ToolCall] = (),
+              own_names: Callable[[], Awaitable[set[str]]] | None = None) -> Outcome:
     """The loop. Raises ``LimitReached`` before a call the limit forbids and ``ModelFailed`` when the model cannot be
     used; neither loses the calls already made (the route records each as it returns)."""
 
@@ -845,11 +859,12 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         general = step.general and step.answerable
         valid: list[str]
         if general:
-            valid, problems = [], _general_problems(step, question, evidence)
+            valid, problems = [], await _general_problems(step, question, evidence, own_names)
         else:
             valid, problems = check_answer(step, evidence, looked_up=looked_up)
+            problems += _denial_problems(step, clean_answer(step.answer), evidence, question)
         if not rejected:
-            problems += _wording_problems(step, clean_answer(step.answer), evidence, question)
+            problems += _wording_problems(clean_answer(step.answer))
         if not problems:
             answer = clean_answer(step.answer)
             if general:
@@ -863,7 +878,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
                 citations=[evidence.refs[r].public() for r in valid], draft_request=draft, tools_used=used,
                 model_calls=calls, tool_calls=len(done) - len(standing))
         failures += 1
-        rejected += 1
+        rejected += 0 if general else 1  # a refused general answer may still be answered from lookups
         if failures > MAX_CHECK_FAILURES or calls >= MAX_MODEL_CALLS:
             return Outcome(status="unverified", answer=UNVERIFIED, tools_used=used, model_calls=calls,
                            tool_calls=len(done) - len(standing))

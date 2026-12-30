@@ -142,6 +142,14 @@ describe("the panel on the real engagement", () => {
     expect(sent(0).url).toBe("/api/v1/engagements/ENG-1/assistant/ask");
   });
 
+  it("asks nobody to check sources under a general answer, which has none", async () => {
+    reply({ ...ANSWER, status: "general", answer: "Scope 2 is bought energy.", citations: [], draft_request: null });
+    open();
+    ask("What is Scope 2?");
+    await screen.findByText("Scope 2 is bought energy.");
+    await waitFor(() => expect(screen.queryByText(/check the linked sources/)).not.toBeInTheDocument());
+  });
+
   it("sends the earlier turns with the next question", async () => {
     reply({ ...ANSWER, draft_request: null });
     open();
