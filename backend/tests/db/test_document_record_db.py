@@ -1455,7 +1455,8 @@ def test_an_accept_of_one_record_after_a_refused_one_keeps_what_the_first_accept
     assert review(engagement_id, first, 155, "MMBtu").status_code == 200
     assert out_of_date(engagement_id) == ["quantity.number"]
     accept(engagement_id)  # replaces the first Accept, and takes the facility back again itself
-    assert not other_counts("facility_name") and co2(store, engagement_id) == total_co2(155)
+    # the line the reviewer removed places the bill no longer, and nothing else on the record names a facility
+    assert not other_counts("facility_name") and co2(store, engagement_id) == pytest.approx(0)
     undo(engagement_id)
     assert other_counts("facility_name") and record_of(engagement_id)["can_undo_accept"] is False
     # the reviewer's own 155 is the only quantity left standing
@@ -1879,15 +1880,16 @@ def test_a_re_read_that_lands_while_an_edit_is_being_saved_is_not_saved_over(
     engagement_id = two_meters(store)
     accept(engagement_id)
     shown = record_of(engagement_id)["record"]
-    real = record_api._take_back
+    real = record_api._take_back_edited  # the write an edit of an accepted record makes
 
-    def and_read_again(*args: Any) -> None:
-        real(*args)
+    def and_read_again(*args: Any) -> Any:
+        after = real(*args)
         reread(store, [meter(100.1, "GM-1"), meter(50.2, "GM-2", "2025-01-15", "2025-02-14"), meter(7, "GM-3")])
+        return after
 
-    monkeypatch.setattr(record_api, "_take_back", and_read_again)
+    monkeypatch.setattr(record_api, "_take_back_edited", and_read_again)
     assert put(engagement_id, {**shown, "description": "checked"}).status_code == 200
-    monkeypatch.setattr(record_api, "_take_back", real)
+    monkeypatch.setattr(record_api, "_take_back_edited", real)
     assert "quantity.number" in out_of_date(engagement_id)
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(157.3)
