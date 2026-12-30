@@ -45,6 +45,7 @@ from backend.app.services import consolidation_basis as basis
 from backend.app.services import category_lock
 from backend.app.services import ef_source, line_plan, line_shares, scope2_source, vehicle_data
 from backend.app.services import emissions_calculator as calc
+from backend.app.services import printed_values
 from backend.app.services.calc_line_review import with_decisions
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -1735,6 +1736,10 @@ class _Builder:
                 # dates for the Evidence flag.
                 "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
                 "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
+            as_read = field_.printed
+            if as_read is not None and as_read.unit == c.unit and printed_values.same(as_read.value, c.quantity) \
+                    and c.counted == c.quantity:  # PRO-161: shown beside the figures, read by no calculation
+                rows[-1]["printed"] = {"quantity": float(as_read.amount), "unit": as_read.printed_unit}
         return {"rows": rows, "total": {"quantity": total, "unit": total_unit}, "runs": runs}
 
     @staticmethod

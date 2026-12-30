@@ -323,6 +323,20 @@ export interface LineTrace {
   box_notes?: Record<"method" | "step3", { notes_key: string | null; notes_count: number }>;
   /** Stationary lines only: the company workbook's values for the line. */
   company_values?: CompanyValue[];
+  /** Stationary lines only: Step 1 and Step 2 in the unit the documents print, by Step 1 input ("activity.total"). Every
+   *  operand stays in the unit the line is worked in. */
+  as_printed?: Record<string, PrintedActivity>;
+}
+
+export interface PrintedActivity {
+  /** "therms", and the server's own name for it ("therm"), sent with an edit. */
+  unit: string;
+  unit_id: string;
+  total: number;
+  /** From the printed unit to the line's, or the Step 2 factor a reviewer typed from it. */
+  factor: number;
+  /** By row id. */
+  rows: Record<string, number>;
 }
 
 /** GET /engagements/{id}/recalculation/lines/{line_key}/trace. `trace` is null when the line cannot be traced. */

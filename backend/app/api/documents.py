@@ -41,7 +41,7 @@ from backend.app.services.document_content_service import (
 from backend.app.services import file_renderer as renderer
 from backend.app.services.uploader_names import with_uploader_names
 from backend.app.services.ai_read_progress import summary as ai_read_summary
-from backend.app.services.bill_alternate import with_printed_units
+from backend.app.services.printed_values import with_printed_units
 from backend.app.services.read_trail import without_read_trail
 from backend.app.services.reviewed_evidence import (
     READ_AT,

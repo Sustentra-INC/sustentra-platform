@@ -2,7 +2,8 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { signerInitials } from "../document-panel/stamp";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
 
@@ -10,6 +11,7 @@ import { userFacingApiError } from "../api/s1Backend";
 import {
   acceptBox,
   boxAccepted,
+  undoAcceptBox,
   addRow,
   getBoxHistory,
   skippedOfError,
@@ -49,9 +51,9 @@ import { IconRetry } from "./icons";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
 import { SHOW_METHODOLOGY_BIOGENIC } from "../constants/features";
-import { Dropdown } from "./Dropdown";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 import { NoteButton } from "./Notes";
-import { FacilitiesEditor } from "./FacilitiesEditor";
+import { FacilitiesEditor, shownFacilities } from "./FacilitiesEditor";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
@@ -282,9 +284,12 @@ function ValueEditor({
   maxYear,
   error,
   onTyped,
+  inUse,
 }: {
   def: CatalogField;
   start: MethodologyValue;
+  /** A factor row's sources in use, as the calculation reads its words: shown as selected while the row stores none. */
+  inUse?: { id: string; name: string }[];
   onSave: (value: MethodologyValue) => void;
   onCancel: () => void;
   busy: boolean;
@@ -307,6 +312,14 @@ function ValueEditor({
   const [url, setUrl] = useState(typeof current.url === "string" ? current.url : "");
 
   const [problem, setProblem] = useState<string | null>(null);
+  // Shown only: what is saved stays what is stored until the reviewer picks, and retyped words drop it.
+  const [sourcePicked, setSourcePicked] = useState(false);
+  const readAs = inUse ?? [];
+  const readAsValue = readAs.map((s) => s.id).join(" ");
+  const shownPick = (key: string) =>
+    key === "source_id" && !draft[key] && !sourcePicked && readAs.length && (draft.database ?? "") === valueText(current.database as MethodologyValue)
+      ? readAsValue
+      : draft[key] ?? "";
   const range = def.kind === "date_range";
   const yearKind = def.kind === "year";
   const listed = def.kind === "entry_list";
@@ -411,13 +424,14 @@ function ValueEditor({
     onSave(out);
   }
 
-  const control = (label: string, value: string, set: (v: string) => void, options: string[] | undefined, key: string | null, optional = false) =>
+  // ``shownOnly``: a choice that only says what is in use (a retired source, or two): it is never offered.
+  const control = (label: string, value: string, set: (v: string) => void, options: string[] | undefined, key: string | null, optional = false, shownOnly?: DropdownOption) =>
     options ? (
       <Dropdown
         ariaLabel={label}
         value={value}
         onChange={set}
-        options={[{ value: "", label: optional ? "Not stated" : "Choose" }, ...options.map((o) => ({ value: o, label: optionLabel(def, key, o) }))]}
+        options={[{ value: "", label: optional ? "Not stated" : "Choose" }, ...options.map((o) => ({ value: o, label: optionLabel(def, key, o) })), ...(shownOnly ? [shownOnly] : [])]}
       />
     ) : (
       <input className="s1-input" aria-label={label} maxLength={TEXT_MAX} value={value} onChange={(e) => set(e.target.value)} />
@@ -520,7 +534,8 @@ function ValueEditor({
             return (
               <label key={p.key} className="s1-mb-part">
                 <span className="s1-mr-muted">{p.label}</span>
-                {control(`${def.label}: ${p.label}`, draft[p.key] ?? "", (v) => setDraft((d) => ({ ...d, [p.key]: v })), options, p.key, Boolean(p.optional))}
+                {control(`${def.label}: ${p.label}`, shownPick(p.key), (v) => { if (p.key === "source_id") setSourcePicked(true); setDraft((d) => ({ ...d, [p.key]: v })); }, options, p.key, Boolean(p.optional),
+                  p.key === "source_id" && shownPick(p.key) === readAsValue && readAsValue && !options?.includes(readAsValue) ? { value: readAsValue, label: readAs.map((s) => s.name).join(", "), disabled: true } : undefined)}
               </label>
             );
           })
@@ -632,6 +647,42 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
   return hit ? { documentId: hit.documentId, fileName: hit.fileName, place: sourceLocation(hit.ref), at: { fieldId, entry: hit.entry, page: pageOf(hit.ref) } } : null;
 }
 
+/** Engagement setup's team, for the initials beside a decision. */
+export const SignerTeamContext = createContext<NonNullable<EngagementConfig["engagementTeam"]>>([]);
+
+/** Who decided, as initials: Setup's for that member, else worked from their name (a removed member too). */
+function useSignedBy() {
+  const team = useContext(SignerTeamContext);
+  return (by: { name: string; login: string }) => {
+    const known = team.some((m) => m.login === by.login || m.email === by.login);
+    return signerInitials(known ? by.login : by.name, undefined, team) || "a reviewer";
+  };
+}
+
+/**
+ * The entries of a box's "Source" list: the line, then its document and page. Two lines that would read the same (one
+ * document, one page) also name what each read, and are numbered if that is the same too.
+ */
+export function sourceOptions(
+  sources: { def: CatalogField; fileName: string; place: string }[],
+  records: Map<string, MethodologyRecord>
+): { value: string; label: string }[] {
+  const named = sources.map((x) => ({ def: x.def, line: itemLabel(x.def), where: `${x.fileName}, ${x.place}` }));
+  const text = (x: (typeof named)[number]) => `${x.line} · ${x.where}`;
+  const repeated = (all: string[], one: string) => all.indexOf(one) !== all.lastIndexOf(one);
+  const plain = named.map(text);
+  const full = named.map((x, i) => {
+    if (!repeated(plain, plain[i])) return plain[i];
+    const value = records.get(x.def.fieldId)?.suggestion?.value;
+    const read = value === undefined ? "" : valueText(value);
+    return read ? `${x.line} · ${read} · ${x.where}` : plain[i];
+  });
+  return full.map((label, i) => ({
+    value: named[i].def.fieldId,
+    label: repeated(full, label) ? `${label} (${full.slice(0, i + 1).filter((l) => l === label).length})` : label,
+  }));
+}
+
 export function FieldRow({
   engagementId,
   groupLabel,
@@ -683,6 +734,7 @@ export function FieldRow({
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
   const [reason, setReason] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
+  const signedBy = useSignedBy();
   useTyped(`${def.fieldId}:reason`, mode === "reject" && Boolean(reason.trim()), onTyped);
   const { suggestion, decision } = record;
   const status = decision?.status ?? "pending";
@@ -709,7 +761,7 @@ export function FieldRow({
       setReason("");
     }
   };
-  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by?.name ?? "a reviewer"} · ${when(decision.at)}` : undefined;
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? signedBy(decision.by) : "a reviewer"} · ${when(decision.at)}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
@@ -826,7 +878,7 @@ export function FieldRow({
         <ProvenanceLabel
           source="human"
           action={status === "edited" ? "corrected" : status === "rejected" ? "rejected" : "accepted"}
-          by={decision.by?.name}
+          by={decision.by ? signedBy(decision.by) : undefined}
           at={decision.at}
         />
       )
@@ -938,6 +990,7 @@ export function FieldRow({
           <ValueEditor
             def={def}
             start={(oldText || suggestionIsOldText ? {} : decided ? decision?.value : suggestion?.value) ?? {}}
+            inUse={record.databaseSources}
             busy={busy}
             maxYear={maxYear}
             error={editError}
@@ -1133,6 +1186,7 @@ export function FieldRow({
 
 /** A box's edit log: what changed, from and to, who and when, newest first (the server sorts). */
 function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; box: MethodologyBox; refreshKey: unknown }) {
+  const signedBy = useSignedBy();
   const [items, setItems] = useState<BoxHistoryEntry[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -1169,7 +1223,7 @@ function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; b
             <tr key={index}>
               <td>{entry.label}</td>
               <td>{entry.scope === "field" ? `${entry.fromText ?? ""} → ${entry.toText ?? ""}` : entry.text}</td>
-              <td>{entry.by?.name ?? ""}</td>
+              <td title={entry.by?.name}>{entry.by ? signedBy(entry.by) : ""}</td>
               <td>{when(entry.at)}</td>
             </tr>
           ))}
@@ -1294,18 +1348,65 @@ export function BackendMethodologyReview({
     }
   }
 
+  // The Organizational boundary box holds the facility list, so any change of the list (a row added, changed or removed)
+  // clears the box's accept, and the box's Accept covers the list too.
+  const listed = (facilities && shownFacilities(facilities.engagement, data?.facilityList)) || [];
+  // The page as read when the list was changed here: until it is read again, the box is not accepted (the save starts later).
+  const [changedOn, setChangedOn] = useState<typeof data>(null);
+  const listWaits =
+    (data !== null && changedOn === data) ||
+    (listed.length === 0
+      ? // every facility of an accepted list was removed
+        Boolean(data?.facilityShares?.emptied)
+      : !!data?.facilityShares &&
+        (data.facilityList?.state === "pending" ||
+          data.facilityShares.state !== "accepted" ||
+          facilities?.save?.state === "saving" ||
+          facilities?.save?.state === "error" ||
+          listed.some((f) => !String(f?.name ?? "").trim())));
+
+  // A line that was accepted or rejected before is not news when the box is accepted again (28 Dec): only why a line
+  // that still waits was left is said under it.
+  const stillWaiting = (skipped: BoxSkipped[]) => skipped.filter((s) => s.code !== "already_decided");
+
   /** Accept every pending field of one box, and every edited field waiting for Accept. A refusal (nothing to accept, someone else saving) shows its sentence in the box. */
   async function acceptWholeBox(box: MethodologyBox) {
     setBusy(true);
     setNotice(null);
     setBoxResults({});
+    const withList = box.box === "boundary" && (listed.length > 0 || listWaits) ? facilities : undefined;
     try {
-      const answer = await acceptBox(engagementId, box.box);
+      // What is accepted is what this page shows and the server has.
+      if (withList && !((await withList.settle?.()) ?? true)) throw new Error("Your facility changes aren't saved, so the list was not accepted.");
+      const answer = await acceptBox(engagementId, box.box, withList ? { signature: data?.facilityList?.signature ?? "", facilities: listed } : undefined);
+      if (answer.facilities) withList?.onAccepted?.(answer.facilities);
+      if (answer.listRefused) withList?.onRefused?.(); // the list shown is not the server's
       await load();
-      setBoxResults({ [box.box]: { message: null, skipped: answer.skipped } });
+      setBoxResults({ [box.box]: { message: answer.listRefused ?? null, skipped: stillWaiting(answer.skipped) } });
+    } catch (error) {
+      if (withList) withList.onRefused?.();
+      if (!onError?.(error)) {
+        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: stillWaiting(skippedOfError(error)) } });
+        await load();
+      }
+    } finally {
+      setBusy(false);
+      signOffs?.refresh();
+    }
+  }
+
+  /** "Undo accept" on a whole box. */
+  async function undoWholeBox(box: MethodologyBox) {
+    setBusy(true);
+    setNotice(null);
+    setBoxResults({});
+    try {
+      await undoAcceptBox(engagementId, box.box, box.version ?? "");
+      if (box.box === "boundary") facilities?.onRefused?.(); // reads the engagement again: the Undo can give the list back
+      await load();
     } catch (error) {
       if (!onError?.(error)) {
-        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: skippedOfError(error) } });
+        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: [] } });
         await load();
       }
     } finally {
@@ -1458,7 +1559,10 @@ export function BackendMethodologyReview({
                 <SaveStatus info={facilities.save} section="facilities" />,
                 <FacilitiesEditor
                   engagement={facilities.engagement}
-                  onChange={facilities.onChange}
+                  onChange={(next) => {
+                    if (JSON.stringify(shownFacilities(next, data?.facilityList)) !== JSON.stringify(listed)) setChangedOn(data);
+                    facilities.onChange(next);
+                  }}
                   gridRegions={facilities.gridRegions}
                   lookupZip={facilities.lookupZip}
                   readOnly={facilities.readOnly}
@@ -1570,7 +1674,7 @@ export function BackendMethodologyReview({
         const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
         const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
         // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
-        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
+        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId))) && !(box.box === "boundary" && listWaits);
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
         const sources = defs.filter((d) => d.kind !== "entity").flatMap((d) => {
           const r = records.get(d.fieldId);
@@ -1629,7 +1733,7 @@ export function BackendMethodologyReview({
                       const hit = sources.find((x) => x.def.fieldId === fieldId);
                       if (hit) onOpenDocument(hit.documentId, hit.at);
                     }}
-                    options={sources.map((x) => ({ value: x.def.fieldId, label: `${itemLabel(x.def)} · ${x.place}` }))}
+                    options={sourceOptions(sources, records)}
                   />
                 ) : null}
                 {followUp ? (
@@ -1652,8 +1756,8 @@ export function BackendMethodologyReview({
                 <button type="button" className="s1-button s1-button--compact" aria-expanded={historyOpen} aria-label={`History: ${box.label}`} onClick={() => setHistoryOf(historyOpen ? null : box.box)}>
                   History
                 </button>
-                <button type="button" className="s1-button s1-button--compact" disabled={busy || accepted || issueLines.length > 0} title={issueNote} aria-label={`${accepted ? "Accepted" : "Accept"}: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
-                  {accepted ? "Accepted" : "Accept"}
+                <button type="button" className="s1-button s1-button--compact" disabled={busy || (!accepted && issueLines.length > 0)} title={accepted ? undefined : issueNote} aria-label={`${accepted ? "Undo accept" : "Accept"}: ${box.label}`} onClick={() => void (accepted ? undoWholeBox(box) : acceptWholeBox(box))}>
+                  {accepted ? "Undo accept" : "Accept"}
                 </button>
               </span>
             </div>

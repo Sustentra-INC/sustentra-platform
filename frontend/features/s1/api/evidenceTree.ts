@@ -278,10 +278,10 @@ export interface ScheduleHistoryEntry {
 export interface AcceptedValuesRow {
   /** "MM/DD/YY" or "MM/DD/YY – MM/DD/YY". */
   period_date: string | null;
-  /** The quantity, then the second quantity when there is one. */
-  activity_quantity: { number: number | string | null; unit: string | null }[];
+  /** The quantity, then the second quantity when there is one. `printed`: as the document prints it, when it is stored in another unit. */
+  activity_quantity: { number: number | string | null; unit: string | null; printed?: { number: string; unit: string | null } }[];
   /** A pair has number and unit, a single value has value. */
-  other_values: { label: string; number: number | string | null; unit: string | null; value: string | null }[];
+  other_values: { label: string; number: number | string | null; unit: string | null; value: string | null; printed?: { number: string; unit: string | null } }[];
   description: string | null;
   source: { document_id: string; file_name: string; candidate_id: string | null };
   accepted_by: { name: string; initials?: string; at: string } | null;
