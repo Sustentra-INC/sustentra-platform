@@ -589,9 +589,9 @@ class _Sentence:
         leading = re.match(r"\s*(?:of|in|across|for|from|over|between)\b[^,:]*[,:]", self.text, re.IGNORECASE)
         allowed = [m[2] for m in self.months if not after_of(m[0])
                    and (m[2] <= part or m[2] == whole and leading is not None and m[0] < leading.end())]
-        if not inside <= whole or len(allowed) != len(outside):
+        if inside and inside != whole or len(allowed) != len(outside):  # the months after "of" are the added ones
             return False
-        return not needed or bool(whole) and (inside == whole if inside else whole in outside)
+        return not needed or bool(inside) or whole in outside
 
     def _names_whole(self, fact: Fact, at: int, as_whole: Callable[[int], bool], after_of: Callable[[int], bool],
                      both: bool) -> bool:

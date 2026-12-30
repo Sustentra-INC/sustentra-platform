@@ -500,7 +500,10 @@ def test_a_share_that_says_which_bills_passes(monkeypatch: pytest.MonkeyPatch, a
 def test_all_the_bills_of_a_line_need_no_period(monkeypatch: pytest.MonkeyPatch) -> None:
     held = of_bills(monkeypatch, KENT_JAN, KENT_FEB, lines_held={("F1", "natural-gas"): 810})
     assert said(held, "Kent's January bill is 38.3% of Kent's natural gas") == []
-    for wrong in ("January is 38.3% of natural gas", "Kent's January bill is 38.3% of the line"):
+    for wrong in ("January is 38.3% of natural gas", "Kent's January bill is 38.3% of the line",
+                  "Kent's January bill is 38.3% of Kent's February gas",
+                  "Kent's January bill is 38.3% of Kent's gas for January",
+                  "Kent's January bill is 38.3% of Kent's gas in March"):
         assert said(held, wrong), wrong
 
 
