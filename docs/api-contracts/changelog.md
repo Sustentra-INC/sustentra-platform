@@ -13,6 +13,21 @@ No migration, no new route, field or screen text. One new flag code, `found_on_s
 - The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
 
+## A Reference information line added by hand now counts on Accept (28 Dec 2026)
+
+No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.
+
+- `POST …/record/accept`: a line added under a label the document type reads ("Facility or site name", "Meter number", …) now writes that field's review decision, so the calculation and the Evidence tree use it. See `supporting-documents.md`.
+- A record accepted before this has no such decision: Undo accept and Accept again.
+
+## Reviewer initials on review decisions (PRO-76, 28 Dec 2026)
+
+No migration, no new route. `GET /documents/{id}/reviews` and each `reviews` list of `GET /engagements/{id}/documents/review-state` carry a new key on every decision, `reviewer_initials` (string or null): the Engagement setup team member's initials for `reviewer_id`, else initials worked from the e-mail; null when there is no reviewer, or the decision is stored under an id that names nobody. `reviewer_id` is unchanged, and so is the workpaper.
+
+## Green-e is read only from the residual mix's own name (28 Dec 2026)
+
+No migration or route. Green-e is read from the residual mix's own name, in its common written forms. Certificate and tariff wordings that do not say "residual mix" are ignored. An accepted Scope 2 row that mentions a residual mix and can't be read as the 2025 Green-e residual mix (another year, European or AIB, "not available", a second source in the same row) leaves **market-based electricity empty**, never on another row's source; location-based and Scope 1 are unchanged. The reason is in `ef_sources.scopes.s2.residual_unread`, the market-based category's `details.residual_unread` and the comparison's `message`. Certificates that cover all consumption still give 0. Saved sign-offs read as needing review (calculation rules version).
+
 ## Sign-offs after eGRID2023 and Green-e (PRO-151, PRO-154, 28 Dec 2026)
 
 The calculation rules version is now `2026-12-28-egrid-and-green-e`. Verification sign-offs given before it read "changed since signing" (`calculation rules`), on every engagement, whether or not a figure moved.

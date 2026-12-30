@@ -131,7 +131,8 @@ async def list_activity(
     try:
         size = log.check_limit(limit)
         filters = await _filters(types, user_id, from_, to, target_type, target_id)
-        rows, more = await log.fetch_rows(db, engagement, filters, cursor=cursor, after=None, limit=size)
+        rows, more = await log.fetch_rows(db, engagement, filters, cursor=cursor, after=None, limit=size,
+                                          as_listed=True)
         rows, more = await log.finish_last_group(db, engagement, filters, rows, more)
     except ActivityError as exc:
         raise _fail(exc) from exc

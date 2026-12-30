@@ -184,7 +184,7 @@ describe("extraction review on staging: a requested value after a reload", () =>
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
     const before = session.seen();
     expect(before.chip).toBe("Request not sent");
-    expect(before.lines).toContain("Thanishque · added to requests");
+    expect(before.lines).toContain("T · added to requests");
     expect(before.filters).toEqual(["1To review", "1Accepted", "0Corrected", "1Requests", "0Rejected"]);
     const saved = session.live.store!.asks;
     cleanup();
@@ -199,7 +199,7 @@ describe("extraction review on staging: a requested value after a reload", () =>
       reloaded.live.store!.sendAsks([saved[0].id]);
     });
     expect(reloaded.seen().chip).toBe("Requested");
-    expect(reloaded.seen().lines).toContain("Thanishque · requested from client");
+    expect(reloaded.seen().lines).toContain("T · requested from client");
   });
 });
 
@@ -225,7 +225,7 @@ describe("extraction review on staging: a request that was resolved or withdrawn
     const { inSession, reloaded } = requestThenReload((store, id) => store.resolveAsk(id));
     expect(inSession).toEqual({
       chip: undefined,
-      lines: ["System read · Electricity bill, page 1", "Thanishque · requested from client", "Thanishque · Request 1 resolved"],
+      lines: ["System read · Electricity bill, page 1", "T · requested from client", "T · Request 1 resolved"],
       filters: ["2To review", "1Accepted", "0Corrected", "0Requests", "0Rejected"],
       buttons: ["Accept", "Correct", "Request", "Reject"],
     });
@@ -242,7 +242,7 @@ describe("extraction review on staging: a request that was resolved or withdrawn
     const { inSession, reloaded } = requestThenReload((store, id) => store.withdrawAsk(id, "found on the next bill"));
     expect(inSession).toEqual({
       chip: undefined,
-      lines: ["System read · Electricity bill, page 1", "Thanishque · requested from client", "Thanishque · Request 1 withdrawn"],
+      lines: ["System read · Electricity bill, page 1", "T · requested from client", "T · Request 1 withdrawn"],
       filters: ["2To review", "1Accepted", "0Corrected", "0Requests", "0Rejected"],
       buttons: ["Accept", "Correct", "Request", "Reject"],
     });

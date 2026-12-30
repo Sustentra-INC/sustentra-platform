@@ -23,6 +23,7 @@ import { BackendMethodologyReview, dropReasonWords, followUpTarget, spendWords, 
 import { currentValue, waitingForReview } from "../components/MethodologySummary";
 import type { MethodologyRecord, MethodologyReviewData } from "../api/methodologyReview";
 import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
+import { valueText } from "../utils/methodologyText";
 
 const BASE = "/engagements/e1/methodology-review";
 const by = { name: "M. Osei", login: "mosei" };
@@ -304,6 +305,18 @@ describe("Methodology review on real data", () => {
   });
 });
 
+describe("an option's wording beside its label", () => {
+  const read = (option: string, wording: string) => valueText([{ option, wording }]);
+
+  it("is left off only when it differs by case, spaces, hyphens, brackets or one full stop", () => {
+    for (const same of ["scope 2 Location Based", "Scope 2 (location-based)", " Scope2 location-based. "]) {
+      expect(read("Scope 2 location-based", same)).toBe("Scope 2 location-based");
+    }
+    for (const said of ["Scope 1?", "Scope 1*", "Scope 1..", "Scope 1, partly"]) expect(read("Scope 1", said)).toBe(`Scope 1 (${said})`);
+    expect(read("5% estimated", "<5% estimated")).toBe("5% estimated (<5% estimated)");
+  });
+});
+
 describe("the Scopes covered row", () => {
   const SCOPES = "Scopes covered";
   const withScopes = (record: Record<string, unknown> = {}, displayState = "not_detected") => {
@@ -342,18 +355,71 @@ describe("the Scopes covered row", () => {
 
 
 
+  const field = () => screen.getByRole("combobox", { name: `Value: ${SCOPES}` });
+  const option = (name: string) => screen.getByRole("option", { name });
+  const chosen = () => screen.getAllByRole("option").filter((o) => o.getAttribute("aria-selected") === "true").map((o) => o.textContent);
+
   it("Not stated stands alone: choosing it clears the scopes and choosing a scope clears it; it can't be a free option", async () => {
     await open(vi.fn(), withScopes());
-    const r = row(SCOPES);
-    rowAction(r, "Edit", `${SCOPES}`);
-    fireEvent.click(screen.getByRole("checkbox", { name: `Scope 1: ${SCOPES}` }));
-    fireEvent.click(screen.getByRole("checkbox", { name: `Scope 2: ${SCOPES}` }));
-    fireEvent.click(screen.getByRole("checkbox", { name: `Not stated: ${SCOPES}` }));
-    expect((screen.getByRole("checkbox", { name: `Scope 1: ${SCOPES}` }) as HTMLInputElement).checked).toBe(false);
-    expect(screen.queryByLabelText(`Company's wording for Not stated: ${SCOPES}`)).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: `Scope 3: ${SCOPES}` }));
-    expect((screen.getByRole("checkbox", { name: `Not stated: ${SCOPES}` }) as HTMLInputElement).checked).toBe(false);
+    rowAction(row(SCOPES), "Edit", `${SCOPES}`);
+    fireEvent.click(field());
+    fireEvent.click(option("Scope 1"));
+    fireEvent.click(option("Scope 2"));
+    expect(chosen()).toEqual(["Scope 1", "Scope 2"]); // the menu stays open
+    fireEvent.click(option("Not stated"));
+    expect(chosen()).toEqual(["Not stated"]);
+    fireEvent.click(option("Scope 3"));
+    expect(chosen()).toEqual(["Scope 3"]);
     expect(screen.queryByLabelText(`Add another option: ${SCOPES}`)).toBeNull(); // no free additions on this field
+  });
+
+  it("is worked from the keyboard: arrows move, Space and Enter toggle, Escape closes on the field", async () => {
+    await open(vi.fn(), withScopes());
+    rowAction(row(SCOPES), "Edit", `${SCOPES}`);
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    fireEvent.keyDown(field(), { key: " " });
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    expect(field().getAttribute("aria-activedescendant")).toBe(option("Scope 2").id);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(chosen()).toEqual(["Scope 1", "Scope 2"]);
+    expect(screen.getByRole("listbox").getAttribute("aria-multiselectable")).toBe("true");
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(document.activeElement).toBe(field());
+    expect(field().textContent).toBe("Scope 1, Scope 2");
+  });
+
+  it("is not closed by the click Firefox sends after Space", async () => {
+    await open(vi.fn(), withScopes());
+    rowAction(row(SCOPES), "Edit", `${SCOPES}`);
+    const space = () => {
+      fireEvent.keyDown(field(), { key: " " });
+      fireEvent.keyUp(field(), { key: " " });
+      fireEvent.click(field());
+    };
+    space(); // opens
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    space(); // ticks
+    expect(chosen()).toEqual(["Scope 1"]);
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(field()); // a click of its own still closes
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("keeps an old saved value in the menu and saves it unchanged, without repeating a wording that is the label", async () => {
+    await open(vi.fn(), withScopes({ suggestion }, "suggested"));
+    const r = row(SCOPES);
+    expect(r.textContent).not.toContain("Scope 1 (Scope 1)");
+    expect(r.textContent).toContain("Scope 3 (category 6, business air travel)");
+    rowAction(r, "Edit", `${SCOPES}`);
+    expect(field().textContent).toBe("Scope 1, Scope 3");
+    fireEvent.click(field());
+    fireEvent.click(option("Scope 3"));
+    fireEvent.click(option("Scope 3"));
+    fireEvent.click(within(r).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(calls()).toContainEqual([`${BASE}/scopes%3Acovered/edit`, expect.objectContaining({ body: { value: suggestion.value } })])
+    );
   });
 
   it("refuses to save nothing, naming Not stated, and saves the chosen scopes", async () => {
@@ -363,7 +429,8 @@ describe("the Scopes covered row", () => {
     fireEvent.click(within(r).getByRole("button", { name: "Save" }));
     expect(within(r).getByRole("alert").textContent).toBe("Choose at least one option, or Not stated if the document does not say.");
     expect(calls()).toHaveLength(0);
-    fireEvent.click(screen.getByRole("checkbox", { name: `Scope 2: ${SCOPES}` }));
+    fireEvent.click(field());
+    fireEvent.click(option("Scope 2"));
     fireEvent.click(within(r).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(calls()).toContainEqual([`${BASE}/scopes%3Acovered/edit`, expect.objectContaining({ body: { value: [{ option: "Scope 2", wording: "" }] } })])
@@ -416,6 +483,26 @@ describe("a GWP set with no stated horizon and a use note", () => {
     await waitFor(() =>
       expect(calls()).toContainEqual([`${BASE}/gwp/edit`, expect.objectContaining({ body: { value: { set: "AR5", horizon: "Not stated", applies_to: "Zürich 排放 factors" } } })])
     );
+  });
+});
+
+describe("the emission factor sources offered on a factor row", () => {
+  it("shows each source by its name, never by its id, and sends the id", async () => {
+    const d = fixture() as { catalog: Record<string, unknown>[] };
+    const def = d.catalog.find((c) => c.field_id === "factor:scope1:r1")!;
+    def.parts = [
+      { key: "database", label: "Database", kind: "text" },
+      {
+        key: "source_id", label: "Emission factor source used", kind: "enum", optional: true,
+        allowed: ["epa_ghg_hub_2025", "egrid_2023"],
+        allowed_labels: { epa_ghg_hub_2025: "2025 GHG Emission Factors Hub", egrid_2023: "eGRID2023" },
+      },
+    ];
+    await open(vi.fn(), d);
+    rowAction(row("Scope 1 factor row 1"), "Edit", "Scope 1 factor row 1");
+    const source = screen.getByLabelText("Scope 1 factor row 1: Emission factor source used");
+    expect(optionsOf(source).map((o) => o.label)).toEqual(["Not stated", "2025 GHG Emission Factors Hub", "eGRID2023"]);
+    expect(optionsOf(source).map((o) => o.value)).toEqual(["", "epa_ghg_hub_2025", "egrid_2023"]);
   });
 });
 
