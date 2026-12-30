@@ -14,7 +14,8 @@ import type { ReviewValue } from "../types/review";
 import { TWO_QUANTITIES, warningWords } from "../utils/valueWarnings";
 import { fieldOfReading, indexOf } from "./highlights";
 import type { RecordFields } from "./recordClient";
-import { partText, readDate, showDate, type RecordForm } from "./recordForm";
+import { partText, readDate, sameNumber, showDate, toNumber, type RecordForm } from "./recordForm";
+import { standardUnit, type UnitKind } from "./unitWords";
 
 /**
  * What the read says about a value, under the field that holds it: the notes and warnings of the value's own card, in the
@@ -61,6 +62,35 @@ function sameText(v: ReviewValue, value: string, box: string): boolean {
   return a === b || a.replace(/ /g, "") === b.replace(/ /g, "") || b.startsWith(`${a} `) || a.startsWith(`${b} `);
 }
 
+/** The values that can be stored in another unit than they are printed in, and the two halves of a quantity. */
+const PRINTED_FIELDS: ReadonlySet<string> = new Set(["activity_quantity", "alternate_quantity", "activity_unit", "heat_content"]);
+
+/** "therm" and "therms" are one unit. */
+function sameUnit(a: string, b: string, units: RecordFields["units"], kind: UnitKind): boolean {
+  const [x, y] = [a, b].map((unit) => plain(standardUnit(units, kind, unit) ?? unit).replace(/s$/, ""));
+  return x === y;
+}
+
+/** What "was" says of an edited value: what the document prints, not the figure that is stored for it. null: nothing, the
+ *  edit is that same value. undefined: no value was read, the reviewer entered it. */
+function wasOf(v: ReviewValue, units: RecordFields["units"]): string | null | undefined {
+  const stored = v.originalValue;
+  if (!stored) return undefined;
+  const field = v.methodologyFieldId ?? "";
+  if (!PRINTED_FIELDS.has(field)) return showDate(stored) || stored;
+  // A heat content printed with no unit has no printed pair: its number is still the one the read kept.
+  const printed = v.originalAs?.converted || field !== "heat_content" || !v.rawText || sameNumber(toNumber(v.rawText), toNumber(stored))
+    ? v.originalAs ?? { value: stored, unit: "" }
+    : { value: v.rawText, unit: "" };
+  if (field === "activity_unit")
+    return [printed.value, stored].some((unit) => sameUnit(v.value, unit, units, "quantity")) ? null : printed.value;
+  const kind = field === "heat_content" ? "heat_content" : "quantity";
+  const same = [printed, { value: stored, unit: v.readUnit ?? "" }].some(
+    (read) => sameNumber(toNumber(v.value), toNumber(read.value)) && (!v.unit || !read.unit || sameUnit(v.unit, read.unit, units, kind))
+  );
+  return same ? null : printed.value;
+}
+
 const onSeveral = (v: ReviewValue, readings: ReviewValue[]) => (indexOf(readings).records.get(v.methodologyFieldId ?? "") ?? 0) > 1;
 
 /** Whether a reading can have a note at all: most of a long list has none. */
@@ -89,7 +119,7 @@ const ONE_OF_TWO = ["service_period_start", "service_period_end"];
 /** One reading's notes, or null. `key` is the same for two that say the same, so it is said once. `said`: what is already
  *  under the box (a warning's words, or a whole line), for the unit of a quantity: the two share a box and no label tells
  *  them apart, so the unit adds only what the quantity has not said. What this reading says is added to it. */
-function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings: ReviewValue[], accepted: boolean, said: Set<string>): Note | null {
+function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings: ReviewValue[], accepted: boolean, said: Set<string>, units: RecordFields["units"]): Note | null {
   const before = v.methodologyFieldId === "activity_unit" && field !== null ? new Set(said) : new Set<string>();
   /** Whether it is new under the box. */
   const unsaid = (what: string) => {
@@ -110,10 +140,9 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
     if (waiting && !box?.trim() && unsaid("missing")) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
   } else {
     const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")).filter(unsaid) : [];
-    if (v.reviewState === "corrected") {
-      const was = v.originalValue ? showDate(v.originalValue) || v.originalValue : null;
-      parts.push([`was ${was}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
-    }
+    const was = v.reviewState === "corrected" ? wasOf(v, units) : null;
+    if (was !== null)
+      parts.push([`was ${was ?? ""}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
     if (v.reviewState === "rejected") parts.push(["rejected", () => <div key="rejected">{REJECT.notUsed}</div>]);
     if (v.estimatedRead && held && unsaid("estimated")) parts.push(["estimated", () => <EstimatedReadNote key="estimated" value={v} />]);
     if (v.rereadChanged || v.valueChangedSinceReview) parts.push([`reread ${v.rereadChanged} ${waiting}`, () => <RereadNote key="reread" value={v} />]);
@@ -205,7 +234,7 @@ export function RecordNotes({
       const under = field ?? (v.outsideRecord && UNDER_REFERENCE.has(v.methodologyFieldId ?? "") ? REFERENCE : TOP);
       const heard = said.get(under) ?? new Set<string>();
       said.set(under, heard);
-      const note = noteOf(v, field, form, readings, accepted, heard);
+      const note = noteOf(v, field, form, readings, accepted, heard, fields.units);
       if (!note) continue;
       const list = out.get(under) ?? new Map<string, Note>();
       out.set(under, list);

@@ -62,8 +62,8 @@ export function newId(prefix: "v" | "r"): string {
 const PLAIN_NUMBER = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
 /** `credit`: the document's own figure is negative, so a minus sign is one too. */
 export const isNumberText = (text: string, credit = false) => PLAIN_NUMBER.test(credit ? text.trim().replace(/^-/, "") : text.trim());
-const toNumber = (text: string) => (isNumberText(text, true) ? Number(text.trim().replace(/,/g, "")) : NaN);
-const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+export const toNumber = (text: string) => (isNumberText(text, true) ? Number(text.trim().replace(/,/g, "")) : NaN);
+export const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 const sameWord = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
