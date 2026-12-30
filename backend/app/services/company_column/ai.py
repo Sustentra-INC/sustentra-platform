@@ -32,7 +32,7 @@ from backend.app.services import document_parts as dp
 from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.grid import Cell, Grid, number_of, parse_a1
 from backend.app.services.company_column.rules import (
-    LineRef, _Decider, _header_above, _rate_unit, classify, is_lower_heating, norm, output_unit,
+    LineRef, _Decider, _header_above, _rate_unit, classify, norm, output_unit,
 )
 from backend.app.services.company_column.values import Found, Located
 
@@ -174,8 +174,7 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
         unit = _factor_unit(grid, cell, value_id.partition(".")[2])
     if head == "hhv":
         kind = classify(_header_and_label(grid, cell))
-        if is_lower_heating(_header_and_label(grid, cell)) or (kind is not None and kind.lower) or \
-                located.says_lower(cell.sheet):
+        if located.lower_at(cell.sheet, cell.ref):
             return "lower_heating_value"  # never taken for a higher one
         if kind is not None and kind.name == "heat":
             unit = _rate_unit(kind, None)

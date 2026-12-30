@@ -42,6 +42,8 @@ MAX_TEXT = 200
 MAX_NUMBER = 1e15
 MAX_ALSO_IN = 10
 READER = 4  # 4: a tab per fuel or site, what a table is about by its structure, no total of a part. An older read is redone
+HEAT_READER = 4  # the first that tells a lower heating value from a higher one: no method is read from an older read
+SUPERSEDED = "superseded_lower"  # on a ``hhv.<n>`` record whose cell now reads as a lower value: not used, not shown
 MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
 
 
@@ -78,15 +80,28 @@ def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | 
 
 
 def with_ai_answers(record: dict[str, Any], before: Mapping[str, Any],
-                    refuses: Callable[[str, str, int], bool] = lambda *_: False) -> dict[str, Any]:
+                    refuses: Callable[[str, str, int], bool] = lambda *_: False,
+                    lower: Callable[[str, str], bool] = lambda *_: False) -> dict[str, Any]:
     """A workbook read again by the rules alone (they read more than when it was first read) keeps what Sustentra's AI had
-    found in it and the rules do not, except in a row that is, or may be, about vehicles."""
+    found in it and the rules do not, except in a row that is, or may be, about vehicles. A heat content it took for a
+    higher one, in a cell that is a lower one (the rules read it so, or ``lower(sheet, cell)``), is kept as that."""
 
     for value_id, item in (before.get("found") or {}).items():
         source = item.get("source") or {}
         if refuses(value_id, str(source.get("sheet")), (parse_a1(str(source.get("cell") or "")) or (0, 0))[0]):
             continue
-        if item.get("origin") == "ai" and value_id not in record["found"] and value_id not in record["ambiguous"]:
+        if item.get("origin") != "ai":
+            continue
+        if value_id.startswith("hhv."):
+            lower_cells = {_cell_of(v.get("source")) for k, v in record["found"].items() if k.startswith("lhv.")}
+            if _cell_of(source) in lower_cells:
+                continue
+            if lower(str(source.get("sheet")), str(source.get("cell"))):
+                if not lower_cells:
+                    record["found"]["lhv.1"] = dict(item)
+                    record["not_found"] = [v for v in record["not_found"] if v != "lhv.1"]
+                continue
+        if value_id not in record["found"] and value_id not in record["ambiguous"]:
             if value_id.rsplit(".", 1)[0] in cv.MULTI and any(
                     k.rsplit(".", 1)[0] == value_id.rsplit(".", 1)[0] for k in record["found"]):
                 continue  # the rules now have the line's records (or heat contents) themselves
@@ -416,11 +431,23 @@ def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -
     * what a reviewer accepted or edited stays, its decision marked ``set_aside`` with why, so its source says so. It is
       the reviewer's, but no longer a workbook's word: no method is read from it (``method.identify``).
 
-    Restoring the document brings everything back: nothing stored is changed."""
+    Restoring the document brings everything back: nothing stored is changed.
 
+    A heat content offered, accepted or typed over while its cell was read as a higher value is not one once the line's
+    latest read says that cell is a lower value: the earlier suggestion is gone and the record is marked ``SUPERSEDED``."""
+
+    events = list(events)
+    lower = _lower_cells(events)
     out: list[dict[str, Any]] = []
     for event in events:
         record = event.get("record")
+        cells = lower.get(str(event.get("line_key")))
+        if cells and event.get("target") == TARGET and isinstance(record, Mapping):
+            if event.get("target_id") == LOCATED:
+                record = {**record, "found": {k: v for k, v in (record.get("found") or {}).items()
+                                              if not (k.startswith("hhv.") and _cell_of(v.get("source")) in cells)}}
+            elif str(event.get("target_id")).startswith("hhv.") and _decided_cell(record) in cells:
+                record = {**record, SUPERSEDED: True}
         if set_aside and event.get("target") == TARGET and isinstance(record, Mapping):
             if event.get("target_id") == LOCATED:
                 why = set_aside.get(str(record.get("document_id")))
@@ -435,6 +462,26 @@ def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -
     return out
 
 
+def _lower_cells(events: Iterable[Mapping[str, Any]]) -> dict[str, set[tuple[str, str, str]]]:
+    """``{line key: the cells its latest read calls a lower heating value}``."""
+
+    latest: dict[str, Mapping[str, Any]] = {}
+    for event in sorted(events, key=lambda e: int(e.get("seq") or 0)):
+        if event.get("target") == TARGET and event.get("target_id") == LOCATED:
+            latest[str(event.get("line_key"))] = event.get("record") or {}
+    return {key: {cell for k, v in (record.get("found") or {}).items()
+                  if k.startswith("lhv.") and (cell := _cell_of(v.get("source")))} for key, record in latest.items()}
+
+
+def _decided_cell(record: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    """The workbook cell a heat content's record is of: the one linked, else the one its suggestion was read in."""
+
+    decision = record.get("decision") or {}
+    if decision.get("kind") == WORKBOOK_CELL:
+        return _cell_of(decision)
+    return _cell_of((record.get("suggestion") or {}).get("source"))
+
+
 def by_line(events: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """``{line key: {"located": record or None, "decisions": {value id: record}}}`` from the current company events."""
 
@@ -445,7 +492,7 @@ def by_line(events: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
         state = out.setdefault(str(event["line_key"]), {"located": None, "decisions": {}})
         if event.get("target_id") == LOCATED:
             state["located"] = event.get("record")
-        else:
+        elif not (event.get("record") or {}).get(SUPERSEDED):
             state["decisions"][str(event.get("target_id"))] = event.get("record")
     return out
 

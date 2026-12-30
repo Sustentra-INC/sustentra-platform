@@ -349,3 +349,85 @@ def test_only_an_accepted_heat_content_moves_a_figure() -> None:
     carbon = seen(coal)  # a carbon content nobody accepted: Eq. 3 for CO2, and no figure moves
     assert carbon.equation("CO2") == "eq_3" and method.moving({PROPANE: carbon}) == {}
     assert line_of(run(propane_store(), carbon), PROPANE)["results"] == line_of(run(propane_store()), PROPANE)["results"]
+
+
+# --- a lower heating value accepted while it was still read as an HHV ------------------------------------------------------
+def staging_read(line: LineLocated, at: str = T0) -> dict[str, Any]:
+    """A read as the older rules stored it: no reader version, a lower value offered as ``hhv.1``."""
+
+    found = read_at(at, line)
+    del found["record"]["reader"]
+    return found
+
+
+def reread_as_lower(old: LineLocated, at: str = T3) -> dict[str, Any]:
+    """The same workbook read again: the cell that was ``hhv.1`` is ``lhv.1``."""
+
+    found = dict(old.found)
+    found["lhv.1"] = Found("lhv.1", found["hhv.1"].value, found["hhv.1"].unit, "Calc", found["hhv.1"].cell,
+                           found["hhv.1"].quote, "rules", "x")
+    del found["hhv.1"]
+    return read_at(at, LineLocated(found), seq=2)
+
+
+def moved(value_id: str, status: str, old: LineLocated, value: Any = None) -> dict[str, Any]:
+    """A reviewer's move as the decide route stores it, the suggestion it was made on kept beside it."""
+
+    out = value_event(value_id, status, T1, value=value, line=old)
+    out["record"]["suggestion"] = record(old)["found"].get(value_id)
+    return out
+
+
+EARLIER = {
+    "accepted and signed": (("hhv.1",), None, False, True),
+    "all accepted and signed": (("activity.total", "hhv.1", "ef.CO2", "ef.CH4", "ef.N2O"), None, False, True),
+    "Eq. 2 chosen": (("hhv.1",), None, True, False),
+    "Eq. 2 chosen and signed": (("hhv.1",), None, True, True),
+    "accepted only": (("hhv.1",), None, False, False),
+    "edited only": ((), 0.085, False, False),
+}
+
+
+@pytest.mark.parametrize("case", EARLIER)
+def test_an_earlier_accept_of_a_lower_value_is_never_used(case: str) -> None:
+    accepted, typed, chosen, signed = EARLIER[case]
+    old = cells(hhv=0.084)
+    moves = [moved(v, "accepted", old) for v in accepted]
+    if typed is not None:
+        moves.append(moved("hhv.1", "edited", old, value=typed))
+    line_events, signatures = decided(T2) if chosen else [], {PROPANE: T2} if signed else {}
+    for events in ([staging_read(old), *moves], [reread_as_lower(old), *moves]):  # the first open, then read again
+        found = method.in_force(column.counted(events, {}), line_events, signatures).get(PROPANE)
+        assert found is None or found.heat is None
+        assert method.moving({PROPANE: found} if found else {}) == {}
+
+
+def test_an_earlier_accept_of_a_lower_value_is_not_shown_beside_it() -> None:
+    old = cells(hhv=0.084)
+    for move in (moved("hhv.1", "accepted", old), moved("hhv.1", "edited", old, value=0.085)):
+        state = column.by_line(column.counted([reread_as_lower(old), move], {}))[PROPANE]
+        heats = [v["id"] for v in column.company_values(state, None, None, 0.0, levels=(cv.LINE,))
+                 if v["id"].startswith(("hhv.", "lhv."))]
+        assert heats == ["lhv.1"]
+
+
+def test_an_earlier_accept_of_a_higher_value_counts_once_the_workbook_is_read_again() -> None:
+    old = cells(hhv=0.091)
+    move = moved("hhv.1", "accepted", old)
+    for line_events, signatures in (([], {}), ([], {PROPANE: T2}), (decided(T2), {})):
+        assert heat_of([staging_read(old), move], line_events, signatures) is None  # not yet told apart from a lower one
+        assert heat_of([staging_read(old), move, read_at(T3, old, seq=2)], line_events, signatures) == (0.091, True)
+
+
+def test_what_the_ai_had_as_a_higher_value_is_kept_as_the_lower_one_it_is() -> None:
+    before = record(cells(hhv=0.084, origin="ai"))
+    again = column.with_ai_answers(record(LineLocated({**cells(hhv=None).found, "lhv.1": Found(
+        "lhv.1", 0.084, "MMBtu/gal", "Calc", cells(hhv=0.084).found["hhv.1"].cell, "0.084", "rules", "x")})), before)
+    assert "hhv.1" not in again["found"] and list(k for k in again["found"] if k.startswith("lhv.")) == ["lhv.1"]
+    # not placed by the rules at all, on a sheet or under a header that says lower: kept, as a lower value
+    bare = record(cells(hhv=None))
+    again = column.with_ai_answers(bare, before, lower=lambda sheet, cell: True)
+    assert "hhv.1" not in again["found"] and again["found"]["lhv.1"]["value"] == 0.084
+    assert "lhv.1" not in again["not_found"]
+    assert "hhv.1" in column.with_ai_answers(record(cells(hhv=None)), before)["found"]
+

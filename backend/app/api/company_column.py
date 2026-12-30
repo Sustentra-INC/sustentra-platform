@@ -186,7 +186,7 @@ async def save_located(db: AsyncSession, engagement: dict[str, Any], document: d
         same_file = only is not None and (before or {}).get("document_id") == document_id
         read_since = same_file and (before or {}).get("reader") == column.READER
         if same_file and before and not read_since:
-            record = column.with_ai_answers(record, before, partial(located.refuses, line_key))
+            record = column.with_ai_answers(record, before, partial(located.refuses, line_key), located.lower_at)
         if not read_since and not column.same_located(before, record):
             with _refusals():
                 await line_store.append(

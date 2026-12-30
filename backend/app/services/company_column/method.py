@@ -194,6 +194,9 @@ def in_force(company_events: Iterable[Mapping[str, Any]], line_events: Iterable[
     for key, events in by_key.items():
         if key == cv.ENGAGEMENT_KEY:
             continue
+        read = (column.by_line(_as_of(events, LATEST)).get(key) or {}).get("located") or {}
+        if int(read.get("reader") or 0) < column.HEAT_READER:
+            continue  # not read again yet: what it calls a higher heating value may be a lower one
         now = _method_at(key, events, LATEST)
         method = now
         if key in first:

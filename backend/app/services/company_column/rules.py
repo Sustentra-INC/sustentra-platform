@@ -34,7 +34,7 @@ from functools import lru_cache
 from backend.app.domain import fuel_units
 from backend.app.services.company_column import about, periods
 from backend.app.services.company_column.about import norm
-from backend.app.services.company_column.grid import Cell, Grid
+from backend.app.services.company_column.grid import Cell, Grid, parse_a1
 from backend.app.services.company_column.values import GASES, Found, LineLocated, Located
 
 ORIGIN = "rules"
@@ -204,6 +204,7 @@ class Kind:
     unit: str | None = None  # an output's mass unit as the header prints it (t, kg, g, lb, kt); None: not printed
     energy: str | None = None  # a heat content's unit of energy as the header prints it (MMBtu, Btu, ...); None: not printed
     lower: bool = False  # on a lower (net) heating value: never a higher one, nor a factor to use with one
+    higher: bool = False  # a heat content whose own header says HHV, higher or gross: no note elsewhere makes it lower
     role: str | None = None  # a period column's: "start", "end", "month"
     measure: str | None = None  # the activity unit its own header prints ("Gallons", "Quantity (gal)"), canonical
 
@@ -230,6 +231,18 @@ _NOT_LOWER = re.compile(rf"\b(?:not|no|rather than|instead of)\s+(?:(?:the|a|an|
 _LOWER_SAID = re.compile(rf"\b{_LOW}[\s-]+basis\b|\b(?:are|is)\s+(?:all\s+)?{_LOW}(?=\s*(?:[.;,)]|$|values?\b))")
 _PER = re.compile(r"(?:\bper\s+|/\s*)((?:short|metric|long) tons?|(?:standard )?cubic (?:feet|foot|meters?|metres?)|cu\.? ft|"
                   r"us gal(?:lons?)?|\d[\d,.^]*|[a-z][a-z0-9]*)")
+
+
+_HIGHER = re.compile(r"\b(?:hhv|gcv)\b|\b(?:higher|gross)[\s-]+(?:heat|heating|calorific|cv)\b"
+                     r"|\b(?:heat|heating|calorific)\b.*\b(?:higher|gross)\b")
+
+
+def _says_higher(text: str) -> bool:
+    """A header of the column says a higher heating value. ``text``: the headers above a cell, "|" between them; the
+    one nearest the figures, when it says lower, is not outvoted."""
+
+    parts = [p.strip() for p in norm(text).split("|")]
+    return not is_lower_heating(parts[-1]) and any(_HIGHER.search(p) and not is_lower_heating(p) for p in parts)
 
 
 def is_lower_heating(text: str | None) -> bool:
@@ -355,8 +368,9 @@ def classify(context: str) -> Kind | None:
             ("lcv" in words and (len(words) == 1 or _ENERGY_WORD.search(text) is not None)) or \
             re.search(r"\b(mm)?btu per\b", text):
         energy = _energy(text)
+        higher = _says_higher(context)
         return Kind("heat", per=_heat_per(text, energy), energy=energy,
-                    lower=is_lower_heating(text) or "net" in words)
+                    lower=not higher and (is_lower_heating(text) or "net" in words), higher=higher)
     unit = output_unit(text)
     if co2e:
         if share:
@@ -514,6 +528,7 @@ class _Reader:
         self.refused: set[tuple[str, int]] = set()  # (sheet, row): a total that has vehicles in it, or may have
         self._headers: dict[str, dict[int, int | None]] = {}
         self._lower_sheets: dict[str, bool] = {}
+        self._all_lower: bool | None = None
         self.year: int | None = None  # the reporting year, when known
         self.skipped: set[str] = set()  # sheets of another year, a comparison, budget or plan: no line is read there
 
@@ -535,7 +550,26 @@ class _Reader:
                     if any(c.number is None and (alone or about.is_sentence(c.text)) and _note_says_lower(c.text)
                            for c in cells):
                         self._lower_sheets[name] = True
-        return self._lower_sheets[name]
+        return self._lower_sheets[name] or self._workbook_says_lower()
+
+    def _workbook_says_lower(self) -> bool:
+        """A note that speaks for every tab: on a tab with no figures, or one that says "all". One that names a facility
+        or quotes a figure is about that, and a table's title on a tab of figures is about its table."""
+
+        if self._all_lower is None:
+            self._all_lower = False
+            for view in self.grid.sheets:
+                if self.name(view) in self.skipped:
+                    continue
+                cells = [c for row in self.grid.rows(view) for c in self.grid.row(view, row)]
+                notes_only = all(c.number is None for c in cells)
+                for c in cells:
+                    text = norm(c.text)
+                    if c.number is None and _note_says_lower(c.text) and not re.search(r"\d\.\d", text) \
+                            and self.facilities.match(c.text) is None \
+                            and (notes_only or (re.search(r"\ball\b", text) and about.is_sentence(c.text))):
+                        self._all_lower = True
+        return self._all_lower
 
     # --- what a row is about ----------------------------------------------------------------------------------
     def titles(self, sheet: str, header: int) -> list[Cell]:
@@ -1168,7 +1202,8 @@ class _Reader:
                                                   per=c.kind.per or stated.per))
                           if c.kind.name == "ef" and c.kind.gas == gas else c for c in copies]
         if any(c.number is None and is_lower_heating(c.text) for c in cells.values()):  # the row says so beside the number
-            copies = [replace(c, kind=replace(c.kind, lower=True)) if c.kind.name in ("heat", "ef", "converted") else c
+            copies = [replace(c, kind=replace(c.kind, lower=True))
+                      if c.kind.name in ("heat", "ef", "converted") and not c.kind.higher else c
                       for c in copies]
         if unit_cell is not None and got.unit_text is None:
             got.unit_text = unit_cell.text
@@ -1584,7 +1619,7 @@ class _Decider:
         line_level = [c for c in got.totals.get("heat", []) if c.cell.number is not None]
         per_record = [c for record in got.records for c in record if c.kind.name == "heat" and c.cell.number is not None]
         def on_lower(copy: _Copy) -> bool:
-            return copy.kind.lower or self.r.says_lower(copy.cell.sheet)
+            return copy.kind.lower or (not copy.kind.higher and self.r.says_lower(copy.cell.sheet))
 
         lower = [c for c in (line_level or per_record) if on_lower(c)]
         line_level, per_record = [c for c in line_level if not on_lower(c)], [c for c in per_record if not on_lower(c)]
@@ -1975,7 +2010,19 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
         line = keyed.get(line_key)
         return line is not None and reader.refuses(line, value_id, sheet, row)
 
-    located = Located(refuses=refuses, says_lower=reader.says_lower)
+    def lower_at(sheet: str, ref: str) -> bool:
+        place = parse_a1(ref)
+        cell = grid.get(sheet, *place) if place else None
+        if cell is None:
+            return False
+        label = " | ".join(c.text for c in grid.row(sheet, cell.row) if c.column < cell.column and c.number is None)
+        text = f"{_header_above(grid, sheet, cell.row, cell.column)} | {label}"
+        kind = classify(text)
+        if _says_higher(text):
+            return False
+        return is_lower_heating(text) or (kind is not None and kind.lower) or reader.says_lower(sheet)
+
+    located = Located(refuses=refuses, lower_at=lower_at)
     for line in lines:
         out = located.line(line.key)
         got = reader.collected.get(line.key)
