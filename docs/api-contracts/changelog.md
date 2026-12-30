@@ -1,5 +1,10 @@
 # Changelog
 
+## A company number needs a certain unit; no new wording for lower heating values (30 Dec 2026)
+
+- A located activity, factor, heat content, carbon content, unit conversion or emissions figure with no unit printed, or whose unit holds a mass the workbook does not print, is left empty. An AI-located quantity takes the unit its header or row prints.
+- `lhv.*` values and suggested values stated on a lower heating basis are not served. The withdrawn-workbook refusal reads "The document is in Excluded documents."; the company heat content has no `assumption` sentence.
+
 ## Deploying the company workbook changes below can move recomputed figures (29 Dec 2026)
 
 No migration. **A line whose workbook heat content (a higher one) was already accepted or edited on staging moves once its workbook has been read again**, with no new decision by anyone. Before, that acceptance moved no recomputed figure; now it puts the line on the company's Eq. 2 with that heat content, where the workbook's factors and units support it. In the test (propane, 385 gal at 0.18 MMBtu/gal) the line goes from 2.2102 to 4.3737 t CO2e. The line's totals, the roll-ups and the export follow. This includes a line already decided on or signed, because accepting the heat content was itself a decision on it. Where the entries below say no recomputed figure moves by itself, this is the exception.

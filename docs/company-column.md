@@ -264,3 +264,5 @@ CompanyValue {
    copied from? The samples' key does both (factors at the table, share and HHV at the calculation).
 3. Per-record heat content (two diesel tickets at 0.1374 and 0.1371): compare each, or the line's weighted figure?
 4. Heat content printed in Btu per gallon (137,400): convert to MMBtu for the comparison, or show it as printed?
+
+A located number is kept only when its unit is certain (`values.drop_uncertain_units`, applied after the rules and Sustentra's AI): none printed, or a mass the workbook does not print, leaves it empty.
