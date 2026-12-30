@@ -173,6 +173,22 @@
             }
           }
         },
+        "as_printed": {
+          "type": "object",
+          "description": "Stationary lines only (PRO-161): Step 1 and Step 2 in the unit the documents print, by Step 1 input. Display only: every operand stays in its own unit. Absent when the documents are printed in the line's own unit or in several. See docs/api-contracts/verification.md.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["unit", "unit_id", "total", "factor", "rows"],
+            "properties": {
+              "unit": {"type": "string", "minLength": 1},
+              "unit_id": {"type": "string", "minLength": 1},
+              "total": {"type": "number"},
+              "factor": {"type": "number"},
+              "rows": {"type": "object", "additionalProperties": {"type": "number"}}
+            }
+          }
+        },
         "box_notes": {
           "type": "object",
           "description": "Stationary lines only (PRO-112): the Notes thread of each box of the panel that is no block of the trace (Calculation method, Step 3). Added by the trace endpoint and the decision preview only. Counts only, never note text.",

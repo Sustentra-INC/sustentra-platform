@@ -639,8 +639,27 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "version": _version(state, loaded),
         "other_records": _other_records(loaded),
         "quantity_gap": _quantity_gap(loaded),
+        **_as_printed(loaded),
         "fields": rec.fields_of(loaded.canonical),
     }
+
+
+def _as_printed(loaded: Loaded) -> dict[str, Any]:
+    """PRO-161: ``printed``, what the document prints for the record's stored figures, and ``printed_total``, the total
+    its table prints. For the page to show: the record is saved, accepted and calculated in the stored units."""
+
+    pairs, total = rec.as_printed(loaded.shown_items, loaded.decisions, loaded.canonical)
+    accepted = loaded.counted.accept is not None
+    rows: list[dict[str, Any]] = []
+    for name, pair in pairs:
+        row = {"field": name, "number": pair.value, "unit": pair.unit, "printed_number": pair.number,
+               "printed_unit": pair.printed_unit or None}
+        # a heat content the bill gives no unit for waits for the reviewer's; accepted, it shows what was accepted
+        if row not in rows and (pair.printed_unit or not accepted):
+            rows.append(row)
+    if total is not None and loaded.turned:
+        total = {**total, "field": "quantity" if total["field"] == "quantity_second" else "quantity_second"}
+    return {"printed": rows, "printed_total": total}
 
 
 def _shown_record(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:

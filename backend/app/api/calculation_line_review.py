@@ -171,8 +171,9 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
             item = {**item, "id": name.split("/", 1)[0]}
         kept = (rules.kept_changes(record, trace.get("saved_changes") or {})
                 if name == "hhv" and side == "recomputed" and action in ("accept", "edit") else None)
-        made = rules.decide_input(record, item, row, side, action, value=inputs.get("value"),
-                                  unit=inputs.get("unit"), reason=inputs.get("reason"),
+        value, unit = rules.from_printed(trace, target_id, side, action, inputs.get("value"), inputs.get("unit"))
+        made = rules.decide_input(record, item, row, side, action, value=value,
+                                  unit=unit, reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
                                   basis=rules.basis_of(trace, row if row is not None else item, kept=kept),
                                   panel=str(trace.get("panel") or "") or None, switched=switched)

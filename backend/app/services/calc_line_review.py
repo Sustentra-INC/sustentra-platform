@@ -40,6 +40,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.domain import fuel_units
 from backend.app.services import review_field
 from backend.app.services.calc_trace import fugitive, steam
 from backend.app.services.calc_trace._line import normalise_unit
@@ -436,6 +437,20 @@ def find_input(trace: Mapping[str, Any], input_id: str) -> tuple[Mapping[str, An
         return None
     row = next((r for r in item.get("rows") or [] if r.get("id") == row_id), None)
     return (item, row) if row is not None else None
+
+
+def from_printed(trace: Mapping[str, Any], input_id: str, side: str | None, action: str, value: Any, unit: Any) -> tuple[Any, Any]:
+    """PRO-161: a Step 1 figure entered in the unit the panel shows it in (``as_printed``: "43,070" therm), as the line's own
+    unit holds it (4,307 MMBtu). Everything else as given, to be checked against the input's own unit."""
+
+    shown = (trace.get("as_printed") or {}).get(input_id.split("/", 1)[0])
+    found = find_input(trace, input_id)
+    if shown is None or found is None or side != "recomputed" or action != "edit" or not isinstance(unit, str) \
+            or fuel_units.unit_named(unit) != shown["unit_id"]:
+        return value, unit
+    own = (found[0].get("recomputed") or {}).get("unit")
+    number = _input_value(str(found[0].get("label") or input_id), value, True)
+    return fuel_units.convert_exact(number, shown["unit_id"], str(own)), own
 
 
 # --- the actions ---------------------------------------------------------------------------------------
