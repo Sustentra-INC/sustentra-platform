@@ -1,19 +1,21 @@
 "use client";
 
 import { ProvenanceLabel } from "../ProvenanceLabel";
-import { useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 
 import { decideInput, type InputDecisionBody, type TraceInput, type TraceInputRow, type TraceSide } from "../../api/calcTrace";
 import { ActionMenu, type ActionMenuEntry } from "../ActionMenu";
 import { NotAppliedNote, useNotApplied } from "./NotApplied";
 import { ReasonRow, SuggestionChip, useTraceActions } from "./TraceActions";
+import { EditModeContext, ValueEditContext } from "./panelEditing";
 import { prettyUnit } from "./format";
 
 /**
  * The decision state and the actions of a recomputed input's cell: a quiet check when accepted, an "Edited"
  * mark with who edited it, the automatic value struck through when rejected, and a "⋯" menu with the moves
  * the server allows from that state (Accept a suggestion, Edit, Reject, Revert). Edit keeps the unit fixed
- * and asks for a reason, as Methodology review's Reject does.
+ * and asks for a reason, as Methodology review's Reject does. The stationary panel has no Reject, and from its Step 2 on
+ * the value itself opens the field (`EditModeContext`).
  */
 
 type Mode = "edit" | "reject" | "accept" | null;
@@ -43,6 +45,7 @@ export function InputActions({
   onOpenDocument,
   forSide = "recomputed",
   repeated = false,
+  afterEdit,
 }: {
   input: TraceInput;
   /** "company": the company's own value (only its grid region), entered by a reviewer. It is never an operand, so no Accept, Reject or decidable check. */
@@ -51,11 +54,15 @@ export function InputActions({
   row?: TraceInputRow;
   /** The same input is drawn more than once (the share, once per gas): its mark and its note are said on the first only. */
   repeated?: boolean;
+  /** Runs once the value is saved, as part of the same save (an equation that waited for it). */
+  afterEdit?: (reason: string) => Promise<unknown>;
   /** The cell's value, drawn by the panel. */
   children: ReactNode;
   onOpenDocument?: (documentId: string, valueId?: string) => void;
 }) {
   const actions = useTraceActions();
+  const editMode = useContext(EditModeContext);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<Mode>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -96,10 +103,18 @@ export function InputActions({
   const note = repeated ? null : <NotAppliedNote entries={notApplied} />;
   if (!actions || !side || (!company && !decidable)) return <>{cell}{note}</>;
 
-  const post = (body: InputDecisionBody, entered?: string) => actions.act(() => decideInput(actions.engagementId, actions.lineKey, targetId, forSide, body), { inline: true, entered });
+  const post = (body: InputDecisionBody, entered?: string, then?: () => Promise<unknown>) =>
+    actions.act(
+      async () => {
+        await decideInput(actions.engagementId, actions.lineKey, targetId, forSide, body);
+        await then?.();
+      },
+      { inline: true, entered },
+    );
   const close = () => {
     setMode(null);
     setValue("");
+    trigger.current?.focus(); // the keyboard goes back to the value it opened from
   };
   const direct = async (body: InputDecisionBody) => {
     // Revert has no field to show a refusal in: the panel's notice says it.
@@ -109,10 +124,16 @@ export function InputActions({
   // A Step 1 record is shown as its operator and its size, so its size is what is typed: a "−" record stays subtracted.
   const operator = company ? undefined : row?.operator;
   const opened = operator && typeof side.value === "number" ? Math.abs(side.value) : side.value;
+  const byClick = editMode === "click" && !company;
+  const startEdit = () => {
+    if (actions.busy || mode === "edit") return;
+    setValue(opened === null || opened === undefined ? "" : String(opened));
+    setMode("edit");
+  };
   const entries: ActionMenuEntry[] = [
     ...(suggestion ? [{ label: "Accept suggestion", disabled: actions.busy, action: () => setMode("accept") }] : []),
-    { label: "Edit", disabled: actions.busy, action: () => { setValue(opened === null || opened === undefined ? "" : String(opened)); setMode("edit"); } },
-    ...(!decision && !company ? [{ label: "Reject", disabled: actions.busy, action: () => setMode("reject") }] : []),
+    ...(byClick ? [] : [{ label: "Edit", disabled: actions.busy, action: startEdit }]),
+    ...(!decision && !company && editMode === "menu" ? [{ label: "Reject", disabled: actions.busy, action: () => setMode("reject") }] : []),
     ...(decision ? [{ label: "Revert", disabled: actions.busy, action: () => void direct({ action: "revert" }) }] : []),
   ];
 
@@ -127,8 +148,8 @@ export function InputActions({
   return (
     <>
       <span className="s1-cp-actioncell">
-        {cell}
-        <ActionMenu label={`Actions for ${label}`} entries={entries} isOpen={menuOpen} onOpenChange={setMenuOpen} />
+        {byClick ? <ValueEditContext.Provider value={{ label, editing: mode === "edit", open: startEdit, attach: (button) => { trigger.current = button; } }}>{cell}</ValueEditContext.Provider> : cell}
+        {entries.length ? <ActionMenu label={`Actions for ${label}`} entries={entries} isOpen={menuOpen} onOpenChange={setMenuOpen} /> : null}
       </span>
       {note}
       {mode === "edit" ? (
@@ -139,7 +160,7 @@ export function InputActions({
           validate={() => valueOk}
           onCancel={close}
           onSubmit={async (reason) => {
-            const message = await post({ action: "edit", value: numeric ? signed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim());
+            const message = await post({ action: "edit", value: numeric ? signed : value.trim(), ...(rawUnit ? { unit: rawUnit } : {}), reason }, value.trim(), afterEdit && (() => afterEdit(reason)));
             if (!message) close();
             return message;
           }}

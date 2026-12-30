@@ -1,15 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { portalRoot } from "../portalRoot";
 
 import type { TraceSourceRef } from "../../api/calcTrace";
+import { EditModeContext, SourceBoxContext, ValueEditContext } from "./panelEditing";
 
 /**
  * A dotted-underlined value that opens its source beside it (the same look and behaviour as the panel's
  * SourceNote). The trigger is a button, so Tab reaches it and Enter or Space opens it; Escape, a click
  * elsewhere or a scroll closes it. A source the trace does not carry says "Not available".
+ *
+ * On the stationary panel the page's Source box shows it instead, and there is no pop-up. A value that can be changed by
+ * clicking it (`ValueEditContext`) opens its field with the same click.
  */
 
 const REFERENCE_KIND = (citation: string): string => {
@@ -24,7 +28,7 @@ function openable(source: TraceSourceRef | undefined): source is TraceSourceRef 
   return Boolean(source && (source.kind === "document" || source.kind === "workbook_cell") && source.document_id);
 }
 
-function SourceBody({ source, side }: { source: TraceSourceRef | undefined; side: "company" | "recomputed" }) {
+export function SourceBody({ source, side }: { source: TraceSourceRef | undefined; side: "company" | "recomputed" }) {
   if (!source) {
     return (
       <>
@@ -102,6 +106,9 @@ export function TraceSourceNote({
   onOpenDocument?: (documentId: string, valueId?: string) => void;
 }) {
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  const showInBox = useContext(SourceBoxContext);
+  const stationary = useContext(EditModeContext) !== "menu";
+  const edit = useContext(ValueEditContext);
   const button = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
 
@@ -127,7 +134,11 @@ export function TraceSourceNote({
     };
   }, [at]);
 
+  const boxed = stationary && showInBox !== null;
   function toggle() {
+    if (boxed) showInBox({ kind: "trace", source, side, open: onOpenDocument && openable(source) ? () => onOpenDocument(source.document_id, source.candidate_id) : undefined, quiet: Boolean(edit) });
+    if (edit) return edit.open();
+    if (boxed) return;
     if (at) return setAt(null);
     const rect = button.current?.getBoundingClientRect();
     setAt({ top: rect ? rect.bottom + window.scrollY : 0, left: rect ? rect.left + window.scrollX : 0 });
@@ -135,7 +146,7 @@ export function TraceSourceNote({
 
   return (
     <>
-      <button ref={button} className="s1-cp-src" type="button" aria-expanded={Boolean(at)} onClick={toggle}>
+      <button ref={edit ? edit.attach : button} className="s1-cp-src" type="button" title={edit ? `Edit ${edit.label}` : undefined} aria-expanded={edit ? edit.editing : boxed ? undefined : Boolean(at)} onClick={toggle}>
         {label}
       </button>
       {at
@@ -160,5 +171,17 @@ export function TraceSourceNote({
           )
         : null}
     </>
+  );
+}
+
+/** A value the line does not have yet, where it can be typed: the dash is the button that opens its field. */
+export function EmptyValue({ children }: { children: ReactNode }) {
+  const edit = useContext(ValueEditContext);
+  if (!edit) return <>{children}</>;
+  const { attach, label, editing, open } = edit;
+  return (
+    <button ref={attach} className="s1-cp-src" type="button" aria-label={`Edit ${label}`} aria-expanded={editing} onClick={open}>
+      {children}
+    </button>
   );
 }

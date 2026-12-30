@@ -1,5 +1,14 @@
 # Changelog
 
+## A stationary line's emission factor source shows the accepted source, also when it gives no factor (PRO-162, 29 Dec 2026)
+
+No migration, no new route or field. **No figure moves.** On stationary lines the choice `ef_source`:
+
+- also lists an accepted source that is not a line's own (Green-e) or whose values are not loaded, as an unavailable option with its reason (`code: "ef_source_not_loaded"` when not loaded). It was left out before, so the dropdown said "Choose…" though a source was accepted.
+- has that source as `chosen` when it is the only accepted one. With several accepted sources the pick stays the reviewer's (`""`).
+
+Only an accepted source can be picked, as before.
+
 ## A Reference information line added by hand now counts on Accept (28 Dec 2026)
 
 No migration, no new route, field or text. A record with no hand-added line under a known label is unchanged.

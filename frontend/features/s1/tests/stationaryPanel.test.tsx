@@ -57,7 +57,7 @@ const rowsOf = (t: LineTrace) => t.inputs["activity.total"].rows!;
 
 function extras(): StationaryExtras {
   const store = renderHook(() => useVerificationStore()).result.current;
-  return { name: "Natural gas · Kansas City Plant", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store } };
+  return { name: "Natural gas · Kansas City Plant", totalName: "Total mtCO₂e of Kansas City Plant / Natural Gas / Scope 1", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store } };
 }
 async function open(trace: LineTrace, props: { canDecide?: boolean } = {}) {
   server.trace = trace;
@@ -314,8 +314,7 @@ describe("the panel as Claire's sheet has it", () => {
   it("offers an edit on the GWP and the consolidated share, with no unit on the GWP (PRO-114)", async () => {
     const user = userEvent.setup();
     await open(traceOf("added"));
-    await user.click(step3().getByRole("button", { name: "Actions for CH₄ global warming potential" }));
-    await user.click(await screen.findByRole("menuitem", { name: /^Edit/ }));
+    await user.click(step3().getByTitle("Edit CH₄ global warming potential"));
     const field = screen.getByLabelText("Value: CH₄ global warming potential");
     await user.clear(field);
     await user.type(field, "30");
@@ -324,7 +323,7 @@ describe("the panel as Claire's sheet has it", () => {
     await user.click(screen.getByRole("button", { name: /^Save/ }));
     await waitFor(() => expect(server.posts).toHaveLength(1));
     expect(server.posts[0]).toMatchObject({ path: "/engagements/E1/calculation-lines/k/inputs/gwp.CH4/recomputed", body: { action: "edit", value: 30, reason: "Fossil methane" } });
-    expect(within(screen.getByRole("region", { name: "Results" })).getAllByRole("button", { name: /^Actions for .*[Ss]hare/ }).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("region", { name: "Results" })).getAllByTitle(/^Edit .*[Ss]hare/).length).toBeGreaterThan(0);
   });
 
   it("has one Notes icon per box, and keeps a gas's own notes reachable while it has some (A8)", async () => {
@@ -478,11 +477,10 @@ describe("what the review of 27 December found", () => {
     expect(server.posts[0].body).toMatchObject({ action: "edit", value: 4800 });
   });
 
-  it("names the GWP set as the sheet does, as text, and shows a dash while none is accepted", async () => {
+  it("names the GWP set as the sheet does, in a dropdown, and shows a dash while none is accepted", async () => {
     await open(traceOf("added"));
     const step3 = () => screen.getByRole("region", { name: "Step 3 · Emissions by gas" });
-    expect(step3().textContent).toMatch(/GWP set IPCC AR5CO₂/);
-    expect(within(step3()).queryByRole("button", { name: /GWP set/ })).toBeNull();
+    expect(shownIn(within(step3()).getByRole("button", { name: "GWP set" }))).toBe("IPCC AR5");
     cleanup();
     server.trace = traceOf("waiting_gwp");
     render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), gwpSet: null }} />);
@@ -539,7 +537,7 @@ describe("what the review of 27 December found", () => {
       const results = within(screen.getByRole("region", { name: "Results" }));
       expect(results.getAllByText("Not available").length).toBeGreaterThan(0);
       if (missing === "whole") {
-        expect(within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).getByText("Not available")).toBeTruthy();
+        for (const gas of ["CO₂", "CH₄", "N₂O"]) expect(grid(`Step 3 · ${gas}`)[2].at(-1)).toBe("—"); // its row stays, empty
         expect(document.body.textContent).not.toMatch(/\b0(\.0+)? (MMBtu|mt)|No conversion/);
       } else {
         expect(document.body.textContent).toContain("36.98 mt"); // the part that was worked stays
@@ -606,7 +604,7 @@ describe("what the review of 27 December found", () => {
     check();
     await waitFor(() => expect(document.querySelector('[data-trace-state="blocked"]')).toBeTruthy());
     check();
-    expect(screen.queryByRole("table", { name: "Step 2 · Conversion" })).toBeNull();
+    expect(grid("Step 2 · Conversion")[2]).toEqual(["Recomputed", "—", "×", "—", "=", "—"]);
   });
 
   it.each(["electricity", "steam", "fugitive"] as const)("shows an empty share, and a real 0%%, on a line at 0 or less of another type (%s)", async (type) => {

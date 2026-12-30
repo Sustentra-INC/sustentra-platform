@@ -215,3 +215,23 @@ def test_a_line_blocked_on_an_implausible_heat_content_can_be_corrected_on_the_l
             assert client.post(f"{BASE}/{key}/inputs/hhv/recomputed", json={"action": "revert"}).status_code == 200
         reasons = [n["reason"] for n in client.get(LINES).json()["needs_input"] if n["kind"] == "ef_source_choice"]
         assert reasons == ["no_factor_in_source"]
+
+
+def test_a_typed_carbon_content_then_eq3_is_calculated_for_a_fuel_in_mass(act_as, rows: Rows,  # noqa: ANN001, F811
+                                                                         wired: FakeStore) -> None:  # noqa: F811
+    """What the panel's Eq3 template sends: the carbon content, then the equation. Before it, Eq3 is refused."""
+
+    add_fuel(wired, "Bituminous", 1000, "short_ton", "COAL")
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key = stationary(client, "bituminous")["key"]
+        eq3 = {"action": "choose", "option_id": "eq_3", "reason": "lab analysis"}
+        assert client.post(f"{BASE}/{key}/choices/equation:CO2", json=eq3).status_code == 409
+        trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
+        assert trace["inputs"]["cc"]["decidable"] is True
+        typed = client.post(f"{BASE}/{key}/inputs/cc/recomputed",
+                            json={"action": "edit", "value": 75, "unit": "% by mass", "reason": "lab analysis"})
+        assert typed.status_code == 200, typed.text
+        assert client.post(f"{BASE}/{key}/choices/equation:CO2", json=eq3).status_code == 200
+        assert stationary(client, "bituminous")["results"]["mass_t"]["CO2"] == pytest.approx(
+            1000 * 907.18474 * 0.75 * 44 / 12 / 1000, rel=1e-9)

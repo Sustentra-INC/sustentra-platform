@@ -781,7 +781,7 @@ describe("calculation panels in Verification results", () => {
     expect(block("Results").textContent).toContain("3,452.44");
   });
 
-  it("names the GWP set chosen in Methodology review in Step 3, with no picker of its own", async () => {
+  it("names the GWP set chosen in Methodology review in Step 3, the one set its dropdown takes", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
     await panel("Scope 1 › Stationary combustion");
@@ -789,7 +789,7 @@ describe("calculation panels in Verification results", () => {
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step3 = block("Step 3 · Emissions by gas");
     expect(step3.textContent).toMatch(/GWP set\s*IPCC AR5/);
-    expect(within(step3).queryByRole("button", { name: /GWP set/ })).toBeNull();
+    expect(optionsOf(within(step3).getByRole("button", { name: "GWP set" })).map((o) => [o.label, o.disabled])).toEqual([["IPCC AR6", true], ["IPCC AR5", false], ["IPCC AR4", true]]);
   });
 
   it("opens a row and records the examination through Accept, with no Record examination button", async () => {
@@ -984,7 +984,7 @@ describe("company workbook column on the stationary panel (placeholder controls)
     delete responses.byPath[decidePath("activity.record.1")];
   });
 
-  it("Accept, Edit, Reject and Revert post the right body for the line, and the trace is fetched again", async () => {
+  it("Accept, Edit and Revert post the right body for the line, and the trace is fetched again", async () => {
     const step1 = await open();
     const record = () => within(step1).getByRole("group", { name: "Company value Record 1" });
     const total = () => within(step1).getByRole("group", { name: "Company value Activity total" });
@@ -1002,12 +1002,8 @@ describe("company workbook column on the stationary panel (placeholder controls)
     fireEvent.click(within(record()).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "edit", value: 630000, unit: "therm" } }));
 
-    fireEvent.click(within(record()).getByRole("button", { name: "Reject" }));
-    const rejectButton = () => within(record()).getByRole("button", { name: "Reject value" }) as HTMLButtonElement;
-    expect(rejectButton().disabled).toBe(true);
-    fireEvent.change(within(record()).getByLabelText("Reason: Record 1"), { target: { value: "Wrong row" } });
-    fireEvent.click(rejectButton());
-    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "reject", reason: "Wrong row" } }));
+    // Claire, 28 Dec: no Reject on this panel.
+    expect(within(step1).queryByRole("button", { name: /Reject/ })).toBeNull();
 
     // The accepted total has no Accept, and can be reverted.
     expect(within(total()).queryByRole("button", { name: "Accept" })).toBeNull();

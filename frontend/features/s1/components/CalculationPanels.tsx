@@ -33,7 +33,7 @@ import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
 import { shareText } from "./calc-trace/format";
 import { StationaryFallback } from "./calc-trace/StationaryFallback";
-import { NOT_AVAILABLE, type StationaryExtras } from "./calc-trace/StationaryTrace";
+import { NOT_AVAILABLE, totalNameOf, type StationaryExtras } from "./calc-trace/StationaryTrace";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
@@ -868,6 +868,7 @@ function LineDetail({
   // Stationary: Accept examines this line alone; the Results box's fuel row follows once every line of the fuel is accepted.
   const extras: StationaryExtras = {
     name: title,
+    totalName: totalNameOf(line),
     gwpSet: gwpSetName,
     notCounted: line.status === "negative_activity_total",
     noFactor: noFactorOf(line),

@@ -168,11 +168,19 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
         return None
     unit = str(to_unit or info.get("unit") or "MMBtu")
     options = []
-    for source_id in sources.LINE_SOURCE_IDS:
+    # an accepted source that is no line's own (Green-e), or whose values are not loaded, is listed: it shows as the line's
+    others = [s for s in info.get("accepted", ()) if s not in sources.LINE_SOURCE_IDS]
+    for source_id in (*sources.LINE_SOURCE_IDS, *others):
         if not sources.source_supplies(source_id, "stationary") and source_id not in info.get("accepted", ()):
             continue  # a source of grid electricity only (eGRID2023) is no option for a fuel line
-        found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
-        why, code = found.why, None if found.available else sources.reason_of(found.missing)
+        why: str | None
+        code: str | None
+        if sources.is_available(source_id):
+            found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
+            why, code = found.why, None if found.available else sources.reason_of(found.missing)
+        else:
+            found = sources.Availability(False)
+            why, code = sources.not_available(source_id), sources.NOT_LOADED_FLAG
         if source_id not in info.get("accepted", sources.LINE_SOURCE_IDS):  # only an accepted source can be picked
             found = sources.Availability(False)
             why, code = sources.not_accepted_why(source_id), sources.NOT_ACCEPTED_FLAG
@@ -182,7 +190,10 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
             citation=SourceRef("reference", dataset=sources.label_of(source_id),
                                edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))
     # ``Choice.company`` (the database the company's workbook names) is left empty: the company column is BE-11c.
-    return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))  # "" : nothing to follow, the reviewer picks
+    # "": nothing to follow, the reviewer picks. The only accepted source is shown though its values are not loaded.
+    accepted = info.get("accepted", ())
+    only = accepted[0] if len(accepted) == 1 and not sources.is_available(accepted[0]) else ""
+    return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]) or only)
 
 
 def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None, blocked: bool = False) -> Choice:

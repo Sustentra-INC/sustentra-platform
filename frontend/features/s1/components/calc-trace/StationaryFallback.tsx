@@ -2,8 +2,9 @@
 
 import type { CalcGas, CalcLineGas, CalcLineStep1Row, CalculationLine } from "../../api/recalculation";
 import { alignedDisplay, differenceText, formatNumber, periodText, shareText } from "./format";
+import { WorkbookReader, WorkbookReadResult } from "./CompanyWorkbook";
 import { formatInputQuantity } from "../../utils/verificationTable";
-import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NOT_AVAILABLE, NotCounted, RESULT_HEADS, Section, StationaryFoot, conversionText, massUnit, recordSize, totalHead, type Col, type StationaryExtras } from "./StationaryTrace";
+import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NOT_AVAILABLE, NotCounted, RESULT_HEADS, Section, StationaryFoot, conversionText, massUnit, recordSize, totalHead, totalNameOf, type Col, type StationaryExtras } from "./StationaryTrace";
 
 /**
  * Claire's stationary layout filled from the line's summary numbers (`calculation_lines`), for while the step-by-step
@@ -46,8 +47,9 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
   const mine = (gas: CalcGas): CalcLineGas | undefined => line.step3?.gases.find((g) => g.gas === gas);
   const theirs = (gas: CalcGas): CalcLineGas | undefined => company?.step3.gases.find((g) => g.gas === gas);
   const val = (x: CalcLineGas | undefined, pick: (x: CalcLineGas) => string) => (x ? pick(x) : DASH);
-  const gases = line.results ? GAS_ORDER.filter((g) => mine(g)) : GAS_ORDER;
-  const none = noFactor.length && !gases.length ? NOT_AVAILABLE : null;
+  // With nothing calculated each gas keeps its row, empty.
+  const worked = line.results ? GAS_ORDER.filter((g) => mine(g)) : GAS_ORDER;
+  const gases = worked.length ? worked : GAS_ORDER;
   const share = shareText(line.consolidated_share_pct);
   // A share a reviewer typed on the line is Sustentra's side only; the company's own comes with the trace.
   const companyShare = company && line.consolidated_share_source?.kind !== "entered" ? share : DASH;
@@ -108,7 +110,15 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
       ))}
       <CalculationMethod />
 
-      <Section title="Step 1 · Activity data" aside={extras.companyFigures?.button}>
+      <Section
+        title="Step 1 · Activity data"
+        aside={
+          <>
+            {extras.companyFigures?.button}
+            <WorkbookReader />
+          </>
+        }
+      >
         <div className="s1-vw-scroll">
           <table className="s1-sp-t1" aria-label="Step 1 · Activity data">
             <thead>
@@ -161,6 +171,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             </tbody>
           </table>
         </div>
+        <WorkbookReadResult />
         {extras.companyFigures?.form}
       </Section>
 
@@ -191,7 +202,6 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
           </>
         }
       >
-        {none}
         {gases.map((gas) => (
           <div key={gas} className="s1-sp-gas">
             <div className="s1-sp-gas__head">
@@ -221,7 +231,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
         <div className="s1-sp-gas">
           <div className="s1-sp-gas__head">
             <strong>
-              Total mtCO₂e of {line.label} / {line.level2} / {line.scope === "biogenic" ? "Biogenic (outside scopes)" : "Scope 1"}
+              {totalNameOf(line)}
             </strong>
           </div>
           <EquationTable

@@ -370,6 +370,36 @@ def test_a_pick_of_a_source_that_is_not_accepted_leaves_the_line_empty() -> None
     assert [n["reason"] for n in line["decisions"]["not_applied"]] == ["option_not_available"]
 
 
+@pytest.mark.parametrize("source_id, why", [("desnz_ghg_conversion_2026", "isn't available in Sustentra yet"),
+                                            ("green_e_residual_mix_2025", "has no factor for")])
+def test_the_only_accepted_source_shows_as_the_lines_though_it_gives_no_factor(source_id: str, why: str) -> None:
+    line = line_of(run(mmbtu_store(COKE), source_id), COKE)
+    choice = next(c for c in line["trace"]["choices"] if c["id"] == "ef_source")
+    assert choice["chosen"] == source_id and line["results"]["total_co2e_t"] is None
+    shown = next(o for o in choice["options"] if o["id"] == source_id)
+    assert not shown["available"] and why in shown["why_unavailable"]
+
+
+def test_two_accepted_sources_one_not_loaded_still_leave_the_pick_to_the_reviewer() -> None:
+    line = line_of(run(mmbtu_store(COKE), ("desnz_ghg_conversion_2026", HUB25, CFR)), COKE)
+    assert next(c for c in line["trace"]["choices"] if c["id"] == "ef_source")["chosen"] == ""
+
+
+def test_records_in_several_units_of_a_line_with_no_factor_are_never_added_up() -> None:
+    """The 28 Dec recording: one natural gas line of MMBtu and therm records while Green-e is the Scope 1 source."""
+
+    store = FakeStore()
+    for i, (quantity, unit) in enumerate([(4306.70, "MMBtu"), (1156.00, "therm"), (819.00, "MMBtu")]):
+        store.add_document(f"G{i}", "CT-S1-FUELQTY", [{**_gas(quantity, f"2025-0{i + 1}-01", f"2025-0{i + 1}-28"),
+                                                       "activity_quantity": (quantity, unit), "activity_unit": (unit, None)}])
+    held = line_of(run(store, "green_e_residual_mix_2025"), NG)
+    for total in [held["step1"]["total"], *(r["total"] for r in held["step1"]["runs"])]:
+        assert total["quantity"] != pytest.approx(4306.70 + 1156.00 + 819.00), total
+    assert held["results"]["total_co2e_t"] is None
+    worked = line_of(run(store), NG)["step1"]
+    assert (worked["total"]["quantity"], worked["total"]["unit"]) == (pytest.approx(4306.70 + 115.60 + 819.00), "MMBtu")
+
+
 def test_two_lines_of_one_fuel_on_two_sources_each_count_on_their_own_source() -> None:
     store = FakeStore()
     store.add_document("K", "CT-S1-FUELQTY", [_gas(1000, "2025-01-01", "2025-12-31", fuel=FUELS[COKE])])
