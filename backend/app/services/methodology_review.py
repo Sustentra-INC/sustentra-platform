@@ -272,7 +272,6 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
     "gwp": [
         {"key": "set", "label": "Assessment report", "kind": "enum", "allowed": list(GWP_SETS)},
         {"key": "horizon", "label": "Time horizon", "kind": "enum", "allowed": list(GWP_HORIZONS)},
-        {"key": "applies_to", "label": "Applies to (use note)", "kind": "text"},
     ],
 }
 
@@ -882,6 +881,8 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
             record = {**record, "suggestion": {**suggestion, "value": kept} if kept else None}
     accepted = _note_trim(record, review_field.accept(record, field["label"], _validator(field, max_year), actor, now,
                                                       event_extra={"box": box} if box else None, reaccept_edited=True))
+    if field.get("kind") == "gwp":
+        _drop_limiting_note(accepted["decision"]["value"])
     if record is not original:  # only the decision was trimmed: the suggestion stays as the AI wrote it, with its evidence
         accepted["suggestion"] = copy.deepcopy(original["suggestion"])
     return accepted
@@ -893,8 +894,21 @@ def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor:
     Verification page until accepted again (``edited: true`` stays on the decision after that)."""
 
     value = _carry_edition(record, field, value)
+    if field.get("kind") == "gwp" and isinstance(value, dict):  # an older client may still send it: not kept
+        value = {k: v for k, v in value.items() if k != "applies_to"}
     return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now,
                                                 extra={"edited": True}))
+
+
+def _drop_limiting_note(value: dict[str, Any]) -> None:
+    """The use note is not on the page (the founder and Claire, 30 Dec), so an Accept never keeps one that limits what
+    the set drives (refrigerants only, or information only): the accepted set applies to everything, and two different
+    sets are refused by the calculation with its own message. The suggestion keeps the note."""
+
+    from backend.app.services import methodology_gwp  # late: it imports services that import this module
+
+    if methodology_gwp.use_of(value.get("applies_to")) != methodology_gwp.GENERAL:
+        value.pop("applies_to", None)
 
 
 def _carry_edition(record: Mapping[str, Any], field: Mapping[str, Any], value: Any) -> Any:
@@ -1204,6 +1218,13 @@ def box_shown(box: str, records: Mapping[str, Mapping[str, Any]]) -> bool:
         return True
     options = covered_scopes(records)
     return options is None or wanted in options
+
+
+def on_page(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """The records without those of a box that is not on the page (``box_shown``): what a hidden box holds is not said
+    anywhere else either."""
+
+    return {key: record for key, record in records.items() if box_shown(box_of_field(key) or "", records)}
 
 
 def page_boxes(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:

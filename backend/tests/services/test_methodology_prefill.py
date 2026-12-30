@@ -676,6 +676,40 @@ def test_an_option_the_quote_does_not_name_or_that_is_not_listed_is_dropped_alon
     assert dict(dropped) == {"value_not_in_quote": 2, "quote_not_on_document": 1, "invalid_value": 2}
 
 
+def test_a_record_told_by_where_a_figure_is_taken_from_is_kept_with_its_own_quote() -> None:
+    lines = [(1, "Activity is the therms billed by the supplier."),
+             (1, "Hours are taken from the generator log for each test and outage."),
+             (1, "Propane is the gallons delivered on each supplier ticket."),
+             (1, "Vehicle fuel is gallons by fuel from the fleet card export."),
+             (1, "Electricity is the kWh on each bill.")]
+    said = [("Utility invoices", "billed by the supplier", "L1"), ("Fuel receipts or logs", "from the generator log", "L2"),
+            ("Fuel receipts or logs", "delivered on each supplier ticket", "L3"), ("Fuel cards", "the fleet card export", "L4"),
+            ("Utility invoices", "the kWh on each bill", "L5")]
+    kept, dropped = check(answer(selections=[selection("calculation:source_records", o, q, at) for o, q, at in said]), [doc(lines)])
+    assert dict(dropped) == {"duplicate_entry": 2}  # the second quote for an option already picked
+    [item] = kept
+    assert [v["option"] for v in item.suggestion["value"]] == ["Utility invoices", "Fuel receipts or logs", "Fuel cards"]
+    assert all(e["quote"] for e in item.suggestion["evidence"])
+    for quote in ("We track the bill of materials.", "Deliveries are logged by the site."):
+        assert mp.names_option(quote, mp._OPTION_TERMS["Utility invoices"]) == "no"
+        assert mp.names_option(quote, mp._OPTION_TERMS["Fuel receipts or logs"]) == "no"
+
+
+def test_a_category_never_adds_the_scope_2_method_the_reply_left_out() -> None:
+    lines = [(1, "Scope 1 and Scope 2 are reported. Scope 2 is location-based."),
+             (1, "Purchased electricity is billed monthly."),
+             (1, "Purchased steam is also reported market-based.")]
+    scope = selection("scopes:covered", "Scope 2 location-based", "Scope 2 is location-based", "L1")
+
+    def scopes(category_line: str, quote: str) -> list[str]:
+        kept, _ = check(answer(selections=[scope], choices=[
+            {"field_id": "category:market:electricity", "value": "Yes", **cite(category_line, quote)}]), [doc(lines)])
+        return [v["option"] for k in kept if k.field_id == "scopes:covered" for v in k.suggestion["value"]]
+
+    assert scopes("L2", "Purchased electricity is billed monthly") == ["Scope 2 location-based"]
+    assert scopes("L3", "Purchased steam is also reported market-based") == ["Scope 2 location-based", "Scope 2 market-based"]
+
+
 def test_the_selection_schema_only_knows_the_multiselect_fields() -> None:
     with pytest.raises(ValueError):
         answer(selections=[selection("exclusion:boundary", "Utility invoices", "utility invoices", "L2")])
@@ -1559,7 +1593,7 @@ def year(value: int, quote: str, line: str) -> dict[str, Any]:
 
 
 def test_the_prompt_version_changed_with_the_new_questions() -> None:
-    assert mp.PREFILL_PROMPT_VERSION == "4"  # a stored read made under version 3 is read fresh, never reused
+    assert mp.PREFILL_PROMPT_VERSION == "5"  # a stored read made under version 4 is read fresh, never reused
 
 
 def test_a_base_year_the_quote_prints_is_kept_as_a_whole_number() -> None:

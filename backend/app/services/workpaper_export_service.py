@@ -665,8 +665,15 @@ def _method_rows(items: list[dict[str, Any]]) -> list[list[Any]]:
     that is not a record of a known field are left out: an unexpected payload never fails the download."""
 
     rows: list[tuple[int, int, list[Any]]] = []
+    records = {str(i.get("item_key")): i["payload"] for i in items if isinstance(i, Mapping)
+               and i.get("kind") == methodology_review.KIND and isinstance(i.get("payload"), Mapping)}
+    try:
+        shown: Any = methodology_review.on_page(records)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        shown = records
     for position, item in enumerate(items):
-        if not isinstance(item, Mapping) or item.get("kind") != methodology_review.KIND:
+        if not isinstance(item, Mapping) or item.get("kind") != methodology_review.KIND \
+                or str(item.get("item_key")) not in shown:  # a box that is not on the page is not listed
             continue
         try:
             built = _method_row(item)

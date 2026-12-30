@@ -1,5 +1,14 @@
 # Changelog
 
+## Methodology review: market-based from bills, report facility tables, grid region, GWP use note (30 Dec 2026)
+
+No migration, no new route, no new screen text.
+
+- An `origin: "evidence"` category suggestion is made only while Scopes covered includes that box's scope (or holds nothing). The workpaper and Sustentra's AI leave out every field of a box that is not on the page.
+- The facility list is also read from facility tables written in a Word document or a text PDF of the summary documents. A grid region a table states by eGRID code or full name is the new facility's `gridRegion`; the reviewer's own stands.
+- The `gwp` catalog field has no `applies_to` part. `/edit` accepts and drops it; an Accept drops a note that limits the set (refrigerants only, or embedded in factors).
+- AI prefill prompt version 5 (source records); a click after this reads the documents again.
+
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 
 No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.

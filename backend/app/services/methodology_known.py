@@ -183,6 +183,11 @@ async def refresh(db: AsyncSession, engagement: Mapping[str, Any], user_id: Any,
     items = {row["item_key"]: row["payload"]
              for row in await workpaper_item_service.list_items(db, engagement["id"], rules.KIND)}
 
+    # Bills alone never say a box's category is included when Scopes covered leaves that box's scope out (sheet rows 11
+    # to 13): no suggestion is made there, and one made before is taken back. It returns if the scope does.
+    wanted = {field_id: s for field_id, s in wanted.items()
+              if s.get("origin") != ORIGIN_EVIDENCE or rules.box_shown(rules.box_of_field(field_id) or "", items)}
+
     def mine(record: Mapping[str, Any] | None) -> bool:
         origin = ((record or {}).get("suggestion") or {}).get("origin")
         return origin == ORIGIN_SETUP or (origin == ORIGIN_EVIDENCE and evidence)

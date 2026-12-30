@@ -492,7 +492,7 @@ def test_a_gwp_set_can_have_no_stated_horizon_and_a_use_note() -> None:
                 {"set": "AR6", "horizon": "none"}, {"set": "", "horizon": "Not stated"}):
         with pytest.raises(m.MethodologyInvalid):
             m.validate_value(f, bad)
-    assert [p["key"] for p in f["parts"]] == ["set", "horizon", "applies_to"] and f["parts"][2]["kind"] == "text"
+    assert [p["key"] for p in f["parts"]] == ["set", "horizon"]  # the use note is still read, but no screen edits it
 
 
 def test_scopes_covered_takes_the_three_options_and_refuses_scope_3_and_not_stated_on_a_new_save() -> None:

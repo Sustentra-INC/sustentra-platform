@@ -57,6 +57,7 @@ from backend.app.adapters.llm.base import (
     TokenUsage,
 )
 from backend.app.adapters.llm.factory import get_llm
+from backend.app.adapters.parsers.pdf_parser import PdfParser
 from backend.app.api import documents as documents_api
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api import evidence_tree as evidence_tree_api
@@ -476,9 +477,11 @@ _WORKBOOK_ROWS_MAX = 128
 
 def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventory,
                    is_list: bool = False, ghg_workbook: bool = False) -> list[dict[str, Any]] | None:
-    """The facility rows of one stored workbook or CSV (none for any other file); None for one that cannot be read.
-    ``is_list``: it is the company's facility list, so every row of it is accounted for."""
+    """The facility rows of one stored workbook or CSV, or of the facility tables of a Word document or PDF (none for any
+    other file); None for a workbook or CSV that cannot be read. ``is_list``: it is the company's facility list, so every
+    row of it is accounted for."""
 
+    kind = None
     try:
         storage = documents_api.current_upload_service().storage_service
         uri = str(document.get("storage_uri") or "")
@@ -486,10 +489,20 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
         if not uri or (owner is not None and not storage.is_owned_by(uri, str(owner))):
             return []
         path = storage.resolve_storage_uri(uri)
-        if ParserService.parser_kind(path, document.get("mime_type")) not in (*WORKBOOK_KINDS, "csv"):
+        kind = ParserService.parser_kind(path, document.get("mime_type"))
+        if kind not in (*WORKBOOK_KINDS, "csv", "pdf", "docx", "doc"):
             return []
         document_id = str(document["document_id"])
         key = (document_id, str(document.get("sha256") or document.get("content_hash") or uri), inventory, is_list, ghg_workbook)
+        if key not in _WORKBOOK_ROWS and kind in ("pdf", "docx", "doc"):
+            # a table written in a document. A PDF is read from its text layer only: a page load never calls OCR
+            written = (PdfParser().parse(path, document_id, "facility-list") if kind == "pdf"
+                       else ParserService().parse_document(path, document_id, "facility-list",
+                                                           mime_type=document.get("mime_type")))
+            if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
+                _WORKBOOK_ROWS.clear()
+            _WORKBOOK_ROWS[key] = facility_tables.from_document(written, document_id, document.get("file_name"),
+                                                                inventory, is_list)
         if key not in _WORKBOOK_ROWS:
             parsed = ParserService().parse_document(path, document_id, "facility-list", mime_type=document.get("mime_type"))
             grid = facility_tables.grid_of(parsed)
@@ -504,7 +517,7 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
                                             document.get("document_id"), type(exc).__name__)
-        return None
+        return [] if kind in ("pdf", "docx", "doc") else None  # a report that can't be read holds back no list
 
 
 async def _loaded(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> Any:

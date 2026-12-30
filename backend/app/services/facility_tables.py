@@ -85,6 +85,7 @@ _COLUMNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple((kind, re.compile(rf"^
             rf"not in {_WHOLE})"),
 ))
 _STATUS_KINDS = ("status", "in", "out")
+_REGION_HEADER = re.compile(r"^(?:(?:e ?grid|grid)(?: (?:sub ?)?region)?(?: code)?|(?:e ?grid )?subregion|region)$")
 
 # Reasons a company gives for leaving a facility out, alone or with a year or date ("sold in June 2024").
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
@@ -1061,10 +1062,134 @@ def _facility(columns: Mapping[int, str], header: Mapping[int, str], cells: Sequ
         return None  # two addresses: the second may be of another site ("Address, Plant ID, Plant address")
     filled = {c.column: key_of(c.text) for c in cells}
     rest = {header[c]: filled.get(c, "") for c, kind in columns.items() if kind not in ("name", "address", "account", "meter", *_PLACES)}
-    return {"rest": rest, "line": ", ".join(c.text for c in cells)} | row_of(
+    regions = {clean(c.text) for c in cells if _REGION_HEADER.match(header[c.column])}
+    return {"rest": rest, "line": ", ".join(c.text for c in cells),
+            **({"region": regions.pop()} if len(regions) == 1 else {})} | row_of(
         name, {**source, "quote": name, "source_reference": {"sheet_name": sheet or None, "cell_or_range": names[0].ref}},
         address=address,
         accounts=[n for t in texts("account") for n in _numbers(t)],
         meters=[n for t in texts("meter") for n in _numbers(t)],
         jv=next((s for t in texts("share") if (s := _share(t)) is not None), None),
         excluded=place in left_out, reason=left_out.get(place, ""))
+
+
+# --- tables of a Word document or a PDF -------------------------------------------------------------------------------
+_ALIGNED = 0.012  # of the page's width: how far a PDF cell may sit from its column's left edge or middle
+_ROW_GAP = 2.5  # a PDF row further below the last one than this many of its heights is no longer the table
+
+
+def _visual_rows(blocks: Sequence[Mapping[str, Any]]) -> list[list[tuple[str, float, float, float, float]]]:
+    """A PDF page's pieces of text as rows, top down, each left to right: ``(text, x0, y0, x1, y1)``."""
+
+    pieces = []
+    for block in blocks:
+        box, text = block.get("bounding_box"), " ".join(str(block.get("text") or "").split())
+        if not isinstance(box, Mapping) or not text:
+            continue
+        try:
+            x, y = float(box["left"]), float(box["top"])
+            pieces.append((text, x, y, x + float(box["width"]), y + float(box["height"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    rows: list[list[tuple[str, float, float, float, float]]] = []
+    for piece in sorted(pieces, key=lambda p: (p[2] + p[4], p[1])):
+        middle = (piece[2] + piece[4]) / 2
+        if rows and rows[-1][0][2] <= middle <= rows[-1][0][4]:
+            rows[-1].append(piece)
+        else:
+            rows.append([piece])
+    return [sorted(row, key=lambda p: p[1]) for row in rows]
+
+
+def _column_of(piece: tuple[str, float, float, float, float], header: Sequence[tuple[str, float, float, float, float]]) -> int:
+    """The header column (from 1) a PDF piece sits under, 0 for none."""
+
+    for i, head in enumerate(header, start=1):
+        if abs(piece[1] - head[1]) <= _ALIGNED or abs((piece[1] + piece[3]) - (head[1] + head[3])) / 2 <= _ALIGNED:
+            return i
+    return 0
+
+
+def _table_header(cells: Sequence[str]) -> dict[int, tuple[str, str]] | None:
+    """The columns of a document's table that lists facilities: every column known, a name, and something that says which
+    site it is or whether it counts (an address, a status or a grid region)."""
+
+    columns = _strict_columns([Cell("", 1, i, text, None) for i, text in enumerate(cells, start=1) if text])
+    if columns is None or not any(kind in ("address", "place", *_STATUS_KINDS) or _REGION_HEADER.match(label)
+                                  for kind, label in columns.values()):
+        return None
+    return columns
+
+
+def _document_tables(parser_output: Mapping[str, Any]) -> list[tuple[int | None, list[list[str]]]]:
+    """``(page, rows)`` of each facility table of a parsed Word document (a table row is one tab-separated line) or PDF
+    (cells are pieces of text placed under the header's). Each row is its cells by column, header first."""
+
+    blocks = [b for b in parser_output.get("text_blocks") or [] if isinstance(b, Mapping)]
+    found: list[tuple[int | None, list[list[str]]]] = []
+    if not any(isinstance(b.get("bounding_box"), Mapping) for b in blocks):
+        table: list[list[str]] | None = None
+        for block in blocks:
+            for line in str(block.get("text") or "").split("\n"):
+                cells = [" ".join(c.split()) for c in line.split("\t")]
+                if len(cells) > 1 and _table_header(cells):
+                    table = [cells]
+                    found.append((None, table))
+                elif table is not None and 1 < len(cells) <= len(table[0]):
+                    table.append(cells)
+                else:
+                    table = None
+        return found
+    pages: dict[int, list[Mapping[str, Any]]] = {}
+    for block in blocks:
+        pages.setdefault(int(block.get("page_number") or 1), []).append(block)
+    for page, on_page in sorted(pages.items()):
+        rows = _visual_rows(on_page)
+        at = 0
+        while at < len(rows):
+            header = rows[at]
+            at += 1
+            columns = _table_header([p[0] for p in header]) if len(header) > 1 else None
+            if columns is None:
+                continue
+            table = [[p[0] for p in header]]
+            name = next(i for i, (kind, _) in columns.items() if kind == "name")
+            bottom = header[0][4]
+            while at < len(rows):
+                row = rows[at]
+                height = row[0][4] - row[0][2]
+                places = [_column_of(p, header) for p in row]
+                if row[0][2] - bottom > _ROW_GAP * height or 0 in places or len(set(places)) != len(places):
+                    break
+                cells = ["" for _ in header]
+                for place, piece in zip(places, row):
+                    cells[place - 1] = piece[0]
+                if name not in places and len(table) > 1:  # a cell's text wrapped onto a second line
+                    table[-1] = [" ".join(filter(None, pair)) for pair in zip(table[-1], cells)]
+                elif len(row) > 1:
+                    table.append(cells)
+                else:
+                    break
+                bottom = row[0][4]
+                at += 1
+            found.append((page, table))
+    return found
+
+
+def from_document(parser_output: Mapping[str, Any], document_id: str, file_name: str | None,
+                  inventory: Inventory = Inventory(), is_list: bool = False) -> list[dict[str, Any]]:
+    """The facilities of the facility tables written in a Word document or a PDF, read as a workbook's sheet is."""
+
+    out: list[dict[str, Any]] = []
+    for page, rows in _document_tables(parser_output):
+        grid = Grid(document_id=document_id)
+        for number, cells in enumerate(rows, start=1):
+            for column, text in enumerate(cells, start=1):
+                if text:
+                    grid.add("", number, column, text)
+        for entry in from_grid(grid, document_id, file_name, inventory, is_list):
+            entry["source"].pop("source_reference", None)
+            if page is not None and not entry.get("unread"):
+                entry["source"]["source_reference"] = {"page_number": page}
+            out.append(entry)
+    return out

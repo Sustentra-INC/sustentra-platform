@@ -446,7 +446,6 @@ describe("a GWP set with no stated horizon and a use note", () => {
     def.parts = [
       { key: "set", label: "Set", kind: "enum" },
       { key: "horizon", label: "Horizon", kind: "enum" },
-      { key: "applies_to", label: "Applies to", kind: "text" },
     ];
     const record = d.fields.find((f) => f.field_id === "gwp")!;
     record.decision = null;
@@ -472,16 +471,16 @@ describe("a GWP set with no stated horizon and a use note", () => {
     expect(gwp.textContent).not.toContain("embed AR5 values");
   });
 
-  it("offers Not stated as a horizon and sends the use note with the edit", async () => {
+  it("offers Not stated as a horizon, has no use note to edit and sends none with the edit", async () => {
     await open(vi.fn(), gwpFixture());
     rowAction(row("GWP"), "Edit", "GWP");
     const horizon = screen.getByLabelText("GWP: Horizon");
     expect(optionsOf(horizon).map((o) => o.label)).toEqual(["Choose", "100-year", "20-year", "500-year", "Not stated"]);
     expect(valueOf(horizon)).toBe("Not stated");
-    fireEvent.change(screen.getByLabelText("GWP: Applies to"), { target: { value: "Zürich 排放 factors" } });
+    expect(screen.queryByLabelText("GWP: Applies to")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(calls()).toContainEqual([`${BASE}/gwp/edit`, expect.objectContaining({ body: { value: { set: "AR5", horizon: "Not stated", applies_to: "Zürich 排放 factors" } } })])
+      expect(calls()).toContainEqual([`${BASE}/gwp/edit`, expect.objectContaining({ body: { value: { set: "AR5", horizon: "Not stated" } } })])
     );
   });
 });

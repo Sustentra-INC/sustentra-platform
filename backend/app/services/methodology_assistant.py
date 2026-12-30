@@ -57,6 +57,7 @@ def explain_matches(records: Mapping[str, Mapping[str, Any]], query: str = "", f
     """The explanation of the suggestion the question is about: the field ``field`` (its id) when given, else the records
     whose field name or suggested value share the most words with ``query`` (at most three, the best ones)."""
 
+    records = rules.on_page(records)
     if field:
         definition, record = _field(field), records.get(field)
         found = _item(definition, record) if definition and record else None
@@ -82,6 +83,7 @@ def summary(records: Mapping[str, Mapping[str, Any]], document: str = "") -> dic
     contains ``document`` when given), in the page's order."""
 
     order = {f["field_id"]: i for i, f in enumerate(rules.CATALOG)}
+    records = rules.on_page(records)
     rows: list[dict[str, Any]] = []
     for key in sorted(records, key=lambda k: (order.get(k, len(order)), k)):
         field, record = _field(key), records[key]

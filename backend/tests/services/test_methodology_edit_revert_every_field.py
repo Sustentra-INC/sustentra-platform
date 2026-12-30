@@ -47,7 +47,7 @@ def _multiselect_pair(field: dict[str, Any]) -> Pair:
 
 def _gwp_pair(field: dict[str, Any]) -> Pair:
     return ({"set": "AR5", "horizon": "100-year"},
-            {"set": "AR6", "horizon": "20-year", "applies_to": "Stationary combustion only"})
+            {"set": "AR6", "horizon": "20-year"})
 
 
 def _factor_pair(field: dict[str, Any]) -> Pair:

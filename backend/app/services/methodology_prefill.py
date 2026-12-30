@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 FEATURE = "methodology_prefill"
 # Bump when any prompt, schema or checking rule of the read changes: a stored read made under another
 # version is not reused (see ``read_fingerprint``).
-PREFILL_PROMPT_VERSION = "4"  # 2: whole documents, read in parts (MVP-237); 3: hidden sheets are not read; 4: scopes split into Scope 2 location-based and market-based, instrument types as text, base year, recalculation policy and restatement
+PREFILL_PROMPT_VERSION = "5"  # 2: whole documents, read in parts (MVP-237); 3: hidden sheets are not read; 4: scopes split into Scope 2 location-based and market-based, instrument types as text, base year, recalculation policy and restatement; 5: source records told by where a figure is taken from
 PART_CHARS = 150_000  # characters of document text in one part (about 50,000 tokens)
 MAX_OUTPUT_TOKENS = 8_000  # the parts together (each is asked for PART_MAX_OUTPUT_TOKENS)
 PART_MAX_OUTPUT_TOKENS = 4_000  # one part
@@ -545,13 +545,17 @@ def match_text(text: str) -> str:
 # another word ("records" is not "REC", "release" is not a lease agreement).
 _OPTION_TERMS = {
     "Utility invoices": ("utility invoice", "utility invoices", "utility bill", "utility bills",
-                         "utility and third-party invoices", "utility and third party invoices"),
+                         "utility and third-party invoices", "utility and third party invoices", "billed by the supplier",
+                         "billed by the utility", "therms billed", "billed therms", "kwh billed", "billed kwh", "each bill",
+                         "monthly bills", "supplier bills", "electricity bill", "electricity bills", "electric bill",
+                         "electric bills", "gas bill", "gas bills"),
     # "Utility bills/metered" names both records; "sub-metering" alone names neither.
     "Meter readings": ("meter reading", "meter readings", "bills/metered", "metered consumption", "metered data",
                        "metered usage", "meter data"),
-    "Fuel cards": ("fuel card", "fuel cards"),
+    "Fuel cards": ("fuel card", "fuel cards", "fleet card", "fleet cards", "fleet fuel card", "fleet fuel cards"),
     "Fuel receipts or logs": ("fuel receipt", "fuel receipts", "fuel log", "fuel logs", "fuel purchase receipt",
-                              "fuel purchase receipts", "logbook", "logbooks"),
+                              "fuel purchase receipts", "logbook", "logbooks", "generator log", "generator logs",
+                              "delivery ticket", "delivery tickets", "supplier ticket", "supplier tickets"),
     "Landlord reports": ("landlord report", "landlord reports", "landlord", "landlords"),
     "Lease agreements": ("lease agreement", "lease agreements"),
 }
@@ -1201,8 +1205,11 @@ _ITEMS = {
 - selections: for the multi-select field calculation:source_records (the records the company's figures
   come from), one item per option the documents state, with the option exactly as listed ("Utility
   invoices", "Meter readings", "Fuel cards", "Fuel receipts or logs", "Landlord reports",
-  "Lease agreements"; never "Other"). Each item cites its
-  own line, and the quote must name the option. "wording" is the company's own words for it, copied
+  "Lease agreements"; never "Other"). A document states a record when it says where a figure is taken
+  from, without using the option's words: "therms billed by the supplier" or "the kWh on each bill" is
+  Utility invoices; "the fleet card export" is Fuel cards; "the generator log" or "each supplier
+  delivery ticket" is Fuel receipts or logs. Each item cites its
+  own line, and the quote must name the record, as the document words it. "wording" is the company's own words for it, copied
   from the quote, or "". Do not choose an option the documents do not mention, or say the company does
   not use. Company wording maps to the options: "EACs" or "unbundled EACs" are the RECs option;
   "residual factors", "residual mixes" or "Green-e / AIB residual" are Residual mix; "utility bills",
@@ -2141,6 +2148,11 @@ def verify(output: PrefillOutput, documents: Sequence[PrefillDocument], *, model
         picked.setdefault(sel.field_id, []).append(({"option": option, "wording": wording}, (option, sel.quote, *found, sel.reason)))
     listed = {part["option"] for part, _ in picked.get(rules.SCOPES_ID, [])}
     offered = {scope: found for scope, found in scope_evidence.items() if scope not in listed}
+    # When the reply names the Scope 2 method, a category never adds the other one unless its own quote names it.
+    if listed & set(rules.SCOPE_2_BOTH):
+        for scope, method in zip(rules.SCOPE_2_BOTH, (_LOCATION_WORDS, _MARKET_WORDS)):
+            if scope in offered and not method.search(match_text(offered[scope][0].quote)):
+                del offered[scope]
     if offered:
         logger.info("methodology prefill: scopes offered from reported categories: %s", ", ".join(sorted(offered)))
     for scope, (source, source_document, source_line) in offered.items():

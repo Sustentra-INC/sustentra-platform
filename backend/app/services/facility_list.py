@@ -84,6 +84,19 @@ def from_records(docs: Iterable[Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _subregion(stated: Any) -> str:
+    """The eGRID subregion a document's grid region names, by its code or its name written out; "" for anything else
+    ("n/a", a state, a utility): a region is never worked out."""
+
+    said = key_of(stated)
+    return next((str(r["egrid_subregion"]) for r in default_emission_factor_reference().egrid_subregions()
+                 if said in (key_of(r["egrid_subregion"]), key_of(r["name"]))), "")
+
+
+def _region_of(row: Mapping[str, Any]) -> str:
+    return "" if row.get("region_differs") else _subregion(row.get("region"))
+
+
 # --- the suggested list ---------------------------------------------------------------------------------------------
 def _slug(name: str) -> str:
     """The name in an id. One cut short, or with nothing usable in it, ends in a hash of the whole name."""
@@ -290,6 +303,9 @@ def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]
             kept.update({k: row[k] for k in ("at", "name", "source")})
         kept["reason"] = kept["reason"] or row["reason"]
         kept["jv"] = kept["jv"] if kept["jv"] is not None else row["jv"]
+        if row.get("region"):
+            kept["region_differs"] = kept.get("region_differs") or bool(kept.get("region")) and _subregion(kept["region"]) != _subregion(row["region"])
+            kept["region"] = kept.get("region") or row["region"]
         for numbers in ("accounts", "meters"):
             kept[numbers] += [n for n in row[numbers] if n not in kept[numbers]]
     found = {list_key(s["name"], s["address"]): {**s, "excluded": bool(s["excluded"]) and len(sites) == 1}
@@ -359,7 +375,8 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     for row in merged.values():
         row["excluded"] = row["excluded"] and not unread and not unread_documents and key_of(row["name"]) in said
     # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
-    says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
+    says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"],
+                   *filter(None, [_region_of(r)])]  # only when stated, so a list without one keeps its signature
                   for k, r in merged.items())
     signature = hashlib.sha256(json.dumps(says).encode()).hexdigest()[:16]
     added = [list_key(name, _address_of(f)) for f in existing if f.get("added")
@@ -384,6 +401,8 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         renamed = old.get("listKey") and _plain_name(old) and key_of(_plain_name(old)) != _parts(old["listKey"])[0]
         entry.update({"facilityId": ids_of[key], "name": old["name"] if renamed else row["name"], "listKey": key,
                       "source": row["source"]})
+        if not entry.get("gridRegion") and (region := _region_of(row)):  # the reviewer's own stands
+            entry["gridRegion"] = region
         if row["address"]:
             entry["address"] = row["address"]
         elif entry.get("address"):  # a document that leaves the address out does not take it away

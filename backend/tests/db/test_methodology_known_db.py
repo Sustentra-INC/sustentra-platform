@@ -163,3 +163,22 @@ def test_a_locked_category_does_not_count() -> None:
     loaded = SimpleNamespace(docs=[doc("d1", "a.pdf", "s1:stationary:gas:fac-1")])
     assert known.placed_categories(loaded, {"enabledCategories": ["mobile"]}) == {}
     assert "category:scope1:stationary" in known.placed_categories(loaded, {})
+
+
+def test_bills_suggest_no_market_based_category_while_scopes_covered_leaves_that_method_out() -> None:
+    eid = make()
+    PLACED["docs"] = [doc("d4", "Electric bill.pdf", "s2:purchased_energy:electricity:fac-f1")]
+    review(eid)  # Setup's scope names both methods: both boxes are suggested
+    assert record(eid, "category:market:electricity")["suggestion"]["origin"] == "evidence"
+    location_only = [{"option": "Scope 1", "wording": ""}, {"option": "Scope 2 location-based", "wording": ""}]
+    assert act(eid, "scopes:covered", "edit", {"value": location_only}).status_code == 200
+    assert act(eid, "scopes:covered", "accept").status_code == 200
+    page = review(eid).json()
+    assert record(eid, "category:market:electricity")["suggestion"] is None  # taken back, and the box is not shown
+    assert record(eid, "category:location:electricity")["suggestion"]["value"] == "Yes"
+    assert next(b for b in page["boxes"] if b["box"] == "scope2_market")["shown"] is False
+    assert act(eid, "scopes:covered", "revert").status_code == 200
+    assert act(eid, "scopes:covered", "revert").status_code == 200  # back to Setup's both
+    review(eid)
+    assert record(eid, "category:market:electricity")["suggestion"]["origin"] == "evidence"
+
