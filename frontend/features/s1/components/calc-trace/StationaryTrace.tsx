@@ -834,7 +834,15 @@ const termOf = (column: string) => (op: TraceOperation) => op.terms.find((t) => 
 export const totalHead = (gas: string) => `${GAS_LABEL[gas] ?? gas} (mtCO₂e) (share-adjusted)`;
 export const RESULT_HEADS = { mass: "Mass (mt)", co2e: "mtCO₂e", share: "Consolidated share (%)", massShare: "Mass (mt) (share-adjusted)", co2eShare: "mtCO₂e (share-adjusted)", total: "Total (mtCO₂e)" };
 
-function Results({ blocks, ctx, notCounted, noFactor, name, waiting }: { blocks: TraceBlock[]; ctx: Ctx; notCounted?: boolean; noFactor?: boolean; /** The Total's name where the working has none. */ name?: string; /** The gases shown on an equation they are not calculated on: no result of another equation stands for them. */ waiting: ReadonlySet<string> }) {
+/** The total the company reported for the line, as the line's row has it: never one worked out from its activity. */
+export const ReportedTotal = ({ reported }: { reported: StationaryExtras["reported"] }) =>
+  isNumber(reported?.total) ? <>{`${formatNumber(reported.total, { dp: 2 })} mtCO₂e`}</> : <span className="s1-muted">Not entered</span>;
+
+/** What the line's total differs by from it. None where the row has none; else from the total shown here, which a decision changes before the row. */
+export const totalDifference = (reported: StationaryExtras["reported"], total: unknown): number | null =>
+  isNumber(reported?.difference) && isNumber(reported.total) && isNumber(total) ? total - reported.total : null;
+
+function Results({ blocks, ctx, notCounted, noFactor, name, waiting, reported }: { blocks: TraceBlock[]; ctx: Ctx; reported: StationaryExtras["reported"]; notCounted?: boolean; noFactor?: boolean; /** The Total's name where the working has none. */ name?: string; /** The gases shown on an equation they are not calculated on: no result of another equation stands for them. */ waiting: ReadonlySet<string> }) {
   const find = (id: string) => blocks.find((b) => b.id === id);
   const total = find("results.total");
   const gasTotal = find("results.gas_total");
@@ -876,12 +884,26 @@ function Results({ blocks, ctx, notCounted, noFactor, name, waiting }: { blocks:
   };
 
   const ofGas = (gas: string) => (op: TraceOperation) => op.terms.find((t) => t.operand.step_ref === `results.gas.${gas}.co2e`)?.operand;
+  // Without the per-gas total (a line the backend could not add it to), the line's own total.
+  const ours = figureOf(gasTotal?.recomputed || gasTotal?.company ? gasTotal : total, "recomputed", resultOf);
+  // The gases worked out from the company's activity stand beside its reported total only where they add up to it.
+  const theirGases = gases.map((gas) => figureOf(gasTotal, "company", ofGas(gas)).operand?.value);
+  const addsUp = isNumber(reported?.total) && theirGases.every(isNumber) && Math.abs(theirGases.reduce((sum, v) => sum + v, 0) - reported.total) < 0.005;
   const totalCols: Col[] = [
-    ...gases.map((gas, i) => ({ key: gas, head: totalHead(gas), ...cells((side) => figureOf(gasTotal, side, ofGas(gas))), op: i < gases.length - 1 ? "+" : "=" })),
-    // Without the per-gas total (a line the backend could not add it to), the line's own total.
-    { key: "total", head: RESULT_HEADS.total, ...cells((side) => figureOf(gasTotal?.recomputed || gasTotal?.company ? gasTotal : total, side, resultOf), true), result: true },
+    ...gases.map((gas, i) => ({ key: gas, head: totalHead(gas), ...cells((side) => (side === "company" && !addsUp ? {} : figureOf(gasTotal, side, ofGas(gas)))), op: i < gases.length - 1 ? "+" : "=" })),
+    {
+      key: "total",
+      head: RESULT_HEADS.total,
+      company: <ReportedTotal reported={reported} />,
+      recomputed: ours.operand && isKnown(ours) ? (
+        <OperandValue operand={{ ...ours.operand, difference: totalDifference(reported, ours.operand.value) ?? undefined, differs: undefined }} column={ours.column} side="recomputed" inputs={ctx.inputs} withDifference isResult onOpenDocument={ctx.onOpenDocument} />
+      ) : (
+        DASH
+      ),
+      result: true,
+    },
   ];
-  if (noFactor && !isKnown(figureOf(gasTotal, "recomputed", resultOf)) && !isKnown(figureOf(total, "recomputed", resultOf))) totalCols[totalCols.length - 1].recomputed = NOT_AVAILABLE;
+  if (noFactor && !isKnown(ours)) totalCols[totalCols.length - 1].recomputed = NOT_AVAILABLE;
   for (const c of totalCols) if (waiting.has(c.key) || (c.key === "total" && waiting.size)) c.recomputed = DASH;
   const totalName = gasTotal?.display_name ?? total?.display_name ?? total?.label ?? name;
 
@@ -955,6 +977,8 @@ export interface StationaryExtras {
   accept: AcceptProps;
   /** "Edit company figures" until the "+" works: a small button in the Step 1 header, and its form under the table. */
   companyFigures?: { button: ReactNode; form: ReactNode };
+  /** The line's `reported_total_co2e_t` and `difference_t`, the two its row shows. */
+  reported?: { total: number | null; difference: number | null };
   /** The line's `company_source`: where its company figures came from; null or absent when it shows none. */
   companySource?: "workbook" | "typed" | null;
   registerFinding?: () => void;
@@ -1141,7 +1165,7 @@ export function StationaryTrace({
         <EditModeContext.Provider value="click">
         <Step2 trace={trace} blocks={step2} ctx={ctx} />
         <Step3 trace={trace} blocks={blocks} gwpSet={gwpSet} efSource={efLabel} ctx={ctx} templates={templates} onTemplate={(id, option) => setTemplates((now) => ({ ...now, [id]: option ?? "" }))} />
-        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} name={extras.totalName} waiting={waiting} />
+        <Results blocks={blocks} ctx={ctx} notCounted={extras.notCounted} noFactor={noFactor.length > 0} name={extras.totalName} waiting={waiting} reported={extras.reported} />
         </EditModeContext.Provider>
 
         {engagementId ? <LineHistory engagementId={engagementId} lineKey={lineKey} version={trace} trace={trace} /> : null}

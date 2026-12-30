@@ -896,6 +896,7 @@ function LineDetail({
           ),
           form: companyForm,
         },
+    reported: { total: line.reported_total_co2e_t, difference: line.difference_t ?? null },
     companySource: line.company_source,
     registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
     addToRequest: onAddToRequest ? () => onAddToRequest(line) : undefined,

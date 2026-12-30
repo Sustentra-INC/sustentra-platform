@@ -4,7 +4,7 @@ import type { CalcGas, CalcLineGas, CalcLineStep1Row, CalculationLine } from "..
 import { alignedDisplay, differenceText, formatNumber, periodText, shareText } from "./format";
 import { WorkbookReader, WorkbookReadResult } from "./CompanyWorkbook";
 import { formatInputQuantity } from "../../utils/verificationTable";
-import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NOT_AVAILABLE, NotCounted, RESULT_HEADS, Section, StationaryFoot, conversionText, massUnit, recordSize, totalHead, totalNameOf, type Col, type StationaryExtras } from "./StationaryTrace";
+import { CalculationMethod, DASH, EQUATION_NAME, EquationTable, GAS_ORDER, MASS_CONVERSION, Missing, NOT_AVAILABLE, NotCounted, RESULT_HEADS, ReportedTotal, Section, StationaryFoot, conversionText, massUnit, recordSize, totalDifference, totalHead, totalNameOf, type Col, type StationaryExtras } from "./StationaryTrace";
 
 /**
  * Claire's stationary layout filled from the line's summary numbers (`calculation_lines`), for while the step-by-step
@@ -101,6 +101,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
     // Biogenic CO₂ stops at its mass, as in the working: it has no GWP and counts 0.
     return g?.biogenic ? cols.slice(0, 4).map((col) => (col.key === "mass" ? { ...col, op: undefined } : col)) : cols;
   };
+  const difference = differenceText(totalDifference(extras.reported, line.results?.total_co2e_t), line.results?.total_co2e_t, FIXED);
   const perResult = (gas: CalcGas): Col[] => [
     { key: "mass", head: RESULT_HEADS.mass, company: mass(company?.results.mass_t[gas], line.results?.mass_t[gas]), recomputed: mass(line.results?.mass_t[gas], company?.results.mass_t[gas]) },
     { key: "co2e", head: RESULT_HEADS.co2e, company: co2e(company?.results.gas_co2e_t[gas]), recomputed: co2e(line.results?.gas_co2e_t[gas]), op: "×" },
@@ -249,7 +250,12 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             name="Total"
             cols={[
               ...gases.map((gas, i): Col => ({ key: gas, head: totalHead(gas), company: DASH, recomputed: co2e(line.results?.share_adjusted?.co2e_t[gas]), op: i < gases.length - 1 ? "+" : "=" })),
-              { key: "total", head: RESULT_HEADS.total, company: co2e(company?.results.total_co2e_t), recomputed: noFactor.length && !known(line.results?.total_co2e_t) ? NOT_AVAILABLE : co2e(line.results?.total_co2e_t), result: true },
+              { key: "total", head: RESULT_HEADS.total, company: <ReportedTotal reported={extras.reported} />, recomputed: noFactor.length && !known(line.results?.total_co2e_t) ? NOT_AVAILABLE : (
+                <>
+                  {co2e(line.results?.total_co2e_t)}
+                  {difference ? <span className="s1-cp-diff"> ({difference})</span> : null}
+                </>
+              ), result: true },
             ]}
           />
         </div>

@@ -55,13 +55,13 @@ const traceOf = (name: Name) => structuredClone(real.traces[name]) as unknown as
 const lineOf = (name: keyof typeof real.lines) => structuredClone(real.lines[name]) as unknown as CalculationLine;
 const rowsOf = (t: LineTrace) => t.inputs["activity.total"].rows!;
 
-function extras(): StationaryExtras {
+function extras(reported?: StationaryExtras["reported"]): StationaryExtras {
   const store = renderHook(() => useVerificationStore()).result.current;
-  return { name: "Natural gas · Kansas City Plant", totalName: "Total mtCO₂e of Kansas City Plant / Natural Gas / Scope 1", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store } };
+  return { name: "Natural gas · Kansas City Plant", totalName: "Total mtCO₂e of Kansas City Plant / Natural Gas / Scope 1", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store }, reported };
 }
-async function open(trace: LineTrace, props: { canDecide?: boolean } = {}) {
+async function open(trace: LineTrace, props: { canDecide?: boolean } = {}, reported?: StationaryExtras["reported"]) {
   server.trace = trace;
-  render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={<p>Summary</p>} stationary={extras()} {...props} />);
+  render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={<p>Summary</p>} stationary={extras(reported)} {...props} />);
   await waitFor(() => expect(document.querySelector("[data-trace-state]")).toBeTruthy());
 }
 /** The text of a table's cells, row by row, without the operators' screen-reader names. */
@@ -255,7 +255,7 @@ describe("the panel as Claire's sheet has it", () => {
   const buttons = (name: string) => screen.getAllByLabelText(name).filter((e) => e.tagName === "BUTTON");
 
   it("shows a difference on outputs only: none on an input of any step (A10)", async () => {
-    await open(traceOf("added"));
+    await open(traceOf("added"), {}, { total: 1500, difference: -65.9145 });
     const withDiff = (name: string | RegExp) => {
       const [head, , recomputed] = grid(name);
       return head.filter((_, i) => / \([+−]/.test(recomputed[i] ?? ""));
@@ -355,7 +355,7 @@ describe("Results (PRO-112)", () => {
   });
 
   it("adds the three share-adjusted figures to the Total, named from the line, with no Gases added box", async () => {
-    await open(traceOf("added"));
+    await open(traceOf("added"), {}, { total: 1465.9602, difference: -31.8687 });
     const [, company, recomputed] = grid("Total mtCO₂e of Kansas City Plant / Natural gas / Scope 1");
     expect(company).toEqual(["Company", "1,464.46 mtCO₂e", "+", "0.77 mtCO₂e", "+", "0.73 mtCO₂e", "=", "1,465.96 mtCO₂e"]);
     expect(recomputed).toEqual(["Recomputed", "1,432.62 mtCO₂e", "+", "0.76 mtCO₂e", "+", "0.72 mtCO₂e", "=", "1,434.09 mtCO₂e (−31.87)"]);
@@ -371,7 +371,7 @@ describe("Results (PRO-112)", () => {
       expect(recomputed).toEqual(["Recomputed", "—", "—", "×", "100%", "=", "—", "", "—"]);
     }
     const [, company, recomputed] = grid(/^Total mtCO₂e of/);
-    expect(company).toEqual(["Company", "—", "+", "—", "+", "—", "=", "—"]);
+    expect(company).toEqual(["Company", "—", "+", "—", "+", "—", "=", "Not entered"]);
     expect(recomputed).toEqual(["Recomputed", "—", "+", "—", "+", "—", "=", "—"]);
   });
 
@@ -413,6 +413,54 @@ describe("Results (PRO-112)", () => {
   });
 });
 
+describe("the company total of the last line is the one the company reported", () => {
+  /** The line's row, and the last line of its panel, for a reported total of the line. */
+  async function both(reported: number | null, trace: LineTrace | null = traceOf("shared")) {
+    server.trace = trace;
+    const line = lineOf("shared");
+    const ours = line.results!.total_co2e_t!;
+    Object.assign(line, { reported_total_co2e_t: reported, difference_t: reported === null ? null : ours - reported, difference_pct_of_base: null });
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<CalculationPanels only={["stationary"]} engagementId="E1" lines={[line]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    if (trace) await waitFor(() => expect(document.querySelector("[data-trace-state]")).toBeTruthy());
+    else await waitFor(() => expect(server.gets).toBe(1));
+    const row = Array.from(document.querySelector("tr.s1-vw-row")!.children).slice(2).map((c) => c.textContent);
+    return { row, panel: grid(trace ? /^Total mtCO₂e of/ : "Total").slice(1) };
+  }
+
+  it.each([["the working", true], ["the summary shown while it loads", false]])("gives the row's company total and difference on %s, whatever the typed activity works out to", async (_, working) => {
+    // The typed 46,000 MMBtu works out to 2,443.27.
+    const { row, panel } = await both(1134, working ? traceOf("shared") : null);
+    expect(row).toEqual(["1,134.0", "1,434.1", "+300.1"]);
+    // Its gases are not the parts of 1,134, so none is shown as adding up to it.
+    expect(panel[0]).toEqual(["Company", "—", "+", "—", "+", "—", "=", "1,134.00 mtCO₂e"]);
+    expect(panel[1].at(-1)).toBe("1,434.09 mtCO₂e (+300.09)");
+  });
+
+  it.each([["the working", true], ["the summary", false]])("shows what the row shows where the workbook gives no total, on %s, and no difference", async (_, working) => {
+    const { row, panel } = await both(null, working ? traceOf("shared") : null);
+    expect(row).toEqual(["Not entered", "1,434.1", "—"]);
+    expect(panel[0]).toEqual(["Company", "—", "+", "—", "+", "—", "=", "Not entered"]);
+    expect(panel[1].at(-1)).toBe("1,434.09 mtCO₂e");
+  });
+
+  it("keeps a reported 0 a 0, and says no difference where there is none", async () => {
+    expect((await both(0)).panel[0].at(-1)).toBe("0.00 mtCO₂e");
+    cleanup();
+    expect((await both(1434.0915)).panel.map((r) => r.at(-1))).toEqual(["1,434.09 mtCO₂e", "1,434.09 mtCO₂e"]);
+  });
+
+  it("takes the difference from the figure on screen while the row still has the one before a decision", async () => {
+    await open(traceOf("credit"), {}, { total: 1134, difference: 300.09 });
+    expect(grid(/^Total mtCO₂e of/)[2].at(-1)).toBe("1,115.40 mtCO₂e (−18.60)");
+  });
+
+  it("gives no difference where the row gives none: a line that is not in the total", async () => {
+    await open(traceOf("net"), {}, { total: 2500, difference: null });
+    expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1)).join()).not.toContain("(");
+  });
+});
+
 describe("a line whose records add up to 0 or less", () => {
   it("does not take the page down: its records show, everything after them is empty", async () => {
     server.trace = null; // the server has no working for it
@@ -443,14 +491,14 @@ describe("what the review of 27 December found", () => {
   const summary = (name: keyof typeof real.lines) => render(<StationaryFallback line={lineOf(name)} extras={extras()} />);
 
   it("keeps every share-adjusted figure when a share is typed on a line with a company figure, the company at its own share", async () => {
-    await open(traceOf("shared"));
+    await open(traceOf("shared"), {}, { total: 2500, difference: -1065.9085 });
     for (const [gas, company, recomputed] of [["CO₂", "2,440.76", "1,432.62"], ["CH₄", "1.29", "0.76"], ["N₂O", "1.22", "0.72"]]) {
       const rows = grid(`Results · ${gas}`);
       expect([rows[1][4], rows[1].at(-1)]).toEqual(["100%", `${company} mtCO₂e`]);
       expect(rows[2][4]).toContain("60%");
       expect(rows[2].at(-1)).toContain(`${recomputed} mtCO₂e (−`);
     }
-    expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1))).toEqual(["2,443.27 mtCO₂e", "1,434.09 mtCO₂e (−1,009.18)"]);
+    expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1))).toEqual(["2,500.00 mtCO₂e", "1,434.09 mtCO₂e (−1,065.91)"]);
   });
 
   it("says Edited on a typed share once, not once per gas", async () => {
@@ -507,7 +555,7 @@ describe("what the review of 27 December found", () => {
     cleanup();
     summary("unmapped_company"); // the company's total takes the same share: unknown, never 0
     expect(grid("Results · CO₂")[1][2]).toBe("13.27 mtCO₂e");
-    expect(grid("Total").slice(1).map((r) => r.at(-1))).toEqual(["—", "—"]);
+    expect(grid("Total").slice(1).map((r) => r.at(-1))).toEqual(["Not entered", "—"]);
   });
 
   it("shows one conversion per unit in Step 2 of a line that mixes units, on the working and on its summary", async () => {
@@ -725,7 +773,7 @@ describe("what the review of 27 December found", () => {
       for (const table of ["Step 3 · CO₂", "Step 3 · CH₄", "Step 3 · N₂O", "Results · CO₂", "Results · CH₄", "Results · N₂O", /^Total mtCO₂e of/]) {
         const [head, company, recomputed] = grid(table);
         head.forEach((h, i) => {
-          if (/Mass|mtCO₂e/.test(h ?? "") && company[i] !== "—") expect([name, h, decimals(recomputed[i])]).toEqual([name, h, decimals(company[i])]);
+          if (/Mass|mtCO₂e/.test(h ?? "") && ![company[i], recomputed[i]].includes("—") && company[i] !== "Not entered") expect([name, h, decimals(recomputed[i])]).toEqual([name, h, decimals(company[i])]);
         });
       }
       expect(document.body.textContent).not.toMatch(/(^|[\s(])-\d/);
@@ -759,7 +807,7 @@ describe("what no test caught before", () => {
     const total = grid(/^Total mtCO₂e of/);
     ["CO₂", "CH₄", "N₂O"].forEach((gas, i) => {
       const result = grid(`Results · ${gas}`);
-      expect([total[1][1 + 2 * i], total[2][1 + 2 * i]]).toEqual([result[1].at(-1), result[2].at(-1)!.replace(/ \(.*/, "")]);
+      expect(total[2][1 + 2 * i]).toBe(result[2].at(-1)!.replace(/ \(.*/, ""));
     });
   });
 
