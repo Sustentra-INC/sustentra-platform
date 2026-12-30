@@ -835,8 +835,10 @@ def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved
     apart = _one_by_one(canonical_type_id, items, resolved)
     taken_out: dict[Any, dict[str, Any]] = {}
     for item, found in zip(items, resolved):
-        if found.decision is not None and isinstance(found.decision.get(LEFT_OUT), dict):
-            taken_out.setdefault(item.get("record_index"), {}).update(found.decision[LEFT_OUT])
+        # the Accept says it on one of its decisions: deciding that value again on its own brings nothing back
+        for decision in [*found.history, *([found.decision] if found.decision is not None else [])]:
+            if isinstance(decision.get(LEFT_OUT), dict):
+                taken_out.setdefault(item.get("record_index"), {}).update(decision[LEFT_OUT])
     out: list[str | None] = []
     for item, found in zip(items, resolved):
         name, gone = str(item.get("field_name")), taken_out.get(item.get("record_index"), {})
@@ -971,6 +973,8 @@ class ReviewedRecord:
     date_returned: bool = False
     # The accepted record names two different facilities: neither counts, nor the one the reviewer deleted
     facility_lines_disagree: bool = False
+    # The one facility its typed lines name, where they spell it differently and so gave the field no value
+    typed_facility: str | None = None
     # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
     # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
@@ -1051,6 +1055,8 @@ class ReviewedRecord:
         """Reviewed value when there is one, else the extracted value (descriptive fields)."""
 
         item = self.fields.get(name)
+        if name == "facility_name" and self.typed_facility is not None:
+            return self.typed_facility
         if item is None or (item.outside_record and name in DATE_FIELDS) or (item.taken_out and name in NAME_FIELDS) or (
                 self.facility_lines_disagree and name == "facility_name"):
             return None
@@ -1139,6 +1145,8 @@ class ReviewedRecord:
         (``best``), but nothing a reviewer rejected or asked for more evidence on."""
 
         item = self.fields.get(name)
+        if name == "facility_name" and self.typed_facility is not None:
+            return self.typed_facility
         if item is None or item.taken_out or item.status in NOT_FOR_PLACEMENT:
             return None
         return self.best(name)
@@ -1966,7 +1974,6 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
                     and to_date(f.extracted) is not None  # a date the read no longer gives has not come back
                     for n in names)
             for d, names in left)
-        record.facility_lines_disagree = accepted_lines_disagree(canonical_type_id, record.record_index, reviews)
         if record.has_alternate:
             _apply_basis(record)
     pairs: dict[tuple[str, str], tuple[Any, Any]] = {}  # each distinct place once (a 5,000-row log names a few)
@@ -1974,24 +1981,16 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         name, address = record.for_placement("facility_name"), record.for_placement("service_address")
         if _norm_text(name) or _norm_text(address):
             pairs.setdefault((_norm_text(name), _norm_text(address)), (name, address))
+        # A row whose line was taken out still says the document holds its site: that protects the other rows from a
+        # choice made for the whole document. It places nothing.
+        gone = [f.extracted if f is not None and f.taken_out else None
+                for f in (record.fields.get(n) for n in NAME_FIELDS)]
+        if any(_norm_text(v) for v in gone):
+            pairs.setdefault((_norm_text(gone[0]), _norm_text(gone[1])), (gone[0], gone[1]))
     places = DocumentPlaces(tuple(pairs.values()), mobile=canonical_type_id == MOBILE)
     for record in records:
         record.document_places = places
     return records
-
-
-def accepted_lines_disagree(canonical_type_id: str, record_index: int | None, reviews: list[dict]) -> bool:
-    """Whether the standing Accept of this record (or of the document's total) was of a record whose facility lines
-    disagree (``document_record.facility_lines_disagree``)."""
-
-    from backend.app.services.document_record import TYPES, facility_lines_disagree
-
-    if canonical_type_id not in TYPES:
-        return False
-    return any(
-        facility_lines_disagree(canonical_type_id, accepted["record"]) for d in without_retracted(reviews)
-        if isinstance(accepted := d.get("accept"), dict) and isinstance(accepted.get("record"), dict)
-        and (d.get("document_total") or _index_of(d) == record_index))
 
 
 def _ai_check_state(item: dict[str, Any]) -> str | None:

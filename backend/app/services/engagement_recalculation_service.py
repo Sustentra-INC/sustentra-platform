@@ -88,6 +88,7 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     resolve_decisions,
     resolve_fuel_name,
     FACILITY_LINES_DISAGREE,
+    NAME_FIELDS,
     place_on_facility,
     resolve_setup_facility,
     set_aside_reason,
@@ -1683,6 +1684,8 @@ class EngagementRecalculationService:
         if (suggestion and not names_a_place and str(suggestion.get("facility_id") or "") in
                 {str(f.get("facilityId")) for f in self._facilities} and str(suggestion.get("quote") or "").strip()):
             return "facility_suggested_not_confirmed"
+        if not names_a_place and any(f.taken_out for n, f in record.fields.items() if n in NAME_FIELDS):
+            return "not_on_a_line"  # its facility line was deleted: there is no facility to add
         return "facility_not_in_setup"
 
     @staticmethod
