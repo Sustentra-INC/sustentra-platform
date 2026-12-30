@@ -36,6 +36,7 @@ import json
 import re
 import uuid
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -276,15 +277,30 @@ async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], use
         if any(slot.target == cl.BLOCK_SUMMARY for slot in doc.slots):
             read = sorted(json.dumps([record.record_index, name, v.extracted], default=str)
                           for record in doc.records for name, item in record.fields.items() for v in item.each())
+            values = _edited_values(doc)
+            cited = facts.get(doc.document_id, [])
             out[doc.document_id] = {"file_name": doc.document.get("file_name"),
                                     "reading": evidence_cache.digest([doc.canonical_type_id, read]),
-                                    "edits": evidence_cache.digest(
-                                        _edited_values(doc) + facts.get(doc.document_id, []))}
+                                    "edits": evidence_cache.digest([e for e, _ in values + cited]),
+                                    # when the latest of those standing edits was made
+                                    "edited_at": max((at for _, at in values + cited if at), default=None)}
     return out
 
 
-def _edited_values(doc: Any) -> list[str]:
-    """The document's values a reviewer rejected or changed. Accepting a value as read is no edit."""
+def _when(at: Any) -> datetime | None:
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(at, datetime):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def _edited_values(doc: Any) -> list[tuple[str, datetime | None]]:
+    """The document's values a reviewer rejected or changed (the number or its unit), each with when it was edited or
+    rejected if that is the decision standing. Accepting a value as read is no edit."""
 
     def plain(value: Any) -> str:
         try:
@@ -292,10 +308,18 @@ def _edited_values(doc: Any) -> list[str]:
         except ValueError:
             return str(value)
 
-    return sorted(json.dumps([record.record_index, name, v.status == "rejected", None if v.value is None else plain(v.value)])
-                  for record in doc.records for name, item in record.fields.items() for v in item.each()
-                  if v.status in ("edited", "rejected")
-                  or (v.status == "accepted" and v.value is not None and plain(v.value) != plain(v.extracted)))
+    def unit(value: Any) -> str:
+        return str(value or "").strip().casefold()
+
+    return sorted(
+        ((json.dumps([record.record_index, name, v.status == "rejected", None if v.value is None else plain(v.value),
+                      unit(v.unit)]),
+          _when(v.reviewed_at) if v.status in ("edited", "rejected") else None)
+         for record in doc.records for name, item in record.fields.items() for v in item.each()
+         if v.status in ("edited", "rejected")
+         or (v.status == "accepted" and ((v.value is not None and plain(v.value) != plain(v.extracted))
+                                         or unit(v.unit) != unit(v.read_unit)))),
+        key=lambda found: found[0])
 
 
 def _cited(found: Any) -> set[str]:
@@ -307,14 +331,14 @@ def _cited(found: Any) -> set[str]:
     return set().union(*(_cited(v) for v in found)) if isinstance(found, list) else set()
 
 
-async def _edited_facts(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, list[str]]:
+async def _edited_facts(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, list[tuple[str, datetime | None]]]:
     """The Methodology facts a reviewer rejected or changed, under each document they were read from. Accepting an
     edited value again leaves the entry as it was."""
 
     rows = (await db.execute(
         text("SELECT item_key, payload FROM workpaper_items WHERE engagement_id = :eid AND kind = 'methodology' "
              "ORDER BY item_key"), {"eid": engagement_id})).mappings().all()
-    out: dict[str, list[str]] = {}
+    out: dict[str, list[tuple[str, datetime | None]]] = {}
     for row in rows:
         payload = row["payload"] if isinstance(row["payload"], Mapping) else json.loads(row["payload"] or "{}")
         decision = payload.get("decision") or {}
@@ -322,19 +346,27 @@ async def _edited_facts(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str,
         if not (rejected or decision.get("status") == "edited" or decision.get("edited")):
             continue
         entry = json.dumps([row["item_key"], rejected, decision.get("value")], sort_keys=True, default=str)
+        # The edit or reject itself: ``decision.at`` is stamped again by a later Accept or revert.
+        at = max((found for event in payload.get("history") or [] if event.get("action") in ("edit", "reject")
+                  and (found := _when(event.get("at")))), default=None)
         for document_id in _cited(payload.get("suggestion")):
-            out.setdefault(document_id, []).append(entry)
+            out.setdefault(document_id, []).append((entry, at))
     return out
 
 
 def _holding(accept: Mapping[str, Any] | None, document: Mapping[str, Any] | None) -> bool:
-    """An Accept that stands: not undone, the document reads as it did then, and nothing of it was edited since. An
-    Accept given before edits were recorded holds whatever was edited."""
+    """An Accept that stands: not undone, the document reads as it did then, and nothing of it was edited since. For an
+    Accept given before edits were recorded with it, that is: no edit still standing was made after it."""
 
     if not (accept and accept["action"] == "signed" and document):
         return False
     basis = accept.get("basis") or {}
-    return basis.get("reading") == document["reading"] and basis.get("edits", document["edits"]) == document["edits"]
+    if basis.get("reading") != document["reading"]:
+        return False
+    if "edits" in basis:
+        return bool(basis["edits"] == document["edits"])
+    accepted_at, edited_at = _when(accept.get("at")), document.get("edited_at")
+    return not (accepted_at and edited_at and edited_at > accepted_at)
 
 
 def _document_basis(document: Mapping[str, Any] | None, accept: Mapping[str, Any] | None) -> dict[str, str]:
@@ -590,7 +622,11 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         return SignoffError(409, "already_signed", {"current": _state(events, await basis_now(), user)})
 
     before = await stream()
-    taken = held(before) is not None
+    mine = held(before)
+    taken = mine is not None
+    if mine is not None and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and verb == "sign":
+        # a person's own review that needs doing again is replaced in one step, never cancelled first
+        taken = not _stale(mine, await basis_now())["stale"]
     if kind == "calc_line" and role == DEFAULT_ROLE and verb == "sign" and before and standing(before):
         # one Accept is enough on a line; one that needs review again is replaced by another person's
         holder = standing(before)[0]

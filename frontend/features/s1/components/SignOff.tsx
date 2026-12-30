@@ -43,7 +43,7 @@ export const SignOffContext = createContext<SignOffContextValue | null>(null);
 function staleText(state: Pick<Signature, "stale_parts" | "stale_reason">): string {
   // A summary document's (PRO-62) has two things that can change.
   if (state.stale_parts?.includes("reading")) return "The document was read again.";
-  if (state.stale_parts?.includes("accept")) return "Its Accept was undone.";
+  if (state.stale_parts?.includes("accept")) return "Its Accept no longer stands.";
   const parts = state.stale_parts?.length ? state.stale_parts.join(", ") : null;
   const reason = state.stale_reason && state.stale_reason !== parts ? state.stale_reason : null;
   return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
@@ -157,7 +157,7 @@ export function SignOffControl({
         title="Sign off as reviewer"
         aria-label={`Review ${name}: sign off as reviewer`}
         disabled={busy || !canSign || Boolean(mine && !mine.stale)}
-        onClick={() => void run(mine ? ["cancel", "sign"] : ["sign"], ".s1-state")}
+        onClick={() => void run(mine && !paired ? ["cancel", "sign"] : ["sign"], ".s1-state")}
       >
         <IconCheck size={16} aria-hidden />
         Review

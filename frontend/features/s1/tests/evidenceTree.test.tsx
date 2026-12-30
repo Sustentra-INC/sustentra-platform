@@ -2090,10 +2090,10 @@ describe("PRO-163: a click anywhere on a row opens it", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(head);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(head.querySelector(".s1-et-actions")!);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(toggle);
+    fireEvent.click(head.querySelector(".s1-et-actions")!); // the blank column is the row too
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
   });
 
   it("opens a document from anywhere on its row, not from a button in it", async () => {
@@ -2108,5 +2108,24 @@ describe("PRO-163: a click anywhere on a row opens it", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Actions for mar.pdf" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" })); // a menu drawn from the row
     expect(onOpenExtraction).not.toHaveBeenCalled();
+  });
+
+  it("opens a document from its blank space and plain text, but not with the click that closes a menu", async () => {
+    const onOpenExtraction = vi.fn();
+    render(<Harness onOpenExtraction={onOpenExtraction} />);
+    await expandAll();
+    const row = (await screen.findByRole("button", { name: "mar.pdf" })).closest(".s1-et-doc") as HTMLElement;
+    fireEvent.click(row.querySelector(".s1-et-actions")!);
+    expect(onOpenExtraction).toHaveBeenCalledTimes(1);
+    onOpenExtraction.mockClear();
+    fireEvent.click(within(row).getByRole("button", { name: "Actions for mar.pdf" }));
+    const text = row.querySelector(".s1-et-doc__vals")!;
+    fireEvent.pointerDown(text);
+    fireEvent.click(text);
+    expect(onOpenExtraction).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull(); // that click only closed it
+    fireEvent.pointerDown(text);
+    fireEvent.click(text);
+    expect(onOpenExtraction).toHaveBeenCalledTimes(1);
   });
 });

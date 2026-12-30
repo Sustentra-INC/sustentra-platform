@@ -73,7 +73,7 @@ describe("PRO-62: Accept and sign-off on a summary document", () => {
 describe("PRO-62: why a document's sign-off needs review again, in plain words", () => {
   it.each([
     [["reading", "accept"], "The document was read again."],
-    [["accept"], "Its Accept was undone."],
+    [["accept"], "Its Accept no longer stands."],
   ] as const)("%j", (parts, words) => {
     const signature = { name: "Ana Reyes", initials: "AR", user_id: "a", at: "2026-12-28T10:00:00Z", mine: false, stale: true, stale_reason: "the document, its Accept", stale_parts: [...parts] };
     const state: SignoffState = { target_type: "summary_document", target_key: "d1", role: "reviewer", signed: true, by: signature, at: signature.at, stale: true, stale_reason: signature.stale_reason, stale_parts: [...parts], signatures: [signature] };
@@ -117,7 +117,7 @@ describe("PRO-163: Accept and Review side by side, several reviewers", () => {
     const { ctx } = draw(STAMP, { states: states(sig("Taylor Hall", "TH", true, true)) });
     expect(screen.getAllByText("Needs review again")).toHaveLength(1);
     fireEvent.click(review());
-    await waitFor(() => expect(ctx.post).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(ctx.post).mock.calls.map((c) => c[1])).toEqual(["cancel", "sign"]);
+    await waitFor(() => expect(ctx.onState).toHaveBeenCalled());
+    expect(vi.mocked(ctx.post).mock.calls.map((c) => c[1])).toEqual(["sign"]); // one step: a failure keeps the review
   });
 });

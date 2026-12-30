@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -120,7 +121,8 @@ def test_the_sign_off_needs_the_accept_and_goes_stale_when_it_changes(store: Fak
     assert post(engagement_id).json()["stale"] is False
 
 
-def fact(engagement_id: str, field_id: str, decision: dict[str, Any] | None, *documents: str) -> None:
+def fact(engagement_id: str, field_id: str, decision: dict[str, Any] | None, *documents: str,
+         history: list[dict[str, Any]] | None = None) -> None:
     """A Methodology fact quoted from the documents, with the reviewer's decision on it."""
 
     suggestion = {"value": "AR5", "quote": "AR5", "documents": [{"document_id": d} for d in documents]}
@@ -129,7 +131,19 @@ def fact(engagement_id: str, field_id: str, decision: dict[str, Any] | None, *do
         "VALUES ($1, $2::uuid, 'methodology', $3, $4::jsonb) ON CONFLICT (engagement_id, kind, item_key) "
         "DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()",
         ORG_A, engagement_id, field_id,
-        json.dumps({"field_id": field_id, "suggestion": suggestion, "decision": decision, "history": []})))
+        json.dumps({"field_id": field_id, "suggestion": suggestion, "decision": decision, "history": history or []})))
+
+
+def value_decision(store: FakeStore, decision: str, value: Any, *, unit: str | None = None,
+                   at: str = "2026-12-28T00:00:00+00:00") -> None:
+    """The reviewer's decision on the document's quantity; ``value`` None keeps the value as read."""
+
+    [one] = [i for i in store.results[SUMMARY][-1]["items"] if i["field_name"] == "activity_quantity"]
+    store.reviews[SUMMARY] = [{
+        "candidate_id": one.get("candidate_id"), "org_id": str(ORG_A), "decision": decision, "reviewer_id": "a",
+        "reviewed_value": one["normalized_value"] if value is None else value, "reviewed_unit": unit,
+        "reviewed_at": at}]
+    store.changed = getattr(store, "changed", 0) + 1
 
 
 def test_an_edit_takes_the_accept_back_and_marks_the_sign_off(store: FakeStore) -> None:
@@ -185,13 +199,77 @@ def test_moved_out_and_back_withdrawn_and_restored_keep_both(store: FakeStore) -
 def test_an_edited_value_takes_the_accept_back_and_accepting_one_does_not(store: FakeStore) -> None:
     engagement_id = engagement(store)
     accept(engagement_id)
-    [one] = [i for i in store.results[SUMMARY][-1]["items"] if i["field_name"] == "activity_quantity"]
-    decided = {"candidate_id": one.get("candidate_id"), "org_id": str(ORG_A), "decision": "accepted",
-               "reviewed_value": one["normalized_value"], "reviewed_unit": None, "reviewer": "a", "reviewed_at": "2026-12-28"}
-    for decision, value, held in (("accepted", one["normalized_value"], True), ("edited", 250, False)):
-        store.reviews[SUMMARY] = [{**decided, "decision": decision, "reviewed_value": value}]
-        store.changed = getattr(store, "changed", 0) + 1
-        assert bool(rows(engagement_id)[SUMMARY]["accepted_by_preparer"]) is held
+    value_decision(store, "accepted", None)
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"]
+    value_decision(store, "edited", 250)
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"] is None
+
+
+def later(seconds: int = 0) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def forget_edits(engagement_id: str) -> None:
+    """The Accept as one given before edits were recorded with it."""
+
+    asyncio.run(_admin("UPDATE engagement_signoffs SET basis = basis - 'edits' WHERE engagement_id = $1::uuid "
+                       "AND role = 'preparer'", engagement_id))
+
+
+def dated_fact(engagement_id: str, status: str, value: Any, *history: tuple[str, str], edited: bool = True) -> None:
+    decision = {"status": status, "value": value, "at": history[-1][1], "edited": edited}
+    fact(engagement_id, "gwp:set", decision, SUMMARY,
+         history=[{"action": action, "at": at} for action, at in history])
+
+
+def test_an_accept_given_before_edits_were_recorded(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    before = later(-3600)
+    dated_fact(engagement_id, "edited", "AR6", ("edit", before))
+    accept(engagement_id)
+    post(engagement_id)
+    forget_edits(engagement_id)
+
+    def held() -> bool:
+        return bool(rows(engagement_id)[SUMMARY]["accepted_by_preparer"])
+
+    assert held()  # edited before the Accept
+    dated_fact(engagement_id, "accepted", "AR6", ("edit", before), ("accept", later(60)))
+    assert held()  # accepted again after it: no new edit
+    dated_fact(engagement_id, "edited", "AR4", ("edit", later(60)))
+    assert not held() and states(engagement_id)[0]["stale"] is True
+    assert post(engagement_id, token="a_admin").json()["detail"] == "document_not_accepted"
+    dated_fact(engagement_id, "pending", None, ("edit", later(60)), ("revert", later(90)), edited=False)
+    assert held()  # that edit undone
+
+
+def test_a_value_edited_after_an_earlier_accept(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    accept(engagement_id)
+    forget_edits(engagement_id)
+    value_decision(store, "edited", 250, at=later(60))
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"] is None
+    assert post(engagement_id).json()["detail"] == "document_not_accepted"
+
+
+def test_a_changed_unit_takes_the_accept_back(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    accept(engagement_id)
+    value_decision(store, "accepted", None, unit="MWh")
+    assert rows(engagement_id)[SUMMARY]["accepted_by_preparer"] is None
+
+
+def test_a_stale_review_is_given_again_in_one_step(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    accept(engagement_id)
+    post(engagement_id)
+    post(engagement_id, "cancel", "preparer")
+    assert post(engagement_id).json()["detail"] == "document_not_accepted"  # the earlier review is still there
+    assert len(states(engagement_id)[0]["signatures"]) == 1
+    accept(engagement_id)
+    again = post(engagement_id)
+    assert again.status_code == 201 and again.json()["stale"] is False and len(again.json()["signatures"]) == 1
+    assert post(engagement_id).json()["detail"] == "already_signed"
 
 
 def test_a_replacement_starts_with_neither(store: FakeStore) -> None:
