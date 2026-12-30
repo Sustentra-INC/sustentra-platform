@@ -56,11 +56,19 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
   // What a reviewer decided on a record: its operator (the row keeps the record's own sign) and its value.
   const applied = line.decisions?.applied ?? [];
   const decided = (r: CalcLineStep1Row, side: "operator" | "recomputed") => applied.find((e) => e.id.replace(/^activity\.total#[^/]*/, "activity.total") === `activity.total/${r.document_id}/${r.candidate_id}` && e.side === side && e.status !== "rejected")?.value;
+  // The records as their documents print them, as the working shows them; not once a reviewer changed one on the line.
+  const units = new Set(line.step1.rows.map((r) => r.printed?.unit));
+  const [printedUnit] = units;
+  const asPrinted = !runs.length && !line.failed_runs?.length && units.size === 1 && printedUnit && line.step2?.factor === 1 && !applied.some((e) => /^(activity|unit_conversion)/.test(e.id))
+    ? { unit: printedUnit, total: line.step1.rows.reduce((sum, r) => sum + r.printed!.quantity, 0) }
+    : null;
+  const printedStep = asPrinted && known(summed.quantity) && asPrinted.total ? conversionText({ value: Number((summed.quantity / asPrinted.total).toPrecision(6)), unit: `${summed.unit}/${asPrinted.unit}` }) : undefined;
   const record = (r: CalcLineStep1Row) => {
     const value = decided(r, "recomputed");
     const counted = typeof value === "number" ? value : r.counted_quantity;
     const switched = decided(r, "operator");
     const operator: "+" | "−" | undefined = switched === "+" || switched === "−" ? switched : typeof value === "number" ? (value < 0 ? "−" : "+") : r.operator;
+    if (asPrinted) return { operator, size: fixed(Number(recordSize(r.printed!.quantity, operator)), asPrinted.unit) };
     return { operator, size: r.quantity === null && typeof value !== "number" ? DASH : fixed(Number(recordSize(counted, operator)), (typeof value === "number" ? (summed.unit ?? r.unit) : r.unit)) };
   };
 
@@ -165,7 +173,7 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
                 <td>{company ? fixed(company.activity.quantity, company.activity.unit) : extras.notCounted || extras.companySource ? DASH : <Missing />}</td>
                 <td className="s1-sp-plus s1-sp-shade">=</td>
                 <td className="s1-sp-shade is-result">
-                  {amount(total)}
+                  {asPrinted ? fixed(asPrinted.total, asPrinted.unit) : amount(total)}
                 </td>
               </tr>
             </tbody>
@@ -181,8 +189,8 @@ export function StationaryFallback({ line, extras, onOpenDocument }: { line: Cal
             key={i}
             name="Step 2 · Conversion"
             cols={[
-              { key: "a", head: "Activity data", company: company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : DASH, recomputed: own && "activity" in own ? `${qty(own.activity.quantity)} ${own.activity.unit}` : known(summed.quantity) && !nothing ? `${qty(summed.quantity)} ${summed.unit}` : DASH, op: "×" },
-              { key: "f", head: "Unit conversion", company: stepTwo(company?.step2), recomputed: stepTwo(own), op: "=" },
+              { key: "a", head: "Activity data", company: company ? `${qty(company.activity.quantity)} ${company.activity.unit}` : DASH, recomputed: asPrinted ? `${qty(asPrinted.total)} ${asPrinted.unit}` : own && "activity" in own ? `${qty(own.activity.quantity)} ${own.activity.unit}` : known(summed.quantity) && !nothing ? `${qty(summed.quantity)} ${summed.unit}` : DASH, op: "×" },
+              { key: "f", head: "Unit conversion", company: stepTwo(company?.step2), recomputed: printedStep ?? stepTwo(own), op: "=" },
               { key: "c", head: "Activity data (unit converted)", company: company ? fixed(company.step2.result.quantity, company.step2.result.unit) : DASH, recomputed: amount(own?.result), result: true },
             ]}
           />

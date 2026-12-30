@@ -3,8 +3,9 @@
  * Record items have a solid fill, reference information a dashed underline (sheet, row 7). Pure.
  */
 import type { PageMark, ReviewSpan, ReviewValue } from "../types/review";
-import { columnIndex } from "../utils/sourceAnchor";
-import type { RecordFields, RecordLocation } from "./recordClient";
+import type { EvidenceFormat } from "../types/evidence";
+import { anchorOf, columnIndex } from "../utils/sourceAnchor";
+import type { PrintedTotal, RecordFields, RecordLocation } from "./recordClient";
 import { HAS_UNIT, partLabel, type FormPair, type RecordForm } from "./recordForm";
 
 /** A highlight of the record: `field` is the part it belongs to ("quantity", "other:<id>", "ref:<id>"). */
@@ -82,12 +83,23 @@ function printed(v: ReviewValue): string {
   return [value, unit].filter(Boolean).join(" ");
 }
 
+/** The cell of the total the table prints, when it is what the record's figures add up to; null when it is nowhere to be shown. */
+export function totalPlace(total: PrintedTotal | null | undefined, format: string): TotalPlace | null {
+  if (!total?.matches) return null;
+  const { page_number: page, bounding_box: box } = total.place;
+  const span = page && box ? { page, x: box.x, y: box.y, w: box.width, h: box.height } : null;
+  const anchor = span ? null : anchorOf(format as EvidenceFormat, total.place);
+  return span || anchor ? { field: total.field, text: [total.number, total.unit].filter(Boolean).join(" "), span, anchor, rawText: total.number } : null;
+}
+type TotalPlace = Pick<PageMark, "span" | "anchor" | "rawText"> & { field: PrintedTotal["field"]; text: string };
+const placeKey = (v: Pick<ReviewValue, "span" | "anchor">) => JSON.stringify(v.span ?? v.anchor ?? null);
+
 /** Draws a record's highlights. It keeps what it drew: typing in one field redraws only that field's, and the list stays
  *  the same list while nothing on the document changes, however many rows the document has. */
-export function markDrawer(): (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean) => RecordMark[] {
+export function markDrawer(): (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean, total?: TotalPlace | null) => RecordMark[] {
   let parts = new Map<string, { of: unknown[]; marks: RecordMark[] }>();
   let last: RecordMark[] = [];
-  return (form, fields, readings, accepted) => {
+  return (form, fields, readings, accepted, total = null) => {
     const reviewState = accepted ? "accepted" : "to_review";
     const { byField } = indexOf(readings);
     const now: typeof parts = new Map();
@@ -95,7 +107,7 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
       const was = parts.get(key);
       now.set(key, was && was.of.length === of.length && was.of.every((x, i) => Object.is(x, of[i])) ? was : { of, marks: draw() });
     };
-    const add = (field: string, part: string, text: string, location: RecordLocation | null, from: string[], kind: RecordMark["kind"]) => {
+    const add = (field: string, part: string, text: string, location: RecordLocation | null, from: string[], kind: RecordMark["kind"], not?: ReadonlySet<string>) => {
       const id = `${field}|${part}`;
       const name = partLabel(field, form, fields);
       const common = { field, kind, reviewState } as const;
@@ -109,10 +121,10 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
       // One reading: it says what the record holds. Several: each says its own, so typing changes none of them.
       const about = field === "fuel" && read === null ? "" : name;
       const which = kind === "reference" ? mine.map((v) => v.id).join("|") : "";
-      keep(id, [about, read, readings, which, reviewState], () =>
+      keep(id, [about, read, readings, which, reviewState, Boolean(not)], () =>
         // The read's own highlight. A total is read in several places: each is shown.
         mine
-          .filter((v) => !v.missing && (v.span || v.anchor))
+          .filter((v) => !v.missing && (v.span || v.anchor) && !not?.has(placeKey(v)))
           .map((v, i) => ({
             ...common,
             label: [about, read ?? printed(v)].filter(Boolean).join(": "),
@@ -125,8 +137,15 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
     };
     const pair = (field: string, p: FormPair, numberFrom: string[], unitFrom: string[]) => {
       const text = [p.number, p.unit].filter(Boolean).join(" ");
-      add(field, "number", text, p.numberLocation, numberFrom, "record");
-      add(field, "unit", text, p.unitLocation, unitFrom, "record");
+      // The table prints the total: its cell is where the number is, not each of the figures it adds up.
+      const printed = !p.numberLocation && total?.field === field ? total : null;
+      if (printed) {
+        const name = partLabel(field, form, fields);
+        keep(`${field}|number`, [name, printed, reviewState], () => [
+          { field, kind: "record", reviewState, label: `${name}: ${printed.text}`, id: `${field}|number`, span: printed.span, anchor: printed.anchor, rawText: printed.rawText },
+        ]);
+      } else add(field, "number", text, p.numberLocation, numberFrom, "record");
+      add(field, "unit", text, p.unitLocation, unitFrom, "record", printed ? new Set(numberFrom.flatMap((f) => byField.get(f) ?? []).map(placeKey)) : undefined);
     };
     if (fields.level2) add("fuel", "value", form.level2, form.level2Location, ["fuel_type"], "record");
     if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record");
@@ -154,7 +173,7 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
 }
 
 /** The highlights of a record, drawn once. */
-export const recordMarks = (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean): RecordMark[] => markDrawer()(form, fields, readings, accepted);
+export const recordMarks = (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean, total?: TotalPlace | null): RecordMark[] => markDrawer()(form, fields, readings, accepted, total);
 
 /** The first page a field is on, for the page view to open at. */
 export function firstSpan(marks: RecordMark[], field: string | null): ReviewSpan | null {

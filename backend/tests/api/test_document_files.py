@@ -91,16 +91,18 @@ def test_latest_extraction_result_matches_the_frontend_adapter(env: dict) -> Non
     assert body["canonical_type_id"] == "CT-S1-FUELQTY"
     assert body["pipeline_run_id"] == processed["pipeline_run"]["pipeline_run_id"]
     assert body["candidate_count"] == len(body["items"]) > 0
-    # what the read stored, plus the one thing the page sends back with a decision: when that read was stored (PRO-135)
+    # what the read stored, plus the one thing the page sends back with a decision: when that read was stored (PRO-135),
+    # and how the document prints a unit that was converted (PRO-161)
     (stored,) = env["results"].list_by_document(doc["document_id"])
     assert {item["read_at"] for item in body["items"]} == {stored["created_at"]}
-    assert ([{k: v for k, v in item.items() if k != "read_at"} for item in body["items"]]
+    assert ([{k: v for k, v in item.items() if k not in ("read_at", "printed_unit")} for item in body["items"]]
             == processed["extraction_result"]["items"])
     for item in body["items"]:
         assert ADAPTER_FIELDS <= set(item), ADAPTER_FIELDS - set(item)
         assert item["document_id"] == doc["document_id"]
     quantity = next(i for i in body["items"] if i["field_name"] == "activity_quantity")
     assert quantity["normalized_value"] is not None and "120" in str(quantity["raw_value"])
+    assert {i["field_name"]: i["printed_unit"] for i in body["items"] if "printed_unit" in i} == {"activity_quantity": "therms"}
 
 
 def test_latest_is_the_most_recent_run(env: dict) -> None:

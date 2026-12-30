@@ -31,6 +31,7 @@ from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
 from backend.app.services import ai_fill_policy, ai_first_extraction, ai_read_progress, ai_value_check
 from backend.app.services import document_parts as dp
+from backend.app.services import printed_total
 from backend.app.services.ai_routing import AiRouting, RoutingResult
 from backend.app.services.document_parts import READ_IN_PART
 from backend.app.services.calculation_lines import SUMMARY_TYPES
@@ -952,6 +953,7 @@ class PipelineOrchestrationService:
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
+            extraction_result = printed_total.noted(extraction_result, parser_output)
             if type_disputed and canonical_type_id and not self._type_confirmed(
                     org_id, resolved_document_id, canonical_type_id):
                 extraction_result = hold_values(extraction_result)

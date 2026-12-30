@@ -2,7 +2,7 @@
 
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { decideChoice, decideInput, type CompanyValue, type LineDecisions, type LineTrace, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
+import { decideChoice, decideInput, type CompanyValue, type LineDecisions, type LineTrace, type PrintedActivity, type TraceBlock, type TraceChoice, type TraceColumn, type TraceInput, type TraceInputRow, type TraceOperand, type TraceOperation, type TraceOperator } from "../../api/calcTrace";
 import type { CalcLineFailedRun, CalcLineStep1Row, CalculationLine } from "../../api/recalculation";
 import { NoteButton } from "../Notes";
 import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage } from "../../api/signoffs";
@@ -378,12 +378,20 @@ function Step1({ blocks, ctx, trace, companyFigures, companySource, leftOut }: {
 /** How a record's quantity is written where the line has no working to say it. */
 const QUANTITY: TraceColumn = { key: "activity", label: "Activity data", is_result: false, display: { dp: 2 } };
 
+/** A Step 1 input in the unit its documents print (PRO-161), or undefined where the line is worked in that unit. */
+const printedOf = (trace: LineTrace, inputId: string | undefined) => (inputId ? trace.as_printed?.[inputId] : undefined);
+const printedText = (as: PrintedActivity, value: number, column: TraceColumn | undefined) => operandText({ column: column?.key ?? "", value, unit: as.unit }, column ?? QUANTITY) ?? DASH;
+
+/** The total in that unit, its difference to the company's too. */
+const printedOperand = (as: PrintedActivity, result: TraceOperand): TraceOperand => ({ ...result, value: as.total, unit: as.unit, ...(isNumber(result.difference) && isNumber(result.value) && result.value ? { difference: (result.difference * as.total) / result.value } : {}) });
+
 /** The records of one Step 1 block and their Total. */
 function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { trace: LineTrace; /** Absent where nothing of the line could be calculated. */ block?: TraceBlock; /** The company's own figures are the line's: they go with its first block. */ first: boolean; ctx: Ctx; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
   const shape = block?.recomputed ?? block?.company;
   const tag = block?.id.includes("#") ? block.id.slice(block.id.indexOf("#")) : "";
   const input = ctx.inputs[`activity.total${tag}`] ?? (first && shape?.result.input_id ? ctx.inputs[shape.result.input_id] : undefined) ?? (first ? ctx.inputs["activity.total"] : undefined);
   const rows: TraceInputRow[] = input?.rows ?? [];
+  const as = printedOf(trace, input?.id);
   const column = block?.columns.find((c) => c.key === shape?.result.column);
   const values = first ? (trace.company_values ?? []) : [];
   const valueOf = (id: string) => values.find((v) => v.id === id);
@@ -397,7 +405,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
   const recomputedTotal = leftOut.length || (!block && ctx.noFactor) ? (
     DASH
   ) : block?.recomputed ? (
-    <OperandValue operand={block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult onOpenDocument={ctx.onOpenDocument} />
+    <OperandValue operand={as ? printedOperand(as, block.recomputed.result) : block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult onOpenDocument={ctx.onOpenDocument} />
   ) : (
     <em className="s1-muted">Awaiting review</em>
   );
@@ -448,7 +456,9 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
                   ? operandText({ column: column?.key ?? "", value: r.company.value, unit: r.company.unit }, column)
                   : null;
               const rc = r.recomputed && r.recomputed.value !== null && r.recomputed.value !== undefined && r.recomputed.status !== "awaiting_review" && r.recomputed.status !== "suggested"
-                ? operandText({ column: column?.key ?? "", value: recordSize(r.recomputed.value, r.operator), unit: r.recomputed.unit }, column)
+                ? as
+                  ? printedText(as, Number(recordSize(as.rows[r.id], r.operator)), column)
+                  : operandText({ column: column?.key ?? "", value: recordSize(r.recomputed.value, r.operator), unit: r.recomputed.unit }, column)
                 : null;
               return (
                 <Fragment key={r.id}>
@@ -466,7 +476,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
                   {rc === null ? (
                     <em className="s1-muted">Awaiting review</em>
                   ) : (
-                    <InputActions input={input} row={r} onOpenDocument={ctx.onOpenDocument}>
+                    <InputActions input={input} row={r} printed={as && { value: as.rows[r.id], unit: as.unit, unitId: as.unit_id }} onOpenDocument={ctx.onOpenDocument}>
                       <TraceSourceNote label={rc} source={r.recomputed?.source} onOpenDocument={openRecord} />
                     </InputActions>
                   )}
@@ -484,7 +494,7 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
               </td>
               <td className="s1-sp-plus s1-sp-shade">=</td>
               <td className="s1-sp-shade is-result">
-                {input?.recomputed && block?.recomputed ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{recomputedTotal}</InputActions> : recomputedTotal}
+                {input?.recomputed && block?.recomputed ? <InputActions input={input} printed={as && { value: as.total, unit: as.unit, unitId: as.unit_id }} onOpenDocument={ctx.onOpenDocument}>{recomputedTotal}</InputActions> : recomputedTotal}
               </td>
             </tr>
           </tbody>
@@ -521,12 +531,25 @@ function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[];
     const input = ctx.inputs[factor ?? "unit_conversion"];
     const decision = input?.recomputed?.decision?.status;
     const typed = decision === "edited" || decision === "accepted";
-    const all = blockCols(b, ctx, STEP2_HEADS);
+    const as = printedOf(trace, `activity.total${tagOf(b.id)}`);
+    // "therms → mmBtu · × 0.1": the line is worked in mmBtu, so the server calls it no conversion.
+    const perUnit = as ? `${input?.recomputed?.unit?.split("/")[0] ?? b.recomputed?.result.unit}/${as.unit_id}` : "";
+    const words = as && conversionText({ value: as.factor, unit: perUnit });
+    const all = blockCols(b, ctx, STEP2_HEADS).map((c) => {
+      const key = c.key.includes(":activity:") ? "activity" : c.key.includes(":factor:") ? "factor" : null;
+      const operand = b.recomputed?.terms.find((t) => t.operand.column === key)?.operand;
+      if (!as || !words || !operand) return c;
+      const own = key === "activity"
+        ? { text: printedText(as, as.total, b.columns.find((x) => x.key === key)), printed: { value: as.total, unit: as.unit, unitId: as.unit_id } }
+        : { text: words, printed: { value: as.factor, unit: perUnit, unitId: perUnit } };
+      return { ...c, recomputed: <OperandValue operand={operand} {...own} side="recomputed" inputs={ctx.inputs} withDifference={false} empty={DASH} onOpenDocument={ctx.onOpenDocument} /> };
+    });
     if (!choice || typed) return all;
+    const options = words ? choice.options.map((o) => (o.id === "none" ? { ...o, label: words } : o)) : choice.options;
     return all.map((c) => {
       if (!c.key.includes(":factor:")) return c;
-      const select = <ChoicePills choice={choice} compact as="select" onOpenDocument={ctx.onOpenDocument} />;
-      return { ...c, recomputed: input ? <InputActions input={input} editInMenu onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
+      const select = <ChoicePills choice={{ ...choice, options }} compact as="select" onOpenDocument={ctx.onOpenDocument} />;
+      return { ...c, recomputed: input ? <InputActions input={input} editInMenu printed={as && { value: as.factor, unit: perUnit, unitId: perUnit }} onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
     });
   };
   return (

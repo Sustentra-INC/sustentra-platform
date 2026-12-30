@@ -35,11 +35,12 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.domain import fuel_units
 from backend.app.services import review_field
 from backend.app.services.calc_trace import fugitive, steam
 from backend.app.services.calc_trace._line import normalise_unit
@@ -436,6 +437,37 @@ def find_input(trace: Mapping[str, Any], input_id: str) -> tuple[Mapping[str, An
         return None
     row = next((r for r in item.get("rows") or [] if r.get("id") == row_id), None)
     return (item, row) if row is not None else None
+
+
+def from_printed(trace: Mapping[str, Any], input_id: str, side: str | None, action: str, value: Any, unit: Any) -> tuple[Any, Any]:
+    """PRO-161: a Step 1 figure entered in the unit the panel shows it in (``as_printed``: "43,070" therm), as the line's own
+    unit holds it (4,307 MMBtu), and a Step 2 factor entered from that unit ("0.1" MMBtu/therm) as the line's (1). The number
+    shown, saved unchanged, is the stored one to the last digit. Everything else as given, to be checked against the
+    input's own unit."""
+
+    name = input_id.split("/", 1)[0]
+    step2 = name.split("#", 1)[0] == "unit_conversion"
+    shown = (trace.get("as_printed") or {}).get(name.replace("unit_conversion", "activity.total", 1) if step2 else name)
+    found = find_input(trace, input_id)
+    if shown is None or found is None or side != "recomputed" or action != "edit" or not isinstance(unit, str):
+        return value, unit
+    item, row = found
+    own = str((item.get("recomputed") or {}).get("unit"))
+    to, _, per = unit.partition("/") if step2 else (own, "", unit)
+    if fuel_units.unit_named(per) != shown["unit_id"] or fuel_units.unit_named(to) != fuel_units.unit_named(own.split("/")[0]):
+        return value, unit
+    number = _input_value(str(item.get("label") or input_id), value, True)
+    now = ((row or item).get("recomputed") or {}).get("value")
+    on_screen = shown["factor"] if step2 else shown["rows"].get(row["id"]) if row is not None else shown["total"]
+    if isinstance(number, (int, float)) and _is_number(now) and _is_number(on_screen) and abs(number) == abs(on_screen):
+        return math.copysign(now, number) if number else now, own
+    if step2:
+        return number / fuel_units.convert_exact(1, shown["unit_id"], to), own
+    return fuel_units.convert_exact(number, shown["unit_id"], own), own
+
+
+def _is_number(value: Any) -> TypeGuard[float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 # --- the actions ---------------------------------------------------------------------------------------

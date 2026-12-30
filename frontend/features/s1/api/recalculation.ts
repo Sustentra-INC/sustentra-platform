@@ -353,6 +353,8 @@ export interface CalcLineStep1Row {
   operator?: "+" | "−";
   /** The calculation of the line the record is in (`step1.runs[].run`); null when it is in none. */
   run?: number | null;
+  /** The record as its document prints it ("1,284" therms), when it is counted in another unit. Display only. */
+  printed?: { quantity: number; unit: string };
 }
 
 /** The company's side of a line: its annual activity run through the same steps and factors. */

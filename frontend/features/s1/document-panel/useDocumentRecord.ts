@@ -66,8 +66,11 @@ interface Model {
 const emptyField = (names: string[]) => (names.length ? `A required field is empty: ${names.join(", ")}.` : "A required field is empty.");
 const UNREADABLE_UNIT = "The calculation can't read this unit. Correct the unit first.";
 /** Whether a field the server refused is a unit box that holds text: not empty, but a unit nobody can read. */
-const unreadUnit = (form: RecordForm, key: string) =>
-  Boolean((key === "quantity.unit" ? form.quantity.unit : key === "quantity_second.unit" ? form.second?.unit : "")?.trim());
+const unreadUnit = (form: RecordForm, key: string) => {
+  const other = /^other_values\.(.+)\.unit$/.exec(key)?.[1];
+  const unit = key === "quantity.unit" ? form.quantity.unit : key === "quantity_second.unit" ? form.second?.unit : form.others.find((o) => o.id === other)?.unit;
+  return Boolean(unit?.trim());
+};
 
 const START: Model = {
   status: "loading", message: null, answer: null, base: null, form: null, past: [], future: [], lastEdit: null, showMissing: false, refused: [],
@@ -208,7 +211,7 @@ export function useDocumentRecord({
     if (turned) keepingCaret(() => setM(model.current));
     else setM(model.current);
   }, []);
-  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main), []);
+  const formOf = useCallback((answer: RecordAnswer) => toForm(answer.record, readingsOfRecord(outside.current.readings, answer), answer.second_in_main, answer.printed), []);
   const invalidIn = useCallback(
     (form: RecordForm, answer: RecordAnswer) => invalidFields(form, creditsOf(answer.record, readingsOfRecord(outside.current.readings, answer))),
     []
@@ -226,7 +229,7 @@ export function useDocumentRecord({
       const read = readingsOfRecord(outside.current.readings, now);
       saw = turnedLike(saw, { secondInMain: now.second_in_main });
       // Both written the server's way: "1,300" typed is the 1300 it keeps.
-      return sameForm(toForm(toRecord(saw, now.fields, read), read, now.second_in_main), toForm(now.record, read, now.second_in_main));
+      return sameForm(toForm(toRecord(saw, now.fields, read, now.printed), read, now.second_in_main, now.printed), toForm(now.record, read, now.second_in_main, now.printed));
     },
     []
   );
@@ -285,7 +288,7 @@ export function useDocumentRecord({
           round += 1;
           continue;
         }
-        const saved = await putRecord(engagementId, documentId, toRecord(form, answer.fields, readingsOfRecord(outside.current.readings, answer)), answer.version);
+        const saved = await putRecord(engagementId, documentId, toRecord(form, answer.fields, readingsOfRecord(outside.current.readings, answer), answer.printed), answer.version);
         set({ answer: saved, base: form });
         // An edit of an accepted record un-accepted it: the document's counts move.
         outside.current.onChanged?.(answer.accepted ? "accepted" : "saved");

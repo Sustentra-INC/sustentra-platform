@@ -47,7 +47,10 @@ export function InputActions({
   repeated = false,
   afterEdit,
   editInMenu = false,
+  printed,
 }: {
+  /** The value as the document prints it, when the line is worked in another unit: what is shown is what is edited. */
+  printed?: { value: number; unit: string; unitId: string };
   input: TraceInput;
   /** "company": the company's own value (only its grid region), entered by a reviewer. It is never an operand, so no Accept, Reject or decidable check. */
   forSide?: "company" | "recomputed";
@@ -78,9 +81,9 @@ export function InputActions({
   const notApplied = useNotApplied("input", targetId);
   const decision = side?.decision && side.decision.status !== "pending" ? side.decision : null;
   const status = decision?.status ?? null;
-  const rawUnit = unitOf(sides);
+  const rawUnit = printed?.unitId ?? unitOf(sides);
   // A GWP has no unit on the panel (Claire's sheet, E22: N/A); the request still carries it.
-  const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(rawUnit) : "";
+  const unit = rawUnit && !input.id.startsWith("gwp.") ? prettyUnit(printed?.unit ?? rawUnit) : "";
   const numeric = isNumeric(sides);
 
   const mark = decision && !repeated ? (
@@ -131,7 +134,8 @@ export function InputActions({
   const suggestion = side.suggestion && !decision ? side.suggestion : null;
   // A Step 1 record is shown as its operator and its size, so its size is what is typed: a "−" record stays subtracted.
   const operator = company ? undefined : row?.operator;
-  const opened = operator && typeof side.value === "number" ? Math.abs(side.value) : side.value;
+  const current = printed?.value ?? side.value;
+  const opened = operator && typeof current === "number" ? Math.abs(current) : current;
   const byClick = editMode === "click" && !company;
   const startEdit = () => {
     if (actions.busy || mode === "edit") return;

@@ -127,6 +127,15 @@ _THERMAL_TOKEN_RE = _token_re({**_ALIASES, **_THERMAL_ALIASES})
 _AMBIGUOUS_IN_TEXT = {"l", "t", "mt", "st", "dt", "lt", "gl", "cf", "ton", "tons"}
 
 
+def names() -> dict[str, list[str]]:
+    """The units a quantity can be in, each with every way of writing it that is read as that unit."""
+
+    out: dict[str, list[str]] = {}
+    for alias, unit in _ALIASES.items():
+        out.setdefault(unit, []).append(alias)
+    return out
+
+
 def is_ambiguous_in_text(word: str) -> bool:
     """Whether ``word`` is a unit alias too ambiguous to trust outside a cell of its own ("St", "T", "L", "CF",
     "Ton": a street, a letter, a cubic foot)."""
