@@ -4,20 +4,24 @@ import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ trace: null as unknown, posts: [] as { path: string; body: unknown }[] }));
+const server = vi.hoisted(() => ({ trace: null as unknown, history: [] as unknown[], decisions: undefined as unknown, posts: [] as { path: string; body: unknown }[] }));
 vi.mock("../../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/api")>()),
   api: vi.fn(async (path: string, options?: { method?: string; body?: unknown }) => {
     if (options?.method === "POST") server.posts.push({ path, body: options.body });
-    return path.endsWith("/trace") ? { line_key: "k", trace: server.trace } : { items: [] };
+    return path.endsWith("/trace") ? { line_key: "k", trace: server.trace, decisions: server.decisions } : path.endsWith("/history") ? { line_key: "k", history: server.history } : { items: [] };
   }),
 }));
 
 import type { LineTrace } from "../api/calcTrace";
 import type { CalculationLine } from "../api/recalculation";
+import { CalculationPanels } from "../components/CalculationPanels";
+import { acceptedRows } from "../components/AcceptedValuesTable";
+import type { LineSchedule } from "../api/evidenceTree";
 import { StationaryFallback } from "../components/calc-trace/StationaryFallback";
 import { TraceSection } from "../components/calc-trace/TraceSection";
-import { recordMarks, totalPlace } from "../document-panel/highlights";
+import { recordMarks, totalPlaces } from "../document-panel/highlights";
+import { RecordNotes } from "../document-panel/notes";
 import { RecordCard } from "../document-panel/RecordCard";
 import type { DocumentRecord, PrintedFigure, PrintedTotal, RecordAnswer, RecordFields } from "../document-panel/recordClient";
 import { emptyRequired, toForm, toRecord, type RecordForm } from "../document-panel/recordForm";
@@ -65,16 +69,23 @@ describe("the record", () => {
     expect(toRecord(form, FIELDS, []).quantity).toMatchObject({ number: "43,067", unit: "therms" });
   });
 
-  it("asks for the unit of a heat content the bill gives none for", () => {
+  it("leaves the unit empty where the bill gives none, and it can be accepted as it is stored", () => {
     const form = toForm(RECORD, [], false, [PRINTED[0], { ...PRINTED[1], printed_unit: null }]);
     expect([form.others[0].number, form.others[0].unit]).toEqual(["1.0370", ""]);
-    expect(emptyRequired(form, FIELDS)).toEqual(["other_values.other-heat_content.unit"]);
+    const given = [PRINTED[0], { ...PRINTED[1], printed_unit: null }];
+    expect(emptyRequired({ ...form, level2: "Natural gas" }, FIELDS, given)).toEqual([]);
+    expect(toRecord(form, FIELDS, [], given)).toEqual(RECORD);
+    // another number typed there is not the one that is stored: it needs its unit, as any does
+    const typed = { ...form, others: [{ ...form.others[0], number: "1.05" }] };
+    expect(emptyRequired(typed, FIELDS, given)).toEqual(["other_values.other-heat_content.unit"]);
+    // and "MMBtu" alone is taken as typed
+    expect(emptyRequired({ ...form, others: [{ ...form.others[0], unit: "MMBtu" }] }, FIELDS, given)).toEqual([]);
   });
 });
 
 describe("the total the table prints", () => {
   const marks = (total: PrintedTotal | null, record = RECORD) =>
-    recordMarks(toForm(record, [], false, PRINTED), FIELDS, [month(1), month(2)], false, totalPlace(total, "xlsx")).filter((m) => m.field === "quantity");
+    recordMarks(toForm(record, [], false, PRINTED), FIELDS, [month(1), month(2)], false, totalPlaces(total ? [total] : [], "xlsx")).filter((m) => m.field === "quantity");
 
   it("is highlighted instead of the months", () => {
     expect(marks(TOTAL).map((m) => [m.label, m.anchor])).toEqual([["Fuel quantity: 43,067 therms", { kind: "cell", sheet: "Gas", row: 9, column: 2 }]]);
@@ -87,9 +98,20 @@ describe("the total the table prints", () => {
     expect(marks(TOTAL, placed)[0].anchor).toEqual({ kind: "cell", sheet: "Gas", row: 3, column: 2 });
   });
 
+  it("is highlighted for each quantity that has one", () => {
+    const record = { ...RECORD, quantity_second: pair(45510, "ccf") };
+    const second = [7, 8].map((n) => ({ ...month(n), methodologyFieldId: "alternate_quantity" }) as ReviewValue);
+    const ccf: PrintedTotal = { ...TOTAL, field: "quantity_second", number: "45,510", sum: "45,510", unit: "CCF", place: { ...TOTAL.place, cell_or_range: "B9" } };
+    const drawn = recordMarks(toForm(record, [], false, PRINTED), FIELDS, [month(1), month(2), ...second], false, totalPlaces([TOTAL, ccf], "xlsx"));
+    expect(drawn.filter((m) => m.field.startsWith("quantity")).map((m) => [m.field, m.anchor])).toEqual([
+      ["quantity", { kind: "cell", sheet: "Gas", row: 9, column: 2 }],
+      ["quantity_second", { kind: "cell", sheet: "Gas", row: 9, column: 1 }],
+    ]);
+  });
+
   it("is a box on a page", () => {
     const place = { page_number: 2, sheet_name: null, cell_or_range: null, bounding_box: { x: 0.5, y: 0.6, width: 0.1, height: 0.02 }, parser_block_ids: ["b"] };
-    expect(totalPlace({ ...TOTAL, place }, "pdf")?.span).toEqual({ page: 2, x: 0.5, y: 0.6, w: 0.1, h: 0.02 });
+    expect(totalPlaces([{ ...TOTAL, place }], "pdf")[0].span).toEqual({ page: 2, x: 0.5, y: 0.6, w: 0.1, h: 0.02 });
   });
 });
 
@@ -97,7 +119,7 @@ function Card({ total, onForm }: { total?: PrintedTotal; onForm: (f: RecordForm)
   const [form, setForm] = useState(() => toForm(RECORD, [], false, PRINTED));
   onForm(form);
   const state = {
-    form, answer: { fields: FIELDS, quantity_gap: null, printed_total: total ?? null } as unknown as RecordAnswer, accepted: null, missing: new Set(), invalid: new Map(), notice: null, save: "idle",
+    form, answer: { fields: FIELDS, quantity_gap: null, printed_totals: total ? [total] : [] } as unknown as RecordAnswer, accepted: null, missing: new Set(), invalid: new Map(), notice: null, save: "idle",
     change: (update: (f: RecordForm) => RecordForm) => setForm(update),
   } as unknown as DocumentRecordState;
   return <RecordCard state={state} selected={null} onSelect={() => undefined} />;
@@ -132,7 +154,7 @@ describe("on the record card", () => {
   it("corrects the spelling when the cursor leaves, and leaves what it does not know or nobody typed", async () => {
     const user = userEvent.setup();
     show();
-    for (const [typed, kept] of [["m.m. btu", "MMBtu"], ["thm", "therms"], ["ccf", "CCF"], ["bananas", "bananas"], ["ther", "ther"]]) {
+    for (const [typed, kept] of [["m.m. btu", "MMBtu"], ["thm", "therms"], ["ccf", "CCF"], ["bananas", "bananas"], ["ther", "ther"], ["LT", "LT"], ["ton", "ton"]]) {
       await user.clear(unit());
       await user.type(unit(), typed);
       await user.tab();
@@ -148,6 +170,36 @@ describe("on the record card", () => {
     await user.type(heat, " per scf");
     await user.tab();
     expect(form.others[0].unit).toBe("MMBtu/scf");
+  });
+});
+
+describe("under a value the read converted", () => {
+  it("says nothing of the conversion", () => {
+    const heat = { id: "h", documentId: "d1", methodologyFieldId: "heat_content", value: "0.001037", unit: "MMBtu/scf", record: [], reviewState: "to_review", asPrinted: { value: "1.0370", unit: "therms/CCF", converted: true } } as unknown as ReviewValue;
+    const form = toForm(RECORD, [heat], false, PRINTED);
+    const state = { form, answer: { fields: FIELDS, quantity_gap: null, record: RECORD } as unknown as RecordAnswer, accepted: null, missing: new Set(), invalid: new Map(), notice: null, save: "idle", change: () => undefined } as unknown as DocumentRecordState;
+    render(<RecordNotes form={form} fields={FIELDS} readings={[heat]} accepted={false}><RecordCard state={state} selected={null} onSelect={() => undefined} /></RecordNotes>);
+    expect(document.body.textContent).not.toMatch(/used in the calculation|0\.001037/);
+  });
+});
+
+describe("the line's header on Verification", () => {
+  it.each([["therms", ["therms", "therms"]], ["MMBtu", ["therms", "Dth"]], ["MMBtu", ["therms", null]]])("says %s where Step 1 does, for records printed in %s", (unit, printed) => {
+    const line = structuredClone(real.lines.credit) as unknown as CalculationLine;
+    line.step1.rows = line.step1.rows.slice(0, 2);
+    line.step1.rows.forEach((r, i) => { if (printed[i]) r.printed = { quantity: (r.quantity ?? 0) * 10, unit: printed[i] as string }; });
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<CalculationPanels only={["stationary"]} engagementId="E1" lines={[line]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    expect(screen.getByRole("button", { name: `${line.label} · ${unit}` })).toBeTruthy();
+  });
+});
+
+describe("the accepted values", () => {
+  it("are listed as the document prints them", () => {
+    const row = { period_date: null, activity_quantity: [{ number: 4306.7, unit: "MMBtu", printed: { number: "43,067", unit: "therms" } }, { number: 45510, unit: "ccf" }],
+      other_values: [{ label: "Heat content (HHV)", number: 0.001037, unit: "MMBtu/scf", value: null, printed: { number: "1.0370", unit: null } }], description: null, source: { document_id: "d1", file_name: "a.xlsx", candidate_id: null }, accepted_by: null };
+    const [found] = acceptedRows({ columns: [], accepted_values: { columns: [], rows: [row] } } as unknown as LineSchedule, []);
+    expect([...found.quantities, ...found.others].map((v) => v.text)).toEqual(["43,067 therms", "45,510 ccf", "Heat content (HHV): 1.0370"]);
   });
 });
 
@@ -173,6 +225,8 @@ describe("the calculation panel", () => {
   const grid = (name: string) => within(screen.getByRole("table", { name })).getAllByRole("row").map((r) => Array.from(r.children).map((c) => c.textContent ?? ""));
   beforeEach(() => {
     server.posts = [];
+    server.history = [];
+    server.decisions = undefined;
   });
   async function open(trace: LineTrace) {
     server.trace = trace;
@@ -205,6 +259,52 @@ describe("the calculation panel", () => {
     await user.type(screen.getByRole("textbox", { name: /^Reason:/ }), "Read again");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(server.posts[0].body).toMatchObject({ action: "edit", value: 400100, unit: "therm" });
+  });
+
+  it("edits the factor it shows: 0.1 in the unit it is shown in", async () => {
+    const user = userEvent.setup();
+    const step2 = () => within(screen.getByRole("table", { name: "Step 2 · Conversion" }));
+    const edit = async () => {
+      await user.click(step2().getAllByRole("button", { name: "Actions for Unit conversion" })[0]);
+      await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+      return screen.getByRole("textbox", { name: /^Value:/ }) as HTMLInputElement;
+    };
+    await open(converted());
+    expect((await edit()).value).toBe("0.1");
+    await user.type(screen.getByRole("textbox", { name: /^Reason:/ }), "As shown");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(server.posts.at(-1)!.body).toMatchObject({ action: "edit", value: 0.1, unit: "MMBtu/therm" });
+    cleanup();
+
+    // and once a reviewer has typed another: shown, and opened, as typed
+    const typed = converted();
+    typed.as_printed!["activity.total"].factor = 0.12;
+    const side = typed.inputs.unit_conversion.recomputed!;
+    typed.inputs.unit_conversion.recomputed = { ...side, value: 1.2, status: "edited", decision: { status: "edited", value: 1.2, unit: side.unit, by: "Mia Ember", at: "2026-01-02T00:00:00Z" } } as typeof side;
+    await open(typed);
+    expect(grid("Step 2 · Conversion")[2][3]).toContain("therms → mmBtu · × 0.12");
+    expect((await edit()).value).toBe("0.12");
+  });
+
+  it("says what was decided in the units the panel shows", async () => {
+    const trace = converted();
+    const entry = (id: string, value: number, unit: string, seq: number) => ({ at: "2026-01-02T00:00:00Z", by: "Mia Ember", target: "input", id, side: "recomputed", seq, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: value, new_unit: unit, reason: null });
+    server.history = [entry("unit_conversion", 1.2, "MMBtu/MMBtu", 2), entry("activity.total", 45010, "MMBtu", 1)];
+    await open(trace);
+    await userEvent.setup().click(screen.getByRole("button", { name: "History" }));
+    const lines = within(await screen.findByRole("list", { name: "History" })).getAllByRole("listitem").map((li) => li.textContent);
+    expect(lines[0]).toContain("0.12 MMBtu/therm");
+    expect(lines[1]).toContain("450100 therms");
+  });
+
+  it("says why an edit was not applied in the units the panel shows", async () => {
+    const trace = converted();
+    const at = (value: number, unit: string) => ({ value, unit, source: null, grid_region: null });
+    server.decisions = { applied: [], not_applied: [
+      { target: "input", id: "activity.total", side: "recomputed", reason: "stale", automatic_then: at(44000, "MMBtu"), automatic_now: at(45000, "MMBtu") },
+    ] };
+    await open(trace);
+    expect(screen.getAllByText("Your edit was made when the automatic value was 440000 therms; it's now 450000 therms, so it wasn't applied.").length).toBeGreaterThan(0);
   });
 
   it("is the same on the summary while the working loads", () => {

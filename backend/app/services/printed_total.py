@@ -5,6 +5,12 @@ module finds that row again, once the values are read, and keeps only where its 
 (``KEY`` on the first of the figures' source references). It is never a record and never added to anything: the record
 points at it when it is the sum (``document_record`` route), and says so in a sentence when it is not.
 
+A total that is not the sum is kept only on evidence that it is this column's own: every word of its row is one a
+table's total is named with (``_OWN``), its unit and year are the figures', it has no more decimals than they have, and
+it stands right under them. "Total cost", "Total CCF" under therms, last quarter's total or a later section's say
+nothing. It is kept with ``DIFFERS``, without which a sum that is no longer the printed total (a month was rejected) is
+not said to be another number.
+
 It works from the document's rows and the places the values were read at, so it is the same for every reader (rules or
 AI, spreadsheet, CSV, Word or PDF). It keeps nothing when unsure: the figures are not all in one column, two totals
 could be meant, or the column of the total is not certain.
@@ -15,33 +21,65 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from backend.app.services.printed_values import QUANTITY, SECOND, number_of
+from backend.app.domain import fuel_units
+from backend.app.services import bill_alternate
+from backend.app.services.printed_values import QUANTITY, SECOND, UNIT, number_of
 
 log = logging.getLogger(__name__)
 
 KEY = "printed_total"
+DIFFERS = "differs"
 FIELDS = (QUANTITY, SECOND)
 NEAR = 3  # a total that is not the sum is only taken for the table's own this many rows under its last figure
 
 _TOTAL = re.compile(r"\btotals?\b", re.IGNORECASE)
 _PART = re.compile(r"\bsub[- ]?totals?\b", re.IGNORECASE)
-_OTHER = re.compile(r"\b(?:prior|previous|last|ytd|to date|budget\w*|average|avg|estimated|forecast\w*|target)\b", re.IGNORECASE)
-_AMOUNT = re.compile(r"^(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s+[A-Za-z][A-Za-z³. ]*)?$")  # "43,067", "43,067 therms"
+_OTHER = re.compile(r"\b(?:prior|previous|last|l\.?y|p\.?y|ytd|to[- ]date|budget\w*|average|avg|estimated|forecast\w*|target)\b", re.IGNORECASE)
+_AMOUNT = re.compile(r"^(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s+([A-Za-z][A-Za-z³. ]*))?$")  # "43,067", "43,067 therms"
+_YEAR = re.compile(r"^(?:fy|cy)?((?:19|20)\d\d)$")
+_DAY = re.compile(r"^(\d{4})-\d\d-\d\d")
+
+_WHOLE = frozenset({"grand", "annual", "yearly", "year", "overall", "all", "combined"})  # of every line, whatever is between them
+_OWN = _WHOLE | {"total", "totals", "for", "the", "of", "in", "calendar", "usage", "use", "used", "consumption", "consumed",
+                 "quantity", "volume", "billed", "metered", "gas", "natural", "fuel", "energy", "electricity"}
+_LINES = frozenset({"month", "months", "bills", "periods"})
+
+
+def _amount_and_unit(text: Any) -> tuple[Decimal, str | None] | None:
+    found = _AMOUNT.match(" ".join(str(text or "").split()))
+    number = number_of(found.group(1)) if found else None
+    if found is None or number is None:
+        return None
+    unit = fuel_units.unit_named(found.group(2), thermal=True) if found.group(2) else None
+    return None if found.group(2) and unit is None else (number, unit)  # "2025 Total" is a label
 
 
 def _amount(text: Any) -> Decimal | None:
-    found = _AMOUNT.match(" ".join(str(text or "").split()))
-    return number_of(found.group(1)) if found else None
+    found = _amount_and_unit(text)
+    return found[0] if found else None
+
+
+def _places(number: Decimal) -> int:
+    return max(0, -int(number.as_tuple().exponent))
 
 
 def rounding(numbers: Sequence[Decimal]) -> Decimal:
-    """Half of the last place the coarsest of these numbers is printed to."""
+    """How far apart a printed total and the sum of its lines can be by rounding: half of its last place for each."""
 
-    places = min(max(0, -int(n.as_tuple().exponent)) for n in numbers)
-    return Decimal(1).scaleb(-places) / 2
+    return sum((Decimal(1).scaleb(-_places(n)) / 2 for n in numbers), Decimal(0))
+
+
+@dataclass(frozen=True)
+class Column:
+    """The figures added up: where each is, and what their total would be named with."""
+
+    cells: list[tuple[Any, Any]]
+    units: frozenset[str]
+    years: frozenset[str]  # the year each figure's period ends in
 
 
 def _reference(extractor: Any, parser_output: dict[str, Any], row: Any, cell: Any, document_id: str) -> dict[str, Any]:
@@ -80,33 +118,103 @@ def _in_column(cell: Any, column: Sequence[Any]) -> bool:
     return bool(cell.box is None and cell.column is None and cell.part == first.part)
 
 
-def _find(rows: Sequence[Any], cells: list[tuple[Any, Any]]) -> tuple[Any, Any] | None:
+def _words(row: Any) -> str:
+    return " ".join(c.text for c in row.cells if _amount(c.text) is None and re.search(r"[A-Za-z]", c.text))
+
+
+def _year_of(token: str) -> str | None:
+    found = _YEAR.match(token)
+    return found.group(1) if found else None
+
+
+def _names(row: Any, cell: Any, column: Column) -> set[str] | None:
+    """The words of a total row that is named as this column's own total, None for any other."""
+
+    tokens = re.findall(r"[a-z0-9³]+", _words(row).lower())
+    stated = _amount_and_unit(cell.text)
+    units = [stated[1]] if stated and stated[1] else []
+    years = [y for t in tokens if (y := _year_of(t))]
+    years += [y for c in row.cells if c is not cell and (y := _year_of(c.text.strip()))]  # "Total | 2024 | 20,100"
+    at = 0
+    while at < len(tokens):
+        token = tokens[at]
+        size = 1
+        if token.isdigit() and not _year_of(token):
+            if int(token) != len(column.cells) or not _LINES & set(tokens[at + 1:at + 2]):
+                return None
+            size = 2
+        elif token not in _OWN and not _year_of(token):
+            size = next((n for n in (3, 2, 1) if fuel_units.unit_named(" ".join(tokens[at:at + n]))), 0)
+            if not size:
+                return None
+            units.append(str(fuel_units.unit_named(" ".join(tokens[at:at + size]))))
+        at += size
+    if any(column.units != {u} for u in units) or any(column.years != {y} for y in years):
+        return None
+    return {*tokens, *(["year"] if years else [])}
+
+
+def _find(rows: Sequence[Any], column: Column) -> tuple[Any, Any, bool] | None:
+    """The row and cell of the column's total, and whether it is another number than the figures add up to."""
+
     places = {(row.sheet, bool(cell.box), None if cell.box else cell.column if cell.column is not None else ("part", cell.part))
-              for row, cell in cells}
+              for row, cell in column.cells}
     if len(places) != 1:
         return None
-    column = [cell for _, cell in cells]
-    numbers = [n for _, cell in cells if (n := _amount(cell.text)) is not None]
-    added, used = sum(numbers, Decimal(0)), {row.index for row, _ in cells}
-    first, last = min(used), max(used)
-    equal, near = [], []
-    for row in rows[first + 1:]:
-        if row.index in used or row.hidden or row.sheet != rows[first].sheet:
+    cells = [cell for _, cell in column.cells]
+    numbers = {row.index: n for row, cell in column.cells if (n := _amount(cell.text)) is not None}
+    if len(numbers) != len(cells):  # two figures of one row
+        return None
+    added = sum(numbers.values(), Decimal(0))
+    first, last = min(numbers), max(numbers)
+    between = [r for r in rows[first + 1:last] if r.index not in numbers and not r.hidden and _words(r)]
+    parted = any(not _PART.search(_words(r)) for r in between)  # other totals or headings among the lines
+    group = sum((n for i, n in numbers.items() if not between or i > between[-1].index), Decimal(0))
+    equal: list[tuple[bool, Decimal, int, tuple[Any, Any]]] = []
+    near: list[tuple[Any, Any]] = []
+    under = True  # nothing but totals between the last figure and this row
+    for row in rows[last + 1:]:
+        if row.hidden:
             continue
-        words = " ".join(c.text for c in row.cells if _amount(c.text) is None)
-        if not _TOTAL.search(words) and not _PART.search(words) or _OTHER.search(words):
+        if row.sheet != rows[last].sheet:
+            break
+        words = _words(row)
+        if not _TOTAL.search(words) and not _PART.search(words):
+            under = under and not words
             continue
-        mine = [(c, n) for c in row.cells if (n := _amount(c.text)) is not None and _in_column(c, column)]
-        if len(mine) != 1:
+        mine = [(c, n) for c in row.cells if (n := _amount(c.text)) is not None and _in_column(c, cells)]
+        if _OTHER.search(words) or len(mine) != 1:
             continue
         cell, number = mine[0]
-        if row.index > last and abs(number - added) <= rounding([*numbers, number]):
-            equal.append((row, cell))
-        elif 0 < row.index - last <= NEAR and not _PART.search(words):
+        named = _names(row, cell, column)
+        off = abs(number - added)
+        if off <= rounding([*numbers.values(), number]):
+            if not column.years or all(y in column.years for t in words.lower().split() if (y := _year_of(t))):
+                equal.append((named is None, off, row.index, (row, cell)))
+        elif under and row.index - last <= NEAR and (row.sheet_row or 0) - (rows[last].sheet_row or 0) <= NEAR and not _PART.search(words) \
+                and named is not None and (not parted or named & _WHOLE) and _places(number) <= max(map(_places, numbers.values())) \
+                and not (between and abs(number - group) <= rounding([*numbers.values(), number])):
             near.append((row, cell))
     if equal:
-        return equal[0]
-    return near[0] if len(near) == 1 else None
+        return (*min(equal, key=lambda e: e[:3])[3], False)
+    return (*near[0], True) if len(near) == 1 else None
+
+
+def _units(figures: Sequence[dict[str, Any]], items: Sequence[dict[str, Any]]) -> frozenset[str]:
+    """The units the figures are printed in."""
+
+    of_record = {i.get("record_index"): i.get("raw_value") for i in items if i.get("field_name") == UNIT and i.get("raw_value")}
+    words = [(of_record.get(i.get("record_index")) if i.get("field_name") == QUANTITY else bill_alternate.printed_unit(i)) or i.get("unit")
+             for i in figures]
+    return frozenset(str(fuel_units.unit_named(str(w), thermal=True)) for w in words)
+
+
+def _years(figures: Sequence[dict[str, Any]], items: Sequence[dict[str, Any]]) -> frozenset[str]:
+    ends: dict[Any, str] = {}
+    for item in items:
+        if day := _DAY.match(str(item.get("normalized_value") or "")):
+            ends[item.get("record_index")] = max(ends.get(item.get("record_index"), ""), day.group(1))
+    return frozenset(ends.get(i.get("record_index"), "") for i in figures) - {""}
 
 
 def noted(result: dict[str, Any], parser_output: dict[str, Any]) -> dict[str, Any]:
@@ -146,9 +254,10 @@ def _noted(result: dict[str, Any], parser_output: dict[str, Any]) -> dict[str, A
         cells = [_cell_of(i, by_block, reference_of) for i in found]
         if any(c is None for c in cells):
             continue
-        total = _find(rows, [c for c in cells if c is not None])
+        total = _find(rows, Column([c for c in cells if c is not None], _units(found, items), _years(found, items)))
         if total is not None:
-            kept[id(found[0])] = {"number": f"{_amount(total[1].text)}", **reference_of(*total)}
+            row, cell, differs = total
+            kept[id(found[0])] = {"number": f"{_amount(cell.text)}", **reference_of(row, cell), **({DIFFERS: True} if differs else {})}
     if not kept:
         return result
     return {**result, "items": [

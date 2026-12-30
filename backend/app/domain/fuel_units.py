@@ -127,11 +127,17 @@ _THERMAL_TOKEN_RE = _token_re({**_ALIASES, **_THERMAL_ALIASES})
 _AMBIGUOUS_IN_TEXT = {"l", "t", "mt", "st", "dt", "lt", "gl", "cf", "ton", "tons"}
 
 
-def names() -> dict[str, list[str]]:
-    """The units a quantity can be in, each with every way of writing it that is read as that unit."""
+_TWO_UNITS = {"lt", "ton", "tons", "t", "st", "mt", "dt", "gl"}  # long tons or litres; short, long or metric tons
+
+
+def names(certain: bool = False) -> dict[str, list[str]]:
+    """The units a quantity can be in, each with every way of writing it that is read as that unit. ``certain``: without
+    those a person can also mean another unit by."""
 
     out: dict[str, list[str]] = {}
     for alias, unit in _ALIASES.items():
+        if certain and alias in _TWO_UNITS:
+            continue
         out.setdefault(unit, []).append(alias)
     return out
 

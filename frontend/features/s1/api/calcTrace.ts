@@ -333,7 +333,7 @@ export interface PrintedActivity {
   unit: string;
   unit_id: string;
   total: number;
-  /** From the printed unit to the line's. */
+  /** From the printed unit to the line's, or the Step 2 factor a reviewer typed from it. */
   factor: number;
   /** By row id. */
   rows: Record<string, number>;

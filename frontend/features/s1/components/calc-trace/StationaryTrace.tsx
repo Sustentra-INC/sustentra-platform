@@ -18,7 +18,7 @@ import { Dropdown } from "../Dropdown";
 import { ReasonRow, useTraceActions } from "./TraceActions";
 import { TraceSourceNote } from "./TraceSourceNote";
 import { OperandValue } from "./TracePanel";
-import { alignedDisplay, formatNumber, operandText, periodText, prettyUnit } from "./format";
+import { alignedDisplay, figureAsShown, formatNumber, operandText, periodText, prettyUnit } from "./format";
 
 /**
  * Claire's stationary calculation panel (spec of 24 Dec 2026), drawn from a stationary line's trace: Calculation
@@ -379,7 +379,7 @@ const printedOf = (trace: LineTrace, inputId: string | undefined) => (inputId ? 
 const printedText = (as: PrintedActivity, value: number, column: TraceColumn | undefined) => operandText({ column: column?.key ?? "", value, unit: as.unit }, column ?? QUANTITY) ?? DASH;
 
 /** The total in that unit, its difference to the company's too. */
-const printedOperand = (as: PrintedActivity, result: TraceOperand): TraceOperand => ({ ...result, value: as.total, unit: as.unit, ...(isNumber(result.difference) ? { difference: result.difference / as.factor } : {}) });
+const printedOperand = (as: PrintedActivity, result: TraceOperand): TraceOperand => ({ ...result, value: as.total, unit: as.unit, ...(isNumber(result.difference) && isNumber(result.value) && result.value ? { difference: (result.difference * as.total) / result.value } : {}) });
 
 /** The records of one Step 1 block and their Total. */
 function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { trace: LineTrace; /** Absent where nothing of the line could be calculated. */ block?: TraceBlock; /** The company's own figures are the line's: they go with its first block. */ first: boolean; ctx: Ctx; companySource?: StationaryExtras["companySource"]; leftOut?: StationaryExtras["leftOut"] }) {
@@ -516,14 +516,15 @@ function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[];
     const typed = decision === "edited" || decision === "accepted";
     const as = printedOf(trace, `activity.total${tagOf(b.id)}`);
     // "therms → mmBtu · × 0.1": the line is worked in mmBtu, so the server calls it no conversion.
-    const words = as && conversionText({ value: as.factor, unit: `${input?.recomputed?.unit?.split("/")[0] ?? b.recomputed?.result.unit}/${as.unit_id}` });
+    const perUnit = as ? `${input?.recomputed?.unit?.split("/")[0] ?? b.recomputed?.result.unit}/${as.unit_id}` : "";
+    const words = as && conversionText({ value: as.factor, unit: perUnit });
     const all = blockCols(b, ctx, STEP2_HEADS).map((c) => {
       const key = c.key.includes(":activity:") ? "activity" : c.key.includes(":factor:") ? "factor" : null;
       const operand = b.recomputed?.terms.find((t) => t.operand.column === key)?.operand;
       if (!as || !words || !operand) return c;
       const own = key === "activity"
         ? { text: printedText(as, as.total, b.columns.find((x) => x.key === key)), printed: { value: as.total, unit: as.unit, unitId: as.unit_id } }
-        : { text: words };
+        : { text: words, printed: { value: as.factor, unit: perUnit, unitId: perUnit } };
       return { ...c, recomputed: <OperandValue operand={operand} {...own} side="recomputed" inputs={ctx.inputs} withDifference={false} empty={DASH} onOpenDocument={ctx.onOpenDocument} /> };
     });
     if (!choice || typed) return all;
@@ -531,7 +532,7 @@ function Step2({ trace, blocks, ctx }: { trace: LineTrace; blocks: TraceBlock[];
     return all.map((c) => {
       if (!c.key.includes(":factor:")) return c;
       const select = <ChoicePills choice={{ ...choice, options }} compact as="select" onOpenDocument={ctx.onOpenDocument} />;
-      return { ...c, recomputed: input ? <InputActions input={input} onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
+      return { ...c, recomputed: input ? <InputActions input={input} printed={as && { value: as.factor, unit: perUnit, unitId: perUnit }} onOpenDocument={ctx.onOpenDocument}>{select}</InputActions> : select };
     });
   };
   return (
@@ -979,7 +980,7 @@ export function StationaryTrace({
   const efSource = Object.values(trace.inputs ?? {}).find((i) => i.id.startsWith("ef."))?.recomputed?.source;
   const efLabel = efSource ? (efSource.citation ?? efSource.dataset) || null : null;
   // A not-applied decision is said on its input or choice; one whose target is gone is said on the line.
-  const notApplied = decisions?.not_applied ?? [];
+  const notApplied = (decisions?.not_applied ?? []).map((e) => (e.side === "company" ? e : { ...e, automatic_then: figureAsShown(trace, e.id, e.automatic_then), automatic_now: figureAsShown(trace, e.id, e.automatic_now) }));
   const choices = trace.choices ?? [];
   const here = (e: { target: string; id: string }) => (e.target === "choice" ? choices.some((c) => c.id === e.id) : Boolean(trace.inputs?.[e.id.split("/")[0]]));
   const onLine = notApplied.filter((e) => !here(e) || e.side === "company");

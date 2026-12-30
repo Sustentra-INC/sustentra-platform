@@ -269,8 +269,9 @@ export function toRecord(form: RecordForm, fields: RecordFields, readings: Revie
 
 const blank = (text: string) => !text.trim();
 
-/** The required fields that are empty, named as the server names them (sheet, Required to accept). */
-export function emptyRequired(form: RecordForm, fields: RecordFields): string[] {
+/** The required fields that are empty, named as the server names them (sheet, Required to accept). `given`: the answer's
+ *  `printed`; a heat content the document prints with no unit has the one it is stored with, so its box can stay empty. */
+export function emptyRequired(form: RecordForm, fields: RecordFields, given?: PrintedFigure[]): string[] {
   const out: string[] = [];
   if (fields.level2 && blank(form.level2)) out.push("fuel");
   if (form.dateKind === "period") {
@@ -292,7 +293,7 @@ export function emptyRequired(form: RecordForm, fields: RecordFields): string[] 
     if (HAS_OWN_LABEL.has(o.type) && blank(o.label)) out.push(`${key}.label`);
     if (HAS_UNIT.has(o.type)) {
       if (blank(o.number)) out.push(`${key}.number`);
-      if (blank(o.unit)) out.push(`${key}.unit`);
+      if (blank(o.unit) && !sendPair(pairSlot(o.type), o, given ? printedPairs([], given) : []).unit) out.push(`${key}.unit`);
     } else if (blank(o.value)) out.push(`${key}.value`);
   }
   return out;

@@ -66,11 +66,8 @@ interface Model {
 const emptyField = (names: string[]) => (names.length ? `A required field is empty: ${names.join(", ")}.` : "A required field is empty.");
 const UNREADABLE_UNIT = "The calculation can't read this unit. Correct the unit first.";
 /** Whether a field the server refused is a unit box that holds text: not empty, but a unit nobody can read. */
-const unreadUnit = (form: RecordForm, key: string) => {
-  const other = /^other_values\.(.+)\.unit$/.exec(key)?.[1];
-  const unit = key === "quantity.unit" ? form.quantity.unit : key === "quantity_second.unit" ? form.second?.unit : form.others.find((o) => o.id === other)?.unit;
-  return Boolean(unit?.trim());
-};
+const unreadUnit = (form: RecordForm, key: string) =>
+  Boolean((key === "quantity.unit" ? form.quantity.unit : key === "quantity_second.unit" ? form.second?.unit : "")?.trim());
 
 const START: Model = {
   status: "loading", message: null, answer: null, base: null, form: null, past: [], future: [], lastEdit: null, showMissing: false, refused: [],
@@ -444,7 +441,7 @@ export function useDocumentRecord({
   const acceptNow = useCallback(async () => {
     const { form, answer, acting } = model.current;
     if (!form || !answer || acting) return;
-    if (emptyRequired(form, answer.fields).length) {
+    if (emptyRequired(form, answer.fields, answer.printed).length) {
       set({ showMissing: true });
       return;
     }
@@ -578,7 +575,7 @@ export function useDocumentRecord({
     acting: m.acting,
     actProblem: m.actProblem,
     notice: m.notice,
-    missing: new Set(m.showMissing && m.form && m.answer ? [...emptyRequired(m.form, m.answer.fields), ...m.refused] : []),
+    missing: new Set(m.showMissing && m.form && m.answer ? [...emptyRequired(m.form, m.answer.fields, m.answer.printed), ...m.refused] : []),
     invalid,
     invalidText: m.form && m.answer ? invalidWords(invalid, m.form, m.answer.fields) : null,
     change,

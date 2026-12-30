@@ -17,6 +17,7 @@ from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.calc_trace.panel_shape import period_text
 from backend.app.services.document_total import Accept
 from backend.app.services.engagement_setup import initials_of_signer
+from backend.app.services.printed_values import same
 from backend.app.services.reviewed_evidence import ReviewedRecord
 
 COLUMNS = ("period_date", "activity_quantity", "other_values", "description", "source", "accepted_by")
@@ -26,6 +27,19 @@ def _pair(pair: dict[str, Any] | None) -> dict[str, Any] | None:
     if not pair or (pair.get("number") is None and not pair.get("unit")):
         return None
     return {"number": pair.get("number"), "unit": pair.get("unit")}
+
+
+def _printed(pair: dict[str, Any] | None, record: ReviewedRecord | None) -> dict[str, Any]:
+    """``{"printed": {number, unit}}`` of a stored figure its document prints in another unit (PRO-161), else ``{}``."""
+
+    if pair is None or record is None:
+        return {}
+    for of in [record, *(record.parts or [])]:
+        for name in ("activity_quantity", ALTERNATE_FIELD, "heat_content"):
+            read = of.fields.get(name)
+            if read is not None and (p := read.printed) is not None and p.unit == pair["unit"] and same(p.value, pair["number"]):
+                return {"printed": {"number": p.number, "unit": p.printed_unit or None}}
+    return {}
 
 
 def _held(location: dict[str, Any] | None, document_id: str, file_name: str | None) -> dict[str, Any] | None:
@@ -53,7 +67,7 @@ def _with_source(pair: dict[str, Any] | None, field_name: str | None, place_of: 
 
 
 def row_of(document_id: str, file_name: str | None, source: Any, accept: Accept,
-           place_of: Any = lambda _field: None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+           place_of: Any = lambda _field: None, settings: dict[str, Any] | None = None, record: ReviewedRecord | None = None) -> dict[str, Any]:
     draft = accept.record
     if draft["date_kind"] == rec.DATE:
         period = period_text(draft.get("date"), draft.get("date"))
@@ -64,7 +78,8 @@ def row_of(document_id: str, file_name: str | None, source: Any, accept: Accept,
 
     def quantity(name: str, field_name: str) -> dict[str, Any] | None:
         pair = draft.get(name) or {}
-        return _with_source(_pair(draft.get(name)), field_name, place_of, held(pair.get("number_location")),
+        shown = _pair(draft.get(name))
+        return _with_source(None if shown is None else {**shown, **_printed(shown, record)}, field_name, place_of, held(pair.get("number_location")),
                             held(pair.get("unit_location")), "activity_unit" if name == "quantity" else None)
 
     quantities = [p for p in (quantity("quantity", "activity_quantity"), quantity("quantity_second", ALTERNATE_FIELD))
@@ -73,6 +88,7 @@ def row_of(document_id: str, file_name: str | None, source: Any, accept: Accept,
     for o in draft.get("other_values") or []:
         others.append({
             "label": o.get("label"), "number": o.get("number"), "unit": o.get("unit"), "value": o.get("value"),
+            **_printed({"number": o.get("number"), "unit": o.get("unit")}, record),
             "source": (place_of(rec.FIELD_OF_OTHER[o["type"]]) if o.get("type") in rec.FIELD_OF_OTHER else None)
             or held(o.get("location") if o.get("type") in rec.VALUE_ONLY else o.get("number_location")),
             "unit_source": held(o.get("unit_location"))})
@@ -125,6 +141,6 @@ def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], source_of: 
                 continue
             seen.add((doc.document_id, accept.record_index))
             rows.append(row_of(doc.document_id, doc.document.get("file_name"), source_of(mine), accept,
-                               (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None), settings))
+                               (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None), settings, mine))
     rows.sort(key=sort_key)
     return {"columns": columns_of(rows), "rows": rows}

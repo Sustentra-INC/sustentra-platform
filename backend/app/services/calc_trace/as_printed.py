@@ -8,8 +8,9 @@ number and unit from the document, Step 2 "therms → mmBtu · × 0.1"). By Step
 
 It is there only when every record of that input is printed in one unit, the unit is not the one the line is worked in,
 and the printed total converted by ``factor`` is the line's own Step 1 total, a reviewer's changes included. A record or
-total a reviewer changed on the line is its own value in the printed unit. Where a reviewer typed another Step 2 factor,
-or the records are printed in several units, there is none and the panel shows the line as it is worked.
+total a reviewer changed on the line is its own value in the printed unit, and so is a Step 2 factor a reviewer typed
+(``factor`` is then theirs, from the printed unit). Where the records are printed in several units there is none and the
+panel shows the line as it is worked.
 """
 
 from __future__ import annotations
@@ -40,9 +41,11 @@ def _of(trace: LineTrace, name: str, item: TraceInput, rows: dict[str, dict[str,
         return None
     unit = str(side.unit)
     factor = trace.inputs.get(name.replace(ACTIVITY, "unit_conversion", 1))
-    if factor is not None and factor.recomputed is not None and (
-            factor.recomputed.status in DECIDED or factor.recomputed.value != 1.0):
-        return None
+    typed = 1.0
+    if factor is not None and factor.recomputed is not None and factor.recomputed.value != 1.0:
+        if factor.recomputed.status not in DECIDED or not isinstance(factor.recomputed.value, (int, float)):
+            return None
+        typed = float(factor.recomputed.value)  # a reviewer's own Step 2 factor (PRO-162), kept in the line's unit
     words: dict[str, str] = {}
     for row in item.rows:
         own = rows.get(row.id)
@@ -58,7 +61,7 @@ def _of(trace: LineTrace, name: str, item: TraceInput, rows: dict[str, dict[str,
     except fuel_units.UnitError:
         return None
     numbers: dict[str, float] = {}
-    total = Decimal(0)
+    total, summed = Decimal(0), Decimal(0)
     for row in item.rows:
         own, value = rows[row.id], row.recomputed.value if row.recomputed is not None else None
         if not isinstance(value, (int, float)):
@@ -67,14 +70,20 @@ def _of(trace: LineTrace, name: str, item: TraceInput, rows: dict[str, dict[str,
         shown = own.get("printed") or own
         number = float(shown["quantity"]) if same(counted, value) else _back(value, unit, printed)
         numbers[row.id] = number
-        size = Decimal(str(number))
-        total += size if row.operator is None else -abs(size) if row.operator == "−" else abs(size)
-    entered = side.source is None or side.source.kind != "derived"  # a total a reviewer gave, not the sum of the records
+        total += _signed(number, row.operator)
+        summed += _signed(value, row.operator)
+    # a total a reviewer gave, not the sum of the records
+    entered = (side.source is None or side.source.kind != "derived") and not same(float(summed), side.value)
     amount = _back(side.value, unit, printed) if entered else float(total)
     if abs(fuel_units.convert_exact(amount, printed, unit) - side.value) > 2 * ROUNDED * len(numbers) + 1e-9 * abs(side.value):
         return None
     word = words[printed]
-    return {"unit": UNIT_WORDS.get(word, word), "unit_id": printed, "total": amount, "factor": per, "rows": numbers}
+    return {"unit": UNIT_WORDS.get(word, word), "unit_id": printed, "total": amount, "factor": per * typed, "rows": numbers}
+
+
+def _signed(value: float, operator: str | None) -> Decimal:
+    size = Decimal(str(value))
+    return size if operator is None else -abs(size) if operator == "−" else abs(size)
 
 
 def _back(value: float, unit: str, printed: str) -> float:
