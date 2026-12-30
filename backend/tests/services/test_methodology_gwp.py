@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
-from backend.app.services.methodology_gwp import NOT_SET_LABEL, choice_from_record, no_choice
+from backend.app.services.methodology_gate import GWP, MESSAGES
+from backend.app.services.methodology_gwp import NOT_SET_LABEL, accepted, choice_from_record, no_choice
 from backend.tests.services.test_recalculation_lines import GAS_KC, _by_key, _engagement, _gas_store, _service
 from backend.tests.services.test_engagement_recalculation_service import _own
 
@@ -191,13 +192,30 @@ def _row(gwp_set: str, note: str = "", horizon: str = "100-year", status: str = 
     return {"field_id": "gwp", "suggestion": None, "decision": {"status": status, "value": value}, "history": []}
 
 
-def test_a_not_stated_horizon_is_taken_as_100_year_and_labelled_assumed_never_blocked() -> None:
+def test_a_not_stated_horizon_is_never_assumed_so_nothing_is_calculated_with_it() -> None:
+    """29 Dec ("No defaults"): a set accepted with no horizon reads as no set accepted."""
+
     choice = choice_from_record(_row("AR5", horizon="Not stated"))
-    assert choice["supported"] and choice["set"] == "AR5" and choice["horizon"] == "100-year"
-    assert choice["label"] == "AR5 · 100-year (assumed — horizon not stated)"
-    assert _run(choice)["gwp_label"] == choice["label"]
-    assert _kc_gas_co2e(_run(choice))["CH4"] == pytest.approx(1.82)
+    assert choice["supported"] and choice["set"] is None and choice["source"] == "none" and choice["row"] is None
+    assert choice["horizon"] == "Not stated" and choice["label"] == NOT_SET_LABEL and not accepted(choice)
+    result = _run(choice)
+    assert result["gwp_set"] is None and result["gwp_horizon"] == "Not stated" and result["gwp_blocked"] is None
+    assert _kc_gas_co2e(result) == {gas: None for gas in _kc_gas_co2e(result)}
+    assert all(v is None for v in result["categories"].values()) and result["scope_totals"]["scope1"] is None
+    assert result["methodology_gate"]["gwp_set_accepted"] is False
+    assert result["methodology_gate"]["messages"][0] == MESSAGES[GWP]
     assert choice_from_record(_row("AR5", horizon="20-year"))["supported"] is False
+
+
+def test_a_row_of_the_same_set_that_states_its_horizon_still_drives() -> None:
+    choice = choice_from_records({"gwp": _row("AR5", horizon="Not stated"), "gwp:aa11bb": _row("AR5")})
+    assert (choice["set"], choice["row"], choice["horizon"]) == ("AR5", "gwp:aa11bb", "100-year")
+    assert _kc_gas_co2e(_run(choice))["CH4"] == pytest.approx(1.82)
+
+
+def test_a_refrigerant_row_with_a_horizon_does_not_give_the_general_set_one() -> None:
+    choice = choice_from_records({"gwp": _row("AR5", horizon="Not stated"), "gwp:aa11bb": _row("AR5", "for refrigerants")})
+    assert choice["supported"] and choice["set"] is None and not accepted(choice)
 
 
 def test_the_general_set_drives_and_a_set_embedded_in_factors_is_information_only() -> None:

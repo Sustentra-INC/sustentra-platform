@@ -947,7 +947,7 @@ def test_an_entity_without_percentages_is_stored_a_reviewer_can_correct_its_name
     assert added.status_code == 201 and added.json()["decision"]["value"]["equity_share_pct"] is None
 
 
-def test_a_gwp_set_without_a_horizon_is_stored_with_its_note_and_can_be_accepted(claude: FakeClaude, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_gwp_set_without_a_horizon_is_stored_with_its_note_and_is_not_accepted(claude: FakeClaude, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = create()["id"]
     lines = [(1, "Refrigerants use the AR6 100-year GWP by default."),
              (1, "Supplier factors (CEDA, DESNZ) embed AR5 values; Zürich data in tCO₂e.")]
@@ -961,7 +961,8 @@ def test_a_gwp_set_without_a_horizon_is_stored_with_its_note_and_can_be_accepted
     [row] = gwp_rows(eid)
     assert row["suggestion"]["value"] == {"set": "AR5", "horizon": "Not stated", "applies_to": "embed AR5 values"}
     assert row["suggestion"]["quote"] == "embed AR5 values"
-    assert act(eid, row["field_id"], "accept").json()["decision"]["value"] == row["suggestion"]["value"]
+    refused = act(eid, row["field_id"], "accept")  # 29 Dec, "No defaults": a horizon is picked first
+    assert refused.status_code == 422 and "choose one of 100-year, 20-year, 500-year" in refused.text
     # a reviewer can edit the note and pick Not stated as the horizon
     edited = act(eid, "gwp", "edit", {"value": {"set": "AR6", "horizon": "Not stated", "applies_to": "Kältemittel"}})
     assert edited.status_code == 200 and edited.json()["decision"]["value"]["applies_to"] == "Kältemittel"

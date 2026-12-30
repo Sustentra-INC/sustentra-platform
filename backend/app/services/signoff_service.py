@@ -170,7 +170,9 @@ PART_NAMES = {
 # "several-sources-and-zero-site" (29 Dec): the two together, on top of "plain-residual-mix", so later than all of them.
 # "accepted-over-old": an accepted summary-document figure wins over a value or unit saved in the removed
 # "Recalculation inputs" box. It comes after "several-sources-and-zero-site".
-CALCULATION_RULES_VERSION = "2026-12-29-accepted-over-old"
+# "gwp-horizon-not-stated": no GWP horizon is assumed, so a set accepted without one calculates nothing. It comes
+# after "accepted-over-old".
+CALCULATION_RULES_VERSION = "2026-12-29-gwp-horizon-not-stated"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)

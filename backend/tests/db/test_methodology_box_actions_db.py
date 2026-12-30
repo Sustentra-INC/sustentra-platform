@@ -608,3 +608,38 @@ def test_the_emission_factor_box_accepts_a_scope_2_source_with_no_scope_2_tables
     suggest(eid, cfr, sug({"database": "40 CFR Part 98 Subpart C", "edition": ""}))
     assert accept_box(eid, "factors_scope2").json()["accepted"] == [cfr]
     assert record(eid, cfr)["decision"]["status"] == "accepted"
+
+
+def test_the_gwp_box_is_not_accepted_while_a_horizon_is_not_stated() -> None:
+    """29 Dec ("No defaults"): no horizon is assumed, so nothing in the box is accepted until one is picked."""
+
+    eid = create()["id"]
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "Not stated"}))
+    refused = accept_box(eid, "gwp")
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    words = "'GWP source': choose one of 100-year, 20-year, 500-year."
+    assert detail["code"] == "gwp_horizon_not_stated" and detail["message"] == words
+    assert detail["skipped"] == [{"field_id": "gwp", "label": "GWP source", "code": "cannot_accept", "reason": words}]
+    assert record(eid, "gwp")["decision"] is None and box_events() == [] and decision_events() == 0
+    assert act(eid, "gwp", "edit", {"value": {"set": "AR5", "horizon": "100-year"}}).status_code == 200
+    assert accept_box(eid, "gwp").status_code == 200
+    assert methodology_gwp.choice_from_records(rows_of(eid))["set"] == "AR5"
+
+
+def test_an_information_row_with_no_horizon_does_not_hold_the_gwp_box() -> None:
+    eid = create()["id"]
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
+    seed(eid, "gwp:aa11", {"suggestion": sug({"set": "AR4", "horizon": "Not stated", "applies_to": "inside CEDA factors"})})
+    done = accept_box(eid, "gwp")
+    assert done.status_code == 200, done.text
+    assert sorted(done.json()["accepted"]) == ["gwp", "gwp:aa11"]
+
+
+def test_a_box_accepted_before_with_no_horizon_keeps_its_decision_and_calculates_nothing() -> None:
+    eid = create()["id"]
+    seed(eid, "gwp", decided({"set": "AR5", "horizon": "Not stated"}))
+    before = record(eid, "gwp")["decision"]
+    assert methodology_gwp.choice_from_records(rows_of(eid))["set"] is None
+    assert accept_box(eid, "gwp").status_code == 409  # nothing waits
+    assert record(eid, "gwp")["decision"] == before

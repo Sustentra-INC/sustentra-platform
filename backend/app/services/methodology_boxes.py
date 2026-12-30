@@ -35,7 +35,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import methodology_review as rules
-from backend.app.services import methodology_issues, review_field, workpaper_item_service
+from backend.app.services import methodology_gwp, methodology_issues, review_field, workpaper_item_service
 from backend.app.services.request_service import Actor, stamp
 
 BOX_ACCEPTED_EVENT = "methodology_box_accepted"
@@ -117,6 +117,31 @@ def open_issue_lines(box: str, stored: Mapping[str, Mapping[str, Any]], facts: M
         shown.append(field_id)
         labels[field_id] = str(field["label"])
     return methodology_issues.open_lines(shown, stored, facts, labels)
+
+
+# The wording of an enum field's refusal (``methodology_review.validate_value``), with the horizons that can be picked.
+_HORIZONS_TO_PICK = tuple(h for h in rules.GWP_HORIZONS if h != methodology_gwp.NOT_STATED)
+
+
+def no_horizon_detail(box: str, stored: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The 409 of a box Accept while a GWP set it would accept has no time horizon ("No defaults", 29 Dec 2026), or
+    None. A set embedded in third-party factors drives nothing, so it needs none."""
+
+    if box != "gwp":
+        return None
+    refused: list[dict[str, str]] = []
+    for field_id in sorted(field_ids_of(box, stored)):
+        field, record = _definition(field_id), stored.get(field_id)
+        if field is None or not record or rules.status_of(record) not in (rules.PENDING, rules.EDITED):
+            continue
+        value = methodology_issues.current_value(record)
+        if (isinstance(value, Mapping) and value.get("horizon") == methodology_gwp.NOT_STATED
+                and methodology_gwp.use_of(value.get("applies_to")) != methodology_gwp.EMBEDDED):
+            refused.append(_skip(field, CANNOT_ACCEPT,
+                                 f"'{field['label']}': choose one of {', '.join(_HORIZONS_TO_PICK)}."))
+    if not refused:
+        return None
+    return {"code": "gwp_horizon_not_stated", "message": refused[0]["reason"], "box": box, "skipped": refused}
 
 
 def box_issue_detail(box: str, lines: list[dict[str, str]]) -> dict[str, Any]:

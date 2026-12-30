@@ -81,7 +81,6 @@ const ACTION_WORD: Record<string, string> = {
 /** What each section's first column is called, and which sections hold Yes / No answers (their value column reads "Included"). */
 const BOX_ITEM: Record<string, string> = { gases: "Gas", scope1: "Category", scope2_location: "Category", scope2_market: "Category", biogenic: "Type" };
 const INCLUDED_BOXES = ["scope1", "scope2_location", "scope2_market", "biogenic"];
-/** What a GWP row reads when the document gives no horizon: the GHG Protocol default, labelled as assumed. */
 /** Who proposed a value: the AI, or Sustentra's own reading rules (``origin: "rules"``), never a model name. */
 /** The login the server records on a value the client stated in its own report. */
 export const CLIENT_STATED_LOGIN = "company";
@@ -101,7 +100,8 @@ export function suggestedBy(origin: string | undefined): string {
 /** A value made from what the engagement already knows (Setup, or the supporting documents), not read by the AI or the rules. */
 const isKnownOrigin = (origin: string | undefined) => origin === "setup" || origin === "evidence";
 
-export const GWP_ASSUMED = "100-year (assumed — not stated)";
+/** What a GWP row reads when the document gives no horizon: none is assumed. */
+export const GWP_NO_HORIZON = "Not stated";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
 const ADD_ROW_TEXT: Record<string, string> = { "factor:scope1": "Add source", "factor:scope2": "Add source" };
@@ -1118,7 +1118,7 @@ export function FieldRow({
             {editable(hasSet ? def.allowedLabels?.set?.[set] ?? set : <span className="s1-mr-none">{oldText ? `Recorded as: ${oldText}` : emptyText || "Choose"}</span>)}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{editable(hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
+          <td className="s1-mb-valuecell">{editable(hasSet ? (horizon || GWP_NO_HORIZON) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
           {issueCell}
           <td className="s1-mb-actionscell">
             {editedMark}
