@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatStampTime } from "../document-panel/stamp";
 import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage, type Signature, type SignoffState, type SignoffTarget } from "../api/signoffs";
@@ -43,7 +43,7 @@ export const SignOffContext = createContext<SignOffContextValue | null>(null);
 function staleText(state: Pick<Signature, "stale_parts" | "stale_reason">): string {
   // A summary document's (PRO-62) has two things that can change.
   if (state.stale_parts?.includes("reading")) return "The document was read again.";
-  if (state.stale_parts?.includes("accept")) return "Its Accept was undone.";
+  if (state.stale_parts?.includes("accept")) return "Its Accept no longer stands.";
   const parts = state.stale_parts?.length ? state.stale_parts.join(", ") : null;
   const reason = state.stale_reason && state.stale_reason !== parts ? state.stale_reason : null;
   return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
@@ -63,6 +63,7 @@ export function SignOffControl({
   compact = false,
   canSign = true,
   statusOnly = false,
+  lead,
 }: {
   target: SignoffTarget;
   name: string;
@@ -72,9 +73,13 @@ export function SignOffControl({
   canSign?: boolean;
   /** The pill and "Needs review again" alone: the Accept and Undo accept beside it act for it (a calculation line's foot). */
   statusOnly?: boolean;
+  /** A summary document's Accept (PRO-163): it and Review then stand side by side all the time. Review is off until
+   *  `canSign`, and off for someone whose own review is current; their stale one is signed again by the same button. */
+  lead?: ReactNode;
 }) {
   // A calculation line is accepted, like a record: its sign-off says so. A page, box or category keeps "Reviewed".
   const line = target.type === "calc_line";
+  const paired = lead !== undefined;
   const ctx = useContext(SignOffContext);
   const [confirming, setConfirming] = useState<"cancel" | "again" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -130,7 +135,7 @@ export function SignOffControl({
     </span>
   ) : null;
 
-  if (!signatures.length) {
+  if (!signatures.length && !(paired && !ctx.readOnly)) {
     if (!canSign) return null;
     if (ctx.readOnly === "archived") {
       return (
@@ -143,15 +148,16 @@ export function SignOffControl({
   }
 
   const canWrite = !ctx.readOnly && !statusOnly;
+  const offered = paired ? canWrite : (line ? !signatures.length : !mine) && canSign && canWrite;
   const review =
-    (line ? !signatures.length : !mine) && canSign && canWrite ? (
+    offered ? (
       <button
         type="button"
-        className="s1-button s1-signoff__review"
+        className={`s1-button s1-signoff__review${paired ? " s1-button--compact" : ""}`}
         title="Sign off as reviewer"
         aria-label={`Review ${name}: sign off as reviewer`}
-        disabled={busy}
-        onClick={() => void run(["sign"], ".s1-state")}
+        disabled={busy || !canSign || Boolean(mine && !mine.stale)}
+        onClick={() => void run(mine && !paired ? ["cancel", "sign"] : ["sign"], ".s1-state")}
       >
         <IconCheck size={16} aria-hidden />
         Review
@@ -159,6 +165,9 @@ export function SignOffControl({
     ) : null;
   const said = line ? "Accepted by" : "Reviewed by";
   const undo = line ? "Undo accept" : "Cancel sign-off";
+
+  // Several reviews, none current: said once under them rather than on each.
+  const allStale = paired && signatures.length > 1 && signatures.every((s) => s.stale);
 
   /** One reviewer's sign-off; only the caller's own can be changed. */
   const row = (signature: Signature, index: number) => {
@@ -187,7 +196,7 @@ export function SignOffControl({
             explain={explain}
           />
         )}
-        {stale && !asking ? (
+        {stale && !asking && !allStale ? (
           <span className="s1-state s1-state--open" title={staleText(signature)}>
             Needs review again
           </span>
@@ -222,7 +231,7 @@ export function SignOffControl({
           </span>
         ) : canWrite && (signature.mine || (line && stale)) ? (
           <>
-            {stale && canSign ? (
+            {stale && canSign && !paired ? (
               <button
                 type="button"
                 className={`s1-button s1-signoff__again${compact ? " s1-button--compact" : ""}`}
@@ -252,9 +261,21 @@ export function SignOffControl({
   };
 
   return (
-    <span ref={box} className={`s1-signoff${signatures.length ? " s1-signoff--signed" : ""}${signatures.length + (review ? 1 : 0) > 1 ? " s1-signoff--many" : ""}`}>
-      {review}
+    <span ref={box} className={`s1-signoff${signatures.length ? " s1-signoff--signed" : ""}${signatures.length + (review && !paired ? 1 : 0) > (paired ? 0 : 1) ? " s1-signoff--many" : ""}`}>
+      {paired ? (
+        <span className="s1-signoff__pair">
+          {lead}
+          {review}
+        </span>
+      ) : (
+        review
+      )}
       {signatures.map(row)}
+      {allStale ? (
+        <span className="s1-state s1-state--open" title={staleText(signatures[signatures.length - 1])}>
+          Needs review again
+        </span>
+      ) : null}
       {note}
     </span>
   );

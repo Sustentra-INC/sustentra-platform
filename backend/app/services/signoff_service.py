@@ -36,6 +36,7 @@ import json
 import re
 import uuid
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -285,8 +286,9 @@ async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: 
 
 
 async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
-    """The documents of "Summary documents and workbook" this user sees, by id: the file name, and a fingerprint of
-    what the document's own reading gave (its type and the values as read, whatever was decided on them since)."""
+    """The documents of "Summary documents and workbook" this user sees, by id: the file name, a fingerprint of what
+    the document's own reading gave (its type and the values as read, whatever was decided on them since), and one of
+    what a reviewer has since changed (``edits``, PRO-163)."""
 
     from backend.app.api import evidence_tree  # lazy: the api package imports services
     from backend.app.services import calculation_lines as cl
@@ -294,21 +296,136 @@ async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], use
     service = evidence_tree._service()
     stamp = await service.cache_stamp(db, dict(engagement), fresh=True)
     loaded, _ = await evidence_tree.loaded_for(db, dict(engagement), user, service, stamp)
+    facts, facts_as_read = await _edited_facts(db, engagement["id"])
     out: dict[str, dict[str, Any]] = {}
     for doc in loaded.docs:
         if any(slot.target == cl.BLOCK_SUMMARY for slot in doc.slots):
             read = sorted(json.dumps([record.record_index, name, v.extracted], default=str)
                           for record in doc.records for name, item in record.fields.items() for v in item.each())
+            values, values_as_read = _edited_values(doc)
+            cited = facts.get(doc.document_id, [])
             out[doc.document_id] = {"file_name": doc.document.get("file_name"),
-                                    "reading": evidence_cache.digest([doc.canonical_type_id, read])}
+                                    "reading": evidence_cache.digest([doc.canonical_type_id, read]),
+                                    "edits": evidence_cache.digest([e for e, _ in values + cited]),
+                                    # when the latest of those standing edits was made
+                                    "edited_at": max((at for _, at in values + cited if at), default=None),
+                                    "as_read": values_as_read + facts_as_read.get(doc.document_id, [])}
     return out
 
 
-def _holding(accept: Mapping[str, Any] | None, document: Mapping[str, Any] | None) -> bool:
-    """An Accept that stands: not undone, and the document reads as it did then."""
+def _when(at: Any) -> datetime | None:
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(at, datetime):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
-    return bool(accept and accept["action"] == "signed" and document
-                and (accept.get("basis") or {}).get("reading") == document["reading"])
+
+Events = list[tuple[datetime, bool]]  # one value's or fact's decisions: when, and whether it left it changed
+
+
+def _edited_values(doc: Any) -> tuple[list[tuple[str, datetime | None]], list[Events]]:
+    """The document's values a reviewer rejected or changed (the number or its unit), each with when it was edited or
+    rejected if that is the decision standing; and, for the values that stand as read, what was decided on them.
+    Accepting a value as read is no edit."""
+
+    def plain(value: Any) -> str:
+        try:
+            return str(float(str(value).replace(",", "")))
+        except ValueError:
+            return str(value)
+
+    def unit(value: Any) -> str:
+        return str(value or "").strip().casefold()
+
+    def differs(value: Any, its_unit: Any, v: Any) -> bool:
+        return ((value is not None and plain(value) != plain(v.extracted))
+                or (bool(its_unit) and unit(its_unit) != unit(v.read_unit)))
+
+    standing: list[tuple[str, datetime | None]] = []
+    as_read: list[Events] = []
+    for record in doc.records:
+        for name, item in record.fields.items():
+            for v in item.each():
+                if v.status in ("edited", "rejected") or (v.status == "accepted"
+                                                          and differs(v.value, v.unit, v)):
+                    standing.append((json.dumps([record.record_index, name, v.status == "rejected",
+                                                 None if v.value is None else plain(v.value), unit(v.unit)]),
+                                     _when(v.reviewed_at) if v.status in ("edited", "rejected") else None))
+                    continue
+                as_read.append([
+                    (at, d["decision"] != "accepted" or differs(d.get("reviewed_value"), d.get("reviewed_unit"), v))
+                    for d in v.history or []
+                    if d.get("decision") in ("accepted", "edited", "rejected") and not d.get("superseded_by_reread")
+                    and (at := _when(d.get("reviewed_at")))])
+    return sorted(standing, key=lambda found: found[0]), as_read
+
+
+def _cited(found: Any) -> set[str]:
+    """Every document a suggestion quotes."""
+
+    if isinstance(found, Mapping):
+        own = {found["document_id"]} if isinstance(found.get("document_id"), str) else set()
+        return own.union(*(_cited(v) for v in found.values()))
+    return set().union(*(_cited(v) for v in found)) if isinstance(found, list) else set()
+
+
+async def _edited_facts(db: AsyncSession, engagement_id: uuid.UUID,
+                        ) -> tuple[dict[str, list[tuple[str, datetime | None]]], dict[str, list[Events]]]:
+    """The Methodology facts a reviewer rejected or changed, under each document they were read from; and, for those
+    that stand as read, their edits, rejections and reverts. Accepting an edited value again leaves the entry as it
+    was."""
+
+    rows = (await db.execute(
+        text("SELECT item_key, payload FROM workpaper_items WHERE engagement_id = :eid AND kind = 'methodology' "
+             "ORDER BY item_key"), {"eid": engagement_id})).mappings().all()
+    out: dict[str, list[tuple[str, datetime | None]]] = {}
+    as_read: dict[str, list[Events]] = {}
+    for row in rows:
+        payload = row["payload"] if isinstance(row["payload"], Mapping) else json.loads(row["payload"] or "{}")
+        decision = payload.get("decision") or {}
+        rejected = decision.get("status") == "rejected"
+        history = payload.get("history")
+        events: Events = [(at, event.get("action") != "revert") for event in history if isinstance(event, Mapping)
+                          and event.get("action") in ("edit", "reject", "revert") and (at := _when(event.get("at")))
+                          ] if isinstance(history, list) else []
+        if not (rejected or decision.get("status") == "edited" or decision.get("edited")):
+            for document_id in _cited(payload.get("suggestion")):
+                as_read.setdefault(document_id, []).append(events)
+            continue
+        entry = json.dumps([row["item_key"], rejected, decision.get("value")], sort_keys=True, default=str)
+        # The edit or reject itself: ``decision.at`` is stamped again by a later Accept or revert.
+        at = max((when for when, changed in events if changed), default=None)
+        for document_id in _cited(payload.get("suggestion")):
+            out.setdefault(document_id, []).append((entry, at))
+    return out, as_read
+
+
+def _holding(accept: Mapping[str, Any] | None, document: Mapping[str, Any] | None) -> bool:
+    """An Accept that stands: not undone, the document reads as it did then, and nothing of it was edited since. For an
+    Accept given before edits were recorded with it, that is: no edit still standing was made after it, and nothing
+    that stood edited or rejected when it was given has been taken back since."""
+
+    if not (accept and accept["action"] == "signed" and document):
+        return False
+    basis = accept.get("basis") or {}
+    if basis.get("reading") != document["reading"]:
+        return False
+    if "edits" in basis:
+        return bool(basis["edits"] == document["edits"])
+    accepted_at, edited_at = _when(accept.get("at")), document.get("edited_at")
+    if not accepted_at:
+        return True
+    if edited_at and edited_at > accepted_at:
+        return False
+    for events in document["as_read"]:
+        then = sorted((event for event in events if event[0] <= accepted_at), key=lambda event: event[0])
+        if then and then[-1][1]:
+            return False
+    return True
 
 
 def _document_basis(document: Mapping[str, Any] | None, accept: Mapping[str, Any] | None) -> dict[str, str]:
@@ -540,7 +657,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     async def basis_now() -> dict[str, str]:
         if kind == SUMMARY_DOCUMENT:
             if role == ACCEPT_ROLE:
-                return {"reading": document["reading"] if document else ""}
+                return ({"reading": document["reading"], "edits": document["edits"]} if document
+                        else {"reading": "", "edits": ""})
             return _document_basis(document, accept)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
@@ -563,7 +681,11 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         return SignoffError(409, "already_signed", {"current": _state(events, await basis_now(), user)})
 
     before = await stream()
-    taken = held(before) is not None
+    mine = held(before)
+    taken = mine is not None
+    if mine is not None and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and verb == "sign":
+        # a person's own review that needs doing again is replaced in one step, never cancelled first
+        taken = not _stale(mine, await basis_now())["stale"]
     if kind == "calc_line" and role == DEFAULT_ROLE and verb == "sign" and before and standing(before):
         # one Accept is enough on a line; one that needs review again is replaced by another person's
         holder = standing(before)[0]

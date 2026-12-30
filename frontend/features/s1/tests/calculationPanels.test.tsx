@@ -1057,3 +1057,26 @@ describe("PRO-79: a calculation line someone else accepted", () => {
     await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["sign"]));
   });
 });
+
+describe("PRO-163: a click anywhere on a calculation line's row opens it", () => {
+  it("opens and closes from the fuel cell and a figure, not from the end of a text selection", async () => {
+    renderScreen();
+    await panel("Scope 1 › Stationary combustion");
+    const open = () => lineButton().getAttribute("aria-expanded");
+    const row = lineButton().closest("tr")!;
+    const before = open();
+    fireEvent.click(row.cells[0]); // the fuel
+    expect(open()).not.toBe(before);
+    fireEvent.click(row.cells[2]); // a figure
+    expect(open()).toBe(before);
+    const range = document.createRange();
+    range.selectNodeContents(row.cells[0]);
+    window.getSelection()!.removeAllRanges(); // jsdom keeps one range
+    window.getSelection()!.addRange(range);
+    fireEvent.click(row.cells[0]);
+    expect(open()).toBe(before);
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(lineButton()); // its own button still opens it once, not twice
+    expect(open()).not.toBe(before);
+  });
+});
