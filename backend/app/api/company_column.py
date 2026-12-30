@@ -336,8 +336,12 @@ async def decide_company_value(
                                                     "Locate first.")
     stream = column.stream(value_id)
     stored = next((e for e in events if e.get("stream") == stream), None)
-    read_in = column.counted([located], aside)[0]["record"]
-    record = column.seeded((stored or {}).get("record"), value_id, read_in)
+    seen = column.counted([located, stored] if stored else [located], aside)
+    read_in = seen[0]["record"]
+    kept = (stored or {}).get("record")
+    if kept and seen[1]["record"].get(column.SUPERSEDED):  # it no longer counts, so it refuses no new move
+        kept = {**kept, "decision": None}
+    record = column.seeded(kept, value_id, read_in)
     if body.document_id in aside:
         raise HTTPException(status_code=409, detail="This workbook was withdrawn or replaced. Restore it or choose "
                                                     "another one.")

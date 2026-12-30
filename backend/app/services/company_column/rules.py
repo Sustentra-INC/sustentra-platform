@@ -34,7 +34,9 @@ from functools import lru_cache
 from backend.app.domain import fuel_units
 from backend.app.services.company_column import about, periods
 from backend.app.services.company_column.about import norm
-from backend.app.services.company_column.grid import Cell, Grid, parse_a1
+from backend.app.services.company_column.grid import (
+    Cell, Grid, parse_a1, says_higher_basis, says_lower_basis,
+)
 from backend.app.services.company_column.values import GASES, Found, LineLocated, Located
 
 ORIGIN = "rules"
@@ -204,7 +206,7 @@ class Kind:
     unit: str | None = None  # an output's mass unit as the header prints it (t, kg, g, lb, kt); None: not printed
     energy: str | None = None  # a heat content's unit of energy as the header prints it (MMBtu, Btu, ...); None: not printed
     lower: bool = False  # on a lower (net) heating value: never a higher one, nor a factor to use with one
-    higher: bool = False  # a heat content whose own header says HHV, higher or gross: no note elsewhere makes it lower
+    higher: bool = False  # a heat content whose own header or row says HHV: nothing elsewhere takes that away
     role: str | None = None  # a period column's: "start", "end", "month"
     measure: str | None = None  # the activity unit its own header prints ("Gallons", "Quantity (gal)"), canonical
 
@@ -224,17 +226,8 @@ _LOWER_TERM = (
     rf"|\b(?:heat|heating|calorific)(?:[\s-]+(?:content|value)s?)?(?:\s*\([^()]*\))?[\s,;:|(\[-]+{_LOW}\b"
     r"(?![\s-]*(?:sul(?:f|ph)ur|usage|use|consum|quantity|volume|gallons?|therms?|amount))")
 _LOWER = re.compile(_LOWER_TERM)
-# in a note: what it rules out does not count, and "on a net basis" or "are net" says it of heat contents too
-_NOT_LOWER = re.compile(rf"\b(?:not|no|rather than|instead of)\s+(?:(?:the|a|an|on|in|as)\s+)?(?:{_LOWER_TERM})"
-                        rf"|\bfrom\s+(?:{_LOWER_TERM})(?:\s+values?)?\s+to\s+(?:hhv|higher|gross)"
-                        rf"|(?:{_LOWER_TERM})(?:\s+values?)?\s+(?:is|are|was|were)\s+not\b")
-_LOWER_SAID = re.compile(rf"\b{_LOW}[\s-]+basis\b|\b(?:are|is)\s+(?:all\s+)?{_LOW}(?=\s*(?:[.;,)]|$|values?\b))")
 _PER = re.compile(r"(?:\bper\s+|/\s*)((?:short|metric|long) tons?|(?:standard )?cubic (?:feet|foot|meters?|metres?)|cu\.? ft|"
                   r"us gal(?:lons?)?|\d[\d,.^]*|[a-z][a-z0-9]*)")
-
-
-_HIGHER = re.compile(r"\b(?:hhv|gcv)\b|\b(?:higher|gross)[\s-]+(?:heat|heating|calorific|cv)\b"
-                     r"|\b(?:heat|heating|calorific)\b.*\b(?:higher|gross)\b")
 
 
 def _says_higher(text: str) -> bool:
@@ -242,21 +235,19 @@ def _says_higher(text: str) -> bool:
     one nearest the figures, when it says lower, is not outvoted."""
 
     parts = [p.strip() for p in norm(text).split("|")]
-    return not is_lower_heating(parts[-1]) and any(_HIGHER.search(p) and not is_lower_heating(p) for p in parts)
+    return not _says_lower(parts[-1]) and any(says_higher_basis(p) and not _says_lower(p) for p in parts)
+
+
+def _says_lower(text: str) -> bool:
+    """A header or row says of its own heat content that it is a lower (net) one."""
+
+    return is_lower_heating(text) or says_lower_basis(text)
 
 
 def is_lower_heating(text: str | None) -> bool:
     """The text says a lower (net) heating value ("LHV", "net calorific value")."""
 
     return bool(text) and _LOWER.search(norm(str(text))) is not None
-
-
-def _note_says_lower(text: str) -> bool:
-    """A note says the heat contents are lower (net) heating values."""
-
-    said = _NOT_LOWER.sub(" ", norm(text))
-    return _LOWER.search(said) is not None or \
-        (re.search(r"\b(?:heat|heating|calorific)\b", said) is not None and _LOWER_SAID.search(said) is not None)
 
 
 def _energy(text: str) -> str | None:
@@ -370,7 +361,7 @@ def classify(context: str) -> Kind | None:
         energy = _energy(text)
         higher = _says_higher(context)
         return Kind("heat", per=_heat_per(text, energy), energy=energy,
-                    lower=not higher and (is_lower_heating(text) or "net" in words), higher=higher)
+                    lower=not higher and (_says_lower(text) or "net" in words), higher=higher)
     unit = output_unit(text)
     if co2e:
         if share:
@@ -527,49 +518,12 @@ class _Reader:
         self._shares: dict[str, list[Cell]] | None = None
         self.refused: set[tuple[str, int]] = set()  # (sheet, row): a total that has vehicles in it, or may have
         self._headers: dict[str, dict[int, int | None]] = {}
-        self._lower_sheets: dict[str, bool] = {}
-        self._all_lower: bool | None = None
         self.year: int | None = None  # the reporting year, when known
         self.skipped: set[str] = set()  # sheets of another year, a comparison, budget or plan: no line is read there
 
     def line_of(self, facility: str | None, family: str | None) -> LineRef | None:
         found = self.by.get((facility or "", family or ""), [])
         return found[0] if len(found) == 1 else None
-
-    def says_lower(self, sheet: str) -> bool:
-        """A note on the sheet puts its heat contents on a lower (net) basis: a text alone in its row, a sentence, or one
-        labelled "Note". A column's header and a short remark on a row speak for their own column and row only."""
-
-        name = self.name(sheet)
-        if name not in self._lower_sheets:
-            self._lower_sheets[name] = False
-            for view in self.views_of.get(name, [name]):
-                for row in self.grid.rows(view):
-                    cells = self.grid.row(view, row)
-                    alone = len(cells) == 1 or (len(cells) == 2 and norm(cells[0].text).startswith("note"))
-                    if any(c.number is None and (alone or about.is_sentence(c.text)) and _note_says_lower(c.text)
-                           for c in cells):
-                        self._lower_sheets[name] = True
-        return self._lower_sheets[name] or self._workbook_says_lower()
-
-    def _workbook_says_lower(self) -> bool:
-        """A note that speaks for every tab: on a tab with no figures, or one that says "all". One that names a facility
-        or quotes a figure is about that, and a table's title on a tab of figures is about its table."""
-
-        if self._all_lower is None:
-            self._all_lower = False
-            for view in self.grid.sheets:
-                if self.name(view) in self.skipped:
-                    continue
-                cells = [c for row in self.grid.rows(view) for c in self.grid.row(view, row)]
-                notes_only = all(c.number is None for c in cells)
-                for c in cells:
-                    text = norm(c.text)
-                    if c.number is None and _note_says_lower(c.text) and not re.search(r"\d\.\d", text) \
-                            and self.facilities.match(c.text) is None \
-                            and (notes_only or (re.search(r"\ball\b", text) and about.is_sentence(c.text))):
-                        self._all_lower = True
-        return self._all_lower
 
     # --- what a row is about ----------------------------------------------------------------------------------
     def titles(self, sheet: str, header: int) -> list[Cell]:
@@ -1201,10 +1155,16 @@ class _Reader:
                 copies = [replace(c, kind=replace(c.kind, numerator=c.kind.numerator or stated.numerator,
                                                   per=c.kind.per or stated.per))
                           if c.kind.name == "ef" and c.kind.gas == gas else c for c in copies]
-        if any(c.number is None and is_lower_heating(c.text) for c in cells.values()):  # the row says so beside the number
+        texts = [c.text for c in cells.values() if c.number is None]
+        if any(is_lower_heating(t) for t in texts):  # the row says so beside the number
             copies = [replace(c, kind=replace(c.kind, lower=True))
-                      if c.kind.name in ("heat", "ef", "converted") and not c.kind.higher else c
+                      if c.kind.name in ("ef", "converted") and not c.kind.higher else c for c in copies]
+        if any(_says_lower(t) for t in texts):  # a heat content with a row against its header is in doubt
+            copies = [replace(c, kind=replace(c.kind, lower=True, higher=False)) if c.kind.name == "heat" else c
                       for c in copies]
+        elif any(says_higher_basis(t) for t in texts):
+            copies = [replace(c, kind=replace(c.kind, higher=True))
+                      if c.kind.name == "heat" and not c.kind.lower else c for c in copies]
         if unit_cell is not None and got.unit_text is None:
             got.unit_text = unit_cell.text
         elif printed is not None and got.unit_text is None:
@@ -1618,8 +1578,22 @@ class _Decider:
     def _heat(self, got: _Collected, unit: str | None, out: LineLocated) -> None:
         line_level = [c for c in got.totals.get("heat", []) if c.cell.number is not None]
         per_record = [c for record in got.records for c in record if c.kind.name == "heat" and c.cell.number is not None]
+        def fixed_of(copy: _Copy) -> float | None:
+            """The fixed conversion of the activity unit, when an energy unit is what is counted."""
+
+            copy_unit = copy.unit or unit
+            if not copy_unit or fuel_units.dimension_of(copy_unit) != fuel_units.ENERGY:
+                return None
+            into = fuel_units.canonical_unit(copy.kind.energy or "MMBtu")
+            return fuel_units.convert_exact(1, copy_unit, into) if into else None
+
         def on_lower(copy: _Copy) -> bool:
-            return copy.kind.lower or (not copy.kind.higher and self.r.says_lower(copy.cell.sheet))
+            if copy.kind.lower or copy.kind.higher:
+                return copy.kind.lower
+            fixed = fixed_of(copy)
+            if fixed is not None and _same(copy.cell.number or 0.0, fixed):
+                return False  # a unit conversion, not a heat content
+            return self.r.grid.mentions_lower()
 
         lower = [c for c in (line_level or per_record) if on_lower(c)]
         line_level, per_record = [c for c in line_level if not on_lower(c)], [c for c in per_record if not on_lower(c)]
@@ -1630,10 +1604,7 @@ class _Decider:
         hhvs: list[_Copy] = []
         for copy in line_level + per_record:
             copy_unit = copy.unit or unit
-            fixed = None
-            if copy_unit and fuel_units.dimension_of(copy_unit) == fuel_units.ENERGY:
-                into = fuel_units.canonical_unit(copy.kind.energy or "MMBtu")
-                fixed = fuel_units.convert_exact(1, copy_unit, into) if into else None
+            fixed = fixed_of(copy)
             if fixed is not None and _same(copy.cell.number or 0.0, fixed):
                 conversions.append(copy)
             elif copy_unit is None and any(_same(copy.cell.number or 0.0, v) for v in (0.1, 1.0, 1e-6, 0.001)):
@@ -1913,7 +1884,7 @@ def side_by_side(grid: Grid, names: dict[str, str]) -> Grid:
     that sheet -> the real one). Their header row leaves a column empty between them down to the last row, and each has
     a title of its own or a column name the other has too. Cells keep the sheet they are in."""
 
-    out = Grid(document_id=grid.document_id)
+    out = Grid(document_id=grid.document_id, unseen=grid.unseen, partial=grid.partial)
     for sheet in grid.sheets:
         rows = grid.rows(sheet)
         taken: set[int] = set()
@@ -2014,13 +1985,15 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
         place = parse_a1(ref)
         cell = grid.get(sheet, *place) if place else None
         if cell is None:
+            return True  # not there to be read: not confirmed as a higher one
+        header = _header_above(grid, sheet, cell.row, cell.column)
+        texts = [c.text for c in grid.row(sheet, cell.row) if c.number is None]
+        if any(_says_lower(t) for t in [header, *texts]):
+            return True
+        if _says_higher(header) or any(says_higher_basis(t) for t in texts):
             return False
-        label = " | ".join(c.text for c in grid.row(sheet, cell.row) if c.column < cell.column and c.number is None)
-        text = f"{_header_above(grid, sheet, cell.row, cell.column)} | {label}"
-        kind = classify(text)
-        if _says_higher(text):
-            return False
-        return is_lower_heating(text) or (kind is not None and kind.lower) or reader.says_lower(sheet)
+        kind = classify(f"{header} | {' | '.join(texts)}")
+        return (kind is not None and kind.lower) or grid.mentions_lower()
 
     located = Located(refuses=refuses, lower_at=lower_at)
     for line in lines:

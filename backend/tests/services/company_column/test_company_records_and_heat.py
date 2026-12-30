@@ -174,9 +174,8 @@ def test_a_note_on_the_sheet_says_the_heat_contents_are_lower(note: str, place: 
 
 
 @pytest.mark.parametrize("note", [
-    "Net usage is shown.", "Low sulfur diesel is used.", "Heat content of low sulfur diesel", "Net heating oil delivered",
-    "All heat contents are higher heating values.", "Gross calorific values used", "Heat contents are HHV, not LHV.",
-    "Converted from LHV to HHV.", "LCV fleet fuel is listed separately.",
+    "Net usage is shown.", "Low sulfur diesel is used.", "Heat content of low sulfur diesel",
+    "All heat contents are higher heating values.", "Gross calorific values used", "LCV fleet fuel is listed separately.",
 ])
 def test_a_note_that_does_not_say_lower(note: str) -> None:
     said: list[object] = [note]
@@ -207,11 +206,16 @@ def test_a_note_for_the_whole_workbook_on_its_own_tab(note: str) -> None:
     [["The Kansas City Plant boiler supplier quotes its LHV as 0.084 MMBtu/gal."]],
     [["Kansas City Plant heat contents are lower heating values."]],
     [["Lower heating values, for reference"], [], ["Fuel", "LHV (MMBtu/gal)"], ["Propane", 0.084]],
-    [["All heat contents are higher heating values."]],
+    [["Heat contents are HHV, not LHV."]], [["Converted from LHV to HHV."]], [["Net heating oil delivered"]],
 ])
-def test_another_tab_that_does_not_speak_for_the_whole_workbook(tab: list[list[object]]) -> None:
+def test_any_mention_on_any_tab_takes_a_plain_heat_content_away(tab: list[list[object]]) -> None:
     found = rules.locate(grid_of({"Fuel": PLAIN, "Notes": tab}), [LINE], 2025, YEAR).line(KEY).found
-    assert found["hhv.1"].value == 0.084
+    assert "hhv.1" not in found and found["lhv.1"].value == 0.084
+
+
+def test_a_tab_that_says_higher_takes_nothing_away() -> None:
+    book = {"Fuel": PLAIN, "Notes": [list[object](["All heat contents are higher heating values."])]}
+    assert rules.locate(grid_of(book), [LINE], 2025, YEAR).line(KEY).found["hhv.1"].value == 0.084
 
 
 @pytest.mark.parametrize("header", ["HHV (MMBtu/gal)", "Higher heating value (MMBtu/gal)",
@@ -228,6 +232,9 @@ def test_a_column_that_says_higher_wins(header: str, other: str) -> None:
                  list[object](["Fuel", "LHV (MMBtu/gal)"]), ["Propane", 0.084]]
     book = {"Fuel": rows, **({"Notes": ELSEWHERE} if other == "tab" else {})}
     found = rules.locate(grid_of(book), [LINE], 2025, YEAR).line(KEY).found
+    if other == "row":  # its own row against its header: in doubt
+        assert "hhv.1" not in found
+        return
     assert found["hhv.1"].value == 0.091
     assert all(v.value != 0.091 for k, v in found.items() if k.startswith("lhv."))
 

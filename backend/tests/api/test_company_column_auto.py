@@ -18,6 +18,7 @@ from backend.app.api import company_column_auto as auto
 from backend.app.api import methodology_review
 from backend.app.main import app
 from backend.app.services import evidence_cache
+from backend.app.services.company_column import column
 from backend.tests.api.conftest import ORG_A
 from backend.tests.api.test_calculation_line_review import Rows, rows  # noqa: F401 - the fixture
 from backend.tests.api.test_company_column_api import BASE, WITH_FACILITIES, company  # noqa: F401 - the fixture
@@ -204,7 +205,7 @@ def test_a_workbook_read_by_older_rules_is_read_again_and_keeps_what_the_ai_foun
         client.get(RECALCULATION)
         background.run()
         now = [e for e in company.events if e["line_key"] == GAS_KC][-1]
-        assert now["seq"] == 2 and now["record"]["reader"] == 4 and now["record"]["found"]["share"]["origin"] == "ai"
+        assert now["seq"] == 2 and now["record"]["reader"] == column.READER and now["record"]["found"]["share"]["origin"] == "ai"
         something_changed()
         client.get(RECALCULATION)
         background.run()

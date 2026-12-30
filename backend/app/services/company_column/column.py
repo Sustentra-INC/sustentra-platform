@@ -41,8 +41,8 @@ WORKBOOK_CELL, ENTERED = "workbook_cell", "entered"
 MAX_TEXT = 200
 MAX_NUMBER = 1e15
 MAX_ALSO_IN = 10
-READER = 4  # 4: a tab per fuel or site, what a table is about by its structure, no total of a part. An older read is redone
-HEAT_READER = 4  # the first that tells a lower heating value from a higher one: no method is read from an older read
+READER = 6  # 6: a heat content is a higher one only where its header or row says so, or nothing says lower. 4: a tab per fuel or site, what a table is about by its structure, no total of a part. An older read is redone
+HEAT_READER = 6  # the first whose higher heating values can be relied on: no method is read from an older read
 SUPERSEDED = "superseded_lower"  # on a ``hhv.<n>`` record whose cell now reads as a lower value: not used, not shown
 MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
 
@@ -446,7 +446,7 @@ def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -
             if event.get("target_id") == LOCATED:
                 record = {**record, "found": {k: v for k, v in (record.get("found") or {}).items()
                                               if not (k.startswith("hhv.") and _cell_of(v.get("source")) in cells)}}
-            elif str(event.get("target_id")).startswith("hhv.") and _decided_cell(record) in cells:
+            elif str(event.get("target_id")).startswith("hhv.") and decided_cell(record) in cells:
                 record = {**record, SUPERSEDED: True}
         if set_aside and event.get("target") == TARGET and isinstance(record, Mapping):
             if event.get("target_id") == LOCATED:
@@ -462,18 +462,40 @@ def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -
     return out
 
 
-def _lower_cells(events: Iterable[Mapping[str, Any]]) -> dict[str, set[tuple[str, str, str]]]:
-    """``{line key: the cells its latest read calls a lower heating value}``."""
+def _document_reads(events: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], Mapping[str, Any]]:
+    """``{(line key, document id): the latest read of that workbook for the line}``, among ``events``."""
 
-    latest: dict[str, Mapping[str, Any]] = {}
+    latest: dict[tuple[str, str], Mapping[str, Any]] = {}
     for event in sorted(events, key=lambda e: int(e.get("seq") or 0)):
         if event.get("target") == TARGET and event.get("target_id") == LOCATED:
-            latest[str(event.get("line_key"))] = event.get("record") or {}
-    return {key: {cell for k, v in (record.get("found") or {}).items()
-                  if k.startswith("lhv.") and (cell := _cell_of(v.get("source")))} for key, record in latest.items()}
+            record = event.get("record") or {}
+            latest[str(event.get("line_key")), str(record.get("document_id"))] = record
+    return latest
 
 
-def _decided_cell(record: Mapping[str, Any]) -> tuple[str, str, str] | None:
+def _cells_of(record: Mapping[str, Any], prefix: str) -> set[tuple[str, str, str]]:
+    return {cell for k, v in (record.get("found") or {}).items()
+            if k.startswith(prefix) and (cell := _cell_of(v.get("source")))}
+
+
+def _lower_cells(events: Iterable[Mapping[str, Any]]) -> dict[str, set[tuple[str, str, str]]]:
+    """``{line key: the cells the latest read of their workbook calls a lower heating value}``."""
+
+    out: dict[str, set[tuple[str, str, str]]] = {}
+    for (line_key, _), record in _document_reads(events).items():
+        out.setdefault(line_key, set()).update(_cells_of(record, "lhv."))
+    return out
+
+
+def higher_cells(events: Iterable[Mapping[str, Any]]) -> set[tuple[str, str, str]]:
+    """The cells a workbook is confirmed to hold a higher heating value in: by the latest read of that workbook, and one
+    this reader can be relied on for."""
+
+    return {cell for record in _document_reads(events).values() if int(record.get("reader") or 0) >= HEAT_READER
+            for cell in _cells_of(record, "hhv.")}
+
+
+def decided_cell(record: Mapping[str, Any]) -> tuple[str, str, str] | None:
     """The workbook cell a heat content's record is of: the one linked, else the one its suggestion was read in."""
 
     decision = record.get("decision") or {}

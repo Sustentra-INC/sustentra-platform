@@ -212,7 +212,19 @@ def in_force(company_events: Iterable[Mapping[str, Any]], line_events: Iterable[
 
 def _method_at(key: str, events: Iterable[Mapping[str, Any]], until: str) -> CompanyMethod:
     state = column.by_line(_as_of(events, until)).get(key)
-    return identify(state) if state else UNKNOWN
+    return identify(_confirmed(state, column.higher_cells(events))) if state else UNKNOWN
+
+
+def _confirmed(state: Mapping[str, Any], higher: set[tuple[str, str, str]]) -> Mapping[str, Any]:
+    """The state without the decisions on a heat content in a cell its own workbook does not show as a higher one: they
+    move nothing. What the latest read found there is only offered. Nothing stored is changed."""
+
+    out = {vid for vid, record in (state.get("decisions") or {}).items() if vid.startswith("hhv.")
+           and _stands(record) and record["decision"].get("status") != "rejected"
+           and (cell := column.decided_cell(record)) is not None and cell not in higher}
+    if not out:
+        return state
+    return {**state, "decisions": {k: v for k, v in state["decisions"].items() if k not in out}}
 
 
 def moving(methods: Mapping[str, CompanyMethod]) -> dict[str, CompanyMethod]:
