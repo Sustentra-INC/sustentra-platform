@@ -283,9 +283,12 @@ function ValueEditor({
   maxYear,
   error,
   onTyped,
+  inUse,
 }: {
   def: CatalogField;
   start: MethodologyValue;
+  /** A factor row's source in use, as its words resolve: shown as selected while the row stores no source. */
+  inUse?: string | null;
   onSave: (value: MethodologyValue) => void;
   onCancel: () => void;
   busy: boolean;
@@ -308,6 +311,12 @@ function ValueEditor({
   const [url, setUrl] = useState(typeof current.url === "string" ? current.url : "");
 
   const [problem, setProblem] = useState<string | null>(null);
+  // Shown only: what is saved stays what is stored until the reviewer picks, and retyped words drop it.
+  const [sourcePicked, setSourcePicked] = useState(false);
+  const shownPick = (key: string, options: string[] | undefined) =>
+    key === "source_id" && !draft[key] && !sourcePicked && inUse && options?.includes(inUse) && (draft.database ?? "") === valueText(current.database as MethodologyValue)
+      ? inUse
+      : draft[key] ?? "";
   const range = def.kind === "date_range";
   const yearKind = def.kind === "year";
   const listed = def.kind === "entry_list";
@@ -518,7 +527,7 @@ function ValueEditor({
             return (
               <label key={p.key} className="s1-mb-part">
                 <span className="s1-mr-muted">{p.label}</span>
-                {control(`${def.label}: ${p.label}`, draft[p.key] ?? "", (v) => setDraft((d) => ({ ...d, [p.key]: v })), options, p.key, Boolean(p.optional))}
+                {control(`${def.label}: ${p.label}`, shownPick(p.key, options), (v) => { if (p.key === "source_id") setSourcePicked(true); setDraft((d) => ({ ...d, [p.key]: v })); }, options, p.key, Boolean(p.optional))}
               </label>
             );
           })
@@ -973,6 +982,7 @@ export function FieldRow({
           <ValueEditor
             def={def}
             start={(oldText || suggestionIsOldText ? {} : decided ? decision?.value : suggestion?.value) ?? {}}
+            inUse={record.databaseSourceId}
             busy={busy}
             maxYear={maxYear}
             error={editError}

@@ -205,6 +205,7 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
     if field is not None and field.get("kind") == "factor":  # the database's full name, when the row names a listed one
         source_id = ef_source.source_of_row(issues.current_value(record))
         out["database_name"] = None if source_id is None else ef_source.label_of(source_id)
+        out["database_source_id"] = source_id  # the listed source the editor shows as selected; nothing is stored
     return out
 
 
