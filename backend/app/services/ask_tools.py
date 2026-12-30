@@ -1440,9 +1440,12 @@ def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
     shown = quantity(out)
     identity: dict[str, Any] = {} if held is None else {"about": held.about, "pending": held.pending}
     evidence.figures[f"{ref}|result"] = Figure(Decimal(str(out)), target.strip(), "Conversion", **identity)
+    missing = ("1 value is not accepted yet",) if held is not None and held.pending else ()
+    if missing:  # the answer says so, as for a sum of it
+        evidence.incomplete[ref] = (ask.dump(shown), missing)
     return {"ref": ref, "operation": "convert", "from": {"quantity": quantity(float(number)), "unit": unit},
             "result": shown, "unit": target.strip(),
-            **({"missing": ["the value is not accepted yet"]} if held is not None and held.pending else {})}
+            **({"missing": list(missing)} if missing else {})}
 
 
 def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:

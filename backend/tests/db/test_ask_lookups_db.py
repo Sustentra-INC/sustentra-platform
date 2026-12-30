@@ -104,6 +104,12 @@ def test_a_quantity_from_the_question_or_a_lookup_converts_and_no_other(wired: F
     assert '"result":4306.7,"unit":"MMBtu"' in text and '"result":75500,"unit":"kWh"' in text
 
 
+def test_converting_a_value_not_accepted_says_so(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    given = figure("TacElecFeb", "activity_quantity", "Tacoma Works", "", "counted, not accepted")
+    text = seen(wired, monkeypatch, DOCS, ("calculate", {"operation": "convert", "values": given + ";kWh"}))
+    assert '"result":10000' in text and "1 value is not accepted yet" in text
+
+
 def test_a_conversion_of_a_typed_number_or_across_kinds_is_refused(wired: FakeStore,
                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     text = seen(wired, monkeypatch, ("calculate", {"operation": "convert", "values": "999 therm;MMBtu"}),
