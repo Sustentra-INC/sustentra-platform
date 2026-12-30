@@ -62,6 +62,7 @@ from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
 from backend.app.services import engagement_service, kept_totals, request_service, workpaper_item_service
+from backend.app.services.document_processing_service import stored_file
 from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
@@ -232,7 +233,8 @@ def _guard_writable(db: AsyncSession, loaded: Loaded, user: CurrentUser) -> "add
     return place
 
 
-def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: frozenset[Any] = frozenset()) -> Loaded:
+def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: frozenset[Any] = frozenset(), *,
+          may_read_file: bool = True) -> Loaded:
     document = require_visible(documents_api.current_upload_service().get_document(document_id), user, "Document not found.")
     if str(document.get("engagement_id")) != str(engagement_id):
         raise HTTPException(status_code=404, detail="Document not found.")
@@ -245,7 +247,9 @@ def _load(engagement_id: str, document_id: str, user: CurrentUser, reference: fr
     items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     decisions = reviews_for_latest_type(results, visible(reviews_api.current_service().list_by_document(document_id), user))
     loaded = Loaded(document, results, items, decisions, reference)
-    loaded.totals = kept_totals.notes_of(document, latest)
+    loaded.totals = kept_totals.notes_of(document, latest, (lambda: stored_file(
+        documents_api.current_upload_service().storage_service, document, str(document.get("org_id"))))
+        if may_read_file else None)
     return loaded
 
 
@@ -950,7 +954,8 @@ def _take_back(loaded: Loaded, which: Callable[[list[dt.Accept]], list[dt.Accept
 
 
 def _reload(loaded: Loaded, engagement: dict[str, Any], payload: dict[str, Any], user: CurrentUser) -> Loaded:
-    again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference)
+    again = _load(str(loaded.document["engagement_id"]), str(loaded.document["document_id"]), user, loaded.reference,
+                  may_read_file=False)  # on the event loop: never a file read
     again.user = user
     return _place_in_tree(engagement, again, payload)
 
