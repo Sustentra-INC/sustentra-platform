@@ -53,6 +53,13 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `calculation_line_decisions` | object | only when decisions exist: `{lines_with_decisions, not_applied, orphaned...}` |
 | `reported_sources`, `reported_only` | objects | |
 
+### Which reported figure is compared (29 Dec)
+
+- A category total the Verification row takes by hand (`stationary_combustion_total`, `mobile_combustion_total`, `fugitive_total`, `purchased_electricity_total`, `purchased_steam_total`, `purchased_heating_total` in `settings.recalculation.reported`) wins over a summary document's accepted figure.
+- Every other key of `reported`, and `reported_units`, has no screen. An accepted figure for this period replaces the saved value and unit (`used: "document"`, `manual` the saved value, `differs` whether they differ). The saved ones are used only while there is no such figure.
+- Two accepted figures that disagree feed nothing for such a key, the saved value included (`conflict`, `used: null`).
+- Nothing stored is changed.
+
 ### Recomputed figures wait for Methodology review
 
 Claire's rulings Q2 and Q5 (16 Dec). A recomputed figure that depends on a Methodology review choice is served only once a reviewer **accepted** that choice; a company value never fills in for it.

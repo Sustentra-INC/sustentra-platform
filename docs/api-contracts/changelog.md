@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-29: An accepted reported figure wins over a value saved in the removed inputs box
+
+No migration, no new route, field or wording. **A "Reported" figure or unit can change**, and with it that row's difference and status. No recalculated figure changes.
+
+- `settings.recalculation.reported` values with no screen (scope totals, per-gas rows, biogenic CO2) and `reported_units` no longer outrank an accepted summary-document figure. See `verification.md`, "Which reported figure is compared".
+- Category totals typed on their Verification row still win.
+- The calculation rules version is raised (`2026-12-29-accepted-over-old`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
 ## 2026-12-29: Undo accept on a Methodology box (PRO-159)
 
 No migration, no AI call, no calculation change.

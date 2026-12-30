@@ -939,7 +939,7 @@ class EngagementRecalculationService:
         self._suggested_facilities = {}
         reads = self._reads(engagement_id, can_see)  # one bulk read serves the figures and the records
         # The company's own reported figures, read from its summary documents and accepted by a reviewer, join the
-        # Reported side beside any figure typed in (which always wins). They are claims: nothing below the
+        # Reported side; reported_totals.overlay says which wins over a saved figure. They are claims: nothing below the
         # comparison (the recalculated side, the evidence that counts) reads them.
         try:
             figures = self._document_figures(engagement_id, can_see, decisions, reads)
