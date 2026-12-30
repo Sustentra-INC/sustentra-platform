@@ -464,13 +464,13 @@ describe("a GWP set with no stated horizon and a use note", () => {
     return d;
   };
 
-  it("shows the set, a missing horizon as 'Not stated' and the use note", async () => {
+  it("shows the set and a missing horizon as 'Not stated', with no 'Applies to' note", async () => {
     await open(vi.fn(), gwpFixture());
     const gwp = row("GWP");
     expect(within(gwp).getByText("AR5 (IPCC Fifth Assessment)")).toBeTruthy();
     expect(within(gwp).getByText("Not stated")).toBeTruthy();
     expect(gwp.textContent).not.toMatch(/100-year|assumed/);
-    expect(gwp.textContent).toContain("embed AR5 values");
+    expect(gwp.textContent).not.toContain("embed AR5 values");
   });
 
   it("offers Not stated as a horizon and sends the use note with the edit", async () => {

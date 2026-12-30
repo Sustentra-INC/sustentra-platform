@@ -87,6 +87,8 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     items_with_added,
     resolve_decisions,
     resolve_fuel_name,
+    FACILITY_LINES_DISAGREE,
+    NAME_FIELDS,
     place_on_facility,
     resolve_setup_facility,
     set_aside_reason,
@@ -108,6 +110,7 @@ PLACEMENT_SOURCES = ("stationary_combustion", "mobile_combustion", "purchased_el
 # Why a record is on no line, and what to do about it (the Results open item for its category). In a hint,
 # {it} / {them} / {its} follow the number of records.
 ROW_NAMES_OTHER_FACILITY = "row_names_other_facility"
+LINES_DISAGREE = "facility_lines_disagree"  # said in the words of ``facility_ambiguous``
 NOT_ON_A_LINE_WHY = {
     "not_on_a_line": "the document is not on a calculation line",
     "in_general": "the document is in Unassigned, which feeds no calculation",
@@ -118,6 +121,7 @@ NOT_ON_A_LINE_WHY = {
     "facility_not_in_setup": "its facility is not in Methodology review",
     "identifier_on_several_facilities": "the account or meter number is on more than one listed facility",
     "facility_ambiguous": "more than one listed facility matches the name or address",
+    LINES_DISAGREE: "more than one listed facility matches the name or address",
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
     "row_names_other_facility": "the whole document was placed on one facility, but the row names another",
 }
@@ -132,6 +136,7 @@ NOT_ON_A_LINE_HINT = {
     "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number is on "
                                         "more than one facility in Methodology review).",
     "facility_ambiguous": "Choose the facility in Supporting documents.",
+    LINES_DISAGREE: "Choose the facility in Supporting documents.",
     "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
     "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row names, "
                                 "in Supporting documents.",
@@ -1669,6 +1674,8 @@ class EngagementRecalculationService:
         found = place_on_facility(self._facilities, decisions, record.document_id, record, self._company)
         if found.row_names is not None:
             return ROW_NAMES_OTHER_FACILITY
+        if record.facility_lines_disagree:
+            return LINES_DISAGREE
         if found.ambiguous:
             return "identifier_on_several_facilities" if found.note else "facility_ambiguous"
         suggestion = self._suggested_facilities.get(record.document_id)
@@ -1677,6 +1684,8 @@ class EngagementRecalculationService:
         if (suggestion and not names_a_place and str(suggestion.get("facility_id") or "") in
                 {str(f.get("facilityId")) for f in self._facilities} and str(suggestion.get("quote") or "").strip()):
             return "facility_suggested_not_confirmed"
+        if not names_a_place and any(f.taken_out for n, f in record.fields.items() if n in NAME_FIELDS):
+            return "not_on_a_line"  # its facility line was deleted: there is no facility to add
         return "facility_not_in_setup"
 
     @staticmethod
@@ -2571,6 +2580,7 @@ class EngagementRecalculationService:
                                                 "setup_region": (setup or {}).get("gridRegion"),
                                                 "setup_address": (setup or {}).get("address")})
             entry["mwh"] += mwh
+            entry["lines_disagree"] = entry.get("lines_disagree", True) and record.facility_lines_disagree and not setup
             entry["sources"].add(picked)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": 1.0})
@@ -2615,7 +2625,9 @@ class EngagementRecalculationService:
                 continue
             if not region:
                 where = f" ({entry['address']})" if entry.get("address") else ""
-                if len(candidates) > 1:
+                if entry["lines_disagree"]:
+                    message = FACILITY_LINES_DISAGREE
+                elif len(candidates) > 1:
                     message = (f"Choose the eGRID subregion for {key}{where}: ZIP {zip_code} is served by "
                                f"{' or '.join(candidates)}. Choose by the facility's electric utility.")
                 else:

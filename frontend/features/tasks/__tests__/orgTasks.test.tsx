@@ -78,6 +78,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Org admin > Tasks", () => {
+  it("has no subtitle under its title", () => {
+    render(<OrgTasks orgId="o1" slug="acme" />);
+    expect(screen.getByRole("heading", { name: "Tasks" }).parentElement?.textContent).toBe("Tasks");
+  });
+
   it("lists every task with who, engagement, due date and status", async () => {
     render(<OrgTasks orgId="o1" slug="acme" />);
     expect(await screen.findByRole("link", { name: "Review Rechnung März 電気.pdf" })).toHaveAttribute("href", "/?view=review&doc=D1&e=E1");
