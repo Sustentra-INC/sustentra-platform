@@ -91,10 +91,10 @@ Setting on: `{"sent": true, "result": "queued", "note": null}`; the email leaves
 
 ## The due-date hand-over
 
-`POST /sync` (call it when an auditor opens Inquiry). The reader process also runs the same function every hour, and once when it starts, on deployments where the reader is active (`S1_STORE` Postgres). For each sent line that is due (`due` <= today, **UTC**) and has a gap, one draft request `ASK-INQ-<line id>` is made, once: type `missing_document`, title `<document>, <missing>`, "Please send the <document> for <facility>, <missing>.", `source.origin: "inquiry"`, `source.inquiryLineId`, the line's contact in `client_contacts`, no assignee, raised in the name of whoever sent the line. It sends and emails nothing.
+`POST /sync` (call it when an auditor opens Inquiry). The reader process also runs the same function every hour, and once when it starts, on deployments where the reader is active (`S1_STORE` Postgres). For each sent line whose `due` date **has ended** (in the westernmost US time zone, UTC-11: a line due 5 January counts from 11:00 UTC on 6 January; engagements have no time zone of their own) and that has a gap, one draft request `ASK-INQ-<line id>` is made, once: type `missing_document`, title `<document>, <missing>`, "Please send the <document> for <facility>, <missing>.", `source.origin: "inquiry"`, `source.inquiryLineId`, the line's contact in `client_contacts`, no assignee, raised in the name of whoever sent the line. It sends and emails nothing.
 
 - A Done line gets no draft. An unsent draft **nobody has edited** is taken back when the documents arrive (kept, in no list; `requestId` reads null), comes back if they stop covering the line, and its text follows what is still missing. An edited draft is left alone.
-- Mark complete takes back an unsent draft, edited or not.
+- Mark complete takes back an unsent draft nobody has edited; an edited one stays in Requests.
 - A sent request is not changed by the hand-over.
 
 ## The client's side

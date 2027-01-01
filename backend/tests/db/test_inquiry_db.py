@@ -70,12 +70,13 @@ def stores() -> Iterator[None]:
     engine.dispose()
 
 
-def add_bill(engagement_id: str, start: str, end: str, *, accepted: bool, quantity: float = 100) -> str:
+def add_bill(engagement_id: str, start: str, end: str, *, accepted: bool, quantity: float = 100,
+             plant: str = "Kansas City Plant") -> str:
     """A gas bill at Kansas City as the pipeline stores one; ``accepted``: a person accepted its values."""
 
     document_id = f"DOC-{uuid.uuid4().hex[:10]}"
     items, decisions = [], []
-    for name, (value, unit) in _gas(quantity, start, end).items():
+    for name, (value, unit) in _gas(quantity, start, end, plant=plant).items():
         item = {"candidate_id": f"{document_id}:1:{name}", "field_name": name, "normalized_value": value, "unit": unit,
                 "source_reference": {"document_id": document_id, "page_number": 1}}
         items.append(item)

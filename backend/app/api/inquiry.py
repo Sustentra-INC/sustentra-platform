@@ -311,7 +311,7 @@ async def _mark(db: AsyncSession, engagement_id: str, line_id: str, user: Curren
     if complete:
         row = await inquiry.update(db, engagement["id"], line_id, {
             "completed_by": user.id, "completed_by_initials": _initials(engagement, user)}, ("completed_at",))
-        await inquiry_handover.take_back(db, engagement["id"], row, even_if_edited=True)
+        await inquiry_handover.take_back(db, engagement["id"], row)
     else:
         row = await inquiry.unmark(db, engagement["id"], line_id, user.id, _initials(engagement, user))
     return {"line": await _view(db, engagement, user, row)}
