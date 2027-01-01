@@ -725,7 +725,11 @@ def _accepted_by_values(state: dict[str, Any], loaded: Loaded) -> tuple[list[dic
         return None
     record, names = _current(state, loaded)
     now = rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2)
-    if (names or _by_id(record) != _by_id(now)  # the boxes hold something the values do not
+    held = record
+    if rec.same_day_both_ways(record, now):  # PRO-176: saved as a one-day period, read as a date: the same value
+        held = {**record, **{k: now[k] for k in ("date_kind", "period_start", "period_end", "date",
+                                                  "period_location", "date_location")}}
+    if (names or _by_id(held) != _by_id(now)  # the boxes hold something the values do not
             or rec.missing_fields(loaded.as_shown(record), loaded.canonical)):
         return None
     planner = loaded.user
@@ -843,6 +847,10 @@ async def unaccepted_edit(db: AsyncSession, engagement: dict[str, Any], document
     return bool(rec.differences(now, _current(state, loaded)[0]))
 
 
+def _one_date(loaded: Loaded) -> bool:
+    return rec.one_printed_date(loaded.canonical, loaded.shown_items, loaded.decisions) is not None
+
+
 def _own_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser,
                  decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The decisions Accept writes: for each value of the record the read has a field for, ``accepted`` when it is what
@@ -856,7 +864,8 @@ def _own_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser,
     numbers = added.added_record_numbers(merged)
     entries: list[dict[str, Any]] = []
     fuel = _fuel_value(loaded, record)
-    values = rec.decision_values(loaded.canonical, record, fuel)
+    one_date = _one_date(loaded)
+    values = rec.decision_values(loaded.canonical, record, fuel, one_date)
     present = {name for name, _value, _unit, _place in values}
     entries += _removed_entries(loaded, present, merged, decisions, user)
     for field_name, value, unit, place in values:
@@ -912,9 +921,11 @@ def _total_entries(loaded: Loaded, record: dict[str, Any], user: CurrentUser, ac
         raise _refuse(409, "candidate_unusable")
     now = rec.derived(loaded.canonical, loaded.shown_items, loaded.decisions, loaded.level2)
     fuel = rec.standing_fuel(loaded.canonical, loaded.shown_items, loaded.decisions)
-    found = {name: (value, unit) for name, value, unit, _place in rec.decision_values(loaded.canonical, now, fuel)}
+    one_date = _one_date(loaded)
+    found = {name: (value, unit)
+             for name, value, unit, _place in rec.decision_values(loaded.canonical, now, fuel, one_date)}
     entries: list[dict[str, Any]] = []
-    for name, value, unit, place in rec.decision_values(loaded.canonical, record, _fuel_value(loaded, record)):
+    for name, value, unit, place in rec.decision_values(loaded.canonical, record, _fuel_value(loaded, record), one_date):
         if not added._field_on_type(loaded.items, loaded.canonical, name):
             continue
         stored = added._checked_value(value, added._value_type(loaded.canonical, name), name)
@@ -1035,7 +1046,8 @@ def _left_out(loaded: Loaded, record: dict[str, Any]) -> dict[str, list[Any]]:
     """What the read has for the record and the record does not hold: no value to review while its Accept stands. Kept on
     the Accept's first decision, as a record can have no quantity (a distance alone)."""
 
-    present = {name for name, *_ in rec.decision_values(loaded.canonical, record, _fuel_value(loaded, record))}
+    present = {name for name, *_ in rec.decision_values(loaded.canonical, record, _fuel_value(loaded, record),
+                                                        _one_date(loaded))}
     out: dict[str, list[Any]] = {}
     for item in loaded.record_items:
         if item.get("field_name") in {*rec.record_fields(loaded.canonical), BASIS_FIELD} - present:

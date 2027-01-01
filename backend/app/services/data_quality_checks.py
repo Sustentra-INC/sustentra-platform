@@ -6,7 +6,9 @@ reporting year. Each check here is a signal for the reviewer, never a conclusion
 the documents and says what to look at. The numbers are unchanged by it.
 
 - Q-001 Calendar-year completeness: per facility and source, the reporting-period months
-  no bill covers (``missing_month``), or days not covered (``incomplete_year``).
+  no bill covers (``missing_month``), or days not covered (``incomplete_year``). Where a facility has two supplies
+  billing side by side (by account, else supplier), each is also checked for a month missing between its own first
+  and last bill.
 - Q-003 Duplicate evidence: records in different documents with the same facility,
   source, dates and amounts (``duplicate_counting_risk``); a whole document repeated
   under another name (``same_document_reuploaded_with_different_file_name``); one statement
@@ -41,7 +43,7 @@ import hashlib
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
-from backend.app.services.facility_identifiers import same_number
+from backend.app.services.facility_identifiers import normalise, same_number
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -95,6 +97,7 @@ class EvidenceRecord:
     # record then has. What the period checks (missing months, outside or across the period, no period) read; the
     # duplicate and overlap checks compare what the documents say.
     corrected: tuple[date | None, date | None] | None = None
+    supplier: str | None = None  # the supplier the document names
 
 
 def _as_corrected(record: EvidenceRecord) -> EvidenceRecord:
@@ -205,6 +208,110 @@ def _finding(check: str, trigger: str, severity: str, records: list[EvidenceReco
 # =========================================================================================
 # Q-001 calendar-year completeness
 # =========================================================================================
+# The sources a supplier bills for period after period. A vehicle fuel card or a refrigerant service has no bill for
+# every month, so its accounts are not checked one by one.
+_BILLED_BY_ACCOUNT = ("stationary_combustion", "purchased_electricity", "purchased_steam", "purchased_heating",
+                      "purchased_cooling")
+_COMPANY_WORDS = frozenset({"co", "company", "corp", "corporation", "inc", "incorporated", "llc", "llp", "lp", "ltd",
+                            "limited", "the"})
+PARALLEL_BILLS = 2  # one pair of overlapping bills is a change of supplier; two are two supplies side by side
+
+
+def _supplier_name(record: EvidenceRecord) -> str:
+    words = re.findall(r"[a-z0-9]+", (record.supplier or "").casefold().replace(".", ""))
+    return " ".join(w for w in words if w not in _COMPANY_WORDS)
+
+
+def _supplies(records: list[EvidenceRecord]) -> list[list[EvidenceRecord]]:
+    """The records of one facility and source by account, or by supplier where no bill of that supplier gives one.
+    A record that names neither belongs to none."""
+
+    accounts: dict[str, list[EvidenceRecord]] = defaultdict(list)
+    for record in records:
+        if record.account:
+            accounts[normalise(record.account)].append(record)
+    names: dict[str, list[EvidenceRecord]] = defaultdict(list)
+    with_account = {_supplier_name(r): found for found in accounts.values() for r in found}
+    for record in records:
+        name = _supplier_name(record)
+        if record.account or not name:
+            continue
+        # its supplier has one account here: a bill of it whose account was not read
+        own = [found for found in accounts.values() if any(_supplier_name(r) == name for r in found)]
+        if len(own) == 1:
+            own[0].append(record)
+        elif name not in with_account:
+            names[name].append(record)
+    return [*accounts.values(), *names.values()]
+
+
+def _covering(records: list[EvidenceRecord], period: tuple[date, date]) -> list[tuple[date, date]]:
+    """The days the records with a quantity that counts cover, short gaps between bills included."""
+
+    counted = [_span(_as_corrected(r)) for r in records if not r.rejected and any(a is not None for a in r.amounts)]
+    merged: list[tuple[date, date]] = []
+    for a, b in sorted(s for s in counted if s is not None):
+        if b < period[0] or a > period[1]:
+            continue
+        a, b = max(a, period[0]), min(b, period[1])
+        if merged and (a - merged[-1][1]).days <= GAP_TOLERANCE_DAYS + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _side_by_side(one: list[EvidenceRecord], other: list[EvidenceRecord]) -> bool:
+    theirs = [s for r in other if (s := _span(_as_corrected(r))) is not None]
+    return sum(1 for r in one if (s := _span(_as_corrected(r))) is not None
+               and any(_overlap_days(s, t) >= OVERLAP_MIN_DAYS for t in theirs)) >= PARALLEL_BILLS
+
+
+def _hidden_gaps(records: list[EvidenceRecord], period: tuple[date, date],
+                 reported: list[str]) -> list[dict[str, Any]]:
+    """Q-001 for one supply of several at a facility: a month between its first and last bill that it has no bill
+    for, while another supply billing beside it does. Bills of a supply that never runs beside it (the supplier
+    before or after, the same one spelled another way) and bills that name none cover the month."""
+
+    supplies = _supplies(records)
+    if len(supplies) < 2 or records[0].category not in _BILLED_BY_ACCOUNT or records[0].facility == "Facility not known":
+        return []
+    out: list[dict[str, Any]] = []
+    total_days = (period[1] - period[0]).days + 1
+    for own in supplies:
+        beside = {id(r) for other in supplies if other is not own and _side_by_side(own, other) for r in other}
+        spans = _covering(own, period)
+        if not beside or not spans:
+            continue
+        covered = _covering([r for r in records if id(r) not in beside], period)
+        missing: list[tuple[date, date]] = []
+        month_start = date(spans[0][0].year, spans[0][0].month, 1)
+        while month_start <= spans[-1][1]:
+            next_month = date(month_start.year + month_start.month // 12, month_start.month % 12 + 1, 1)
+            span = (month_start, next_month - timedelta(days=1))
+            if (spans[0][0] < span[0] and span[1] < spans[-1][1] and _month(month_start) not in reported
+                    and not any(_overlap_days(span, c) for c in covered)):
+                missing.append(span)
+            month_start = next_month
+        if not missing:
+            continue
+        months = [_month(a) for a, _ in missing]
+        coverage = round(100 * (total_days - sum((b - a).days + 1 for a, b in missing)) / total_days, 1)
+        out.append(_missing_months(own, months, coverage))
+    return out
+
+
+def _missing_months(records: list[EvidenceRecord], missing: list[str], coverage: float) -> dict[str, Any]:
+    message = (f"{_source_name(records[0])}: no bill covers {', '.join(missing)} "
+               f"({coverage}% of the reporting period is covered). Request the missing bills, "
+               "or record why there was no use.")
+    years = {m[-4:] for m in missing}
+    shown = [m[:-5] for m in missing] if len(years) == 1 else missing
+    return _finding("Q-001", "missing_month", "warning", records, message, name_documents=False,
+                    summary=", ".join(shown[:4]) + (f" +{len(shown) - 4}" if len(shown) > 4 else ""),
+                    missing_months=missing, coverage_percent=coverage)
+
+
 def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                   period: tuple[date, date]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -231,6 +338,7 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
             merged[-1][1] = period[1]
         covered = sum((b - a).days + 1 for a, b in merged)
         if covered >= total_days:
+            out += _hidden_gaps(records, period, [])
             continue
         missing_months: list[str] = []
         month_start = date(period[0].year, period[0].month, 1)
@@ -242,15 +350,9 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
             month_start = next_month
         coverage = round(100 * covered / total_days, 1)
         name = _source_name(records[0])
+        out += _hidden_gaps(records, period, missing_months)
         if missing_months:
-            message = (f"{name}: no bill covers {', '.join(missing_months)} "
-                       f"({coverage}% of the reporting period is covered). Request the missing bills, "
-                       "or record why there was no use.")
-            years = {m[-4:] for m in missing_months}
-            shown = [m[:-5] for m in missing_months] if len(years) == 1 else missing_months
-            out.append(_finding("Q-001", "missing_month", "warning", records, message, name_documents=False,
-                                summary=", ".join(shown[:4]) + (f" +{len(shown) - 4}" if len(shown) > 4 else ""),
-                                missing_months=missing_months, coverage_percent=coverage))
+            out.append(_missing_months(records, missing_months, coverage))
         else:
             uncovered = [(period[0], merged[0][0] - timedelta(days=1))] if merged[0][0] > period[0] else []
             uncovered += [(prev[1] + timedelta(days=1), nxt[0] - timedelta(days=1))

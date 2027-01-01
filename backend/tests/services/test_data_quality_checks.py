@@ -439,3 +439,55 @@ def test_which_meter_number_is_clearly_read(item: dict, decision: dict | None, c
 
     field = reviewed_field({"field_name": "meter_number", **item}, Resolution(decision=decision))
     assert _clear_meter_number(SimpleNamespace(fields={"meter_number": field})) == clear  # type: ignore[arg-type]
+
+
+# PRO-180: the trigger is what tells a record that crosses the edge from one wholly outside it
+def test_only_a_record_across_the_edge_gets_the_crossing_trigger() -> None:
+    dated = _dated("2024-11-05")
+    across = bill("B", "2024-12-15", "2025-01-14")
+    found = {f["record_refs"][0]["document_id"]: f["trigger"] for f in run_checks([dated, across], YEAR)
+             if f["check"] == "Q-005"}
+    assert found == {dated.document_id: "outside_period", "B": "cross_year_counted_in_full"}
+
+
+# PRO-192: one supplier's bill does not cover another's missing month
+def _months(document: str, months: list[int], account: str | None, supplier: str | None, **kwargs) -> list[EvidenceRecord]:
+    return [replace(r, supplier=supplier) for r in monthly(document, months, account=account, **kwargs)]
+
+
+def _missing(records: list[EvidenceRecord]) -> list[tuple[str, list[str]]]:
+    return [(f["record_refs"][0]["document_id"], f["detail"]["missing_months"])
+            for f in run_checks(records, YEAR) if f["trigger"] == "missing_month"]
+
+
+ALL = list(range(1, 13))
+NO_MARCH = [m for m in ALL if m != 3]
+
+
+def test_a_second_supply_beside_it_does_not_hide_a_missing_month() -> None:
+    records = _months("NORTH", NO_MARCH, "11-22", "Northwind Power") + _months("BAY", ALL, "99-88", "Bay Light Co")
+    assert _missing(records) == [("NORTH", ["Mar 2025"])]
+    no_account = _months("NORTH", NO_MARCH, None, "Northwind Power") + _months("BAY", ALL, None, "Bay Light")
+    assert _missing(no_account) == [("NORTH", ["Mar 2025"])]
+
+
+@pytest.mark.parametrize("records", [
+    # a change of supplier mid-year
+    _months("OLD", ALL[:6], "11-22", "Northwind Power") + _months("NEW", ALL[6:], "99-88", "Bay Light"),
+    # one supplier spelled two ways, with and without its account
+    _months("A", NO_MARCH, None, "Northwind Power, Inc.") + _months("B", [3], None, "Northwind Power"),
+    _months("A", NO_MARCH, None, "Northwind Power") + _months("B", [3], None, "NORTHWND PWR"),
+    _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", [3], "1122", "North Wind Energy"),
+    # a bill that names no supplier or account covers its month
+    _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", ALL, "99-88", "Bay Light")[:2]
+    + _months("C", [3], None, None),
+    # a second supplier that billed only part of the year
+    _months("A", ALL, "11-22", "Northwind") + _months("B", [4, 5, 6], "99-88", "Bay Light"),
+])
+def test_no_false_missing_month_for_a_supplier(records: list[EvidenceRecord]) -> None:
+    assert _missing(records) == []
+
+
+def test_a_month_nobody_covers_is_said_once() -> None:
+    records = _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", NO_MARCH, "99-88", "Bay Light")
+    assert [m for _, m in _missing(records)] == [["Mar 2025"]]
