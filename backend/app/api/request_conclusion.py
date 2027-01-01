@@ -25,9 +25,9 @@ from backend.app.services import request_service as rs
 router = APIRouter(prefix="/v1", tags=["requests"])
 
 
-def _no_nul(value: str) -> str:
-    if "\x00" in value:  # Postgres cannot store it
-        raise ValueError("must not contain a NUL character")
+def _seen(value: str) -> str:
+    if not conclusions.has_visible_text(value):
+        raise ValueError("must not be empty")
     return value
 
 
@@ -38,11 +38,12 @@ class ConcludeBody(BaseModel):
     corrected: StrictBool | None = None
     material: StrictBool | None = None
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=conclusions.MAX_REASON),
-                      AfterValidator(_no_nul)]
+                      AfterValidator(_seen)]
     reasonDraftedByAi: StrictBool = False
 
 
-@router.post("/engagements/{engagement_id}/requests/{ask_id}/conclude", response_model=dict[str, Any])
+@router.post("/engagements/{engagement_id}/requests/{ask_id}/conclude", response_model=dict[str, Any],
+             dependencies=[Depends(requests_api.refuse_unstorable_text)])
 async def conclude_request(
     ask_id: str,
     body: ConcludeBody,

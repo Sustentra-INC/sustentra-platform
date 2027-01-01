@@ -8,7 +8,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
+from backend.app.api.request_conclusion import ConcludeBody
+from backend.app.api.request_list import ReminderBody
+from backend.app.api.requests import RequestResolve, RequestSend
 from backend.app.services import request_conclusion as rc
 from backend.app.services import request_service as rs
 
@@ -98,3 +102,35 @@ def test_an_old_closed_request_has_no_result() -> None:
     old = rs.resolve(sent(), None, "Uploaded", ACTOR, AT)
     assert "conclusion" not in old and rc.public(old) is None
     assert rc.public({**old, "conclusion": {"result": "something_else"}}) is None
+
+
+INVISIBLE = ["\u200b", "\u200b\u200d\ufeff", "\u2060 \u00a0", "\u3164\u2800", "\u202e", "\ufe0f", "\x07"]
+
+
+@pytest.mark.parametrize("reason", INVISIBLE)
+def test_a_reason_of_invisible_characters_is_empty(reason: str) -> None:
+    with pytest.raises(rs.RequestInvalid, match="reason_required"):
+        close(sent(), reason=reason)
+    with pytest.raises(ValidationError):
+        ConcludeBody(outcome="no_issue", reason=reason)
+    assert RequestResolve(note=reason).note is None
+
+
+@pytest.mark.parametrize("reason", ["ok", "\U0001f44d", "\U0001f469\u200d\U0001f4bb", "3", "?", "\u6771"])
+def test_anything_a_person_can_see_is_a_reason(reason: str) -> None:
+    assert ConcludeBody(outcome="no_issue", reason=reason).reason == reason
+    assert RequestResolve(note=reason).note == reason
+
+
+@pytest.mark.parametrize("days", [True, False, 1.0, 3.0, "3", 2])
+def test_the_reminder_takes_whole_numbers_only(days: Any) -> None:
+    with pytest.raises(ValidationError):
+        ReminderBody(days=days)
+    with pytest.raises(ValidationError):
+        RequestSend(askIds=["A"], reminderDays=days)
+
+
+def test_the_reminder_choices() -> None:
+    for days in (1, 3, 7, None):
+        assert ReminderBody(days=days).days == days and RequestSend(askIds=["A"], reminderDays=days).reminderDays == days
+    assert RequestSend(askIds=["A"]).reminderDays == 3

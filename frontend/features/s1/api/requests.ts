@@ -281,7 +281,7 @@ const SEND_CODE_TEXT: Record<string, string> = {
 };
 
 /** 429 too_many_emails: the hourly budget of typed messages. `Retry-After` is in seconds. */
-function tooManyEmails(retryAfter: number | null): string {
+export function tooManyEmails(retryAfter: number | null): string {
   const lead = "You have sent a lot of messages to clients in the last hour.";
   if (!retryAfter) return `${lead} Try again later.`;
   const minutes = Math.max(1, Math.ceil(retryAfter / 60));

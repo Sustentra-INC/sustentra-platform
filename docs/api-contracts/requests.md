@@ -187,6 +187,8 @@ The server half of the Requests sheet of 29 Dec. The four statuses, `/resolve`, 
 
 Every request of the engagement, flat, with its tab. Who: readers (an archived engagement too). Errors: `404`.
 
+- Query `tz` (optional): the viewer's IANA time zone, for example `America/Chicago`. **The screen sends it on every read** (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Missing or unknown: UTC, never an error.
+
 ```json
 {
   "items": [
@@ -232,14 +234,14 @@ Every request of the engagement, flat, with its tab. Who: readers (an archived e
 
 The auditor's own reminder, stored on the request as `reminder: {days, setAt, setBy}`. Choices: `1` (1 day), `3` (3 days, default), `7` (1 week), `null` (Off).
 
-- `followUpOn` = the later of our last message (the send, a team reply or chaser, a reopen) and the day the reminder was set, plus `days` calendar days. Dates are UTC.
+- `followUpOn` = the later of our last message (the send, a team reply or chaser, a reopen) and the day the reminder was set, plus `days` calendar days. **Days are the viewer's own** (`tz`): sent at 20:32 on 31 Dec in Chicago with 3 days, it is due 3 Jan and turns due at that person's midnight, although it was already 1 Jan in UTC. A clock change does not move the date. `followUpOn` is a plain date (`YYYY-MM-DD`) in that zone: show it as written, do not convert it. Two viewers in different zones can see dates a day apart.
 - `followUpDue` is true on that day and after. It is worked out on each read; nobody is emailed or notified.
 - `null` when off, when the client wrote last, when the request is not open, and on requests sent before reminders existed.
 - `POST .../requests/send` takes `reminderDays` (`1`, `3`, `7` or `null`; **3 when left out**) for every request of the send.
 
 ### PUT /api/v1/engagements/{engagement_id}/requests/{ask_id}/reminder
 
-- Who: writers. Body: `{ "days": 1 | 3 | 7 | null }` (required). Response `200`: the request. Setting it counts from today again.
+- Who: writers. Body: `{ "days": 1 | 3 | 7 | null }` (required; `true` and `1.0` are `422`, as is `reminderDays` on send). Response `200`: the request. Setting it counts from today again.
 - Errors: `404`, `409 request_not_open` (a draft, closed or withdrawn), `409` sentence (archived), `422` validation array, `422` sentence (request too large).
 - No audit event and no history entry: `reminder.setBy` and `setAt` say who and when.
 
@@ -247,7 +249,7 @@ The auditor's own reminder, stored on the request as `reminder: {days, setAt, se
 
 Closes a sent request with its conclusion. The server works out the result.
 
-- Who: writers. Body (unknown fields `422`): `{ "outcome", "corrected"?, "material"?, "reason", "reasonDraftedByAi"? }`. `reason` is required, 1-2000 characters after trimming. The booleans must be real booleans.
+- Who: writers. Body (unknown fields `422`): `{ "outcome", "corrected"?, "material"?, "reason", "reasonDraftedByAi"? }`. `reason` is required, 1-2000 characters after trimming, with something a person can see (only zero-width or other invisible characters counts as empty). Text that cannot be stored (half an emoji, a NUL) is `422` with a validation array that does not repeat it, here and on `/resolve`; a `/resolve` note with nothing visible is stored as `null`. The booleans must be real booleans.
 
 | How did it end? (`outcome`) | Did the client correct it? (`corrected`) | Is it above materiality? (`material`) | `result` | `label` | `printsAs` (export) | Findings |
 |---|---|---|---|---|---|---|

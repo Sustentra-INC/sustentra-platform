@@ -51,3 +51,10 @@ export const SHOW_CLIENT_PORTAL: boolean = false;
  * are approved. These buttons send real email.
  */
 export const SHOW_CLIENT_ACCESS: boolean = false;
+
+/**
+ * SHOW_NEW_REQUESTS: the Requests page of Claire's sheet of 29 Dec (requests-page/): the list in three tabs and the open
+ * request beside it, with its conclusion card. Off until it is checked on staging; off changes nothing, and the demo
+ * always keeps today's screen.
+ */
+export const SHOW_NEW_REQUESTS: boolean = false;

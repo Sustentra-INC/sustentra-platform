@@ -7,19 +7,26 @@ Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from backend.app.core import db
+from backend.app.services.sessions import SESSION_COOKIE
 from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` and `seeded` are autouse fixtures
+    APP_URL,
     BASE,
     DANA,
     MAILS,
+    ORIGIN,
     PORTAL,
+    _app,
     all_asks,
     audit_count,
     clear_mail,
     engagement_with_contacts,
+    httpx,
     invited_client,
     portal_requests,
     pytestmark,
@@ -169,3 +176,35 @@ def test_the_clients_portal_holds_none_of_the_teams_facts() -> None:
         assert answer.status_code == 200, answer.text
         for word in ("SECRET-REASON", "conclusion", "misstatement", "reminder", "assignee", "followUp"):
             assert word.lower() not in answer.text.lower(), word
+
+
+def raw(engagement: str, ask_id: str, action: str, body: str) -> Any:
+    return asyncio.run(_raw(url(engagement, ask_id, action), body))
+
+
+async def _raw(path: str, body: str) -> Any:
+    engine = db.create_engine(APP_URL or "", pool_size=2, max_overflow=0)
+    try:
+        transport = httpx.ASGITransport(app=_app(engine), raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+            return await client.post(path, content=body, cookies={SESSION_COOKIE: "a_member"},
+                                     headers={"Origin": ORIGIN, "content-type": "application/json"})
+    finally:
+        await engine.dispose()
+
+
+def test_half_an_emoji_is_refused_and_the_zone_is_optional() -> None:
+    engagement, _ids = engagement_with_contacts()
+    raise_draft(engagement, "ASK-1")
+    send(engagement, "ASK-1")
+    for action, body in (("conclude", r'{"outcome":"no_issue","reason":"a\ud83d"}'),
+                         ("conclude", r'{"outcome":"\ud83d","reason":"a"}'),
+                         ("conclude", r'{"outcome":"no_issue","reason":"a\u0000"}'),
+                         ("resolve", r'{"note":"a\ud83d"}'), ("resolve", r'{"link":"\ude00"}')):
+        got = raw(engagement, "ASK-1", action, body)
+        assert got.status_code == 422 and got.json()["detail"][0]["type"] == "string_unicode", (action, body, got.text)
+    assert one(engagement, "ASK-1")["state"] == "requested"
+    for tz in ("America/Chicago", "Nowhere/At_All", ""):
+        got = req("GET", f"{BASE}/{engagement}/requests/list?tz={tz}", "a_member")
+        assert got.status_code == 200 and got.json()["items"][0]["followUpOn"]
+    assert raw(engagement, "ASK-1", "resolve", r'{"note":"\ud83d\ude00"}').status_code == 200  # a whole one is fine

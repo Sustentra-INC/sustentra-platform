@@ -74,6 +74,7 @@ import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
 import { AFTER_LEAVING, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
 import { TypedGuard } from "../document-panel/leave";
+import { neighbourOf, type ListedDocument } from "../document-panel/order";
 import { recordMessage } from "../document-panel/recordClient";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import { linesOfDocuments, type DocumentLine } from "../document-panel/lines";
@@ -89,7 +90,7 @@ import { GlossaryPage } from "../components/GlossaryPage";
 import { uploadProblemTitle } from "../constants/uploads";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { inScopeFieldPlaceholders } from "../fixtures/scope/inScopeFields";
-import type { EngagementConfig, InScopeField, RecalculationSettings } from "../types";
+import type { EngagementConfig, FacilityOption, InScopeField, RecalculationSettings } from "../types";
 import type { Ask } from "../types/requests";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
@@ -121,7 +122,7 @@ import {
 } from "../api/engagements";
 import { useBackendRequestsStore } from "../requests/backendRequestsStore";
 import { useRequestsStore, type AskDraft, type AttachedFiles } from "../requests/requestsStore";
-import { createRequestWithFiles, requestActionMessage, requestBodyFromDraft, RequestActionError } from "../api/requests";
+import { createRequestWithFiles, loadAsks, requestActionMessage, requestBodyFromDraft, RequestActionError } from "../api/requests";
 import type {
   ContainerState,
   DocumentDecision,
@@ -189,7 +190,10 @@ import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHist
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import type { RequestTab } from "../requests/requestTree";
-import { SHOW_COVERAGE } from "../constants/features";
+import { SHOW_COVERAGE, SHOW_NEW_REQUESTS } from "../constants/features";
+import { RequestsPage } from "../requests-page/RequestsPage";
+import { useRequestsPageState } from "../requests-page/pageState";
+import { getList as getRequestList, type ListItem } from "../requests-page/api";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
@@ -511,6 +515,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // saves it with its state.
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
+  // The new Requests page (SHOW_NEW_REQUESTS): its open tab and request, and what is typed and not sent.
+  const [requestsPage, updateRequestsPage] = useRequestsPageState(engagement.engagementId);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
   // again after any note change.
   const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
@@ -563,10 +569,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (!engagement.engagementId) return;
     let live = true;
     const timer = window.setTimeout(() => {
-      requestTreeApi
-        .load("documents")
-        .then((tree) => {
-          if (live) setAwaitingReview(awaitingReviewCount(tree));
+      // The new Requests page: the badge is its Review tab's count.
+      (SHOW_NEW_REQUESTS && dataMode === "backend"
+        ? getRequestList(engagement.engagementId).then((list) => list.counts.review)
+        : requestTreeApi.load("documents").then(awaitingReviewCount)
+      )
+        .then((count) => {
+          if (live) setAwaitingReview(count);
         })
         .catch(() => {
           // The badge waits for the next read; the Requests screen says if the tree can't be read.
@@ -576,7 +585,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId, requestsChanged]);
+  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId, requestsChanged, dataMode]);
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -1675,6 +1684,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     else setActiveView({ name: "evidence" });
   }
 
+  /** Requests, on its list of requests: where a link about a request goes (the page itself opens on Inquiry). */
+  function openRequestsList() {
+    updateRequestsPage((p) => ({ ...p, list: "requests" }));
+    setActiveView({ name: "requests" });
+  }
+
   /** A Dashboard section opens the page its figures come from, showing what they count. */
   function openFromDashboard(target: DashboardTarget) {
     if (target.to === "summary" || target.to === "supporting" || target.to === "blocked") {
@@ -1685,7 +1700,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       setActiveView({ name: "evidence" });
     } else if (target.to === "verification") setActiveView({ name: "results", box: target.box });
     else if (target.to === "setup") setActiveView({ name: "setup" });
-    else setActiveView(target.to === "requests" ? { name: "requests" } : { name: "methodology" });
+    else if (target.to === "requests") openRequestsList();
+    else setActiveView({ name: "methodology" });
   }
 
   function onNavigate(key: NavKey) {
@@ -1778,6 +1794,28 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const answer = await api<Ask>(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/reopen`, { method: "POST" });
     fixtureRequests.reopenAsk(askId, answer);
   }
+  /** After a change on the new Requests page: the app's requests as the server now has them, and the sidebar badge. */
+  function readRequestsAgain() {
+    const id = engagement.engagementId;
+    setRequestsChanged((n) => n + 1);
+    // A failed read keeps what is held; the page says so when its own list cannot be read.
+    loadAsks(id).then(
+      (asks) => {
+        if (stillOpen(id)) backendRequests.replaceAsks(asks);
+      },
+      () => undefined
+    );
+  }
+
+  /** "From" on the new Requests page: what the request was raised on, when there is somewhere to go. */
+  function openRequestSource(item: ListItem): (() => void) | null {
+    const { documentId, lineKey } = item.source;
+    if (item.from === "supporting_documents" && documentId) return () => openExtraction(documentId);
+    if (item.from === "methodology_review") return () => setActiveView({ name: "methodology" });
+    if (item.from === "verification") return () => setActiveView({ name: "results", ...(lineKey ? { lineKey } : {}) });
+    return null;
+  }
+
   const sessionUploadItems = sessionUploads
     .map((id) => evidenceItems.find((i) => i.documentId === id))
     .filter((i): i is EvidenceItem => Boolean(i));
@@ -2093,17 +2131,23 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  // The facilities Methodology review shows, as the Supporting documents tree last read them.
+  const [offeredFacilities, setOfferedFacilities] = useState<FacilityOption[]>();
+  // PRO-181: each list's documents in its own order; the panel steps through the list of the screen under it.
+  const [documentOrders, setDocumentOrders] = useState<Record<string, ListedDocument[]>>({});
+  const orderEvidence = useCallback((list: ListedDocument[]) => setDocumentOrders((cur) => ({ ...cur, evidence: list })), []);
+  const orderSchedule = useCallback((list: ListedDocument[]) => setDocumentOrders((cur) => ({ ...cur, schedule: list })), []);
   // Backend mode: the evidence as the screens show it (Setup facility, period, decisions).
   const facts = useMemo(() => documentFacts(workspaceFields), [workspaceFields]);
   const evidenceView = useMemo(
     () =>
       dataMode === "backend"
         ? withAutoRead(
-            withReadingState(applyDocumentView(evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName), reads.runs),
+            withReadingState(applyDocumentView(evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, offeredFacilities), reads.runs),
             autoRead
           )
         : evidenceItems,
-    [dataMode, evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, reads.runs, autoRead]
+    [dataMode, evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, reads.runs, autoRead, offeredFacilities]
   );
   // The data quality checks behind the Evidence screen's Issue column (backend mode), fetched
   // again when the documents or the reviewer's decisions change.
@@ -2467,6 +2511,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const format = evidenceItems.find((e) => e.documentId === documentId)?.format ?? "";
     const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
+    const walk = () => {
+      const listed = documentOrders[shownView.name] ?? [];
+      // A data point review's rows are all of its one line.
+      const list = shownView.name === "schedule" ? listed.map((d) => ({ ...d, lineKey: shownView.lineKey })) : listed;
+      const to = (step: -1 | 1) => neighbourOf(list, activeView.documentId, activeView.lineKey, step);
+      const open = (d: ListedDocument | null | undefined) => (d ? () => openExtraction(d.documentId, undefined, undefined, d.lineKey) : null);
+      const [previous, next] = [to(-1), to(1)];
+      return previous === undefined ? undefined : { previous: open(previous), next: open(next) };
+    };
     const fileName = item?.filename ?? "the document";
     const left: Left = (what, why = "") => addLostEdit(AFTER_LEAVING[what](fileName, why));
 
@@ -2782,7 +2835,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
 
     return (
-      <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close}>
+      <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close} walk={walk()}>
         {lostEditBanner}
         <OpenedSourceContext.Provider value={openedSource}>{body()}</OpenedSourceContext.Provider>
       </DocumentPanel>
@@ -2916,6 +2969,26 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 : setInScopeFields
             }
           />
+        ) : SHOW_NEW_REQUESTS && dataMode === "backend" && shownView.name === "requests" ? (
+          <RequestsPage
+            key={engagement.engagementId}
+            engagement={engagementForUser}
+            asks={requests.asks}
+            store={backendRequests}
+            onChanged={readRequestsAgain}
+            page={requestsPage}
+            update={updateRequestsPage}
+            myUserId={user?.id ?? null}
+            threads={threadsHere}
+            onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            onReplyFileFiled={replyFileFiled}
+            requestDraft={requestDraft}
+            onRequestDraftOpened={() => setRequestDraft(null)}
+            openFrom={openRequestSource}
+            onOpenDocument={openExtraction}
+            onOpenSupporting={() => setActiveView({ name: "evidence" })}
+            onReviewCount={setAwaitingReview}
+          />
         ) : shownView.name === "requests" || shownView.name === "coverage" ? (
           <EvidenceRequests
             engagement={engagementForUser}
@@ -2972,7 +3045,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               engagement: engagementForUser,
               asks: requests.asks,
               onSaveAsk: requests.saveAsk,
-              onOpenRequests: () => setActiveView({ name: "requests" }),
+              onOpenRequests: openRequestsList,
               serverRecordsActor: dataMode === "backend",
             }}
           />
@@ -3015,7 +3088,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onSaveAsk={requests.saveAsk}
             onResolveAsk={requests.resolveAsk}
             onEvidenceChange={changeEvidence}
-            onOpenRequests={() => setActiveView({ name: "requests" })}
+            onOpenRequests={openRequestsList}
             auditIntents={auditIntents}
             onAuditIntent={addAuditIntent}
             demoState={demoState}
@@ -3039,6 +3112,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     onOpenSchedule: (lineKey) => setActiveView({ name: "schedule", lineKey }),
                     onMovePlacement: moveDocumentPlacement,
                     onPlaceOnFacility: placeDocumentOnFacility,
+                    onFacilityList: setOfferedFacilities,
+                    onDocumentOrder: orderEvidence,
                     onCreateLine: createLine,
                     onRenameLine: renameLine,
                     onDeleteLine: deleteLine,
@@ -3085,6 +3160,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             readings={reviewValuesView}
             revision={treeNudge}
+            onDocumentOrder={orderSchedule}
             onOpenDocument={(documentId, valueId) => openExtraction(documentId, valueId, undefined, shownView.lineKey)}
             onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}
             onError={handleSessionEnded}
