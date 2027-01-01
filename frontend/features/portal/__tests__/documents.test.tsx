@@ -8,7 +8,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const eng = (id: string, name: string) => ({
   id, name, clientName: name, periodStart: "2031-01-01", periodEnd: "2031-12-31", status: "active", auditorName: "Audit", lastDoneAt: null,
 });
-const LINE = { id: "L1", title: "Electricity bills, Alder Mill", period: "Jan to Dec 2031", due: "2031-01-15", missing: "Jan to Dec 2031", message: "Please send <b>all</b> bills.", files: [] };
+const LINE = { id: "L1", title: "Electricity bills, Alder Mill", period: "Jan to Dec 2031", due: "2031-01-15", message: "Please send <b>all</b> bills.", files: [] };
 const pdf = (name: string) => new File(["%PDF"], name, { lastModified: 1 });
 
 let calls: { url: string; init?: RequestInit }[] = [];
@@ -50,8 +50,8 @@ const row = () => screen.findByRole("button", { name: /Electricity bills, Alder 
 describe("documents asked for", () => {
   it("lists them with the due date as written, and uploads to the one that is open", async () => {
     upload = () => {
-      lines.E1 = [{ ...LINE, missing: null, files: [{ name: "power.pdf", uploadedAt: "2031-01-09T09:49:00.000Z" }] }];
-      return json({ items: [] }, 201);
+      lines.E1 = [{ ...LINE, files: [{ name: "power.pdf", uploadedAt: "2031-01-09T09:49:00.000Z" }] }];
+      return json({ items: [{ name: "power.pdf" }] }, 201);
     };
     show();
     expect(await row()).toHaveTextContent("Due 15 Jan 2031");
@@ -62,7 +62,11 @@ describe("documents asked for", () => {
     pick([pdf("power.pdf")]);
     expect(await screen.findByText("Uploaded")).toBeInTheDocument();
     expect(field(0, "inquiry_line_id")).toBe("L1");
-    expect(await screen.findByRole("heading", { name: "Your files" })).toBeInTheDocument();
+    // Once the list is read again the file is on it, and is still shown once.
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/inquiry")).length).toBeGreaterThan(1));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(screen.getAllByText("power.pdf")).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Your files" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/Missing|complete/i);
     expect(window.location.search).toContain("ask=doc%3AL1");
   });
@@ -135,5 +139,20 @@ describe("documents asked for", () => {
     pick([pdf("power.pdf")]);
     await screen.findByText("Uploaded");
     expect(field(1, "client_upload_id")).toBe(field(0, "client_upload_id"));
+  });
+
+  it("keeps files of an earlier visit under Your files, beside one sent now under the same name", async () => {
+    lines.E1 = [{ ...LINE, files: [{ name: "power.pdf", uploadedAt: "2031-01-02T09:00:00.000Z" }] }];
+    upload = () => {
+      lines.E1 = [{ ...LINE, files: [...(lines.E1[0] as typeof LINE & { files: object[] }).files, { name: "power.pdf", uploadedAt: "2031-01-09T09:49:00.000Z" }] }];
+      return json({ items: [{ name: "power.pdf" }] }, 201);
+    };
+    show("doc:L1");
+    await screen.findByRole("heading", { name: "Your files" });
+    pick([pdf("power.pdf")]);
+    await screen.findByText("Uploaded");
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/inquiry")).length).toBeGreaterThan(1));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(screen.getAllByText("power.pdf")).toHaveLength(2);
   });
 });

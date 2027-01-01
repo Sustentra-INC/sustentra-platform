@@ -104,12 +104,12 @@ Setting on: `{"sent": true, "result": "queued", "note": null}`; the email leaves
 ```json
 {"items": [{"id": "6d1b…", "title": "Electricity bills, Alder Mill", "period": "Jan to Dec 2025", "due": "2026-01-15",
             "message": "Please send the Electricity bills for Alder Mill.",
-            "missing": "Sep to Dec 2025", "files": [{"name": "Alder power March.pdf", "uploadedAt": "2026-01-09T09:49:00.000Z"}]}]}
+            "files": [{"name": "Alder power March.pdf", "uploadedAt": "2026-01-09T09:49:00.000Z"}]}]}
 ```
 
-`message` is the line's message as it was sent (a sent line's message cannot be edited), shown only to the contact it was sent to. `files` are the ones this client uploaded on the line, named as the client named them. `period`, `due`, `message`, `missing` may be null. Nothing else of a line is returned.
+`message` is the line's message as it was sent (a sent line's message cannot be edited), shown only to the contact it was sent to. `files` are the ones this client uploaded on the line, named as the client named them. `period`, `due`, `message` may be null. What is missing or complete is not told to the client. Nothing else of a line is returned.
 
-Upload: `POST /v1/portal/engagements/{engagement_id}/uploads` with the form field `inquiry_line_id` (see [client-portal.md](client-portal.md)). A draft, removed, unknown or someone else's line: `404 line_not_found`, and nothing is stored. The files are filed in "Uploaded by client" as always, nothing is accepted by itself, and they count as received on that line. When the line's request has been sent, a client reply "Uploaded by client: <file names>" is added to its thread, which moves it to Review (the files stay documents; `received` on the line holds their ids).
+Upload: `POST /v1/portal/engagements/{engagement_id}/uploads` with the form field `inquiry_line_id` (see [client-portal.md](client-portal.md)). A draft, removed, unknown or someone else's line: `404 line_not_found`, and nothing is stored. The files are filed in "Uploaded by client" as always, nothing is accepted by itself, and they count as received on that line. When the line's request has been sent, a client reply "Uploaded by client: <file names>" is added to its thread, which moves it to Review (the files stay documents; `received` on the line holds their ids). Another contact never sees that line, or any file on another contact's reply (`404 file_not_found`); the audit team sees both.
 
 ## What counts as received
 

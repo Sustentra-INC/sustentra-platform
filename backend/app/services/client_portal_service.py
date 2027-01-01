@@ -466,6 +466,9 @@ async def requests_of(db: AsyncSession, engagement: Mapping[str, Any]) -> list[d
     return sorted(groups.values(), key=lambda g: (g["key"] == "other", g["label"].casefold(), g["key"]))
 
 
+UPLOAD_LINE = "Uploaded by client: "  # the thread line of an upload on an Inquiry line: it is the file names
+
+
 def portal_reply(reply: Mapping[str, Any], me: uuid.UUID) -> dict[str, Any] | None:
     """One reply as a client sees it, or None when they do not (a deleted reply). Team and client replies show who
     wrote them by name; any other kind of line (a system line) shows only that the audit team saved something."""
@@ -476,9 +479,30 @@ def portal_reply(reply: Mapping[str, Any], me: uuid.UUID) -> dict[str, Any] | No
     if kind not in (rs.TEAM, rs.CLIENT):
         return {"id": reply["id"], "kind": "system", "authorName": None, "mine": False, "body": SYSTEM_LINE,
                 "createdAt": reply["createdAt"], "files": []}
-    return {"id": reply["id"], "kind": kind, "authorName": reply["authorName"],
-            "mine": str(reply.get("authorUserId")) == str(me), "body": reply["body"], "createdAt": reply["createdAt"],
-            "files": [{k: f[k] for k in ("id", "name", "type", "size", "pageCount")} for f in reply["files"]]}
+    mine = str(reply.get("authorUserId")) == str(me)
+    files = reply["files"]
+    if kind == rs.CLIENT and not mine:  # another contact's file names and files are theirs (open question)
+        if str(reply["body"]).startswith(UPLOAD_LINE) or (files and not reply["body"]):
+            return None
+        files = []
+    return {"id": reply["id"], "kind": kind, "authorName": reply["authorName"], "mine": mine, "body": reply["body"],
+            "createdAt": reply["createdAt"],
+            "files": [{k: f[k] for k in ("id", "name", "type", "size", "pageCount")} for f in files]}
+
+
+async def own_or_team_file(db: AsyncSession, engagement: Mapping[str, Any], reply_id: str, user: CurrentUser) -> None:
+    """404 ``file_not_found`` for a file on another contact's reply, as for a file that is not there. A reply id that
+    names nothing is left to the route's own checks."""
+
+    try:
+        rid = uuid.UUID(reply_id)
+    except ValueError:
+        return
+    row = (await db.execute(
+        text("SELECT author_kind, author_user_id FROM request_replies WHERE id = :r AND engagement_id = :e"),
+        {"r": rid, "e": engagement["id"]})).first()
+    if row is not None and row.author_kind == rs.CLIENT and row.author_user_id != user.id:
+        raise PortalError(404, "file_not_found")
 
 
 async def thread_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str, user: CurrentUser) -> dict[str, Any]:

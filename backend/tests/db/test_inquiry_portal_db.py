@@ -44,8 +44,10 @@ from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` a
     rows,
     seeded,
 )
-from backend.tests.db.test_inquiry_db import ADMIN_URL, add, add_bill, make, totals, url
+from backend.tests.db.test_engagements import create
+from backend.tests.db.test_inquiry_db import ADMIN_URL, CONTACT, add, add_bill, make, totals, url
 from backend.tests.db.test_request_replies import pdf_file
+from backend.tests.services.test_calculation_lines import KC, STL
 
 MARTA = "marta@client.test"
 SECRET = "Only Ivo may read this."
@@ -222,7 +224,7 @@ def test_what_a_client_sees_and_an_upload_tied_to_a_line() -> None:
     items = seen()
     assert set(items) == {fleet["id"], gas["id"]}
     assert items[gas["id"]] == {"id": gas["id"], "title": "Gas bills, Kansas City Plant", "period": "Jan to Dec 2025",
-                                "due": ended().isoformat(), "missing": "Jan to Dec 2025", "files": [],
+                                "due": ended().isoformat(), "files": [],
                                 "message": "Please send the Gas bills."}
 
     # another contact's line, its message included, is not there
@@ -309,3 +311,50 @@ def test_a_failed_read_keeps_a_persons_figure_when_the_file_is_sent_again() -> N
     evidence_cache.LOADED.clear()
     evidence_cache.RECALCULATION.clear()
     assert totals(engagement) == before
+
+
+def test_one_contact_never_gets_anothers_message_file_name_or_file() -> None:
+    made = create("a_member", settings={"facilities": [KC, STL], "clientContacts": [
+        CONTACT, {"name": "Jo Hale", "email": "jo@client.test", "title": "Ops"}]},
+                  reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")
+    engagement, people = made["id"], {c["name"]: c["id"] for c in made["settings"]["clientContacts"]}
+    marta, jo = people["Marta Ibarra"], people["Jo Hale"]
+    marta_token = invited_client(engagement, marta, MARTA)
+    jo_token = invited_client(engagement, jo, "jo@client.test")
+    line = sent_line(engagement, marta, -2, message="For Marta only")
+    add(engagement, marta, message="NOT SENT YET")
+
+    def listed(token: str) -> str:
+        response = req("GET", f"{PORTAL}/engagements/{engagement}/inquiry", token)
+        assert response.status_code == 200, response.text
+        return response.text
+
+    assert "For Marta only" in listed(marta_token) and "NOT SENT" not in listed(marta_token)
+    assert "missing" not in listed(marta_token) and listed(jo_token) == '{"items":[]}'
+
+    assert sync(engagement)["draftsMade"] == 1
+    key = f"ASK-INQ-{line['id']}"
+    assert req("POST", f"{BASE}/{engagement}/requests/send", body={"askIds": [key]}).status_code == 200
+    assert upload(engagement, marta_token, line["id"], "marta-upload.pdf").status_code == 201
+    replies = f"{PORTAL}/engagements/{engagement}/requests/{key}/replies"
+    for body in ("See attached", ""):
+        sent = req("POST", replies, marta_token, data={"body": body}, files=[pdf_file("marta-reply.pdf")],
+                   multipart=True)
+        assert sent.status_code == 201, sent.text
+
+    def thread(token: str) -> list[dict[str, Any]]:
+        return req("GET", f"{PORTAL}/engagements/{engagement}/requests/{key}/thread", token).json()["replies"]
+
+    own = thread(marta_token)
+    assert [(r["body"], [f["name"] for f in r["files"]]) for r in own] == [
+        ("Uploaded by client: marta-upload.pdf", []), ("See attached", ["marta-reply.pdf"]), ("", ["marta-reply.pdf"])]
+    assert [(r["body"], r["files"]) for r in thread(jo_token)] == [("See attached", [])]
+    team = req("GET", f"{BASE}/{engagement}/requests/{key}/thread").text
+    assert "marta-upload.pdf" in team and "marta-reply.pdf" in team
+
+    reply = own[1]
+    at = f"{replies}/{reply['id']}/files/{reply['files'][0]['id']}"
+    for tail in ("/download", "/preview", "/pages/1/image"):
+        refused = req("GET", at + tail, jo_token)
+        assert (refused.status_code, refused.json()) == (404, {"detail": "file_not_found"}), tail
+    assert req("GET", at + "/download", marta_token).status_code == 200

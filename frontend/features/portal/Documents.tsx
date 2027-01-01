@@ -84,6 +84,17 @@ export function OpenDocument({
       </div>
     );
   }
+  // A file sent in this visit is already listed below as "Uploaded": not a second time under "Your files".
+  const here = store.uploadsOf(engagement.id, lineId).items.flatMap((i) => (i.state === "sent" ? [i.listedAs ?? i.name] : []));
+  const earlier = [...document.files]
+    .reverse()
+    .filter((file) => {
+      const at = here.indexOf(file.name);
+      if (at < 0) return true;
+      here.splice(at, 1);
+      return false;
+    })
+    .reverse();
   return (
     <div className={styles.document}>
       <header className={styles.wrap}>
@@ -91,11 +102,11 @@ export function OpenDocument({
         {factsOf(document) ? <span className={styles.meta}>{factsOf(document)}</span> : null}
       </header>
       {document.message ? <p className={styles.message}>{document.message}</p> : null}
-      {document.files.length ? (
+      {earlier.length ? (
         <section>
           <h3 className={styles.filesTitle}>{PORTAL_TEXT.yourFiles}</h3>
           <ul className={styles.uploads}>
-            {document.files.map((file, i) => (
+            {earlier.map((file, i) => (
               <li key={`${file.name}-${i}`}>
                 <span className={styles.wrap}>{file.name}</span>
                 <span className={styles.meta}>{messageTime(file.uploadedAt)}</span>

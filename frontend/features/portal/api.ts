@@ -59,7 +59,7 @@ export interface PortalDocument {
   title: string;
   period: string | null;
   due: string | null;
-  /** What the audit team wrote, as sent. The answer's `missing` is not for the client to read (open question). */
+  /** What the audit team wrote, as sent. */
   message?: string | null;
   /** The files this client uploaded for it. */
   files: { name: string; uploadedAt: string }[];
@@ -96,12 +96,12 @@ export function postReply(e: string, ask: string, body: string, files: File[], i
 export const listDocuments = (e: string) => api<{ items: PortalDocument[] }>(`${engagementPath(e)}/inquiry`).then((r) => r.items);
 
 /** One file per call, so progress can be counted; the same id again stores no second copy. */
-export function uploadFile(e: string, file: File, uploadId: string, lineId: string | null): Promise<unknown> {
+export function uploadFile(e: string, file: File, uploadId: string, lineId: string | null): Promise<{ items?: { name: string }[] }> {
   const form = new FormData();
   form.append("files", file, file.name);
   form.append("client_upload_id", uploadId);
   if (lineId) form.append("inquiry_line_id", lineId);
-  return api(`${engagementPath(e)}/uploads`, { method: "POST", body: form });
+  return api<{ items?: { name: string }[] }>(`${engagementPath(e)}/uploads`, { method: "POST", body: form });
 }
 
 export const markDone = (e: string) => api<{ doneAt: string }>(`${engagementPath(e)}/done`, { method: "POST", body: {} });

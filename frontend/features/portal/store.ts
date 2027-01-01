@@ -39,6 +39,8 @@ export interface UploadItem {
   problem: string | null;
   /** The browser refused it: trying again cannot help. */
   refused: boolean;
+  /** Once sent: the name the server lists it under. */
+  listedAs?: string;
 }
 
 /** Uploads are kept apart by engagement, and by the document they are for: a file never moves between them. */
@@ -210,8 +212,8 @@ export function createStore(email: string, otherPerson: () => void) {
       patchUploads(scope, { progress: { at, of: at - 1 + waiting.length } });
       try {
         if (!(await sameWriter())) return;
-        await uploadFile(engagementId, item.file, item.id, lineId);
-        patchItem(scope, item.id, { state: "sent", problem: null });
+        const answer = await uploadFile(engagementId, item.file, item.id, lineId);
+        patchItem(scope, item.id, { state: "sent", problem: null, listedAs: answer?.items?.[0]?.name ?? item.name });
       } catch (error) {
         const problem = problemText(error);
         const code = codeOf(error) ?? "";

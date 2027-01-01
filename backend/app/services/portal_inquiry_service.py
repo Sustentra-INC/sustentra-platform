@@ -58,7 +58,6 @@ async def answer(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentU
             "period": row["period_text"] or None,
             "due": seen["due"],
             "message": row["message"] or None,  # as sent: a sent line's message cannot change
-            "missing": seen["missing"],
             "files": [{"name": f["file_name"], "uploadedAt": rs.stamp(f["created_at"])}
                       for f in uploaded if f["line_id"] == row["id"]],
         })
@@ -82,4 +81,4 @@ async def tie(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser
         return
     names = ", ".join(files.values())
     await replies.add_reply(db, engagement, user, replies.author_for(user, engagement), str(ask["id"]),
-                            body=f"Uploaded by client: {names}"[:replies.MAX_BODY], files=[], key=None, meta=meta)
+                            body=f"{portal.UPLOAD_LINE}{names}"[:replies.MAX_BODY], files=[], key=None, meta=meta)
