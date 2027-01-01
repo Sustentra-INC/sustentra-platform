@@ -186,6 +186,25 @@ export interface ViewHistory {
   requestedEngagement: string | null;
 }
 
+const OWN_INPUT = ["wheel", "touchstart", "pointerdown", "keydown"];
+
+/** Scrolls to `top` once the page is tall enough for it, unless the person does something first. Gives up after 10 s.
+ *  Returns what stops it. */
+function returnTo(top: number): () => void {
+  let tries = 100;
+  const stop = () => {
+    window.clearInterval(timer);
+    for (const name of OWN_INPUT) window.removeEventListener(name, stop, true);
+  };
+  const timer = window.setInterval(() => {
+    if (document.documentElement.scrollHeight - window.innerHeight >= top) window.scrollTo({ top, left: 0, behavior: "instant" });
+    else if (--tries > 0) return;
+    stop();
+  }, 100);
+  for (const name of OWN_INPUT) window.addEventListener(name, stop, true);
+  return stop;
+}
+
 /**
  * The active workpaper view, kept in step with browser history.
  *
@@ -216,6 +235,7 @@ export function useViewHistory(engagementId: string): ViewHistory {
   const settled = useRef(false);
   // The screen under an open document panel: closing the panel onto it is not a new screen.
   const underRef = useRef<WorkpaperView | null>(null);
+  const stopReturning = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (view.name !== "extraction") underRef.current = view;
   }, [view]);
@@ -250,6 +270,9 @@ export function useViewHistory(engagementId: string): ViewHistory {
         return;
       }
       indexRef.current = restored?.index ?? 0;
+      stopReturning.current();
+      const at = (event.state as { s1Scroll?: unknown } | null)?.s1Scroll;
+      if (target.name === "dashboard" && typeof at === "number" && at > 0) stopReturning.current = returnTo(at);
       // Restoring: the entry already holds this state, so only the React state follows.
       viewRef.current = target;
       prevRef.current = restored?.previous ?? null;
@@ -257,7 +280,10 @@ export function useViewHistory(engagementId: string): ViewHistory {
       setPrevious(prevRef.current);
     };
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      stopReturning.current();
+    };
   }, [commit]);
 
   // The app's engagement: loaded after mount in backend mode, and it can change.
@@ -282,6 +308,9 @@ export function useViewHistory(engagementId: string): ViewHistory {
       const target = typeof next === "function" ? next(viewRef.current) : next;
       if (sameView(target, viewRef.current)) return;
       const from = viewRef.current;
+      stopReturning.current();
+      // The Dashboard's place is kept on its entry: on Back it is still loading, too short for the browser to restore it.
+      if (from.name === "dashboard") window.history.replaceState({ ...window.history.state, s1Scroll: window.scrollY }, "");
       indexRef.current += 1;
       commit("push", target, from);
       // A new screen starts at its top (a document panel opens over the one there is). After the push, so the entry

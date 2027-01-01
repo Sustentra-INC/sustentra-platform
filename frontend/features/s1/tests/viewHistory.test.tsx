@@ -45,6 +45,43 @@ describe("workpaper browser history", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  describe("Back to a Dashboard that is still loading (flag 280)", () => {
+    const leaveAndReturn = (userScrolls: boolean) => {
+      vi.useFakeTimers();
+      const h = installHistory();
+      const scroll = vi.fn();
+      const realScrollTo = window.scrollTo;
+      window.scrollTo = scroll as typeof window.scrollTo;
+      let height = 2000;
+      Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: () => height });
+      Object.assign(window, { innerHeight: 800, scrollY: 900 });
+      const { result, unmount } = renderHook(() => useViewHistory("E1"));
+      act(() => result.current.navigate({ name: "evidence" }));
+      scroll.mockClear();
+      height = 800; // back before the figures have loaded
+      act(() => h.popTo(0));
+      act(() => vi.advanceTimersByTime(300));
+      expect(scroll).not.toHaveBeenCalled();
+      if (userScrolls) fireEvent.wheel(window);
+      height = 2000;
+      act(() => vi.advanceTimersByTime(300));
+      unmount();
+      vi.useRealTimers();
+      delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
+      Object.assign(window, { scrollY: 0, innerHeight: 768, scrollTo: realScrollTo });
+      return scroll;
+    };
+
+    it("returns to the place it was left at once the page is tall enough", () => {
+      const scroll = leaveAndReturn(false);
+      expect(scroll.mock.calls).toEqual([[{ top: 900, left: 0, behavior: "instant" }]]);
+    });
+
+    it("leaves a reviewer who has scrolled meanwhile where they are", () => {
+      expect(leaveAndReturn(true)).not.toHaveBeenCalled();
+    });
+  });
+
   it("steps back through evidence, schedule and review", () => {
     const h = installHistory();
     const { result } = renderHook(() => useViewHistory("E1"));
