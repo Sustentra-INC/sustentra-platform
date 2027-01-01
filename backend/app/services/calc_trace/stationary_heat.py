@@ -91,7 +91,8 @@ def show_worked(trace: LineTrace, context: dict[str, Any], decided: bool) -> Non
         offer = heat["offer"]
         item.recomputed = Side(heat["hhv"], item.recomputed.unit, "derived",
                                offer.source_of("bill") if offer is not None else None)
-    hhv, conversion = item.recomputed.value, blocks[f"conversion{tag}"]
+    # the first calculation's conversion box keeps its plain name on a line of several (``_line``)
+    hhv, conversion = item.recomputed.value, blocks[f"conversion{tag}" if heat["pos"] else "conversion"]
     if isinstance(hhv, str) or hhv is None or conversion.recomputed is None:
         return
     first, factor = (t.operand for t in conversion.recomputed.terms)

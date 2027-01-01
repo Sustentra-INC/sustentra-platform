@@ -158,9 +158,11 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
 
     # --- Step 1: the activity data, summed over the evidence ------------------------------------------
     total, total_unit = step1["total"]["quantity"], normalise_unit(step1["total"]["unit"])
+    # the runs whose records this box adds up: two fuels in one unit have a box each, this one the first calculation's;
+    # a fuel not calculated (PRO-128) is in no box, though it is counted in the same unit
+    boxed = [r["run"] for r in (calculated[:1] if tags is not None else calculated)]
     parts = [r for r in step1["rows"] if r.get("counted_in_base") is not None
-             # two fuels in one unit: each has its own box, this one the first calculation's records only
-             and (tags is None or r.get("run") in (None, calculated[0]["run"]))]
+             and (not boxed or r.get("run") in (None, *boxed))]
     input_rows = [InputRow(
         id=f"{r['document_id']}/{r['candidate_id'] or i}", label=r.get("file_name") or r["document_id"],
         recomputed=Side(r["counted_in_base"], total_unit,

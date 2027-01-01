@@ -204,11 +204,13 @@ class Piece:
     trace: dict[str, Any]
     box_tag: str
     first: bool
+    alone: bool  # the line's one calculated part, which the company's figures are compared with
+    heading: str | None = None  # the fuel and unit Step 2 names, on a mobile line of more than one fuel
 
 
 def _compared(mine: Mapping[str, Any] | None, theirs: Mapping[str, Any]) -> None:
-    """A part's equation beside the company's of the whole line, compared by the one rule every equation is
-    (``_line._annotate``): only figures of one unit and one column."""
+    """A part's equation beside the company's of the whole line, while that part is the only one calculated, compared by
+    the one rule every equation is (``_line._annotate``): only figures of one unit and one column."""
 
     if mine is None:
         return
@@ -217,23 +219,6 @@ def _compared(mine: Mapping[str, Any] | None, theirs: Mapping[str, Any]) -> None
     for node, operand in nodes:
         if operand.difference is not None:
             node["difference"], node["differs"] = operand.difference, operand.differs
-
-
-def _compared_already(mine: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """The company's figures the line's own equation is compared with where it shows no company row (a heat content's
-    line, PRO-132), read back from its differences. None where it is compared with nothing."""
-
-    if mine is None:
-        return None
-    nodes = [t["operand"] for t in mine.get("terms") or []] + [mine["result"]]
-    if all(n.get("difference") is None for n in nodes):
-        return None
-
-    def theirs(node: Mapping[str, Any]) -> dict[str, Any]:
-        difference = node.get("difference")
-        return {**node, "value": None if difference is None else node["value"] - difference}
-
-    return {"terms": [{"operand": theirs(t["operand"])} for t in mine.get("terms") or []], "result": theirs(mine["result"])}
 
 
 def _operation(written: Mapping[str, Any]) -> tuple[list[tuple[dict[str, Any], Any]], Any]:
@@ -246,22 +231,19 @@ def _operation(written: Mapping[str, Any]) -> tuple[list[tuple[dict[str, Any], A
             SimpleNamespace(terms=[SimpleNamespace(operand=o) for o in operands[:-1]], result=operands[-1]))
 
 
-def _input_compared(item: dict[str, Any], theirs: Mapping[str, Any]) -> None:
-    """The company's figure and the difference beside a part's input, as the line's own input has them: only figures of
-    one unit. A heat content's line (PRO-132) keeps the difference where it shows no company figure."""
+def _input_compared(item: dict[str, Any], theirs: Mapping[str, Any], alone: bool) -> None:
+    """The line's company figure beside its first part's input; a difference only while that part is the only one
+    calculated, and only between figures of one unit. A value a reviewer saved (it carries their decision) is not the
+    line's: the part it is about shows it (``assigned``)."""
 
-    company, difference, mine = theirs.get("company"), theirs.get("difference"), item.get("recomputed") or {}
-    if company is not None:
-        item["company"] = company
-    value, unit = mine.get("value"), mine.get("unit")
-    if difference is None or not isinstance(value, (int, float)):
+    company = theirs.get("company")
+    if company is None or company.get("decision"):
         return
-    if company is not None:
-        given, given_unit = company.get("value"), company.get("unit")
-    else:
-        held = theirs.get("recomputed") or {}
-        given, given_unit = held["value"] - difference, held.get("unit")
-    if isinstance(given, (int, float)) and ops.same_unit(unit, given_unit):
+    item["company"] = company
+    value, unit, given = (item.get("recomputed") or {}).get("value"), (item.get("recomputed") or {}).get("unit"), \
+        company.get("value")
+    if alone and theirs.get("difference") is not None and isinstance(value, (int, float)) \
+            and isinstance(given, (int, float)) and ops.same_unit(unit, company.get("unit")):
         item["difference"] = value - given
         item["differs"] = ops.differs(value - given, value)
 
@@ -309,7 +291,7 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
             item = {**item, "id": f"{input_id}{tag}"}
             theirs = given.get(input_id) if piece.first else None
             if theirs is not None:
-                _input_compared(item, theirs)
+                _input_compared(item, theirs, piece.alone)
             inputs[f"{input_id}{tag}"] = item
         choices += [{**c, "id": f"{c['id']}{tag}"} for c in trace.get("choices") or [] if c["id"] not in WHOLE_CHOICES]
         boxes = {b["id"]: (b["id"] if b["id"] == "conversion" and piece.first else f"{b['id']}{piece.box_tag}")
@@ -325,6 +307,8 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
             for block in step["blocks"]:
                 made = {**block, "id": boxes[block["id"]],
                         "recomputed": _renamed(block.get("recomputed"), tag, boxes)}
+                if piece.heading and block["id"] == "conversion":
+                    made["label"] = f"Conversion ({piece.heading})"
                 if block.get("choice_id"):
                     made["choice_id"] = f"{block['choice_id']}{tag}"
                 at = next((i for i, b in enumerate(held) if b["id"] == made["id"]), None)
@@ -332,14 +316,13 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
                     held.append({k: v for k, v in made.items() if k != "company"})
                     continue
                 own = held[at]
-                made["label"] = own["label"]
+                made["label"] = made["label"] if piece.heading and block["id"] == "conversion" else own["label"]
                 made["company"] = _renamed(own.get("company"), tag, {})
-                theirs = made["company"] or _compared_already(own.get("recomputed"))
-                if theirs is not None:
-                    made["recomputed"] = copy.deepcopy(made["recomputed"])
-                    _compared(made["recomputed"], theirs)
                 if made["company"] is None:
                     del made["company"]
+                elif piece.alone:
+                    made["recomputed"] = copy.deepcopy(made["recomputed"])
+                    _compared(made["recomputed"], made["company"])
                 held[at] = {k: v for k, v in made.items() if v is not None}
     whole["inputs"], whole["choices"], whole["blocking"] = inputs, choices, blocking
     whole["flags"] = sorted({*whole.get("flags", []), *(f for p in pieces for f in p.trace.get("flags", []))})
@@ -435,11 +418,37 @@ def is_heat_stream(stream: str) -> bool:
     return (target == "input" and base == "hhv") or (target == "choice" and base == "hhv_source")
 
 
+def _company_parts(record: Mapping[str, Any], target_id: str, every: list[Part]) -> list[Part]:
+    """The parts a company value is shown on: the one it names, else the one its unit can only be; a record's row every
+    part (the record is in one). None where that cannot be told."""
+
+    if tagged(target_id):
+        return [p for p in every if run_tag(*p) == plain(target_id.split("/", 1)[0])[1]]
+    named = sources.part_of(record)
+    if named in every:
+        return [named]
+    if "/" in target_id:
+        return every
+    unit = str((record.get("decision") or {}).get("unit") or "").rsplit("/", 1)[-1]
+    found = [p for p in every if unit and ops.same_unit(p[1], unit)]
+    return found if len(found) == 1 else []
+
+
+def unplaced(records: Mapping[str, Mapping[str, Any]], subs: list[tuple[str, ...]]
+             ) -> dict[str, Mapping[str, Any]]:
+    """The company values saved on the line that no part can be told to be about."""
+
+    every = [(s[0], s[1]) for s in subs]
+    return {stream: r for stream, r in records.items()
+            if split(stream)[0] == "input" and split(stream)[2] == "company" and not is_named(r)
+            and not _company_parts(r, split(stream)[1], every)}
+
+
 def assigned(records: Mapping[str, Mapping[str, Any]], applied: list[dict[str, Any]], subs: list[tuple[str, ...]],
-             heat: Part | None) -> dict[Part, dict[str, Mapping[str, Any]]]:
+             heat: Part | None, calculated: list[Part]) -> dict[Part, dict[str, Mapping[str, Any]]]:
     """Each part's share of the decisions saved before parts were named that count now (``applied``, PRO-132), by the
-    part they count on: a heat content its own, the whole line's and a record's every part, any other the part
-    calculated before the heat content."""
+    part they count on: a heat content its own, the whole line's and a record's every part, any other the part it was
+    stored with while that is calculated, else the part calculated before the heat content."""
 
     every = [(s[0], s[1]) for s in subs]
     working = next((p for p in every if p != heat), every[0])
@@ -448,10 +457,8 @@ def assigned(records: Mapping[str, Mapping[str, Any]], applied: list[dict[str, A
         target_id, side = split(stream)[1:]
         if side != "company":
             continue
-        named = sources.part_of(shown)
-        for part in [p for p in every if p == named] or (every if "/" in target_id else every[:1]):
-            if not tagged(target_id) or plain(target_id.split("/", 1)[0])[1] == run_tag(*part):
-                out[part][stream] = shown
+        for part in _company_parts(shown, target_id, every):
+            out[part][stream] = shown
     for entry in applied:
         target, target_id = str(entry["target"]), str(entry["id"])
         stream = f"{target}|{target_id}|{entry.get('side') or ''}"
@@ -465,7 +472,9 @@ def assigned(records: Mapping[str, Mapping[str, Any]], applied: list[dict[str, A
         elif target_id.startswith("activity.total/") or (is_whole(target, target_id) and not target_id.startswith("gwp.")):
             held = every
         else:
-            held = [working]
+            stored = None if target_id.startswith("gwp.") else sources.part_of(record)
+            mine = [p for p in every if p == stored and (not calculated or p in calculated)]
+            held = mine or [working]
         for part in held:
             out[part][stream] = record
     return out

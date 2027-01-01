@@ -945,6 +945,7 @@ class _Builder:
             self._decide(family, out, bucket, primary, sub, {**unnamed, **shared})
             if new:  # what was saved before counts, or does not, as it did before these
                 out["decisions"] = self._as_before(bucket, float(out["consolidated_share_pct"]), unnamed, new)
+            self._records_still_there(out)
             if self.with_traces or new:
                 self._by_part(family, out, bucket, subs, unnamed, new)
             elif said := out.get("decisions"):
@@ -953,7 +954,10 @@ class _Builder:
         others: dict[str, Any] = {}
         if new and bucket.contribs:  # one part: its own records only, under the line's plain names
             mine = parts.records_of(records or {}, (bucket.contribs[0].sub[0], bucket.contribs[0].sub[1]))
-            others = {stream: r for stream, r in new.items() if not any(r is kept for kept in mine.values())}
+            # one tagged for another part, saved before or since, is said too: never dropped without a word
+            others = {stream: r for stream, r in (records or {}).items()
+                      if (stream in new or parts.tagged(parts.split(stream)[1]))
+                      and not any(r is kept for kept in mine.values())}
             records = mine
         self._decide(family, out, bucket, primary, sub, records)
         if others:
@@ -998,6 +1002,20 @@ class _Builder:
         elif self.with_traces:  # opt-in: the default response carries no trace key at all
             out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
 
+
+    @staticmethod
+    def _records_still_there(out: dict[str, Any]) -> None:
+        """PRO-128: an earlier change to a Step 1 record that is still on the line is not one to an input the line lost:
+        the line mixes fuels or units now, and it is entered again for its fuel."""
+
+        said = out.get("decisions")
+        if not said:
+            return
+        rows = {f"activity.total/{r.get('document_id')}/{r.get('candidate_id') or i}"
+                for i, r in enumerate(out["step1"].get("rows") or [])}
+        said["not_applied"] = [
+            {**e, "reason": "line_mixes_runs", "message": parts.ENTER_AGAIN}
+            if e.get("reason") == "not_on_this_line" and str(e["id"]) in rows else e for e in said["not_applied"]]
 
     @staticmethod
     def _part_subs(family: str, bucket: _Bucket) -> list[tuple[str, ...]]:
@@ -1068,13 +1086,17 @@ class _Builder:
     def _pieces(self, out: dict[str, Any], made: list[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]]
                 ) -> list[parts.Piece]:
         calculated = [(r["fuel"], r["base_unit"]) for r in out["step1"].get("runs") or [] if r.get("calculated")]
+        # as Steps 1, 3 and 4 do (``_line``): a mobile line's calculations are told apart by fuel
+        fuels = str(out.get("key")).split(":")[1:2] == ["mobile"] and len({fuel for fuel, _ in calculated}) > 1
+        units = {(r["fuel"], r["base_unit"]): r["total"]["unit"] for r in out["step1"].get("runs") or []}
         found: list[parts.Piece] = []
         for sub, _, trace in made:
             if trace is None:
                 continue
             tag = run_tag(sub[0], sub[1]) if len(calculated) > 1 or sub not in calculated else ""
             first = calculated[0] == sub if calculated else not found
-            found.append(parts.Piece((sub[0], sub[1]), trace, tag, first))
+            found.append(parts.Piece((sub[0], sub[1]), trace, tag, first, alone=calculated == [sub],
+                                     heading=f"{sub[0]}, {units[sub]}" if fuels and sub in units else None))
         return found
 
     def _part_traces(self, family: str, out: dict[str, Any], bucket: _Bucket, subs: list[tuple[str, ...]]
@@ -1096,7 +1118,8 @@ class _Builder:
                      before: Mapping[str, Mapping[str, Any]], applied: list[dict[str, Any]]
                      ) -> dict[tuple[str, str], dict[str, Mapping[str, Any]]]:
         heat = self._heat_context(bucket, out) if family == "stationary" else None
-        return parts.assigned(before, applied, subs, (heat["fuel"], heat["unit"]) if heat else None)
+        calculated = [(r["fuel"], r["base_unit"]) for r in out["step1"].get("runs") or [] if r.get("calculated")]
+        return parts.assigned(before, applied, subs, (heat["fuel"], heat["unit"]) if heat else None, calculated)
 
     @staticmethod
     def _read_by(sub: tuple[str, ...], new: Mapping[str, Mapping[str, Any]],
@@ -1166,6 +1189,7 @@ class _Builder:
                 shown.append((sub, found[0], with_decisions(decided.trace, own)))
         if self.with_traces and out.get("trace"):
             out["trace"] = parts.merge(out["trace"], self._pieces(out, shown))
+            self._keep_unplaced(out["trace"], parts.unplaced({**before, **new}, subs), shown)
         if not new:
             return
         applied, not_applied = parts.outcomes([((s[0], s[1]), d.applied, d.not_applied) for s, _, d in worked])
@@ -1177,6 +1201,23 @@ class _Builder:
         out["decisions"] = {"applied": applied, "not_applied": [
             *not_applied, *missed, *(e for e in earlier if (e["target"], str(e["id"])) not in redone)]}
         self._add_parts(family, out, bucket, subs, worked, applied)
+
+    @staticmethod
+    def _keep_unplaced(whole: dict[str, Any], records: Mapping[str, Mapping[str, Any]],
+                       shown: list[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]]) -> None:
+        """PRO-128: a company value tied to no part is still in the response, under the name it was saved on: nothing
+        of a part draws it, and nothing that was entered is lost."""
+
+        for stream, record in records.items():
+            name = parts.split(stream)[1]
+            for _, _, trace in shown:
+                if trace is None or name not in trace.get("inputs", {}):
+                    continue
+                item = with_decisions(trace, {stream: record})["inputs"][name]
+                if (item.get("company") or {}).get("decision"):
+                    whole["inputs"][name] = {**{k: item[k] for k in ("id", "label", "kind", "symbol", "company")
+                                                if k in item}, "required_for": [], "decidable": False}
+                    break
 
     def _total_up(self, out: dict[str, Any]) -> None:
         if self.with_traces and out.get("trace") and (out.get("results") or {}).get("total_co2e_t") is not None:

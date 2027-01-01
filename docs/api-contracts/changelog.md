@@ -224,8 +224,12 @@ No migration, no new route. **No figure moves on deploy.** Details in `verificat
 - The workpaper export says "CH4 and N2O are not calculated for some records" (was "vehicle data missing for CH4/N2O").
 - Decisions saved before give the figures they gave. One made on a one-part line stays on that part when another arrives (before: listed as not applied).
 - A decision saved before gives the figure and the status it gave, before and after any change to another input. One exception in words only: where the line's working could not be built (an equation picked on a mobile line that then got a second fuel), it now is, so the pick reads applied; the figure is the same.
-- A company value saved under the plain id stays shown, on the first part's input.
-- The company's activity and total for a line of several parts are compared with the line only, never with one part. While one part is calculated, it is compared as before. A difference is shown only between figures of one unit and one column, on every line, as on a line of one part.
+- A company value saved before parts were named is shown on the part it names, else on the one part its unit fits. Where neither tells, it stays under the plain id in `trace.inputs`, with `company` only (no `recomputed`, `decidable: false`), which no panel draws.
+- The company's activity and total for a line of several parts are compared with the line only, never with one part, once more than one part is calculated, whenever a heat content was saved (before, a heat content saved earlier left the first part compared). While one part is calculated, it is compared as before. A difference is shown only between figures of one unit and one column, on every line, as on a line of one part.
+- An old change stays on the fuel it was stored with when a second fuel needs a heat content too (before this follow-up it could move to the other fuel, or read "this line's working could not be built").
+- An old change to a Step 1 record still on a line that now mixes fuels reads "this line mixes fuels or units. Enter it again for its fuel.", not that the input left the line.
+- A choice saved for a part whose calculation left the working is listed as not applied.
+- Statuses of old rejections and method picks follow staging's, also where a record's − leaves the line uncounted.
 - A mobile line of more than one fuel names the fuel in its Step 1, Step 2 and per-gas headings ("Activity data (Diesel Fuel, gal)", "CO₂ (Motor Gasoline)").
 - Category gas masses: a mobile part whose records count at different shares keeps each gas at its own records' shares.
 
