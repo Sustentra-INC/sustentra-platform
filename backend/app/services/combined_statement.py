@@ -9,7 +9,9 @@ the two share. So the other service's meter, period and figures are not there to
 A document is split only on proof that both services are billed on it: for each, by the rules, a billed quantity of its
 own in its own units on a line that reads as its usage, and a sign of its own that it is billed (a charge or amount due
 for that service, or its own meter with a reading or a service period). A kWh figure alone never makes a record. When in
-doubt nothing is split and the document is read as it is. A period, meter or address that cannot be placed on one of the
+doubt nothing is split and the document is read as it is. The proof names the service or stands in its own part, is never
+the line the quantity was read on (a table with a meter column may show it on that row), and an offer, sample, example or comparison is
+never proof. Energy in kWh inside a gas part is the gas's, unless its line says electric. A period, meter or address that cannot be placed on one of the
 two for certain is left off it: neither is given the other's.
 """
 
@@ -37,6 +39,11 @@ _ELECTRIC_WORD = re.compile(r"\b(?:electric|electricity|electrical|[km]wh|kw|kil
 # A heading of one service's part of the statement: "Natural Gas Service", "Your electric use", "ELECTRIC - Meter E-10".
 _HEADING = re.compile(r"^(?:your\s+|current\s+)?(?:(natural gas|gas)|(electric(?:ity|al)?))\b")
 HEADING_WORDS = 9
+# The word for the service itself: a kWh is not one, a gas bill states its energy in it too.
+_NAMED = {GAS: re.compile(r"\b(?:natural gas|gas)\b"), ELECTRIC: re.compile(r"\belectric(?:ity|al)?\b")}
+# What is shown beside a bill and is not one.
+_OFFER = re.compile(r"\b(?:offers?|samples?|examples?|quotation|promotion\w*|illustration|introducing|compare|comparison)\b")
+OFFER_HEADING_REACH = 3  # a service's heading this soon after an offer's is the offer's own
 # What ends a part: the lines the whole statement shares.
 _SHARED = re.compile(r"^(?:total amount|amount due|total due|total current|total charges|account summary|payment|"
                      r"important|messages?\b|notices?\b)")
@@ -108,13 +115,16 @@ def _says(text: str) -> tuple[bool, bool]:
             bool(_POWER_FIGURE.search(text) or _ELECTRIC_WORD.search(text)))
 
 
-def services_of(rows: list[Row]) -> tuple[list[str | None], set[int]]:
+def services_of(rows: list[Row]) -> tuple[list[str | None], set[int], list[str | None]]:
     """(the service of each row: gas, electric, None where both share it or ``OTHER``; the rows of a part that states no
-    bill). A part opens at a service's heading and runs, over page breaks, to the next heading or the statement's totals."""
+    bill; the part each row stands in). A part opens at a service's heading and runs, over page breaks, to the next heading
+    or the statement's totals."""
 
     texts = [_text(row) for row in rows]
     out: list[str | None] = []
     unbilled: set[int] = set()
+    stands_in: list[str | None] = []
+    offer: int | None = None  # the row an offer or sample opened at
     parts: list[tuple[int, str]] = []  # (the heading's row, its service)
     segment: list[int] = []  # the rows of a part carried onto a later page
     part: str | None = None
@@ -148,11 +158,20 @@ def services_of(rows: list[Row]) -> tuple[list[str | None], set[int]]:
         opened = _heading(text)
         if _SHARED.match(text):
             close()
-            part, billed, footer = None, True, True
+            part, billed, footer, offer = None, True, True, None
             out.append(None)
+        elif _OFFER.search(text) and len(text.split()) <= HEADING_WORDS and not (
+                _GAS_FIGURE.search(text) or _POWER_FIGURE.search(text)):
+            close()
+            part, billed, footer, offer = None, True, False, i
+            out.append(OTHER)
+        elif offer is not None and (opened is None or i - offer <= OFFER_HEADING_REACH):
+            out.append(OTHER)
+        elif _OFFER.search(text):
+            out.append(OTHER)
         elif opened is not None:
             close()
-            part, billed, footer = opened, not _NOT_BILLED.search(text), False
+            part, billed, footer, offer = opened, not _NOT_BILLED.search(text), False, None
             parts.append((i, opened))
             out.append(opened)
         elif _EMISSIONS.search(text):
@@ -170,6 +189,8 @@ def services_of(rows: list[Row]) -> tuple[list[str | None], set[int]]:
                 segment.append(i)
             elif segment:
                 segment.append(i)
+            if part == GAS and electric and not _NAMED[ELECTRIC].search(text):  # the gas's energy, restated
+                gas, electric = True, False
             if gas and electric:
                 out.append(None)
             elif gas or electric:
@@ -178,11 +199,12 @@ def services_of(rows: list[Row]) -> tuple[list[str | None], set[int]]:
                 out.append(OTHER)
             else:
                 out.append(part)
-        if not billed:
+        stands_in.append(part)
+        if not billed or out[i] == OTHER:
             unbilled.add(i)
     close()
     _above_headings(texts, out, parts)
-    return out, unbilled
+    return out, unbilled, stands_in
 
 
 def _above_headings(texts: list[str], out: list[str | None], parts: list[tuple[int, str]]) -> None:
@@ -332,17 +354,22 @@ def _reads_as_usage(item: dict[str, Any], rows: list[Row], billed: set[int]) -> 
     return bool(_USAGE.search(text) or _USAGE.search(_header(rows, at)))
 
 
-def _is_billed(service: str, records: list[list[dict[str, Any]]], rows: list[Row], billed: set[int]) -> bool:
-    """A sign of its own that the service is billed here: a charge, or a meter with a reading or a service period."""
+def _is_billed(service: str, records: list[list[dict[str, Any]]], rows: list[Row], billed: set[int],
+               own: set[int], quantity_rows: set[int]) -> bool:
+    """A sign of its own that the service is billed here: a charge, or a meter with a reading or a service period.
+    ``own``: the billed rows that name the service or stand in its part. The line a quantity was read on is no proof,
+    except that a row of a table with a meter column shows its meter."""
 
     texts = {n: _text(rows[n]) for n in billed}
     if service == GAS and not any(_GAS_NAMED.search(t) for t in texts.values()):
         return False  # volumes alone can be water's
-    if any(_CHARGE.search(t) and not _NOT_USAGE.search(t) for t in texts.values()):
+    proof = own - quantity_rows
+    if any(_CHARGE.search(texts[n]) and not _NOT_USAGE.search(texts[n]) for n in proof):
         return True
     dated = any(i.get("field_name") == "service_period_start" and i.get("normalized_value") for r in records for i in r)
-    for n, text in texts.items():
-        header = _header(rows, n)
+    table_rows = {n for n in quantity_rows & own if len(rows[n].cells) > 1 and "meter" in _header(rows, n)}
+    for n in proof | table_rows:
+        text, header = texts[n], _header(rows, n)
         metered = _METER.search(text) or ("meter" in header and len(rows[n].cells) > 1 and _METER_ID.search(text))
         if metered and (dated or _READING.search(header) or any(_READING.search(t) for t in texts.values())):
             return True
@@ -366,7 +393,7 @@ def find(parser_output: dict, canonical_type_id: str | None,
         return None
     reader = StationaryCombustionExtractor()
     rows = reader._rows(parser_output)
-    services, unbilled = services_of(rows)
+    services, unbilled, stands_in = services_of(rows)
     if not (GAS in services and ELECTRIC in services):
         return None
     views: dict[str, dict] = {}
@@ -383,10 +410,16 @@ def find(parser_output: dict, canonical_type_id: str | None,
         if not quantities or not all(_fits(service, q.get("unit")) and _reads_as_usage(q, rows, billed)
                                      for q in quantities):
             return None
+        # not a line given to the service by its unit alone: a kWh does not say electricity
+        own = {n for n in billed if stands_in[n] == service or _NAMED[service].search(text := _text(rows[n]))
+               or not any(_says(text))}
+        quantity_rows = {n for q in quantities if (n := _quantity_row(q, rows, billed)) is not None}
+        if service == ELECTRIC and not quantity_rows <= own:
+            return None  # a kWh line that nothing calls electricity's
         if service == GAS and any(i.get("field_name") == "fuel_type" and i.get("normalized_value") not in
                                   (None, "natural_gas") for i in result.get("items") or []):
             return None
-        if not _is_billed(service, records, rows, billed):
+        if not _is_billed(service, records, rows, billed, own, quantity_rows):
             return None
         views[type_id] = seen
     other = ELECTRICITY if canonical_type_id == STATIONARY else STATIONARY

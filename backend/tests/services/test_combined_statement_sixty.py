@@ -149,6 +149,45 @@ SINGLE: dict[str, str] = {
 }
 assert len(COMBINED) == 30 and len(SINGLE) == 30
 
+# One service billed, with a price on the text that looks like the other: the same energy restated in kWh, an offer, a
+# sample, an example or a comparison. None of these is a second record.
+_KWH_GAS = gas("280", extra="Energy content: 8,089 kWh")
+_KWH_LINES = [
+    "Energy charge: 8,089 kWh at $0.0267 $215.90", "Delivery charge: 8,089 kWh x $0.0120 $97.07",
+    "Unit charge 8,089 kWh at 2.67p", "Energy used: 8,089 kWh at $0.0267 $215.90", "Supply charges: 8,089 kWh $215.90",
+    "Usage 8,089 kWh Rate $0.0267 Charge $215.90", "Billed energy 8,089 kWh @ 0.0267 = $215.90",
+    "Commodity charge 8,089 kWh $215.90",
+]
+_OFFERS = [
+    "Electric plan offer\nTotal kWh used: 8,450 kWh\nElectric charges: $99.00",
+    "Sample electric bill\nElectric Service\nMeter Number: E-0000\nTotal kWh used: 600 kWh\nElectric charges: $50.00",
+    "Special offer\nElectricity used 500 kWh for a $45.00 charge",
+    "Electric Service offer\nTotal kWh used: 1,000 kWh\nElectric charges: $80.00",
+    "Example\nElectric usage: 750 kWh\nElectric charges: $61.00",
+    "Usage comparison\nElectric usage: 8,450 kWh\nElectric charges: $1,020.44",
+    "Electric Service sample\nTotal kWh used: 900 kWh\nElectric charges: $70.00",
+    "Introducing our electric plan\nUsage: 1,000 kWh\nElectric charges: $80.00",
+]
+_GAS_OFFERS = [
+    "Sample gas bill\nNatural Gas Service\nMeter Number: G-0000\nGas used: 60 therms\nGas charges: $55.00",
+    "Gas plan offer\nGas used: 100 therms\nGas charges: $90.00",
+    "Natural gas example\nGas used: 50 therms\nGas charges: $45.00",
+]
+PRICED: dict[str, str] = {
+    **{f"gas_kwh_in_section_{n}": HEAD + _KWH_GAS + line + "\n" + TOTAL for n, line in enumerate(_KWH_LINES, 1)},
+    **{f"gas_headed_bill_{n}": "Gas bill\n" + HEAD + PERIOD + f"Gas used: 280 therms\n{line}\nGas charges: $388.20\n" + TOTAL
+       for n, line in enumerate(_KWH_LINES[:4], 1)},
+    **{f"gas_no_heading_{n}": HEAD + PERIOD + f"Meter Number: G-7781\nGas used: 280 therms\n{line}\n" + TOTAL
+       for n, line in enumerate(_KWH_LINES[:4], 1)},
+    "gas_kwh_table": HEAD + _KWH_GAS + table("Energy\t8,089\tkWh\t$215.90", "Delivery\t8,089\tkWh\t$97.07",
+                                             head="Charge\tQuantity\tUnit\tAmount") + TOTAL,
+    **{f"gas_with_offer_{n}": GAS_BILL + text + "\n" + TOTAL for n, text in enumerate(_OFFERS, 1)},
+    **{f"electric_with_offer_{n}": ELEC_BILL + text + "\n" + TOTAL for n, text in enumerate(_GAS_OFFERS, 1)},
+    "gas_offer_before_total_only": HEAD + gas() + "Electric plan offer\n8,450 kWh for a $99.00 charge\n" + TOTAL,
+    "gas_kwh_and_protection_plan": HEAD + _KWH_GAS + "Electric line protection charge: $4.99\n" + TOTAL,
+}
+assert len(PRICED) >= 30
+
 
 def _workbook(text: str, path: Path) -> None:
     book = openpyxl.Workbook()
@@ -194,10 +233,10 @@ def test_a_statement_of_both_services(tmp_path: Path, name: str, form: str) -> N
 
 
 @pytest.mark.parametrize("form", FORMS)
-@pytest.mark.parametrize("name", sorted(SINGLE))
+@pytest.mark.parametrize("name", sorted([*SINGLE, *PRICED]))
 def test_a_statement_of_one_service_is_read_as_without_the_split(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, form: str) -> None:
-    with_split = _records(_read(tmp_path, SINGLE[name], form))
+    with_split = _records(_read(tmp_path, {**SINGLE, **PRICED}[name], form))
     assert all(r["type"] is None for r in with_split), with_split
     monkeypatch.setattr(cs, "find", lambda *a, **k: None)
-    assert with_split == _records(_read(tmp_path, SINGLE[name], form))
+    assert with_split == _records(_read(tmp_path, {**SINGLE, **PRICED}[name], form))

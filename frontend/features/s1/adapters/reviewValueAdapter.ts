@@ -72,7 +72,10 @@ const readSomething = (value: unknown): boolean => value !== null && value !== u
 
 export function reviewValuesFromFields(fields: ExtractedField[], evidence: EvidenceItem[]): ReviewValue[] {
   const documents = new Map(evidence.map((item) => [item.documentId, item]));
-  const periods = periodsByDocument(fields);
+  const mixed = mixedDocuments(fields);
+  // A statement of two services: each service's records have their own period and type.
+  const periodKey = (field: ExtractedField) => (mixed.has(field.documentId) ? `${field.documentId}\n${field.canonicalTypeId}` : field.documentId);
+  const periods = periodsBy(fields, periodKey);
   const printedUnits = printedUnitsByRecord(fields);
   const seen = new Map<string, number>();
 
@@ -111,12 +114,13 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         documentId: field.documentId,
         filename: document?.filename ?? field.documentId,
         documentType:
+          (mixed.has(field.documentId) ? resolveCanonicalTypeDisplayName({ canonical_type_id: field.canonicalTypeId }) : undefined) ??
           document?.detectedType ??
           resolveCanonicalTypeDisplayName({ canonical_type_id: field.canonicalTypeId }) ??
           "Unclassified document",
         facilityId: null,
         notYetKnown: true,
-        period: periods.get(field.documentId) ?? "Period not extracted",
+        period: periods.get(periodKey(field)) ?? "Period not extracted",
         whatItIs: field.fieldLabel,
         scope: scopeOf(field.canonicalTypeId, fieldNameOf(field)),
         value: (corrected ? field.correctedValue : field.value) ?? "",
@@ -213,33 +217,44 @@ function fieldNameOf(field: ExtractedField): string | null {
   return typeof candidate?.field_name === "string" ? candidate.field_name : null;
 }
 
+/** The documents whose records are of more than one type. */
+function mixedDocuments(fields: ExtractedField[]): Set<string> {
+  const first = new Map<string, string | null>();
+  const mixed = new Set<string>();
+  for (const field of fields) {
+    if (!first.has(field.documentId)) first.set(field.documentId, field.canonicalTypeId);
+    else if (first.get(field.documentId) !== field.canonicalTypeId) mixed.add(field.documentId);
+  }
+  return mixed;
+}
+
 /** "2025-01-01 to 2025-06-30" from a document's service period, or the span of its
  *  transaction or service dates (fuel purchases and refrigerant service have a date,
  *  not a billing period). This is data: a request raised from a card saves it as it is, and
  *  the screens show it with readablePeriod ("Jan–Jun 2025"). */
-function periodsByDocument(fields: ExtractedField[]): Map<string, string> {
+function periodsBy(fields: ExtractedField[], keyOf: (field: ExtractedField) => string): Map<string, string> {
   const found = new Map<string, { start: Set<string>; end: Set<string>; dates: string[] }>();
   for (const field of fields) {
     const name = fieldNameOf(field);
     const value = field.correctedValue ?? field.value;
     if (!value || !name || !["service_period_start", "service_period_end", "transaction_date", "service_date"].includes(name)) continue;
-    const entry = found.get(field.documentId) ?? { start: new Set(), end: new Set(), dates: [] };
+    const entry = found.get(keyOf(field)) ?? { start: new Set(), end: new Set(), dates: [] };
     if (name === "service_period_start") entry.start.add(value);
     else if (name === "service_period_end") entry.end.add(value);
     else entry.dates.push(value);
-    found.set(field.documentId, entry);
+    found.set(keyOf(field), entry);
   }
   const out = new Map<string, string>();
-  found.forEach(({ start, end, dates }, documentId) => {
+  found.forEach(({ start, end, dates }, key) => {
     if (start.size || end.size) {
       if (start.size > 1 || end.size > 1) {
         const first = [...start].sort()[0];
         const last = [...end].sort().at(-1);
-        out.set(documentId, first && last ? `${first} to ${last}` : "Several service periods");
-      } else out.set(documentId, periodAsData([...start][0], [...end][0]));
+        out.set(key, first && last ? `${first} to ${last}` : "Several service periods");
+      } else out.set(key, periodAsData([...start][0], [...end][0]));
     } else if (dates.length) {
       const sorted = [...dates].sort();
-      out.set(documentId, sorted[0] === sorted.at(-1) ? sorted[0] : `${sorted[0]} to ${sorted.at(-1)}`);
+      out.set(key, sorted[0] === sorted.at(-1) ? sorted[0] : `${sorted[0]} to ${sorted.at(-1)}`);
     }
   });
   return out;
