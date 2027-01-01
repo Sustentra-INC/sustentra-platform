@@ -11,6 +11,8 @@ export interface BackendExtractionCandidateLike {
   display_label: string;
   raw_value?: string | number | boolean | null;
   read_at?: string | null;
+  /** On a statement of both gas and electricity, the type this record is reviewed as (else the document's). */
+  record_type?: string | null;
   /** A converted second quantity: the unit word the bill prints for it. */
   printed_unit?: string;
   normalized_value: string | number | boolean | null;
@@ -54,7 +56,7 @@ export function mapBackendCandidateToExtractedField(
 
   return {
     documentId: candidate.document_id,
-    canonicalTypeId,
+    canonicalTypeId: candidate.record_type ?? canonicalTypeId,
     fieldKey: resolveFieldKey({
       candidateId: candidate.candidate_id,
       documentId: candidate.document_id,
