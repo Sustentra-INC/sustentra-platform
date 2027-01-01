@@ -237,7 +237,10 @@ export function DocumentContentView({
   const wantedKey = wanted.map((spot) => spot.key).join(" ");
   // The sheet the file opened on for that number, kept when nothing else says which sheet to show.
   const [home, setHome] = useState<number | null>(null);
-  if (home === null && askedId === null && wanted.length) setHome(wanted[0].sheet);
+  // The total can arrive after the file: a reviewer who has already scrolled or clicked is left where they are.
+  const [touched, setTouched] = useState(false);
+  const touch = () => setTouched(true);
+  if (home === null && !touched && askedId === null && wanted.length) setHome(wanted[0].sheet);
   // The selected value's sheet opens unless the reviewer picked another tab for it.
   const named = !selectedSpot && place && content?.kind === "sheets" ? content.sheets.findIndex((x) => x.name === place.sheet) : -1;
   const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? home ?? Math.max(named, 0);
@@ -255,7 +258,7 @@ export function DocumentContentView({
   const shown = useRef(false);
   useEffect(() => {
     // With nothing selected this is the opening, done once: the reviewer's own scrolling is left alone after it.
-    if (!wantedKey || (askedId === null && shown.current) || current?.loaded === false) return;
+    if (!wantedKey || (askedId === null && (shown.current || touched)) || current?.loaded === false) return;
     const cells = wanted.flatMap((spot) => {
       if (spot.sheet !== sheet) return [];
       const at = grid.current?.querySelector<HTMLElement>(`[data-cell="${columnLetter(spot.column!)}${spot.row}"]`);
@@ -376,7 +379,7 @@ export function DocumentContentView({
   if (!current) return <p className="s1-muted">The file has no content to show.</p>;
   const columns = Array.from({ length: Math.max(current.columns, 1) }, (_, i) => i);
   return (
-    <div className="s1-cv">
+    <div className="s1-cv" onWheel={touch} onPointerDown={touch} onTouchStart={touch} onKeyDown={touch}>
       {content.sheets.length > 1 ? (
         <SheetTabs
           names={content.sheets.map((s, i) => s.name ?? `Sheet ${i + 1}`)}

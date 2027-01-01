@@ -106,7 +106,9 @@ function innerDates(starts: ReviewValue[], ends: ReviewValue[]): Set<string> | u
     const best = dated.reduce<string>((found, d) => (!found || d.iso!.localeCompare(found) * sign < 0 ? d.iso! : found), "");
     return dated.filter((d) => d.iso === best).map((d) => placeKey(d.v));
   };
-  const [first, last] = [outer(starts, 1), outer(ends, -1)];
+  // A table of one date per row reads them all as starts (or all as ends): the period ends at the other extreme of those.
+  const either = (read: ReviewValue[], other: ReviewValue[]) => (read.some((v) => !v.missing && (v.span || v.anchor)) ? read : other);
+  const [first, last] = [outer(either(starts, ends), 1), outer(either(ends, starts), -1)];
   if (!first || !last) return undefined;
   const kept = new Set([...first, ...last]);
   return new Set([...starts, ...ends].map(placeKey).filter((key) => !kept.has(key)));
