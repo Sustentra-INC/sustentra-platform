@@ -1820,11 +1820,14 @@ class StationaryCombustionExtractor:
 
         if not bill_notes.prints_conversion(rows):
             return
-        worked = {(number, fuel_units.unit_named(unit, thermal=True)) for number, unit in bill_notes.worked_out(rows)}
+        fuels = {c.get("record_index"): c.get("normalized_value")
+                 for c in outcome.candidates if c.get("field_name") == "fuel_type"}
         units = {c.get("record_index"): fuel_units.unit_named(str(c.get("raw_value") or ""), thermal=True)
                  for c in outcome.candidates if c.get("field_name") == "activity_unit"}
         stated = {c.get("record_index") for c in outcome.candidates if c.get("field_name") == "activity_quantity"
-                  and (printed_values.number_of(c.get("raw_value")), units.get(c.get("record_index"))) in worked}
+                  and (printed_values.number_of(c.get("raw_value")), units.get(c.get("record_index"))) in {
+                      (number, fuel_units.unit_named(unit, thermal=True))
+                      for number, unit in bill_notes.worked_out(rows, fuels.get(c.get("record_index")))}}
         for candidate in outcome.candidates:
             if (candidate.get("field_name") in ("activity_quantity", "activity_unit")
                     and candidate.get("normalized_value") is not None and candidate.get("record_index") not in stated):

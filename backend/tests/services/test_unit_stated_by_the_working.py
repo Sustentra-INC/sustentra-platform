@@ -13,6 +13,7 @@ HEAD = """Harbor Gas
 Account Number: 550-1200-7710
 Service period: 01/01/2025 - 01/31/2025
 Natural gas
+Year to date billed: $12,480.55
 """
 WORKING = "2,380 CCF x 1.0250 therms per CCF = 2,440 therms, rounded to the nearest whole therm."
 
@@ -22,6 +23,24 @@ def flagged(body: str, targets: list[dict]) -> tuple[str, bool, bool]:
     quantity, unit = fields["activity_quantity"], fields["activity_unit"]
     return (quantity["raw_value"], bill_notes.UNIT_AMBIGUOUS_FLAG in quantity["validation_flags"],
             bill_notes.UNIT_AMBIGUOUS_FLAG in unit["validation_flags"])
+
+
+UNSETTLED = HEAD.replace("Year to date billed: $12,480.55\n", "")
+
+
+@pytest.mark.parametrize("body", [
+    # a heat content ten times too high, and ten times too low
+    "Total usage: 1,037 MMBtu\n1,000 CCF x 1.037 MMBtu per CCF = 1,037 MMBtu\n",
+    "Total usage: 1,037 therms\n1,000 Mcf x 1.037 therms per Mcf = 1,037 therms\n",
+    # numbers that read two ways, on a document that shows nowhere how it writes thousands
+    "Total usage: 2.440 therms\n2.380 CCF x 1.0250 therms per CCF = 2.440 therms\n",
+    "Total usage: 2,440 therms\n" + WORKING + "\n",
+])
+def test_an_impossible_heat_content_or_a_number_read_two_ways_is_asked_about(
+        fuel_targets: list[dict], body: str) -> None:  # noqa: F811
+    fields = _by_field(StationaryCombustionExtractor().extract(_text_output(UNSETTLED + body), fuel_targets, "EV-1").candidates)
+    for name in ("activity_quantity", "activity_unit"):
+        assert bill_notes.UNIT_AMBIGUOUS_FLAG in fields[name]["validation_flags"]
 
 
 def test_both_units_and_a_working_that_comes_out_are_trusted(fuel_targets: list[dict]) -> None:  # noqa: F811
