@@ -1357,6 +1357,20 @@ def _whole_month(text: str) -> list[str]:
     return [date(year, month, 1).isoformat(), last.isoformat()]
 
 
+# A month as a table's first column writes it: "March", "Mar-24", "March 2024", "2024-03", "03/2024".
+_MONTH_ALONE_RE = re.compile(
+    r"\s*(?:(?:jan|feb|mar|apr|may|june?|july?|aug|sep(?:t)?|oct|nov|dec|january|february|march|april|august|september|"
+    r"october|november|december)\.?(?:[ '\u2019/-]*(?:19|20)?\d\d)?|(?:19|20)\d\d[-/](?:0?[1-9]|1[0-2])|"
+    r"(?:0?[1-9]|1[0-2])[-/](?:19|20)\d\d)\s*", re.I)
+
+
+def _is_blank_month_row(row: Row) -> bool:
+    """A month's row with nothing entered: its month and no other text (a dash is nothing)."""
+
+    return (len(row.cells) > 0 and _MONTH_ALONE_RE.fullmatch(row.cells[0].text) is not None
+            and all(c.text.strip() in _BLANK_PART for c in row.cells[1:]))
+
+
 def slash_dates_are_day_first(texts: Sequence[str]) -> bool:
     """True when some dd/mm date has dd > 12 and no mm/dd date has dd > 12."""
 
@@ -4815,7 +4829,9 @@ class StationaryCombustionExtractor:
                 self._more_to_read = True
             quarter_label = " ".join(assigned[0].text.split()) if self._reads_on and 0 in assigned else ""
             quarter_between = bool(self._QUARTER_LABEL.match(quarter_label) or QUARTER_TOTAL_RE.match(quarter_label))
-            if (passed_blank and not quarter_between
+            # A month with nothing entered never ends the table: the months after it are read.
+            blank_month = len(header_cells) > 1 and _is_blank_month_row(row)
+            if (passed_blank and not quarter_between and not blank_month
                     and self._same_shape(shape, assigned, columns, document_year) is None):
                 break  # past a row with no quantity, only a row like the ones before it is read
             qty_cell = assigned.get(columns["quantity"])
@@ -4869,6 +4885,10 @@ class StationaryCombustionExtractor:
                         and self._dated_rows_follow(rows, position, header_cells, columns,
                                                looked)):
                     continue  # a dated purchase with no quantity (oil, parts) inside a transaction list
+                if blank_month:
+                    # No record and no figure: the checks on the periods read report the month as missing.
+                    last_top = row.top
+                    continue
                 break  # a usage table's data starts right under its header
             last_top = row.top
             unit_cell = assigned.get(columns["unit"]) if "unit" in columns else None
