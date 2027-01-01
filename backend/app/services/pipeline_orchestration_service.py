@@ -25,7 +25,7 @@ from backend.app.repositories.extraction_result_repository import InMemoryExtrac
 from backend.app.repositories.type_confirmation_repository import InMemoryTypeConfirmationRepository
 from backend.app.services.type_confirmation import hold_values, lift_confirmed
 from backend.app.services.read_trail import with_read_trail
-from backend.app.services import document_split as ds
+from backend.app.services import combined_statement, document_split as ds
 from backend.app.services.ai_extraction import AiExtraction, AssistOutcome
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
@@ -847,10 +847,29 @@ class PipelineOrchestrationService:
                     "No extraction targets were generated for the resolved canonical type."
                 )
 
+            # PRO-185: a statement of both gas and electricity is read once for each, from that service's lines
+            combined = combined_statement.find(
+                parser_output, narrowed_to or canonical_type_id,
+                lambda seen, type_id: self._extraction_service.extract({
+                    "parser_output": seen, "evidence_id": resolved_evidence_id,
+                    "extraction_targets": self._get_target_service().get_targets_for_canonical_type(
+                        type_id, include_optional=include_optional, include_deprecated=include_deprecated)}),
+            ) if extraction_targets else None
+            reading_output = parser_output
+            if combined is not None:
+                canonical_type_id, narrowed_to = combined.primary, None
+                extraction_targets = self._get_target_service().get_targets_for_canonical_type(
+                    canonical_type_id, include_optional=include_optional, include_deprecated=include_deprecated)
+                reading_output = combined.views[canonical_type_id]
+                if type_disputed and (ai_routing or {}).get("canonical_type_id") == combined.other:
+                    type_disputed = False  # it is both: the double-check read the other service
+                    warnings[:] = [w for w in warnings if not str(w).startswith("ai_type_disagrees")]
+                    ai_routing = {**ai_routing, "disagrees": False}
+
             if extraction_targets:
                 extraction_result = self._extraction_service.extract(
                     {
-                        "parser_output": parser_output,
+                        "parser_output": reading_output,
                         "extraction_targets": extraction_targets,
                         "evidence_id": resolved_evidence_id,
                     }
@@ -861,12 +880,12 @@ class PipelineOrchestrationService:
                 first_settings = getattr(self._ai_extraction, "settings", None) or get_settings()
                 if (extraction_result.get("halt_reason") and narrowed_to is None
                         and ai_first_extraction.wanted(first_settings, canonical_type_id, extraction_result,
-                                                       parser_output)):
+                                                       reading_output)):
                     # A rules halt on a type switched on for AI-first: the AI reads the document too. The halt stands
                     # unless the AI confirms the kind and finds records (then every value is an AI-only suggestion).
                     halted_rules = {k: v for k, v in extraction_result.items() if k != AI_MAY_READ}
                     halted_first = self._ai_first_reader().run(
-                        parser_output=parser_output, rule_result=halted_rules, targets=extraction_targets,
+                        parser_output=reading_output, rule_result=halted_rules, targets=extraction_targets,
                         canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
                         engagement_id=engagement_id, started=started, fallback=lambda: AssistOutcome(halted_rules),
                         progress=read_scope, decisions=lambda: self._decisions_on(resolved_document_id))
@@ -894,7 +913,7 @@ class PipelineOrchestrationService:
 
                     def todays_read() -> Any:
                         return self._ai_extraction.assist(
-                            parser_output=parser_output,
+                            parser_output=reading_output,
                             extraction_result=extraction_result,
                             extraction_targets=extraction_targets,
                             canonical_type_id=canonical_type_id,
@@ -916,10 +935,10 @@ class PipelineOrchestrationService:
                         # The rules halted and the AI read the document (above): its result is the reading.
                         assist, ai_first_ran = halted_first.outcome, halted_first.ran
                     elif ai_first_extraction.wanted(first_settings, canonical_type_id, extraction_result,
-                                                    parser_output):
+                                                    reading_output):
                         # AI-first (AI_FIRST_TYPES): Sustentra's AI reads the values, the rules check them.
                         first = self._ai_first_reader().run(
-                            parser_output=parser_output, rule_result=extraction_result, targets=extraction_targets,
+                            parser_output=reading_output, rule_result=extraction_result, targets=extraction_targets,
                             canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
                             engagement_id=engagement_id, started=started, fallback=todays_read,
                             progress=read_scope, decisions=lambda: self._decisions_on(resolved_document_id))
@@ -934,7 +953,7 @@ class PipelineOrchestrationService:
                     # The facility read waits while the values are still being read (what it looks at is the values'
                     # result): the next pass makes it.
                     suggestion = None if getattr(assist, "reading", False) else self._ai_facility.suggest(
-                        parser_output=parser_output, extraction_result=extraction_result,
+                        parser_output=reading_output, extraction_result=extraction_result,
                         canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
                         engagement_id=engagement_id, document_id=resolved_document_id, warnings=warnings,
                         deadline=ai_deadline, **({"progress": read_scope} if read_scope is not None else {}))
@@ -946,14 +965,24 @@ class PipelineOrchestrationService:
                         # A second, independent read that only labels the rules' values (ai_value_check). It adds no
                         # warning: a check that stops never makes the document partly read.
                         extraction_result = ai_value_check.run(
-                            self._ai_extraction, settings=ai_settings, parser_output=parser_output,
+                            self._ai_extraction, settings=ai_settings, parser_output=reading_output,
                             rule_result=rule_result, result=extraction_result, targets=extraction_targets,
                             canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
                             engagement_id=engagement_id, started=started)
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
-            extraction_result = printed_total.noted(extraction_result, parser_output)
+            extraction_result = printed_total.noted(extraction_result, reading_output)
+            if combined is not None and not extraction_result.get("halt_reason") \
+                    and not any(str(w).startswith(dp.READING) for w in warnings):
+                other, other_warnings, other_held = self._read_other_service(
+                    combined, evidence_id=resolved_evidence_id, document_id=resolved_document_id,
+                    file_name=resolved_file_name, org_id=org_id, engagement_id=engagement_id, started=started,
+                    include_optional=include_optional, include_deprecated=include_deprecated)
+                extraction_result = combined_statement.merge(combined, extraction_result, other)
+                warnings.extend(w for w in other_warnings if w not in warnings)
+                if other_held and overall_status == "completed":
+                    overall_status = "partial"
             if type_disputed and canonical_type_id and not self._type_confirmed(
                     org_id, resolved_document_id, canonical_type_id):
                 extraction_result = hold_values(extraction_result)
@@ -1042,6 +1071,41 @@ class PipelineOrchestrationService:
                 "extraction_targets": extraction_targets,
                 "extraction_result": extraction_result,
             }
+
+    def _read_other_service(self, combined: combined_statement.Combined, *, evidence_id: str, document_id: str,
+                            file_name: str, org_id: str | None, engagement_id: str, started: float,
+                            include_optional: bool, include_deprecated: bool) -> tuple[dict, list[str], bool]:
+        """PRO-185: (the read of the statement's other service, its warnings, whether Sustentra's AI and the rules
+        contradict each other). Read as the file's own type is: the rules, then AI-first or the AI's fill. No saved
+        progress: a processing run keeps one read's, and that is the first service's."""
+
+        type_id, seen = combined.other, combined.views[combined.other]
+        targets = self._get_target_service().get_targets_for_canonical_type(
+            type_id, include_optional=include_optional, include_deprecated=include_deprecated)
+        result = self._extraction_service.extract(
+            {"parser_output": seen, "extraction_targets": targets, "evidence_id": evidence_id})
+        result = {k: v for k, v in result.items() if k != AI_MAY_READ}
+
+        def todays_read() -> Any:
+            return self._ai_extraction.assist(
+                parser_output=seen, extraction_result=result, extraction_targets=targets, canonical_type_id=type_id,
+                file_name=file_name, org_id=org_id, engagement_id=engagement_id, started=started,
+                gap_targets=lambda: self._get_target_service().get_targets_for_canonical_type(
+                    type_id, include_deprecated=include_deprecated, include_ai_only=True),
+                progress=None, grandfather=lambda: self._grandfathered(document_id))
+
+        held = False
+        settings = getattr(self._ai_extraction, "settings", None) or get_settings()
+        if ai_first_extraction.wanted(settings, type_id, result, seen):
+            first = self._ai_first_reader().run(
+                parser_output=seen, rule_result=result, targets=targets, canonical_type_id=type_id,
+                file_name=file_name, org_id=org_id, engagement_id=engagement_id, started=started,
+                fallback=todays_read, progress=None, decisions=lambda: self._decisions_on(document_id))
+            assist, held = first.outcome, bool(first.held)
+        else:
+            assist = todays_read()
+        warnings = [*assist.warnings, *(str(note) for note in assist.result.get("notes") or [])]
+        return printed_total.noted(assist.result, seen), warnings, held
 
     def get_pipeline_run(self, pipeline_run_id: str) -> dict | None:
         return self._pipeline_repository.get_by_id(pipeline_run_id)

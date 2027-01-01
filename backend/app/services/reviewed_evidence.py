@@ -32,6 +32,9 @@ REFRIGERANT = "CT-S1-REFRSVC"
 THERMAL = "CT-S2-THERMAL"
 REVIEWED = ("accepted", "edited")
 NOT_FOR_PLACEMENT = ("rejected", "needs_more_evidence")  # a decision that says do not use this value
+# PRO-185: on the items of a statement that bills both gas and electricity, the type each record is reviewed and counted
+# as (``services/combined_statement``). An item without it is of the document's type.
+RECORD_TYPE = "record_type"
 RETRACTED = "retracted"  # B-1: a reviewer took back a value they added; see ``without_retracted``
 ADDED_BY_REVIEWER = "added_by_reviewer"  # B-1 phase 2: validation flag of a candidate a reviewer made (the read had none)
 ADDED_ROW = "found_on_second_read"  # a row only the reader's second reading found: in no total until accepted
@@ -819,7 +822,28 @@ PLACEMENT_FIELDS = (*NAME_FIELDS, "account_number", "meter_number")
 FACILITY_LINES_DISAGREE = "Choose the facility in Supporting documents."
 
 
+def record_types(items: Iterable[dict[str, Any]]) -> dict[Any, str]:
+    """Record index -> its own type, for the records that name one (``RECORD_TYPE``). A value a reviewer adds to such a
+    record is of that record's type."""
+
+    return {i.get("record_index"): str(i[RECORD_TYPE]) for i in items if i.get(RECORD_TYPE)}
+
+
 def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> list[str | None]:
+    """``_outside_record`` for each record by its own type."""
+
+    types = record_types(items)
+    if not types:
+        return _outside_record(canonical_type_id, items, resolved)
+    resolved = list(resolved)
+    of = [types.get(i.get("record_index"), canonical_type_id) for i in items]
+    found: dict[str, Any] = {
+        t: iter(_outside_record(t, [i for i, mine in zip(items, of) if mine == t],
+                                [r for r, mine in zip(resolved, of) if mine == t])) for t in set(of)}
+    return [next(found[t]) for t in of]
+
+
+def _outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> list[str | None]:
     """THE rule for what a document's record leaves out of the review counts, one answer per item: a value the record has
     no place for (``no_place``: the bill's statement date), which nobody can decide there, and a value the reviewer took
     out of the record they accepted (``taken_out``), while that Accept stands and the read still says the same. It stays stored and is no value to
@@ -1979,8 +2003,9 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(value)
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
-    records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
-               for record_index, fields in grouped.items()]
+    types = record_types(items)
+    records = [ReviewedRecord(document_id, document.get("file_name"), types.get(record_index, canonical_type_id),
+                              record_index, fields) for record_index, fields in grouped.items()]
     left = [(d, set(d[LEFT_OUT]) & set(DATE_FIELDS)) for d in without_retracted(reviews) if d.get(LEFT_OUT)]
     for record in records:
         record.date_returned = any(

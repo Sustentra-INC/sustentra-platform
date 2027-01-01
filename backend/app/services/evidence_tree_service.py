@@ -663,6 +663,7 @@ class EvidenceTreeService:
         counts = (cl.tally([]) if slot.target == cl.BLOCK_SUMMARY  # reference only: no values to accept
                   else cl.tally(records))
         families = {cl.record_family(r.canonical_type_id) for r in records}
+        types = {r.canonical_type_id for r in records}  # PRO-185: a statement's row shows the type of its own records
         return {
             "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
             "uploaded_by_client": bool(doc.document.get("uploaded_by_client")),  # BE-8: came through the portal
@@ -681,7 +682,7 @@ class EvidenceTreeService:
                                     if facility_id is None and not facility_note else None),
             "processing_status": doc.document.get("processing_status"),
             **doc.halt,
-            "detected_type": cl.type_name(doc.canonical_type_id),
+            "detected_type": cl.type_name(next(iter(types)) if len(types) == 1 else doc.canonical_type_id),
             "also_in": [s.target for s in doc.slots if s.target != slot.target and s.target in lines],
             "values": counts["values"], "accepted": counts["accepted"], "flags": list(slot.flags),
             # the calculation these values feed (None when mixed, or when none reads them): a move

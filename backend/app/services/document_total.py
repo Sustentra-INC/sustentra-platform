@@ -211,7 +211,10 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
     fuels: set[Any] = set()
     lines: set[Any] = set()
     on_a_site = on_none = no_fuel = False
-    for record in group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews):
+    grouped = group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
+    if len({r.canonical_type_id for r in grouped}) > 1:  # PRO-185: gas and electricity are never one total
+        return SEPARATE
+    for record in grouped:
         if loose and record.record_index is None:  # fields of the whole document: no figure of their own
             continue
         placed = placing.place(record)
@@ -454,7 +457,7 @@ def _place_by_typed_lines(canonical_type_id: str, records: list[ReviewedRecord],
             continue
         taken = {str(d["review_decision_id"]) for d in found.values}
         if facility.get(record.record_index, set()) <= taken:
-            _apply_typed_lines(canonical_type_id, record, found.record, placing)
+            _apply_typed_lines(record.canonical_type_id, record, found.record, placing)
 
 
 def _apply_typed_lines(canonical_type_id: str, record: ReviewedRecord, accepted: dict[str, Any],

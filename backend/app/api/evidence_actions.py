@@ -230,7 +230,9 @@ def _reread_for(loaded: Loaded, doc: DocState, target: str) -> dict[str, str] | 
 
     line = next((ln for ln in loaded.lines if ln.key == target), None)
     type_id = cl.line_type_id(line) if line is not None else None
-    if type_id is None or doc.canonical_type_id == type_id:
+    types = {r.canonical_type_id for r in doc.records}
+    # PRO-185: a statement of two services is never read again as one of them: that would lose the other's decisions
+    if type_id is None or doc.canonical_type_id == type_id or type_id in types or len(types) > 1:
         return None
     if str(doc.document.get("processing_status") or "").lower() in NO_REREAD_STATES:
         return None
