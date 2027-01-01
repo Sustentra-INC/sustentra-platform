@@ -1400,6 +1400,46 @@ def _weighs(header: str) -> bool:
             or (unit is not None and fuel_units.dimension_of(unit) == fuel_units.MASS))
 
 
+_WHOSE = r"(?:driver|operator|truck|tanker|trailer|tank|vehicle|pump)(?:\s*(?:no\.?|number|id))?\s*[#:.\-]?"
+_WHOSE_LABEL_RE = re.compile(rf"\s*{_WHOSE}\s*", re.I)
+_WHOSE_NUMBER_RE = re.compile(rf"\s*{_WHOSE}\s*\d+\s*", re.I)
+
+
+def _is_a_persons_or_equipments_number(quantity: Located, rows: Sequence[Row] | None = None) -> bool:
+    """Whether the figure read as a quantity is labelled a driver, truck, operator or tank: in its own cell
+    ("Driver 417"), by the cell just before it ("Driver:" | "417"), or by the heading above it ("Gallons  Driver" over
+    a line with a number under "Driver" only)."""
+
+    if not quantity.cells:
+        return False
+    cell = quantity.cells[-1]
+    if _WHOSE_NUMBER_RE.fullmatch(cell.text) or any(_WHOSE_LABEL_RE.fullmatch(c.text) for c in quantity.cells[:-1]):
+        return True
+    if quantity.row is None or not re.fullmatch(r"\s*\d+\s*", cell.text):
+        return False
+    at = next((i for i, c in enumerate(quantity.row.cells) if c is cell), 0)
+    if at > 0 and _WHOSE_LABEL_RE.fullmatch(quantity.row.cells[at - 1].text) is not None:
+        return True
+    if not rows or not 0 < quantity.row.index < len(rows):
+        return False
+    above = rows[quantity.row.index - 1]
+    if above.page != quantity.row.page or any(re.search(r"\d", c.text) for c in above.cells):
+        return False
+    over = [c for c in above.cells if _is_over(c, cell)]
+    return len(over) == 1 and _WHOSE_LABEL_RE.fullmatch(over[0].text) is not None
+
+
+def _is_over(heading: Cell, cell: Cell) -> bool:
+    """Whether ``heading`` stands in the column of ``cell``: the same sheet or CSV column, else an overlapping width."""
+
+    if heading.column is not None and cell.column is not None:
+        return heading.column == cell.column
+    if heading.box and cell.box:
+        return (heading.box["left"] < cell.box["left"] + cell.box["width"]
+                and cell.box["left"] < heading.box["left"] + heading.box["width"])
+    return False
+
+
 def slash_dates_are_day_first(texts: Sequence[str]) -> bool:
     """True when some dd/mm date has dd > 12 and no mm/dd date has dd > 12."""
 
@@ -6687,6 +6727,8 @@ class StationaryCombustionExtractor:
         if record is None:
             return values
         number = record_number(record)
+        if number is not None and _is_a_persons_or_equipments_number(record.quantity, rows):
+            number = None  # "Driver 417", "Tank 2": whose ticket it is, never the gallons
         fuel = detected[0] if detected else None
         if record.unit_conflict:
             unit_hint = None
