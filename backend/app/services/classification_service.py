@@ -48,7 +48,7 @@ MOBILE_USE_RE = re.compile(
 FUEL_WORD_RE = re.compile(r"\bpropane\b|\blpg\b")
 # Any other fuel named: a document that lists several fuels (a register, a template, a workbook) is not a propane record.
 OTHER_FUEL_RE = re.compile(
-    r"\bdiesel\b|\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bgasoline\b|\bpetrol\b|\bkerosene\b|\bcoal\b|"
+    r"\bdiesel\b|\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bgasoline\b|\bpetrol\b|\bkerosene\b|\bcoal\b|\bpetcoke\b|"
     r"\bbiogas\b|\bbiomass\b|\bcng\b|\blng\b|\bethanol\b|\bbiodiesel\b|\bresidual\b|\bwood\b|\bcoke\b")
 # Ordinary fuel logs that name no bill words and no vehicle: a gas meter log (meter start / end / consumed in
 # scf, ccf or mcf), a monthly "Fuel | Quantity | Unit" register of a combusted fuel, and a delivery-ticket log
@@ -61,7 +61,8 @@ GAS_VOLUME_RE = re.compile(r"\b(?:scf|ccf|mcf|hcf|cf|cubic (?:feet|foot|meters?)
 CONSUMED_RE = re.compile(r"\bconsum(?:ed|ption)\b|\busage\b")
 FUEL_REGISTER_RE = re.compile(r"\bfuel(?: type)?[\s,|;]+quantity[\s,|;]+unit\b")
 STATIONARY_FUEL_RE = re.compile(
-    r"\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bpropane\b|\blpg\b|\bcoal\b|\bbiomass\b|\bbiogas\b|\bkerosene\b")
+    r"\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bpropane\b|\blpg\b|\bcoal\b|\bbiomass\b|\bbiogas\b|\bkerosene\b|"
+    r"\bpet(?:roleum)?[ -]?coke\b")
 ROAD_FUEL_RE = re.compile(r"\bgasoline\b|\bdiesel\b|\bpetrol\b|\be85\b|\bcng\b|\blng\b")
 GAS_ONLY_UNIT_RE = re.compile(r"\b(?:scf|mcf|mmcf)\b")  # units only gas is measured in (ccf and cubic feet also meter water)
 WATER_WORD_RE = re.compile(r"\bwater\b|\bsewer\b|\bsewage\b|\bwastewater\b")

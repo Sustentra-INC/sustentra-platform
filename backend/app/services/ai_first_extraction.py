@@ -182,7 +182,8 @@ _FUEL_SYNONYMS = {"natural gas": "natural_gas", "nat gas": "natural_gas", "ng": 
                   "no. 2 diesel": "diesel", "number 2 diesel": "diesel",
                   "wood pellets": "biomass", "wood pellet": "biomass", "wood chips": "biomass", "wood chip": "biomass",
                   "firewood": "biomass", "biomass": "biomass", "anthracite": "coal", "bituminous": "coal", "coal": "coal",
-                  "kerosene": "kerosene"}
+                  "kerosene": "kerosene", "petroleum coke": "petroleum_coke_solid", "pet coke": "petroleum_coke_solid",
+                  "pet-coke": "petroleum_coke_solid", "petcoke": "petroleum_coke_solid"}
 # A fuel name with one of these in it is another fuel (biodiesel, renewable natural gas): never matched by a part. A
 # blend rate (B20) counts only beside diesel ("Diesel B20"); "Rate B1" on a gas bill is no blend.
 _BLENDED = re.compile(r"(?<![a-z0-9])(?:bio(?!mass)\w*|renewable|blend\w*)(?![a-z0-9])")
@@ -445,7 +446,7 @@ def is_gas_bill(rule_result: Mapping[str, Any], parser_output: Mapping[str, Any]
 # The fuels the other-fuels spec reads: the stationary extractor's combusted fuels but natural gas (its ``FUEL_KEYWORDS``;
 # biogas and biodiesel are left to the rules). The catalog's ``fuel_type`` has no kerosene value yet: a kerosene record's
 # fuel is then dropped as not recognised and the rules' reading stands for a person to confirm.
-OTHER_FUELS = frozenset({"propane", "diesel", "fuel_oil", "kerosene", "coal", "biomass"})
+OTHER_FUELS = frozenset({"propane", "diesel", "fuel_oil", "kerosene", "coal", "biomass", "petroleum_coke_solid"})
 OTHER_FUELS_ID = "other_fuels"
 
 

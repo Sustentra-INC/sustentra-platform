@@ -545,6 +545,11 @@ FUEL_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("therms", "natural_gas"),
     ("dekatherm", "natural_gas"),
     ("dekatherms", "natural_gas"),
+    # Petroleum coke is its own EPA fuel, never coal.
+    ("petroleum coke", "petroleum_coke_solid"),
+    ("pet coke", "petroleum_coke_solid"),
+    ("pet-coke", "petroleum_coke_solid"),
+    ("petcoke", "petroleum_coke_solid"),
     ("anthracite", "coal"),
     ("bituminous", "coal"),
     ("coal", "coal"),

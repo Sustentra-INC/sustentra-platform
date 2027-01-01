@@ -65,6 +65,7 @@ MUST_ENTER_FIELDS = frozenset({
 # Unambiguous extractor fuel codes -> EPA names. Everything else asks the reviewer.
 STATIONARY_AUTO = {
     "natural_gas": "Natural Gas", "kerosene": "Kerosene", "diesel": "Distillate Fuel Oil No. 2",
+    "petroleum_coke_solid": "Petroleum Coke (Solid)",
     # a fuel-oil grade the document names (heating oil, No. 2, distillate, No. 4/5/6); plain "fuel_oil" asks the reviewer
     "distillate_fuel_oil_no_1": "Distillate Fuel Oil No. 1", "distillate_fuel_oil_no_2": "Distillate Fuel Oil No. 2",
     "distillate_fuel_oil_no_4": "Distillate Fuel Oil No. 4", "residual_fuel_oil_no_5": "Residual Fuel Oil No. 5",
