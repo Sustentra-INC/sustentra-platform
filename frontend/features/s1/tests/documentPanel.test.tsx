@@ -911,19 +911,18 @@ describe("what the read says about a value, under its field", () => {
     expect(screen.queryByText("Sustentra's AI read a different value here")).toBeNull();
   });
 
-  it("PRO-179: says nothing of an AI suggestion, and keeps an estimated reading and a warning, while the box holds what was read", async () => {
+  it("marks what the AI suggested, an estimated reading and a warning, while the box holds what was read", async () => {
     await openPanel({
       readings: [quantity({ ai: { suggested: true }, snippet: "Usage 1,284 therms", sourceKind: "pdf", estimatedRead: true, warnings: ["estimated_read", "unit_ambiguous", "type_unconfirmed"] })],
     });
     await ready();
     const under = within(field("quantity"));
-    expect(under.queryByText(/Suggested by/)).toBeNull();
-    expect(field("quantity")).not.toHaveTextContent("Usage 1,284 therms");
+    expect(under.getByText("Suggested by Sustentra's AI")).toBeInTheDocument();
     expect(under.getByText("Estimated read")).toBeInTheDocument();
     expect(under.getByText("unit unclear")).toBeInTheDocument();
     expect(field("quantity")).not.toHaveTextContent("used in the calculation");
     type("Fuel quantity", "1,300");
-    for (const words of ["Estimated read", "unit unclear"]) expect(screen.queryByText(words)).toBeNull();
+    for (const words of ["Suggested by Sustentra's AI", "Estimated read", "unit unclear"]) expect(screen.queryByText(words)).toBeNull();
   });
 
   it("shows both of two readings, and says a repeated warning once", async () => {
@@ -937,6 +936,7 @@ describe("what the read says about a value, under its field", () => {
     await ready();
     expect(field("quantity")).toHaveTextContent("1300 therm · “Total 1,300” · page 1");
     expect(within(field("quantity")).getAllByText("Sustentra's AI read two different values here").length).toBeGreaterThan(0);
+    expect(within(field("quantity")).queryAllByText("Suggested by Sustentra's AI")).toHaveLength(0);
   });
 
   it("says a warning both the quantity and its unit carry once, under Fuel quantity, with no label for the unit", async () => {
@@ -945,6 +945,7 @@ describe("what the read says about a value, under its field", () => {
     await ready();
     expect(within(recordBox()).getAllByText("unit unclear")).toHaveLength(1);
     expect(within(field("quantity")).getByText("unit unclear")).toBeInTheDocument();
+    expect(within(field("quantity")).getAllByText("Suggested by Sustentra's AI")).toHaveLength(1);
     expect(within(recordBox()).queryByText("Activity unit")).toBeNull();
   });
 
@@ -1035,11 +1036,11 @@ describe("what the read says about a value, under its field", () => {
   });
 
   it("folds a long list and says nothing where there is nothing to say", async () => {
-    const many = Array.from({ length: 12 }, (_, n) => quantity({ id: `candidate:q${n}`, recordIndex: n + 1, value: String(100 + n), ai: { disagrees: { value: String(900 + n), unit: "therm", quote: `Row ${n}`, page: 1 } } }));
+    const many = Array.from({ length: 12 }, (_, n) => quantity({ id: `candidate:q${n}`, recordIndex: n + 1, value: String(100 + n), ai: { suggested: true }, snippet: `Row ${n}` }));
     const first = await openPanel({ readings: many });
     await ready();
     fireEvent.click(within(field("quantity")).getByRole("button", { name: "Show all 12" }));
-    expect(within(field("quantity")).getAllByText("Sustentra's AI read a different value here")).toHaveLength(12);
+    expect(within(field("quantity")).getAllByText("Suggested by Sustentra's AI")).toHaveLength(12);
     first.unmount();
     await openPanel();
     await ready();

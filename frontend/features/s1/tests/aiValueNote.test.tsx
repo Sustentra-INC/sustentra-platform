@@ -40,19 +40,19 @@ describe("Claude's readings on the review cards", () => {
     expect(card.record[0].actor).toBe("Sustentra's AI");
   });
 
-  it("PRO-179: puts no label, quote or pop-up under a value only the AI read, and keeps it to review", () => {
-    const card = cardOf(candidate({ validation_flags: ["ai_suggested"] }));
-    expect(card.reviewState).toBe("to_review");
-    expect(renderToStaticMarkup(<AiValueNote value={card} />)).toBe("");
+  it("shows the Suggested by Sustentra's AI chip with the verified snippet and its page", () => {
+    const html = renderToStaticMarkup(<AiValueNote value={cardOf(candidate({ validation_flags: ["ai_suggested"] }))} />);
+    expect(html).toContain("Suggested by Sustentra&#x27;s AI");
+    expect(html).toContain("Account Number 5521-8890");
+    expect(html).toContain("page 2");
   });
 
   it("says Sustentra's AI read two different values when the suggestion has a conflict", () => {
     const html = renderToStaticMarkup(
       <AiValueNote value={cardOf(candidate({ validation_flags: ["ai_suggested", "ai_conflict"] }))} />
     );
+    expect(html).toContain("Suggested by Sustentra&#x27;s AI");
     expect(html).toContain("Sustentra&#x27;s AI read two different values here");
-    expect(html).not.toContain("Suggested by");
-    expect(html).not.toContain("Account Number 5521-8890");
   });
 
   it("shows Claude's value and quote where the rules read another value, and keeps the rules' value", () => {
@@ -75,6 +75,11 @@ describe("Claude's readings on the review cards", () => {
     expect(html).toContain("Supplier Meridian Power &amp; Light");
     expect(html).toContain("page 1");
     expect(html).not.toContain("Suggested by Sustentra&#x27;s AI");
+  });
+
+  it("names no page for a workbook or CSV reading", () => {
+    const card = { ...cardOf(candidate({ validation_flags: ["ai_suggested"] })), sourceKind: "spreadsheet" as const };
+    expect(renderToStaticMarkup(<AiValueNote value={card} />)).not.toContain("· page");
   });
 
   it("shows nothing for a value Claude did not touch, or once the reviewer has accepted it", () => {

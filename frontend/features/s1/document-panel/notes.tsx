@@ -155,13 +155,14 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
     if (v.reviewState === "rejected") parts.push(["rejected", () => <div key="rejected">{REJECT.notUsed}</div>]);
     if (v.estimatedRead && held && unsaid("estimated")) parts.push(["estimated", () => <EstimatedReadNote key="estimated" value={v} />]);
     if (v.rereadChanged || v.valueChangedSinceReview) parts.push([`reread ${v.rereadChanged} ${waiting}`, () => <RereadNote key="reread" value={v} />]);
-    // Two readings that differ stay in question until decided.
+    // The AI's own reading is no news once the box holds it; two readings that differ stay in question until decided.
     const ai = v.ai && {
+      ...(v.ai.suggested && held && unsaid("suggested") ? { suggested: true } : {}),
       ...(v.ai.conflict ? { conflict: true } : {}),
       ...(v.ai.disagrees && !(box !== null && sameText(v, v.ai.disagrees.value, box)) ? { disagrees: v.ai.disagrees } : {}),
     };
-    if (ai && ((waiting && ai.conflict) || ai.disagrees)) {
-      parts.push([JSON.stringify(ai), () => <AiValueNote key="ai" value={{ ...v, ai }} />]);
+    if (ai && ((waiting && (ai.suggested || ai.conflict)) || ai.disagrees)) {
+      parts.push([JSON.stringify([ai, v.snippet, v.page]), () => <AiValueNote key="ai" value={{ ...v, ai }} />]);
       // The other of two readings is in no box: what it reads.
       if (ai.conflict && !held) parts.push([textOf(v), () => <div key="other">{`${textOf(v)}${v.snippet ? ` · “${v.snippet}”` : ""}${v.page ? ` · page ${v.page}` : ""}`}</div>]);
     }
