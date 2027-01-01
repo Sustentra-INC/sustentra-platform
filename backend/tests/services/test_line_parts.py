@@ -406,9 +406,11 @@ STAGING_DIFFERENCES: dict[str, dict[str, float]] = {
 
 @pytest.mark.parametrize("case", COMPANY_CASES)
 def test_the_companys_figure_is_compared_only_with_figures_of_its_unit(case: str) -> None:
-    """A line of several parts shows the differences staging does (read from it on these lines), none across units."""
+    """A line of several parts shows the differences staging does (read from it on these lines), none across units. A
+    stationary line's are Step 1's only (28 Dec): the later boxes compared our factors with our factors."""
 
     bills, quantity, unit, cfr = COMPANY_CASES[case]
     store = _gas_bills(*bills) if bills else _gasoline_and_diesel()
     key = "s1:stationary:natural-gas:company" if bills else "s1:mobile:motor-gasoline:company"
-    assert _differences(store, key, quantity, unit, cfr=cfr) == STAGING_DIFFERENCES[case]
+    expected = {k: v for k, v in STAGING_DIFFERENCES[case].items() if not bills or k.startswith("activity")}
+    assert _differences(store, key, quantity, unit, cfr=cfr) == expected

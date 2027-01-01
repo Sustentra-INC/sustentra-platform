@@ -992,7 +992,8 @@ describe("what the read says about a value, under its field", () => {
     expect(within(top).queryByText("unexpected format")).toBeNull();
     expect(within(top).queryByText(/Meter number/)).toBeNull();
     expect(within(top).queryByText("Fueling location")).toBeNull(); // the record has no place for it: nothing is missing
-    expect(within(top).getByText(/The rules chose Natural gas bill, but Sustentra's AI read the document as Fuel oil invoice/)).toBeInTheDocument();
+    expect(within(top).getByText("Type to check")).toBeInTheDocument();
+    expect(within(top).queryByText(/The rules chose/)).toBeNull();
     press("Accept");
     await waitFor(() => expect(screen.queryByText("unexpected format")).toBeNull());
   });

@@ -37,7 +37,9 @@ from backend.app.services import (
     calc_line_review, comment_service, consolidation_basis, emissions_rollup, evidence_cache, methodology_gwp,
 )
 from backend.app.services import workpaper_export_service
+from backend.app.services.company_column import column as company_column
 from backend.app.services.company_column import company_side
+from backend.app.services.company_column import method as company_method
 from backend.app.services import workpaper_item_service
 from backend.app.services import workpaper_copy_service
 from backend.app.services.audit_log import write_audit_event
@@ -119,15 +121,23 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
     engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
     engagement = await consolidation_basis.attach_basis(db, engagement)  # and its consolidation approach (BE-11b)
     # the company column's confirmed workbook values: each line's company figures before those typed in Setup
-    engagement = {**engagement, company_side.ATTACHED: await calc_line_review.current(db, engagement["id"], company=True)}
+    aside = documents_api.set_aside_states(decisions)
+    from_workbook = company_column.counted(await calc_line_review.current(db, engagement["id"], company=True), aside)
     events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
     assert not isinstance(events, str)
+    # and the method it shows per line: always against the reviewer's stored decisions, whatever this run is made with
+    engagement = {**engagement, company_side.ATTACHED: from_workbook, company_method.ATTACHED: await company_method.methods_of(
+        db, engagement["id"], from_workbook, events if line_decisions == LOAD else None, aside)}
     result = await run_in_threadpool(partial(
         service.recalculate, engagement, lambda record: can_see(record, user), decisions, with_traces=with_traces,
         line_decisions=events, proposal=proposal, quality_resolutions=resolutions))
     # Kept only when nothing changed while it was calculated: the stamp taken again must be the one taken before.
     if key is not None and stamp is not None and await service.cache_stamp(db, engagement, fresh=True) == stamp:
         evidence_cache.RECALCULATION.put(key, stamp, result, evidence_cache.size_of_response(result))
+    if keep and line_decisions == LOAD:  # worked out afresh, so something changed: the workbook may be due a read
+        from backend.app.api import company_column_auto
+
+        await company_column_auto.notice(engagement, user, result, aside, decisions)
     return result
 
 

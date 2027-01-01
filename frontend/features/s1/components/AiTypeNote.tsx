@@ -5,7 +5,7 @@ import { AiExplainPopover } from "./AiExplainPopover";
 
 /**
  * What Sustentra's AI said about a document's type: "Type suggested by Sustentra's AI, please confirm" with the
- * words it cited, when it set the type; or, in words, that it disagreed with the rules (the type
+ * words it cited, when it set the type; or "Type to check", when it disagreed with the rules (the type
  * was not changed). The existing type control changes the type.
  */
 /** The quote and page the type was read from; the AI's reason is not kept for a type yet, and the popover says so. */
@@ -30,15 +30,7 @@ function explanationOfType(ai: { quote: string; page?: number | null }): AiExpla
   };
 }
 
-const MAX_QUOTE = 160;
-
-/** The quote as it is shown: a very long line is cut, so one row never grows without limit. */
-function shortQuote(quote: string): string {
-  const text = quote.trim();
-  return text.length > MAX_QUOTE ? `${text.slice(0, MAX_QUOTE).trimEnd()}…` : text;
-}
-
-/** The lines under the quote: other types parts of the document were read as, and what the read did not reach. */
+/** The lines under the label: other types parts of the document were read as, and what the read did not reach. */
 function TypeReadNotes({ ai }: { ai: NonNullable<EvidenceItem["aiType"]> }) {
   return (
     <>
@@ -66,7 +58,6 @@ export function AiTypeNote({ item }: { item: Pick<EvidenceItem, "aiType" | "dete
     );
   }
   if (!ai.disagrees || item.typeConfirmed) return null;
-  const quote = shortQuote(ai.quote);
   return (
     <div className="s1-muted" data-testid="ai-type-note" style={{ overflowWrap: "anywhere" }}>
       <div>
@@ -74,12 +65,6 @@ export function AiTypeNote({ item }: { item: Pick<EvidenceItem, "aiType" | "dete
           {AI_TYPE.toCheck}
         </span>
       </div>
-      <div>{AI_TYPE.disagreesOn(item.detectedType ?? "an unknown type", ai.typeName)}</div>
-      {quote ? (
-        <div>
-          “{quote}”{ai.page != null ? ` · page ${ai.page}` : ""}
-        </div>
-      ) : null}
       <TypeReadNotes ai={ai} />
     </div>
   );

@@ -72,6 +72,7 @@ FAMILY_CATEGORIES = {"stationary": {"stationary", "biogenic"}, "mobile": {"mobil
 ELECTRICITY_LEVEL2 = "Electricity"
 STEAM_LEVEL2 = "Steam"
 UNIT_SOURCE = "fuel_units conversion table"
+LINE_HEAT = "Heat content (HHV) decided for this line"
 DISTANCE_SOURCE = "Vehicle group distance entered for this engagement"
 BIOGENIC_FLAG = "biogenic_co2_reported_separately"
 PERIOD_FLAGS_OF_COUNTED_RECORDS = frozenset({"counted_outside_reporting_period", "crosses_reporting_period"})
@@ -127,6 +128,7 @@ class DecidedLine:
         if self.family == "fugitive":
             self._write_fugitive(tolerance)
             return
+        share_pct = out["consolidated_share_pct"]  # the one the company's side was worked with
         results["mass_t"] = {g: figures.mass_t.get(g, results["mass_t"].get(g, 0.0)) for g in calc.GASES}
         results["gas_co2e_t"] = {g: figures.gas_co2e_t.get(g, results["gas_co2e_t"].get(g, 0.0)) for g in calc.GASES}
         results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
@@ -142,6 +144,7 @@ class DecidedLine:
             results["share_adjusted"] = share_adjusted(
                 results["mass_t"], results["gas_co2e_t"], float(out["consolidated_share_pct"]),
                 results["biogenic_co2_t"])
+        self._company_on_the_equation(share_pct)
         if results.get("company_total_co2e_t") is not None:
             results["difference_to_company_t"] = figures.total_co2e_t - results["company_total_co2e_t"]
         reported = out.get("reported_total_co2e_t")
@@ -187,6 +190,42 @@ class DecidedLine:
             out["flags"] = sorted({*out["flags"], "reviewer_decisions_applied"})
         if self.finish is not None:
             self.finish(out)
+
+    def _company_on_the_equation(self, share_pct: float | None) -> None:
+        """A stationary line's company side (its activity on the line's factors) on the equation and heat or carbon
+        content each gas of the line is worked on, whoever chose it: the company's own method or a reviewer. Otherwise the
+        two sides would differ by the equation and not by the activity. A gas left on Eq. 1 stays as it was."""
+
+        out, company = self.line, self.line.get("company")
+        if self.family != "stationary" or company is None or share_pct is None \
+                or not any("per_unit" in worked for worked in self.figures.rows.values()):
+            return
+        entered = str(company["activity"]["unit"])
+        unit = fuel_units.canonical_unit(entered) or fuel_units.find_unit(entered) or entered
+        quantity = float(company["activity"]["quantity"])
+        rows, results = [], company["results"]
+        for row, mine in zip(company["step3"]["gases"], out["step3"]["gases"], strict=True):
+            worked = self.figures.rows.get(row["gas"]) or {}
+            if "per_unit" in worked:
+                each, per = worked["per_unit"]
+                energy = worked["activity_unit"] == "MMBtu" and fuel_units.dimension_of(unit) == fuel_units.ENERGY
+                activity = fuel_units.convert_exact(quantity, unit, "MMBtu") if energy \
+                    else fuel_units.convert_exact(quantity, unit, per) * each
+                mass = activity * worked["ef"] * worked["unit_conversion"]
+                row = {**row, "activity": {"value": activity, "unit": worked["activity_unit"]},
+                       "ef": {"value": worked["ef"], "unit": worked["ef_unit"], "source": worked["ef_source"]},
+                       "unit_conversion": worked["unit_conversion"], "mass_t": mass,
+                       "co2e_t": 0.0 if row["biogenic"] else mass * row["gwp"]["value"]}
+            rows.append(row)
+            mine["company_co2e_t"] = row["co2e_t"]  # its difference is taken once the line's own row is written
+        mass_t = {g: sum(r["mass_t"] for r in rows if r["gas"] == g and not r["biogenic"]) for g in calc.GASES}
+        gas_co2e = {g: sum(r["co2e_t"] for r in rows if r["gas"] == g) for g in calc.GASES}
+        total = sum(gas_co2e.values())
+        out["company"] = {**company, "step3": {**company["step3"], "gases": rows}, "results": {
+            **results, "mass_t": mass_t, "gas_co2e_t": gas_co2e, "sum_co2e_t": total,
+            "total_co2e_t": total * share_pct / 100, "biogenic_co2_t": sum(r["mass_t"] for r in rows if r["biogenic"])}}
+        out["results"]["company_total_co2e_t"] = total * share_pct / 100
+        out["results"]["company_gas_co2e_t"] = gas_co2e
 
     def _write_fugitive(self, tolerance: float) -> None:
         """A fugitive line's decided figures: its refrigerant's mass and CO2e, Step 1's emitted total, Step 2's tonnes,
@@ -435,7 +474,7 @@ class _Builder:
         """The heat content the line's factor matching uses for its run ``sub``: a reviewer's, else the bills' (C6)."""
 
         key = bucket.line.key if bucket.line is not None else None
-        theirs = method_source.company_method_of_line(key)
+        theirs = method_source.company_method_of_line(key, self.inputs.company_methods)
         records = parts.view(self.heat_records(bucket), sub)
         if ef_source.hhv_is_anothers(sub, records):
             return None
@@ -967,7 +1006,7 @@ class _Builder:
         # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
         regrouped = self._other_fuel(bucket) not in (None, 0.0)  # PRO-97: other lines moved this group's fuel
         company_default = family == "stationary" and line is not None and any(
-            method_source.company_method_of_line(out.get("key")).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
+            method_source.company_method_of_line(out.get("key"), self.inputs.company_methods).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
         if records or company_default or regrouped:  # the reviewer's decisions on the line, read into its working
             records = records or {}
             context = self._context(family, bucket, primary, out)
@@ -976,7 +1015,8 @@ class _Builder:
                 context["working_part"] = part
             decided = decided_trace(family, out, context, records,
                                     serialise=self.with_traces)
-            out["decisions"] = {"applied": decided.applied, "not_applied": decided.not_applied}
+            if records or regrouped or decided.figures is not None:  # not where the company's method is only offered
+                out["decisions"] = {"applied": decided.applied, "not_applied": decided.not_applied}
             if line is not None and any(n.get("reason") == "needs_reconfirm" for n in decided.not_applied):
                 self.needs_input.append({"kind": "eq2_reconfirm", "key": line.key, "message": (
                     f"{out['level2']}, {out['label']}: Eq. 2 was chosen before it could use a heat content the line "
@@ -1647,7 +1687,7 @@ class _Builder:
             if bucket.unmapped or bucket.excluded:  # PRO-114: no share of its own here to change on the line
                 context["share_fixed"] = "unmapped" if bucket.unmapped else "excluded"
             context["company_method"] = method_source.company_method_of_line(
-                bucket.line.key if bucket.line is not None else None)  # BE-11i: the line's default equation follows it
+                bucket.line.key if bucket.line is not None else None, self.inputs.company_methods)  # BE-11i: the line's default equation follows it
             # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be
             shown = (out or {}).get("ef_source") or {}
             effective, _, why = self.line_source(bucket)
@@ -1788,7 +1828,7 @@ class _Builder:
             factor = 1.0 if from_unit == to_unit else fuel_units.convert_exact(1, from_unit, to_unit)
         except fuel_units.UnitError:  # Eq. 2: the fuel to energy by the line's heat content (MMBtu per ``from_unit``)
             factor = primary.activity / float(total["quantity"]) if primary and float(total["quantity"]) else 1.0
-            source = "Heat content (HHV) decided for this line"
+            source = LINE_HEAT
         return {"from_unit": from_unit, "to_unit": to_unit, "factor": factor,
                 "source": source,
                 "result": {"quantity": primary.activity if primary else 0.0, "unit": to_unit}}
@@ -1842,6 +1882,17 @@ class _Builder:
                 "biogenic_co2_t": sum(r.biogenic_co2_t for r in lines)}
 
     # --- the company's side -----------------------------------------------------------------------
+    def _heat_to_energy(self, bucket: _Bucket, sub: _Sub, unit: str) -> float | None:
+        """The line's heat content as MMBtu per ``unit``, where the line itself is calculated in energy with one (a source
+        with per-MMBtu factors only) and ``unit`` measures the fuel; None where a unit conversion is all it takes."""
+
+        if bucket.family != "stationary" or sub.to_unit != "MMBtu" or \
+                fuel_units.dimension_of(unit) == fuel_units.ENERGY or \
+                fuel_units.dimension_of(sub.sub[1]) == fuel_units.ENERGY:
+            return None
+        hhv = self.line_hhv(bucket, sub.sub, self.line_source(bucket)[0])
+        return None if hhv is None else fuel_units.convert_exact(1, unit, sub.sub[1]) * hhv
+
     def _company_and_reported(self, out: dict[str, Any], bucket: _Bucket, subs: list[_Sub], share_pct: float) -> None:
         key = out["key"]
         reported = self.inputs.reported_lines.get(key)
@@ -1875,8 +1926,11 @@ class _Builder:
             if unit is None:
                 raise fuel_units.UnitError(entered)
             quantity = float(given["quantity"])
-            factor = 1.0 if unit == sub.to_unit else fuel_units.convert_exact(1, unit, sub.to_unit)
-            converted = quantity if unit == sub.to_unit else fuel_units.convert_exact(quantity, unit, sub.to_unit)
+            heat = self._heat_to_energy(bucket, sub, unit)  # MMBtu per unit, on a line whose source has only Eq. 2
+            factor = 1.0 if unit == sub.to_unit else heat if heat is not None else \
+                fuel_units.convert_exact(1, unit, sub.to_unit)
+            converted = quantity if unit == sub.to_unit else quantity * heat if heat is not None else \
+                fuel_units.convert_exact(quantity, unit, sub.to_unit)
         except fuel_units.UnitError:
             ask(f"'{entered}' cannot be converted to {sub.to_unit}. Enter the company's activity in a unit of "
                 f"the same kind as {sub.to_unit}.")
@@ -1908,7 +1962,7 @@ class _Builder:
         out["company"] = {
             "activity": {"quantity": quantity, "unit": entered},
             "step2": {"from_unit": entered, "to_unit": sub.to_unit, "factor": factor,
-                      "source": None if unit == sub.to_unit else UNIT_SOURCE, "distance": None,
+                      "source": None if unit == sub.to_unit else LINE_HEAT if heat is not None else UNIT_SOURCE, "distance": None,
                       "implied_fuel_economy": None,
                       "result": {"quantity": converted, "unit": sub.to_unit}},
             "step3": {"gases": rows},
