@@ -4901,7 +4901,7 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-cp-reason, .s1-cp-valuefield { max-width: 100%; min-width: 0; }
 .s1-cp-reason input, .s1-cp-fields input, .s1-cp-valuefield input { min-width: 0; max-width: 100%; }
 /* The typed value stays readable however narrow the panel gets: at least 8 characters, and the unit wraps under it. */
-.s1-cp-valuefield input { flex: 1 1 0; min-width: calc(8ch + 2 * var(--sp-3) + 2px); }
+.s1-cp-valuefield input { flex: 1 1 0; min-width: calc(8ch + 2 * var(--sp-3) + var(--sp-half)); }
 .s1-sp-eq th, .s1-sp-eq td { padding-inline: var(--sp-1); }
 .s1-sp-eq .s1-sp-op { width: 1rem; padding-inline: 0; }
 /* A dropdown inside a working is written at the size of the figures beside it, so Eq2's seven columns fit without scrolling. */
