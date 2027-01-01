@@ -1,0 +1,172 @@
+"""Inquiry coverage: what arrived and what is missing, from the Evidence tree's own documents. Invented data."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import pytest
+
+from backend.app.services import calculation_lines as cl
+from backend.app.services import inquiry_coverage as coverage
+from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
+from backend.tests.services.test_calculation_lines import KC, STL, _elec, _gas, _tree_service
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
+
+YEAR = (date(2025, 1, 1), date(2025, 12, 31))
+
+
+def _engagement() -> dict:
+    return {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+            "settings": {"facilities": [KC, STL]}}
+
+
+def _found(store: FakeStore, decisions: dict | None = None) -> list[coverage.Arrival]:
+    return coverage.arrivals(_tree_service(store).load(_engagement(), _own, decisions))
+
+
+def _line(period: str = "Jan to Dec 2025", category: str = "stationary:natural-gas",
+          facility: str = "Kansas City Plant") -> dict[str, Any]:
+    start, end = coverage.parse_period(period, YEAR)
+    return {"category_key": category, "facility": facility, "period_text": period, "period_start": start,
+            "period_end": end, "measure": coverage.measure_of(category, period)}
+
+
+def _bills(*spans: tuple[str, str, str]) -> FakeStore:
+    store = FakeStore()
+    for name, start, end in spans:
+        store.add_document(name, "CT-S1-FUELQTY", [_gas(100, start, end)], decision=None)
+    return store
+
+
+@pytest.mark.parametrize(("words", "start", "end"), [
+    ("Jan to Dec 2025", "2025-01-01", "2025-12-31"),
+    ("January 2025 to March 2025", "2025-01-01", "2025-03-31"),
+    ("Q1 to Q4 2025", "2025-01-01", "2025-12-31"),
+    ("Q2 2025", "2025-04-01", "2025-06-30"),
+    ("FY 2025", "2025-01-01", "2025-12-31"),
+    ("2025", "2025-01-01", "2025-12-31"),
+    ("Aug 2025", "2025-08-01", "2025-08-31"),
+    ("Jul 2024 - Jun 2025", "2024-07-01", "2025-06-30"),
+    ("2025-01-15 to 2025-02-14", "2025-01-15", "2025-02-14"),
+])
+def test_period_words_are_read(words: str, start: str, end: str) -> None:
+    assert coverage.parse_period(words, YEAR) == (date.fromisoformat(start), date.fromisoformat(end))
+
+
+@pytest.mark.parametrize("words", ["", "all year", "Nov to Feb 2025", "FY 2019", "Jan", "13 2025", "Q5 2025",
+                                   "1900 to 2025", "Jan to Feb to Mar 2025"])
+def test_period_words_that_cannot_be_read_give_no_dates(words: str) -> None:
+    assert coverage.parse_period(words, YEAR) == (None, None)
+
+
+def test_a_fiscal_year_is_the_reporting_period() -> None:
+    fiscal = (date(2024, 7, 1), date(2025, 6, 30))
+    assert coverage.parse_period("FY 2025", fiscal) == fiscal
+    assert coverage.parse_period("FY 2025", (None, None)) == (None, None)
+    for period in (YEAR, fiscal, (date(2025, 1, 15), date(2025, 3, 10)), (date(2025, 8, 1), date(2025, 8, 31))):
+        assert coverage.parse_period(coverage.period_words(*period), YEAR) == period
+
+
+def test_nothing_has_arrived() -> None:
+    seen = coverage.coverage(_line(), [])
+    assert seen["received"] == [] and not seen["coversPeriod"] and seen["missing"] == "Jan to Dec 2025"
+
+
+def test_a_quarter_bill_leaves_the_other_months_missing() -> None:
+    seen = coverage.coverage(_line(), _found(_bills(("Q1", "2025-01-01", "2025-03-31"))))
+    assert seen["missing"] == "Apr to Dec 2025" and seen["missingMonths"][0] == "2025-04"
+    assert seen["received"] == [{"documentId": "Q1", "fileName": "Q1.pdf", "arrivedAt": None, "start": "2025-01-01",
+                                 "end": "2025-03-31", "noDates": False}]
+
+
+def test_a_yearly_bill_covers_the_period() -> None:
+    seen = coverage.coverage(_line(), _found(_bills(("Y", "2025-01-01", "2025-12-31"))))
+    assert seen["coversPeriod"] and seen["missing"] is None and seen["missingMonths"] == []
+
+
+def test_a_gap_in_the_middle_and_a_month_covered_only_in_part_are_missing() -> None:
+    store = _bills(("A", "2025-01-01", "2025-07-31"), ("B", "2025-09-01", "2025-11-15"))
+    seen = coverage.coverage(_line(), _found(store))
+    assert seen["missing"] == "Aug 2025, Nov to Dec 2025"
+
+
+@pytest.mark.parametrize("line", [
+    _line(facility="St Louis Plant"), _line(category="purchased_energy:electricity"), _line(category="mobile"),
+    _line(facility=""), _line(category=""), _line(category=cl.BLOCK_SUMMARY),
+])
+def test_a_file_for_another_line_does_not_count(line: dict) -> None:
+    seen = coverage.coverage(line, _found(_bills(("Y", "2025-01-01", "2025-12-31"))))
+    assert seen["received"] == [] and not seen["coversPeriod"]
+
+
+def test_a_category_wide_and_a_company_wide_line_take_the_bill() -> None:
+    found = _found(_bills(("Y", "2025-01-01", "2025-12-31")))
+    for line in (_line(category="stationary"), _line(facility="Company-wide"), _line(facility="  kansas city plant ")):
+        assert coverage.coverage(line, found)["coversPeriod"]
+
+
+@pytest.mark.parametrize("decision", [
+    {"COPY": {"disposition": "withdrawn"}},
+    {"COPY": {"relationships": [{"kind": "duplicate", "otherDocumentId": "FIRST"}]}},
+    {"FIRST": {"relationships": [{"kind": "supersedes", "otherDocumentId": "COPY"}]}},  # FIRST replaces COPY
+])
+def test_withdrawn_duplicate_and_replaced_documents_do_not_count(decision: dict) -> None:
+    store = _bills(("FIRST", "2025-01-01", "2025-03-31"), ("COPY", "2025-04-01", "2025-12-31"))
+    seen = coverage.coverage(_line(), _found(store, decision))
+    assert [r["documentId"] for r in seen["received"]] == ["FIRST"] and seen["missing"] == "Apr to Dec 2025"
+
+
+def test_a_bill_whose_dates_could_not_be_read_is_flagged() -> None:
+    store = FakeStore()
+    record = _gas()
+    del record["service_period_start"], record["service_period_end"]
+    store.add_document("SCAN", "CT-S1-FUELQTY", [record], decision=None)
+    seen = coverage.coverage(_line(), _found(store))
+    assert seen["noDates"] and seen["received"][0]["noDates"] and seen["missing"] == "Jan to Dec 2025"
+
+
+def test_a_client_upload_still_waiting_to_be_filed_counts() -> None:
+    inbox = {"Y": {"placements": [{"from": cl.ALL_PLACES, "to": cl.CLIENT_UPLOADS}]}}
+    seen = coverage.coverage(_line(), _found(_bills(("Y", "2025-01-01", "2025-12-31")), inbox))
+    assert seen["coversPeriod"]
+
+
+def test_a_document_a_person_moved_off_its_line_does_not_count_for_it() -> None:
+    moved = {"Y": {"placements": [{"from": "s1:stationary:natural-gas:company",
+                                   "to": cl.SUPPORTING_UNASSIGNED}]}}
+    assert coverage.coverage(_line(), _found(_bills(("Y", "2025-01-01", "2025-12-31")), moved))["received"] == []
+
+
+def test_a_document_with_no_period_is_done_when_one_arrives_but_a_bill_does_not_count() -> None:
+    line = _line(period="", category="mobile")
+    assert line["measure"] == coverage.NONE
+    listed = coverage.Arrival("L", "list.xlsx", None, "mobile", None, frozenset({"kansas city plant"}), None, None,
+                              False)
+    bill = coverage.Arrival("B", "fuel.pdf", None, "mobile", None, frozenset({"kansas city plant"}), None, None, True)
+    assert coverage.coverage(line, [bill])["coversPeriod"] is False
+    assert coverage.coverage(line, [listed])["coversPeriod"] and not coverage.coverage(line, [listed])["noDates"]
+
+
+def test_single_date_records_are_never_done_by_themselves() -> None:
+    line = _line(period="Jan to Dec 2025", category="fugitive:r-410a")
+    assert line["measure"] == coverage.SINGLE_DATE
+    visit = coverage.Arrival("V", "log.pdf", None, "fugitive", "r-410a", frozenset({"kansas city plant"}),
+                             date(2025, 3, 2), date(2025, 3, 2), True)
+    seen = coverage.coverage(line, [visit])
+    assert seen["received"] and not seen["coversPeriod"] and seen["missing"] is None
+
+
+def test_working_out_coverage_moves_no_emission_total() -> None:
+    store = FakeStore()
+    store.add_document("ACCEPTED", "CT-S1-FUELQTY", [_gas(310, "2025-01-01", "2025-01-31")])
+    store.add_document("BOUGHT", "CT-S2-ELEC", [_elec(5)])
+
+    def totals() -> Any:
+        return EngagementRecalculationService(store, store, store).recalculate(_engagement(), _own)["scope_totals"]
+
+    before = totals()
+    # a new file arrives: Inquiry counts it at once, the totals do not until a person accepts its values
+    store.add_document("NEW", "CT-S1-FUELQTY", [_gas(900, "2025-02-01", "2025-12-31")], decision=None)
+    assert coverage.coverage(_line(), _found(store))["coversPeriod"]
+    assert totals() == before
