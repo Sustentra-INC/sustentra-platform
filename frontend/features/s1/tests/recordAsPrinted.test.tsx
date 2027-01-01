@@ -100,6 +100,24 @@ describe("the total the table prints", () => {
     expect(marks(TOTAL, placed)[0].anchor).toEqual({ kind: "cell", sheet: "Gas", row: 3, column: 2 });
   });
 
+  it("leaves only the period's first start and last end marked among the rows' dates", () => {
+    const date = (field: string, value: string, row: number) =>
+      ({ ...month(row), id: `${field}${row}`, methodologyFieldId: field, value, unit: null, anchor: { kind: "cell", sheet: "Gas", row, column: field.endsWith("start") ? 0 : 1 } }) as unknown as ReviewValue;
+    // Latest month first, as some tables are laid out: the ends of the period go by date, not by row.
+    const dates = [
+      date("service_period_start", "2025-03-01", 3), date("service_period_start", "2025-01-01", 5), date("service_period_start", "2025-02-01", 4),
+      date("service_period_end", "2025-03-31", 3), date("service_period_end", "2025-01-31", 5), date("service_period_end", "2025-02-28", 4),
+    ];
+    const periods = (total: PrintedTotal | null, read = dates) =>
+      recordMarks(toForm(RECORD, [], false, PRINTED), FIELDS, [month(1), ...read], false, totalPlaces(total ? [total] : [], "xlsx"))
+        .filter((m) => m.field === "period").map((m) => (m.anchor?.kind === "cell" ? [m.anchor.row, m.anchor.column] : null));
+    expect(periods(TOTAL)).toEqual([[5, 0], [3, 1]]);
+    expect(periods(null)).toHaveLength(6);
+    expect(periods({ ...TOTAL, matches: false })).toHaveLength(6);
+    // A date that cannot be read: there is no telling which are the ends, so all stay.
+    expect(periods(TOTAL, [...dates, date("service_period_end", "month end", 6)])).toHaveLength(7);
+  });
+
   it("is highlighted for each quantity that has one", () => {
     const record = { ...RECORD, quantity_second: pair(45510, "ccf") };
     const second = [7, 8].map((n) => ({ ...month(n), methodologyFieldId: "alternate_quantity" }) as ReviewValue);
