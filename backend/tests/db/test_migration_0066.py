@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from backend.tests.db.test_migration_0062 import alembic, pytestmark, run  # noqa: F401 - the same skip and helpers
 
-BEFORE = "0064_summary_document_signoff"
+BEFORE = "0065_email_fallback"
 
 
 def _exists() -> bool:

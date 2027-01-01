@@ -10,7 +10,7 @@ Only adds the table. What has arrived is not stored: it is worked out from the d
 The downgrade drops the table, and every line with it.
 
 Revision ID: 0066_inquiry_lines
-Revises: 0064_summary_document_signoff
+Revises: 0065_email_fallback
 """
 
 from __future__ import annotations
@@ -22,8 +22,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0066_inquiry_lines"
-# Re-point when another migration lands first (thanishque/email-fallback adds one): the chain must stay single.
-down_revision: str | None = "0064_summary_document_signoff"
+down_revision: str | None = "0065_email_fallback"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
