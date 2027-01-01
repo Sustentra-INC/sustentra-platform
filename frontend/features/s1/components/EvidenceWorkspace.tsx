@@ -135,7 +135,7 @@ interface EvidenceWorkspaceProps {
   /** The calculation-line tree. The app always gives it; without it a plain table lists the documents. */
   tree?: Pick<
     EvidenceTreeProps,
-    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onFacilityList" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
+    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onFacilityList" | "onDocumentOrder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
   >;
 }
 
@@ -297,6 +297,12 @@ export function EvidenceWorkspace({
   }, [items, facilityFilter, headerFilter, replaced]);
 
   const groups = useMemo(() => groupByType(filtered), [filtered]);
+  // The table view's own order, for the panel's previous and next document (the tree reports its own).
+  const onDocumentOrder = tree?.onDocumentOrder;
+  const tableOrder = showTree ? null : JSON.stringify(groups.flatMap((g) => g.items.map((i) => ({ documentId: i.documentId }))));
+  useEffect(() => {
+    if (tableOrder !== null) onDocumentOrder?.(JSON.parse(tableOrder));
+  }, [tableOrder, onDocumentOrder]);
   // The documents the page's counts and the facility states pick out: the tree then shows only those.
   const only = useMemo(() => {
     if (!headerFilter && !stateFilter) return null;
@@ -573,6 +579,7 @@ export function EvidenceWorkspace({
             <EvidenceTree
               docDetails={docDetails}
               onFacilityList={onFacilityList}
+              onDocumentOrder={tree.onDocumentOrder}
               only={only}
               onlyLabel={only ? describeFilter(stateFilter ? facilityFilter : null, headerFilter, engagement) : undefined}
               onShownDocuments={setTreeIds}

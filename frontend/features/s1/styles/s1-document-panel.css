@@ -17,6 +17,8 @@
 .s1-dp-head h2 { margin: 0; min-width: 0; font-size: var(--text-md); font-weight: var(--weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s1-dp-head h2:focus { outline: none; }
 .s1-dp-head .s1-button { flex: none; }
+.s1-dp-head h2 { flex: 1; }
+.s1-dp-walk { flex: none; display: flex; gap: var(--sp-1); padding-right: var(--sp-3); border-right: var(--border-hairline); }
 
 .s1-dp-lines { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4) 0; }
 .s1-dp-lines__pick { display: flex; flex-wrap: wrap; gap: var(--sp-1); }

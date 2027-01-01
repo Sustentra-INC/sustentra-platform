@@ -44,6 +44,7 @@ import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod"
 import { rowClick } from "../utils/rowClick";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { shownFacilities } from "./FacilitiesEditor";
+import { treeOrder, type ListedDocument } from "../document-panel/order";
 import { SummaryAccept } from "./SummaryAccept";
 import { SignOffControl } from "./SignOff";
 import { AiFacilityNote } from "./AiFacilityNote";
@@ -84,6 +85,8 @@ export interface EvidenceTreeProps {
   engagement: EngagementConfig;
   /** The facilities Methodology review shows, accepted or still waiting for its Accept; told when they are read. */
   onFacilityList?: (facilities: FacilityOption[]) => void;
+  /** PRO-181: told of the document rows in the order they are drawn, for the panel's previous and next document. */
+  onDocumentOrder?: (documents: ListedDocument[]) => void;
   /** Changes when the evidence changes (a read finished, a file arrived): the tree loads again. */
   reloadKey: string;
   /** The facility the tree is filtered to, or null for all. Kept by the app. */
@@ -327,6 +330,12 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // The callbacks change every render of the app; the rows open when the filter changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onlyKey, tree === null]);
+
+  const { onDocumentOrder } = props;
+  const orderKey = JSON.stringify(tree ? treeOrder(tree, tab, props.only ?? null) : []);
+  useEffect(() => {
+    onDocumentOrder?.(JSON.parse(orderKey) as ListedDocument[]);
+  }, [orderKey, onDocumentOrder]);
 
   const lineMap = useMemo(() => new Map((tree?.lines ?? []).map((l) => [l.key, l])), [tree]);
   const filtered = facilityId !== null;

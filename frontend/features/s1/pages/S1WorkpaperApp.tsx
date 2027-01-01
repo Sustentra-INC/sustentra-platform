@@ -74,6 +74,7 @@ import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
 import { AFTER_LEAVING, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
 import { TypedGuard } from "../document-panel/leave";
+import { neighbourOf, type ListedDocument } from "../document-panel/order";
 import { recordMessage } from "../document-panel/recordClient";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import { linesOfDocuments, type DocumentLine } from "../document-panel/lines";
@@ -2083,6 +2084,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   // The facilities Methodology review shows, as the Supporting documents tree last read them.
   const [offeredFacilities, setOfferedFacilities] = useState<FacilityOption[]>();
+  // PRO-181: each list's documents in its own order; the panel steps through the list of the screen under it.
+  const [documentOrders, setDocumentOrders] = useState<Record<string, ListedDocument[]>>({});
+  const orderEvidence = useCallback((list: ListedDocument[]) => setDocumentOrders((cur) => ({ ...cur, evidence: list })), []);
+  const orderSchedule = useCallback((list: ListedDocument[]) => setDocumentOrders((cur) => ({ ...cur, schedule: list })), []);
   // Backend mode: the evidence as the screens show it (Setup facility, period, decisions).
   const facts = useMemo(() => documentFacts(workspaceFields), [workspaceFields]);
   const evidenceView = useMemo(
@@ -2457,6 +2462,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const format = evidenceItems.find((e) => e.documentId === documentId)?.format ?? "";
     const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
+    const walk = () => {
+      const list = documentOrders[shownView.name] ?? [];
+      const to = (step: -1 | 1) => neighbourOf(list, activeView.documentId, activeView.lineKey, step);
+      const open = (d: ListedDocument | null | undefined) => (d ? () => openExtraction(d.documentId, undefined, undefined, d.lineKey) : null);
+      const [previous, next] = [to(-1), to(1)];
+      return previous === undefined ? undefined : { previous: open(previous), next: open(next) };
+    };
     const fileName = item?.filename ?? "the document";
     const left: Left = (what, why = "") => addLostEdit(AFTER_LEAVING[what](fileName, why));
 
@@ -2772,7 +2784,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
 
     return (
-      <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close}>
+      <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close} walk={walk()}>
         {lostEditBanner}
         <OpenedSourceContext.Provider value={openedSource}>{body()}</OpenedSourceContext.Provider>
       </DocumentPanel>
@@ -3029,6 +3041,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     onMovePlacement: moveDocumentPlacement,
                     onPlaceOnFacility: placeDocumentOnFacility,
                     onFacilityList: setOfferedFacilities,
+                    onDocumentOrder: orderEvidence,
                     onCreateLine: createLine,
                     onRenameLine: renameLine,
                     onDeleteLine: deleteLine,
@@ -3074,6 +3087,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             readings={reviewValuesView}
             revision={treeNudge}
+            onDocumentOrder={orderSchedule}
             onOpenDocument={(documentId, valueId) => openExtraction(documentId, valueId, undefined, shownView.lineKey)}
             onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}
             onError={handleSessionEnded}
