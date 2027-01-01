@@ -143,18 +143,20 @@ person moved to "Summary documents and workbook" that read as one (three or more
 second is how a workbook set to the wrong type is put right: move **every** row of the file there. Its records from the
 wrong read stop counting (Block 1 is reference only); they and the decisions on them are kept.
 
-**Company-wide line.** A figure that names a site (a Facility, Site, Branch or similar column, or a title or tab that
-names the one listed facility) is that site's. Rows in the company's own name are read as before. Where there are none
-and no other line has the fuel, the one site's figures fill the line only when either
+**Company-wide line.** Rows the rules read in the company's own name are read as before. Where there are none and the
+workbook names sites, the line is empty unless one of these holds:
 
-- a total the workbook prints for no one site agrees with them (a total or summary row for the fuel, or a stationary
-  combustion or Scope 1 total equal to the site's CO2e: then no other site has any of the fuel), or
-- the engagement's facility list (the stored one, and one found in documents and waiting for Accept) is that one
-  facility.
+- one row the company plainly prints for itself: labelled company-wide, whole company, all sites, all facilities,
+  corporate total or the company's name, or the Total row of one table whose rows name two or more sites and equal it;
+  under no title or tab that may name a place. It is shown alone, both figures from that one row;
+- the engagement's facility list (the stored one, and one found in documents and waiting for Accept) is the one site the
+  workbook names, by the same name (case and punctuation aside, or with only "Plant", "Site" or "Facility" left over);
+- a stationary combustion or Scope 1 total equals the emissions the one site prints for the fuel.
 
-In both, the workbook must hold no other quantity or CO2e of the fuel that the site's figures do not explain, typed as
-text included. A printed total that differs is the only thing said. Otherwise the line is empty, for Sustentra's AI too.
-A figure whose fuel nothing names (row, column, title or tab) is not seen by this check.
+In the last two, every figure of the fuel must be the site's own or a plain repeat of it, in a unit that can be read
+(CO2e by its real unit: t, kg or lb; "thousand gal" is not read). Scope 2, Scope 3 and upstream rows are never used. A
+summary, inventory or total in a title or tab proves nothing. A figure whose fuel nothing names (row, column, title or
+tab) is not seen by this check.
 
 ## 3. Verification at confirm time
 

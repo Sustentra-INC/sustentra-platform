@@ -1,6 +1,5 @@
-"""A figure that names a site is that site's. It is a company-wide line's only where a total the workbook prints for no
-one site agrees, or the engagement's facility list is that one site and the workbook names no other. Invented company
-and figures."""
+"""A figure that names a site is that site's. A company-wide line takes only what is plainly the company's, or the one
+listed facility's where nothing else of the fuel is there; anything uncertain is empty. Invented company and figures."""
 
 from __future__ import annotations
 
@@ -40,6 +39,7 @@ def titled(gallons: float, title: str = B) -> list[list[Any]]:
 
 def read(book: Sheets, facilities: list[str] | None, ai: Any = None) -> Located:
     return locate.locate(grid_of(book), [LINE], ai=ai, year=2024, document_id="WB", facilities=facilities,
+                         client="Example Co",
                          org_id="11111111-1111-1111-1111-111111111111")
 
 
@@ -103,25 +103,6 @@ def test_a_second_site_leaves_the_line_empty(book: Sheets, facilities: list[str]
     assert all(located.refuses(KEY, "activity.total", sheet, 2) for sheet in book)
 
 
-SUMMARY_T = [["GHG inventory 2024"], ["Source", "t CO2e"], ["Propane, stationary", 10.26], ["Scope 1", 10.26]]
-
-
-@pytest.mark.parametrize("book, shown", [
-    ({"S": [*ROWS, ["Total", "Propane", "2024", 1800, "gal", 10.26]]}, {"activity.total": 1800, "sum_co2e": 10.26}),
-    ({"S": [*ROWS, [None, None, "Grand total", 1800, "gal", 10.26]]}, {"activity.total": 1800, "sum_co2e": 10.26}),
-    ({"S": [*ROWS, ["Total", "Propane", "2024", None, None, 10.26]]}, {"sum_co2e": 10.26}),
-    ({"S": ONE, "Summary": SUMMARY_T}, {"sum_co2e": 10.26}),
-    ({"S": ONE, "S2": [H, *log(B, 50), tot(B, 600)], "Summary": [["Summary"], ["Fuel", "Quantity", "Unit"],
-                                                                  ["Propane", 1800, "gal"]]}, {"activity.total": 1800}),
-], ids=["a larger total", "a grand total", "a larger CO2e total", "a summary in tonnes", "two sites and a summary"])
-@pytest.mark.parametrize("facilities", [[A], None], ids=["a list of one", "no list"])
-def test_a_different_printed_total_is_the_only_thing_said(book: Sheets, shown: dict[str, float],
-                                                          facilities: list[str] | None) -> None:
-    located = read(book, facilities)
-    assert {k: v.value for k, v in located.line(KEY).found.items()} == shown
-    assert located.refuses(KEY, "activity.total", "S", 2)
-
-
 # --- one site, in ordinary workbooks --------------------------------------------------------------------------------
 def one(extra: Sheets | None = None, stationary: list[list[Any]] = ONE) -> Sheets:
     return {"Stationary": stationary, **(extra or {})}
@@ -175,7 +156,6 @@ ORDINARY: dict[str, Sheets] = {
     "fleet diesel": tab("Fleet", ["Vehicle", "Fuel", "Gallons"], ["Truck 1", "Diesel", 700]),
     "fleet propane": tab("Fleet", ["Facility", "Vehicle", "Fuel", "Quantity", "Unit"],
                          [A, "Forklift", "Propane", 912, "gal"]),
-    "a rounded summary": tab("Summary", ["GHG inventory 2024"], ["Source", "Quantity (thousand gal)"], ["Propane", 1.2]),
     "a value column": tab("Summary", ["Example Co 2024"], ["Metric", "Value"], ["Reporting year", 2024]),
     "revenue": tab("Intensity", ["Metric", "Amount"], ["Revenue (million)", 12.5]),
     "notes": tab("Notes", ["Version", "2"], ["Date", "2025-02-01"]),
@@ -198,25 +178,102 @@ def test_without_that_one_facility_a_sites_figure_is_not_the_companys(book: Shee
     assert read(book, facilities).line(KEY).found == {}
 
 
-# --- (a): a total the workbook prints for no one site ----------------------------------------------------------------
+# --- what is plainly the company's -----------------------------------------------------------------------------------
+GI = ["Example Co GHG inventory 2024"]
+HK = ["Facility", "Fuel", "Quantity", "Unit", "CO2e (kg)"]
+BOTH = [*log(A, 100), *log(B, 50)]
+
+
 def summary(*rows_: list[Any]) -> Sheets:
-    return one({"Summary": [["Example Co GHG inventory 2024"], *rows_]})
+    return one({"Summary": [GI, *rows_]})
 
 
-AGREEING = {
-    "the fuel's quantity": summary(["Source", "Quantity", "Unit", "t CO2e"], ["Propane", 1200, "gal", 6.84]),
-    "the fuel's tonnes": summary(["Source", "t CO2e"], ["Propane", 6.84]),
-    "every stationary tonne": summary(["Greenhouse gas emissions", "t CO2e"], ["Stationary combustion", 6.84]),
-    "a total row": one(stationary=[*ROWS, ["Total", "Propane", "2024", 1200, "gal", 6.84]]),
-    "a total row under a cost column": one(stationary=[[*H, "Cost"], *[[*r, 210] for r in log(A, 100)],
-                                                       ["Total", "Propane", "2024", 1200, "gal", 6.84, 2600]]),
+def found(book: Sheets, facilities: list[str] | None = None) -> dict[str, tuple[Any, str | None]]:
+    return {k: (v.value, v.unit) for k, v in read(book, facilities).line(KEY).found.items()
+            if k in ("activity.total", "sum_co2e")}
+
+
+@pytest.mark.parametrize("book, shown", [
+    ({"Stationary": [H, *BOTH, ["Total", "Propane", "2024", 1800, "gal", 10.26]]},
+     {"activity.total": (1800, "gal"), "sum_co2e": (10.26, "t CO2e")}),
+    ({"Summary": [GI, ["Source", "t CO2e"], ["Propane", 10.26]],
+      "Stationary": [H, *BOTH, ["Total", "Propane", "2024", 1800, "gal", 10.26]]},
+     {"activity.total": (1800, "gal"), "sum_co2e": (10.26, "t CO2e")}),
+    ({"S": [HK, [A, "Propane", 1200, "gal", 6840], [B, "Propane", 600, "gal", 3420],
+            ["Total", "Propane", 1800, "gal", 10260]]},
+     {"activity.total": (1800, "gal"), "sum_co2e": (10260, "kg CO2e")}),
+    ({"S": [HK, ["Company-wide", "Propane", 1800, "gal", 10260]]},
+     {"activity.total": (1800, "gal"), "sum_co2e": (10260, "kg CO2e")}),
+], ids=["a table of two sites", "and a summary apart", "in kg", "a company-wide row"])
+@pytest.mark.parametrize("facilities", [None, [A, B]], ids=["no list", "two listed"])
+def test_the_companys_own_row_is_read(book: Sheets, shown: dict[str, Any], facilities: list[str] | None) -> None:
+    assert found(book, facilities) == shown
+
+
+Q: list[list[Any]] = [["Fuel", "Quantity", "Unit", "t CO2e"], ["Propane", 600, "gal", 3.42]]
+BIRCH = [GI, [B], [], *Q]
+NOT_THE_COMPANYS: dict[str, Sheets] = {
+    "P1 a site title under the inventory's": one({"Birch": BIRCH}),
+    "P2 a tab named for a site's summary": one({"Birch Hollow summary": Q}),
+    "P3 a title naming a site's summary": one({"Birch": [[f"{B} - summary"], [], *Q]}),
+    "P4 an Address column": one({"Other": [GI, [], ["Address", "Fuel", "Quantity", "Unit"],
+                                           ["19 Ferry St", "Propane", 600, "gal"]]}),
+    "P5 a Warehouse column": one({"Other": [GI, [], ["Warehouse", "Fuel", "Quantity", "Unit"],
+                                            ["Kent", "Propane", 600, "gal"]]}),
+    "P9 another site's tab with only a larger total": one({"Birch": [[B], [], ["Month", "Propane (gal)"],
+                                                                     ["Total", 2000]]}),
+    "P13 site blocks on the summary": summary([], [B], ["Source", "t CO2e"], ["Propane", 3.42], ["Scope 1", 3.42]),
+    "P14 a summary in kg": summary(["Source", "kg CO2e"], ["Propane", 10260]),
+    "P15 a summary in lb": summary(["Source", "CO2e (lb)"], ["Propane", 22619]),
+    "P16 a unit column in kg": summary(["Source", "CO2e", "Unit"], ["Propane", 10260, "kg"]),
+    "P21 thousand gal": summary(["Source", "Quantity", "Unit"], ["Propane", 1.8, "thousand gal"]),
+    "M3 the company's tonnes, the site's gallons": {"S": [r[:5] for r in ONE],
+                                                    "Summary": [GI, ["Source", "t CO2e"], ["Propane", 10.26]]},
+    "a site's total in the site's own tab": {A: [[f"{A} GHG inventory 2024"], [], ["Facility", "Fuel", "Quantity", "Unit"],
+                                                 [A, "Propane", 1200, "gal"], ["Total", "Propane", 1200, "gal"]]},
+    "a larger total under one site": {"S": [*ROWS, ["Total", "Propane", "2024", 1800, "gal", 10.26]]},
+    "a summary that only agrees": summary(["Source", "Quantity", "Unit"], ["Propane", 1200, "gal"]),
+    "a scope 3 total": summary(["Source", "t CO2e"], ["Scope 3 upstream propane", 1.1]),
+    "a baseline column": summary(["Source", "Baseline t CO2e"], ["Propane", 9.9]),
+    "two sites, no total": {"S": [H, *BOTH]},
+    "two sites, quantity total that differs": {"S": [H, *BOTH, ["Total", "Propane", "2024", 2000, "gal", None]]},
 }
 
 
-@pytest.mark.parametrize("book", AGREEING.values(), ids=AGREEING)
+@pytest.mark.parametrize("book", NOT_THE_COMPANYS.values(), ids=NOT_THE_COMPANYS)
 @pytest.mark.parametrize("facilities", [None, [A, B]], ids=["no list", "two listed"])
-def test_a_total_for_no_one_site_that_agrees_fills_the_line(book: Sheets, facilities: list[str] | None) -> None:
-    assert said(read(book, facilities))["activity.total"] == 1200
+def test_what_is_not_plainly_the_companys_is_not_shown(book: Sheets, facilities: list[str] | None) -> None:
+    assert read(book, facilities).line(KEY).found == {}
+
+
+@pytest.mark.parametrize("book", [v for k, v in NOT_THE_COMPANYS.items() if k.startswith(("P", "M"))],
+                         ids=[k for k in NOT_THE_COMPANYS if k.startswith(("P", "M"))])
+def test_nor_with_a_list_of_one(book: Sheets) -> None:
+    assert read(book, [A]).line(KEY).found == {}
+
+
+def test_a_stationary_total_that_is_just_the_sites_emissions_fills_the_line() -> None:
+    book = summary(["Greenhouse gas emissions", "t CO2e"], ["Stationary combustion", 6.84])
+    assert found(book) == {"activity.total": (1200, "gal"), "sum_co2e": (6.84, "t CO2e")}
+    without_tonnes: Sheets = {"Stationary": [r[:5] for r in ONE], "Summary": book["Summary"]}
+    assert found(without_tonnes) == {}
+    on_the_sites_tab: Sheets = {"Stationary": ONE, "Other": [[f"{A} summary"], ["Source", "t CO2e"],
+                                                     ["Stationary combustion", 6.84]]}
+    assert found(on_the_sites_tab) == {}
+
+
+@pytest.mark.parametrize("listed, filled", [
+    ("Alder Point Plant", True), ("ALDER POINT PLANT ", True), ("Alder Point", True), ("Alder Point Plant 2", False),
+    ("Point", False), ("Plant", False), ("Alder", False), ("Alder Point Plant, Kent WA", False),
+    ("The Alder Point Plant", False), ("Alder Pt. Plant", False),
+])
+def test_the_listed_facility_has_to_be_the_site_by_name(listed: str, filled: bool) -> None:
+    assert bool(found(one(), [listed])) is filled
+
+
+@pytest.mark.parametrize("written", ["Plant", "Alder Point Plant 2", "Alder Point Plant North", "AP-01", "Plant 2"])
+def test_another_name_in_the_workbook_is_not_the_listed_facility(written: str) -> None:
+    assert found({"S": [H, *log(written, 100), tot(written, 1200)]}, [A]) == {}
 
 
 def test_a_row_in_the_companys_name_is_read_as_before() -> None:

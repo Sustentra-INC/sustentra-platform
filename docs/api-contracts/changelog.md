@@ -6,7 +6,7 @@ No migration, no new route or field, no new wording.
 
 - `inventory_workbooks` (and the automatic read) take only Excel files. A document of another kind typed `CT-GHG-WORKBOOK` (a management plan) is not listed and no longer makes the choice ambiguous.
 - They also take an Excel file a person moved to "Summary documents and workbook" whose content reads as an inventory workbook, whatever type it was read as. Its type does not change.
-- A company-wide line (`...:company`) takes a named site's figures only where a total the workbook prints for no one site agrees with them, or the engagement's facility list is that one facility; a printed total that differs is the only figure; otherwise it is empty. See `docs/company-column.md`.
+- A company-wide line (`...:company`) in a workbook that names sites takes only the company's own row, or the one listed facility's figures where nothing else of the fuel is there; anything uncertain is empty. See `docs/company-column.md`.
 - Methodology review offers a document moved to "Summary documents and workbook" from a calculation line, as it already did one moved from an unassigned block.
 
 ## A company total a reviewer took stays unless the workbook now says otherwise (30 Dec 2026)

@@ -27,7 +27,7 @@ import math
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -1997,11 +1997,20 @@ def skipped_sheets(grid: Grid, year: int | None = None) -> set[str]:
     return other
 
 
-# --- a company-wide line: a figure that names a site is that site's ---------------------------------------------------
+# --- a company-wide line: strict, and empty wherever it is not plain -------------------------------------------------
 _SITE_HEAD = re.compile(r"\b(?:facility|site|plant|location|building|branch|store|entity|depot)\b")
 _EVERY_SITE = re.compile(r"\btotals?\b|^all (?:sites|facilities|locations|plants|buildings)\b|^(?:combined|overall|all|company[- ]wide)\b")
+_WHOLE_COMPANY = re.compile(r"\b(?:company[- ]?wide|whole company|entire company|all (?:sites|facilities)|corporate total)\b")
 _SUMMARY = re.compile(r"\b(?:summary|totals?|inventory|trend|by fuel|by source)\b")
-# a column of numbers that are never a use of fuel or its emissions
+# Words a heading, a title or a tab can be made of and name no place. Any other word may be one.
+_NO_PLACE = frozenset("""a all and activity annual by calc calcs calculations carbon co co2 co2e combustion company consumption
+    conversion conversions corporate cy data direct emission emissions energy factor factors for from fuel fuels fy gal gallons
+    gas ghg greenhouse inc inventory kg llc log ltd of on period purchases quantity report reporting scope sheet source sources
+    stationary summary tco2e the to total totals trend unit units usage use wide year january february march april may june
+    july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec""".split())
+_GENERIC_SITE = frozenset({"plant", "site", "facility"})
+# rows of another scope are never a stationary line's
+_OTHER_SCOPE = re.compile(r"\bscope\s*[23]\b|\bupstream\b|\bwell[- ]to[- ]tank\b|\bwtt\b")
 _NEVER_USE = re.compile(r"\b(?:cost|price|paid|spend|usd|amount due|charges?|factor|ef|hhv|heat content|capacity|size|"
                         r"ownership|share|percent|rate|gwp|id|zip|phone|year|date|month|day)\b|[$%]|\bper (?:gal|therm|unit)|"
                         r"(?:\b(?:no|number)\.?|#)$")
@@ -2011,6 +2020,10 @@ _GALLONS = re.compile(r"\bgal(?:lon)?s?\b")
 _SCALED = re.compile(r"\b(?:thousand|million)\b|000s?\b")
 _WRITTEN = re.compile(r"^\s*[~\u2248]?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:\(?est(?:\.|imated)?\)?|[a-z]{1,10}\.?)?\s*$", re.I)
 _CO2E_NAMES = frozenset({"co2e", "sum_co2e", "co2e_total", "co2e_plain"})
+# a CO2e figure's unit as it is written, and how many tonnes one of it is
+_MASSES = ((re.compile(r"\bkg"), "kg CO2e", 0.001), (re.compile(r"\b(?:lbs?|pounds?)\b"), "lb CO2e", 0.00045359237),
+           (re.compile(r"\bshort\b|\blong\b"), None, 0.0),
+           (re.compile(r"\b(?:t|mt|tonnes?|metric tons?)\b|\bm?tco2"), "t CO2e", 1.0))
 
 
 @dataclass(frozen=True)
@@ -2018,14 +2031,44 @@ class _Amount:
     """One figure of the line's fuel, wherever the workbook has it."""
 
     sheet: str
+    table: tuple[str, int | None]  # (view, header row)
     place: tuple[str, int]  # (sheet, row)
     cell: Cell
     measure: str  # "activity", "converted" or "co2e"
-    unit: str | None
-    value: float
+    unit: str | None  # None: cannot be read
+    value: float  # a CO2e figure in tonnes
     site: str | None  # the site its row, table or tab names
-    total: bool  # a total's row
-    summary: bool  # on a summary, or in the company's own name: not any one site's
+    total: bool  # a total's or a subtotal's row
+    company: bool  # its row or its block is labelled as the whole company
+    placed: bool  # a title or the tab may name a place
+    summary: bool
+
+
+def _could_be_place(text: str, known: Collection[str]) -> bool:
+    return any(len(t) > 1 and not any(c.isdigit() for c in t) and t not in _NO_PLACE and t not in known
+               and fuel_family(t) is None for t in tokens(text))
+
+
+def _is_facility(written: str, facility: str) -> bool:
+    """The same name, or one is the other's leading words with only "Plant", "Site" or "Facility" left over."""
+
+    one, other = sorted((tokens(written), tokens(facility)), key=len)
+    return bool(one) and not set(one) <= _GENERIC_SITE and other[: len(one)] == one and set(other[len(one):]) <= _GENERIC_SITE
+
+
+def _names_site(title: str, facility: str) -> bool:
+    words, name = tokens(title), tokens(facility)
+    return _is_facility(title, facility) or (bool(name) and words[: len(name)] == name
+                                             and not any(c.isdigit() and len(t) < 4 for t in words[len(name):] for c in t)
+                                             and not _could_be_place(" ".join(words[len(name):]), ()))
+
+
+def _mass(texts: Iterable[str]) -> tuple[str | None, float]:
+    for text in texts:
+        for pattern, unit, tonnes in _MASSES:
+            if pattern.search(norm(text)):
+                return unit, tonnes
+    return None, 0.0
 
 
 def _nearest_header(reader: _Reader, view: str, row: int) -> int | None:
@@ -2036,11 +2079,11 @@ def _nearest_header(reader: _Reader, view: str, row: int) -> int | None:
 
 
 def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) -> list[_Amount]:
-    """Every quantity and CO2e figure of the line's fuel, on the tables that are read, vehicles aside. The fuel is the
-    one the row, the column, the title or the tab names: a figure nothing names is no part of this."""
+    """Every quantity and CO2e figure of the line's fuel, on the tables that are read, vehicles and other scopes aside.
+    The fuel is the one the row, the column, the title or the tab names: a figure nothing names is no part of this."""
 
     out: list[_Amount] = []
-    company = [norm(n) for n in (client, "company-wide", "company wide") if n]
+    known = set(tokens(client))
     for view in reader.grid.sheets:
         sheet = reader.name(view)
         if sheet in reader.skipped:
@@ -2056,25 +2099,29 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
             texts = [norm(c.text) for c in labels]
             titles = [c.text for c in reader.titles(view, header if header is not None else row)]
             above = [norm(t) for t in [*titles, sheet]]
-            site_columns = {c for c, h in heads.items() if _SITE_HEAD.search(norm(h.split("|")[-1]))
-                            and (k := kinds.get(c)) is None or k is not None and k.name == "facility"} if heads else set()
+            site_columns = {c for c, h in heads.items() if (_SITE_HEAD.search(norm(h.split("|")[-1]))
+                            and kinds.get(c) is None) or ((k := kinds.get(c)) is not None and k.name == "facility")}
             site = next((c.text for c in labels if c.column in site_columns), None)
-            is_total = any(_TOTAL_ROW.search(t) and not _SUBTOTAL.search(t) for t in texts)
-            if site is None and carried is not None and carried[:2] == (row - 1, header) and not is_total:
+            subtotal = any(_SUBTOTAL.search(t) for t in texts)
+            total = subtotal or any(_TOTAL_ROW.search(t) for t in texts)
+            if site is None and carried is not None and carried[:2] == (row - 1, header) and not total:
                 site = carried[2]
             if site is not None:
                 carried = (row, header, site)
-            if site is None and any(_SUBTOTAL.search(t) for t in texts):
-                continue  # part of what is counted already
-            named_company = any(c in t for t in texts for c in company)
-            if site is not None and (_EVERY_SITE.search(norm(site)) or any(c in norm(site) for c in company)):
+            company = any(_WHOLE_COMPANY.search(t) or (client and t.strip(" .") == norm(client).strip(" ."))
+                          for t in [*texts, *(norm(t) for t in titles)])
+            if site is not None and (_EVERY_SITE.search(norm(site)) or company):
                 site = None
-            if site is None and facility and any(norm(facility) in t for t in above):
+            if site is None and facility and not company and any(_names_site(t, facility) for t in [*titles, sheet]):
                 site = facility  # a tab or a title that names the one facility
-            summary = named_company or (not site_columns and any(_SUMMARY.search(t) for t in above))
+            if site is None and subtotal:
+                continue  # part of what is counted already
+            if any(_OTHER_SCOPE.search(t) for t in texts) or any(
+                    _OTHER_SCOPE.search(t) and not re.search(r"\bscope\s*1\b", t) for t in above):
+                continue
             named = {f for t in texts if (f := fuel_family(t) or _fuel_in(t))}
             of_table = {f for t in [*titles, sheet] if (f := _fuel_in(t))}
-            if not named and not of_table and is_total and header is not None:  # "Grand total": of the table's one fuel
+            if not named and not of_table and total and header is not None:  # "Grand total": of the table's one fuel
                 of_table = {f for r in reader.grid.rows(view) if header < r < row for c in reader.grid.row(view, r)
                             if c.number is None and (f := fuel_family(c.text))}
                 of_table = of_table if len(of_table) == 1 else set()
@@ -2089,13 +2136,9 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
                     if written is None:
                         continue
                     value = float(written[1].replace(",", ""))
-                if not value or (named | of_table | {_fuel_in(head)}) == {None}:
-                    continue
                 fuels = named or {f for f in [_fuel_in(head)] if f} or of_table
-                if line.family not in fuels:
-                    continue
-                stated = [norm(t) for t in (head, *titles)]
-                if any(_SCALED.search(t) for t in stated):
+                if not value or line.family not in fuels or _OTHER_SCOPE.search(norm(head)) \
+                        or _OTHER_TABLE.search(norm(head)):
                     continue
                 years = {int(y) for y in _YEAR.findall(norm(head))}
                 if reader.year and years and reader.year not in years:
@@ -2103,22 +2146,37 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
                 if reader.year and any((y := _YEAR_ONLY.match(norm(c.text))) and int(y[1]) != reader.year for c in cells
                                        if _YEAR_HEAD.search(norm(heads.get(c.column, "")))):
                     continue
-                if unit_cell is not None and ("/" in unit_cell.text or " per " in norm(unit_cell.text)):
+                written_unit = unit_cell.text if unit_cell is not None else ""
+                if "/" in written_unit or " per " in norm(written_unit):
                     continue  # a factor's row
-                unit = (_canonical(unit_cell.text) if unit_cell is not None else None) or (
-                    kind.measure if kind is not None else None) or _canonical(head) or (
-                    "gal" if _GALLONS.search(norm(head)) else None)
-                if kind is not None and kind.name in _CO2E_NAMES and not (kind.name == "co2e" and kind.gas):
+                if (kind is not None and kind.name in _CO2E_NAMES and not (kind.name == "co2e" and kind.gas)) or (
+                        _CO2E.search(norm(head)) and (kind is None or kind.name == "activity")):
                     measure = "co2e"
-                elif kind is not None and kind.name not in ("activity", "annual", "month", "converted") and not (
-                        _GALLONS.search(norm(head)) and line.unit == "gal"):  # "Gallons by delivery date"
-                    continue
-                elif (kind is None or kind.name not in ("activity", "converted")) and (_NEVER_EVEN_WITH_A_UNIT.search(norm(head)) or (
-                        _NEVER_USE.search(norm(head)) and unit != line.unit)):
-                    continue
+                    unit, tonnes = _mass([head, written_unit])
+                    value *= tonnes
                 else:
+                    unit = (_canonical(written_unit) if written_unit else None) or (
+                        kind.measure if kind is not None else None) or _canonical(head) or (
+                        "gal" if _GALLONS.search(norm(head)) else None)
+                    worded = _GALLONS.search(norm(head)) and line.unit == "gal"  # "Gallons by delivery date"
+                    quantity = kind is not None and kind.name in ("activity", "converted")
+                    if kind is not None and kind.name not in ("activity", "annual", "month", "converted") and not worded:
+                        continue
+                    if not quantity and (_NEVER_EVEN_WITH_A_UNIT.search(norm(head)) or (
+                            kind is None and _NEVER_USE.search(norm(head)) and not _GALLONS.search(norm(head)))):
+                        continue
                     measure = "converted" if kind is not None and kind.name == "converted" else "activity"
-                out.append(_Amount(sheet, (sheet, row), cell, measure, unit, value, site and norm(site), is_total, summary))
+                if any(_SCALED.search(norm(t)) for t in (head, written_unit, *titles)):
+                    unit = None  # "thousand gal": not read
+                out.append(_Amount(
+                    sheet, (view, header), (sheet, row), cell, measure, unit, value, site and norm(site), total, company,
+                    any(_could_be_place(t, known) for t in [*titles, sheet]), any(_SUMMARY.search(t) for t in above)))
+    # a total under the rows of one site is that site's
+    for n, a in enumerate(out):
+        if a.total and a.site is None and not a.company:
+            sites = {b.site for b in out if b.table == a.table and not b.total and b.site}
+            if len(sites) == 1 and not any(b.table == a.table and not b.total and not b.site for b in out):
+                out[n] = replace(a, site=next(iter(sites)))
     return out
 
 
@@ -2126,72 +2184,107 @@ def _sum_of(whole: _Amount, parts: list[_Amount]) -> bool:
     """``whole`` is the sum of ``parts``, to the digits printed."""
 
     def half(a: _Amount) -> float:
-        return 0.5 * _digit(a.cell) if a.cell.number is not None else 0.0
+        return 0.5 * _digit(a.cell) * (a.value / a.cell.number) if a.cell.number else 0.0
 
     off = abs(whole.value - math.fsum(p.value for p in parts))
     return bool(parts) and off <= half(whole) + sum(half(p) for p in parts) + 1e-9 * abs(whole.value)
 
 
-def _rows_of(amounts: list[_Amount], measure: str) -> list[_Amount]:
-    """A site's figures of one measure, each once: its records, else its total."""
-
-    records = [a for a in amounts if a.measure == measure and not a.total]
-    return records or [a for a in amounts if a.measure == measure][:1]
-
-
-def _is_facility(written: str, facility: str) -> bool:
-    one, other = set(tokens(written)), set(tokens(facility))
-    return bool(one) and (one <= other or other <= one)
+@dataclass(frozen=True)
+class _Ruling:
+    site: str | None  # the one site whose figures are the company's
+    printed: list[_Amount]  # else the company's own row
+    others: set[tuple[str, int]]  # the rows that are not the line's
+    figures: Mapping[str, list[_Amount]]  # the site's, by measure
 
 
 def _company_line(reader: _Reader, line: LineRef, client: str, facilities: Sequence[str] | None,
-                  totals_said: Sequence[float]) -> tuple[str | None, list[_Amount], set[tuple[str, int]]] | None:
-    """What a company-wide line may take from a workbook that names sites: ``(the one site whose figures are the
-    company's, the company's printed totals, the rows that are not the line's)``. With no site, only those totals may
-    be said. None: the workbook names no site for this fuel, and is read as it always was."""
+                  totals_said: Sequence[tuple[float, list[str]]]) -> _Ruling | None:
+    """What a company-wide line may take from a workbook that names sites. None: the workbook names no site for this
+    fuel, and is read as it always was."""
 
     only = facilities[0] if facilities is not None and len(facilities) == 1 else None
     amounts = _amounts(reader, line, client, only)
-    written: dict[str, str] = {}  # the sites named, as written
-    for view in reader.grid.sheets:
-        for cell in (c for row in reader.grid.rows(view) for c in reader.grid.row(view, row)):
-            written.setdefault(norm(cell.text), cell.text)
     sites = {a.site for a in amounts if a.site}
     if not sites:
         return None
+    every = {a.place for a in amounts}
+    nothing = _Ruling(None, [], every, {})
     own = [a for a in amounts if a.site]
     rest = [a for a in amounts if not a.site]
-    figures = {m: _rows_of(own, m) for m in ("activity", "converted", "co2e")}
-    records = [a for a in rest if not a.total and not a.summary]
-    every = {a.place for a in amounts}
-    site = next(iter(sites)) if len(sites) == 1 else None
+    records = {m: [a for a in own if a.measure == m and not a.total] for m in ("activity", "converted", "co2e")}
+    figures = {m: records[m] or [a for a in own if a.measure == m][:1] for m in records}
+    unit_of = {"activity": line.unit, "co2e": None}
 
-    def covers(a: _Amount) -> bool:
-        """A total row of the company's: it is on a summary, or it is what every record of the fuel adds up to."""
+    def readable(a: _Amount) -> bool:
+        return a.unit is not None and (a.measure != "activity" or not line.unit or a.unit == line.unit)
 
-        if a.summary:
+    def companys(a: _Amount) -> bool:
+        """The row is labelled as the company's, or it is the total of one table of two or more sites."""
+
+        if not readable(a) or a.placed:
+            return False
+        if a.company:
             return True
-        here, others = figures[a.measure], [r for r in records if r.measure == a.measure]
-        return a.total and (_sum_of(a, [*here, *others]) or (not others and a.value > math.fsum(p.value for p in here)))
+        parts = [b for b in own if b.table == a.table and b.measure == a.measure and not b.total
+                 and b.cell.column == a.cell.column and b.unit == a.unit]
+        return a.total and len({b.site for b in parts}) > 1 and _sum_of(a, parts)
 
-    printed = {m: [a for a in rest if a.measure == m and (a.total or a.summary) and covers(a)
-                   and (m != "activity" or not line.unit or a.unit == line.unit)] for m in ("activity", "converted", "co2e")}
-    if any(len({a.value for a in found}) > 1 for found in printed.values()):
-        return (None, [], every)  # two company totals: which is it?
-    total, emissions = (next(iter(printed[m]), None) for m in ("activity", "co2e"))
-    unexplained = records + [a for a in rest if (a.total or a.summary) and not _sum_of(a, figures[a.measure])
-                             and not any(a.value == p.value for p in printed[a.measure])]
-    said = [a for a in (total, emissions) if a is not None]
-    differs = (emissions is not None and figures["co2e"] and not _sum_of(emissions, figures["co2e"])) or (
-        total is not None and not _sum_of(total, figures["activity"]))
-    if differs or site is None or unexplained:
-        return (None, said, every)
+    printed = [a for a in rest if a.measure in unit_of and companys(a)]
+    if printed:
+        if len({a.place for a in printed}) > 1 or len({a.measure for a in printed}) != len(printed):
+            return nothing  # two company rows: which is it?
+        both = len(printed) == 2
+        adds_up = all(_sum_of(a, [b for b in amounts if b.measure == a.measure and not b.total and not b.company])
+                      for a in printed)
+        return _Ruling(None, printed, every, {}) if both or adds_up else nothing
+    if len(sites) != 1 or not all(readable(a) for a in amounts):
+        return nothing
+    site = next(iter(sites))
+    for a in own:  # the site's own total that is not what its rows add up to
+        if a.total and records[a.measure] and a.place not in {r.place for r in records[a.measure]} \
+                and not _sum_of(a, records[a.measure]) and not any(_SUBTOTAL.search(norm(c.text))
+                                                                   for c in reader.grid.row(a.table[0], a.place[1])):
+            return nothing
+    for a in rest:  # anything else of the fuel has to be a plain repeat of the site's own
+        if not ((a.total or a.summary) and not a.placed and _sum_of(a, figures[a.measure])):
+            return nothing
     tonnes = math.fsum(a.value for a in figures["co2e"])
-    agreed = total is not None or emissions is not None or bool(figures["co2e"]) and any(
-        abs(said - tonnes) <= max(0.005, 1e-4 * said) for said in totals_said)  # every tonne is this site's
+    # a stationary or Scope 1 total that is just this site's emissions: no other site has any of the fuel
+    about_none = {*tokens(client), *tokens(site)}
+    agreed = bool(figures["co2e"]) and any(abs(said - tonnes) <= max(0.005, 1e-4 * said) and not any(
+        _could_be_place(text, about_none) or set(tokens(site)) <= set(tokens(text)) for text in where)
+        for said, where in totals_said)
     if not (agreed or (only is not None and _is_facility(site, only))):
-        return (None, [], every)
-    return (written.get(site, site), said, {a.place for a in records})
+        return nothing
+    written = next((c.text for view in reader.grid.sheets for r in reader.grid.rows(view)
+                    for c in reader.grid.row(view, r) if norm(c.text) == site), only or site)
+    return _Ruling(written, [], {a.place for a in rest}, figures)
+
+
+def _headings(reader: _Reader, found: Found) -> list[str]:
+    """The titles and the tab a figure stands under."""
+
+    row = int(re.sub(r"[^0-9]", "", found.cell))
+    view = next((v for v in reader.views_of.get(found.sheet, [found.sheet])
+                 if any(c.ref == found.cell for c in reader.grid.row(v, row))), found.sheet)
+    header = _nearest_header(reader, view, row)
+    return [*(c.text for c in reader.titles(view, header if header is not None else row)), found.sheet]
+
+
+def _strays(found: Mapping[str, Found], figures: Mapping[str, list[_Amount]]) -> bool:
+    """A quantity or a CO2e figure read for the site that is not what the site's own rows say."""
+
+    for value_id, measure in (("activity.total", "activity"), ("sum_co2e", "co2e")):
+        if (got := found.get(value_id)) is None:
+            continue
+        tonnes = _mass([got.unit or ""])[1] if measure == "co2e" else 1.0
+        parts = figures.get(measure) or []
+        whole = math.fsum(p.value for p in parts)
+        room = 0.005 if measure == "co2e" else 0.5 + 1e-9 * abs(whole)
+        if not parts or not isinstance(got.value, float | int) or abs(float(got.value) * tonnes - whole) > room:
+            return True
+    return False
 
 
 def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, reporting: periods.Span | None = None,
@@ -2201,14 +2294,16 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
     ``client``: the company's name, which says nothing about a table it heads. ``facilities``: the names on the
     engagement's facility list (None: not known).
 
-    A figure that names a site is that site's. Where the workbook has nothing in the company's own name for a
-    company-wide line, the site's figures are the line's only when a total the workbook prints for no one site agrees
-    with them, or the facility list is that one site and the workbook names no other. A printed total that differs is
-    the only thing said; else the line is empty, for Sustentra's AI too."""
+    A figure that names a site is that site's. Where nothing is read in the company's own name for a company-wide line,
+    and the workbook names sites, the line takes only: one row the company prints for itself (labelled so, or the total of
+    a table of two or more sites); or else the one site's figures, where the facility list is that site or a stationary or
+    Scope 1 total is just its emissions, and nothing else of the fuel is unexplained. Otherwise it is empty, for
+    Sustentra's AI too."""
 
     located, reader = _locate(grid, lines, year, reporting, client)
-    said = [float(found.value) for key in ("category.stationary.co2e", "scope1.co2e")
-            if (found := located.engagement.found.get(key)) is not None and isinstance(found.value, float | int)]
+    said = [(float(found.value) * _mass([found.unit or ""])[1], _headings(reader, found)) for key in
+            ("category.stationary.co2e", "scope1.co2e") if (found := located.engagement.found.get(key)) is not None
+            and isinstance(found.value, float | int)]
     for line in lines:
         if not line.key.endswith(":company") or any(o.key != line.key and o.family == line.family for o in lines) \
                 or any(k != "identity" and k.split(".")[0] in _FIGURES for k in located.line(line.key).found):
@@ -2216,19 +2311,17 @@ def locate(grid: Grid, lines: Sequence[LineRef], year: int | None = None, report
         ruled = _company_line(reader, line, client, facilities, said)
         if ruled is None:
             continue
-        site, printed, others = ruled
-        totals = {}
-        for amount in printed:
-            value_id, unit = ("sum_co2e", "t CO2e") if amount.measure == "co2e" else ("activity.total", amount.unit)
-            totals[value_id] = _found(value_id, amount.cell, "the row that names this total", unit=unit)
-        if site is not None:  # read again with its name, for this line only: the others keep their own
-            named = replace(line, names=(*line.names, site))
+        if ruled.site is not None:  # read again with its name, for this line only: the others keep their own
+            named = replace(line, names=(*line.names, ruled.site))
             again, _reader = _locate(grid, [named if o.key == line.key else o for o in lines], year, reporting, client)
-            located.lines[line.key] = again.lines[line.key]
-            for value_id, found in totals.items():
-                located.lines[line.key].found.setdefault(value_id, found)
-            located.refuses = _refusing(located.refuses, _either(again.refuses, _on_rows(others)), line.key)
-            continue
+            if not _strays(again.line(line.key).found, ruled.figures):
+                located.lines[line.key] = again.lines[line.key]
+                located.refuses = _refusing(located.refuses, _either(again.refuses, _on_rows(ruled.others)), line.key)
+                continue
+        totals = {}
+        for a in ruled.printed:
+            value_id = "sum_co2e" if a.measure == "co2e" else "activity.total"
+            totals[value_id] = _found(value_id, a.cell, "the row that names this total", unit=a.unit)
         located.lines[line.key] = LineLocated(found=totals)
         located.refuses = _refusing(located.refuses, lambda *_: True, line.key)
     return located
