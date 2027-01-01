@@ -6,7 +6,10 @@ No migration, no new route, no new screen text.
 
 - An `origin: "evidence"` category suggestion is made only while Scopes covered includes that box's scope (or holds nothing). The workpaper and Sustentra's AI leave out every field of a box that is not on the page.
 - The facility list is also read from facility tables written in a Word document or a text PDF of the summary documents. A grid region a table states by eGRID code or full name is the `gridRegion` of a facility with none while the list waits for Accept; the reviewer's own stands. It never sends an accepted list back to waiting, and a list accepted before this (no `reports` on `settings.facilityShares`) is read as before, without the report tables, until its other documents change or the Accept is undone.
-- The `gwp` catalog field has no `applies_to` part. `/edit` accepts and drops it; an Accept drops a refrigerants-only note, and an embedded-in-factors note when no other GWP row holds a set (beside another it is kept and stays information only).
+- The `gwp` catalog field has no `applies_to` part. `/edit` ignores one sent to it and keeps the stored note while the set is unchanged; a changed set has none. An Accept drops a refrigerants-only note. An embedded-in-factors note is kept, as on staging: such a row, accepted on its own, does not become the inventory's GWP set and the existing message shows.
+- A facility table of a Word document or PDF only suggests facilities: it excludes nobody, and where no other document lists facilities nobody already listed leaves the list. In a document (or file name) that gives a year before the inventory's, it does not put back a facility another document excludes.
+- "Each bill", "monthly bills" and "supplier bills" name Utility invoices only in a quote that also names the energy; no bill of lading does.
+- The workpaper keeps an accepted answer of a box that only an unaccepted Scopes covered suggestion would hide.
 - AI prefill prompt version 5 (source records); a click after this reads the documents again.
 
 ## Company workbook: a moved file counts, and a company-wide line's one facility (30 Dec 2026)
