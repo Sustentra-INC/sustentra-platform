@@ -43,3 +43,14 @@ def test_a_fuel_column_is_read_line_by_line(tmp_path: Path) -> None:
 def test_a_renewable_gas_invoice_stays_renewable(tmp_path: Path) -> None:
     lines = [["Renewable natural gas", 300, 400]]
     assert _lines(tmp_path, "Renewable natural gas invoice", ["Line item", "Therms", "Amount"], lines) == [("biogas", 30)]
+
+
+@pytest.mark.parametrize("name", ["Commodity", "Commodity charge", "Commodity usage:"])
+def test_a_plain_commodity_line_is_the_gas_beside_a_renewable_line(tmp_path: Path, name: str) -> None:
+    lines = [[name, 1100, 900], ["Renewable natural gas", 100, 400], ["Delivery", 1200, 100]]
+    assert [q for _, q in _lines(tmp_path, "Invoice", ["Description", "Therms", "Amount"], lines)] == [110, 10]
+
+
+def test_a_commodity_line_beside_the_gas_by_name_is_not_counted_twice(tmp_path: Path) -> None:
+    lines = [["Natural gas", 1100, 900], ["Commodity charge", 1100, 50], ["Renewable natural gas", 100, 400]]
+    assert _lines(tmp_path, "Invoice", ["Description", "Therms", "Amount"], lines) == [("natural_gas", 110), ("biogas", 10)]

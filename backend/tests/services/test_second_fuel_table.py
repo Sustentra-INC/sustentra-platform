@@ -70,3 +70,23 @@ def test_one_table_is_read_as_before(tmp_path: Path, below: list[list[Any]]) -> 
     outcome = _read(tmp_path, DIESEL + below)
     assert outcome.halt_reason is None
     assert _gallons(outcome) == [10, 20]
+
+
+LOG = [["Date", "Diesel gallons"], ["2025-01-05", 100], ["2025-02-05", 100], []]
+
+
+@pytest.mark.parametrize("module", [mobile, stationary])
+def test_a_second_table_of_the_same_fuel_that_adds_up_to_more_holds_the_document(tmp_path: Path, module: Any) -> None:
+    outcome = _read(tmp_path, LOG + [["Unit", "Diesel gallons"], ["Boiler 2", 300], ["Gen 1", 50]], module)
+    assert not outcome.candidates and outcome.halt_reason["code"] == stationary.HALT_UNSUPPORTED
+
+
+@pytest.mark.parametrize("second", [
+    [["Unit", "Diesel gallons"], ["Boiler 2", 150], ["Gen 1", 50]],  # a summary of the read lines
+    [["Unit", "Diesel gallons"], ["Boiler 2", 150], ["Gen 1", 50], ["Total", 200]],
+    [["Budget"], ["Unit", "Diesel gallons"], ["Boiler 2", 300], ["Gen 1", 50]],
+    [["Tank", "Diesel gallons in stock"], ["T1", 300], ["T2", 50]],
+])
+def test_a_second_table_that_is_no_further_use_is_left_alone(tmp_path: Path, second: list[list[Any]]) -> None:
+    outcome = _read(tmp_path, LOG + second, stationary)
+    assert outcome.halt_reason is None and _gallons(outcome) == [100, 100]

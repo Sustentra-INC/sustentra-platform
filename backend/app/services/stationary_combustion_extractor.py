@@ -1443,7 +1443,13 @@ def _is_over(heading: Cell, cell: Cell) -> bool:
 _RENEWABLE_GAS_RE = re.compile(r"\b(?:renewable natural gas|rng|biogas|landfill gas|digester gas)\b")
 _THE_GAS_ITSELF_RE = re.compile(
     r"\b(?:natural gas|nat gas|gas commodity|commodity gas|gas supply|system (?:gas|supply)|conventional gas|fossil gas)\b")
+# a whole cell that says only "Commodity": the gas itself on a bill that does not write the word gas
+_PLAIN_COMMODITY_RE = re.compile(r"commodity(?: charge| usage| use| volume| supply)?")
 
+
+# words over a second table of the same fuel that say it is not more fuel used
+_NOT_A_SECOND_USE_RE = re.compile(
+    r"\b(?:stock|on hand|levels?|capacity|remaining|balances?|budget|forecast|prior|previous|last year|comparison)\b")
 
 _LABELLED_SPACED_FIGURE_RE = re.compile(
     r"[A-Za-z)]\s*:\s*(?P<figure>[1-9]\d{0,2}(?: \d{3})+)\s*(?P<unit>therms?|ccf|mcf|mmbtu|dth)\b", re.I)
@@ -2474,10 +2480,45 @@ class StationaryCombustionExtractor:
                                                 list(records) if records else [None], unit_hint)
         return ExtractionOutcome(candidates=candidates, records=len(with_blank_rows(records)), notes=notes)
 
+    def _is_the_only_commodity_line(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int],
+                                    text: str) -> bool:
+        """Whether ``text`` is a plain "Commodity" line and no other line under the header is the gas by name: with
+        one, the two may be the same gas billed twice, and only the named one is read."""
+
+        if not _PLAIN_COMMODITY_RE.fullmatch(_norm(text).strip(" :")):
+            return False
+        for row in rows[header_row.index + 1:]:
+            cell = self._assign_columns(row, header_row.cells).get(columns["product"])
+            if cell is not None and _THE_GAS_ITSELF_RE.search(_RENEWABLE_GAS_RE.sub(" ", _norm(cell.text))):
+                return False
+        return True
+
+    def _adds_up_to_something_else(self, header: Row, column: int, under: Sequence[Row],
+                                   records: Sequence[UsageRecord]) -> bool:
+        """Whether the lines right under ``header`` hold figures whose sum is not the sum of what was read: a summary
+        of the read lines (by unit, by building) adds up to the same and is left alone."""
+
+        theirs: list[float] = []
+        for position, row in enumerate(under):
+            if row.index != header.index + 1 + position or row.sheet != header.sheet \
+                    or len(row.cells) != len(header.cells):
+                break  # the block under the header has ended
+            if row.hidden or self._total_label_at(row) is not None:
+                continue
+            cell = StationaryCombustionExtractor._assign_columns(row, header.cells).get(column)
+            figure = parse_number(cell.text, quantity=True) if cell is not None else None
+            if figure is not None:
+                theirs.append(float(figure[0]))
+        ours = [parse_number(line.quantity.raw, quantity=True)
+                for record in records for line in (record, *record.blank_before)]
+        read = sum(float(figure[0]) for figure in ours if figure is not None)
+        return len(theirs) >= 2 and sum(theirs) > 0 and abs(sum(theirs) - read) > max(1.0, 0.001 * read)
+
     def _unread_table_of_another_fuel(self, rows: Sequence[Row], records: Sequence[UsageRecord]) -> bool:
-        """Whether the file holds a usage table whose quantity column (or title) names a fuel none of the read lines is, with a
-        figure that was not read: a "Gasoline gallons" table under the "Diesel gallons" one. Reading the first alone
-        would give a total that is too low and looks complete (PRO-146)."""
+        """Whether the file holds a usage table whose quantity column (or title) names a fuel, with figures that were not
+        read: a "Gasoline gallons" table under the "Diesel gallons" one, or a second "Diesel gallons" table under another
+        header that does not add up to what was read. Reading the first alone would give a total that is too low and
+        looks complete (PRO-146)."""
 
         def fuels(text: str) -> set[str]:
             found = self._fuels_in(text)
@@ -2499,6 +2540,11 @@ class StationaryCombustionExtractor:
         tables: list[tuple[Row, int, list[Row]]] = []  # each table's header, its quantity column and the rows under it
         for row in rows:
             columns = self._usage_header(row, two_columns=True)
+            if columns is None and len(row.cells) == 2 and row.cells[1].column is not None:
+                # "Unit | Diesel gallons": two columns with no date, so not read as a table, but a fuel and its unit
+                text = _norm(row.cells[1].text)
+                if self._find_unit(text) and fuels(text) and not self._not_usage(text):
+                    columns = {"quantity": 1}
             if columns is not None and not any(re.search(r"\d", c.text) for c in row.cells):
                 tables.append((row, columns["quantity"], []))
             elif tables:
@@ -2511,8 +2557,14 @@ class StationaryCombustionExtractor:
             above = rows[header.index - 1] if header.index else None
             if not named_fuels and above is not None and len(above.cells) == 1 and above.sheet == header.sheet:
                 named_fuels = fuels(above.text)
-            if not named_fuels or not named_fuels.isdisjoint(read_fuels):
+            if not named_fuels:
                 continue
+            if not named_fuels.isdisjoint(read_fuels):
+                around = " ".join(_norm(c.text) for r in (above, header) if r is not None for c in r.cells)
+                if self._not_usage(around) or _NOT_A_SECOND_USE_RE.search(around) \
+                        or not self._adds_up_to_something_else(header, column, under, records):
+                    continue
+                return True
             for row in under:
                 if row.hidden or row.sheet != header.sheet or self._total_label_at(row) is not None:
                     continue
@@ -5055,8 +5107,9 @@ class StationaryCombustionExtractor:
                 if self._fuel(product_cell.text) is None:
                     if (self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID  # fleet statements and thermal bills drop non-fuel lines
                             or _norm(header_cells[columns["product"]].text).strip(" :#") not in _FUEL_PRODUCT_HEADERS):
-                        if not (_THE_GAS_ITSELF_RE.search(_norm(product_cell.text))
-                                and self._somewhere(rows, _names_renewable_gas)):
+                        if not (self._somewhere(rows, _names_renewable_gas)
+                                and (_THE_GAS_ITSELF_RE.search(_norm(product_cell.text))
+                                     or self._is_the_only_commodity_line(rows, header_row, columns, product_cell.text))):
                             continue  # non-fuel line item
                         # "Gas commodity" beside a renewable gas line is that much gas too: kept, with no fuel of its own
                         unnamed_gas = True
