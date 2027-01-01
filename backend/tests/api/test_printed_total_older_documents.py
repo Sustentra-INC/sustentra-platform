@@ -166,3 +166,77 @@ def test_one_figure_opens_no_file(page: MemoryDriver, tmp_path: Path, monkeypatc
     older = Older(page, tmp_path, monkeypatch)
     page.store.results[DOC][0]["items"] = [i for i in page.store.results[DOC][0]["items"] if i["record_index"] == 0]
     assert older.totals() == [] and older.reads == []
+
+
+def _lookup(older: Older) -> Any:
+    path = documents_api.current_upload_service().storage_service.resolve_storage_uri(older.document["storage_uri"])
+    return lambda: kept_totals.notes_of(older.document, older.page.store.results[DOC][0], lambda: path)
+
+
+@pytest.mark.parametrize("fault", ["database", "disk", "parser"])
+def test_a_read_that_failed_once_is_tried_again_a_little_later(page: MemoryDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:  # noqa: F811
+    older = Older(page, tmp_path, monkeypatch)
+    look, clock = _lookup(older), [1000.0]
+    monkeypatch.setattr(kept_totals, "monotonic", lambda: clock[0])
+    with monkeypatch.context() as broken:
+        if fault == "database":  # the first look answers, the one before the file is read does not
+            seen: list[int] = []
+
+            def get(*a: Any, **k: Any) -> None:
+                if seen:
+                    raise ConnectionError("down")
+                seen.append(1)
+
+            broken.setattr(older.kept, "get", get)
+        elif fault == "disk":
+            broken.setattr(kept_totals, "_sha256_of", lambda path: None)
+        else:
+            broken.setattr(ParserService, "_read_document", lambda *a: {"status": "failed"})
+        assert look() == {}
+    assert look() == {}  # not asked again at once: a damaged file is not read on every open
+    clock[0] += kept_totals.RETRY_AFTER_SECONDS + 1
+    assert look()
+
+
+def test_a_text_too_large_to_keep_is_read_once(page: MemoryDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    older = Older(page, tmp_path, monkeypatch)
+    monkeypatch.setattr(older.kept, "put", lambda *a, **k: None)  # what the stores do past their size cap
+    look = _lookup(older)
+    assert look() and look() == look() and len(older.reads) == 1
+
+
+def test_a_read_that_is_late_is_not_waited_for_again(page: MemoryDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    older = Older(page, tmp_path, monkeypatch)
+    go, read = threading.Event(), ParserService._read_document
+    monkeypatch.setattr(ParserService, "_read_document", lambda *a: go.wait(10) and read(*a))
+    monkeypatch.setattr(kept_totals, "WAIT_SECONDS", 0.4)
+    look = _lookup(older)
+    assert look() == {}
+    started = time.monotonic()
+    assert look() == {} and look() == {} and time.monotonic() - started < 0.3
+    go.set()
+    for _ in range(100):
+        if look():
+            break
+        time.sleep(0.05)
+    assert look() and len(older.reads) == 1
+
+
+def test_one_hung_file_does_not_stop_the_lookup_for_the_others(page: MemoryDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    older = Older(page, tmp_path, monkeypatch)
+    hung, read = threading.Event(), ParserService._read_document
+    monkeypatch.setattr(ParserService, "_read_document",
+                        lambda reader, path, *a: (hung.wait(20) if not older.reads and not older.reads.append("hung") else None) or read(reader, path, *a))
+    monkeypatch.setattr(kept_totals, "WAIT_SECONDS", 0.1)
+    monkeypatch.setattr(kept_totals, "STUCK_SECONDS", 0.2)
+    look = _lookup(older)
+    assert look() == {}
+    time.sleep(0.3)
+    monkeypatch.setattr(kept_totals, "WAIT_SECONDS", 5.0)
+    other = dict(older.document, document_id="another")  # the same file kept for another document: its own read
+    other["mime_type"] = "application/x-other"
+    path = documents_api.current_upload_service().storage_service.resolve_storage_uri(older.document["storage_uri"])
+    try:
+        assert kept_totals.notes_of(other, older.page.store.results[DOC][0], lambda: path)
+    finally:
+        hung.set()

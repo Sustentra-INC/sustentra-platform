@@ -40,3 +40,19 @@ describe("a Date record read as one printed date", () => {
     expect(screen.queryByText("Not found on the document")).toBeNull();
   });
 });
+
+describe("a period read from a table of one date per row (flag 272)", () => {
+  const PERIOD = { ...FORM, dateKind: "period", start: "01/07/25", end: "03/07/25" } as unknown as RecordForm;
+  const at = (field: string, iso: string, row: number) =>
+    reading(field, { id: `${field}-${row}`, value: iso, anchor: { kind: "cell", sheet: "Log", row, column: 0 } });
+  const rows = (field: string) => {
+    const readings = [at(field, "2025-01-07", 2), at(field, "2025-02-07", 3), at(field, "2025-03-07", 4)];
+    const total = [{ field: "quantity" as const, text: "9", span: null, anchor: { kind: "cell" as const, sheet: "Log", row: 5, column: 1 }, rawText: "9" }];
+    const form = { ...PERIOD, quantity: { number: "9", unit: "", numberLocation: null, unitLocation: null } } as unknown as RecordForm;
+    return recordMarks(form, FIELDS, readings, false, total).filter((m) => m.field === "period").map((m) => (m.anchor as { row: number }).row);
+  };
+
+  it.each(["service_period_start", "service_period_end"])("marks both ends when only %s dates were read", (field) => {
+    expect(rows(field)).toEqual([2, 4]);
+  });
+});
