@@ -908,13 +908,19 @@ def fuels_agree(a: Any, b: Any) -> bool:
 _CHARGE_LINE = re.compile(r"[$\u20ac\u00a3@]|\bcharges?\b|\brate\b|\b0\.\d{3,}\b", re.IGNORECASE)
 _OTHER_FIGURES = re.compile(r"\b(?:history|average|avg|daily|last year|comparison)\b", re.IGNORECASE)
 _EARLIER = re.compile(r"\b(?:previous|prior)\b", re.IGNORECASE)
+_USE_WORDS = frozenset({"used", "usage", "billed", "total", "consumption", "quantity"})  # all a unit heading may add
+_MONTHS = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?=\s*'?\d|\s*$)|june?|july?|aug(?:ust)?"
+           r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b")
+_PERIOD = re.compile(rf"\b{_MONTHS}|\b\d{{1,2}}/\d{{1,4}}\b|\b\d{{4}}-\d{{2}}\b", re.IGNORECASE)
+_MONTH_ROW = re.compile(rf"^\s*{_MONTHS}\.?(?:[\s'-]*\d{{2,4}})?(?:[\s|:]+[\d,.]+)*\s*$", re.IGNORECASE)
 TABLE_GAP = 0.02  # of the page's height: lines no further apart than this are one table
 
 
 def usage_column_line(cited: DocumentLine, number: float, unit: str, all_lines: Sequence[DocumentLine],
                       decimal_comma: bool | None) -> DocumentLine | None:
     """The one cell that prints ``number`` in the usage column of the cited charge line's own table, else None: same
-    page, same table, under a heading that names the same unit, and no history, average or daily figure."""
+    page, same table, under a heading that is the same unit, alone or with a word for use or billing. None in a table
+    with more than one row of periods, or on a page that lists month by month."""
 
     def box(line: DocumentLine) -> Mapping[str, Any] | None:
         found = line.source_reference.get("bounding_box")
@@ -935,10 +941,20 @@ def usage_column_line(cited: DocumentLine, number: float, unit: str, all_lines: 
     if not any(x is cited for x in table) or any(_OTHER_FIGURES.search(x.text) for x in table):
         return None
 
+    def rows(lines: Sequence[DocumentLine], pattern: re.Pattern[str]) -> int:
+        count, below = 0, -1.0
+        for b in sorted((b for x in lines if pattern.search(x.text) and (b := box(x)) is not None), key=lambda b: b["y"]):
+            if b["y"] > below:
+                count, below = count + 1, b["y"] + b["height"] / 2
+        return count
+
+    if rows(table, _PERIOD) > 1 or rows([x for x in all_lines if x.page_number == cited.page_number], _MONTH_ROW) > 1:
+        return None
+
     def same_unit(heading: str) -> bool:
         wanted = fuel_units.unit_named(unit, thermal=True)
-        return wanted is not None and any(fuel_units.unit_named(word, thermal=True) == wanted
-                                          for word in re.findall(r"[A-Za-z][A-Za-z0-9]*", heading))
+        left = " ".join(w for w in re.findall(r"[A-Za-z0-9]+", heading) if w.casefold() not in _USE_WORDS)
+        return wanted is not None and fuel_units.canonical_unit(left, thermal=True) == wanted  # the whole of what is left
 
     found = []
     for line in table:
