@@ -819,6 +819,9 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
             if unit_col is not None and unit_col.key in row_cells:
                 unit = fuel_units.canonical_unit(row_cells[unit_col.key].text) or unit
                 unit_cell = row_cells[unit_col.key]
+            if unit is None and fuel_units.is_imperial_gallon(column.header) and not any(m.unit for m in measures):
+                # "Imp gal", "Gallons (UK)": no unit we hold. The figure is read and its unit left missing.
+                unit, unit_cell = column.header, column.header_cells[-1] if column.header_cells else None
             if unit is None:
                 continue
             row_period = periods_for(column_year[column.key])[index] if column.key in column_year else period

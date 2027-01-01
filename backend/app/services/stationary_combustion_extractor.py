@@ -1483,7 +1483,8 @@ _PLAIN_COMMODITY_RE = re.compile(r"commodity(?: charge| usage| use| volume| supp
 # words over a second table of the same fuel that say it is not more fuel used
 _NOT_A_SECOND_USE_RE = re.compile(
     r"\b(?:stock|on hand|levels?|capacity|remaining|balances?|budget|forecast|prior|previous|last year|comparison"
-    r"|price\w*|rate|cost|per|burn)\b|[$£€]")
+    r"|price\w*|rate|cost|per|burn|inventory|tank (?:size|gallons|volume)|(?:year|month)[- ]end"
+    r"|end of (?:the )?(?:year|month))\b|[$£€]")
 
 # a cell that gives a reference and no fuel: "see ticket 88", "PO 4411", "Gate code 1234"
 _REFERENCE_NUMBER_RE = re.compile(
@@ -1537,11 +1538,11 @@ _LABELLED_SPACED_FIGURE_RE = re.compile(
     r"[A-Za-z)]\s*:\s*(?P<figure>[1-9]\d{0,2}(?: \d{3})+)\s*(?P<unit>therms?|ccf|mcf|mmbtu|dth)\b", re.I)
 
 
-# real evidence that a bare "ton" may be a metric one: the document's own quantities in kg, tonnes or litres, or a unit
-# so stated. The word "metric" alone, a conversion note and a country's or a customer's name say nothing.
+# a bare "ton" may be a metric one only where the document says so of its own weights: how they are stated, what the
+# scale weighs in, or "tons (metric)". A metric figure about something else (a scale's certificate, a payload, a
+# sample, litres of truck fuel) says nothing. The figure keeps its short ton either way and waits for a person.
 _METRIC_EVIDENCE_RE = re.compile(
-    r"\d\s*(?:kg|kilograms?|tonnes?|litres?|liters?)\b|\((?:kg|kilograms|tonnes?|litres|liters|mt|l)\)|\btons?\s*\(metric\)"
-    r"|\b(?:weights?|quantities)\b[^.]{0,30}\b(?:metric|tonnes?|kg|kilograms)\b"
+    r"\btons?\s*\(metric\)|\b(?:weights?|quantities)\b[^.\d]{0,30}\b(?:metric|tonnes?)\b"
     r"|\bweigh\w*\s+(?:scale )?in (?:metric|tonnes)\b")
 # "22.5 tons (20.4 tonnes)": the figure beside the ton is a short ton when the two agree as one
 _TON_PAIR_RE = re.compile(
@@ -2084,6 +2085,7 @@ class StationaryCombustionExtractor:
             reader._more_to_read, reader._run = False, None
             further = copy.copy(reader)  # before anything is noted on the reader
             outcome = reader._extract_document(parser_output, targets, evidence_id)
+            outcome.notes[:] = dict.fromkeys(outcome.notes)  # two checks may find the same rows: said once
             self.__dict__.update({k: v for k, v in reader.__dict__.items()  # what the reader noted, as before
                                   if k not in ("_more_to_read", "_run", "_said_somewhere")})
             held = getattr(reader, "_hold_note", None) or (outcome.halt_reason and not outcome.ai_may_read)
@@ -2097,6 +2099,7 @@ class StationaryCombustionExtractor:
             # record of the first; what it adds is flagged and waits for a person (PRO-137).
             further._reads_on = True
             longer = further._extract_document(parser_output, targets, evidence_id)
+            longer.notes[:] = dict.fromkeys(longer.notes)
             return self._only_adding(first, outcome, longer)
         finally:
             _DOC_NET_WORDING.reset(token)
@@ -4872,6 +4875,8 @@ class StationaryCombustionExtractor:
         if any(word in text for word in self.QTY_EXCLUDE) or bare in self.UNIT_HEADERS or bare.endswith(" unit"):
             return 0
         unit = self._canonical_unit(text) or self._find_unit(text)
+        # "Imp gal": no unit we hold, so the figure is read with its unit missing. Below any column in a unit we do hold.
+        imperial = unit is None and fuel_units.is_imperial_gallon(text)
         if unit is None and (any(w in text for w in (*_QUANTITY_WORDS, "weight", "net ")) or self._fuel(text) is not None):
             # "Fuel Dispensed (L)": a unit in parentheses ends a header, so even a bare "L" is the unit here,
             # but only for a header that also names a quantity ("Tank Capacity (L)" is not one). A bare "L"
@@ -4886,6 +4891,8 @@ class StationaryCombustionExtractor:
             score += 3
         if "volume" in text:
             score += 1
+        if imperial:
+            score += 2
         if unit is not None:
             score += 2 + (1 if fuel_units.dimension_of(unit) == fuel_units.ENERGY else 0)
             if self._canonical_unit(text) is not None:
@@ -5511,7 +5518,9 @@ class StationaryCombustionExtractor:
                     if kept:  # blank rows beside it stay in the table
                         kept[-1].blank_after = (*kept[-1].blank_after, *record.blank_before, *record.blank_after)
                     continue
-                record.may_be_summary = nameless or any(_SUM_ROW_LABEL.search(c.text) for c in words)
+                # a word like "Combined" inside a name ("Combined Heat Plant") is no sign of a total
+                record.may_be_summary = nameless or any(
+                    is_sum_label(c.text) or _SUM_SURE_RE.search(c.text) for c in words)
             kept.append(record)
             figure = None if number is None else number[0]
             every.add(figure)
@@ -7174,8 +7183,11 @@ class StationaryCombustionExtractor:
             record.unit_note = "not_fit"  # a note's unit that cannot be this fuel's: no unit is taken
             unit_text = None
             unit_loc = None
-        if unit_text and self._ton_may_be_metric(unit_text, rows or ()):
-            unit_text, unit_loc = None, None  # a bare "ton" on a document that speaks of metric tons: a person says which
+        # a bare "ton" on a document that says its weights are metric: kept, and held for a person to check
+        values["ton_may_be_metric"] = bool(unit_text) and self._ton_may_be_metric(unit_text or "", rows or ())
+        own_line = record.quantity.row.text if record.quantity.row is not None else record.quantity.context
+        if values["ton_may_be_metric"] and re.search(r"\btons?\s*\(metric\)", _norm(own_line or "")):
+            unit_text, unit_loc = None, None  # the figure's own unit says metric: never short tons
         if (number is not None or record.no_quantity) and unit_text:
             try:
                 normalized = fuel_units.normalize_quantity(number[0] if number else 0, unit_text)
@@ -7273,6 +7285,10 @@ class StationaryCombustionExtractor:
             if (record.sign_ambiguous and candidate.get("field_name") == "activity_quantity"
                     and SIGN_AMBIGUOUS not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], SIGN_AMBIGUOUS]
+            if (values.get("ton_may_be_metric") and candidate.get("field_name") in ("activity_quantity", "activity_unit")
+                    and candidate.get("normalized_value") is not None
+                    and bill_notes.UNIT_AMBIGUOUS_FLAG not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], bill_notes.UNIT_AMBIGUOUS_FLAG]
             if (record.may_be_summary and candidate.get("field_name") == "activity_quantity"
                     and POSSIBLE_SUMMARY not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], POSSIBLE_SUMMARY]

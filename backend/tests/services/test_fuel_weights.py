@@ -67,10 +67,10 @@ def test_of_gross_tare_and_net_the_net_is_the_quantity_and_the_total_is_no_recor
 
 
 @pytest.mark.parametrize("header", ["Tons", "Quantity (tons)", "Net weight (tons)"])
-def test_a_bare_ton_on_a_metric_document_is_never_stored_as_short_tons(tmp_path: Path, header: str) -> None:
+def test_a_bare_ton_on_a_metric_document_is_held_for_a_person(tmp_path: Path, header: str) -> None:
     rows = [["Coal receipts, all weights in metric tonnes"], ["Date", "Fuel", header], ["2024-01-05", "Coal", 25],
             ["2024-01-09", "Coal", 26]]
-    assert _sheet(tmp_path, rows) == [(25.0, None), (26.0, None)]
+    assert _sheet(tmp_path, rows) == [(25.0, "short_ton"), (26.0, "short_ton")]  # flagged: see test_reader_warnings
 
 
 @pytest.mark.parametrize(("line", "expected"), [
