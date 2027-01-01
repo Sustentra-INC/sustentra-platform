@@ -38,7 +38,6 @@ export function DocumentRows({
                   {document.title}
                 </span>
                 {factsOf(document) ? <span className={styles.meta}>{factsOf(document)}</span> : null}
-                {document.missing ? <span className={styles.meta}>{PORTAL_TEXT.missing(document.missing)}</span> : null}
                 {failed.has(document.id) ? <span className="s1-field-error">{PORTAL_TEXT.notUploaded}</span> : null}
               </span>
             </button>
@@ -91,7 +90,7 @@ export function OpenDocument({
         <h2 className={styles.documentTitle}>{document.title}</h2>
         {factsOf(document) ? <span className={styles.meta}>{factsOf(document)}</span> : null}
       </header>
-      {document.missing ? <p className={styles.intro}>{PORTAL_TEXT.missing(document.missing)}</p> : null}
+      {document.message ? <p className={styles.message}>{document.message}</p> : null}
       {document.files.length ? (
         <section>
           <h3 className={styles.filesTitle}>{PORTAL_TEXT.yourFiles}</h3>
