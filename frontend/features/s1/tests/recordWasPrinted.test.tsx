@@ -78,6 +78,12 @@ describe("was, under an edited value", () => {
     expect(was(quantity("999", "therms"), accepted)).toEqual(["was 2,468"]);
   });
 
+  it("says a credit printed in brackets as it is printed, not the converted figure", () => {
+    const credit = (to: string) => quantity(to, "MMBtu", "(120)", -12);
+    expect(was(credit("-15"), { ...unitWord("MMBtu"), accepted: true })).toContain("was (120)");
+    expect(was(credit("-15"))).not.toContain("was -12");
+  });
+
   it("says the unit of a heat content when only that was changed, and the number when no unit is printed", () => {
     expect(was(heat("1.0370", "MMBtu/CCF"))).toEqual(["was therms/CCF"]);
     expect(was(heat("1.037", "MMBtu/scf", ""))).toEqual(["was 1.0370"]);
