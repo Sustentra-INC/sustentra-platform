@@ -56,7 +56,10 @@ export function PortalApp({
       if (error.status === 401) return signIn();
       // The portal's answer to someone who is not a client (another account signed in in this browser).
       if (codeOf(error) === "not_found") return navigate("/");
-      if (codeOf(error) === "engagement_not_found") setRound((n) => n + 1);
+      if (codeOf(error) === "engagement_not_found") {
+        setLost(true);
+        setRound((n) => n + 1);
+      }
     },
     [navigate, signIn]
   );

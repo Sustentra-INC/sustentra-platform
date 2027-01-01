@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { ApiError } from "../../../lib/api";
 import { inviteContact, removeContactAccess, resendContactInvite } from "../api/clientContacts";
@@ -19,7 +19,6 @@ export function ContactAccess({ engagementId, contact }: { engagementId: string;
   const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const running = useRef(false);
 
   const current = mine && mine.base === contact.portal && mine.email === email(contact.email) ? mine.portal : contact.portal;
   const status = current?.status ?? "none";
@@ -27,8 +26,7 @@ export function ContactAccess({ engagementId, contact }: { engagementId: string;
   const keep = (portal: ContactPortal) => setMine({ base: contact.portal, email: email(contact.email), portal });
 
   async function act(run: () => Promise<void>) {
-    if (running.current) return;
-    running.current = true;
+    if (busy) return; // the buttons are off while one action runs
     setBusy(true);
     setNote(null);
     setProblem(null);
@@ -39,7 +37,6 @@ export function ContactAccess({ engagementId, contact }: { engagementId: string;
       // A code we know, else the server's own sentence (the invite limits), else the plain failure.
       setProblem(ACCESS_TEXT.codes[detail] ?? (detail.includes(" ") ? detail : ACCESS_TEXT.failed));
     } finally {
-      running.current = false;
       setBusy(false);
     }
   }
