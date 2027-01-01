@@ -3,16 +3,19 @@ import type { ListStatus } from "./api";
 import { T } from "./text";
 import styles from "./requests.module.css";
 
-const SHAPE: Record<ListStatus, string> = {
+type Status = ListStatus | "done";
+
+const SHAPE: Record<Status, string> = {
   draft: styles.dash,
   sent: styles.ring,
   pending: styles.diamond,
   closed: styles.circle,
   withdrawn: styles.dash,
+  done: styles.circle,
 };
 
 /** A status as its mark alone (the sheet's Glossary): the word on hover and for screen readers. */
-export function StatusMark({ status }: { status: ListStatus }) {
+export function StatusMark({ status }: { status: Status }) {
   const word = T.status[status] ?? status;
   return <span role="img" aria-label={word} title={word} className={`${styles.mark} ${SHAPE[status] ?? styles.dash}`} />;
 }

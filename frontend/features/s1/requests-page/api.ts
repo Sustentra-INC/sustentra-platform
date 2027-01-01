@@ -52,7 +52,7 @@ export interface RequestList {
 }
 
 /** Stops waiting after the store's limit: a call that never answers must not read as an empty list or stay "Sending". */
-async function bounded<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function bounded<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -66,7 +66,9 @@ const base = (engagementId: string) => `/engagements/${encodeURIComponent(engage
 const one = (engagementId: string, askId: string) => `${base(engagementId)}/${encodeURIComponent(askId)}`;
 
 export function getList(engagementId: string): Promise<RequestList> {
-  return bounded((signal) => api<RequestList>(`${base(engagementId)}/list`, { signal }));
+  // The viewer's zone (requests.md): follow-up days are counted in it. Without it a US evening reads a day off.
+  const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
+  return bounded((signal) => api<RequestList>(`${base(engagementId)}/list?tz=${tz}`, { signal }));
 }
 
 /** POST .../requests/send, with the auditor's own reminder. */

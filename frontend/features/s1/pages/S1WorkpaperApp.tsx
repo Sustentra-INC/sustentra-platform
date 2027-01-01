@@ -1684,6 +1684,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     else setActiveView({ name: "evidence" });
   }
 
+  /** Requests, on its list of requests: where a link about a request goes (the page itself opens on Inquiry). */
+  function openRequestsList() {
+    updateRequestsPage((p) => ({ ...p, list: "requests" }));
+    setActiveView({ name: "requests" });
+  }
+
   /** A Dashboard section opens the page its figures come from, showing what they count. */
   function openFromDashboard(target: DashboardTarget) {
     if (target.to === "summary" || target.to === "supporting" || target.to === "blocked") {
@@ -1694,7 +1700,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       setActiveView({ name: "evidence" });
     } else if (target.to === "verification") setActiveView({ name: "results", box: target.box });
     else if (target.to === "setup") setActiveView({ name: "setup" });
-    else setActiveView(target.to === "requests" ? { name: "requests" } : { name: "methodology" });
+    else if (target.to === "requests") openRequestsList();
+    else setActiveView({ name: "methodology" });
   }
 
   function onNavigate(key: NavKey) {
@@ -2978,6 +2985,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             requestDraft={requestDraft}
             onRequestDraftOpened={() => setRequestDraft(null)}
             openFrom={openRequestSource}
+            onOpenDocument={openExtraction}
+            onOpenSupporting={() => setActiveView({ name: "evidence" })}
             onReviewCount={setAwaitingReview}
           />
         ) : shownView.name === "requests" || shownView.name === "coverage" ? (
@@ -3036,7 +3045,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               engagement: engagementForUser,
               asks: requests.asks,
               onSaveAsk: requests.saveAsk,
-              onOpenRequests: () => setActiveView({ name: "requests" }),
+              onOpenRequests: openRequestsList,
               serverRecordsActor: dataMode === "backend",
             }}
           />
@@ -3079,7 +3088,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onSaveAsk={requests.saveAsk}
             onResolveAsk={requests.resolveAsk}
             onEvidenceChange={changeEvidence}
-            onOpenRequests={() => setActiveView({ name: "requests" })}
+            onOpenRequests={openRequestsList}
             auditIntents={auditIntents}
             onAuditIntent={addAuditIntent}
             demoState={demoState}

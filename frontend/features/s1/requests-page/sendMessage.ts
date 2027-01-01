@@ -55,7 +55,9 @@ function reasonSentence(ask: Ask): string {
   const tail = messageWords(ask);
   const reason = tail || fallbackByType(ask);
   const period = ask.source.period && ask.source.period !== "period not yet known" ? ` (${readablePeriod(ask.source.period)})` : "";
-  return capitalize(reason.endsWith(".") ? reason.slice(0, -1) : reason) + period + ".";
+  // A question keeps its own mark, after the period: never "?.".
+  const end = /[?!]$/.test(reason) ? reason.slice(-1) : ".";
+  return capitalize(/[.?!]$/.test(reason) ? reason.slice(0, -1) : reason) + period + end;
 }
 
 function fallbackByType(ask: Ask): string {

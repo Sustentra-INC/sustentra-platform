@@ -28,7 +28,8 @@ export const T = {
     pending: "Pending",
     closed: "Closed",
     withdrawn: "Withdrawn",
-  } satisfies Record<ListStatus, string>,
+    done: "Done",
+  } satisfies Record<ListStatus | "done", string>,
 
   request: (number: number | null) => (number === null ? "Request" : `Request ${number}`),
   requestLabel: (title: string) => `Request: ${title}`, // NEEDS OK (screen readers only)
@@ -121,6 +122,84 @@ export const T = {
   copied: "Message copied",
   savedTo: (folder: string) => `Saved to ${folder}`,
   replaced: (name: string) => `Replaced ${name}`,
+
+  inquiry: {
+    list: "Inquiry",
+    listsLabel: "Lists", // NEEDS OK (screen readers only)
+    search: "Search documents", // NEEDS OK
+    loading: "Loading documents.", // NEEDS OK
+    loadFailed: "Couldn’t load Inquiry", // NEEDS OK
+    stepsLabel: "Inquiry steps", // NEEDS OK (screen readers only)
+    steps: { build: "Build", track: "Track" },
+    notSent: "Not sent yet. Edit a document, then send it.",
+    allSent: "Everything is sent.",
+    noneListed: "No documents on the list.", // NEEDS OK
+    noneSent: "Nothing sent yet.", // NEEDS OK
+    noMatch: "No documents match.",
+    suggest: "Suggest documents", // NEEDS OK
+    suggestedNone: "No new documents to suggest.", // NEEDS OK
+    add: "Add",
+    documents: (n: number) => plural(n, "document", "documents"),
+    contacts: (n: number) => plural(n, "contact", "contacts"),
+    toCome: "to come",
+    inRequests: "in requests",
+    toCheck: "to check",
+    listSent: (first: string, more: { count: number; date: string }[]) =>
+      `List sent ${first}${more.map((m) => `, ${m.count} more sent ${m.date}`).join("")}. Sustentra’s AI sorts documents here as they come in.`,
+    sentGroup: (date: string, n: number) => `Sent ${date} · ${n} ${plural(n, "document", "documents")}`,
+    columns: { document: "Document", category: "Category", facility: "Facility", to: "To", missing: "Missing", due: "Due", status: "Status" },
+    unnamed: "New document", // NEEDS OK
+    noDates: "No dates read",
+    checkFacilities: "Not confirmed", // NEEDS OK (Company-wide: every site that sent is complete)
+    lineLabel: (document: string) => `Document: ${document}`, // NEEDS OK (screen readers only)
+    suggestedBy: "Suggested by Sustentra’s AI",
+    addedBy: "Added by",
+    period: "Period",
+    periodExample: "e.g. Jan to Dec 2025, Q1 to Q4 2025, FY 2025",
+    noContact: "Choose…",
+    ask: (contact: string | null) => `Ask ${contact ?? "the client"}`,
+    tabHint: "Press Tab to use the grey text.", // NEEDS OK (screen readers only)
+    remove: "Remove",
+    send: "Send",
+    sending: "Sending…",
+    sentOn: "Sent",
+    due: "Due",
+    received: "Received",
+    supporting: "Supporting documents",
+    covers: (period: string) => `Covers ${period}.`,
+    missing: (period: string) => `Missing: ${period}.`,
+    missingAt: (facility: string, period: string) => `${facility} · Missing: ${period}.`,
+    sendersComplete: "Nothing missing from the facilities that have sent files. Mark complete when every facility is in.", // NEEDS OK
+    receivedNotDone: "Received. Mark complete to finish it.", // NEEDS OK
+    nothingYet: "Nothing yet.",
+    markComplete: "Mark complete",
+    markedBy: "Marked complete by",
+    unmark: "Unmark complete",
+    willDraft: (date: string) => `What is still missing on ${date} becomes a draft request.`,
+    drafted: (missing: string, date: string) => `${missing} was still missing on ${date}. Sustentra’s AI drafted a request for it.`,
+    noEmail: "No email was sent.",
+    emailFailed: "The email could not be delivered.", // NEEDS OK
+    sent: "Status changed.",
+    typed: "Not saved:", // NEEDS OK
+    changedByOther: "Someone else was saving on this document at the same moment.",
+    refusals: {
+      already_sent: "This document was already sent.", // NEEDS OK
+      line_not_found: "This document is no longer on the list.", // NEEDS OK
+      line_done: "This document is already Done.", // NEEDS OK
+      not_sent: "This document has not been sent.", // NEEDS OK
+      not_completed: "This document is not marked complete.", // NEEDS OK
+      nothing_received: "Nothing has arrived yet.", // NEEDS OK
+      engagement_archived: "This engagement is archived, so its list can’t change.", // NEEDS OK
+      document_required: "Give the document a name.", // NEEDS OK
+      message_required: "Write the message to send.", // NEEDS OK
+      contact_required: "Choose who to send the message to.",
+      contact_not_found: "A recipient isn’t one of this engagement’s client contacts.",
+      contact_email_required: "This contact has no email address. Add one in Setup.", // NEEDS OK
+      invalid_due: "That due date isn’t valid.", // NEEDS OK
+      too_many_lines: "The list has the most documents it can have (500).", // NEEDS OK
+      too_long: "That text is too long to save.", // NEEDS OK
+    } as Record<string, string>,
+  },
 
   sendPanel: {
     label: "Send requests",

@@ -65,6 +65,8 @@ let replies: Record<string, unknown[]>;
 /** Each request's raised-on document, as the Supporting documents tree names it. */
 let raisedOn: Record<string, string>;
 const counted = vi.fn();
+/** The time zone each read of the list named. */
+let zones: (string | null)[];
 
 const fileReply = (askId: string, name = "meter_august.pdf") => ({
   id: `reply-${askId}`,
@@ -87,14 +89,18 @@ beforeEach(() => {
   replies = {};
   raisedOn = {};
   vi.clearAllMocks();
+  zones = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
-    const path = url.replace("/api/v1/engagements/" + encodeURIComponent(engagementConfig.engagementId), "");
+    const full = url.replace("/api/v1/engagements/" + encodeURIComponent(engagementConfig.engagementId), "");
+    const [path, query] = full.split("?");
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
     calls.push({ method, path, body, headers: new Headers(init.headers) });
     const failed = Object.keys(fail).find((suffix) => path.endsWith(suffix));
     if (failed) return new Response(JSON.stringify({ detail: failCode }), { status: fail[failed], headers: { "Retry-After": "1800" } });
+    if (path === "/inquiry") return json({ notDone: 0, build: { documents: 0, contacts: 0, lines: [] }, track: { groups: [], toCome: 0, inRequests: 0, toCheck: 0 } });
     if (path === "/requests/list") {
+      zones.push(new URLSearchParams(query).get("tz"));
       const counts = { review: 0, awaiting: 0, closed: 0 };
       items.forEach((i) => (counts[i.tab] += 1));
       return json({ items, counts });
@@ -170,6 +176,7 @@ const tab = (name: RegExp) => screen.getByRole("tab", { name });
 const row = (id: string) => document.querySelector<HTMLButtonElement>(`[data-request="${id}"]`)!;
 const show = async () => {
   render(<Host />);
+  fireEvent.click(screen.getByRole("tab", { name: /^Requests/ }));
   await screen.findByRole("tab", { name: /Review\s*\d/ });
 };
 const open = async (id: string) => {
@@ -179,6 +186,14 @@ const open = async (id: string) => {
 const posted = (suffix: string) => calls.filter((c) => c.method !== "GET" && c.path.endsWith(suffix));
 
 describe("Requests page", () => {
+  it("names the viewer's time zone on every read of the list, for the follow-up days", async () => {
+    items = [item("S")];
+    await show();
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(zones.length).toBeGreaterThan(0);
+    expect(zones.every((z) => z === zone)).toBe(true);
+  });
+
   it("shows each request in the tab the server gives it, with the status word on the mark", async () => {
     items = [
       item("D", { status: "draft", tab: "review", state: "not_yet_sent", number: null }),
@@ -203,6 +218,7 @@ describe("Requests page", () => {
   it("never reads a failed list as empty or zero", async () => {
     fail = { "/requests/list": 500 };
     render(<Host />);
+    fireEvent.click(tab(/^Requests/));
     expect(await screen.findByText("Couldn’t load Requests")).toBeInTheDocument();
     expect(screen.queryByText("No requests.")).toBeNull();
     expect(tab(/Review/).textContent).toBe("Review");

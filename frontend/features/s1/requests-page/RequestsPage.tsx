@@ -21,6 +21,7 @@ import type { EngagementConfig } from "../types";
 import { REQUEST_TYPES, type Ask } from "../types/requests";
 import * as server from "./api";
 import type { ConcludeBody, ListItem, ListTab, ReminderDays, RequestList as ListData } from "./api";
+import { useInquiry } from "./inquiry/useInquiry";
 import { InquirySlot } from "./InquirySlot";
 import { NewRequestDialog } from "./NewRequestDialog";
 import { patchDraft, type Draft, type PageState, type UpdatePage } from "./pageState";
@@ -31,6 +32,7 @@ import { T } from "./text";
 import styles from "./requests.module.css";
 
 const TABS: ListTab[] = ["review", "awaiting", "closed"];
+const LISTS = ["inquiry", "requests"] as const;
 
 export interface RequestsPageProps {
   engagement: EngagementConfig;
@@ -49,6 +51,9 @@ export interface RequestsPageProps {
   onRequestDraftOpened?: () => void;
   /** Opens what a request was raised on ("From"), or null when there is nothing to open. */
   openFrom: (item: ListItem) => (() => void) | null;
+  /** Opens a received document, and Supporting documents, from an Inquiry line. */
+  onOpenDocument?: (documentId: string) => void;
+  onOpenSupporting?: () => void;
   /** The Review tab's count, each time the list is read: the sidebar badge says the same. */
   onReviewCount?: (count: number) => void;
 }
@@ -73,7 +78,7 @@ function matches(item: ListItem, query: string, fileNames: string[]): boolean {
 export function RequestsPage(props: RequestsPageProps) {
   const { engagement, asks, store, page, update } = props;
   const engagementId = engagement.engagementId;
-  const { tab, selected, drafts } = page;
+  const { list: which, tab, selected, drafts } = page;
 
   const [version, setVersion] = useState(0);
   // The list as last read, and why the last read failed. Nothing read is never an empty list.
@@ -166,15 +171,33 @@ export function RequestsPage(props: RequestsPageProps) {
   useEffect(() => {
     if (!requestDraft || opened.current === requestDraft) return;
     opened.current = requestDraft;
+    update((p) => ({ ...p, list: "requests" }));
     setAdding({ draft: requestDraft });
     onRequestDraftOpened?.();
-  }, [requestDraft, onRequestDraftOpened]);
+  }, [requestDraft, onRequestDraftOpened, update]);
 
   // The latest threads, for a file that finishes saving after the person moved on.
   const threadsRef = useRef(props.threads);
   useEffect(() => {
     threadsRef.current = props.threads;
   });
+
+  // Read on both lists: the switch shows both counts.
+  const inquiry = useInquiry(engagementId, page.inquiry, update, `${which}:${asks.length}`, changed);
+  const count = { inquiry: inquiry.data?.notDone, requests: list ? list.counts.review + list.counts.awaiting : undefined };
+  const openList = (next: (typeof LISTS)[number]) => update((p) => ({ ...p, list: next }));
+
+  function openRequest(requestId: string) {
+    const target = list?.items.find((i) => i.id === requestId);
+    return target ? { number: target.number, open: () => update((p) => ({ ...p, list: "requests", tab: target.tab, selected: target.id })) } : null;
+  }
+
+  /** "From: Inquiry" opens the line the request was drafted for. */
+  function openFrom(target: ListItem) {
+    const line = target.from === "inquiry" ? inquiry.lines.find((l) => l.requestId === target.id) : undefined;
+    if (!line) return props.openFrom(target);
+    return () => update((p) => ({ ...p, list: "inquiry", inquiry: { ...p.inquiry, step: "track", selected: line.id } }));
+  }
 
   const draftOf = (askId: string): Draft => drafts[askId] ?? {};
   const patch = (askId: string, next: Draft) => patchDraft(update, askId, next);
@@ -312,18 +335,55 @@ export function RequestsPage(props: RequestsPageProps) {
   return (
     <section className={`s1-content ${styles.page}`}>
       <header className={styles.head}>
-        <h1>{T.title}</h1>
+        <div className={styles.tools}>
+          <h1>{T.title}</h1>
+          <div
+            role="tablist"
+            aria-label={T.inquiry.listsLabel}
+            className="s1-ws-factabs s1-ws-factabs--seg"
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              e.preventDefault();
+              const next = which === "inquiry" ? "requests" : "inquiry";
+              openList(next);
+              (e.currentTarget.querySelector(`[data-list="${next}"]`) as HTMLElement | null)?.focus();
+            }}
+          >
+            {LISTS.map((l) => (
+              <button
+                key={l}
+                type="button"
+                role="tab"
+                data-list={l}
+                aria-selected={l === which}
+                tabIndex={l === which ? 0 : -1}
+                className={`s1-ws-factab${l === which ? " is-on" : ""}`}
+                onClick={() => openList(l)}
+              >
+                {l === "inquiry" ? T.inquiry.list : T.title}
+                {count[l] === undefined ? null : <CountBadge variant={l === which ? "indigo" : "neutral"}>{count[l]}</CountBadge>}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className={styles.tools}>
           <label className="s1-search">
             <IconSearch size={15} aria-hidden />
-            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={T.search} aria-label={T.search} />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={which === "inquiry" ? T.inquiry.search : T.search}
+              aria-label={which === "inquiry" ? T.inquiry.search : T.search}
+            />
           </label>
-          <button className="s1-button s1-button--pri" type="button" onClick={() => setAdding({})}>
-            <IconPlus size={15} aria-hidden /> {T.newRequest}
-          </button>
+          {which === "requests" ? (
+            <button className="s1-button s1-button--pri" type="button" onClick={() => setAdding({})}>
+              <IconPlus size={15} aria-hidden /> {T.newRequest}
+            </button>
+          ) : null}
         </div>
       </header>
-      <InquirySlot />
 
       {listProblem ? (
         <div className="s1-system-banner" role="alert">
@@ -354,6 +414,18 @@ export function RequestsPage(props: RequestsPageProps) {
         </div>
       ) : null}
 
+      {which === "inquiry" ? (
+        <InquirySlot
+          engagement={engagement}
+          inquiry={inquiry}
+          state={page.inquiry}
+          search={search}
+          requestOf={openRequest}
+          onOpenDocument={props.onOpenDocument}
+          onOpenSupporting={props.onOpenSupporting}
+        />
+      ) : (
+        <>
       <div className={styles.bar}>
         <div
           role="tablist"
@@ -432,7 +504,7 @@ export function RequestsPage(props: RequestsPageProps) {
             kept={props.threads[item.id]}
             myUserId={props.myUserId}
             me={me}
-            onOpenFrom={props.openFrom(item)}
+            onOpenFrom={openFrom(item)}
             onDraft={(next) => patch(item.id, next)}
             onReminder={(days) => reminder(item, days)}
             onSaveText={() => void saveText(item.id)}
@@ -462,6 +534,8 @@ export function RequestsPage(props: RequestsPageProps) {
           />
         ) : null}
       </div>
+        </>
+      )}
 
       {panel ? (
         <SendPanel
