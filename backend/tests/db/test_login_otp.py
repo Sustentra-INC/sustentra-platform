@@ -256,6 +256,23 @@ def test_everyone_stays_signed_in_whatever_an_older_page_sends(sent_choice: bool
     assert row["life"] == timedelta(days=7)
 
 
+@pytest.mark.parametrize("headers,renews", [({"X-Background-Poll": "1"}, False), ({}, True)])
+def test_a_read_a_timer_makes_does_not_put_off_the_idle_sign_out(headers: dict[str, str], renews: bool) -> None:
+    async def scenario(client: Any, sent: list[tuple[str, str]]) -> None:
+        first = await login(client)
+        assert (await verify(client, first.json()["challenge_id"], sent[-1][1])).status_code == 200
+        await _admin("UPDATE sessions SET last_seen_at = now() - interval '7 hours' WHERE user_id = $1", ALICE)
+        assert (await client.get("/api/v1/auth/me", headers={**HEADERS, **headers})).status_code == 200
+        [row] = await _admin("SELECT now() - last_seen_at > interval '6 hours' AS idle FROM sessions WHERE user_id = $1",
+                             ALICE)
+        assert row["idle"] is not renews
+        # and past 8 hours it is refused, whatever it says about itself
+        await _admin("UPDATE sessions SET last_seen_at = now() - interval '9 hours' WHERE user_id = $1", ALICE)
+        assert (await client.get("/api/v1/auth/me", headers={**HEADERS, **headers})).status_code == 401
+
+    run(scenario)
+
+
 # --- password step failures -----------------------------------------------------------
 
 def test_failures_look_identical_and_wrong_password_counts() -> None:
