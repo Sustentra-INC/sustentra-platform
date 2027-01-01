@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { VerificationWorkspace } from "../components/VerificationWorkspace";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
@@ -46,39 +46,104 @@ describe("workpaper browser history", () => {
   });
 
   describe("Back to a Dashboard that is still loading (flag 280)", () => {
-    const leaveAndReturn = (userScrolls: boolean) => {
+    const realScrollTo = window.scrollTo;
+    let height = 2000;
+    const scroll = vi.fn();
+    /** The Dashboard as drawn: one card, busy while its reads have not answered. */
+    const draw = (busy: boolean) => {
+      document.body.innerHTML = `<div class="s1-dash"><div aria-busy="${busy}"></div></div>`;
+    };
+    const scrolledTo = (y: number) => {
+      Object.assign(window, { scrollY: y });
+      fireEvent.scroll(window);
+    };
+    const wait = () => act(() => vi.advanceTimersByTime(300));
+
+    beforeEach(() => {
       vi.useFakeTimers();
-      const h = installHistory();
-      const scroll = vi.fn();
-      const realScrollTo = window.scrollTo;
-      window.scrollTo = scroll as typeof window.scrollTo;
-      let height = 2000;
-      Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: () => height });
-      Object.assign(window, { innerHeight: 800, scrollY: 900 });
-      const { result, unmount } = renderHook(() => useViewHistory("E1"));
-      act(() => result.current.navigate({ name: "evidence" }));
-      scroll.mockClear();
-      height = 800; // back before the figures have loaded
-      act(() => h.popTo(0));
-      act(() => vi.advanceTimersByTime(300));
-      expect(scroll).not.toHaveBeenCalled();
-      if (userScrolls) fireEvent.wheel(window);
       height = 2000;
-      act(() => vi.advanceTimersByTime(300));
-      unmount();
+      scroll.mockReset();
+      window.scrollTo = scroll as typeof window.scrollTo;
+      Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: () => height });
+      Object.assign(window, { innerHeight: 800, scrollY: 0 });
+      draw(false);
+    });
+    afterEach(() => {
       vi.useRealTimers();
       delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
       Object.assign(window, { scrollY: 0, innerHeight: 768, scrollTo: realScrollTo });
-      return scroll;
-    };
+      document.body.innerHTML = "";
+    });
 
-    it("returns to the place it was left at once the page is tall enough", () => {
-      const scroll = leaveAndReturn(false);
-      expect(scroll.mock.calls).toEqual([[{ top: 900, left: 0, behavior: "instant" }]]);
+    const open = () => {
+      const h = installHistory();
+      const hook = renderHook(() => useViewHistory("E1"));
+      return { h, ...hook, go: (name: "evidence") => act(() => hook.result.current.navigate({ name })) };
+    };
+    /** Dashboard left at 520, then Back to it while it loads again. */
+    const leftAt520 = () => {
+      const page = open();
+      scrolledTo(520);
+      page.go("evidence");
+      document.body.innerHTML = "";
+      scroll.mockClear();
+      act(() => page.h.popTo(0));
+      scrolledTo(0);
+      return page;
+    };
+    const places = () => scroll.mock.calls.map(([to]) => to.top);
+
+    it("waits for every card before it returns, tall enough or not", () => {
+      const page = leftAt520();
+      draw(true);
+      wait();
+      expect(places()).toEqual([]);
+      draw(false);
+      wait();
+      expect(places()).toEqual([520]);
+      page.unmount();
     });
 
     it("leaves a reviewer who has scrolled meanwhile where they are", () => {
-      expect(leaveAndReturn(true)).not.toHaveBeenCalled();
+      const page = leftAt520();
+      draw(true);
+      fireEvent.wheel(window);
+      draw(false);
+      wait();
+      expect(places()).toEqual([]);
+      page.unmount();
+    });
+
+    it("keeps the place it was last seen at, also when left by Forward", () => {
+      const page = leftAt520();
+      draw(false);
+      wait();
+      scrolledTo(100);
+      act(() => page.h.popTo(1)); // Forward, off the Dashboard
+      document.body.innerHTML = "";
+      scroll.mockClear();
+      act(() => page.h.popTo(0));
+      draw(false);
+      wait();
+      expect(places()).toEqual([100]);
+      page.unmount();
+    });
+
+    it("has no place for a new Dashboard that takes an old one's spot in the history", () => {
+      const page = open();
+      page.go("evidence");
+      act(() => page.result.current.navigate({ name: "dashboard" }));
+      scrolledTo(520);
+      page.go("evidence");
+      act(() => page.h.popTo(0));
+      act(() => page.h.popTo(1));
+      act(() => page.result.current.navigate({ name: "schedule", lineKey: "a" }));
+      act(() => page.result.current.navigate({ name: "setup" }));
+      scroll.mockClear();
+      act(() => page.h.popTo(2));
+      wait();
+      expect(places()).toEqual([]);
+      page.unmount();
     });
   });
 
