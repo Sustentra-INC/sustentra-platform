@@ -581,7 +581,7 @@ describe("what the review of 27 December found", () => {
     render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), companySource: "typed" }} />);
     await screen.findByRole("region", { name: "Results" });
     const first = within(screen.getAllByRole("table", { name: "Step 1 · Activity data" })[0]).getAllByRole("row").at(-1)!;
-    expect(first.children[1].textContent?.trim()).toBe("Typed in Setup");
+    expect(first.children[1].textContent?.trim()).toBe("Typed on Verification");
     cleanup();
     render(<StationaryFallback line={lineOf("mixed")} extras={{ ...extras(), companySource: "typed" }} />);
     expect(total()).toBe("—");
@@ -760,7 +760,7 @@ describe("what the review of 27 December found", () => {
   it("writes the summary's figures as the working writes them", async () => {
     // Every cell the summary fills reads as the working's; what the summary does not have (a difference, a name,
     // the company's share-adjusted mass a mass is aligned to) is left out.
-    const cells = () => screen.getAllByRole("table").flatMap((t) => within(t).getAllByRole("row").slice(1).flatMap((r) => Array.from(r.children).map((c, i) => [`${t.getAttribute("aria-label")!.replace(/^Total.*/, "Total")}|${r.children[0].textContent}|${i}`, (c.textContent ?? "").replace(/ \([+−][\d,.]+\)$/, "").replace(/ Typed in Setup$/, "").replace(/0+ mt$/, " mt")] as const)));
+    const cells = () => screen.getAllByRole("table").flatMap((t) => within(t).getAllByRole("row").slice(1).flatMap((r) => Array.from(r.children).map((c, i) => [`${t.getAttribute("aria-label")!.replace(/^Total.*/, "Total")}|${r.children[0].textContent}|${i}`, (c.textContent ?? "").replace(/ \([+−][\d,.]+\)$/, "").replace(/ Typed on Verification$/, "").replace(/0+ mt$/, " mt")] as const)));
     summary("credit");
     const own = new Map(cells());
     cleanup();

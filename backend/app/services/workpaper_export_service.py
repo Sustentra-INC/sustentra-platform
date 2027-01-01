@@ -1044,7 +1044,7 @@ COMPANY_HEADER = ["Category", "Line", "Company's stated total (t CO2e)", "Recalc
                   "CO2e computed by Sustentra from the company's activity (t CO2e)",
                   "Difference to the CO2e computed from the activity (t CO2e)", "Company figure from", "Note"]
 COMPANY_TONNES = (COMPANY_HEADER[2], COMPANY_HEADER[3], COMPANY_HEADER[4], COMPANY_HEADER[7], COMPANY_HEADER[8])
-COMPANY_SOURCE = {"workbook": "Company workbook (confirmed)", "typed": "Typed in Setup"}
+COMPANY_SOURCE = {"workbook": "Company workbook (confirmed)", "typed": "Typed on Verification"}
 COMPANY_NOTE = ("The company's own figures for each calculation line that has any: from its workbook when a reviewer "
                 "confirmed them there, otherwise as typed in Setup. The stated total is the company's own figure; the "
                 "CO2e from its activity is computed by Sustentra with the line's factors. A company figure never "
