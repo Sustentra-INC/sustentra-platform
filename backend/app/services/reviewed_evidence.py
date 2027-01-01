@@ -829,6 +829,12 @@ def record_types(items: Iterable[dict[str, Any]]) -> dict[Any, str]:
     return {i.get("record_index"): str(i[RECORD_TYPE]) for i in items if i.get(RECORD_TYPE)}
 
 
+def type_of(items: Iterable[dict[str, Any]], record_index: Any, canonical_type_id: Any) -> str:
+    """The type a record is reviewed as: its own where it names one, else the document's."""
+
+    return record_types(items).get(record_index) or str(canonical_type_id or "")
+
+
 def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> list[str | None]:
     """``_outside_record`` for each record by its own type."""
 

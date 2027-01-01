@@ -256,6 +256,21 @@ def _numbered(items: list[dict[str, Any]], type_id: str, first: int) -> tuple[li
     return out, number
 
 
+def _placed(item: dict[str, Any]) -> dict[str, Any]:
+    """A quantity Sustentra's AI cannot point to on its service's lines (it may be the other service's) does not
+    replace the rules' figure: the rules' value and place stand, still flagged."""
+
+    other = item.get("ai_alternative")
+    if (item.get("field_name") != "activity_quantity" or not other or other.get("read_by") != "rules"
+            or "ai_quote_not_found" not in (item.get("validation_flags") or [])):
+        return item
+    kept = {k: v for k, v in item.items() if k != "ai_alternative"}
+    kept.update(normalized_value=other.get("value"), unit=other.get("unit"), raw_value=str(other.get("value")),
+                source_reference={**other["source_reference"], "record_key": item.get("record_key")},
+                validation_flags=[f for f in item["validation_flags"] if f != "ai_quote_not_found"])
+    return kept
+
+
 def merge(combined: Combined, primary: dict, other: dict) -> dict:
     """The two services' results as one document's. An item of one service in the other's units is not kept: a kWh is
     never on a gas record, nor a therm on an electricity one."""
@@ -263,7 +278,7 @@ def merge(combined: Combined, primary: dict, other: dict) -> dict:
     items: list[dict[str, Any]] = []
     first = 1
     for type_id, result in ((combined.primary, primary), (combined.other, other)):
-        own = result.get("items") or []
+        own = [_placed(i) for i in result.get("items") or []]
         wrong = {i.get("record_index") for i in own
                  if i.get("field_name") == "activity_quantity" and i.get("unit")
                  and fuel_units.canonical_unit(str(i["unit"])) is not None

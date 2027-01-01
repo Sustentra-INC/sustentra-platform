@@ -73,6 +73,7 @@ from backend.app.services.review_decision_service import (
     with_hand_added_markers,
 )
 from backend.app.services.reviewed_evidence import (
+    type_of,
     added_candidates,
     ADDED_BY_REVIEWER,
     READ_AT,
@@ -628,6 +629,7 @@ def add_value(
     fresh = f"added-{uuid4().hex[:12]}" if payload.record_index == "new" else None
     fresh_number = top_record_index(items) + len(numbers) + 1
 
+    canonical = type_of(items, index, canonical)
     specs: list[Any] = [payload, *(payload.more or [])]
     plan: list[tuple[Any, Target]] = []
     for spec in specs:

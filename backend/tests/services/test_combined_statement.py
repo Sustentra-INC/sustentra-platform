@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from backend.app.adapters.llm.base import StructuredReply, TokenUsage
+from backend.app.repositories.pipeline_repository import InMemoryPipelineRunRepository
+from backend.app.api import evidence_tree as tree_api
+from backend.app.services.ai_extraction import AiExtraction
+from backend.app.services.extraction_service import ExtractionService
+from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.parser_service import ParserService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
-from backend.tests.services.test_ai_first_extraction import pdf
+from backend.tests.services.test_ai_first_extraction import ORG, FakeAI, pdf, rd, settings
+from backend.tests.api.test_document_total_sequences import ENGAGEMENT, EVIDENCE, MemoryDriver
+from backend.tests.document_total_model import DOC
+from backend.tests.services.test_ai_routing import FakeLedger
+from backend.tests.services.test_calculation_lines import _lines_with_docs
 
 GAS, ELEC = "CT-S1-FUELQTY", "CT-S2-ELEC"
 
@@ -138,3 +150,181 @@ def test_a_bill_of_one_service_stays_one_record(tmp_path: Path, name: str) -> No
     result = _read(tmp_path, ONE_RECORD[name])["extraction_result"]
     assert not any("record_type" in i for i in result["items"])
     assert len(_records(result["items"])) == 1
+
+
+AI_ROWS = [(1, line) for line in (HEADER + GAS_PART + ELECTRIC_PART + FOOTER).split("\n") if line]
+
+
+class TwoServiceAI(FakeAI):
+    """A stand-in that answers about the service whose lines it was shown, and records what it was shown."""
+
+    def __init__(self, *, electric_as_gas: str | None = None) -> None:
+        super().__init__()
+        self.electric_as_gas = electric_as_gas
+
+    def structured(self, *, system: str, content: Any, output_type: Any, max_tokens: int) -> StructuredReply[Any]:
+        shown = str(content)
+        self.calls.append({"system": system, "content": shown})
+
+        def at(quote: str) -> str:
+            found = re.search(r"(L\d+):[^\\\n]*" + re.escape(quote), shown)
+            return found.group(1) if found else "L1"
+
+        gas = "G-7781" in shown
+        meter, quantity, unit, start, end = (("G-7781", "412", "therm", "02/01/2025", "02/28/2025") if gas else
+                                             ("E-1044", "8,450", "kWh", "02/03/2025", "03/02/2025"))
+        period = f"Billing Period: {start} - {end}"
+        readings = [rd("meter_number", meter, meter, at(meter)), rd("service_period_start", start, period, at(period)),
+                    rd("service_period_end", end, period, at(period)),
+                    rd("activity_quantity", quantity, quantity, at(quantity), unit)]
+        if gas and self.electric_as_gas:  # a wrong answer: the other service's figure on the gas read
+            readings[-1] = rd("activity_quantity", self.electric_as_gas, quantity, at(quantity), "kWh")
+        data = {"document_kind": "gas_and_electricity_bill", "kind_quote": "Utility Statement", "kind_line": "L2",
+                "document_values": [], "records": [{"readings": readings}]}
+        if "document_kind" not in output_type.model_fields:  # the type not read AI-first: its gap fill, nothing found
+            data = {"readings": []}
+        return StructuredReply(outcome="ok", output=output_type.model_validate(data), model=self.model,
+                               usage=TokenUsage(input_tokens=10, output_tokens=10), cost_microusd=1,
+                               request_id=f"req-{len(self.calls)}", stop_reason="end_turn")
+
+
+def _ai_read(tmp_path: Path, ai: TwoServiceAI, types: str) -> dict[str, Any]:
+    service = PipelineOrchestrationService(
+        pipeline_repository=InMemoryPipelineRunRepository(),
+        ai_extraction=AiExtraction(settings=settings(ai_first_types=types), client_factory=lambda s: ai,
+                                   ledger=FakeLedger()))
+    path = tmp_path / "utility_statement.pdf"
+    path.write_bytes(b"%PDF-1.4 invented")
+    return service.process_local_document(str(path), "ENG-1", org_id=ORG, persist_run=False,
+                                          prebuilt_parser_output=pdf(AI_ROWS))
+
+
+@pytest.mark.parametrize("types", [f"{GAS},{ELEC}", GAS, ELEC])
+def test_with_ai_on_each_service_is_read_from_its_own_lines(tmp_path: Path, types: str) -> None:
+    ai = TwoServiceAI()
+    read = _ai_read(tmp_path, ai, types)
+    records = _records(read["extraction_result"]["items"])
+    assert sorted(_seen(r, GAS) for r in records) == sorted(
+        [(GAS, 41.2, "MMBtu", FEB, "G-7781"), (ELEC, 8.45, "MWh", MARCH, "E-1044")])
+    assert ai.calls and not any("G-7781" in c["content"] and "E-1044" in c["content"] for c in ai.calls)
+    assert read["pipeline_run"]["status"] == "completed", read["pipeline_run"].get("warnings")
+
+
+def test_a_kwh_answered_for_the_gas_never_reaches_the_gas_record(tmp_path: Path) -> None:
+    read = _ai_read(tmp_path, TwoServiceAI(electric_as_gas="8,450"), f"{GAS},{ELEC}")
+    gas = next(i for i in read["extraction_result"]["items"]
+               if i["field_name"] == "activity_quantity" and i["record_type"] == GAS)
+    assert (gas["normalized_value"], gas["unit"]) == (41.2, "MMBtu")
+    assert "ai_disagrees" in gas["validation_flags"]  # still held for a person
+
+
+# --- through the routes a reviewer uses ------------------------------------------------------------------------------
+
+def _reads(tmp_path: Path) -> tuple[list[dict], list[dict]]:
+    """(what is read today, the gas alone; what is read now) of one statement, as stored items of one document."""
+
+    text = LAYOUTS["two_sections"][0]
+    path = tmp_path / "utility_statement.txt"
+    path.write_text(text)
+    parsed = ParserService().parse_document(path, document_id=DOC, processing_run_id="R")
+    targets = ExtractionTargetService().get_targets_for_canonical_type(GAS)
+    today = ExtractionService().extract({"parser_output": parsed, "extraction_targets": targets,
+                                         "evidence_id": EVIDENCE})["items"]
+    run = PipelineOrchestrationService().process_local_document(
+        str(path), ENGAGEMENT, persist_run=False, prebuilt_parser_output=parsed)
+    def stored(item: dict) -> dict:
+        tail = item["candidate_id"].split(f"::{item['field_name']}", 1)[1]
+        return {**item, "document_id": DOC, "evidence_id": EVIDENCE,
+                "candidate_id": f"candidate::{EVIDENCE}::{DOC}::{item['field_name']}{tail}"}
+
+    return [stored(i) for i in today], [stored(i) for i in run["extraction_result"]["items"]]
+
+
+@pytest.fixture
+def page(monkeypatch: pytest.MonkeyPatch) -> MemoryDriver:
+    driver = MemoryDriver(monkeypatch)
+    driver.setup([{"facilityId": "F1", "name": "Mill Road Works", "accountNumbers": ["55-1200"]}])
+    return driver
+
+
+def _counted(page: MemoryDriver) -> list[tuple[str, str, float]]:
+    """(line folder, unit, quantity) of what each calculation line counts."""
+
+    return sorted((str(line["level2_key"]), r["unit"], r["counted_quantity"])
+                  for line in page.recalculated()["calculation_lines"]
+                  for r in (line.get("step1") or {}).get("rows") or [])
+
+
+def _amounts(page: MemoryDriver) -> list[float]:
+    return sorted(q for _, _, q in _counted(page))
+
+
+def test_accepting_the_gas_never_accepts_the_electricity(page: MemoryDriver, tmp_path: Path) -> None:
+    _, now = _reads(tmp_path)
+    page.read_again(now)
+    assert _counted(page) == []
+    status, body = page.accept()
+    assert status == 200, body
+    assert {d["candidate_id"].rsplit("::", 1)[-1] for d in page.decisions()} == {"r1"}
+    assert _amounts(page) == [pytest.approx(41.2)]
+    electric = [i for i in now if i["record_index"] == 2]
+    status, _ = page.decide(next(i for i in electric if i["field_name"] == "activity_quantity"), "accepted", 8.45, "MWh")
+    assert status == 200
+    page.accept_others([i for i in electric if i["field_name"] != "activity_quantity"])
+    assert _amounts(page) == [pytest.approx(8.45), pytest.approx(41.2)]
+    assert len({line for line, _, _ in _counted(page)}) == 2
+    status, _ = page.undo()
+    assert status == 200
+    assert _amounts(page) == [pytest.approx(8.45)]
+
+
+def test_the_document_is_listed_under_both_lines(page: MemoryDriver, tmp_path: Path) -> None:
+    _, now = _reads(tmp_path)
+    page.read_again(now)
+    tree = tree_api._service().tree(page.engagement, lambda record: True, {DOC: page.payload})
+    under = _lines_with_docs(tree)
+    assert len(under) == 2 and all(documents == [DOC] for documents in under.values()), under
+
+
+def test_accept_all_takes_each_record_by_its_own_type(page: MemoryDriver, tmp_path: Path) -> None:
+    _, now = _reads(tmp_path)
+    page.read_again(now)
+    assert page.accept_all()[0] == 200
+    assert _amounts(page) == [pytest.approx(8.45), pytest.approx(41.2)]
+
+
+def test_a_gas_only_read_keeps_its_accepted_values_and_the_electricity_waits(
+        page: MemoryDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MemoryDriver, "dated", True)  # each read has its own time, as on the server
+    today, now = _reads(tmp_path)
+    assert not any("record_type" in i for i in today) and today[0]["record_index"] is None
+    page.read_again(today)
+    assert page.accept()[0] == 200
+    before = _counted(page)
+    assert [q for _, _, q in before] == [pytest.approx(41.2)]
+    page.read_again(now)
+    assert _counted(page) == before
+    assert page.accept_all()[0] == 200
+    assert _amounts(page) == [pytest.approx(8.45), pytest.approx(41.2)]
+
+
+def test_a_value_typed_or_undone_on_one_service_leaves_the_other(page: MemoryDriver, tmp_path: Path) -> None:
+    _, now = _reads(tmp_path)
+    page.read_again(now)
+    assert page.accept_all()[0] == 200
+    electric = next(i for i in now if i["field_name"] == "activity_quantity" and i["record_index"] == 2)
+    status, body = page.decide(electric, "edited", 9, "MWh")
+    assert status == 200, body
+    assert _amounts(page) == [pytest.approx(9), pytest.approx(41.2)]
+    status, body = page.decide(electric, "rejected", None, None)
+    assert status == 200, body
+    assert _amounts(page) == [pytest.approx(41.2)]
+
+
+def test_the_two_services_are_no_duplicate_or_overlap_of_each_other(page: MemoryDriver, tmp_path: Path) -> None:
+    _, now = _reads(tmp_path)
+    page.read_again(now)
+    assert page.accept_all()[0] == 200
+    result = page.recalculated()
+    said = str(result.get("warnings")) + str([line.get("warnings") for line in result["calculation_lines"]])
+    assert "overlap" not in said.lower() and "duplicate" not in said.lower(), said

@@ -29,6 +29,7 @@ from backend.app.services.bill_alternate import BASIS_FIELD, TWO_QUANTITIES_FLAG
 from backend.app.services.document_record import unreadable_value
 from backend.app.services.document_total import COUNTED_IN_TOTAL, Placing, counted
 from backend.app.services.reviewed_evidence import (
+    type_of,
     AI_SUGGESTED,
     DATED_TYPES,
     PERIOD_FIELDS,
@@ -277,7 +278,8 @@ def plan_accept_all(
         elif partly_read:
             plan.skipped.append({"field": key, "reason": PARTLY_READ})
         elif not is_acceptable_candidate(item, document_id, evidence_id) or unreadable_value(
-                canonical, str(item.get("field_name")), item.get("normalized_value"), item.get("unit")):
+                type_of(items, item.get("record_index"), canonical), str(item.get("field_name")),
+                item.get("normalized_value"), item.get("unit")):
             plan.skipped.append({"field": key, "reason": INVALID})
         elif is_empty(item.get("normalized_value")):
             plan.skipped.append({"field": key, "reason": EMPTY})
