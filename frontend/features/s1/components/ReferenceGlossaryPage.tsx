@@ -6,23 +6,26 @@ import { AUDIT_WORDS, MARK_RULES, REQUEST_ENDINGS, STATUS_THINGS, TONES, WHO_WOR
 import { IconSearch } from "./icons";
 import { StatusMark, WhoMark } from "./StatusMark";
 
-/** Lower case with one kind of apostrophe, so "client's" finds "client’s". */
-const plain = (text: string): string => text.toLowerCase().replace(/’/g, "'");
+/** Lower case with one kind of apostrophe, hyphen and space, so "client's" finds "client’s" and pasted text matches. */
+const plain = (text: string): string =>
+  text.toLowerCase().replace(/[‘’]/g, "'").replace(/[\u2010\u2011]/g, "-").replace(/\s+/g, " ").trim();
 
 /** The Glossary of the design sheet: the one reference for the words, colours and marks. Read only.
  *  `standard` is the open engagement's Assurance standard, which the "Prints as" wording follows. */
 export function ReferenceGlossaryPage({ standard }: { standard: string }) {
   const [query, setQuery] = useState("");
-  const wanted = plain(query.trim());
+  const wanted = plain(query);
   const matches = (...texts: (string | undefined)[]) => !wanted || texts.some((t) => t && plain(t).includes(wanted));
   const inList = <T extends Word>(words: readonly T[]) => words.filter((w) => matches(w.word, w.means, w.printsAs));
 
   const tones = TONES.filter((t) => matches(t.word, t.means));
   const rows = STATUS_THINGS.filter((row) => matches(row.thing, ...row.words.map((w) => w.word)));
   const rules = MARK_RULES.filter((r) => matches(r.lead, r.means));
-  const statuses = STATUS_THINGS.map((row) => ({ thing: row.thing, words: row.words.filter((w) => matches(w.word, w.means)) })).filter(
-    (group) => group.words.length > 0
-  );
+  // A thing's name finds its whole word list.
+  const statuses = STATUS_THINGS.map((row) => ({
+    thing: row.thing,
+    words: matches(row.thing) ? row.words : row.words.filter((w) => matches(w.word, w.means)),
+  })).filter((group) => group.words.length > 0);
   const endings = inList(REQUEST_ENDINGS);
   const who = inList(WHO_WORDS);
   const audit = inList(AUDIT_WORDS);
@@ -61,49 +64,52 @@ export function ReferenceGlossaryPage({ standard }: { standard: string }) {
       {rows.length > 0 || rules.length > 0 ? (
         <Card title="Status grid">
           {rows.length > 0 ? (
-            <table className="s1-table s1-gl__grid" aria-label="Status grid">
-              <colgroup>
-                <col className="s1-gl__thingcol" />
-                {TONES.map((t) => (
-                  <col key={t.tone} />
-                ))}
-                <col className="s1-gl__showscol" />
-              </colgroup>
-              <thead>
-                <tr>
-                  <td />
+            // Focusable, so the keyboard can scroll the grid where it is wider than its card.
+            <div className="s1-gl__scroll" role="group" aria-label="Status grid" tabIndex={0}>
+              <table className="s1-table s1-gl__grid" aria-label="Status grid">
+                <colgroup>
+                  <col className="s1-gl__thingcol" />
                   {TONES.map((t) => (
-                    <th key={t.tone} scope="col">
-                      {t.word}
-                    </th>
+                    <col key={t.tone} />
                   ))}
-                  <th scope="col">
-                    Shows on
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.thing}>
-                    <th scope="row">{row.thing}</th>
-                    {TONES.map((t) => {
-                      const status = row.words.find((w) => w.tone === t.tone);
-                      return (
-                        <td key={t.tone}>
-                          {status ? (
-                            <span className="s1-gl__status">
-                              <StatusMark tone={t.tone} />
-                              <span>{status.word}</span>
-                            </span>
-                          ) : null}
-                        </td>
-                      );
-                    })}
-                    <td className="s1-gl__shows">{row.showsOn}</td>
+                  <col className="s1-gl__showscol" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <td />
+                    {TONES.map((t) => (
+                      <th key={t.tone} scope="col">
+                        {t.word}
+                      </th>
+                    ))}
+                    <th scope="col">
+                      Shows on
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.thing}>
+                      <th scope="row">{row.thing}</th>
+                      {TONES.map((t) => {
+                        const status = row.words.find((w) => w.tone === t.tone);
+                        return (
+                          <td key={t.tone}>
+                            {status ? (
+                              <span className="s1-gl__status">
+                                <StatusMark tone={t.tone} />
+                                <span>{status.word}</span>
+                              </span>
+                            ) : null}
+                          </td>
+                        );
+                      })}
+                      <td className="s1-gl__shows">{row.showsOn}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ) : null}
           {rules.length > 0 ? (
             <ul className="s1-gl__rules">

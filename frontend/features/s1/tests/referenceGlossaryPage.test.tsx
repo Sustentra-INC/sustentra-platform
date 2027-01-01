@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The switch as each test sets it; the real value is checked on its own. */
@@ -141,6 +141,33 @@ describe("the Glossary of the design sheet", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
+  it("matches double spaces, a non-breaking hyphen and either single quote", () => {
+    page();
+    search("below   materiality");
+    expect(words()).toEqual(["Differs"]);
+    search("sign\u2011off");
+    expect(words()).toContain("Sign-off");
+    search("client\u2018s");
+    expect(words()).toEqual(["Agrees"]);
+  });
+
+  it("finds a thing's word list by its name, and never finds SAI", () => {
+    page();
+    search("inquiry");
+    const list = card("Word list: statuses");
+    expect(within(list).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Inquiry"]);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    search("SAI");
+    expect(screen.getByRole("status").textContent).toBe("No word matches. Try a shorter search.");
+  });
+
+  it("lets the keyboard reach the grid, to scroll it", () => {
+    page();
+    const scroller = screen.getByRole("group", { name: "Status grid" });
+    expect(scroller.tabIndex).toBe(0);
+    expect(scroller.contains(screen.getByRole("table"))).toBe(true);
+  });
+
   it("searches the export wording", () => {
     page();
     search("responsible PARTY");
@@ -181,12 +208,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 async function openGlossary() {
   window.history.replaceState(null, "", "/?view=glossary&e=ENG-1");
   render(<S1WorkpaperApp user={{ email: "m@example.com", firstName: "Mary", role: "org_member", orgSlug: "acme", orgId: "ORG-1" }} />);
-  for (let i = 0; i < 10; i += 1) {
-    await act(async () => {
-      await Promise.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
+  await screen.findByRole("heading", { level: 1, name: "Glossary" }, { timeout: 10_000 });
 }
 
 describe("the Glossary switch", () => {
