@@ -237,8 +237,8 @@ def test_provider_admin_logs_in_without_org_slug() -> None:
     run(scenario)
 
 
-@pytest.mark.parametrize("sent_choice,persists", [(True, True), (False, False), (None, True)])
-def test_keep_signed_in_decides_whether_the_cookie_outlives_the_browser(sent_choice: bool | None, persists: bool) -> None:
+@pytest.mark.parametrize("sent_choice", [True, False, None])
+def test_everyone_stays_signed_in_whatever_an_older_page_sends(sent_choice: bool | None) -> None:
     async def scenario(client: Any, sent: list[tuple[str, str]]) -> None:
         first = await login(client)
         body: dict[str, Any] = {"challenge_id": first.json()["challenge_id"], "code": sent[-1][1]}
@@ -247,11 +247,11 @@ def test_keep_signed_in_decides_whether_the_cookie_outlives_the_browser(sent_cho
         second = await client.post("/api/v1/auth/login/verify", json=body, headers=HEADERS)
         assert second.status_code == 200, second.text
         cookie = second.headers["set-cookie"].lower()
-        assert ("max-age=604800" in cookie) is persists and ("max-age" in cookie) is persists
+        assert "max-age=604800" in cookie
         assert "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie
 
     run(scenario)
-    # The server's own limit is the same either way: 7 days from sign-in.
+    # The server's own limit: 7 days from sign-in (and 8 hours idle).
     [row] = asyncio.run(_admin("SELECT expires_at - created_at AS life FROM sessions WHERE user_id = $1", ALICE))
     assert row["life"] == timedelta(days=7)
 
