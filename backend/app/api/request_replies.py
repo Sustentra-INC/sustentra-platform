@@ -271,6 +271,10 @@ async def create_reply(
         await replies.lock_submission(db, engagement, user, key)
         again = await replies.existing_reply(db, engagement, user, key, ask_id)
         if again is not None:
+            # a key already used for another kind of line (a team reply, another contact's answer) saves nothing new:
+            # answering with that line would lose these words
+            if (again.get("via") == replies.EMAIL) != recorded or (recorded and again["authorName"] != author.name):
+                raise ReplyError(409, "idempotency_key_reused")
             response.status_code = 200  # a double submit: the reply that is already there
             return again
         max_bytes = int(request.app.state.max_upload_bytes)

@@ -70,12 +70,13 @@ def stores() -> Iterator[None]:
     engine.dispose()
 
 
-def add_bill(engagement_id: str, start: str, end: str, *, accepted: bool, quantity: float = 100) -> str:
+def add_bill(engagement_id: str, start: str, end: str, *, accepted: bool, quantity: float = 100,
+             plant: str | None = None) -> str:
     """A gas bill at Kansas City as the pipeline stores one; ``accepted``: a person accepted its values."""
 
     document_id = f"DOC-{uuid.uuid4().hex[:10]}"
     items, decisions = [], []
-    for name, (value, unit) in _gas(quantity, start, end).items():
+    for name, (value, unit) in _gas(quantity, start, end, **({"plant": plant} if plant else {})).items():
         item = {"candidate_id": f"{document_id}:1:{name}", "field_name": name, "normalized_value": value, "unit": unit,
                 "source_reference": {"document_id": document_id, "page_number": 1}}
         items.append(item)
@@ -306,3 +307,38 @@ def test_the_app_role_cannot_delete_and_sees_only_its_organization() -> None:
             await conn.close()
 
     asyncio.run(run())
+
+
+def test_one_listed_site_and_two_sites_of_one_name_through_the_real_rows() -> None:
+    made = create("a_member", settings={"facilities": [KC], "clientContacts": [CONTACT]},
+                  reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")
+    engagement, contact = made["id"], made["settings"]["clientContacts"][0]["id"]
+    line = add(engagement, contact, facility="Company-wide")
+    assert act(engagement, line, "send").status_code == 200
+    add_bill(engagement, "2025-01-01", "2025-06-30", accepted=False)
+    other = add_bill(engagement, "2025-07-01", "2025-12-31", accepted=False, plant="Boise Depot")
+    [tracked] = page(engagement)["track"]["groups"][0]["lines"]
+    assert (tracked["status"], tracked["missing"], len(tracked["received"])) == ("sent", "Jul to Dec 2025", 2)
+
+    assert act(engagement, line, "complete").status_code == 200
+    for document in [r["documentId"] for r in tracked["received"]]:
+        asyncio.run(_admin(
+            "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+            "VALUES ($1, $2::uuid, 'document', $3, $4::jsonb)", ORG_A, engagement, document,
+            json.dumps({"documentId": document, "disposition": "withdrawn"})))
+    evidence_cache.LOADED.clear()
+    [tracked] = page(engagement)["track"]["groups"][0]["lines"]
+    assert (tracked["status"], tracked["received"], tracked["coversPeriod"]) == ("done", [], False) and other
+
+    twins = create("a_member", settings={"facilities": [KC, {**STL, "name": KC["name"]}], "clientContacts": [CONTACT]},
+                   reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")
+    mine = add(twins["id"], twins["settings"]["clientContacts"][0]["id"])
+    assert act(twins["id"], mine, "send").status_code == 200
+    bill = add_bill(twins["id"], "2025-01-01", "2025-12-31", accepted=False)
+    asyncio.run(_admin(  # a person places it on one of the two
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+        "VALUES ($1, $2::uuid, 'document', $3, $4::jsonb)", ORG_A, twins["id"], bill,
+        json.dumps({"documentId": bill, "facilityId": KC["facilityId"]})))
+    evidence_cache.LOADED.clear()
+    [tracked] = page(twins["id"])["track"]["groups"][0]["lines"]
+    assert tracked["status"] == "sent" and tracked["received"] != []

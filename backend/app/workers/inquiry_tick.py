@@ -33,7 +33,7 @@ async def _run() -> int:
             await set_provider(db)
             due = (await db.execute(text(
                 "SELECT DISTINCT org_id, engagement_id FROM inquiry_lines WHERE state = 'sent' AND removed_at IS NULL "
-                "AND due <= :day"), {"day": inquiry_handover.today()})).all()
+                "AND due < :day"), {"day": inquiry_handover.today()})).all()
         for org_id, engagement_id in due:
             try:
                 async with sessions() as db, db.begin():  # one engagement's failure leaves the others

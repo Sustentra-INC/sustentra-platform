@@ -277,7 +277,7 @@ def _discard_documents(documents: list[dict[str, Any]]) -> None:
 
 
 def _upload_view(document: dict[str, Any], checked: Any) -> dict[str, Any]:
-    return {"id": document["document_id"], "name": document.get("file_name") or checked.file_name,
+    return {"id": document["document_id"], "name": checked.file_name,  # as the client named it, not as stored
             "type": document.get("mime_type") or checked.content_type, "size": checked.size_bytes,
             "uploadedAt": document.get("uploaded_at"), "uploadedByClient": True}
 
@@ -316,6 +316,7 @@ async def upload_documents(
         raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     items: list[dict[str, Any]] = []
     made: list[dict[str, Any]] = []
+    names: dict[str, str] = {}  # document id -> the client's own file name
     for index, (content, info) in enumerate(checked):
         derived = str(uuid.uuid5(uuid.UUID(upload_id), str(index))) if upload_id else None
         try:
@@ -341,6 +342,7 @@ async def upload_documents(
             raise HTTPException(status_code=503, detail="upload_failed") from exc
         if created:
             made.append(document)
+            names[str(document["document_id"])] = info.file_name
         items.append(_upload_view(document, info))
     if made:  # a replayed upload id changes nothing: no second placement, no second event, no second hook
         try:
@@ -350,7 +352,7 @@ async def upload_documents(
                 "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made),
                 **({"inquiry_line_id": str(line["id"])} if line is not None else {})})
             if line is not None:
-                await portal_inquiry.tie(db, engagement, user, line, made, rr._meta(request))
+                await portal_inquiry.tie(db, engagement, user, line, names, rr._meta(request))
             emails = await portal.on_client_activity(db, engagement, user, kind="upload")
             if get_settings().s1_processing == "queued":  # the normal reading, last: nothing is read that is not filed
                 for document in made:

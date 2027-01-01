@@ -1,7 +1,7 @@
 """The client's side of Inquiry: which sent lines are theirs, and a file uploaded for one.
 
 A line is a client's only when it is addressed to a contact they sign in as, on an engagement they are on. What they are
-shown is built field by field: title, period, due date, what is missing, and the files they uploaded on it. Never a
+shown is built field by field: title, period, due date, the message as sent, what is missing, and the files they uploaded on it. Never a
 contact, a note, who sent or completed it, or another file.
 """
 
@@ -57,6 +57,7 @@ async def answer(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentU
             "title": ", ".join(p for p in (row["document"], row["facility"]) if p),
             "period": row["period_text"] or None,
             "due": seen["due"],
+            "message": row["message"] or None,  # as sent: a sent line's message cannot change
             "missing": seen["missing"],
             "files": [{"name": f["file_name"], "uploadedAt": rs.stamp(f["created_at"])}
                       for f in uploaded if f["line_id"] == row["id"]],
@@ -65,13 +66,12 @@ async def answer(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentU
 
 
 async def tie(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, line: Mapping[str, Any],
-              documents: Sequence[Mapping[str, Any]], meta: Mapping[str, Any]) -> None:
+              files: Mapping[str, str], meta: Mapping[str, Any]) -> None:
     """Ties the uploaded documents to the line. When the line's request has been sent, the client's files are also said
     in its thread, which moves it to Review; the files stay documents and are not copied."""
 
-    for document in documents:
-        await inquiry.tie(db, engagement["org_id"], engagement["id"], line["id"], str(document["document_id"]),
-                          str(document.get("file_name") or ""), user.id)
+    for document_id, name in files.items():  # the names as the client gave them
+        await inquiry.tie(db, engagement["org_id"], engagement["id"], line["id"], document_id, name, user.id)
     if not line["request_id"]:
         return
     try:
@@ -80,6 +80,6 @@ async def tie(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser
         return  # still a draft: the hand-over settles it
     if ask.get("state") == rs.WITHDRAWN:
         return
-    names = ", ".join(str(d.get("file_name") or "") for d in documents)
+    names = ", ".join(files.values())
     await replies.add_reply(db, engagement, user, replies.author_for(user, engagement), str(ask["id"]),
                             body=f"Uploaded by client: {names}"[:replies.MAX_BODY], files=[], key=None, meta=meta)

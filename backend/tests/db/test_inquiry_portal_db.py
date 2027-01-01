@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -47,6 +47,7 @@ from backend.tests.db.test_inquiry_db import add, add_bill, make, totals, url
 from backend.tests.db.test_request_replies import pdf_file
 
 MARTA = "marta@client.test"
+SECRET = "Only Ivo may read this."
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +80,12 @@ def email_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
+def ended() -> date:
+    """The latest Due date that is over for everyone."""
+
+    return inquiry_handover.today() - timedelta(days=1)
+
+
 def send_line(engagement: str, line: dict[str, Any]) -> dict[str, Any]:
     response = req("POST", url(engagement, "lines", line["id"], "send"))
     assert response.status_code == 200, response.text
@@ -108,7 +115,7 @@ def asks(engagement: str) -> list[dict[str, Any]]:
 
 def due_now(engagement: str, line: dict[str, Any]) -> None:
     changed = req("PATCH", url(engagement, "lines", line["id"]),
-                  body={"due": inquiry_handover.today().isoformat()})
+                  body={"due": ended().isoformat()})
     assert changed.status_code == 200, changed.text
 
 
@@ -117,11 +124,18 @@ def upload(engagement: str, token: str, line_id: str | None, name: str = "fleet.
                data={"inquiry_line_id": line_id} if line_id else None, files=[pdf_file(name)], multipart=True)
 
 
-def test_one_draft_on_the_due_date_also_for_two_syncs_at_once() -> None:
+def test_a_due_date_ends_when_it_has_ended_in_the_westernmost_us_time_zone() -> None:
+    evening_before = datetime(2027, 1, 5, 4, tzinfo=UTC)  # 4 January, 8 pm in Los Angeles
+    assert inquiry_handover.today(evening_before) == date(2027, 1, 4)
+    assert inquiry_handover.today(datetime(2027, 1, 6, 10, 59, tzinfo=UTC)) == date(2027, 1, 5)  # due 5 Jan: not yet
+    assert inquiry_handover.today(datetime(2027, 1, 6, 11, tzinfo=UTC)) == date(2027, 1, 6)  # now it has ended
+
+
+def test_one_draft_after_the_due_date_also_for_two_syncs_at_once() -> None:
     engagement, people = make()
-    line = sent_line(engagement, people["Marta Ibarra"], 1)
+    line = sent_line(engagement, people["Marta Ibarra"], 0)
     add_bill(engagement, "2025-01-01", "2025-08-31", accepted=False)
-    assert sync(engagement)["draftsMade"] == 0 and asks(engagement) == []  # the day before
+    assert sync(engagement)["draftsMade"] == 0 and asks(engagement) == []  # the due date itself: not ended yet
     due_now(engagement, line)
 
     async def both() -> list[Any]:
@@ -154,13 +168,13 @@ def test_one_draft_on_the_due_date_also_for_two_syncs_at_once() -> None:
 def test_documents_first_no_draft_an_edited_draft_is_kept_and_mark_complete_removes_it() -> None:
     engagement, people = make()
     marta = people["Marta Ibarra"]
-    whole = sent_line(engagement, marta, 0)
+    whole = sent_line(engagement, marta, -1)
     add_bill(engagement, "2025-01-01", "2025-12-31", accepted=False)
     assert sync(engagement)["draftsMade"] == 0
     assert tracked(sync(engagement), whole)["requestId"] is None
 
-    edited = sent_line(engagement, marta, 0, facility="St Louis Plant")
-    other = sent_line(engagement, marta, 0, facility="St Louis Plant", document="Delivery notes")
+    edited = sent_line(engagement, marta, -1, facility="St Louis Plant")
+    other = sent_line(engagement, marta, -1, facility="St Louis Plant", document="Delivery notes")
     assert sync(engagement)["draftsMade"] == 2
     changed = req("PATCH", f"{BASE}/{engagement}/requests/ASK-INQ-{edited['id']}", body={"whatIsNeeded": "My words"})
     assert changed.status_code == 200, changed.text
@@ -168,7 +182,12 @@ def test_documents_first_no_draft_an_edited_draft_is_kept_and_mark_complete_remo
     assert req("POST", url(engagement, "lines", other["id"], "complete")).status_code == 409  # nothing for St Louis
     assert [a["text"] for a in asks(engagement) if a["id"].endswith(edited["id"])] == ["My words"]
 
-    kansas = sent_line(engagement, marta, 0, period="Jan 2025 to Jan 2026")
+    add_bill(engagement, "2025-01-01", "2025-03-31", accepted=False, plant="St Louis Plant")
+    assert req("POST", url(engagement, "lines", edited["id"], "complete")).status_code == 200
+    sync(engagement)
+    assert [a["text"] for a in asks(engagement) if a["id"].endswith(edited["id"])] == ["My words"]
+
+    kansas = sent_line(engagement, marta, -1, period="Jan 2025 to Jan 2026")
     assert sync(engagement)["draftsMade"] == 1
     done = req("POST", url(engagement, "lines", kansas["id"], "complete"))
     assert done.status_code == 200, done.text
@@ -184,8 +203,15 @@ def test_what_a_client_sees_and_an_upload_tied_to_a_line() -> None:
     token = invited_client(engagement, people["Marta Ibarra"], MARTA)
     fleet = sent_line(engagement, people["Marta Ibarra"], 30, document="Vehicle list", category="",
                       categoryKey="", facility="Company-wide", period="")
-    gas = sent_line(engagement, people["Marta Ibarra"], 0)
-    draft = add(engagement, people["Marta Ibarra"])
+    gas = sent_line(engagement, people["Marta Ibarra"], -1)
+    draft = add(engagement, people["Marta Ibarra"], message="Not sent yet.")
+    assert req("PATCH", url(engagement, "lines", gas["id"]), body={"message": "A later edit"}).status_code == 409
+    with_access = req("PATCH", f"{BASE}/{engagement}", body={"settings": {"clientContacts": [
+        {"id": people["Marta Ibarra"], "name": "Marta Ibarra", "email": MARTA},
+        {"name": "Ivo Brandt", "email": "ivo@client.test"}]}})
+    assert with_access.status_code == 200, with_access.text
+    ivo = next(c["id"] for c in with_access.json()["settings"]["clientContacts"] if c["name"] == "Ivo Brandt")
+    sent_line(engagement, ivo, 30, document="Delivery notes", message=SECRET)
 
     def seen() -> dict[str, Any]:
         response = req("GET", f"{PORTAL}/engagements/{engagement}/inquiry", token)
@@ -195,22 +221,27 @@ def test_what_a_client_sees_and_an_upload_tied_to_a_line() -> None:
     items = seen()
     assert set(items) == {fleet["id"], gas["id"]}
     assert items[gas["id"]] == {"id": gas["id"], "title": "Gas bills, Kansas City Plant", "period": "Jan to Dec 2025",
-                                "due": inquiry_handover.today().isoformat(), "missing": "Jan to Dec 2025", "files": []}
+                                "due": ended().isoformat(), "missing": "Jan to Dec 2025", "files": [],
+                                "message": "Please send the Gas bills."}
 
+    # another contact's line, its message included, is not there
+    assert SECRET not in req("GET", f"{PORTAL}/engagements/{engagement}/inquiry", token).text
     stored = "SELECT count(*) AS n FROM s1_documents WHERE engagement_id = $1"
     other, others = make()
-    for wrong in (draft["id"], sent_line(other, others["Marta Ibarra"], 0)["id"], "nonsense"):
+    for wrong in (draft["id"], sent_line(other, others["Marta Ibarra"], -1)["id"], "nonsense"):
         refused = upload(engagement, token, wrong)
         assert (refused.status_code, refused.json()) == (404, {"detail": "line_not_found"})
     assert rows(stored, engagement)[0]["n"] == 0
 
     before = totals(engagement)
-    assert upload(engagement, token, fleet["id"]).status_code == 201
+    made = upload(engagement, token, fleet["id"], "Fleet list March.pdf")
+    assert made.status_code == 201 and [i["name"] for i in made.json()["items"]] == ["Fleet list March.pdf"]
     [file] = seen()[fleet["id"]]["files"]
-    assert file["name"] == "fleet.pdf" and file["uploadedAt"]
+    assert file["name"] == "Fleet list March.pdf" and file["uploadedAt"]
     body = req("GET", url(engagement)).json()
     assert tracked(body, fleet)["status"] == "done" and len(tracked(body, fleet)["received"]) == 1
     assert tracked(body, gas)["received"] == []
+    assert [r["fileName"] for r in tracked(body, fleet)["received"]] == ["Fleet list March.pdf"]
     assert rows("SELECT count(*) AS n FROM inquiry_uploads")[0]["n"] == 1
     assert totals(engagement) == before
 
@@ -240,8 +271,8 @@ def test_send_emails_only_with_the_setting_on(email_on: None) -> None:
 
 def test_the_readers_tick_makes_the_draft() -> None:
     engagement, people = make()
-    covered = sent_line(engagement, people["Marta Ibarra"], 0)
-    line = sent_line(engagement, people["Marta Ibarra"], 0, facility="St Louis Plant")
+    covered = sent_line(engagement, people["Marta Ibarra"], -1)
+    line = sent_line(engagement, people["Marta Ibarra"], -1, facility="St Louis Plant")
     add_bill(engagement, "2025-01-01", "2025-12-31", accepted=False)  # the tick must read what has arrived
     assert inquiry_tick.run() == 1 and inquiry_tick.run() == 0
     assert covered["id"] != line["id"]

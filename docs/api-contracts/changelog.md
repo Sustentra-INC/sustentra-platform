@@ -1,5 +1,9 @@
 # Changelog
 
+## Review fixes: Inquiry coverage, emailed answers, identical files (31 Dec 2026)
+
+Inquiry: a Company-wide line is Done by itself only on bills placed at the one facility; rejected or waiting records and bills of sites not in Setup cover nothing; a facility name two facilities share never finishes a line. `POST .../replies` with `receivedByEmailFrom` answers `409 idempotency_key_reused` for a key used by another kind of reply. A failed upload is no longer the original of an identical file sent again: it becomes the copy.
+
 ## Inquiry: client uploads on a line and the due-date hand-over, server only (31 Dec 2026)
 
 Migration `0067_inquiry_uploads` (adds one table). New: `GET /portal/engagements/{id}/inquiry`, form field `inquiry_line_id` on the portal upload, `POST /engagements/{id}/inquiry/sync` (also run hourly by the reader). Inquiry Send now emails when `REQUEST_EMAIL_FALLBACK_ENABLED` is on (`email.sent` true, `result: "queued"`); off, as before. Inquiry emails count in the hourly request-message limit. Drafts the hand-over took back are left out of the request lists and counts. See [inquiry.md](inquiry.md). No screen uses this yet; no figure moves.

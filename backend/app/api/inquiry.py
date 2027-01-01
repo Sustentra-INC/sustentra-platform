@@ -19,6 +19,7 @@ activity event with the line's id (never its message).
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Response
@@ -87,7 +88,9 @@ async def _arrivals(db: AsyncSession, engagement: dict[str, Any], user: CurrentU
     if not any(r["state"] == inquiry.SENT for r in rows):
         return []  # nothing is tracked yet: no need to read the documents
     ties = await inquiry.ties(db, engagement["id"])
-    return inquiry_coverage.arrivals(await _loaded(db, engagement, user), ties)
+    names = await inquiry.upload_names(db, engagement["id"])
+    return [replace(a, file_name=names.get(a.document_id) or a.file_name)  # the client's name where it was kept
+            for a in inquiry_coverage.arrivals(await _loaded(db, engagement, user), ties)]
 
 
 def _sites(engagement: dict[str, Any]) -> int:
@@ -327,7 +330,7 @@ async def _mark(db: AsyncSession, engagement_id: str, line_id: str, user: Curren
     if complete:
         row = await inquiry.update(db, engagement["id"], line_id, {
             "completed_by": user.id, "completed_by_initials": _initials(engagement, user)}, ("completed_at",))
-        await inquiry_handover.take_back(db, engagement["id"], row, even_if_edited=True)
+        await inquiry_handover.take_back(db, engagement["id"], row)
     else:
         row = await inquiry.unmark(db, engagement["id"], line_id, user.id, _initials(engagement, user))
     await _log(db, engagement, user, "inquiry_document_completed" if complete else "inquiry_document_unmarked", line_id)

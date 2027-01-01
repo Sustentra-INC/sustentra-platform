@@ -124,13 +124,27 @@ class DocumentUploadService:
         find = getattr(self._document_repository, "find_original_by_content", None)
         if find is None:
             return self._document_repository.save(record)
-        for _ in range(3):
+        failed: list[str] = []  # earlier files of these bytes that failed: never the original
+        saved: dict | None = None
+        for _ in range(8):
             original = find(record["engagement_id"], record.get("org_id"), digest)
+            if original is not None and original.get("processing_status") == "failed":
+                failed.append(str(original["document_id"]))
+                self._document_repository.patch(failed[-1], {"content_sha256": None})  # free the original's place
+                continue
             record["exact_duplicate_of"] = original["document_id"] if original else None
             try:
-                return self._document_repository.save(record)
+                saved = self._document_repository.save(record)
+                break
             except OriginalTaken:
                 continue  # another upload of the same bytes was stored first: look again, now it is the original
+        if saved is not None:
+            # the failed ones become the copies, so reading one again can never count the file twice
+            for document_id in failed:
+                self._document_repository.patch(document_id, {
+                    "content_sha256": digest,
+                    "exact_duplicate_of": saved.get("exact_duplicate_of") or saved["document_id"]})
+            return saved
         delete = getattr(self._storage_service, "delete_upload", None)
         if delete is not None:  # nothing keeps this file: do not leave its bytes behind
             delete(record["storage_uri"])

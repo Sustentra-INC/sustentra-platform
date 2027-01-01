@@ -91,10 +91,10 @@ Setting on: `{"sent": true, "result": "queued", "note": null}`; the email leaves
 
 ## The due-date hand-over
 
-`POST /sync` (call it when an auditor opens Inquiry). The reader process also runs the same function every hour, and once when it starts, on deployments where the reader is active (`S1_STORE` Postgres). For each sent line that is due (`due` <= today, **UTC**) and has a gap, one draft request `ASK-INQ-<line id>` is made, once: type `missing_document`, title `<document>, <missing>`, "Please send the <document> for <facility>, <missing>.", `source.origin: "inquiry"`, `source.inquiryLineId`, the line's contact in `client_contacts`, no assignee, raised in the name of whoever sent the line. It sends and emails nothing.
+`POST /sync` (call it when an auditor opens Inquiry). The reader process also runs the same function every hour, and once when it starts, on deployments where the reader is active (`S1_STORE` Postgres). For each sent line whose `due` date **has ended** (in the westernmost US time zone, UTC-11: a line due 5 January counts from 11:00 UTC on 6 January; engagements have no time zone of their own) and that has a gap, one draft request `ASK-INQ-<line id>` is made, once: type `missing_document`, title `<document>, <missing>`, "Please send the <document> for <facility>, <missing>.", `source.origin: "inquiry"`, `source.inquiryLineId`, the line's contact in `client_contacts`, no assignee, raised in the name of whoever sent the line. It sends and emails nothing.
 
 - A Done line gets no draft. An unsent draft **nobody has edited** is taken back when the documents arrive (kept, in no list; `requestId` reads null), comes back if they stop covering the line, and its text follows what is still missing. An edited draft is left alone.
-- Mark complete takes back an unsent draft, edited or not.
+- Mark complete takes back an unsent draft nobody has edited; an edited one stays in Requests.
 - A sent request is not changed by the hand-over.
 
 ## The client's side
@@ -103,18 +103,29 @@ Setting on: `{"sent": true, "result": "queued", "note": null}`; the email leaves
 
 ```json
 {"items": [{"id": "6d1b…", "title": "Electricity bills, Alder Mill", "period": "Jan to Dec 2025", "due": "2026-01-15",
-            "missing": "Sep to Dec 2025", "files": [{"name": "Alder power.pdf", "uploadedAt": "2026-01-09T09:49:00.000Z"}]}]}
+            "message": "Please send the Electricity bills for Alder Mill.",
+            "missing": "Sep to Dec 2025", "files": [{"name": "Alder power March.pdf", "uploadedAt": "2026-01-09T09:49:00.000Z"}]}]}
 ```
 
-`files` are the ones this client uploaded on the line. `period`, `due`, `missing` may be null. Nothing else of a line is returned.
+`message` is the line's message as it was sent (a sent line's message cannot be edited), shown only to the contact it was sent to. `files` are the ones this client uploaded on the line, named as the client named them. `period`, `due`, `message`, `missing` may be null. Nothing else of a line is returned.
 
 Upload: `POST /v1/portal/engagements/{engagement_id}/uploads` with the form field `inquiry_line_id` (see [client-portal.md](client-portal.md)). A draft, removed, unknown or someone else's line: `404 line_not_found`, and nothing is stored. The files are filed in "Uploaded by client" as always, nothing is accepted by itself, and they count as received on that line. When the line's request has been sent, a client reply "Uploaded by client: <file names>" is added to its thread, which moves it to Review (the files stay documents; `received` on the line holds their ids).
 
 ## What counts as received
 
+`received[].fileName` is the client's own file name for a file uploaded on a line, else the stored name (spaces become `_`; the original of other uploads is not kept).
+
 Same category (`categoryKey`: one fuel, or a whole category) and facility (`Company-wide` takes any; see below). Withdrawn, duplicate and replaced documents do not count. A month covered only in part is still missing. A file in "Uploaded by client" counts where the system would file it.
 
-**A Company-wide line, when the engagement has more than one facility (or no facility list), is never Done by itself.** Months are worked out for each facility that has sent something for the category, in `missingByFacility` (`[{facility, missing, missingMonths}]`, only those with a gap); `missing` and `missingMonths` are those months together. Files in which no facility could be told are a group of their own: while no file names a facility, `missing` is the months those files do not cover (the whole period while nothing has arrived); once some do, only the named facilities' gaps are listed. When every facility that has sent is complete, `missing` is null and the line stays `sent`: only Mark complete finishes it. With exactly one facility it works like any other line.
+**When a Company-wide line is Done by itself:** only with exactly one facility in Setup, and only when bills placed at that facility cover the whole period. A bill naming no site counts its months (they are not listed as missing) but never makes the line Done. A bill naming a site that is not in Setup covers nothing. This is a line with a period; a line with none is Done when a document arrives.
+
+A record with its site, dates or quantity rejected or waiting for evidence covers no month of any line (the file still shows in `received`).
+
+**With more than one facility (or no facility list) a Company-wide line is never Done by itself.** Months are worked out for each facility that has sent something for the category, in `missingByFacility` (`[{facility, missing, missingMonths}]`, only those with a gap); `missing` and `missingMonths` are those months together. Files in which no facility could be told are a group of their own: while no file names a facility, `missing` is the months those files do not cover (the whole period while nothing has arrived); once some do, only the named facilities' gaps are listed. When nothing is missing the line stays `sent`: only Mark complete finishes it.
+
+**Two facilities with the same name:** a line naming it cannot say which one it means, so once a bill of either arrives it is never Done by itself, and months are worked out per facility id.
+
+A line marked complete stays Done when its files are later withdrawn; `received` is then empty and `coversPeriod` false.
 
 Unmark complete keeps who had marked the line and who took the mark off (`completion_history`, not returned).
 

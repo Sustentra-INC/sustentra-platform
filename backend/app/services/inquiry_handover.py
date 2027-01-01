@@ -1,22 +1,24 @@
 """The due-date hand-over (sheet "Requests", B14, B15 and C14): from the Due date, what is still missing of a sent
 Inquiry line becomes ONE draft request that a person reviews and sends. Nothing here sends or emails anything.
 
+* Only after the Due date has ended for everyone (below).
 * Exactly once per line: the line is locked, the request's id is made from the line's (``ASK-INQ-<line>``) and stored on
   the line. Two syncs at once, or a restart, meet the same row.
 * Documents first: a line that is Done gets no draft. A draft nobody has sent or edited is taken back when the documents
   arrive (kept, in no list), brought back if they stop covering the line, and follows what is still missing.
-* Mark complete takes back a draft that was never sent, edited or not.
+* Mark complete takes back an unsent draft the same way: one a person edited is their work and stays in Requests.
 * A sent request is never changed here. It moves to Review when the client uploads on the line (``api/portal.py``).
 
-"Due" is reached at the start of the Due date in ``DUE_ZONE`` (UTC: the sheet gives no time zone).
+A line is overdue once its Due date has ended in ``DUE_ZONE``, the westernmost US time zone (American Samoa, UTC-11, no
+summer time): a line due 5 January is not "still missing" on the evening of 4 January anywhere in the US. An engagement
+has no time zone of its own to use instead.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,13 +30,15 @@ from backend.app.services import request_tree_service as rts
 from backend.app.services import workpaper_item_service as items
 from backend.app.services.audit_log import write_audit_event
 
-DUE_ZONE = ZoneInfo("UTC")
+DUE_ZONE = timezone(timedelta(hours=-11))  # a fixed offset: needs no time zone database
 ASK = "ask"
 PREFIX = "ASK-INQ-"
 
 
-def today() -> date:
-    return datetime.now(DUE_ZONE).date()
+def today(at: datetime | None = None) -> date:
+    """The date still running somewhere in the US: a Due date before it has ended."""
+
+    return (at or datetime.now(UTC)).astimezone(DUE_ZONE).date()
 
 
 def request_id_of(line_id: str) -> str:
@@ -79,14 +83,14 @@ async def _write(db: AsyncSession, engagement_id: Any, key: str, ask: dict[str, 
     await items.update_payload(db, engagement_id, ASK, key, ask, None)  # no user: a system write is not an edit
 
 
-async def take_back(db: AsyncSession, engagement_id: Any, row: Mapping[str, Any], *, even_if_edited: bool) -> bool:
-    """The line's unsent draft leaves the lists. The record stays."""
+async def take_back(db: AsyncSession, engagement_id: Any, row: Mapping[str, Any]) -> bool:
+    """The line's unsent draft leaves the lists, unless a person edited it. The record stays."""
 
     stored = await _draft_of(db, engagement_id, row["request_id"]) if row["request_id"] else None
     if stored is None:
         return False
     ask = stored["payload"]
-    if ask.get("state") != rs.NOT_YET_SENT or (not even_if_edited and not await _untouched(db, engagement_id, stored)):
+    if ask.get("state") != rs.NOT_YET_SENT or not await _untouched(db, engagement_id, stored):
         return False
     await _write(db, engagement_id, stored["item_key"],
                  {**ask, "state": rs.WITHDRAWN, rs.REMOVED_DRAFT: True})
@@ -168,8 +172,8 @@ async def sync(db: AsyncSession, engagement: Mapping[str, Any], found: Sequence[
         seen = inquiry.view(row, {}, found, sites)
         gap = seen["status"] != inquiry.DONE and bool(seen["missing"] or not seen["received"])
         if seen["status"] == inquiry.DONE:
-            removed += await take_back(db, engagement["id"], row, even_if_edited=row["completed_at"] is not None)
-        elif gap and row["due"] is not None and row["due"] <= day:
+            removed += await take_back(db, engagement["id"], row)
+        elif gap and row["due"] is not None and row["due"] < day:
             if row["request_id"]:
                 await _follow(db, engagement["id"], row, seen["missing"] or "")
             else:
