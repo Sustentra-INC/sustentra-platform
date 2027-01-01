@@ -85,4 +85,19 @@ describe("every sheet of a workbook has its tab", () => {
     fireEvent.click(screen.getByRole("tab", { name: "First" }));
     expect(text()).toContain("one");
   });
+
+  it("reads a sheet that could not be read again when it is next opened", async () => {
+    const answer = calls.answers[whole("Later")];
+    delete calls.answers[whole("Later")];
+    render(<DocumentContentView documentId="DOC" marks={[]} selectedId={null} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Later" }));
+    await waitFor(() => expect(screen.getByText("Download it")).toBeTruthy());
+    await new Promise((done) => setTimeout(done, 20));
+    expect(calls.paths).toEqual([ROUTE, whole("Later")]); // not asked again and again
+    calls.answers[whole("Later")] = answer;
+    fireEvent.click(screen.getByRole("tab", { name: "First" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Later" }));
+    await waitFor(() => expect(text()).toContain("seven"));
+    expect(calls.paths).toEqual([ROUTE, whole("Later"), whole("Later")]);
+  });
 });
