@@ -174,7 +174,6 @@ import {
   setRereadState,
   renameEvidenceFolder,
   renameEvidenceLine,
-  setDocumentFolder,
   type CalculationLine,
   type EvidenceActivityItem,
   type EvidenceLineSetting,
@@ -1448,17 +1447,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     adoptFolders(id, answer);
     if (answer.documents) adoptDocuments(id, answer.documents);
     return answer.documents_moved ?? 0;
-  }
-
-  async function setFolderOfDocument(documentId: string, folderId: string | null) {
-    const id = engagement.engagementId;
-    if (dataMode === "backend") {
-      if (!workpaper.loaded) throw new Error("Your saved work is still loading. Try again in a moment.");
-      await workpaper.whenSaved("document", documentId);
-    }
-    const { payload } = await setDocumentFolder(id, documentId, folderId);
-    adoptDocuments(id, { [documentId]: payload });
-    void refreshEvidenceActivity(id);
   }
 
   /** What the server recorded on the Evidence page, newest first (the Activity log reads it): the newest page. */
@@ -3013,7 +3001,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             evidence={evidenceView}
             asks={requests.asks}
             onSaveAsk={requests.saveAsk}
-            onResolveAsk={requests.resolveAsk}
             onEvidenceChange={changeEvidence}
             onOpenRequests={() => setActiveView({ name: "requests" })}
             auditIntents={auditIntents}
@@ -3052,7 +3039,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     onCreateFolder: createFolder,
                     onRenameFolder: renameFolder,
                     onDeleteFolder: deleteFolder,
-                    onSetDocumentFolder: setFolderOfDocument,
                     onError: handleSessionEnded,
                   }
                 : undefined
