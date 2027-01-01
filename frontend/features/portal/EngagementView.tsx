@@ -187,7 +187,27 @@ function OpenRequest({
   }, [engagement.id, askId, round, refresh, draft.rev, onRead, onRefused]);
 
   if (thread === null) return <p className={styles.note}>{PORTAL_TEXT.loading}</p>;
-  if (thread === "gone") return <p className={styles.note}>{PORTAL_TEXT.requestGone}</p>;
+  const unsent = draft.failed || draft.text.trim() !== "" || draft.files.length > 0;
+  /** A reply with nowhere to go: what was typed, and a way to let it go. */
+  const stranded = unsent ? (
+    <span className={`s1-field-error ${styles.wrap}`} role="alert">
+      {[...draft.problems, draft.text, ...draft.files.map((f) => f.name)].join(" ")}{" "}
+      <button
+        type="button"
+        className="s1-button s1-button--compact"
+        aria-label={PORTAL_TEXT.removeFile(title || PORTAL_TEXT.replyLabel)}
+        onClick={() => store.dismiss(engagement.id, askId)}
+      >
+        ×
+      </button>
+    </span>
+  ) : null;
+  if (thread === "gone")
+    return (
+      <p className={styles.note}>
+        {PORTAL_TEXT.requestGone} {stranded}
+      </p>
+    );
   if (thread === "failed")
     return (
       <p className={styles.note} role="alert">
@@ -219,11 +239,7 @@ function OpenRequest({
       {closed ? (
         <div className="s1-reqthread__closed">
           <span>{closed}</span>
-          {draft.failed ? (
-            <span className={`s1-field-error ${styles.wrap}`} role="alert">
-              {draft.problems.join(" ")} {draft.text}
-            </span>
-          ) : null}
+          {stranded}
         </div>
       ) : (
         <Composer store={store} draft={draft} about={{ engagementName: engagement.name, title }} onRefused={onRefused} />

@@ -41,7 +41,7 @@ export function Composer({
         maxLength={10000}
         value={text}
         readOnly={sending}
-        onChange={(e) => store.type(engagementId, askId, e.target.value)}
+        onChange={(e) => store.type(engagementId, askId, e.target.value, about)}
       />
       {files.length ? (
         <ul className="s1-reqthread__pending">
@@ -78,7 +78,7 @@ export function Composer({
           accept={UPLOAD_ACCEPT}
           data-testid="reply-files"
           onChange={(e) => {
-            store.attach(engagementId, askId, Array.from(e.target.files ?? []));
+            store.attach(engagementId, askId, Array.from(e.target.files ?? []), about);
             e.target.value = "";
           }}
         />

@@ -4,7 +4,7 @@
  * The words, the file names and the retry keys are also kept in this browser tab (sessionStorage), so they are still
  * there after signing in again. Files themselves cannot be kept. Sign-out clears it.
  */
-import { codeOf, markDone, newId, postReply, uploadFile, type PortalReply } from "./api";
+import { codeOf, markDone, newId, postReply, signedInEmail, uploadFile, type PortalReply } from "./api";
 import { fileProblem, problemText, replyFilesProblem } from "./files";
 import { PORTAL_TEXT } from "./text";
 
@@ -20,6 +20,8 @@ export interface Draft {
   sending: boolean;
   /** The last send did not go through. */
   failed: boolean;
+  /** ... and never will: the request or the access to it is gone. */
+  final: boolean;
   /** Counts finished sends, so an open conversation is read again. */
   rev: number;
   /** One key per content sent and not confirmed: the same words and files again are the same reply. */
@@ -48,6 +50,8 @@ export interface Uploads {
 }
 
 const STORAGE = "sustentra.portal.unsent";
+/** A reply refused with one of these can never be sent. */
+const FINAL = ["request_withdrawn", "request_not_found", "engagement_not_found", "engagement_archived"];
 /** After these the rest of a queue would be refused the same way. */
 const STOP = ["too_many_uploads", "engagement_not_found", "engagement_archived", "Not authenticated"];
 
@@ -72,7 +76,7 @@ export function forgetUnsent(): void {
   }
 }
 
-export function createStore(email: string) {
+export function createStore(email: string, otherPerson: () => void) {
   const drafts = new Map<string, Draft>();
   const uploads = new Map<string, Uploads>();
   const listeners = new Set<() => void>();
@@ -82,6 +86,22 @@ export function createStore(email: string) {
 
   restore();
 
+  /** False, with everything forgotten, when someone else has signed in in this browser since. */
+  async function sameWriter(): Promise<boolean> {
+    const now = await signedInEmail();
+    if (now.toLowerCase() === email.toLowerCase()) return true;
+    clear();
+    otherPerson();
+    return false;
+  }
+
+  function clear() {
+    closed = true;
+    drafts.clear();
+    uploads.clear();
+    forgetUnsent();
+  }
+
   function restore() {
     try {
       const kept = JSON.parse(window.sessionStorage.getItem(STORAGE) ?? "null") as Kept | null;
@@ -90,7 +110,7 @@ export function createStore(email: string) {
       for (const d of kept.drafts) {
         drafts.set(draftKey(d.engagementId, d.askId), {
           engagementId: d.engagementId, askId: d.askId, engagementName: d.engagementName, title: d.title, text: d.text,
-          keys: d.keys, files: [], sending: false, rev: 0, failed: d.failed,
+          keys: d.keys, files: [], sending: false, rev: 0, failed: d.failed, final: false,
           problems: [...(d.failed ? [PORTAL_TEXT.failed] : []), ...(d.hadFiles ? [PORTAL_TEXT.attachAgain] : [])],
         });
       }
@@ -141,7 +161,7 @@ export function createStore(email: string) {
     return (
       drafts.get(draftKey(engagementId, askId)) ?? {
         engagementId, askId, engagementName: "", title: "", text: "", files: [], problems: [], sending: false,
-        failed: false, rev: 0, keys: {},
+        failed: false, final: false, rev: 0, keys: {},
       }
     );
   }
@@ -172,6 +192,7 @@ export function createStore(email: string) {
       at += 1;
       patchUploads(engagementId, { progress: { at, of: at - 1 + waiting.length } });
       try {
+        if (!(await sameWriter())) return;
         await uploadFile(engagementId, item.file, item.id);
         patchItem(engagementId, item.id, { state: "sent", problem: null });
       } catch (error) {
@@ -200,6 +221,8 @@ export function createStore(email: string) {
     },
     draftOf,
     uploadsOf,
+    /** Replies with something in them: typed, attached or failed. */
+    unsentDrafts: () => [...drafts.values()].filter((d) => d.failed || d.text.trim() !== "" || d.files.length > 0),
     failedDrafts: () => [...drafts.values()].filter((d) => d.failed),
     failedUploads: () =>
       [...uploads].flatMap(([engagementId, u]) =>
@@ -215,21 +238,24 @@ export function createStore(email: string) {
       keep();
       closed = true;
     },
-    /** Signing out: nothing is kept. */
-    clear() {
-      closed = true;
-      drafts.clear();
-      uploads.clear();
-      forgetUnsent();
+    /** Signing out, or another person's session: nothing is kept. */
+    clear,
+    /** The client gives up on a reply. */
+    dismiss(engagementId: string, askId: string) {
+      drafts.delete(draftKey(engagementId, askId));
+      emit();
+    },
+    dismissUpload(engagementId: string, id: string) {
+      patchUploads(engagementId, { items: uploadsOf(engagementId).items.filter((i) => i.id !== id) });
     },
 
-    type(engagementId: string, askId: string, text: string) {
-      patchDraft(engagementId, askId, { text, problems: [], failed: false });
+    type(engagementId: string, askId: string, text: string, about?: { engagementName: string; title: string }) {
+      patchDraft(engagementId, askId, { ...about, text, problems: [], failed: false });
     },
-    attach(engagementId: string, askId: string, picked: File[]) {
+    attach(engagementId: string, askId: string, picked: File[], about?: { engagementName: string; title: string }) {
       const refused = picked.map(fileProblem).filter((p): p is string => p !== null);
       const files = [...draftOf(engagementId, askId).files, ...picked.filter((f) => !fileProblem(f))];
-      patchDraft(engagementId, askId, { files, problems: refused, failed: false });
+      patchDraft(engagementId, askId, { ...about, files, problems: refused, failed: false });
     },
     detach(engagementId: string, askId: string, index: number) {
       const files = draftOf(engagementId, askId).files.filter((_, i) => i !== index);
@@ -242,13 +268,17 @@ export function createStore(email: string) {
       if (stop) return patchDraft(engagementId, askId, { problems: [stop] });
       const content = signature(draft.text, draft.files);
       const key = draft.keys[content] ?? newId();
-      patchDraft(engagementId, askId, { ...about, sending: true, failed: false, problems: [], keys: { ...draft.keys, [content]: key } });
+      patchDraft(engagementId, askId, { ...about, sending: true, failed: false, final: false, problems: [], keys: { ...draft.keys, [content]: key } });
       try {
+        if (!(await sameWriter())) return;
         const reply = await postReply(engagementId, askId, draft.text, draft.files, key);
         patchDraft(engagementId, askId, { text: "", files: [], sending: false, rev: draft.rev + 1, keys: {} });
         sentListeners.forEach((l) => l(draftOf(engagementId, askId), reply));
       } catch (error) {
-        patchDraft(engagementId, askId, { sending: false, failed: true, problems: [problemText(error)], rev: draft.rev + 1 });
+        patchDraft(engagementId, askId, {
+          sending: false, failed: true, final: FINAL.includes(codeOf(error) ?? ""), problems: [problemText(error)],
+          rev: draft.rev + 1,
+        });
         refused(error);
       }
     },
@@ -281,6 +311,7 @@ export function createStore(email: string) {
       if (uploadsOf(engagementId).done === "sending") return;
       patchUploads(engagementId, { done: "sending" });
       try {
+        if (!(await sameWriter())) return;
         const answer = await markDone(engagementId);
         patchUploads(engagementId, { done: "sent", doneAt: answer.doneAt });
       } catch (error) {

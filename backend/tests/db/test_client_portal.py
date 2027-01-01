@@ -28,6 +28,9 @@ from backend.app.core import db
 from backend.app.core.config import Settings
 from backend.app.core.security_primitives import hash_password, hash_token
 from backend.app.main import create_app
+from backend.app.repositories.document_repository import PostgresDocumentRepository
+from backend.app.services import client_portal_service as portal
+from backend.app.services.document_upload_service import DocumentUploadService
 from backend.app.services.otp_delivery import (
     get_client_invite_sender,
     get_invite_sender,
@@ -757,3 +760,90 @@ def test_the_password_hash_helper_is_the_one_the_invite_flow_uses() -> None:
     assert hash_password(PASSWORD) != hash_password(PASSWORD)  # salted: nothing here is a fixed value
     assert json.dumps(OTPS) == "[]"  # no code was sent for the failed attempt
     assert documents_api.current_upload_service() is not None
+
+
+# --- a retried general upload ---------------------------------------------------------------------
+
+@pytest.fixture(params=["memory", "postgres"])
+def stored(request: Any, uploads: Any) -> Any:
+    """Both document repositories: returns ``documents(engagement)``, the stored records, and the storage."""
+
+    if request.param == "memory":
+        yield uploads.list_documents, uploads.storage_service
+        return
+    rows("TRUNCATE s1_documents")
+    service = DocumentUploadService(storage_service=uploads.storage_service,
+                                    document_repository=PostgresDocumentRepository())
+    documents_api.configure_services(upload_service=service)  # `uploads` puts the originals back
+    yield (lambda engagement: [json.loads(r["record"]) for r in rows(
+        "SELECT record FROM s1_documents WHERE engagement_id = $1 ORDER BY seq", engagement)],
+        uploads.storage_service)
+
+
+def _upload_once(engagement: str, token: str, upload_id: str) -> Any:
+    return req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token, files=[pdf_file("bill.pdf")],
+               data={"client_upload_id": upload_id})
+
+
+def _client_with_upload_id() -> tuple[str, str, str]:
+    engagement, ids = engagement_with_contacts()
+    return engagement, invited_client(engagement, ids[DANA["email"]]), str(uuid.uuid4())
+
+
+def _assert_filed_once(engagement: str, stored: Any, response: Any) -> None:
+    documents, storage = stored
+    assert response.status_code == 201, response.text
+    document_id = response.json()["items"][0]["id"]
+    document = next(d for d in documents(engagement) if d["document_id"] == document_id)
+    assert document["processing_status"] != "failed" and not document.get("exact_duplicate_of")
+    assert storage.exists(document["storage_uri"])
+    assert len(rows("SELECT 1 FROM workpaper_items WHERE kind = 'document' AND item_key = $1", document_id)) == 1
+    assert audit_count("client_upload") == 1
+
+
+def test_a_retry_after_filing_failed_stores_and_files_the_file(stored: Any, monkeypatch: Any) -> None:
+    engagement, token, upload_id = _client_with_upload_id()
+    real = portal.file_in_client_inbox
+
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(portal, "file_in_client_inbox", boom)
+    assert _upload_once(engagement, token, upload_id).status_code == 503
+    monkeypatch.setattr(portal, "file_in_client_inbox", real)
+    _assert_filed_once(engagement, stored, _upload_once(engagement, token, upload_id))
+    assert _upload_once(engagement, token, upload_id).status_code == 201  # and now it is a plain repeat
+    assert audit_count("client_upload") == 1 and len(stored[0](engagement)) == 2  # the set-aside one
+
+
+def test_a_retry_files_what_was_stored_when_the_server_stopped_before_filing(stored: Any, monkeypatch: Any) -> None:
+    engagement, token, upload_id = _client_with_upload_id()
+    real = portal.file_in_client_inbox
+
+    class Stopped(BaseException):
+        pass
+
+    async def stop(*args: Any, **kwargs: Any) -> None:
+        raise Stopped  # nothing catches it, so nothing cleans up: as if the process died here
+
+    monkeypatch.setattr(portal, "file_in_client_inbox", stop)
+    with pytest.raises(BaseException):  # noqa: B017, PT011 - however the transport reports the stop
+        _upload_once(engagement, token, upload_id)
+    monkeypatch.setattr(portal, "file_in_client_inbox", real)
+    assert len(stored[0](engagement)) == 1 and audit_count("client_upload") == 0
+    _assert_filed_once(engagement, stored, _upload_once(engagement, token, upload_id))
+    assert len(stored[0](engagement)) == 1
+
+
+def test_two_retries_at_the_same_moment_make_one_upload(stored: Any) -> None:
+    engagement, token, upload_id = _client_with_upload_id()
+
+    async def both() -> list[Any]:
+        send = lambda: _send("POST", f"{PORTAL}/engagements/{engagement}/uploads", token,  # noqa: E731
+                             files=[pdf_file("bill.pdf")], data={"client_upload_id": upload_id})
+        return await asyncio.gather(send(), send())
+
+    one, two = asyncio.run(both())
+    assert one.json() == two.json()
+    _assert_filed_once(engagement, stored, two)
+    assert len(stored[0](engagement)) == 1

@@ -11,6 +11,7 @@ const req = (id: string, t: string) => ({ id, requestNumber: 1, title: t, text: 
 let calls: any[] = []; let over: any; let engs: any[];
 beforeEach(() => { calls = []; over = () => undefined; engs = [eng("E1", "Kent"), eng("E2", "Dover")];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: any) => { calls.push({ url, init }); const o = await over(url, init); if (o) return o;
+    if (url.endsWith("/auth/me")) return json({ email: "c@x.t" });
     if (url.endsWith("/portal/engagements")) return json({ items: engs });
     const e = url.includes("/E1/") ? "E1" : "E2";
     if (url.endsWith("/requests")) return json({ groups: [{ key: "g", label: "Gas", requests: [req("ASK-1", e + " one"), req("ASK-2", e + " two")] }] });
@@ -131,6 +132,7 @@ describe("nothing typed or sent is lost (review of piece 1)", () => {
     expect(await screen.findByLabelText("Your reply")).toHaveValue("kept words");
     expect(screen.getByText("Attach your files again.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Sign out" })[1]); // it asks first: there is a draft
     await waitFor(() => expect(nav).toHaveBeenCalledTimes(2));
     expect(window.sessionStorage.length).toBe(0);
   });
@@ -168,7 +170,7 @@ describe("nothing typed or sent is lost (review of piece 1)", () => {
     const before = calls.length;
     send();
     await screen.findByText("Last message: yours");
-    await waitFor(() => expect(calls.slice(before).map((c) => c.url.replace(/.*requests\//, ""))).toEqual(["ASK-1/replies", "ASK-1/thread"]));
+    await waitFor(() => expect(calls.slice(before).map((c) => c.url.replace(/.*(requests|auth)\//, ""))).toEqual(["me", "ASK-1/replies", "ASK-1/thread"]));
   });
 
   it("fails one preview page without spoiling the rest", async () => {
@@ -182,5 +184,86 @@ describe("nothing typed or sent is lost (review of piece 1)", () => {
     expect(screen.getByAltText("long.pdf 1")).toBeInTheDocument();
     expect(screen.getByAltText("long.pdf 3")).toBeInTheDocument();
     expect(screen.getAllByText("That file couldn't be opened. Try again.")).toHaveLength(1);
+  });
+
+  const refuse = (code: string, status: number) => (u: string) => (u.endsWith("/replies") ? json({ detail: code }, status) : undefined);
+  const signOut = () => fireEvent.click(screen.getAllByRole("button", { name: "Sign out" })[0]);
+
+  it("lets a reply that can never be sent be dismissed, and stops warning", async () => {
+    over = refuse("request_withdrawn", 409);
+    show("E1", "ASK-1");
+    await type("too late");
+    send();
+    await waitFor(() => expect(replies()).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: /E1 two/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Remove E1 one/ }));
+    expect(screen.queryByRole("button", { name: /^E1 one:/ })).toBeNull();
+    expect(warns()).toBe(false);
+  });
+
+  it("offers the same when access to the engagement is removed", async () => {
+    over = (u: string) => {
+      if (!u.endsWith("/replies")) return undefined;
+      engs = [eng("E2", "Dover")];
+      return json({ detail: "engagement_not_found" }, 404);
+    };
+    show("E1", "ASK-1");
+    await type("no way in");
+    send();
+    fireEvent.click(await screen.findByRole("button", { name: /^Remove Kent · E1 one/ }));
+    expect(warns()).toBe(false);
+  });
+
+  it("forgets the typed text when a team user's session has replaced the client's", async () => {
+    over = refuse("not_found", 404);
+    show("E1", "ASK-1");
+    await type("client words");
+    send();
+    await waitFor(() => expect(nav).toHaveBeenCalledWith("/"));
+    expect(window.sessionStorage.length).toBe(0);
+    expect(warns()).toBe(false);
+  });
+
+  it("sends nothing once someone else is signed in", async () => {
+    over = (u: string) => (u.endsWith("/auth/me") ? json({ email: "someone@else.t" }) : undefined);
+    show("E1", "ASK-1");
+    await type("mine only");
+    send();
+    await waitFor(() => expect(nav).toHaveBeenCalledWith("/portal"));
+    fireEvent.change(screen.getByTestId("upload-files"), { target: { files: [new File(["%PDF"], "a.pdf")] } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.filter((c) => c.init?.method === "POST")).toHaveLength(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("asks before signing out over unsent work, and not otherwise", async () => {
+    over = (u: string) => (u.endsWith("/logout") ? json({}) : undefined);
+    show("E1", "ASK-1");
+    await type("unsent");
+    signOut();
+    expect(screen.getByRole("dialog")).toHaveTextContent("What you haven't sent will be lost.");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Your reply")).toHaveValue("unsent");
+    expect(calls.some((c) => c.url.endsWith("/logout"))).toBe(false);
+    await type("");
+    signOut();
+    await waitFor(() => expect(nav).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("reads the list again for a notification on an engagement given since the page loaded", async () => {
+    engs = [eng("E1", "Kent")];
+    over = (u: string) =>
+      u.includes("notifications")
+        ? json({ items: [{ id: "n", title: "New work", engagementId: "E2", askId: "ASK-2", readAt: "x", createdAt: "2026-11-30T10:00:00.000Z" }], unreadCount: 0 })
+        : undefined;
+    show("E1", "ASK-1");
+    await screen.findByRole("heading", { name: "E1 one" });
+    engs = [eng("E1", "Kent"), eng("E2", "Dover")];
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    fireEvent.click(await screen.findByRole("button", { name: /New work/ }));
+    expect(await screen.findByRole("heading", { name: "E2 two" })).toBeInTheDocument();
+    expect(screen.queryByText("You no longer have access to that engagement.")).toBeNull();
+    expect(calls.some((c) => c.url.includes("/E1/requests/ASK-2"))).toBe(false);
   });
 });

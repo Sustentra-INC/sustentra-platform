@@ -8,6 +8,8 @@
 export const PORTAL_TEXT = {
   title: "Requests", // SHEET
   signOut: "Sign out", // REUSED
+  cancel: "Cancel", // REUSED
+  unsentLost: "What you haven't sent will be lost.", // NEEDS OK
   engagement: "Engagement", // NEEDS OK
   loading: "Loading…", // REUSED
   tryAgain: "Try again", // REUSED

@@ -66,6 +66,8 @@ const part = encodeURIComponent;
 const engagementPath = (e: string) => `/portal/engagements/${part(e)}`;
 const requestPath = (e: string, ask: string) => `${engagementPath(e)}/requests/${part(ask)}`;
 
+/** Whose session this browser holds now: asked before anything typed or picked is sent. */
+export const signedInEmail = () => api<{ email: string }>("/auth/me").then((r) => r.email);
 export const listEngagements = () => api<{ items: PortalEngagement[] }>("/portal/engagements").then((r) => r.items);
 
 export const listRequests = (e: string) => api<{ groups: PortalGroup[] }>(`${engagementPath(e)}/requests`).then((r) => r.groups);

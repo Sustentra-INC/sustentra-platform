@@ -30,6 +30,7 @@ let thread: { request: object; replies: object[] };
 let requests: object[];
 
 const base: Handler = (url, init) => {
+  if (url.endsWith("/auth/me")) return json({ email: "c@client.test" });
   if (url.endsWith("/portal/engagements")) return json({ items: [engagement()] });
   if (url.endsWith("/requests")) return json({ engagementId: "E1", groups: [{ key: "gas", label: "Natural gas", requests }] });
   if (url.endsWith("/thread")) return json(thread);

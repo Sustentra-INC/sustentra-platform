@@ -13,6 +13,7 @@ import { Notifications } from "./Notifications";
 import { EngagementView } from "./EngagementView";
 import { periodText } from "./format";
 import { createStore, draftKey } from "./store";
+import { Dialog } from "../s1/components/Dialog";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
@@ -35,7 +36,9 @@ export function PortalApp({
   const [chosen, setChosen] = useState({ e: initialEngagementId, ask: initialAskId, round: 0 });
   const [lost, setLost] = useState(false);
   const [round, setRound] = useState(0);
-  const [store] = useState(() => createStore(email));
+  // Someone else's session now: the server decides again where this browser belongs.
+  const [store] = useState(() => createStore(email, () => navigate(PORTAL_PATH)));
+  const [leaving, setLeaving] = useState(false);
   useSyncExternalStore(store.subscribe, store.version, () => 0);
   const chosenRef = useRef(chosen);
   useEffect(() => {
@@ -59,13 +62,16 @@ export function PortalApp({
       if (!(error instanceof ApiError)) return;
       if (error.status === 401) return signIn();
       // The portal's answer to someone who is not a client (another account signed in in this browser).
-      if (codeOf(error) === "not_found") return navigate("/");
+      if (codeOf(error) === "not_found") {
+        store.clear(); // what this client typed is not for the next person
+        return navigate("/");
+      }
       if (codeOf(error) === "engagement_not_found") {
         setLost(true);
         setRound((n) => n + 1);
       }
     },
-    [navigate, signIn]
+    [navigate, signIn, store]
   );
 
   useEffect(() => {
@@ -122,18 +128,20 @@ export function PortalApp({
     window.history.replaceState(window.history.state, "", `${PORTAL_PATH}?${query}`);
   }, [engagement, chosen.ask]);
 
-  // Sends that failed on a screen the client is not looking at.
+  // Sends that failed on a screen the client is not looking at, and anything left for an engagement no longer theirs.
   const openKey = engagement && chosen.ask ? draftKey(engagement.id, chosen.ask) : null;
+  const mine = (id: string) => Boolean(list?.some((i) => i.id === id));
   const elsewhere = list
     ? [
         ...store
-          .failedDrafts()
-          .filter((d) => draftKey(d.engagementId, d.askId) !== openKey)
+          .unsentDrafts()
+          .filter((d) => (d.failed || !mine(d.engagementId)) && draftKey(d.engagementId, d.askId) !== openKey)
           .map((d) => ({
             key: draftKey(d.engagementId, d.askId),
             e: d.engagementId,
             ask: d.askId as string | null,
-            text: `${d.engagementId === engagement?.id ? "" : `${d.engagementName} · `}${d.title}: ${d.problems.join(" ")}`,
+            text: `${d.engagementId === engagement?.id ? "" : `${d.engagementName} · `}${d.title}: ${d.problems.join(" ") || PORTAL_TEXT.noAccess}`,
+            dismiss: d.final || !mine(d.engagementId) ? () => store.dismiss(d.engagementId, d.askId) : null,
           })),
         ...store
           .failedUploads()
@@ -143,9 +151,20 @@ export function PortalApp({
             e: u.engagementId,
             ask: null,
             text: `${u.engagementName} · ${u.item.name}: ${PORTAL_TEXT.notUploaded}. ${u.item.problem}`,
+            dismiss: mine(u.engagementId) ? null : () => store.dismissUpload(u.engagementId, u.item.id),
           })),
       ]
     : [];
+
+  function signOut() {
+    store.clear();
+    void logout()
+      .catch(() => {})
+      .then(() => {
+        const realm = lastRealm();
+        navigate(loginUrlFor(realm?.kind === "org" ? realm : null, PORTAL_PATH));
+      });
+  }
 
   const select = useCallback((ask: string | null) => setChosen((now) => ({ ...now, ask })), []);
 
@@ -180,27 +199,20 @@ export function PortalApp({
           {list ? (
             <Notifications
               onOpen={(e, ask) => {
-                setLost(!list.some((i) => i.id === e));
-                if (list.some((i) => i.id === e)) setChosen((now) => ({ e, ask, round: now.round + 1 }));
+                setLost(false);
+                setChosen((now) => ({ e, ask, round: now.round + 1 }));
+                // Given after the page loaded: read the list again, which says if it is not theirs.
+                if (!mine(e)) {
+                  setEngagements(null);
+                  setRound((n) => n + 1);
+                }
               }}
             />
           ) : null}
           <span className={`${styles.meta} ${styles.email}`} title={email}>
             {email}
           </span>
-          <button
-            type="button"
-            className="s1-linklike"
-            onClick={() => {
-              store.clear();
-              void logout()
-                .catch(() => {})
-                .then(() => {
-                  const realm = lastRealm();
-                  navigate(loginUrlFor(realm?.kind === "org" ? realm : null, PORTAL_PATH));
-                });
-            }}
-          >
+          <button type="button" className="s1-linklike" onClick={() => (store.unsaved() ? setLeaving(true) : signOut())}>
             {PORTAL_TEXT.signOut}
           </button>
         </div>
@@ -213,7 +225,7 @@ export function PortalApp({
         ) : null}
         {elsewhere.map((failed) => (
           <p key={failed.key} className={styles.banner} role="alert">
-            {list!.some((i) => i.id === failed.e) ? (
+            {mine(failed.e) ? (
               <button
                 type="button"
                 className={`s1-linklike ${styles.wrap}`}
@@ -224,6 +236,16 @@ export function PortalApp({
             ) : (
               <span className={styles.wrap}>{failed.text}</span>
             )}
+            {failed.dismiss ? (
+              <button
+                type="button"
+                className="s1-button s1-button--compact"
+                aria-label={PORTAL_TEXT.removeFile(failed.text)}
+                onClick={failed.dismiss}
+              >
+                ×
+              </button>
+            ) : null}
           </p>
         ))}
         {engagements === null ? (
@@ -256,6 +278,19 @@ export function PortalApp({
           />
         )}
       </main>
+      {leaving ? (
+        <Dialog title={PORTAL_TEXT.signOut} onClose={() => setLeaving(false)}>
+          <p>{PORTAL_TEXT.unsentLost}</p>
+          <div className="s1-modal__actions">
+            <button type="button" className="s1-button" onClick={() => setLeaving(false)}>
+              {PORTAL_TEXT.cancel}
+            </button>
+            <button type="button" className="s1-button s1-button--pri" onClick={signOut}>
+              {PORTAL_TEXT.signOut}
+            </button>
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

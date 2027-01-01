@@ -179,6 +179,13 @@ class DocumentUploadService:
         guard = getattr(self._document_repository, "upload_guard", None)
         return guard(f"upload:{org_id}:{engagement_id}:{client_upload_id}") if guard else nullcontext()
 
+    def discard_upload(self, document_id: str) -> None:
+        """A failed upload's record: marked failed, no longer the answer to its upload id, and no longer the
+        original of its bytes (so the same file sent again is a document of its own, not a copy of this one)."""
+
+        self._document_repository.patch(
+            document_id, {"processing_status": "failed", "upload_discarded": True, "content_sha256": None})
+
     def find_by_client_upload_id(self, *, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
         """The document already stored for this upload id in this organization's engagement."""
 
