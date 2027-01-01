@@ -23,13 +23,18 @@ def said(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.getMessage() == "printed_total"]
 
 
+CLOCK = {"created", "msecs", "relativeCreated", "thread", "process", "lineno"}
+
+
 def reasons(caplog: pytest.LogCaptureFixture, page: MemoryDriver) -> list[str]:  # noqa: F811
     caplog.clear()
     page.show()
     lines = said(caplog)
     for line in lines:
         assert line.document_id == DOC
-        assert not any(word in repr(line.__dict__) for word in SECRETS), line.__dict__
+        # not the record's own clock, thread and line numbers: a short figure can turn up in those by chance
+        written = {key: value for key, value in line.__dict__.items() if key not in CLOCK}
+        assert not any(word in repr(written) for word in SECRETS), written
     return [part for line in lines for part in line.reason.split(",")]
 
 
