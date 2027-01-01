@@ -1,0 +1,1779 @@
+{
+ "activity": [
+  [
+   "client_invited",
+   "Client invited",
+   "member@acme.test",
+   "team",
+   "member@acme.test gave a client contact access to the client portal"
+  ],
+  [
+   "client_reply_added",
+   "Client replied",
+   "Dana Reyes",
+   "client",
+   "Dana R. (client) replied to the request for 'August gap'"
+  ],
+  [
+   "client_upload",
+   "Client uploaded files",
+   "Dana Reyes",
+   "client",
+   "Dana R. (client) uploaded 1 file through the portal"
+  ],
+  [
+   "engagement_created",
+   "Engagement created",
+   "member@acme.test",
+   "team",
+   "member@acme.test created the engagement FY2024 GHG verification"
+  ],
+  [
+   "engagement_member_added",
+   "Member added",
+   "member@acme.test",
+   "team",
+   "member@acme.test was added to the engagement as its creator"
+  ],
+  [
+   "request_created",
+   "Request created",
+   "member@acme.test",
+   "team",
+   "member@acme.test created the request for 'August gap'"
+  ],
+  [
+   "request_follow_up",
+   "Follow-up sent",
+   "member@acme.test",
+   "team",
+   "member@acme.test followed up on the request for 'August gap'"
+  ],
+  [
+   "request_reply_added",
+   "Reply added",
+   "Dana Reyes",
+   "client",
+   "Dana R. replied to the request for 'August gap'"
+  ],
+  [
+   "request_reply_added",
+   "Reply added",
+   "member@acme.test",
+   "team",
+   "member@acme.test replied to the request for 'August gap'"
+  ],
+  [
+   "request_reply_added",
+   "Reply added",
+   "member@acme.test",
+   "team",
+   "member@acme.test replied to the request for 'August gap'"
+  ],
+  [
+   "request_resolved",
+   "Request closed",
+   "member@acme.test",
+   "team",
+   "member@acme.test closed the request for 'August gap'"
+  ],
+  [
+   "request_sent",
+   "Request sent",
+   "member@acme.test",
+   "team",
+   "member@acme.test sent 1 request"
+  ]
+ ],
+ "workbook": {
+  "Summary": [
+   [
+    "Item",
+    "Value"
+   ],
+   [
+    "Engagement",
+    "FY2024 GHG verification"
+   ],
+   [
+    "Company",
+    "Acme Foods"
+   ],
+   [
+    "Reporting period",
+    "Jan 1, 2025 – Dec 31, 2025"
+   ],
+   [
+    "Regulation",
+    null
+   ],
+   [
+    "Assurance level",
+    null
+   ],
+   [
+    "Assurance standard",
+    null
+   ],
+   [
+    "Boundary approach",
+    "Not accepted yet"
+   ],
+   [
+    "Materiality tolerance (%)",
+    5
+   ],
+   [
+    "GWP basis",
+    "AR5 · 100-year (Methodology review)"
+   ],
+   [
+    "Emission factors, Scope 1",
+    "Not calculated"
+   ],
+   [
+    "Emission factors, Scope 2 location-based",
+    "Not calculated"
+   ],
+   [
+    "Emission factors, Scope 2 market-based",
+    "Not calculated"
+   ],
+   [
+    "Scope 1 recalculated (t CO2e)",
+    null
+   ],
+   [
+    "Scope 2 location-based recalculated (t CO2e)",
+    null
+   ],
+   [
+    "Scope 2 market-based recalculated (t CO2e)",
+    null
+   ],
+   [
+    "Inventory total, location-based (t CO2e)",
+    "Not available"
+   ],
+   [
+    "Inventory total, market-based (t CO2e)",
+    "Not available"
+   ],
+   [
+    "Documents uploaded",
+    1
+   ],
+   [
+    "Documents with values extracted (latest read)",
+    0
+   ],
+   [
+    "Documents halted: read stopped with nothing to review (see Evidence)",
+    0
+   ],
+   [
+    "Documents set aside (withdrawn, duplicate, exact copy or replaced)",
+    0
+   ],
+   [
+    "Documents counted in the totals (on a calculation line)",
+    0
+   ],
+   [
+    "Documents counted in the totals and fully reviewed (nothing open)",
+    0
+   ],
+   [
+    "Documents left out: not on a calculation line (see Left out)",
+    0
+   ],
+   [
+    "Values extracted (latest read, not counting suggestions)",
+    0
+   ],
+   [
+    "Values suggested by Sustentra's AI (not reviewed)",
+    0
+   ],
+   [
+    "Values accepted or corrected by a reviewer",
+    0
+   ],
+   [
+    "Values rejected by a reviewer",
+    0
+   ],
+   [
+    "Values marked as needing more evidence",
+    0
+   ],
+   [
+    "Values not reviewed yet",
+    0
+   ],
+   [
+    "Status",
+    "Draft working paper, not an assurance opinion"
+   ],
+   [
+    "Protection",
+    "Every sheet is protected without a password, so nothing is changed by accident. You can still select and copy, and change column widths. To edit, unprotect a sheet in Excel (Review, Unprotect Sheet)."
+   ],
+   [
+    "Exported",
+    "<time> by member@acme.test"
+   ]
+  ],
+  "Final outputs": [
+   [
+    "Workbook row",
+    "Data point",
+    "Requirement",
+    "Unit",
+    "Reported",
+    "Recalculated",
+    "Difference",
+    "Difference %",
+    "Within threshold",
+    "Outcome",
+    "Why",
+    "Completeness",
+    "Missing",
+    "Counted as 0"
+   ],
+   [
+    22,
+    "Scope 1 (Total)",
+    "Required",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    23,
+    "Scope 1 CO2",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    24,
+    "Scope 1 CH4",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    25,
+    "Scope 1 N2O",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    26,
+    "Scope 1 HFCs",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    27,
+    "Scope 1 PFCs",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    28,
+    "Scope 1 SF6",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    29,
+    "Scope 1 NF3",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    30,
+    "Scope 2 (Total), location-based",
+    "Required",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    30,
+    "Scope 2 (Total), market-based",
+    "Required",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    31,
+    "Scope 2 CO2 (location-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    32,
+    "Scope 2 CH4 (location-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    33,
+    "Scope 2 N2O (location-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    34,
+    "Scope 2 HFCs (location-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    35,
+    "Scope 2 PFCs (location-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    36,
+    "Scope 2 SF6 (location-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    37,
+    "Scope 2 NF3 (location-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    31,
+    "Scope 2 CO2 (market-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    32,
+    "Scope 2 CH4 (market-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    33,
+    "Scope 2 N2O (market-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    34,
+    "Scope 2 HFCs (market-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    35,
+    "Scope 2 PFCs (market-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    36,
+    "Scope 2 SF6 (market-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    37,
+    "Scope 2 NF3 (market-based)",
+    "Required",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    null
+   ],
+   [
+    38,
+    "CO2 emissions from biogenic combustion",
+    "Required",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Out of scope (not recalculated yet)",
+    "Category not built yet",
+    "Not available",
+    "biogenic_combustion: not built yet",
+    null
+   ],
+   [
+    43,
+    "Direct emissions from stationary combustion",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    "Stationary combustion: no evidence"
+   ],
+   [
+    44,
+    "Direct emissions from mobile combustion",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    "Mobile combustion: no evidence"
+   ],
+   [
+    45,
+    "Direct emissions from process sources",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Out of scope (not recalculated yet)",
+    "Category not built yet",
+    "Not available",
+    null,
+    "Process sources: not built yet"
+   ],
+   [
+    46,
+    "Direct emissions from fugitive sources",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    "Fugitive: refrigeration, AC and fire suppression: no evidence; Fugitive: purchased industrial gases: not built yet"
+   ],
+   [
+    47,
+    "Direct emissions from agricultural sources",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Out of scope (not recalculated yet)",
+    "Category not built yet",
+    "Not available",
+    null,
+    "Agricultural sources: not built yet"
+   ],
+   [
+    48,
+    "Indirect emissions from purchased electricity (location-based)",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    "Purchased electricity: no evidence"
+   ],
+   [
+    49,
+    "Indirect emissions from purchased steam",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    "Purchased steam: no evidence"
+   ],
+   [
+    50,
+    "Indirect emissions from purchased heating",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    "No reviewed evidence",
+    "Not available",
+    null,
+    "Purchased heating: no evidence"
+   ],
+   [
+    51,
+    "Indirect emissions from purchased cooling",
+    "Optional",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Out of scope (not recalculated yet)",
+    "Category not built yet",
+    "Not available",
+    null,
+    "Purchased cooling: not built yet"
+   ]
+  ],
+  "Roll-up": [
+   [
+    "Step",
+    "Line",
+    "t CO2e",
+    "t of gas",
+    "Status",
+    "Adds up",
+    "Missing",
+    "Notes",
+    "Counted as 0"
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Direct emissions from stationary combustion",
+    null,
+    null,
+    "Not available",
+    "stationary_combustion",
+    null,
+    null,
+    "Stationary combustion: no evidence"
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Direct emissions from mobile combustion",
+    null,
+    null,
+    "Not available",
+    "mobile_combustion",
+    null,
+    null,
+    "Mobile combustion: no evidence"
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Direct emissions from process sources",
+    null,
+    null,
+    "Not available",
+    "process_sources",
+    null,
+    null,
+    "Process sources: not built yet"
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Direct emissions from fugitive sources",
+    null,
+    null,
+    "Not available",
+    "fugitive_refrigerants + fugitive_purchased_gases",
+    null,
+    null,
+    "Fugitive: refrigeration, AC and fire suppression: no evidence; Fugitive: purchased industrial gases: not built yet"
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Direct emissions from agricultural sources",
+    null,
+    null,
+    "Not available",
+    "agricultural_sources",
+    null,
+    null,
+    "Agricultural sources: not built yet"
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 CO2",
+    null,
+    null,
+    "Not available",
+    "sum of CO2 over Scope 1 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 CH4",
+    null,
+    null,
+    "Not available",
+    "sum of CH4 over Scope 1 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 N2O",
+    null,
+    null,
+    "Not available",
+    "sum of N2O over Scope 1 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 HFCs",
+    null,
+    null,
+    "Not available",
+    "sum of HFCs over Scope 1 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 PFCs",
+    null,
+    null,
+    "Not available",
+    "sum of PFCs over Scope 1 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 SF6",
+    null,
+    null,
+    "Not available",
+    "sum of SF6 over Scope 1 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 NF3",
+    null,
+    null,
+    "Not available",
+    "sum of NF3 over Scope 1 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "Scope 1 (Total)",
+    null,
+    null,
+    "Not available",
+    "stationary_combustion_total + mobile_combustion_total + process_total + fugitive_total + agricultural_total",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1a · Category results to Scope 1",
+    "CO2 emissions from biogenic combustion",
+    null,
+    null,
+    "Not available",
+    "biogenic CO2 of stationary + mobile combustion (reported separately, in no total; a placeholder until its calculation is agreed)",
+    "biogenic_combustion: not built yet",
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased electricity (location-based)",
+    null,
+    null,
+    "Not available",
+    "purchased_electricity",
+    null,
+    null,
+    "Purchased electricity: no evidence"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased steam",
+    null,
+    null,
+    "Not available",
+    "purchased_steam",
+    null,
+    null,
+    "Purchased steam: no evidence"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased heating",
+    null,
+    null,
+    "Not available",
+    "purchased_heating",
+    null,
+    null,
+    "Purchased heating: no evidence"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased cooling",
+    null,
+    null,
+    "Not available",
+    "purchased_cooling",
+    null,
+    null,
+    "Purchased cooling: not built yet"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 (Total), location-based",
+    null,
+    null,
+    "Not available",
+    "purchased_electricity_total + purchased_steam_total + purchased_heating_total + purchased_cooling_total",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 CO2 (location-based)",
+    null,
+    null,
+    "Not available",
+    "sum of CO2 over Scope 2 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 CH4 (location-based)",
+    null,
+    null,
+    "Not available",
+    "sum of CH4 over Scope 2 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 N2O (location-based)",
+    null,
+    null,
+    "Not available",
+    "sum of N2O over Scope 2 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 HFCs (location-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 PFCs (location-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 SF6 (location-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 NF3 (location-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased electricity (market-based)",
+    null,
+    null,
+    "Not available",
+    "purchased_electricity",
+    null,
+    null,
+    "Purchased electricity: no evidence"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased steam (market-based)",
+    null,
+    null,
+    "Not available",
+    "purchased_steam",
+    null,
+    null,
+    "Purchased steam: no evidence"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased heating (market-based)",
+    null,
+    null,
+    "Not available",
+    "purchased_heating",
+    null,
+    null,
+    "Purchased heating: no evidence"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Indirect emissions from purchased cooling (market-based)",
+    null,
+    null,
+    "Not available",
+    "purchased_cooling",
+    null,
+    null,
+    "Purchased cooling: not built yet"
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 (Total), market-based",
+    null,
+    null,
+    "Not available",
+    "purchased_electricity_market_total + purchased_steam_market_total + purchased_heating_market_total + purchased_cooling_market_total",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 CO2 (market-based)",
+    null,
+    null,
+    "Not available",
+    "sum of CO2 over Scope 2 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 CH4 (market-based)",
+    null,
+    null,
+    "Not available",
+    "sum of CH4 over Scope 2 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 N2O (market-based)",
+    null,
+    null,
+    "Not available",
+    "sum of N2O over Scope 2 sources",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 HFCs (market-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 PFCs (market-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 SF6 (market-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 1b · Category results to Scope 2 (location-based and market-based)",
+    "Scope 2 NF3 (market-based)",
+    null,
+    null,
+    "Not available",
+    "0: no Scope 2 method emits fluorinated gases",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 2 · Inventory totals",
+    "Inventory total, location-based (Scope 1 + Scope 2)",
+    null,
+    null,
+    "Not available",
+    "scope1_total + scope2_location_total",
+    null,
+    null,
+    null
+   ],
+   [
+    "Step 2 · Inventory totals",
+    "Inventory total, market-based (Scope 1 + Scope 2)",
+    null,
+    null,
+    "Not available",
+    "scope1_total + scope2_market_total",
+    null,
+    null,
+    null
+   ]
+  ],
+  "Categories": [
+   [
+    "Category",
+    "Scope",
+    "Workbook row",
+    "Status",
+    "Open questions",
+    "Reviewer's reason it is absent",
+    "Notes"
+   ],
+   [
+    "Stationary combustion",
+    "scope1",
+    43,
+    "No evidence",
+    0,
+    null,
+    null
+   ],
+   [
+    "Mobile combustion",
+    "scope1",
+    44,
+    "No evidence",
+    0,
+    null,
+    null
+   ],
+   [
+    "Process sources",
+    "scope1",
+    45,
+    "Not built yet",
+    0,
+    null,
+    null
+   ],
+   [
+    "Fugitive: refrigeration, AC and fire suppression",
+    "scope1",
+    46,
+    "No evidence",
+    0,
+    null,
+    null
+   ],
+   [
+    "Fugitive: purchased industrial gases",
+    "scope1",
+    46,
+    "Not built yet",
+    0,
+    null,
+    null
+   ],
+   [
+    "Agricultural sources",
+    "scope1",
+    47,
+    "Not built yet",
+    0,
+    null,
+    null
+   ],
+   [
+    "Purchased electricity",
+    "scope2",
+    48,
+    "No evidence",
+    0,
+    null,
+    null
+   ],
+   [
+    "Purchased steam",
+    "scope2",
+    49,
+    "No evidence",
+    0,
+    null,
+    null
+   ],
+   [
+    "Purchased heating",
+    "scope2",
+    50,
+    "No evidence",
+    0,
+    null,
+    null
+   ],
+   [
+    "Purchased cooling",
+    "scope2",
+    51,
+    "Not built yet",
+    0,
+    null,
+    null
+   ]
+  ],
+  "Data points": [
+   [
+    "Workbook row",
+    "Data point",
+    "Unit",
+    "Reported",
+    "Recalculated",
+    "Difference",
+    "Difference %",
+    "Outcome",
+    "Inputs incomplete"
+   ],
+   [
+    22,
+    "Scope 1 (Total)",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    23,
+    "Scope 1 CO2",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    24,
+    "Scope 1 CH4",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    25,
+    "Scope 1 N2O",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    26,
+    "Scope 1 HFCs",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Not compared: per-gas HFC, PFC and SF6 totals are not compared yet. Refrigerant emissions are recalculated under Direct emissions from fugitive sources.",
+    null
+   ],
+   [
+    27,
+    "Scope 1 PFCs",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Not compared: per-gas HFC, PFC and SF6 totals are not compared yet. Refrigerant emissions are recalculated under Direct emissions from fugitive sources.",
+    null
+   ],
+   [
+    28,
+    "Scope 1 SF6",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Not compared: per-gas HFC, PFC and SF6 totals are not compared yet. Refrigerant emissions are recalculated under Direct emissions from fugitive sources.",
+    null
+   ],
+   [
+    30,
+    "Scope 2 (Total), location-based",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    30,
+    "Scope 2 (Total), market-based",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    31,
+    "Scope 2 CO2 (location-based)",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    32,
+    "Scope 2 CH4 (location-based)",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    33,
+    "Scope 2 N2O (location-based)",
+    "t",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    38,
+    "CO2 emissions from biogenic combustion",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    43,
+    "Direct emissions from stationary combustion",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    44,
+    "Direct emissions from mobile combustion",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    46,
+    "Direct emissions from fugitive sources",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    48,
+    "Indirect emissions from purchased electricity (location-based)",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    49,
+    "Indirect emissions from purchased steam",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ],
+   [
+    50,
+    "Indirect emissions from purchased heating",
+    "t CO2e",
+    null,
+    null,
+    null,
+    null,
+    "Could not check (no reviewed evidence)",
+    null
+   ]
+  ],
+  "Warnings": [
+   [
+    "Warnings are signals for the reviewer. They do not change the numbers in this workpaper.",
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   [
+    "Check",
+    "Severity",
+    "What it found",
+    "Facility",
+    "Documents",
+    "Dates"
+   ],
+   [
+    null,
+    null,
+    "No warnings were found.",
+    null,
+    null,
+    null
+   ]
+  ],
+  "Method": [
+   [
+    "Group",
+    "Question",
+    "Answer",
+    "Status",
+    "Reason",
+    "Quote",
+    "Document",
+    "Page",
+    "Decided by",
+    "Decided at"
+   ]
+  ],
+  "Working": [
+   [
+    "Category",
+    "Line",
+    "Step",
+    "Formula",
+    "Inputs (with source)",
+    "Result",
+    "Unit"
+   ]
+  ],
+  "Sources": [
+   [
+    "From each calculation line to the documents behind it. Each record is counted exactly as accepted; a bill across or outside the reporting period is flagged under Findings. Where a category has no calculation lines, or a document is not on a line, only the amount counted is known.",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   [
+    "Category",
+    "Line",
+    "Document",
+    "Record",
+    "Quantity",
+    "Unit",
+    "Quantity counted",
+    "Page"
+   ]
+  ],
+  "Monthly": [
+   [
+    "Month by month for each calculation line, from the line's schedule. A quantity is spread evenly over the days of the bill's service period, so a month holds its share. The months only cover the reporting period and dated bills, so rows follow each line: the share of bills on days outside the reporting period, the bills with no dates, any bills in a unit that cannot be added to the rest (one row per unit, not added), and the line total of activity before the ownership share, as on Sources (the months plus the first two rows equal it, in the line's main unit; the other units are listed beside it). A line that feeds no total shows why and no quantity. Display only: no total is worked out from this sheet.",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   [
+    "Category",
+    "Line",
+    "Month",
+    "Quantity",
+    "Unit",
+    "Status",
+    "Documents",
+    "Notes"
+   ]
+  ],
+  "Evidence": [
+   [
+    "File",
+    "Document type",
+    "Uploaded",
+    "Uploaded by",
+    "Values extracted"
+   ],
+   [
+    "gas.pdf",
+    "Not identified",
+    "<time>",
+    "dana@client.test",
+    0
+   ]
+  ],
+  "Reviewed values": [
+   [
+    "File",
+    "Record",
+    "Field",
+    "Extracted",
+    "Unit",
+    "Decision",
+    "Reviewed value",
+    "Reviewed unit",
+    "Reviewer",
+    "Reviewed at",
+    "Page",
+    "Source text"
+   ]
+  ],
+  "Requests": [
+   [
+    "Item",
+    "Type",
+    "What is needed",
+    "Facility",
+    "Period",
+    "State",
+    "Raised by",
+    "Raised at",
+    "Request no."
+   ],
+   [
+    "August gap",
+    "clarify",
+    "Please explain the August gap",
+    null,
+    "Aug 2025",
+    "resolved",
+    "member@acme.test",
+    "<time>",
+    1
+   ]
+  ],
+  "Findings": [
+   [
+    "Data point",
+    "Finding",
+    "Cause",
+    "Magnitude",
+    "Status",
+    "Registered by",
+    "Registered at"
+   ]
+  ],
+  "Notes": [
+   [
+    "Every live note of the team on this engagement. Notes on the same place form one thread: the first is the note, the rest are replies in the order they were written. Deleted notes are not listed. Notes moved from an examination note start with \"[Moved from the examination note]\". Where the place has a row on another sheet, the first column links to it. Display only: no number on any other sheet comes from here.",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   [
+    "Where",
+    "Thread",
+    "Entry",
+    "Author",
+    "Written",
+    "Edited",
+    "Text"
+   ]
+  ],
+  "Sign-offs": [
+   [
+    "The sign-offs on the pages, blocks, lines and summary documents of this engagement, one row for each person who signed. A sign-off that was cancelled is not listed. \"Changed since signing\" means something it covered was changed after it was signed (the sign-off is then stale and needs signing again). The verification page, its blocks and its lines cover the engagement's values, calculation lines, methodology, settings and documents as a whole; the methodology page covers the methodology answers. Display only: no number on any other sheet comes from here.",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   [
+    "Where",
+    "Kind",
+    "Signed by",
+    "Initials",
+    "Role",
+    "Signed at (UTC)",
+    "State",
+    "What changed since",
+    "What it covered"
+   ]
+  ],
+  "Left out": [
+   [
+    "Document / record",
+    "Why it is not counted",
+    "Dates"
+   ]
+  ]
+ }
+}
