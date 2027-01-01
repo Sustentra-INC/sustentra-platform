@@ -19,6 +19,11 @@ describe("upload dialog: folders and zips", () => {
     const input = document.querySelectorAll('input[type="file"]')[1] as HTMLInputElement;
     expect(input).toHaveAttribute("webkitdirectory");
     expect(screen.getByText(/Choose a folder/)).toBeInTheDocument();
+    // PRO-174: one place, both choices inside the drop box.
+    const box = document.querySelector(".s1-updlg__drop")!;
+    expect(box).toContainElement(screen.getByText("Choose files"));
+    expect(box).toContainElement(screen.getByText(/Choose a folder/));
+    expect(document.querySelectorAll('.s1-updlg__drop input[type="file"]')).toHaveLength(2);
     expect(screen.getByText(/Zip files too/)).toBeInTheDocument();
   });
 

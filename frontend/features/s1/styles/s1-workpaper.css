@@ -2408,12 +2408,10 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
   position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: var(--sp-3-5); text-align: center;
   padding: var(--sp-5) var(--sp-4); border: 0.125rem dashed var(--line-strong); border-radius: var(--r-drop);
-  background: var(--sf-card); cursor: pointer;
+  background: var(--sf-card);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .s1-updlg__drop:hover, .s1-updlg__drop.is-drag { border-color: var(--accent-solid); background: var(--accent-softer); }
-.s1-updlg__drop:has(:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-updlg__drop .s1-file-input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
 /* drop zone icon tile */
 .s1-updlg__drop-icon {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
@@ -2426,10 +2424,11 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-updlg__drop.is-drag .s1-updlg__drop-icon { transform: translateY(-0.2rem); }
 .s1-updlg__drophead { font-size: var(--text-title); font-weight: var(--weight-bold); color: var(--ink); }
 .s1-updlg__hint { font-size: var(--text-sm); color: var(--ink-3); }
-.s1-updlg__folder { display: flex; justify-content: center; }
-.s1-updlg__folder .s1-button { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); }
-.s1-updlg__folder .s1-button:focus-within { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-updlg__folder svg { width: 1rem; height: 1rem; }
+.s1-updlg__choose { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); }
+.s1-updlg__choose .s1-button { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); cursor: pointer; }
+.s1-updlg__choose .s1-button:focus-within { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-updlg__choose .s1-file-input { pointer-events: none; }
+.s1-updlg__choose svg { width: 1rem; height: 1rem; }
 .s1-updlg__summary { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); }
 .s1-updlg__summary p { margin: 0; overflow-wrap: anywhere; }
 /* file type chips */
