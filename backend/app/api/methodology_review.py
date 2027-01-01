@@ -576,7 +576,7 @@ def _accepted_without_reports(settings: dict[str, Any] | None) -> bool:
     the other documents change or the Accept is undone."""
 
     shares = (settings or {}).get(consolidation_basis.ACCEPTED_KEY)
-    return bool(shares) and not shares.get("reports")
+    return bool(shares and not shares.get("reports"))
 
 
 async def _refresh_known(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, loaded: Any,
