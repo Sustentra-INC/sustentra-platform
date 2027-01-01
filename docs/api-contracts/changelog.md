@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-29: No GWP time horizon is assumed
+
+No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.
+
+- The calculation no longer takes "Not stated" as 100-year. `gwp_label` no longer says "assumed"; it is the "not accepted" label, and `gwp_horizon` is `Not stated`.
+- Accept is unchanged: a box with a "Not stated" horizon is accepted as before.
+- Methodology review shows "Not stated" where it showed "100-year (assumed — not stated)".
+- The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
+## 2026-12-29: An accepted reported figure wins over a value saved in the removed inputs box
+
+No migration, no new route, field or wording. **A "Reported" figure or unit can change**, and with it that row's difference and status. No recalculated figure changes.
+
+- `settings.recalculation.reported` values with no screen (scope totals, per-gas rows, biogenic CO2) and `reported_units` no longer outrank an accepted summary-document figure. See `verification.md`, "Which reported figure is compared".
+- Category totals typed on their Verification row still win.
+- The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
 ## Company workbook: a moved file counts, and a company-wide line's one facility (30 Dec 2026)
 
 No migration, no new route or field, no new wording.

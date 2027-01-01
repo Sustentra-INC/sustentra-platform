@@ -239,23 +239,6 @@
   outline-offset: var(--focus-offset);
 }
 
-/* Keep me signed in checkbox + label */
-.keepSignedIn {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2-5);                   /* 10px */
-  font-size: var(--text-md);            /* 14px */
-  color: var(--ink-2);
-  cursor: pointer;
-}
-
-.keepSignedIn :global(.s1-checkbox) {
-  width: var(--auth-check);
-  height: var(--auth-check);
-  margin: 0;
-  flex: none;
-}
-
 /* Sign-in link beside the password label */
 .labelRow .link {
   font-size: var(--text-base);

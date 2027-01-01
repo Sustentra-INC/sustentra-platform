@@ -179,8 +179,8 @@ export interface FiledAnswer {
   old_accepted_values_set_aside?: number;
 }
 
-export function getPlacementSuggestions(engagementId: string, askId: string, replyId: string, fileId: string): Promise<PlacementSuggestions> {
-  return api<PlacementSuggestions>(`${fileRoute(engagementId, askId, replyId, fileId)}/placement-suggestions`);
+export function getPlacementSuggestions(engagementId: string, askId: string, replyId: string, fileId: string, options?: { background: boolean }): Promise<PlacementSuggestions> {
+  return api<PlacementSuggestions>(`${fileRoute(engagementId, askId, replyId, fileId)}/placement-suggestions`, options);
 }
 
 /** Save the file into a folder: folder_key from folders[]; a new folder's name only under block:summary. */

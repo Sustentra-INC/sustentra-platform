@@ -1032,9 +1032,9 @@ describe("company workbook column on the stationary panel (placeholder controls)
   it("says where the line's company figures came from, in plain words", async () => {
     expect((await open(values, true, "workbook")).textContent).toContain("From the workbook");
     cleanup();
-    expect((await open(values, true, "typed")).textContent).toContain("Typed in Setup");
+    expect((await open(values, true, "typed")).textContent).toContain("Typed on Verification");
     cleanup();
-    expect((await open(values, true, null)).textContent).not.toMatch(/From the workbook|Typed in Setup/);
+    expect((await open(values, true, null)).textContent).not.toMatch(/From the workbook|Typed on Verification/);
   });
 
   it("a read-only user sees the status but no Accept, Edit, Reject, Revert or workbook field", async () => {

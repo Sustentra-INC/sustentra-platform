@@ -30,6 +30,8 @@ export interface ApiOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
   /** A read several parts of a screen make at once: callers that ask while it is on its way share one request. */
   share?: boolean;
+  /** A read a timer makes by itself: the server does not count it as the person being there (idle sign-out). */
+  background?: boolean;
 }
 
 /** Same-origin URL for an API path, e.g. for a download link or a preview iframe. */
@@ -85,7 +87,7 @@ async function send<T>(path: string, options: ApiOptions): Promise<T> {
     const { demoApi } = await import("../features/s1/demo-backend");
     return demoApi<T>(path, options);
   }
-  const { body, headers: headersInit, share, ...rest } = options;
+  const { body, headers: headersInit, share, background, ...rest } = options;
   void share;
   const headers = new Headers(headersInit);
   headers.set("Accept", "application/json");
@@ -97,6 +99,8 @@ async function send<T>(path: string, options: ApiOptions): Promise<T> {
     payload = JSON.stringify(body);
     if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   }
+
+  if (background) headers.set("X-Background-Poll", "1");
 
   const response = await fetch(apiPath(path), {
     ...rest,

@@ -33,7 +33,7 @@ Results on `fc5f4915`:
 | `api/requestThreads.ts:108` | A request reply file's preview comes from the demo backend, which has its own copy of every file. A CSV table in the browser was in the demo until S-07 (`4c6669a4`, per audit 6 Dec, not re-checked) | The server preview: PDF, PNG and JPEG only; 415 for anything else | Backend B-5 for CSV, Excel, Word and email files (not live). |
 | `S1WorkpaperApp.tsx:2577-2581` (`onUploadSample`, `sampleFilename`) | "Upload sample" in the Upload dialog, with its walkthrough | Not offered | Nothing: a demo walkthrough. |
 | `S1WorkpaperApp.tsx:2129` (`onReset`) | Reset in More actions, which puts the demo back to its start | Not offered | Nothing: a demo control. |
-| `S1WorkpaperApp.tsx:246`, `:2064-2072` (`DemoSignIn`) | The demo sign-in page, with a "Keep me signed in" box (`DemoSignIn.tsx:69-72`) that does nothing | The real sign-in (`middleware.ts:36`, `app/page.tsx:22-27`) | Report section 3 says to remove the box. It is on the demo's sign-in only, not on staging's. |
+| `S1WorkpaperApp.tsx:246`, `:2064-2072` (`DemoSignIn`) | The demo sign-in page | The real sign-in (`middleware.ts:36`, `app/page.tsx:22-27`) | Its "Keep me signed in" box was removed on 31 Dec, as on the real sign-in. |
 | `S1WorkpaperApp.tsx:245`, `:567-580` | The demo keeps its state in the browser, so a refresh keeps it | The server keeps it | Nothing: demo storage. |
 | `BackendOutputScreen.tsx:121-124` | "Download workpaper" serves a fixed file (`/demo/cascade-provisions-2025-workpaper.xlsx`) | Built by the server (`/engagements/{id}/export`) | Nothing. |
 
@@ -77,6 +77,5 @@ Plus `app/page.tsx:22` and `middleware.ts:36` (the demo opens without the real s
 ## Not in the notes
 
 The 6 Dec notes name only `allowAddValue` and `drawnWhole`. Also found:
-- "Keep me signed in" is on the demo's sign-in page only (`DemoSignIn.tsx:69-72`). The report (section 3) lists it as a staging control.
 - "Upload sample", Reset, the demo's fixed workpaper file and its kept state (part A).
 - `STAGING_SCREENS` is always true (`S1WorkpaperApp.tsx:240`), so the conditions that use it (`:2148`, `:2305`, `:2386`, `:2555`) don't depend on it.

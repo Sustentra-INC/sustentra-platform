@@ -1381,15 +1381,24 @@ def period_years(start: Any, end: Any) -> set[int] | None:
     return years
 
 
+# The totals the Verification screen still takes by hand, on their own row (NeededInputs.tsx, ``reportedKey``): the
+# reviewer sees, changes and clears them there. Every other saved value or unit came from the removed "Recalculation
+# inputs" box, and no screen shows it.
+ROW_TOTAL_KEYS = frozenset({"stationary_combustion_total", "mobile_combustion_total", "fugitive_total",
+                            "purchased_electricity_total", "purchased_steam_total", "purchased_heating_total"})
+
+
 def overlay(manual: Mapping[str, float], manual_units: Mapping[str, str], figures: Iterable[DocumentFigure],
             years: Collection[int] | None = None
             ) -> tuple[dict[str, float], dict[str, str], dict[str, dict[str, Any]], list[dict[str, Any]]]:
     """The reported values the comparison uses, the units of its per-gas rows, what each came from, and the
     figures that are reported only (Scope 3).
 
-    A manual entry always wins and is never changed; the document's figure is shown beside it and flagged when it
-    differs. Two accepted figures for one data point that disagree feed nothing (listed as a conflict). A figure of
-    another year than the engagement's, or of no stated year, is never fed: it is listed as not compared."""
+    A total typed on its Verification row (``ROW_TOTAL_KEYS``) wins over a document's figure, which is shown beside it
+    and flagged when it differs. Any other saved value or unit is one no screen shows: an accepted document figure
+    replaces both, and the saved ones are used only while there is none for this period. Two accepted figures for one
+    data point that disagree feed nothing (listed as a conflict), the old saved value included. A figure of another year
+    than the engagement's, or of no stated year, is never fed: it is listed as not compared. Nothing stored is changed."""
 
     by_key: dict[str, list[DocumentFigure]] = defaultdict(list)
     reported_only: list[dict[str, Any]] = []
@@ -1411,16 +1420,20 @@ def overlay(manual: Mapping[str, float], manual_units: Mapping[str, str], figure
                   and f.unit_choice == found[0].unit_choice]
         figure = found[0]
         if len(agreed) != len(found):
-            sources[key] = {"document": None, "manual": manual.get(key), "used": "manual" if key in manual else None,
+            if key not in ROW_TOTAL_KEYS:
+                reported.pop(key, None)
+                units.pop(key, None)
+            sources[key] = {"document": None, "manual": manual.get(key), "used": "manual" if key in reported else None,
                             "differs": False, "conflict": [f.public() for f in found]}
             continue
-        if key in manual:
-            differs = (not math.isclose(manual[key], figure.value_t, rel_tol=1e-6, abs_tol=0.5)
-                       or (key in rollup.UNIT_KEYS and manual_units.get(key, "t") != figure.unit_choice))
+        differs = key in manual and (
+            not math.isclose(manual[key], figure.value_t, rel_tol=1e-6, abs_tol=0.5)
+            or (key in rollup.UNIT_KEYS and manual_units.get(key, "t") != figure.unit_choice))
+        if key in manual and key in ROW_TOTAL_KEYS:
             sources[key] = {"document": figure.public(), "manual": manual[key], "used": "manual", "differs": differs}
             continue
         reported[key] = figure.value_t
         if key in rollup.UNIT_KEYS:
             units[key] = figure.unit_choice
-        sources[key] = {"document": figure.public(), "manual": None, "used": "document", "differs": False}
+        sources[key] = {"document": figure.public(), "manual": manual.get(key), "used": "document", "differs": differs}
     return reported, units, sources, reported_only
