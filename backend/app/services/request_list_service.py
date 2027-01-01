@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
 from backend.app.services import calculation_lines as cl
 from backend.app.services import request_conclusion
@@ -27,7 +27,7 @@ from backend.app.services import request_service as rs
 from backend.app.services import request_tree_service as rts
 
 REMINDER_DAYS = (1, 3, 7)  # "1 day / 3 days (default) / 1 week", or None for "Off"
-DEFAULT_REMINDER_DAYS = 3
+DEFAULT_REMINDER_DAYS: Final = 3
 
 TAB_REVIEW = "review"
 TAB_AWAITING = "awaiting"
