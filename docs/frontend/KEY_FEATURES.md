@@ -168,6 +168,9 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Sidebar badge on Requests: how many await your review — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows how many requests await review, and nothing at 0"
 - A request row says the request, then its document, facility and period, each once; who raised it and when sit in Last activity — `frontend/features/s1/tests/requestsPage.test.tsx` › "names the document, facility and who raised it once each, and the status column is the chip alone"
 - Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"
+- New Requests page (`SHOW_NEW_REQUESTS`, off): each request in the tab the server gives it — `frontend/features/s1/requests-page/__tests__/requestsPage.test.tsx` › "shows each request in the tab the server gives it, with the status word on the mark"
+- New Requests page: typed text stays with its own request — `frontend/features/s1/requests-page/__tests__/requestsPage.test.tsx` › "keeps typed text with its own request when another is opened"
+- New Requests page: closing needs a result and a reason — `frontend/features/s1/requests-page/__tests__/requestsPage.test.tsx` › "closes only with a complete answer and a reason, and shows no result of its own"
 
 ## Dashboard
 
