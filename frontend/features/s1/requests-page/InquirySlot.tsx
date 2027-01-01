@@ -8,7 +8,6 @@ import { LineCard } from "./inquiry/LineCard";
 import type { Inquiry } from "./inquiry/useInquiry";
 import type { InquiryState } from "./pageState";
 import { T } from "./text";
-import styles from "./requests.module.css";
 
 const STEPS = ["build", "track"] as const;
 
@@ -89,7 +88,7 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
             </button>
           ) : (
             <>
-              <span className={styles.typed}>
+              <span className="s1-rq-typed">
                 {e.why} {e.typed ? `${T.inquiry.typed} ${e.typed}` : ""}
               </span>
               <button
@@ -107,7 +106,7 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
         </div>
       ))}
 
-      <div className={styles.bar}>
+      <div className="s1-rq-bar">
         <div
           role="tablist"
           aria-label={T.inquiry.stepsLabel}
@@ -139,8 +138,8 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
       </div>
 
       {data ? (
-        <div className={styles.bar}>
-          <p className={styles.stepNote}>
+        <div className="s1-rq-bar">
+          <p className="s1-rq-step-note">
             {!track
               ? build.length
                 ? T.inquiry.notSent
@@ -155,19 +154,19 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
                 : T.inquiry.noneSent}
           </p>
           {track ? (
-            <div className={styles.tools}>
+            <div className="s1-rq-tools">
               <span>
                 <strong>{data.track.toCome}</strong> {T.inquiry.toCome}
               </span>
-              <span className={styles.indigo}>
+              <span className="s1-rq-indigo">
                 <strong>{data.track.inRequests}</strong> {T.inquiry.inRequests}
               </span>
-              <span className={styles.due}>
+              <span className="s1-rq-due">
                 <strong>{data.track.toCheck}</strong> {T.inquiry.toCheck}
               </span>
             </div>
           ) : (
-            <div className={styles.tools}>
+            <div className="s1-rq-tools">
               <span>
                 <strong>{data.build.documents}</strong> {T.inquiry.documents(data.build.documents)}
               </span>
@@ -190,11 +189,11 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
         </div>
       ) : null}
 
-      <div className={`${styles.inquiry} ${line ? styles.inquiryOpen : ""}`}>
-        <div className={styles.list} role="tabpanel" aria-label={T.inquiry.steps[step]}>
+      <div className={`s1-rq-inquiry ${line ? "s1-rq-inquiry-open" : ""}`}>
+        <div className="s1-rq-list" role="tabpanel" aria-label={T.inquiry.steps[step]}>
           {!data ? (
             loadProblem ? null : (
-              <p className={styles.note} role="status">
+              <p className="s1-rq-note" role="status">
                 {T.inquiry.loading}
               </p>
             )
@@ -206,9 +205,9 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
               onSelect={(id) => inquiry.update((s) => ({ ...s, notice: null, selected: s.selected === id ? null : id }))}
             />
           ) : inStep.length ? (
-            <p className={styles.note}>{T.inquiry.noMatch}</p>
+            <p className="s1-rq-note">{T.inquiry.noMatch}</p>
           ) : (
-            <p className={styles.note}>{track ? T.inquiry.noneSent : sent.length ? T.inquiry.allSent : T.inquiry.noneListed}</p>
+            <p className="s1-rq-note">{track ? T.inquiry.noneSent : sent.length ? T.inquiry.allSent : T.inquiry.noneListed}</p>
           )}
         </div>
         {line ? (

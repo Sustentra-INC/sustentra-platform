@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
+
+import { UnsavedDialog } from "../document-panel/leave";
 import type { ConcludeBody } from "./api";
 import type { Draft } from "./pageState";
 import { T } from "./text";
-import styles from "./requests.module.css";
 
 /** The answers as the server takes them, or null while a question is open or there is no reason. */
 export function answersOf(draft: Draft): ConcludeBody | null {
@@ -14,6 +16,16 @@ export function answersOf(draft: Draft): ConcludeBody | null {
   if (corrected === undefined) return null;
   if (outcome === "nonconformity" || corrected) return { outcome, corrected, reason };
   return material === undefined ? null : { outcome, corrected, material, reason };
+}
+
+/** The sheet's result, two words at most, as the answers stand; null while a question is open. */
+export function resultOf({ outcome, corrected, material }: Draft): string | null {
+  if (!outcome) return null;
+  if (outcome === "no_issue" || outcome === "no_evidence") return T.results[outcome];
+  if (corrected === undefined) return null;
+  if (outcome === "nonconformity") return corrected ? T.results.corrected_nonconformity : T.results.open_nonconformity;
+  if (corrected) return T.results.corrected_misstatement;
+  return material === undefined ? null : material ? T.results.material_misstatement : T.results.immaterial_misstatement;
 }
 
 function Question<V extends string | boolean>({
@@ -30,11 +42,11 @@ function Question<V extends string | boolean>({
   onPick: (value: V) => void;
 }) {
   return (
-    <fieldset className={styles.question}>
+    <fieldset className="s1-rq-question">
       <legend>{legend}</legend>
       {options.map((o) => (
         <label key={String(o.value)}>
-          <input type="radio" name={name} checked={value === o.value} onChange={() => onPick(o.value)} />
+          <input type="radio" className="s1-checkbox" name={name} checked={value === o.value} onChange={() => onPick(o.value)} />
           {o.label}
         </label>
       ))}
@@ -54,19 +66,24 @@ const YES_NO = [
 export function ConclusionCard({
   askId,
   draft,
+  unsent,
   onDraft,
   onClose,
 }: {
   askId: string;
+  /** A message to the client is typed and not sent. */
+  unsent: boolean;
   draft: Draft;
   onDraft: (patch: Draft) => void;
   onClose: (answers: ConcludeBody) => void;
 }) {
   const answers = answersOf(draft);
+  const result = resultOf(draft);
+  const [leaving, setLeaving] = useState(false);
   const asks = draft.outcome === "misstatement" || draft.outcome === "nonconformity";
   return (
-    <section className={styles.card} aria-label={T.conclusionTitle}>
-      <h3 className={styles.cardTitle}>{T.conclusionTitle}</h3>
+    <section className="s1-rq-card" aria-label={T.conclusionTitle}>
+      <h3 className="s1-rq-card-title">{T.conclusionTitle}</h3>
       <Question
         name={`outcome-${askId}`}
         legend={T.howEnded}
@@ -80,20 +97,30 @@ export function ConclusionCard({
       {draft.outcome === "misstatement" && draft.corrected === false ? (
         <Question name={`material-${askId}`} legend={T.material} options={[...YES_NO].reverse()} value={draft.material} onPick={(material) => onDraft({ material })} />
       ) : null}
-      <label className={styles.box}>
+      <label className="s1-rq-box">
         <span className="s1-field-label">{T.why}</span>
         <textarea className="s1-textarea" rows={3} maxLength={2000} value={draft.why ?? ""} onChange={(e) => onDraft({ why: e.target.value })} />
       </label>
+      {result ? <p className="s1-rq-wait">{T.result(result)}</p> : null}
       {draft.closeProblem ? (
         <p className="s1-field-error" role="alert">
           {draft.closeProblem}
         </p>
       ) : null}
-      <div className={styles.boxEnd}>
-        <button className="s1-button s1-button--pri" type="button" disabled={!answers || Boolean(draft.busy)} onClick={() => answers && onClose(answers)}>
+      <div className="s1-rq-box-end">
+        <button className="s1-button s1-button--pri" type="button" disabled={!answers || Boolean(draft.busy)} onClick={() => answers && (unsent ? setLeaving(true) : onClose(answers))}>
           {T.closeRequest}
         </button>
       </div>
+      {leaving ? (
+        <UnsavedDialog
+          why={T.unsavedWhy}
+          onAnswer={(leave) => {
+            setLeaving(false);
+            if (leave && answers) onClose(answers);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

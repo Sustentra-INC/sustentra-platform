@@ -3,7 +3,6 @@ import type { ListItem } from "./api";
 import { IconBell, StatusMark } from "./marks";
 import { T } from "./text";
 import { readablePeriod } from "../utils/formatPeriod";
-import styles from "./requests.module.css";
 
 const hover = (item: ListItem) =>
   [item.title, item.facility ?? T.facilityUnknown, item.period ? readablePeriod(item.period) : T.periodUnknown].filter(Boolean).join(" · ");
@@ -20,36 +19,36 @@ export function RequestList({
 }) {
   return (
     <>
-      <div className={styles.columnsHead} aria-hidden="true">
+      <div className="s1-rq-columns-head" aria-hidden="true">
         <span>{T.columns.number}</span>
         <span>{T.columns.type}</span>
         <span>{T.columns.category}</span>
         <span>{T.columns.reminder}</span>
-        <span className={styles.statusCell}>{T.columns.status}</span>
+        <span className="s1-rq-status-cell">{T.columns.status}</span>
       </div>
-      <ul className={styles.rows}>
+      <ul className="s1-rq-rows">
         {items.map((item) => (
           <li key={item.id}>
             <button
               type="button"
-              className={`${styles.row} ${selected === item.id ? styles.rowOn : ""}`}
+              className={`s1-linklike s1-rq-row ${selected === item.id ? "s1-rq-row-on" : ""}`}
               aria-current={selected === item.id ? "true" : undefined}
               title={hover(item)}
               data-request={item.id}
               onClick={() => onSelect(item.id)}
             >
-              <span className={`${styles.cell} ${styles.number}`}>{item.number}</span>
-              <span className={styles.cell}>{T.typeName(item.type)}</span>
-              <span className={styles.cell}>{item.category.label}</span>
-              <span className={`${styles.cell} ${styles.reminder}`}>
+              <span className={`s1-rq-cell s1-rq-number`}>{item.number}</span>
+              <span className="s1-rq-cell">{T.typeName(item.type)}</span>
+              <span className="s1-rq-cell">{item.category?.label}</span>
+              <span className={`s1-rq-cell s1-rq-reminder`}>
                 {item.followUpOn ? (
                   <>
                     <IconBell />
-                    <span className={item.followUpDue ? styles.due : undefined}>{item.followUpDue ? T.today : shortDay(item.followUpOn)}</span>
+                    <span className={item.followUpDue ? "s1-rq-due" : undefined}>{item.followUpDue ? T.today : shortDay(item.followUpOn)}</span>
                   </>
                 ) : null}
               </span>
-              <span className={styles.statusCell}>
+              <span className="s1-rq-status-cell">
                 <StatusMark status={item.status} />
               </span>
               <span className="s1-sr-only">{hover(item)}</span>

@@ -21,6 +21,14 @@ export interface Draft {
   corrected?: boolean;
   material?: boolean;
   why?: string;
+  /** The withdraw reason being typed; present while that box is open. */
+  reason?: string;
+  /** What the last message said about its email, when it reached nobody. */
+  notice?: string | null;
+  /** A message whose answer never came: looked for in the conversation before it is sent again. */
+  chased?: { text: string; at: number; known: string[] };
+  /** The tab the request was on when a change failed, to open it from anywhere. */
+  tab?: ListTab;
   busy?: "reply" | "save" | "close" | "reminder" | "withdraw" | "reopen" | null;
   problem?: string | null;
   /** Why closing (or reopening) did not go through. */
@@ -57,6 +65,8 @@ export interface PageState {
   tab: ListTab;
   selected: string | null;
   drafts: Record<string, Draft>;
+  /** The send window's typed subject and message, per set of drafts. */
+  sendText?: Record<string, { subject?: string; body?: string }>;
 }
 
 export const EMPTY_PAGE: PageState = {
@@ -73,24 +83,36 @@ export function patchDraft(update: UpdatePage, askId: string, patch: Draft) {
   update((page) => ({ ...page, drafts: { ...page.drafts, [askId]: { ...page.drafts[askId], ...patch } } }));
 }
 
-const unsent = (d: Draft) => d.need !== undefined || Boolean(d.text?.trim() || d.files?.length || d.why?.trim());
+const unsent = (d: Draft) => d.need !== undefined || Boolean(d.text?.trim() || d.files?.length || d.why?.trim() || d.reason?.trim());
+
+/** Something typed on this page that is not sent or saved. */
+export const hasUnsent = (page: PageState) =>
+  Object.values(page.drafts).some(unsent) ||
+  Object.values(page.inquiry.edits).some((e) => Object.keys(e).length > 0) ||
+  Object.keys(page.sendText ?? {}).length > 0;
+
+/** The page with a request open, on the tab it is on. */
+export const withRequestOpen = (page: PageState, askId: string, tab?: ListTab): PageState => ({
+  ...page,
+  list: "requests",
+  tab: tab ?? page.drafts[askId]?.tab ?? page.tab,
+  selected: askId,
+});
 
 /** The page's state for each engagement. Leaving the site with something typed and not sent asks first. */
-export function useRequestsPageState(engagementId: string): [PageState, UpdatePage] {
+export function useRequestsPageState(engagementId: string): [PageState, UpdatePage, boolean] {
   const [all, setAll] = useState<Record<string, PageState>>({});
   // The updater keeps the engagement it was made for: an answer that comes back later lands there.
   const update = useCallback<UpdatePage>(
     (change) => setAll((cur) => ({ ...cur, [engagementId]: change(cur[engagementId] ?? EMPTY_PAGE) })),
     [engagementId]
   );
-  const dirty = Object.values(all).some(
-    (p) => Object.values(p.drafts).some(unsent) || Object.values(p.inquiry.edits).some((e) => Object.keys(e).length > 0)
-  );
+  const dirty = Object.values(all).some(hasUnsent);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  return [all[engagementId] ?? EMPTY_PAGE, update];
+  return [all[engagementId] ?? EMPTY_PAGE, update, dirty];
 }

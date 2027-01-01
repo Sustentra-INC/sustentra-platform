@@ -60,6 +60,10 @@ let calls: { method: string; path: string; body: unknown; headers: Headers }[];
 let fail: Record<string, number>;
 /** The code a failing path answers with. */
 let failCode: string;
+/** A path suffix whose answer never comes (the connection drops), after running `lost[suffix]`. */
+let lost: Record<string, () => void>;
+/** How many contacts the follow-up route says it told. */
+let notified: number;
 /** The replies of each request's thread. */
 let replies: Record<string, unknown[]>;
 /** Each request's raised-on document, as the Supporting documents tree names it. */
@@ -87,6 +91,8 @@ beforeEach(() => {
   fail = {};
   failCode = "Refused for the test.";
   replies = {};
+  lost = {};
+  notified = 1;
   raisedOn = {};
   vi.clearAllMocks();
   zones = [];
@@ -96,6 +102,11 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
     calls.push({ method, path, body, headers: new Headers(init.headers) });
+    const dropped = method === "GET" ? undefined : Object.keys(lost).find((suffix) => path.endsWith(suffix));
+    if (dropped) {
+      lost[dropped]();
+      throw new TypeError("Failed to fetch");
+    }
     const failed = Object.keys(fail).find((suffix) => path.endsWith(suffix));
     if (failed) return new Response(JSON.stringify({ detail: failCode }), { status: fail[failed], headers: { "Retry-After": "1800" } });
     if (path === "/inquiry") return json({ notDone: 0, build: { documents: 0, contacts: 0, lines: [] }, track: { groups: [], toCome: 0, inRequests: 0, toCheck: 0 } });
@@ -106,6 +117,7 @@ beforeEach(() => {
       return json({ items, counts });
     }
     const thread = path.match(/^\/requests\/([^/]+)\/thread$/);
+    if (path.endsWith("/follow-up")) return json({ notified });
     if (thread) return json({ ask: { raisedBy: "Dana Ortiz" }, replies: replies[thread[1]] ?? [] });
     if (path.startsWith("/requests/tree")) {
       const requests = Object.entries(raisedOn).map(([id, fileName]) => ({ id, fileName }));
@@ -282,7 +294,7 @@ describe("Requests page", () => {
     expect(posted("/requests/send")[0].body).toMatchObject({ askIds: ["D"], reminderDays: 3 });
   });
 
-  it("closes only with a complete answer and a reason, and shows no result of its own", async () => {
+  it("closes only with a complete answer and a reason, showing the result first", async () => {
     items = [item("A")];
     await show();
     fireEvent.click(tab(/Awaiting/));
@@ -295,7 +307,7 @@ describe("Requests page", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Did the client correct it?" })).getByRole("radio", { name: "No" }));
     expect(close).toBeDisabled();
     fireEvent.click(within(screen.getByRole("group", { name: "Is it above materiality?" })).getByRole("radio", { name: "Yes" }));
-    expect(screen.queryByText(/Material misstatement/)).toBeNull();
+    expect(screen.getByText("Result: Material misstatement")).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(close);
     });
@@ -404,7 +416,7 @@ describe("Requests page: files", () => {
 
 describe("Requests page: chasing, replying and the rest", () => {
   it("sends a chaser by the follow-up route and says when it is too soon", async () => {
-    items = [item("A")];
+    items = [item("A", { followUpDue: true })];
     await openAwaiting("A");
     fireEvent.change(chaser(), { target: { value: "any news?" } });
     fail = { "/follow-up": 429 };
@@ -412,14 +424,14 @@ describe("Requests page: chasing, replying and the rest", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
     });
-    expect(screen.getByText("You have sent a lot of messages to clients in the last hour. Try again in 30 minutes.")).toBeInTheDocument();
+    expect(screen.getByText("A follow-up already went out on this request in the last hour. Try again in 30 minutes.")).toBeInTheDocument();
     expect(chaser()).toHaveValue("any news?");
     expect(posted("/follow-up")[0].body).toEqual({ message: "any news?" });
     expect(posted("/replies")).toHaveLength(0);
   });
 
   it("sends a chaser as a reply when no contact is tagged", async () => {
-    items = [item("A")];
+    items = [item("A", { followUpDue: true })];
     await openAwaiting("A");
     fireEvent.change(chaser(), { target: { value: "noted" } });
     fail = { "/follow-up": 422 };
@@ -490,5 +502,97 @@ describe("Requests page: chasing, replying and the rest", () => {
       fireEvent.click(within(panel).getByRole("button", { name: /^(Send|Record as sent)$/ }));
     });
     expect(posted("/requests/send")[0].body).toMatchObject({ askIds: ["D", "F"], lineNumbers: { D: 1, F: 2 }, reminderDays: 3 });
+  });
+});
+
+const press = async (name: string | RegExp) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+};
+
+describe("Requests page: nothing typed or sent goes wrong unnoticed", () => {
+  it("sends an ordinary message by the reply route, as often as needed, while no follow-up is due", async () => {
+    items = [item("A")];
+    await openAwaiting("A");
+    for (const words of ["first", "second"]) {
+      fireEvent.change(chaser(), { target: { value: words } });
+      await press("Send");
+      await waitFor(() => expect(chaser()).toHaveValue(""));
+    }
+    expect(posted("/replies")).toHaveLength(2);
+    expect(posted("/follow-up")).toHaveLength(0);
+  });
+
+  it("says a follow-up that reached nobody sent no email", async () => {
+    items = [item("A", { followUpDue: true })];
+    notified = 0;
+    await openAwaiting("A");
+    fireEvent.change(chaser(), { target: { value: "any news?" } });
+    await press("Send");
+    expect(await screen.findByText("No email was sent.")).toBeInTheDocument();
+  });
+
+  it("does not send a follow-up twice when it was stored but no answer came", async () => {
+    items = [item("A", { followUpDue: true })];
+    await openAwaiting("A");
+    fireEvent.change(chaser(), { target: { value: "any news?" } });
+    lost = {
+      "/follow-up": () => {
+        replies.A = [{ id: "r1", authorKind: "team", authorName: "Dana Ortiz", body: "any news?", createdAt: new Date().toISOString(), deleted: false, files: [] }];
+        items = [item("A")];
+      },
+    };
+    await press("Send");
+    lost = {};
+    if ((chaser() as HTMLTextAreaElement).value) await press("Send");
+    await waitFor(() => expect(chaser()).toHaveValue(""));
+    expect(posted("/follow-up")).toHaveLength(1);
+    expect(posted("/replies")).toHaveLength(0);
+  });
+
+  it("reports a failed Send on the Inquiry list too, and its click opens the request", async () => {
+    items = [item("A", { tab: "awaiting" })];
+    await openAwaiting("A");
+    fail = { "/A/replies": 500 };
+    fireEvent.change(chaser(), { target: { value: "any news?" } });
+    await press("Send");
+    fireEvent.click(tab(/Review/));
+    fireEvent.click(tab(/^Inquiry/));
+    await press(/^Title A: /);
+    expect(tab(/^Requests/)).toHaveAttribute("aria-selected", "true");
+    expect(tab(/Awaiting/)).toHaveAttribute("aria-selected", "true");
+    expect(chaser()).toHaveValue("any news?");
+  });
+
+  it("does not close a request silently while a reply is unsent, and keeps the words", async () => {
+    items = [item("A")];
+    await openAwaiting("A");
+    fireEvent.change(chaser(), { target: { value: "half written" } });
+    fireEvent.click(screen.getByRole("radio", { name: "No issue" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Why?" }), { target: { value: "Checked." } });
+    await press("Close request");
+    const ask1 = screen.getByRole("dialog", { name: "Your changes aren't saved" });
+    expect(posted("/conclude")).toHaveLength(0);
+    fireEvent.click(within(ask1).getByRole("button", { name: "Go back" }));
+    expect(chaser()).toHaveValue("half written");
+    await press("Close request");
+    await press("Close without saving");
+    expect(posted("/conclude")).toHaveLength(1);
+    items = [item("A", { status: "closed", tab: "closed", state: "resolved" })];
+    fireEvent.click(tab(/Closed/));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Chase the client" })).toBeNull());
+    expect(await screen.findByText(/half written/)).toBeInTheDocument();
+  });
+
+  it("keeps an edit of a draft that someone else sent meanwhile", async () => {
+    items = [item("D", { status: "draft", tab: "review", state: "not_yet_sent", number: null })];
+    await show();
+    await open("D");
+    fireEvent.change(screen.getByRole("textbox", { name: "What is needed" }), { target: { value: "My longer question" } });
+    items = [item("D", { status: "sent", tab: "awaiting" })];
+    fireEvent.click(tab(/Awaiting/));
+    expect(await screen.findByText(/My longer question/)).toBeInTheDocument();
+    expect(screen.getByText("That change wasn't saved")).toBeInTheDocument();
   });
 });

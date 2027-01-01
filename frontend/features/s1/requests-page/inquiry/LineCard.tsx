@@ -4,17 +4,15 @@ import { useState } from "react";
 
 import { Dropdown } from "../../components/Dropdown";
 import { IconChevronDown, IconSend } from "../../components/icons";
-import { NOT_SAVED_TITLE } from "../../requests/maybePromise";
 import type { EngagementConfig } from "../../types";
-import { formatPeriod } from "../../utils/formatPeriod";
 import { initials } from "../../utils/personAvatar";
-import { dayOf, shortDay } from "../format";
+import { dayOf, monthsSpan, shortDay } from "../format";
 import { StatusMark } from "../marks";
 import type { LineEdits } from "../pageState";
+import { Stranded } from "../Stranded";
 import { T } from "../text";
 import type { Line } from "./api";
 import type { Inquiry } from "./useInquiry";
-import styles from "../requests.module.css";
 
 export interface LineCardProps {
   line: Line;
@@ -33,7 +31,7 @@ export interface LineCardProps {
 function Initials({ value, engagement }: { value: string; engagement: EngagementConfig }) {
   const name = (engagement.engagementTeam ?? []).find((m) => (m.initials || initials(m.name)) === value)?.name;
   return name ? (
-    <abbr className={styles.initials} title={name} aria-label={name}>
+    <abbr className="s1-rq-initials" title={name} aria-label={name}>
       {value}
     </abbr>
   ) : (
@@ -91,8 +89,9 @@ export function LineCard(props: LineCardProps) {
   );
 
   const head = (
-    <div className={styles.cardHead}>
+    <div className="s1-rq-card-head">
       <StatusMark status={line.status} />
+      <span>{T.statusLine(T.status[line.status])}</span>
       {draft ? (
         <span className="s1-muted">
           {line.source.suggested ? (
@@ -117,7 +116,7 @@ export function LineCard(props: LineCardProps) {
     const toId = `to-${line.id}`;
     const hintId = `hint-${line.id}`;
     return (
-      <section className={styles.card} aria-label={T.inquiry.lineLabel(line.document || T.inquiry.unnamed)}>
+      <section className="s1-rq-card" aria-label={T.inquiry.lineLabel(line.document || T.inquiry.unnamed)}>
         {head}
         {text("document", T.inquiry.columns.document, 200)}
         {text("category", T.inquiry.columns.category, 120)}
@@ -162,7 +161,7 @@ export function LineCard(props: LineCardProps) {
           {T.inquiry.tabHint}
         </span>
         {alert}
-        <div className={styles.boxBar}>
+        <div className="s1-rq-box-bar">
           <button className="s1-button" type="button" disabled={Boolean(busy)} onClick={() => void inquiry.remove(line.id)}>
             {T.inquiry.remove}
           </button>
@@ -203,15 +202,18 @@ function TrackCard({
 
   let notes: { text: string; tone?: string }[];
   if (line.completed) notes = [];
-  else if (line.coversPeriod) notes = [{ text: T.inquiry.covers(line.period), tone: styles.good }];
+  else if (line.coversPeriod) notes = [{ text: T.inquiry.covers(line.period), tone: "s1-rq-good" }];
   else if (!arrived) notes = [{ text: T.inquiry.nothingYet }];
-  else if (line.missingByFacility.length)
-    notes = line.missingByFacility.map((m) => ({ text: T.inquiry.missingAt(m.facility, m.missing), tone: styles.due }));
-  else if (line.missing) notes = [{ text: T.inquiry.missing(line.missing), tone: styles.due }];
-  else if (line.noDates) notes = [{ text: T.inquiry.noDates, tone: styles.due }];
+  else if (line.missingByFacility?.length) notes = line.missingByFacility.map((m) => ({ text: T.inquiry.missingAt(m.facility, m.missing) }));
+  else if (line.missing) notes = [{ text: T.inquiry.missing(line.missing) }];
+  else if (line.noDates) notes = [{ text: T.inquiry.noDates, tone: "s1-rq-due" }];
   else if (done) notes = [];
   else if (line.facility.trim().toLowerCase() === "company-wide") notes = [{ text: T.inquiry.sendersComplete }];
   else notes = [{ text: T.inquiry.receivedNotDone }];
+
+  // A gap and a file whose dates could not be read: both are said.
+  if (arrived && line.noDates && !line.completed && (line.missing || line.missingByFacility?.length))
+    notes.push({ text: T.inquiry.noDates, tone: "s1-rq-due" });
 
   const fact = (label: string, value: React.ReactNode) => (
     <div>
@@ -221,30 +223,30 @@ function TrackCard({
   );
 
   return (
-    <section className={styles.card} aria-label={T.inquiry.lineLabel(line.document)}>
+    <section className="s1-rq-card" aria-label={T.inquiry.lineLabel(line.document)}>
       {head}
-      <h2 className={styles.cardTitle}>{line.document}</h2>
-      <dl className={styles.facts}>
+      <h2 className="s1-rq-card-title">{line.document}</h2>
+      <dl className="s1-rq-facts">
         {fact(T.inquiry.columns.category, line.category)}
         {fact(T.inquiry.columns.facility, line.facility)}
         {fact(T.inquiry.period, line.period)}
         {fact(T.inquiry.columns.to, line.to?.name)}
         {fact(T.inquiry.sentOn, line.sentAt ? dayOf(line.sentAt) : "")}
       </dl>
-      {line.emailResult === "not_sent" ? <p className={styles.wait}>{T.inquiry.noEmail}</p> : null}
-      {line.emailResult === "failed" ? <p className={`${styles.wait} ${styles.due}`}>{T.inquiry.emailFailed}</p> : null}
-      {beforeDue && !done ? dueField : null}
+      {line.emailResult === "not_sent" ? <p className="s1-rq-wait">{T.inquiry.noEmail}</p> : null}
+      {line.emailResult === "failed" ? <p className={`s1-rq-wait s1-rq-due`}>{T.inquiry.emailFailed}</p> : null}
+      {done ? null : dueField}
 
-      <div className={styles.receivedHead}>
+      <div className="s1-rq-received-head">
         <button
           type="button"
-          className={styles.disclose}
+          className="s1-linklike s1-rq-disclose"
           aria-expanded={unfolded && arrived}
           disabled={!arrived}
           onClick={() => setUnfolded((v) => !v)}
         >
           {T.inquiry.received}
-          {arrived ? <IconChevronDown size={14} aria-hidden className={unfolded ? styles.turned : undefined} /> : null}
+          {arrived ? <IconChevronDown size={14} aria-hidden className={unfolded ? "s1-rq-turned" : undefined} /> : null}
         </button>
         {unfolded && arrived && onOpenSupporting ? (
           <button type="button" className="s1-linklike" onClick={onOpenSupporting}>
@@ -253,28 +255,28 @@ function TrackCard({
         ) : null}
       </div>
       {unfolded && arrived ? (
-        <ul className={styles.received}>
+        <ul className="s1-rq-received">
           {line.received.map((file) => (
             <li key={file.documentId}>
               <span className="s1-muted">{dayOf(file.arrivedAt)}</span>
               {onOpenDocument ? (
-                <button type="button" className={`s1-linklike ${styles.fileName}`} onClick={() => onOpenDocument(file.documentId)}>
+                <button type="button" className={`s1-linklike s1-rq-file-name`} onClick={() => onOpenDocument(file.documentId)}>
                   {file.fileName}
                 </button>
               ) : (
-                <span className={styles.fileName}>{file.fileName}</span>
+                <span className="s1-rq-file-name">{file.fileName}</span>
               )}
               {file.noDates ? (
-                <span className={styles.due}>{T.inquiry.noDates}</span>
+                <span className="s1-rq-due">{T.inquiry.noDates}</span>
               ) : (
-                <span>{formatPeriod(file.start, file.end)}</span>
+                <span>{monthsSpan(file.start, file.end)}</span>
               )}
             </li>
           ))}
         </ul>
       ) : null}
-      <div className={styles.wait}>
-        <span className={styles.notes}>
+      <div className="s1-rq-wait">
+        <span className="s1-rq-notes">
           {notes.map((n) => (
             <span key={n.text} className={n.tone}>
               {n.text}
@@ -297,21 +299,11 @@ function TrackCard({
         ) : null}
       </div>
 
-      {unsaved.length ? (
-        <div className="s1-system-banner" role="alert">
-          <strong>{NOT_SAVED_TITLE}</strong>
-          <span className={styles.typed}>
-            {T.inquiry.typed} {unsaved.map(([, v]) => v).join(" · ")}
-          </span>
-          <button className="s1-button s1-button--compact" type="button" onClick={() => inquiry.forget(line.id)}>
-            {T.cancel}
-          </button>
-        </div>
-      ) : null}
+      <Stranded words={unsaved.map(([, v]) => String(v))} onDrop={() => inquiry.forget(line.id)} />
       {alert}
 
       {request || (!done && line.due && beforeDue) ? (
-        <div className={`${styles.wait} ${styles.handover}`}>
+        <div className={`s1-rq-wait s1-rq-handover`}>
           {done ? null : request && line.missing && line.due && !beforeDue ? (
             <span>{T.inquiry.drafted(line.missing, shortDay(line.due))}</span>
           ) : line.due && beforeDue ? (

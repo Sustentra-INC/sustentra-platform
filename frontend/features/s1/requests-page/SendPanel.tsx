@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { SendMessage } from "../api/requests";
 import { NOT_SAVED_TITLE } from "../requests/maybePromise";
@@ -16,6 +16,8 @@ export function SendPanel({
   drafts,
   problem,
   pending,
+  kept,
+  onKeep,
   onClose,
   onSend,
   onCopied,
@@ -24,6 +26,9 @@ export function SendPanel({
   drafts: Ask[];
   problem: string | null;
   pending: boolean;
+  /** The subject and message as typed before: kept by the page, so closing the window loses nothing. */
+  kept?: { subject?: string; body?: string };
+  onKeep: (next: { subject?: string; body?: string }) => void;
   onClose: () => void;
   onSend: (askIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => void;
   onCopied: () => void;
@@ -42,9 +47,9 @@ export function SendPanel({
     `Send these whenever you can, and tell me if anything's unclear.\n\nBest,\n${verifierName}`,
     built
   );
-  const [subject, setSubject] = useState(`${engagement.clientName}: ${emissions} verification`);
+  const subject = kept?.subject ?? `${engagement.clientName}: ${emissions} verification`;
   // Null until the person edits it: the message then follows the drafts ticked.
-  const [edited, setEdited] = useState<string | null>(null);
+  const edited = kept?.body ?? null;
   const body = edited ?? assembled;
   // Only a contact the server knows (it has an id) can be written to.
   const contacts = (engagement.clientContacts ?? []).filter((c) => c.id);
@@ -60,6 +65,25 @@ export function SendPanel({
   built.forEach((line, i) => line.askIds.forEach((id) => (lineNumbers[id] = i + 1)));
   // A typed message is not thrown away by a stray click: only Cancel closes then.
   const untouched = edited === null;
+  // The keyboard stays in the window while it is open, and goes back to what opened it.
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    if (!box.current?.contains(opener)) box.current?.focus();
+    const hold = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !box.current) return;
+      const all = [...box.current.querySelectorAll<HTMLElement>("input, textarea, a[href], button:not([disabled])")];
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey ? (at <= 0 ? all.length - 1 : at - 1) : at < 0 || at === all.length - 1 ? 0 : at + 1;
+      e.preventDefault();
+      all[next]?.focus();
+    };
+    window.addEventListener("keydown", hold);
+    return () => {
+      window.removeEventListener("keydown", hold);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && untouched && !pending) onClose();
@@ -70,7 +94,7 @@ export function SendPanel({
 
   return (
     <div className="s1-modal-scrim" role="presentation" onClick={() => untouched && !pending && onClose()}>
-      <aside className="s1-req-panel" role="dialog" aria-modal="true" aria-label={T.sendPanel.label} onClick={(e) => e.stopPropagation()}>
+      <aside ref={box} tabIndex={-1} className="s1-req-panel" role="dialog" aria-modal="true" aria-label={T.sendPanel.label} onClick={(e) => e.stopPropagation()}>
         <div className="s1-req-panel__head">
           <strong>{T.sendPanel.heading(asks.length, engagement.clientContact?.name ?? T.sendPanel.theClient)}</strong>
         </div>
@@ -114,11 +138,11 @@ export function SendPanel({
         )}
         <label className="s1-setup-field">
           <span>{T.sendPanel.subject}</span>
-          <input className="s1-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
+          <input className="s1-input" value={subject} onChange={(e) => onKeep({ subject: e.target.value })} />
         </label>
         <label className="s1-setup-field">
           <span>{T.sendPanel.message}</span>
-          <textarea className="s1-textarea s1-num" rows={12} value={body} onChange={(e) => setEdited(e.target.value)} />
+          <textarea className="s1-textarea s1-num" rows={12} value={body} onChange={(e) => onKeep({ body: e.target.value })} />
         </label>
         {problem ? (
           <div className="s1-system-banner" role="alert">

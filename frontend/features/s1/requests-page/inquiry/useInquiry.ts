@@ -211,7 +211,7 @@ export function useInquiry(
       const answer = await server.sendLine(engagementId, id, line.version);
       went = true;
       put(answer.line);
-      update((s) => ({ ...s, selected: null, notice: answer.email.sent ? null : (answer.email.note ?? T.inquiry.noEmail) }));
+      update((s) => ({ ...s, selected: s.selected === id ? null : s.selected, notice: answer.email.sent ? null : (answer.email.note ?? T.inquiry.noEmail) }));
     });
     return went;
   }
@@ -224,7 +224,7 @@ export function useInquiry(
       call.current++;
       linesRef.current = linesRef.current.filter((l) => l.id !== id);
       setRead((cur) => ({ ...cur, lines: linesRef.current }));
-      update((s) => ({ ...s, selected: null }));
+      update((s) => ({ ...s, selected: s.selected === id ? null : s.selected }));
       reload();
     });
 

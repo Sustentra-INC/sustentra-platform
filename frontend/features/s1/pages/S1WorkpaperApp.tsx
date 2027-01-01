@@ -193,6 +193,9 @@ import type { RequestTab } from "../requests/requestTree";
 import { SHOW_COVERAGE, SHOW_NEW_REQUESTS } from "../constants/features";
 import { RequestsPage } from "../requests-page/RequestsPage";
 import { useRequestsPageState } from "../requests-page/pageState";
+import { Elsewhere as RequestsElsewhere } from "../requests-page/Elsewhere";
+import { T as REQUESTS_TEXT } from "../requests-page/text";
+import { UnsavedDialog } from "../document-panel/leave";
 import { getList as getRequestList, type ListItem } from "../requests-page/api";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
@@ -516,7 +519,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // The new Requests page (SHOW_NEW_REQUESTS): its open tab and request, and what is typed and not sent.
-  const [requestsPage, updateRequestsPage] = useRequestsPageState(engagement.engagementId);
+  const [requestsPage, updateRequestsPage, requestsUnsent] = useRequestsPageState(engagement.engagementId);
+  // Sign out asks first while something typed on Requests is not sent.
+  const [askSignOut, setAskSignOut] = useState(false);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
   // again after any note change.
   const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
@@ -2855,7 +2860,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         engagement={engagement}
         engagementLoading={dataMode === "backend" && !engagement.engagementId && demoState === "loading"}
         user={dataMode === "backend" ? user : undefined}
-        onSignOut={dataMode === "backend" && user ? () => leaving(() => void signOut()) : undefined}
+        onSignOut={dataMode === "backend" && user ? () => leaving(() => (requestsUnsent ? setAskSignOut(true) : void signOut())) : undefined}
         current={navCurrent}
         documentOpen={activeView.name === "extraction"}
         methodologyData={methodologyActivity}
@@ -2916,6 +2921,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }
       >
         {activeView.name === "extraction" ? null : lostEditBanner}
+        {SHOW_NEW_REQUESTS && dataMode === "backend" && shownView.name !== "requests" ? (
+          <RequestsElsewhere page={requestsPage} update={updateRequestsPage} asks={requests.asks} lines onOpen={openRequestsList} />
+        ) : null}
+        {askSignOut ? (
+          <UnsavedDialog
+            why={REQUESTS_TEXT.unsavedWhy}
+            onAnswer={(leave) => {
+              setAskSignOut(false);
+              if (leave) void signOut();
+            }}
+          />
+        ) : null}
         {(waitsForWorkspace || (shownView.name === "methodology" && !engagement.engagementId)) && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
         ) : shownView.name === "dashboard" ? (
