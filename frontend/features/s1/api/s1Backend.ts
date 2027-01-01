@@ -159,7 +159,14 @@ export function fieldsFromExtraction(
       }
       return field;
     }) ?? [];
-  return [...read, ...handAddedFields(reviews, canonicalTypeId)];
+  const recordTypes = new Map(
+    (extractionResult?.items ?? []).flatMap((c) => (c.record_type ? [[c.record_index ?? null, c.record_type] as const] : [])),
+  );
+  const added = handAddedFields(reviews, canonicalTypeId).map((field) => {
+    const type = recordTypes.get(field.recordIndex ?? null);
+    return type ? { ...field, canonicalTypeId: type } : field;
+  });
+  return [...read, ...added];
 }
 
 /** The records and fields the read missed that a reviewer added by hand: no card in the extraction result, so each is
