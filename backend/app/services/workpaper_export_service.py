@@ -1534,17 +1534,16 @@ def build_workbook_with_fingerprint(
     )
 
     asks = [i["payload"] for i in items if i.get("kind") == "ask"]
-    _sheet(
-        book, "Requests",
-        ["Item", "Type", "What is needed", "Facility", "Period", "State", "Raised by", "Raised at", "Request no.",
-         "Conclusion", "Reason"],
-        [[(a.get("source") or {}).get("itemLabel"), a.get("type"), a.get("whatIsNeeded"),
-          (a.get("source") or {}).get("facilityName"), (a.get("source") or {}).get("period"), a.get("state"),
-          a.get("raisedByName"), _when(a.get("raisedAt")), a.get("requestNumber"),
-          (request_conclusion.public(a) or {}).get("printsAs"), (request_conclusion.public(a) or {}).get("reason")]
-         for a in asks],
-        [40, 18, 60, 22, 22, 14, 18, 20, 12, 40, 60],
-    )
+    header = ["Item", "Type", "What is needed", "Facility", "Period", "State", "Raised by", "Raised at", "Request no."]
+    widths = [40, 18, 60, 22, 22, 14, 18, 20, 12]
+    rows = [[(a.get("source") or {}).get("itemLabel"), a.get("type"), a.get("whatIsNeeded"),
+             (a.get("source") or {}).get("facilityName"), (a.get("source") or {}).get("period"), a.get("state"),
+             a.get("raisedByName"), _when(a.get("raisedAt")), a.get("requestNumber")] for a in asks]
+    closed = [request_conclusion.public(a) for a in asks]
+    if any(closed):  # the two columns only once a request here has a conclusion: until then the sheet does not change
+        header, widths = [*header, "Conclusion", "Reason"], [*widths, 40, 60]
+        rows = [[*row, (c or {}).get("printsAs"), (c or {}).get("reason")] for row, c in zip(rows, closed, strict=True)]
+    _sheet(book, "Requests", header, rows, widths)
     findings = [i["payload"] for i in items if i.get("kind") == "finding"]
     _sheet(
         book, "Findings",

@@ -130,8 +130,6 @@ The organization's audit log (the admin screen): sign-ins, user administration, 
 | `client_upload` with `inquiry_line_id` | Inquiry: document received | the client |
 | `inquiry_document_completed` / `_unmarked` | Inquiry: marked complete / unmarked | the auditor |
 | `inquiry_draft_request_made` | Inquiry: draft request made for a gap | Sustentra's AI |
-| `request_follow_up` | Request reminded | the auditor |
 | `request_message_drafted` / `request_conclusion_drafted` | Message drafted / Conclusion drafted | Sustentra's AI |
 
-`request_resolved` names the result in its summary. A client's reply is one row (`client_reply_added`) and a follow-up is
-one row (`request_follow_up`): neither also writes `request_reply_added`.
+`request_resolved` names the result in its summary when the request was closed with a conclusion.

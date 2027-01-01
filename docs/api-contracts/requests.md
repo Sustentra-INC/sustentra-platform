@@ -615,5 +615,5 @@ activity row by Sustentra's AI (`request_message_drafted`, `request_conclusion_d
 
 ## Workbook
 
-The Requests sheet has `Conclusion` (the result's export wording) and `Reason`, filled for a request closed with a
-conclusion.
+When a request of the engagement was closed with a conclusion, the Requests sheet also has `Conclusion` (the result's
+export wording) and `Reason`. Otherwise the sheet is unchanged.

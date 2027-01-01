@@ -86,7 +86,7 @@ const EVENT_LABELS: Record<string, string> = {
   client_reply_added: "Client replied",
   client_upload: "Client uploaded files",
   request_people_changed: "Request people changed",
-  request_follow_up: "Request reminded",
+  request_follow_up: "Follow-up sent",
   client_done: "Client marked uploads as done",
   inquiry_list_suggested: "List suggested",
   inquiry_document_added: "Inquiry: document added",

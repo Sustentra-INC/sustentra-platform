@@ -162,9 +162,9 @@ def test_the_activity_words_of_inquiry_and_requests_once_each_and_the_workbook()
     labels = [label for label, _, _ in found]
     for label in ("Inquiry: document removed", "Inquiry: document sent",
                   "Inquiry: document received", "Inquiry: marked complete", "Inquiry: unmarked",
-                  "Inquiry: draft request made for a gap", "Client replied", "Request reminded", "Request closed"):
+                  "Inquiry: draft request made for a gap", "Client replied", "Follow-up sent", "Request closed"):
         assert labels.count(label) == 1, (label, labels)
-    assert labels.count("Inquiry: document added") == 2 and labels.count("Inquiry: document edited") == 2 and "Reply added" not in labels
+    assert labels.count("Inquiry: document added") == 2 and labels.count("Inquiry: document edited") == 2 
     draft_row = next(s for s in found if s[0] == "Inquiry: draft request made for a gap")
     assert draft_row[1] == "Sustentra's AI"
     assert rows("SELECT actor_user_id FROM audit_logs WHERE event_type = 'inquiry_draft_request_made'")[0][

@@ -299,7 +299,6 @@ async def add_reply(
     db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, author: Author, ask_id: str, *,
     body: str, files: Sequence[StoredFile], key: str | None, meta: Mapping[str, Any], opening: bool = False,
     via: str | None = None, recorded_by: uuid.UUID | None = None, audit_extra: Mapping[str, Any] | None = None,
-    logged: bool = True,
 ) -> dict[str, Any]:
     """A reply with its files. ``opening`` (DA-2) writes the request's opening message instead: the files a request was
     created with. It is not a reply: no ``request_reply_added`` event (the create's own audit event carries the count)."""
@@ -325,8 +324,7 @@ async def add_reply(
              "sha": item.sha256, "key": item.storage_key, "pages": item.page_count},
         )).mappings().one()
         stored.append(dict(row))
-    # A client's own act has its own event (client_reply_added, client_upload), and a follow-up has request_follow_up.
-    if logged and not opening and user.role != "client":
+    if not opening:
         await _audit(db, "request_reply_added", engagement, user, meta, {
             "ask_id": ask_id, "reply_id": str(reply["id"]), "author_kind": author.kind, "file_count": len(files),
             **(audit_extra or {})})

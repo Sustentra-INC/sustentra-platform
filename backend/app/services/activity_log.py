@@ -125,7 +125,7 @@ EVENT_LABELS: dict[str, str] = {
     "client_reply_added": "Client replied",  # BE-8
     "client_upload": "Client uploaded files",  # BE-8
     "request_people_changed": "Request people changed",  # BE-10
-    "request_follow_up": "Request reminded",  # BE-10
+    "request_follow_up": "Follow-up sent",  # BE-10
     "client_done": "Client marked uploads as done",  # BE-8b
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
@@ -869,7 +869,7 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "request_people_changed":
             return f"{a} changed who {ask()} is assigned to or tagged to"
         case "request_follow_up":
-            return f"{a} reminded the client on {ask()}"
+            return f"{a} followed up on {ask()}"
         case "inquiry_document_added" | "inquiry_document_edited" | "inquiry_document_removed" | "inquiry_document_sent":
             return f"{a} {_INQUIRY_VERBS[event]} the Inquiry document {_line_name(ctx, meta.get('line_id'))}"
         case "inquiry_document_completed":
