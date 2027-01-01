@@ -20,7 +20,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Sequence
+
+from backend.app.domain import fuel_units
 
 ESTIMATED_FLAG = "estimated_read"
 REVISES_FIELD = "supersedes_reference"
@@ -159,6 +162,61 @@ _BASE = (r"(?:ccf|mcf|cf|scf|cubic\s+f(?:ee|oo)t|hundred\s+cubic\s+f(?:ee|oo)t|m
 _FACTOR = re.compile(rf"\d(?:[.,]\d+)?\s*{_ENERGY}\s*(?:per|/)\s*(?:1\s*|one\s+)?{_BASE}\b", re.I)
 # "1,000 CCF x 1.05 = 1,050 therms", "(500 x 1.05 = 525.0)": the conversion worked out on the bill.
 _DERIVATION = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:[a-z³]+\s*)?[x×*]\s*\d+\.\d+\s*=\s*\d", re.I)
+
+
+# "9,432 CCF x 1.0370 therms per CCF = 9,781 therms": a working that names what it starts from, the factor with both
+# its units, and what it comes to.
+_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+_STATED_WORKING = re.compile(
+    rf"(?<![\d.,])({_NUMBER})\s*({_BASE})\s*[x×*]\s*(\d+(?:\.\d+)?)\s*({_ENERGY})\s*(?:per|/)\s*(?:1\s*|one\s+)?({_BASE})"
+    rf"\s*=\s*({_NUMBER})\s*({_ENERGY})\b", re.I)
+
+
+# A number that can only be read one way: groups of thousands twice over, or a comma group and then decimals.
+_SETTLES_THOUSANDS = re.compile(r"(?<![\d.,])\d{1,3}(?:(?:,\d{3}){2,}|(?:,\d{3})+\.\d+)(?![\d.,]?\d)")
+# Exactly three digits after a single dot or comma: a thousand or a decimal, as the writer counts.
+_TWO_WAYS = re.compile(r"\d{1,3}[.,]\d{3}$")
+
+
+def _heat_content_possible(fuel: str | None, factor: str, energy: str, per: str) -> bool:
+    """Whether ``factor`` ``energy`` per ``per`` is a heat content ``fuel`` can have (``ef_source.hhv_range``)."""
+
+    from backend.app.services import ef_source
+
+    energy_unit, per_unit = fuel_units.unit_named(energy, thermal=True), fuel_units.unit_named(per, thermal=True)
+    if not fuel or energy_unit is None or per_unit is None:
+        return False
+    for unit in ("scf", "gal", "short_ton"):
+        band = ef_source.hhv_range(fuel, unit)
+        if band is None:
+            continue
+        try:
+            value = fuel_units.heat_content_mmbtu_per(Decimal(factor), energy_unit, per_unit, unit)
+        except fuel_units.UnitError:
+            return False
+        return band[0] <= value <= band[1]
+    return False
+
+
+def worked_out(rows: Sequence[Any], fuel: str | None) -> set[tuple[Decimal, str]]:
+    """The energy figures the bill works out itself for ``fuel``, each with its unit as written: both units printed,
+    a heat content that fuel can have stated between them, the arithmetic right to the places printed, and no number
+    that reads two ways unless the document shows how it writes thousands. Anything less is not here."""
+
+    texts = [" ".join(" ".join(cell.text for cell in row.cells).split()) for row in rows]
+    settled = any(_SETTLES_THOUSANDS.search(text) for text in texts)
+    found: set[tuple[Decimal, str]] = set()
+    for text in texts:
+        for start, base, factor, energy, per, result, unit in _STATED_WORKING.findall(text):
+            if not settled and (_TWO_WAYS.match(start) or _TWO_WAYS.match(result)):
+                continue
+            comes_to = Decimal(result.replace(",", ""))
+            half_a_place = Decimal(5).scaleb(int(comes_to.as_tuple().exponent) - 1)
+            if (base.casefold() == per.casefold() and energy.casefold().rstrip("s") == unit.casefold().rstrip("s")
+                    and abs(Decimal(start.replace(",", "")) * Decimal(factor) - comes_to) <= half_a_place
+                    and _heat_content_possible(fuel, factor, energy, per)):
+                found.add((comes_to, unit))
+    return found
 
 
 def prints_conversion(rows: Sequence[Any]) -> bool:

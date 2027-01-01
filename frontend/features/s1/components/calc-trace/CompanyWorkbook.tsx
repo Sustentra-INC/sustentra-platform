@@ -21,7 +21,7 @@ const STATUS_WORD: Record<CompanyValue["status"], string> = {
   rejected: "Rejected",
 };
 
-export const COMPANY_SOURCE_TEXT = { workbook: "From the workbook", typed: "Typed in Setup" } as const;
+export const COMPANY_SOURCE_TEXT = { workbook: "From the workbook", typed: "Typed on Verification" } as const;
 
 /** The server's own sentence, for a failed company-workbook request. */
 function sentence(error: unknown): string {

@@ -9,8 +9,8 @@ Two sources, in the unit Step 2 leaves the line's fuel in (``MMBtu/<unit>``):
 * ``default``: the typical heat content of the line's emission factor source (Hub Table 1 or Subpart C C-1).
 
 Which one a line uses: the company's method (``company_method.hhv_basis``) or the reviewer's choice (``hhv_source``);
-without either, the bills' when every counted record has an accepted, in-band one (``Offer.complete``), else the
-source's (E4). An HHV a reviewer enters for the line wins over both. This module only builds the offer; the
+without either, each bill's accepted, in-band one for its own quantity, the source's typical one for a bill without,
+and the typical one for the line when no bill has one (E4). A company's own accepted heat content comes before both. An HHV a reviewer enters for the line wins over both. This module only builds the offer; the
 equation and the HHV it works with are chosen in ``stationary`` and ``decisions``.
 """
 
@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.app.domain import fuel_units
@@ -112,6 +112,22 @@ class Offer:
 
         return self.complete and not self.out_of_auto_band()
 
+    def in_auto_band(self) -> Offer:
+        """The offer the bills' DEFAULT is worked from (E4): each bill stands alone, so one outside ``AUTO_BAND`` takes the
+        source's typical heat content for its own quantity and the others keep theirs."""
+
+        far = self.out_of_auto_band()
+        if not far or self.default is None:
+            return self
+        return replace(self, bills=[b for b in self.bills if b not in far],
+                       gaps=[*self.gaps, *((b.record, b.quantity, True) for b in far)],
+                       refused=[*self.refused, self._outside(far)])
+
+    def _outside(self, far: list[BillHHV]) -> str:
+        shown = ", ".join(f"{b.file_name or b.document_id}: {b.value:g}" for b in far)
+        return (f"{len(far)} accepted heat content(s) ({shown} {self.unit}) are outside "
+                f"{AUTO_BAND[0]:g} to {AUTO_BAND[1]:g} times the source's typical {self.default:g}.")
+
     def why_not_auto(self) -> str | None:
         """Why the bills' heat contents are not the line's default, in words (none accepted, partial, out of band, or
         both), or None when they are."""
@@ -126,9 +142,7 @@ class Offer:
                          + (" (see below)." if self.refused else "."))
         far = self.out_of_auto_band()
         if far and self.default is not None:
-            shown = ", ".join(f"{b.file_name or b.document_id}: {b.value:g}" for b in far)
-            parts.append(f"{len(far)} accepted heat content(s) ({shown} {self.unit}) are outside "
-                         f"{AUTO_BAND[0]:g} to {AUTO_BAND[1]:g} times the source's typical {self.default:g}.")
+            parts.append(self._outside(far))
         if not parts:
             return None
         return " ".join(parts) + " The source's typical heat content is the default; choose the bills' to use them."

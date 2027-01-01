@@ -161,7 +161,7 @@ function getValues(data: AssistantData, input: Record<string, unknown>) {
     values: matches.slice(0, MAX_VALUES).map((v) => ({
       ref: `val:${v.id}`,
       what: v.whatItIs,
-      value: v.missing || v.value === "not found" ? "not found on the document" : `${v.value}${v.unit ? ` ${v.unit}` : ""}`,
+      value: v.missing || v.value === "not found" ? "not found" : `${v.value}${v.unit ? ` ${v.unit}` : ""}`,
       scope: v.scope,
       period: v.period,
       facility: facilityName(v.facilityId) ?? (v.entityLevel ? "entity-level" : "not yet known"),

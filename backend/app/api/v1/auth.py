@@ -47,8 +47,8 @@ class VerifyRequest(BaseModel):
 
     challenge_id: str = Field(min_length=1, max_length=64)
     code: str = Field(min_length=1, max_length=16)
-    # False: the session cookie ends when the browser closes.
-    keep_signed_in: bool = True
+    # Ignored: a sign-in page loaded before the option was removed still sends it.
+    keep_signed_in: bool | None = None
 
 
 class ResendRequest(BaseModel):
@@ -111,7 +111,7 @@ async def login_verify(
     outcome = await login_service.verify_login(db, payload.challenge_id, payload.code, _meta(request))
     response = _respond(outcome)
     if outcome.session_token:
-        set_session_cookie(response, outcome.session_token, keep_signed_in=payload.keep_signed_in)
+        set_session_cookie(response, outcome.session_token)
     return response
 
 

@@ -127,7 +127,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 |---|---|---|---|---|
 | 3.1 | Sidebar "Switch engagement" does nothing. Sky hit it on 6 Dec; treat as High. | FRONTEND-ONLY | done (branch `feat/engagement-switcher`): on staging the button lists `GET /engagements` and opens the picked one in place, on its Dashboard. The demo is unchanged: the button still does nothing there. | Was `S1Chrome.tsx:296` on `fc5f4915`. Now `S1Chrome.tsx:371-396` (button and popover), `S1Chrome.tsx:254-311` (`EngagementSwitcherPopover`), `S1WorkpaperApp.tsx:2144-2166` (backend wiring). Test: `tests/engagementSwitcher.test.tsx` |
 | 3.2 | "Account menu" does nothing | FRONTEND-ONLY | done (branch `feat/haul-1`): the account card opens a menu (the shared popover) with "Sign out", the same sign-out as the top bar's. Whether it should also hold Admin, Add people or Organizations (the top bar's other links) needs a decision. The card shows on staging only (the demo has no signed-in user). | `components/S1Chrome.tsx:496-503` (button), `:523-539` (menu). Test: `tests/chromeUser.test.tsx` |
-| 3.3 | "Keep me signed in" now works on the real sign-in: ticked keeps the session cookie for up to 7 days, unticked ends it when the browser closes. The 8-hour idle limit still applies to both. | DONE | built 29 Dec 2026 | `LoginFlow.tsx`, `keep_signed_in` on `login/verify`. The demo's own box (`DemoSignIn.tsx`) still does nothing. |
+| 3.3 | No "Keep me signed in" box: everyone stays signed in until 8 hours away (and at most 7 days from signing in). Replaces the 29 Dec build. | DONE | 31 Dec 2026 | `LoginFlow.tsx`, `sessions.py`. |
 
 **Section 4: usability problems seen on staging**
 
@@ -239,7 +239,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | 5 | 6 Dec 2026 | Build a version-control system: key features with tests, PR Added and Removed sections, a demo-only list, a removal log. | Vivian, report 8.3 |
 | 6 | 6 Dec 2026 | Do not build the read-only earlier notes list: the moved notes would show twice. | Report section 2, row 2 |
 | 7 | 6 Dec 2026 | The `drawnWhole` gate (`S1WorkpaperApp.tsx:2506-2507`) stays demo-only. | Report section 1 |
-| 8 | 29 Dec 2026 | Keep "Keep me signed in" and make it work. Replaces the 6 Dec decision to remove it. | Thanishque, 29 Dec 2026 |
+| 8 | 31 Dec 2026 | Remove "Keep me signed in"; everyone stays signed in until 8 hours away. Replaces the 29 Dec decision to keep it. | Thanishque, 31 Dec 2026 |
 | 9 | 6 Dec 2026 | Word and email in their original layout (B-9) is parked: nothing to do for it now. Superseded 9 Dec: B-9 is live, built on `fe-backup/b-live-wiring` (decision 14). | Report section 4.1 |
 | 10 | 6 Dec 2026 | The engagement switcher is High, and the first fix after this PR. | Report sections 9 and START HERE |
 | 11 | 6 Dec 2026 | A provider admin is read-only across client organizations by design; the server keeps its 403 "Forbidden". | Report section 6 |

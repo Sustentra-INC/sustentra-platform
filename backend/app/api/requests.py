@@ -41,6 +41,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictInt,
@@ -60,7 +61,8 @@ from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services.calculation_lines import LINE_KEY
-from backend.app.services import methodology_review, request_service, workpaper_item_service
+from backend.app.services import methodology_review, request_conclusion, request_list_service, request_service
+from backend.app.services import workpaper_item_service
 from backend.app.services import request_reply_service as replies
 from backend.app.services.upload_validation import UploadRejected
 from backend.app.services import request_notification_service as notifications
@@ -81,11 +83,42 @@ def _item_key(value: str) -> str:
     return value
 
 
+def whole_number(value: Any) -> Any:
+    """``Literal[1, 3, 7]`` alone would take ``true`` and ``1.0`` for 1."""
+
+    if value is not None and type(value) is not int:
+        raise ValueError("must be a whole number")
+    return value
+
+
+async def refuse_unstorable_text(request: Request) -> None:
+    """422 for text that cannot be stored or even echoed back: half of an emoji (a lone surrogate) or a NUL, anywhere
+    in the JSON body. Runs as a route dependency, so it answers before FastAPI's own validation error, which would
+    repeat the broken text and fail with 500. The answer has the shape of a validation error and repeats nothing."""
+
+    try:
+        body = await request.json() if await request.body() else None
+    except ValueError:
+        return  # not JSON: FastAPI's own refusal
+    waiting = [body]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, dict):
+            waiting.extend(value.keys())
+            waiting.extend(value.values())
+        elif isinstance(value, list):
+            waiting.extend(value)
+        elif isinstance(value, str) and (chr(0) in value or any(0xD800 <= ord(ch) <= 0xDFFF for ch in value)):
+            raise HTTPException(status_code=422, detail=[{
+                "type": "string_unicode", "loc": ["body"],
+                "msg": "Input should be a valid string, unable to parse raw data as a unicode string"}])
+
+
 AskId = Annotated[str, AfterValidator(_item_key)]
 RequestType = Literal["missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate"]
 # ``requests_tab``: a free-text request raised from the Requests tab itself, with no document or value behind it.
 AskOrigin = Literal["workspace_document", "review_value", "expected_item", "data_point", "methodology_row",
-                    "requests_tab", "calculation_line"]
+                    "requests_tab", "calculation_line", "inquiry"]
 # Text a person writes: surrounding spaces removed; the required ones must not be blank.
 WhatIsNeeded = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 ItemLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -177,6 +210,9 @@ class RequestSend(_Body):
     body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
                                            max_length=notifications.MAX_MESSAGE)] | None = None
     recipients: list[SendRecipient] | None = Field(default=None, max_length=notifications.MAX_RECIPIENTS)
+    # The auditor's own reminder on every request of the send: 3 days when left out, null for off. Emails nobody.
+    reminderDays: Annotated[Literal[1, 3, 7] | None, BeforeValidator(whole_number)] = (
+        request_list_service.DEFAULT_REMINDER_DAYS)
 
     @field_validator("askIds")
     @classmethod
@@ -194,6 +230,11 @@ class RequestResolve(_Body):
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:
         return value or None
+
+    @field_validator("note")
+    @classmethod
+    def _unseen_is_none(cls, value: str | None) -> str | None:
+        return value if value and request_conclusion.has_visible_text(value) else None
 
 
 class RequestWithdraw(_Body):
@@ -294,6 +335,7 @@ async def _audit(
 
 _METHODOLOGY_OPEN = (request_service.NOT_YET_SENT, request_service.REQUESTED)
 _ASK_METH_PREFIX = "ASK-METH-"  # request ids the server makes for a Methodology follow-up; a client may not send one
+_ASK_INQ_PREFIX = "ASK-INQ-"  # and for the draft an Inquiry gap becomes
 _UNSAFE_KEY = re.compile(r"[^A-Za-z0-9:._-]")
 
 
@@ -567,7 +609,7 @@ async def _create(
         if response.status_code != 200:  # a new request (200: the open one, whose people are not touched)
             await _tell_assignees(db, engagement, made, user, background, sessions, send_email)
         return made
-    if body.id.startswith(_ASK_METH_PREFIX):  # the server's own keys: a client id here could take a row's key
+    if body.id.startswith((_ASK_METH_PREFIX, _ASK_INQ_PREFIX)):  # the server's own keys: a client id here could take a row's key
         raise HTTPException(status_code=422, detail="reserved_request_id")
     if body.linkedFromAskId is not None:
         rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [body.linkedFromAskId])
@@ -644,6 +686,8 @@ async def send_requests(
             request_service.actor_of(user),
             now,
         )
+    reminder = request_list_service.reminder(body.reminderDays, request_service.actor_of(user), now)
+    sent = {ask_id: {**ask, "reminder": reminder} for ask_id, ask in sent.items()}
     # R-5: every request keeps the message it was sent with, and the contacts written to are tagged on it (so they
     # see it in the portal once they have access).
     kept = notifications.stored_message(body.subject, body.body, message_to)
@@ -735,7 +779,8 @@ async def edit_request(
     return saved
 
 
-@router.post("/engagements/{engagement_id}/requests/{ask_id}/resolve", response_model=dict[str, Any])
+@router.post("/engagements/{engagement_id}/requests/{ask_id}/resolve", response_model=dict[str, Any],
+             dependencies=[Depends(refuse_unstorable_text)])
 async def resolve_request(
     ask_id: str,
     request: Request,

@@ -10,6 +10,7 @@ import { cardProvenance } from "../components/ExtractionReview";
 import { ProvenanceLabel, provenanceText } from "../components/ProvenanceLabel";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import type { ReviewValue } from "../types/review";
+import { said } from "./said";
 
 afterEach(cleanup);
 
@@ -90,11 +91,11 @@ describe("Extraction review value cards", () => {
 
   it("accepted, corrected and keyed values say who", () => {
     const { rerender } = render(<div>{cardProvenance(value({ reviewState: "accepted", record: [human("accepted")] }), null)}</div>);
-    expect(screen.getByText(/^Accepted by MO/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Accepted by MO/))).toBeInTheDocument();
     rerender(<div>{cardProvenance(value({ reviewState: "corrected", originalValue: "42.31", record: [human("corrected")] }), null)}</div>);
-    expect(screen.getByText(/^Corrected by MO .*was 42\.31/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Corrected by MO .*was 42\.31/))).toBeInTheDocument();
     rerender(<div>{cardProvenance(value({ reviewState: "corrected", originalValue: null, record: [human("added")], span: { page: 3, x: 0.1, y: 0.1, w: 0.1, h: 0.02 } }), null)}</div>);
-    expect(screen.getByText(/^Keyed by MO .*highlighted on page 3/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Keyed by MO .*highlighted on page 3/))).toBeInTheDocument();
   });
 
   it("an accepted value with no human record reads Accepted by a reviewer, never Read by AI", () => {
