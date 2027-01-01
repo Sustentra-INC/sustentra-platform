@@ -68,6 +68,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 from backend.app.core.config import Settings
 from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant, is_mixture
+from backend.app.services.reviewed_evidence import ADDED_ROW
 from backend.app.services import document_parts as dp
 from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import printed_numbers as pn
@@ -84,6 +85,7 @@ from backend.app.services.statement_segments import _accounts
 from backend.app.services.stationary_combustion_extractor import (
     StationaryCombustionExtractor,
     _norm as _plain,
+    is_sum_label,
     names_purchased_thermal,
 )
 from backend.app.services.thermal_extractor import (
@@ -1608,6 +1610,10 @@ class AiFirstExtraction:
 
         spec = spec or read.spec or spec_for(canonical_type_id)  # the spec ``_read`` chose; never re-picked here
         assert spec is not None, canonical_type_id
+        second = {i.get("record_index") for i in rule_result.get("items") or []
+                  if ADDED_ROW in (i.get("validation_flags") or [])}
+        if second:
+            return self._beside(read, rule_result, second, targets, canonical_type_id, lines, spec)
         names = [str(t["field_id"]) for t in targets if t.get("field_id")]
         by_name = {str(t["field_id"]): t for t in targets if t.get("field_id")}
         indexed, others = rule_records(rule_result.get("items") or [], set(names))
@@ -1696,6 +1702,64 @@ class AiFirstExtraction:
         result.update(items=items, candidate_count=len(items), record_count=len(rows))
         matched = sum(1 for i, j in pairs if i is not None and j is not None)
         return result, counts, held, (len(read.records), len(rules), matched)
+
+    def _beside(self, read: Read, rule_result: Mapping[str, Any], second: set[Any],
+                targets: Sequence[Mapping[str, Any]], canonical_type_id: str, lines: Sequence[DocumentLine],
+                spec: TypeSpec) -> tuple[dict[str, Any], Counts, str | None, tuple[int, int, int]]:
+        """``combine`` when the rules' second reading added rows (PRO-137). The result is made without them, as if there
+        were one reading. A row the AI read too (same quantity and dates) is then already in it; only the others are
+        added, after every other record, with their flags, to wait for a person."""
+
+        items_in = rule_result.get("items") or []
+        first = {**rule_result, "items": [i for i in items_in if i.get("record_index") not in second]}
+        result, counts, held, records = self.combine(read, first, targets, canonical_type_id, lines, spec)
+        compared = [*spec.record_measures, *spec.period]
+
+        def grouped(items: Sequence[Mapping[str, Any]]) -> dict[Any, list[Any]]:
+            out: dict[Any, list[Any]] = {}
+            for item in items:
+                out.setdefault(item.get("record_index"), []).append(item)
+            return out
+
+        def said(group: list[Any]) -> list[tuple[str, str]]:
+            values = {i.get("field_name"): i for i in group if _has_value(i)}
+            return [(str(values.get(n, {}).get("normalized_value")),
+                     str(values.get(n, {}).get("unit")) if n in spec.record_measures else "") for n in compared]
+
+        only_ai = [said(g) for g in grouped(result["items"]).values()
+                   if any(i.get("field_name") in spec.record_measures and AI_SUGGESTED in i["validation_flags"] for i in g)]
+        extra = []
+        for index, group in grouped([i for i in items_in if i.get("record_index") in second]).items():
+            if said(group) in only_ai:
+                only_ai.remove(said(group))
+            else:
+                extra.append(group)
+        if not extra:
+            return result, counts, held, records
+        used = [i["record_index"] for i in result["items"] if isinstance(i.get("record_index"), int)]
+
+        if not used:  # one record so far: it takes a number, keeping its ids, or it would read as the whole document's
+            values = {i.get("field_name"): i.get("normalized_value") for i in result["items"]}
+            for item in result["items"]:
+                item.update(record_index=1, record_key=_key_text(1, values.get, spec.period, spec.key_fields))
+                _keyed(item, item["record_key"])
+            used = [1]
+        for index, group in enumerate(extra, start=max(used) + 1):
+            group = copy.deepcopy(group)
+            values = {i.get("field_name"): i.get("normalized_value") for i in group}
+            key = _key_text(index, values.get, spec.period, spec.key_fields)
+            for item in group:
+                base = re.sub(r"::r\d+$", "", str(item.get("candidate_id") or ""))
+                item.update(record_index=index, record_key=key, candidate_id=f"{base}::r{index}")
+                _keyed(item, key)
+            for item in group:
+                flags = list(item.get("validation_flags") or [])
+                if _has_value(item):
+                    flags += [AI_DID_NOT_READ, *([AI_RULES_CONTRADICT] if held else [])]
+                item["validation_flags"] = list(dict.fromkeys(flags))
+            result["items"].extend(group)
+        result.update(candidate_count=len(result["items"]), record_count=len(grouped(result["items"])))
+        return result, counts, held, records
 
     @staticmethod
     def _kind_value(read: Read, spec: TypeSpec, lines: Sequence[DocumentLine], document_id: str) -> Value | None:
@@ -1823,6 +1887,16 @@ _TOTAL_WORDS = re.compile(r"\b(?:grand total|sub[ -]?totals?|totals?|sum|(?:all|
 _USAGE_WORDS = re.compile(r"\b(?:billed usage|usage|consumption|used)\b")
 _ENERGY_WORDS = re.compile(rf"\b(?:{_UNIT_WORD}|electric(?:ity)?|energy|natural gas|gas|steam|chilled water|hot water|"
                            r"propane|diesel)\b")
+def _printed_as_table_total(value: Value, printed: Sequence[str]) -> bool:
+    """Every line that prints this figure has nothing else beside it, or a total's label."""
+
+    decimal_comma = pn.document_convention(printed)
+    figure = pn.read_number(str(value.raw), decimal_comma)
+    found = [f"{line[:match.start()]} {line[match.end():]}" for line in printed for match in pn.TOKEN.finditer(line)
+             if figure is not None and pn.read_number(match.group(0), decimal_comma) == figure]
+    return bool(found) and all(not re.search(r"[^\W_]", rest) or is_sum_label(rest) for rest in found)
+
+
 def _figure(ai: AiRecord | None, spec: TypeSpec) -> str:
     """A left-out record's quantity, as printed and as stored, with its site."""
 
@@ -1901,8 +1975,9 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
     Only a record the AI alone found, with no meter of its own, can be a total. Both must hold: its quantity is exactly
     the sum, in the same unit and for the same fuel, of every other record of its site with the same end date and a
     start that is the same or not read (a record with no site, in a document of one account: of every record of that
-    end date), two records or more; and the document prints that figure as a total (``_printed_as_total``). One a
-    person may have decided on stays."""
+    end date), two records or more; and the document prints that figure as a total (``_printed_as_total``). One with
+    no period at all adds up every record of its site, all of them dated: its line is bare or labelled a total, else it
+    is flagged. One a person may have decided on stays."""
 
     none: tuple[set[int], set[int], set[int]] = (set(), set(), set())
     if len(spec.period) != 2 or spec.keep_order or tuple(spec.record_measures) != ("activity_quantity",):
@@ -1935,8 +2010,8 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
         return ai is not None and j is not None
 
     every = range(len(rows))
-    one_account = len({_code(a) for a in accounts}
-                      | {_code(a) for p in every if (a := get(p)("account_number"))}) == 1
+    held_accounts = {_code(a) for a in accounts} | {_code(a) for p in every if (a := get(p)("account_number"))}
+    one_account = len(held_accounts) == 1
     names = {str(name) for p in every if (name := get(p)(spec.facility_field))}
     loose = [p for p, (ai, j) in enumerate(rows)
              if ai is not None and j is None and not ai.get(spec.meter_field) and quantity(p) is not None]
@@ -1955,17 +2030,23 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
         assert own is not None
         scope = [p for p in every if p != position and p not in totals and p not in repeats
                  and (site(p) == where if where else True)]
-        same = [p for p in scope if end and period(p)[1] == end and (not start or period(p)[0] in (None, "", start))]
+        undated = not start and not end  # a table's last row, under rows that each have their period
+        if undated:  # a blank month beside it adds nothing
+            scope = [p for p in scope if quantity(p) is not None]
+        same = [p for p in scope if (period(p)[1] if undated else
+                                     end and period(p)[1] == end and (not start or period(p)[0] in (None, "", start)))]
         figures = [q for p in same if (q := quantity(p)) is not None]
         fuels = {str(value) for p in [*same, position] if (value := get(p)(spec.kind_field))}
-        dated = any(period(p)[0] == end for p in [*same, position])  # one day each: purchases, not lines of a bill
-        adds_up = not dated and (bool(where) or one_account) and len(figures) == len(same) and len(fuels) <= 1 \
+        dated = not undated and any(period(p)[0] == end for p in [*same, position])  # one day each: purchases, not lines of a bill
+        adds_up = (not undated or len(same) == len(scope)) and not dated and (bool(where) or one_account or (undated and not held_accounts)) and len(figures) == len(same) and len(fuels) <= 1 \
             and all(unit == own[1] for _, unit in figures) and sum((n for n, _ in figures), Decimal(0)) == own[0]
         ai = rows[position][0]
         assert ai is not None
         mine = {name for name in names if _code(name) == where} if where else set()
-        total = adds_up and len(same) >= 2 and _printed_as_total(
-            ai.values["activity_quantity"], sorted(mine), sorted(names - mine), printed)
+        figure = ai.values["activity_quantity"]
+        total = adds_up and len(same) >= 2 and (
+            not where and _printed_as_table_total(figure, printed) if undated else
+            _printed_as_total(figure, sorted(mine), sorted(names - mine), printed))
         if total and not _decided(position, rows, rules, spec, standing):
             totals.add(position)
             parts.update(same)
@@ -1973,6 +2054,8 @@ def _printed_totals(rows: Sequence[tuple[AiRecord | None, int | None]],
         if adds_up and len(same) == 1 and where:
             repeats.add(position)
         others = [p for p in scope if _overlap(period(position), period(p))]
+        if undated and adds_up and len(same) >= 2:
+            others = same
         if others:
             # The doubtful record is flagged; a record both readers agree on only when its own period is not whole.
             unsure.add(position)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from backend.app.services.electricity_extractor import ElectricityExtractor
 from backend.app.services.extraction_candidate_service import ExtractionCandidateService
 from backend.app.services.extraction_target_service import ExtractionTargetService
@@ -67,6 +68,9 @@ class ExtractionService:
             None,
         )
         if fuel_extractor is not None:
+            if payload.get("first_reading_only") and isinstance(fuel_extractor, StationaryCombustionExtractor):
+                fuel_extractor = copy.copy(fuel_extractor)  # shared between requests: the switch is on a copy
+                fuel_extractor.first_reading_only = True
             outcome = fuel_extractor.extract(parser_output, extraction_targets, evidence_id)
             result = {
                 "evidence_id": evidence_id,

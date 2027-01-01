@@ -38,6 +38,7 @@ from backend.app.repositories.pipeline_repository import PostgresPipelineRunRepo
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
 from backend.app.services.document_upload_service import DocumentUploadService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
+from backend.app.services import stationary_combustion_extractor as reader
 from backend.app.services.postgres_file_store import PostgresFileStore
 from backend.app.services.reviewed_evidence import items_with_added
 from backend.app.services.sessions import SESSION_COOKIE
@@ -56,6 +57,7 @@ STEPS = 25
 FIELDS = ("activity_quantity", "fuel_type", "activity_unit", "service_period_start", "service_period_end")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 NEW_READER = StationaryCombustionExtractor._is_row_without_quantity
+SECOND_READ = reader.SECOND_READ_MAX_ROWS
 
 
 def _workbook(rng: random.Random, dated: bool) -> bytes:
@@ -131,6 +133,7 @@ class _Run:
     async def read(self) -> None:
         StationaryCombustionExtractor._is_row_without_quantity = (
             (lambda *_a, **_k: False) if self.old_reader else NEW_READER)  # the old reader skips blank rows
+        reader.SECOND_READ_MAX_ROWS = 0 if self.old_reader else SECOND_READ  # and it read a file once (PRO-137)
         # one date only: an empty row has nothing else of its own, and with both moved it cannot be told
         StationaryCombustionExtractor.extract = _moved(self.rng.choice([set(), {"service_period_end"}]))
         await self.api.ok("POST", f"/api/v1/documents/{self.document}/processing-runs", json={})
@@ -286,6 +289,7 @@ def app_on_postgres() -> Any:
         documents_api.configure_services(upload_service=original[0], pipeline_service=original[1],
                                          storage_service=original[2], run_repository=original[3])
         StationaryCombustionExtractor._is_row_without_quantity = NEW_READER
+        reader.SECOND_READ_MAX_ROWS = SECOND_READ
         StationaryCombustionExtractor.extract = EXTRACT
         sync_engine.dispose()
 

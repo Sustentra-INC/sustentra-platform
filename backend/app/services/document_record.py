@@ -37,6 +37,7 @@ from backend.app.services import printed_total
 from backend.app.services import printed_values as pv
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
+    ADDED_ROW,
     ELECTRICITY,
     MOBILE,
     REVIEWED,
@@ -202,6 +203,19 @@ class RecordInvalid(ValueError):
 
 def supported(canonical_type_id: Any) -> bool:
     return str(canonical_type_id or "") in TYPES
+
+
+def without_held(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``items`` without the records only the reader's second reading found (PRO-137) whose quantity no person has
+    accepted or edited yet: the document's record and its total hold none of them. They are reviewed one by one."""
+
+    second = [i for i in items if i.get("field_name") == "activity_quantity"
+              and ADDED_ROW in (i.get("validation_flags") or [])]
+    if not second:
+        return items
+    held = {i.get("record_index") for i, r in zip(second, resolve_decisions(second, decisions))
+            if r.decision is None or r.decision.get("decision") not in REVIEWED}
+    return [i for i in items if i.get("record_index") not in held]
 
 
 def record_index_of(items: list[dict[str, Any]]) -> Any:

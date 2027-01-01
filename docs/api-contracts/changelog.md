@@ -1,5 +1,28 @@
 # Changelog
 
+## A table's own total row is never usage (29 Dec 2026, PRO-137)
+
+- A usage table's last row labelled "Sum" counted as one more month (21,727 therms read as 43,454). Two kinds of row are now left out: one that adds up two or more rows above it and holds only a total label (its first words, not repeated down its column) and figures; and, as before, a last row with no date, meter or word at all.
+- The row is left out only when its figure is that sum within printed rounding, the same allowance the highlighted printed total (PRO-161) uses. That highlight now also points at a last row labelled "Sum" or with no words, so what is left out is what is highlighted.
+- A row naming its own meter, site, class or anything else is never left out. Words like "Annual" or "Combined" under a column of names are not taken for a total. A row that still looks like a total is kept and flagged `possible_summary_or_continuation` ("possible summary line").
+- Sustentra's AI: a record it alone read with no period and no site, equal to the sum of every dated record, whose every line is bare or labelled as a total, is left out as the document's printed total.
+- `waiting_from_total` leaves out rows rejected before the Accept or since.
+- No new route, field or screen text. Records already read keep the row until the document is read again.
+
+## Rows a usage table missed are read, flagged, and count only once accepted by hand (28 Dec 2026, PRO-137)
+
+No migration and no new route. One new flag code, `found_on_second_read`, and one new record field. A document already read keeps what is stored.
+
+- A file is read as before. Where that reading met a row with no figure, a repeated header after a Total, or left a quarter row out, it is read a second time. The second reading is used only when it holds every record of the first with the same values, units, dates and site. The first reading's records keep their values, flags and candidate ids, and are numbered first. Where there was one record and more are added, it becomes `record_index` 1.
+- Every row the second reading adds is flagged `possible_double_count` and `found_on_second_read`, whatever it says: it can be last year's month, a repeated table, a payment or a total line.
+- Where Sustentra's AI reads the document, a row it read too, with the same quantity, unit and dates, is not an added row: it is as it was, with no new flag.
+- An added row is in no total until a person accepts that row itself. "Accept all" never takes it, with `include_flagged` or without. `GET`/`PUT .../documents/{document_id}/record` and its `accept` leave it out of the record and list its number in `other_records`.
+- Accepting an added row ends an accepted total of that document, as adding any record does: Accept the record again and the total holds it.
+- The record answer gains `waiting_from_total: number[]`: of `other_records`, the rows the second reading found that the latest Accept of a total counted (after an Undo accept, an edit, or a read without the AI). No screen shows it yet.
+- An accepted total also stays when a later read finds by its second reading some of the values the total was built from, all unchanged. With more than 8 such rows, only all of them, or all with a figure, are tried.
+- The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
+- A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
+
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 
 No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.
