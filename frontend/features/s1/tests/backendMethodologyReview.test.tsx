@@ -463,11 +463,12 @@ describe("a GWP set with no stated horizon and a use note", () => {
     return d;
   };
 
-  it("shows the set and a missing horizon as '100-year (assumed — not stated)', with no 'Applies to' note", async () => {
+  it("shows the set and a missing horizon as 'Not stated', with no 'Applies to' note", async () => {
     await open(vi.fn(), gwpFixture());
     const gwp = row("GWP");
     expect(within(gwp).getByText("AR5 (IPCC Fifth Assessment)")).toBeTruthy();
-    expect(within(gwp).getByText(/100-year \(assumed — not stated\)/)).toBeTruthy();
+    expect(within(gwp).getByText("Not stated")).toBeTruthy();
+    expect(gwp.textContent).not.toMatch(/100-year|assumed/);
     expect(gwp.textContent).not.toContain("embed AR5 values");
   });
 
@@ -953,12 +954,13 @@ describe("the matrix, entity and factor tables and the Add buttons in their head
     expect(screen.getAllByRole("button", { name: "Add Scope 2 factor row" })).toHaveLength(1);
   });
 
-  it("shows the GWP set and a missing horizon as 100-year, assumed", async () => {
+  it("shows the GWP set and a missing horizon as Not stated, assuming none", async () => {
     await open(vi.fn(), full());
     const gwp = screen.getByRole("heading", { name: "GWP factors source" }).closest("section") as HTMLElement;
     expect(within(gwp).getAllByRole("columnheader").map((h) => h.textContent).slice(0, 4)).toEqual(["Assessment report", "Time horizon", "Issue", "Actions"]);
     expect(within(gwp).getByText("IPCC Fifth Assessment Report (AR5)")).toBeTruthy();
-    expect(within(gwp).getByText("100-year (assumed — not stated)")).toBeTruthy();
+    expect(within(gwp).getByText("Not stated")).toBeTruthy();
+    expect(gwp.textContent).not.toContain("assumed");
   });
 });
 

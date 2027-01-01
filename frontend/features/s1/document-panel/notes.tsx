@@ -39,9 +39,9 @@ const textOf = (v: ReviewValue) => {
 function boxText(v: ReviewValue, field: string | null, form: RecordForm): string | null {
   switch (v.methodologyFieldId) {
     case "service_period_start":
-      return form.dateKind === "period" ? form.start : null;
+      return form.dateKind === "period" ? form.start : form.date;
     case "service_period_end":
-      return form.dateKind === "period" ? form.end : null;
+      return form.dateKind === "period" ? form.end : form.date;
     case "transaction_date":
       return form.dateKind === "date" ? form.date : null;
     case "activity_unit":
@@ -137,17 +137,15 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
   };
   // The reviewer took it out of the record: what was said of it is about nothing on the screen.
   if (v.outsideRecord === "taken_out") return null;
-  if (field === null && !v.outsideRecord && !v.missing && v.reviewState !== "rejected") return null;
-  // The record has no place for it, so nothing is missing from the record.
-  if (v.missing && v.outsideRecord) return null;
+  if (field === null && !v.outsideRecord && v.reviewState !== "rejected") return null;
+  // A value that was not found has no note.
+  if (v.missing) return null;
   // A value with no box is never decided itself: the document's Accept ends its warning, as it does the others'.
   const waiting = v.reviewState === "to_review" && !(accepted && v.outsideRecord);
   const box = boxText(v, field, form);
   const held = holds(v, field, form, readings);
   const parts: [string, () => ReactNode][] = [];
-  if (v.missing) {
-    if (waiting && !box?.trim() && unsaid("missing")) parts.push(["missing", () => <div key="missing">Not found on the document</div>]);
-  } else {
+  {
     const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")).filter(unsaid) : [];
     const was = v.reviewState === "corrected" ? wasOf(v, units, readings) : null;
     if (was !== null)
@@ -170,7 +168,7 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
   }
   if (!parts.length) return null;
   // One with no box is named.
-  const name = field === null ? [v.whatItIs, v.missing ? "" : textOf(v)].filter(Boolean).join(": ") : null;
+  const name = field === null ? [v.whatItIs, textOf(v)].filter(Boolean).join(": ") : null;
   return { key: [name !== null && `${v.whatItIs} ${textOf(v)}`, ...parts.map(([key]) => key)].join("|"),
     node: () => [name === null ? null : <div key="name">{name}</div>, ...parts.map(([, node]) => node())],
     ...(field !== null && ONE_OF_TWO.includes(v.methodologyFieldId ?? "") ? { of: v.whatItIs } : {}) };

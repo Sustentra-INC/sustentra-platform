@@ -52,6 +52,7 @@ export async function createDocumentBatch(engagementId: string, label?: string):
 
 export function getDocumentBatch(engagementId: string, batchId: string): Promise<BatchView> {
   return api<BatchView>(
-    `/engagements/${encodeURIComponent(engagementId)}/document-batches/${encodeURIComponent(batchId)}`
+    `/engagements/${encodeURIComponent(engagementId)}/document-batches/${encodeURIComponent(batchId)}`,
+    { background: true }
   );
 }

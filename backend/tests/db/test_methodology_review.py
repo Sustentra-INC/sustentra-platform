@@ -732,7 +732,7 @@ def test_an_emission_factor_row_names_the_source_each_scope_calculates_with() ->
     row = add_row(eid, "factor:scope1").json()["field"]["field_id"]
     parts = next(c for c in review(eid).json()["catalog"] if c["field_id"] == row)["parts"]
     assert [p["key"] for p in parts] == ["database", "source_id"] and parts[1]["optional"] is True  # no Year column
-    assert parts[1]["allowed"] == list(__import__("backend.app.services.ef_source", fromlist=["x"]).OFFERED_IDS)
+    assert parts[1]["allowed"] == ["epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"]
     words = {"database": "U.S. EPA GHG Emission Factors Hub 2024"}
     assert act(eid, row, "edit", {"value": words}).status_code == 200
     assert review(eid).json()["ef_sources"]["s1"]["flag"] == "no_decision"  # waiting for Accept: the default applies

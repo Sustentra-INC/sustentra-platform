@@ -40,6 +40,12 @@ const TAG_TEXT = { detected_from_evidence: "Detected from the evidence", not_use
 
 const SIDE_NAME: Record<Side, string> = { company: "Company", recomputed: "Recomputed" };
 
+/** The line's `reported_total_co2e_t` and `difference_t`, the two its row shows. */
+export interface ReportedFigures {
+  total: number | null;
+  difference: number | null;
+}
+
 /* ------------------------------------------ operands ------------------------------------------ */
 
 /** A value on a side that is still awaiting a reviewer is never shown as a number. */
@@ -136,10 +142,11 @@ function decimalsPresent(v: unknown): number {
 const isSingle = (op: TraceOperation) => op.terms.length === 1 && op.terms[0].operand.column === op.result.column;
 const hasValue = (op: TraceOperation | undefined) => Boolean(op) && op?.result.value !== null && op?.result.value !== undefined;
 
-function OperationTable({ block, name, inputs, onOpenDocument }: { block: TraceBlock; name: string; inputs: Inputs; onOpenDocument?: OpenDocument }) {
+function OperationTable({ block, name, inputs, reported, onOpenDocument }: { block: TraceBlock; name: string; inputs: Inputs; /** On the panel's last line: the company's side of it is the total the company reported. */ reported?: ReportedFigures; onOpenDocument?: OpenDocument }) {
   const columns = new Map(block.columns.map((c) => [c.key, c]));
   const shape = block.recomputed ?? block.company;
-  if (!shape) return <p className="s1-muted">Not calculated.</p>;
+  // Nothing worked on either side: a panel's last line still says what the company reported.
+  if (!shape) return reported ? <ReportedLine block={block} name={name} total={reported.total} /> : <p className="s1-muted">Not calculated.</p>;
   const single = isSingle(shape);
   const resultColumn = columns.get(shape.result.column);
   const label = (key: string) => columns.get(key)?.label ?? key;
@@ -148,8 +155,35 @@ function OperationTable({ block, name, inputs, onOpenDocument }: { block: TraceB
   // No company number, or no company operation at all: the recomputed row shows no difference.
   const companyHasValue = hasValue(block.company);
 
+  const total = reported?.total ?? null;
+  // The company's working stands beside its reported total only where it adds up to it.
+  const addsUp = total !== null && typeof block.company?.result.value === "number" && Math.abs(block.company.result.value - total) < 0.005;
+
   const row = (side: Side, op: TraceOperation | undefined) => {
     const className = side === "company" ? "s1-cp-co" : "s1-cp-rec";
+    if (reported && side === "company" && !addsUp) {
+      return (
+        <tr key={side} className={className}>
+          <td>{SIDE_NAME[side]}</td>
+          {single
+            ? null
+            : shape.terms.flatMap((t, i) => [
+                i > 0 ? (
+                  <td key={`op${i}`} className="s1-cp-op">
+                    {t.op ?? ""}
+                  </td>
+                ) : null,
+                <td key={`v${i}`} className="s1-vw-num">
+                  —
+                </td>,
+              ])}
+          {single ? null : <td className="s1-cp-op">=</td>}
+          <td className="s1-vw-num s1-cp-out">
+            {total === null ? <span className="s1-muted">Not entered</span> : operandText({ column: shape.result.column, value: total, unit: shape.result.unit }, resultColumn)}
+          </td>
+        </tr>
+      );
+    }
     if (!op) {
       return (
         <tr key={side} className={className}>
@@ -181,10 +215,17 @@ function OperationTable({ block, name, inputs, onOpenDocument }: { block: TraceB
               </td>,
             ])}
         {own ? null : <td className="s1-cp-op">=</td>}
-        <td className="s1-vw-num s1-cp-out">{cell(op.result, true)}</td>
+        <td className="s1-vw-num s1-cp-out">{reported && side === "recomputed" ? fromReported(op.result) : cell(op.result, true)}</td>
       </tr>
     );
   };
+
+  /** The recomputed total, with its difference from the reported one where the line's row has a difference. */
+  function fromReported(result: TraceOperand) {
+    const differs = reported?.difference !== null && total !== null && typeof result.value === "number";
+    const operand = { ...result, difference: differs ? (result.value as number) - total : undefined, differs: undefined };
+    return <OperandValue operand={operand} column={columns.get(result.column)} side="recomputed" inputs={inputs} withDifference={differs} isResult onOpenDocument={onOpenDocument} />;
+  }
 
   return (
     <div className="s1-vw-scroll">
@@ -210,6 +251,43 @@ function OperationTable({ block, name, inputs, onOpenDocument }: { block: TraceB
         <tbody>
           {row("company", block.company)}
           {row("recomputed", block.recomputed)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The block drawn where a trace stops before its last line. */
+const LINE_TOTAL: TraceBlock = { id: "results.total", label: "Line total", columns: [{ key: "total", label: "Total", unit: "t CO2e", is_result: true, display: { dp: 2 } }] };
+
+/** A last line with no working: the reported total beside a recomputed side that is not calculated. */
+function ReportedLine({ block, name, total }: { block: TraceBlock; name: string; total: number | null }) {
+  const column = block.columns.find((c) => c.is_result);
+  return (
+    <div className="s1-vw-scroll">
+      <table className="s1-vw-steps s1-cp-grid s1-cp-ops" aria-label={name}>
+        <thead>
+          <tr>
+            <th />
+            <th className="s1-vw-num s1-cp-out-head">
+              {column?.label ?? "Total"}
+              {column?.unit ? <span className="s1-cp-unit"> ({column.display_unit ?? prettyUnit(column.unit)})</span> : null}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="s1-cp-co">
+            <td>{SIDE_NAME.company}</td>
+            <td className="s1-vw-num s1-cp-out">
+              {total === null ? <span className="s1-muted">Not entered</span> : operandText({ column: column?.key ?? "total", value: total, unit: column?.unit }, column)}
+            </td>
+          </tr>
+          <tr className="s1-cp-rec">
+            <td>{SIDE_NAME.recomputed}</td>
+            <td className="s1-vw-num s1-cp-out">
+              <em className="s1-muted">Not calculated.</em>
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -290,7 +368,7 @@ function firstReader(trace: LineTrace, inputId: string): string | undefined {
   return (trace.steps ?? []).flatMap((s) => s.blocks ?? []).find((b) => readIds(b).includes(inputId))?.id;
 }
 
-function BlockView({ block, step, trace, onOpenDocument }: { block: TraceBlock; step: TraceStep; trace: LineTrace; onOpenDocument?: OpenDocument }) {
+function BlockView({ block, step, trace, reported, onOpenDocument }: { block: TraceBlock; step: TraceStep; trace: LineTrace; reported?: ReportedFigures; onOpenDocument?: OpenDocument }) {
   const name = `${step.title} · ${block.display_name ?? block.label}`;
   const inputs = trace.inputs ?? {};
   // A block whose result is a summed input (twelve monthly bills, any number of parts) is drawn as that
@@ -329,13 +407,13 @@ function BlockView({ block, step, trace, onOpenDocument }: { block: TraceBlock; 
       {summed?.rows?.length ? (
         <RowsTable block={block} input={summed} name={name} onOpenDocument={onOpenDocument} />
       ) : (
-        <OperationTable block={block} name={name} inputs={inputs} onOpenDocument={onOpenDocument} />
+        <OperationTable block={block} name={name} inputs={inputs} reported={block.id === "results.total" ? reported : undefined} onOpenDocument={onOpenDocument} />
       )}
     </div>
   );
 }
 
-function StepView({ step, trace, onOpenDocument }: { step: TraceStep; trace: LineTrace; onOpenDocument?: OpenDocument }) {
+function StepView({ step, trace, reported, onOpenDocument }: { step: TraceStep; trace: LineTrace; reported?: ReportedFigures; onOpenDocument?: OpenDocument }) {
   return (
     <details className="s1-cp-step s1-cp-tstep" open>
       <summary className="s1-cp-step__head">
@@ -346,7 +424,7 @@ function StepView({ step, trace, onOpenDocument }: { step: TraceStep; trace: Lin
       <div className="s1-cp-tstep__body">
         {/* Biogenic CO₂ has no row of its own (Claire: "don't do anything yet"); the trace still carries it. */}
         {(step.blocks ?? []).filter((b) => !b.id.endsWith(".biogenic")).map((b) => (
-          <BlockView key={b.id} block={b} step={step} trace={trace} onOpenDocument={onOpenDocument} />
+          <BlockView key={b.id} block={b} step={step} trace={trace} reported={reported} onOpenDocument={onOpenDocument} />
         ))}
       </div>
     </details>
@@ -355,7 +433,7 @@ function StepView({ step, trace, onOpenDocument }: { step: TraceStep; trace: Lin
 
 /* ------------------------------------------ the panel ------------------------------------------ */
 
-export function TracePanel({ trace, decisions, onOpenDocument }: { trace: LineTrace; decisions?: LineDecisions; onOpenDocument?: OpenDocument }) {
+export function TracePanel({ trace, decisions, reported, onOpenDocument }: { trace: LineTrace; decisions?: LineDecisions; reported?: ReportedFigures; onOpenDocument?: OpenDocument }) {
   const choices = trace.choices ?? [];
   const placed = new Set((trace.steps ?? []).flatMap((s) => (s.blocks ?? []).map((b) => b.choice_id)));
   const method = choices.find((c) => c.id === "method");
@@ -429,8 +507,14 @@ export function TracePanel({ trace, decisions, onOpenDocument }: { trace: LineTr
         </p>
       ) : null}
       {(trace.steps ?? []).map((s) => (
-        <StepView key={s.id} step={s} trace={trace} onOpenDocument={onOpenDocument} />
+        <StepView key={s.id} step={s} trace={trace} reported={reported} onOpenDocument={onOpenDocument} />
       ))}
+      {/* A trace that stops before its results still ends on the reported total. A line held for its source choice has
+          its summary figures under the panel instead. */}
+      {reported && reported.total !== null && !(trace.steps ?? []).some((s) => (s.blocks ?? []).some((b) => b.id === "results.total"))
+        && !(!trace.steps?.length && choices.some((c) => c.id === "ef_source")) ? (
+        <ReportedLine block={LINE_TOTAL} name="Results · Line total" total={reported.total} />
+      ) : null}
     </div>
     </NotAppliedProvider>
   );

@@ -36,6 +36,8 @@ MESSAGES = {
     EF_S1: "Awaiting Accept on Methodology review: accept the Scope 1 emission factor source there to calculate this.",
     EF_S2: "Awaiting Accept on Methodology review: accept the Scope 2 emission factor source there to calculate this.",
 }
+# The GWP set is accepted with no time horizon (flag 253): there is nothing left to accept, only the horizon to choose.
+NO_HORIZON = "Choose the GWP time horizon on Methodology review."
 
 # The emission factor scope each trace panel (line family) reads; None: no emission factor source.
 FAMILY_EF: dict[str, str | None] = {
@@ -113,6 +115,9 @@ def gate_of(gwp_choice: GwpChoice, ef_choice: Mapping[str, Mapping[str, Any]]) -
     unread: dict[str, str] = {}
     if not methodology_gwp.accepted(gwp_choice):
         missing.add(GWP)
+        # a set the data can calculate, accepted with no horizon: ``source`` "none" with the horizon "Not stated"
+        if gwp_choice["supported"] and gwp_choice["horizon"] == methodology_gwp.NOT_STATED:
+            unread[GWP] = NO_HORIZON
     for scope, code in (("s1", EF_S1), ("s2", EF_S2)):
         choice = ef_choice.get(scope) or {}
         # accepted is a source that was read, never only an accepted row
@@ -154,6 +159,19 @@ def _await(item: dict[str, Any]) -> None:
     item["recomputed"] = {"value": None, "unit": side.get("unit"), "status": "awaiting_review"}
     for key in ("difference", "differs"):
         item.pop(key, None)
+
+
+def _reworded(value: Any, old: str, new: str) -> Any:
+    """``value`` with every string that is ``old`` replaced by ``new`` (in place)."""
+
+    if isinstance(value, dict):
+        for key, item in value.items():
+            value[key] = _reworded(item, old, new)
+    elif isinstance(value, list):
+        value[:] = [_reworded(item, old, new) for item in value]
+    elif value == old:
+        return new
+    return value
 
 
 def mask_trace(trace: dict[str, Any] | None, missing: list[str], own: str = "") -> dict[str, Any] | None:
@@ -299,6 +317,8 @@ def mask_line(line: dict[str, Any], gate: Gate) -> None:
         if line.get("status") in ("within", "above"):
             line["status"] = "awaiting_review"
         line["trace"] = mask_trace(line.get("trace"), missing, own or gate.unread.get(FAMILY_EF.get(family) or "", "")) if "trace" in line else line.get("trace")
+        if GWP in missing and GWP in gate.unread:  # a GWP choice or input on the line asks for an accept too
+            _reworded(line, MESSAGES[GWP], gate.unread[GWP])
     elif no_evidence or uncalculated:
         _empty_line_results(line, mass_too=True, rows_too=no_evidence or not worked_rows)
         if line.get("status") in ("within", "above"):  # nothing recomputed to judge against the company's figure

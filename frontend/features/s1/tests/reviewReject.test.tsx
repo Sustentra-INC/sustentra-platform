@@ -14,6 +14,7 @@ import type { EvidenceItem } from "../types";
 import type { ReviewValue } from "../types/review";
 import { markName, markState } from "../utils/markState";
 import { dashboardFigures, firstValueToReview } from "../utils/engagementActivity";
+import { said } from "./said";
 
 afterEach(cleanup);
 
@@ -95,7 +96,7 @@ describe("Reject on a value card", () => {
     expect(screen.getAllByText("Rejected").length).toBeGreaterThan(0);
     expect(screen.getByText("Not used in the calculation.")).toBeInTheDocument();
     // the record says who and why
-    expect(screen.getByText(/MO · rejected/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^MO · rejected/))).toBeInTheDocument();
     expect(screen.getByText(/Wrong supplier/)).toBeInTheDocument();
   });
 
@@ -108,7 +109,7 @@ describe("Reject on a value card", () => {
     render(<Harness initial={valuesOf([candidate("supplier_name", "Meridian")])} onPersistReject={ok()} engagement={engagement} reviewerName={firstName} />);
     openReject("Wrong");
     fireEvent.click(screen.getByRole("button", { name: "Reject value" }));
-    expect(await screen.findByText(line)).toBeInTheDocument();
+    expect(await screen.findByText(said(line))).toBeInTheDocument();
   });
 
   it("counts it beside the other states, and not as still to review", () => {
