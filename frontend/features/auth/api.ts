@@ -22,10 +22,10 @@ export function login(realm: Realm, email: string, password: string): Promise<Lo
 }
 
 /** Step 2 — verify the OTP. On success the API sets the `__Host-session` cookie and says who signed in. */
-export function verifyOtp(challengeId: string, code: string, keepSignedIn: boolean): Promise<{ role?: string } | void> {
+export function verifyOtp(challengeId: string, code: string): Promise<{ role?: string } | void> {
   return api<{ role?: string }>("/auth/login/verify", {
     method: "POST",
-    body: { challenge_id: challengeId, code, keep_signed_in: keepSignedIn },
+    body: { challenge_id: challengeId, code },
   });
 }
 

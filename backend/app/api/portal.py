@@ -271,7 +271,7 @@ def _discard_documents(documents: list[dict[str, Any]]) -> None:
         except Exception:
             logger.exception("portal upload: could not remove stored bytes of %s", document.get("document_id"))
         try:
-            service.discard_upload(str(document["document_id"]))
+            service.discard_upload(str(document["document_id"]), document.get("storage_uri"))
         except Exception:
             logger.exception("portal upload: could not mark %s failed", document.get("document_id"))
 

@@ -265,6 +265,20 @@ export function toRecord(form: RecordForm, fields: RecordFields, readings: Revie
   };
 }
 
+/** The record switched between Period and Date (PRO-176): a day that is both ends of a period carries over, and back. */
+export function withDateKind(form: RecordForm, dateKind: RecordForm["dateKind"]): RecordForm {
+  const day = (text: string) => readDate(text) ?? text.trim();
+  const oneDay = day(form.start) === day(form.end);
+  if (dateKind === "date") {
+    return oneDay && day(form.start)
+      ? { ...form, dateKind, date: form.start, dateLocation: form.periodLocation ?? form.dateLocation }
+      : { ...form, dateKind };
+  }
+  return oneDay && day(form.date)
+    ? { ...form, dateKind, start: form.date, end: form.date, periodLocation: form.dateLocation ?? form.periodLocation }
+    : { ...form, dateKind };
+}
+
 /* ------------------------------------- what stops an Accept or a save ------------------------------------- */
 
 const blank = (text: string) => !text.trim();

@@ -41,6 +41,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictInt,
@@ -60,7 +61,8 @@ from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services.calculation_lines import LINE_KEY
-from backend.app.services import methodology_review, request_list_service, request_service, workpaper_item_service
+from backend.app.services import methodology_review, request_conclusion, request_list_service, request_service
+from backend.app.services import workpaper_item_service
 from backend.app.services import request_reply_service as replies
 from backend.app.services.upload_validation import UploadRejected
 from backend.app.services import request_notification_service as notifications
@@ -79,6 +81,37 @@ def _item_key(value: str) -> str:
     if not ITEM_KEY.match(value):
         raise ValueError("letters, digits and : . _ - only (max 200)")
     return value
+
+
+def whole_number(value: Any) -> Any:
+    """``Literal[1, 3, 7]`` alone would take ``true`` and ``1.0`` for 1."""
+
+    if value is not None and type(value) is not int:
+        raise ValueError("must be a whole number")
+    return value
+
+
+async def refuse_unstorable_text(request: Request) -> None:
+    """422 for text that cannot be stored or even echoed back: half of an emoji (a lone surrogate) or a NUL, anywhere
+    in the JSON body. Runs as a route dependency, so it answers before FastAPI's own validation error, which would
+    repeat the broken text and fail with 500. The answer has the shape of a validation error and repeats nothing."""
+
+    try:
+        body = await request.json() if await request.body() else None
+    except ValueError:
+        return  # not JSON: FastAPI's own refusal
+    waiting = [body]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, dict):
+            waiting.extend(value.keys())
+            waiting.extend(value.values())
+        elif isinstance(value, list):
+            waiting.extend(value)
+        elif isinstance(value, str) and (chr(0) in value or any(0xD800 <= ord(ch) <= 0xDFFF for ch in value)):
+            raise HTTPException(status_code=422, detail=[{
+                "type": "string_unicode", "loc": ["body"],
+                "msg": "Input should be a valid string, unable to parse raw data as a unicode string"}])
 
 
 AskId = Annotated[str, AfterValidator(_item_key)]
@@ -178,7 +211,8 @@ class RequestSend(_Body):
                                            max_length=notifications.MAX_MESSAGE)] | None = None
     recipients: list[SendRecipient] | None = Field(default=None, max_length=notifications.MAX_RECIPIENTS)
     # The auditor's own reminder on every request of the send: 3 days when left out, null for off. Emails nobody.
-    reminderDays: Literal[1, 3, 7] | None = request_list_service.DEFAULT_REMINDER_DAYS
+    reminderDays: Annotated[Literal[1, 3, 7] | None, BeforeValidator(whole_number)] = (
+        request_list_service.DEFAULT_REMINDER_DAYS)
 
     @field_validator("askIds")
     @classmethod
@@ -196,6 +230,11 @@ class RequestResolve(_Body):
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:
         return value or None
+
+    @field_validator("note")
+    @classmethod
+    def _unseen_is_none(cls, value: str | None) -> str | None:
+        return value if value and request_conclusion.has_visible_text(value) else None
 
 
 class RequestWithdraw(_Body):
@@ -740,7 +779,8 @@ async def edit_request(
     return saved
 
 
-@router.post("/engagements/{engagement_id}/requests/{ask_id}/resolve", response_model=dict[str, Any])
+@router.post("/engagements/{engagement_id}/requests/{ask_id}/resolve", response_model=dict[str, Any],
+             dependencies=[Depends(refuse_unstorable_text)])
 async def resolve_request(
     ask_id: str,
     request: Request,

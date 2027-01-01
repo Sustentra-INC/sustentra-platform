@@ -189,12 +189,13 @@ class DocumentUploadService:
         guard = getattr(self._document_repository, "upload_guard", None)
         return guard(f"upload:{org_id}:{engagement_id}:{client_upload_id}") if guard else nullcontext()
 
-    def discard_upload(self, document_id: str) -> None:
+    def discard_upload(self, document_id: str, storage_uri: str | None = None) -> bool:
         """A failed upload's record: marked failed and no longer the answer to its upload id. It keeps its content hash,
         so the same file sent again takes its place. When another file is already its copy, that one becomes the
-        document that counts and this one its copy."""
+        document that counts and this one its copy. ``False``, and nothing is marked, when the record is no longer the
+        upload stored at ``storage_uri``."""
 
-        self._document_repository.discard(document_id)
+        return self._document_repository.discard(document_id, storage_uri)
 
     def find_by_client_upload_id(self, *, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
         """The document already stored for this upload id in this organization's engagement."""

@@ -469,11 +469,12 @@ def test_the_reviewer_can_still_switch_to_the_typical_heat_content() -> None:
     assert (choice(line, "hhv_source")["chosen"], choice(line, "hhv_source")["chosen_by"]) == ("default", "reviewer")
 
 
-def test_bills_not_accepted_or_not_all_accepted_leave_the_typical_heat_content() -> None:
+def test_bills_not_accepted_leave_the_typical_heat_content_and_an_accepted_one_counts_for_its_own_bill() -> None:
     typical = 1026 * 53.06 / 1e3
     assert mass(_eq2(store_of(ONE, accepted=False)), "CO2") == pytest.approx(typical, rel=1e-12)  # read, not accepted
     partial = store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, None))  # one bill has none
-    assert mass(_eq2(partial), "CO2") == pytest.approx(4e6 * 0.001026 * 53.06 / 1e3, rel=1e-12)
+    # B1 on its own 0.00103, B2 on the typical one: never the typical one for both as if nothing was accepted
+    assert mass(_eq2(partial), "CO2") == pytest.approx((1e6 * 0.00103 + 3e6 * 0.001026) * 53.06 / 1e3, rel=1e-12)
     out_of_band = store_of(("B1", 10_000, (1030, "MMBtu/scf")))  # a Btu slip: outside the band, refused
     assert mass(_eq2(out_of_band), "CO2") == pytest.approx(typical, rel=1e-12)
 
@@ -527,7 +528,7 @@ def test_the_trace_says_why_the_bills_were_not_the_default() -> None:
     none = line_of(run(store_of(ONE, accepted=False), line_decisions=[pick(g, "eq_2") for g in ALL_EQ2]), GAS_KC)
     assert "bills have no" not in _assumption(none)  # no accepted heat content at all: the line offers no choice to explain
     partial = _eq2(store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, None)))
-    assert "1 of 2 bills have no usable accepted heat content" in _assumption(partial)
+    assert "These records have no accepted heat content and use the source's typical one: B2.pdf." in _assumption(partial)
     mixed = _eq2(store_of(("B1", 10_000, (0.00126, "MMBtu/scf")), ("B2", 30_000, None)))
     text = _assumption(mixed)
     assert "1 of 2 bills have no usable" in text and "outside 0.85 to 1.2 times" in text

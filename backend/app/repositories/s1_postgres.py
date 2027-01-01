@@ -28,6 +28,7 @@ from sqlalchemy import Text, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import Engine
 
+from backend.app.domain.document import ExactCopies, Standing
 from backend.app.core.db import get_sync_engine, tenant_transaction
 from backend.app.core.s1_scope import S1Scope, current_scope
 
@@ -141,6 +142,28 @@ def advisory_lock(connection: Any, key: str) -> None:
 
     connection.execute(text("SELECT set_config('lock_timeout', '20s', true)"))
     connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
+# For each file of a group of identical files: is it read, and what has a person decided on it (a decision taken back
+# counts as never made; the latest one on a value is the one in force).
+_STANDING = """
+WITH current AS (
+    SELECT DISTINCT ON (r.document_id, r.candidate_id) r.document_id, r.record->>'decision' AS decision
+    FROM s1_review_decisions r
+    WHERE r.document_id = ANY(:ids) AND r.record->>'decision' IS DISTINCT FROM 'retracted'
+      AND NOT EXISTS (SELECT 1 FROM s1_review_decisions u WHERE u.document_id = r.document_id
+                      AND u.record->>'retracts_review_decision_id' = r.review_decision_id)
+    ORDER BY r.document_id, r.candidate_id, r.seq DESC)
+SELECT d.document_id,
+       EXISTS (SELECT 1 FROM current c WHERE c.document_id = d.document_id) AS judged,
+       EXISTS (SELECT 1 FROM current c WHERE c.document_id = d.document_id
+               AND c.decision IN ('accepted', 'edited')) AS has_values,
+       EXISTS (SELECT 1 FROM s1_extraction_results x WHERE x.document_id = d.document_id
+               AND x.record->>'status' IS DISTINCT FROM 'failed') AS read,
+       d.processing_status IS NOT DISTINCT FROM 'failed' AS failed,
+       d.record->>'upload_discarded' IS NOT DISTINCT FROM 'true' AS discarded
+FROM s1_documents d WHERE d.engagement_id = :e AND d.document_id = ANY(:ids)
+"""
 
 
 class S1Table:
@@ -333,8 +356,16 @@ class S1Table:
                          "FROM s1_documents "
                          "WHERE engagement_id = :engagement_id AND exact_duplicate_of IS NOT NULL ORDER BY seq")
         with self._transaction() as connection:
-            return {row.document_id: row.exact_duplicate_of
-                    for row in connection.execute(statement, {"engagement_id": engagement_id})}
+            copies = ExactCopies({row.document_id: row.exact_duplicate_of
+                                  for row in connection.execute(statement, {"engagement_id": engagement_id})})
+            members = sorted({*copies, *copies.values()})  # a retired part's "retired:..." names no document
+            copies.standing = {
+                row.document_id: Standing(
+                    row.judged, row.has_values, row.read,
+                    row.discarded or (row.failed and not row.read and not row.judged))
+                for row in connection.execute(text(_STANDING), {"e": engagement_id, "ids": members})
+            } if members else {}
+        return copies
 
     def latest(self, **where: Any) -> dict[str, Any] | None:
         rows = self._query(where, "ORDER BY seq DESC LIMIT 1")

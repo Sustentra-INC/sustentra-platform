@@ -22,6 +22,7 @@ from sqlalchemy import create_engine
 from backend.app.api import documents as documents_api
 from backend.app.api import reviews as reviews_api
 from backend.app.core.db import to_sync_url
+from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.repositories.document_repository import PostgresDocumentRepository
 from backend.app.repositories.extraction_result_repository import PostgresExtractionResultRepository
 from backend.app.repositories.pipeline_repository import PostgresPipelineRunRepository
@@ -48,7 +49,7 @@ from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` a
     rows,
     seeded,
 )
-from backend.tests.db.test_inquiry_db import ADMIN_URL, APP_URL
+from backend.tests.db.test_inquiry_db import ADMIN_URL, APP_URL, ORG_A
 from backend.tests.db.test_request_replies import pdf_file
 from backend.tests.services.test_calculation_lines import KC, _gas
 
@@ -219,7 +220,7 @@ def test_older_data_with_a_copy_of_a_failed_file_counts_once_in_any_withdraw_ord
     first, second = team(engagement), team(engagement)
     as_before_this_version(first)
     values(engagement, second)
-    assert total(engagement) is None  # a copy of a file that failed, as it stood before
+    assert total(engagement) == ONE  # the copy holds the only accepted figure, the failed file nothing
     third = client(engagement, token)
     assert third == first
     values(engagement, first)
@@ -322,3 +323,70 @@ def test_a_failed_file_that_a_person_wrote_on_stays_the_original(monkeypatch: py
              "'seen')", org, engagement, failed)
     assert client(engagement, token) != failed
     assert counting(engagement) == [failed]
+
+
+def read_without_accepting(engagement: str, document: str) -> None:
+    """The file is read; nobody has accepted anything."""
+
+    values(engagement, document)
+    rows("DELETE FROM s1_review_decisions WHERE document_id=$1", document)
+    rows("UPDATE s1_documents SET processing_status='processed', record = record || "
+         "'{\"processing_status\":\"processed\"}' WHERE document_id=$1", document)
+
+
+STEPS = ("withdraw-first", "send-again", "read-failed-again")
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(STEPS)), ids=lambda order: ">".join(order))
+@pytest.mark.parametrize("old", [False, True], ids=["discarded", "older-data"])
+def test_a_failed_copy_never_takes_the_figure_away(monkeypatch: pytest.MonkeyPatch, order: tuple[str, ...],
+                                                   old: bool) -> None:
+    engagement, token = setup()
+    first = team(engagement)
+    values(engagement, first)
+    failed = failed_upload(engagement, token, monkeypatch)
+    if old:
+        as_before_this_version(failed)
+    withdrawn = sent_again = False
+    for step in order:
+        if step == "withdraw-first":
+            withdraw(engagement, first)
+            withdrawn = True
+        elif step == "send-again":
+            values(engagement, team(engagement))
+            sent_again = True
+        else:
+            read_without_accepting(engagement, failed)
+        # nothing counts only while the one accepted figure is withdrawn
+        assert total(engagement) == (None if withdrawn and not sent_again else ONE), step
+    assert total(engagement) == ONE
+
+
+def test_a_teammates_file_withdrawn_and_sent_again_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement, token = setup()
+    theirs: list[str] = []
+
+    async def teammate() -> None:
+        response = await _send("POST", f"{BASE}/{engagement}/documents/upload", "a_member",
+                               files=[pdf_file("bill.pdf")], file_field="file")
+        theirs.append(response.json()["document_id"])
+
+    filing_fails(monkeypatch, teammate)
+    assert _upload_once(engagement, token, str(uuid.uuid4())).status_code == 503
+    values(engagement, theirs[0])
+    withdraw(engagement, theirs[0])
+    assert total(engagement) is None
+    values(engagement, team(engagement))
+    assert total(engagement) == ONE
+
+
+def test_a_late_retry_does_not_mark_the_document_that_took_its_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement, token = setup()
+    failed = failed_upload(engagement, token, monkeypatch)
+    stale = rows("SELECT record->>'storage_uri' AS uri FROM s1_documents WHERE document_id=$1", failed)[0]["uri"]
+    assert team(engagement) == failed  # the teammate's upload takes its place
+    before = [dict(f) for f in files_of(engagement)]
+    service = documents_api.current_upload_service()
+    with scoped(S1Scope.tenant(ORG_A)):
+        assert service.discard_upload(failed, stale) is False
+    assert [dict(f) for f in files_of(engagement)] == before

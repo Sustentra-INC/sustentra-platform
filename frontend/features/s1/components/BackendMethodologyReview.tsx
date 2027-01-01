@@ -61,6 +61,7 @@ import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
 import type { OpenedPlace } from "../utils/sourceAnchor";
+import { fullName, Initials } from "./Initials";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -84,7 +85,6 @@ const ACTION_WORD: Record<string, string> = {
 /** What each section's first column is called, and which sections hold Yes / No answers (their value column reads "Included"). */
 const BOX_ITEM: Record<string, string> = { gases: "Gas", scope1: "Category", scope2_location: "Category", scope2_market: "Category", biogenic: "Type" };
 const INCLUDED_BOXES = ["scope1", "scope2_location", "scope2_market", "biogenic"];
-/** What a GWP row reads when the document gives no horizon: the GHG Protocol default, labelled as assumed. */
 /** Who proposed a value: the AI, or Sustentra's own reading rules (``origin: "rules"``), never a model name. */
 /** The login the server records on a value the client stated in its own report. */
 export const CLIENT_STATED_LOGIN = "company";
@@ -104,7 +104,8 @@ export function suggestedBy(origin: string | undefined): string {
 /** A value made from what the engagement already knows (Setup, or the supporting documents), not read by the AI or the rules. */
 const isKnownOrigin = (origin: string | undefined) => origin === "setup" || origin === "evidence";
 
-export const GWP_ASSUMED = "100-year (assumed — not stated)";
+/** What a GWP row reads when the document gives no horizon: none is assumed. */
+export const GWP_NO_HORIZON = "Not stated";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
 const ADD_ROW_TEXT: Record<string, string> = { "factor:scope1": "Add source", "factor:scope2": "Add source" };
@@ -572,6 +573,8 @@ export function acceptable(def: CatalogField, record: MethodologyRecord): boolea
   return Boolean(record.suggestion) && pendingStatus && !oldText;
 }
 
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
 /** The small "p. N" link that opens the document where the quote is. */
 function SourceLink({ fileName, reference, documentId, at, onOpen }: { fileName: string; reference: MethodologySuggestion["source_reference"] | undefined; documentId: string; at: SourceAt; onOpen: (documentId: string, at?: SourceAt) => void }) {
   const place = sourceLocation(reference);
@@ -758,7 +761,7 @@ export function FieldRow({
       setReason("");
     }
   };
-  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? signedBy(decision.by) : "a reviewer"} · ${when(decision.at)}` : undefined;
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? (fullName(decision.by.name) ?? signedBy(decision.by)) : "a reviewer"} · ${when(decision.at)}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
@@ -808,6 +811,15 @@ export function FieldRow({
           </div>
         ))}
         {layout === "list" ? omittedNote : null}
+      </div>
+    ) : layout === "list" && oneLine(suggestion.quote) === oneLine(valueText(suggestion.value)) ? (
+      // The quote is the value just shown: the sentence is said once, and its page link stays.
+      <div className="s1-mb-srcline">
+        <span className="s1-mb-trail">
+          <SourceLink fileName={suggestion.file_name} reference={suggestion.source_reference} documentId={suggestion.document_id} at={{ fieldId: def.fieldId, entry: null, page: pageOf(suggestion.source_reference) }} onOpen={onOpenDocument} />
+        </span>
+        {quoteNote?.(null) ? <span className="s1-mb-notlocated">{quoteNote(null)}</span> : null}
+        {conflictNote}
       </div>
     ) : (
       <div className="s1-mb-srcline">
@@ -876,6 +888,7 @@ export function FieldRow({
           source="human"
           action={status === "edited" ? "corrected" : status === "rejected" ? "rejected" : "accepted"}
           by={decision.by ? signedBy(decision.by) : undefined}
+          byName={decision.by?.name}
           at={decision.at}
         />
       )
@@ -1115,7 +1128,7 @@ export function FieldRow({
             {editable(hasSet ? def.allowedLabels?.set?.[set] ?? set : <span className="s1-mr-none">{oldText ? `Recorded as: ${oldText}` : emptyText || "Choose"}</span>)}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{editable(hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}</td>
+          <td className="s1-mb-valuecell">{editable(hasSet ? (horizon || GWP_NO_HORIZON) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}</td>
           {issueCell}
           <td className="s1-mb-actionscell">
             {editedMark}
@@ -1220,7 +1233,7 @@ function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; b
             <tr key={index}>
               <td>{entry.label}</td>
               <td>{entry.scope === "field" ? `${entry.fromText ?? ""} → ${entry.toText ?? ""}` : entry.text}</td>
-              <td title={entry.by?.name}>{entry.by ? signedBy(entry.by) : ""}</td>
+              <td>{entry.by ? <Initials name={entry.by.name}>{signedBy(entry.by)}</Initials> : ""}</td>
               <td>{when(entry.at)}</td>
             </tr>
           ))}
@@ -1275,9 +1288,10 @@ export function BackendMethodologyReview({
   // Sustentra's AI reading the summary documents by itself after an upload (the backend's marker, polled while it lasts).
   const autoActive = autoReadActive(data?.autoRead);
 
-  const load = useCallback(async () => {
+  /** `background`: a timed re-read, not something the reviewer did, so it does not keep the sign-in alive. */
+  const load = useCallback(async (background?: boolean) => {
     try {
-      const next = await getMethodologyReview(engagementId);
+      const next = await (background ? getMethodologyReview(engagementId, { background }) : getMethodologyReview(engagementId));
       setData(next);
       setLoadError(null);
       onActivity?.(methodologyActivityFrom(next));
@@ -1407,7 +1421,7 @@ export function BackendMethodologyReview({
 
   useEffect(() => {
     if (!autoActive) return;
-    const timer = setInterval(() => void load(), AUTO_READ_POLL_MS);
+    const timer = setInterval(() => void load(true), AUTO_READ_POLL_MS);
     return () => clearInterval(timer);
   }, [autoActive, load]);
 

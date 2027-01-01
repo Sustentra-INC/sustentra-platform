@@ -310,7 +310,7 @@ function Hl({ ctx, vs, children }: { ctx: Ctx; vs: ReviewValue[]; children?: Rea
       type="button"
       className={`s1-dd-hl s1-dd-hl--${state}${selected ? " is-sel" : ""}`}
       data-ids={ids.join(" ")}
-      title={state === "missing" ? `${label}: not found on the document` : label}
+      title={label}
       aria-label={`${label}${state === "missing" ? ", not found" : ""}`}
       aria-pressed={selected}
       onClick={() => ctx.onPick(ids)}

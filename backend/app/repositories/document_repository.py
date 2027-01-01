@@ -122,11 +122,16 @@ class _BaseDocumentRepository:
                 return record
         return None
 
-    def discard(self, document_id: str) -> None:
-        """Mark a failed upload's record, and hand its place as the original to a copy of it, if there is one."""
+    def discard(self, document_id: str, storage_uri: str | None = None) -> bool:
+        """Mark a failed upload's record, and hand its place as the original to a copy of it, if there is one.
+        ``storage_uri``: only while the record is still that upload's (another may have taken its place)."""
 
+        document = self.get_by_id(document_id)
+        if storage_uri is not None and (document is None or document.get("storage_uri") != storage_uri):
+            return False
         self.patch(document_id, {"processing_status": "failed", "upload_discarded": True})
         self.hand_over_if_discarded(document_id)
+        return True
 
     def hand_over_if_discarded(self, document_id: str) -> None:
         """When a discarded upload is the original of other files, the first of them that was not discarded becomes the
@@ -295,13 +300,16 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
                 return record
         return None
 
-    def discard(self, document_id: str) -> None:
+    def discard(self, document_id: str, storage_uri: str | None = None) -> bool:
         with self._table._transaction() as conn:
-            conn.execute(text(
+            marked = conn.execute(text(
                 "UPDATE s1_documents SET processing_status = 'failed', record = record || "
                 "jsonb_build_object('processing_status', 'failed', 'upload_discarded', true), updated_at = now() "
-                "WHERE document_id = :d"), {"d": document_id})
-            self._hand_over(conn, document_id)
+                "WHERE document_id = :d AND (CAST(:uri AS text) IS NULL OR record->>'storage_uri' = :uri)"),
+                {"d": document_id, "uri": storage_uri}).rowcount
+            if marked:
+                self._hand_over(conn, document_id)
+        return bool(marked)
 
     def hand_over_if_discarded(self, document_id: str) -> None:
         with self._table._transaction() as conn:
@@ -332,9 +340,8 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
             {"to": heir, "d": document_id, "e": original.engagement_id})
 
     def take_over_unused_failed(self, record: dict) -> bool:
-        """Put ``record`` in the place of the document with its id, when that one failed and was never read or used:
-        one document stays, now whole, so the same bytes are never two. One transaction. ``False`` when it did not fail
-        or holds something."""
+        """Put ``record`` in the place of the document with its id, when that one failed, was never read or used and has
+        the same file name (history entries keep naming it as they did). One transaction. ``False`` otherwise."""
 
         names = [name for name in self._table._columns if name != "document_id"]
         sets = ", ".join(f"{name} = :{name}" for name in names)
@@ -343,7 +350,8 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
         with self._table._transaction() as conn:
             locked = conn.execute(text(
                 "SELECT engagement_id FROM s1_documents WHERE document_id = :d AND processing_status = 'failed' "
-                "AND exact_duplicate_of IS NULL FOR UPDATE"), {"d": record["document_id"]}).first()
+                "AND exact_duplicate_of IS NULL AND record->>'file_name' = :name FOR UPDATE"),
+                {"d": record["document_id"], "name": record["file_name"]}).first()
             if locked is None or _used(conn, str(locked[0]), record["document_id"]):
                 return False
             conn.execute(text(f"UPDATE s1_documents SET {sets}, record = CAST(:record AS jsonb), updated_at = now() "

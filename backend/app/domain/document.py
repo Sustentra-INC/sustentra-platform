@@ -1,3 +1,5 @@
+from typing import NamedTuple
+
 from pydantic import BaseModel
 
 
@@ -32,3 +34,18 @@ class Document(BaseModel):
     # with ``exact_duplicate_of`` is stored and shown but counts in nothing (see ``reviewed_evidence.add_exact_copies``).
     content_sha256: str | None = None
     exact_duplicate_of: str | None = None
+
+
+class Standing(NamedTuple):
+    """What a file of a group of identical files holds, for choosing the one that counts."""
+
+    judged: bool  # a person has accepted, typed or rejected a figure of it
+    values: bool  # it has an accepted or typed figure
+    read: bool
+    failed_upload: bool  # its upload was discarded, or it failed with nothing read or judged
+
+
+class ExactCopies(dict[str, str]):
+    """copy document id -> the document it repeats, with each group member's ``Standing`` when the store knows it."""
+
+    standing: dict[str, Standing]

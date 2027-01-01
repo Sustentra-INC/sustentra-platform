@@ -2154,11 +2154,28 @@ def exact_copies(documents: Iterable[Mapping[str, Any]]) -> dict[str, str]:
             for d in documents if d.get("document_id") and d.get("exact_duplicate_of")}
 
 
+def _counting(live: list[str], standing: Mapping[str, Any]) -> str | None:
+    """The first live file of a group. It gives way only when no person has judged a figure of it: to one with an
+    accepted or typed figure, and, when it is a failed upload, to one that was read."""
+
+    if not live:
+        return None
+    first = standing.get(live[0])
+    if first is None or first.judged:
+        return live[0]
+    others = [(m, standing[m]) for m in live if m in standing]
+    found = next((m for m, s in others if s.values), None)
+    if found is None and first.failed_upload:
+        found = next((m for m, s in others if s.read and not s.failed_upload), None)
+    return found or live[0]
+
+
 def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """``decisions`` with every file but one of each group of byte-identical files set aside as a duplicate of the one
     that counts (B6). ``copies``: copy document id -> the first document stored with those bytes (``exact_copies``),
     in upload order. The document that counts is the first of the group (the original, then its copies in upload
-    order) that a reviewer has not set aside (withdrawn, marked a duplicate, superseded): so a copy is never put aside
+    order) that a reviewer has not set aside (withdrawn, marked a duplicate, superseded), unless nobody has judged a
+    figure of it and another has one (``_counting``): so a copy is never put aside
     for the sake of an original nobody counts, and if the original is withdrawn later, the first live copy counts
     instead. Exactly one live document of the group counts; when the whole group is set aside, nothing is added.
     Derived at read time, never stored: a reviewer's own decisions stay as they are. The relationship is marked
@@ -2185,7 +2202,7 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
 
     out = dict(decisions)
     for members in groups.values():
-        counting = next((m for m in members if live(m)), None)
+        counting = _counting([m for m in members if live(m)], getattr(copies, "standing", {}))
         if counting is None:
             continue  # every file of the group is already set aside by a reviewer
         for member in members:

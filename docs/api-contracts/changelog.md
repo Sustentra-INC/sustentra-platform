@@ -2,7 +2,7 @@
 
 ## Review fixes: Inquiry coverage, emailed answers, identical files (31 Dec 2026)
 
-Inquiry: a Company-wide line is Done by itself only on bills placed at the one facility; rejected or waiting records and bills of sites not in Setup cover nothing; a facility name two facilities share never finishes a line. `POST .../replies` with `receivedByEmailFrom` answers `409 idempotency_key_reused` for a key used by another kind of reply. Identical files of an engagement are always one document that counts. A failed upload that was never read or used (no read, value, decision, note, comment, sign-off or request link) is replaced by the same file sent again: same `documentId`, now whole, and it is returned as a new upload (`exact_duplicate_of: null`). A file whose reading failed, or that holds anything, stays the original and the new one is its copy. When a client upload fails after another file was already stored as its copy, that other file becomes the document that counts and the failed one its copy.
+Inquiry: a Company-wide line is Done by itself only on bills placed at the one facility; rejected or waiting records and bills of sites not in Setup cover nothing; a facility name two facilities share never finishes a line. `POST .../replies` with `receivedByEmailFrom` answers `409 idempotency_key_reused` for a key used by another kind of reply. Identical files of an engagement are always one document that counts. A failed upload that was never read or used (no read, value, decision, note, comment, sign-off or request link) is replaced by the same file sent again under the same name: same `documentId`, now whole, and it is returned as a new upload (`exact_duplicate_of: null`). A file whose reading failed, or that holds anything, stays the original and the new one is its copy. Which identical file counts: the first one not set aside, as before, unless nobody has judged a figure of it and another has an accepted or typed one; a failed upload also gives way to one that was read. When a client upload fails after another file was already stored as its copy, that other file becomes the document that counts and the failed one its copy.
 
 ## Inquiry: client uploads on a line and the due-date hand-over, server only (31 Dec 2026)
 
@@ -10,8 +10,24 @@ Migration `0067_inquiry_uploads` (adds one table). New: `GET /portal/engagements
 
 ## Requests: flat list, reminder and conclusion (Requests sheet 29 Dec, piece 2)
 
-No migration. No figure moves. No email. Old requests are not rewritten and the old screen works as before. See `requests.md`.
+## 2026-12-29: No GWP time horizon is assumed
 
+No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.
+
+- The calculation no longer takes "Not stated" as 100-year. `gwp_label` no longer says "assumed"; it is the "not accepted" label, and `gwp_horizon` is `Not stated`.
+- Accept is unchanged: a box with a "Not stated" horizon is accepted as before.
+- Methodology review shows "Not stated" where it showed "100-year (assumed — not stated)".
+- The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
+## 2026-12-29: An accepted reported figure wins over a value saved in the removed inputs box
+
+No migration, no new route, field or wording. **A "Reported" figure or unit can change**, and with it that row's difference and status. No recalculated figure changes.
+
+- `settings.recalculation.reported` values with no screen (scope totals, per-gas rows, biogenic CO2) and `reported_units` no longer outrank an accepted summary-document figure. See `verification.md`, "Which reported figure is compared".
+- Category totals typed on their Verification row still win.
+- The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
+<<<<<<< HEAD
 - New `GET .../requests/list`: every request with its status (`draft`, `sent`, `pending`, `closed`, `withdrawn`), its tab (`review`, `awaiting`, `closed`), category, From, follow-up date and conclusion, and the three tab counts.
 - New `PUT .../requests/{id}/reminder` (`days`: 1, 3, 7 or null). `POST .../requests/send` takes `reminderDays`, **3 when left out**, so requests sent from the old screen get a 3-day reminder too.
 - New `POST .../requests/{id}/conclude`: the server works out one of the seven results; a reason is required; a draft cannot be closed.
@@ -29,6 +45,8 @@ Migration 0065 (only adds: `request_replies.via` and `recorded_by`, notification
 
 Migration `0066_inquiry_lines` (adds one table). New routes under `/engagements/{id}/inquiry`: see [inquiry.md](inquiry.md). No screen uses them yet, the client portal returns none of it, **no email leaves**, and no figure moves.
 
+=======
+>>>>>>> origin/staging
 ## Company workbook: a moved file counts, and a company-wide line's one facility (30 Dec 2026)
 
 No migration, no new route or field, no new wording.
@@ -134,6 +152,21 @@ No migration, no new route. **No recomputed figure, line total, category or roll
 - New on a company operand: `source` (the workbook cell, or `kind: "entered"`).
 - `difference` / `differs` are on a block's result only, in the recomputed unit; a term no longer carries one on a stationary line.
 - The activity typed in Setup shows in Step 1, as before, and in no other box unless the workbook states values too.
+<<<<<<< HEAD
+=======
+
+## Requests: flat list, reminder and conclusion (Requests sheet 29 Dec, piece 2)
+
+No migration. No figure moves. No email. Old requests are not rewritten and the old screen works as before. See `requests.md`.
+
+- New `GET .../requests/list`: every request with its status (`draft`, `sent`, `pending`, `closed`, `withdrawn`), its tab (`review`, `awaiting`, `closed`), category, From, follow-up date and conclusion, and the three tab counts.
+- New `PUT .../requests/{id}/reminder` (`days`: 1, 3, 7 or null). `POST .../requests/send` takes `reminderDays`, **3 when left out**, so requests sent from the old screen get a 3-day reminder too.
+- New `POST .../requests/{id}/conclude`: the server works out one of the seven results; a reason is required; a draft cannot be closed.
+- `reopen` moves a conclusion onto its history event.
+- `source.origin: "inquiry"` is accepted; request ids starting `ASK-INQ-` are refused from a browser.
+- `GET .../requests/list` takes `tz` (the viewer's IANA zone, UTC when missing or unknown): follow-up dates are that person's days.
+- `reminder` days must be whole numbers. A conclusion reason with nothing visible is empty. Text that cannot be stored (half an emoji, a NUL) on `/conclude` and `/resolve` is `422`, no longer `500`.
+>>>>>>> origin/staging
 
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 

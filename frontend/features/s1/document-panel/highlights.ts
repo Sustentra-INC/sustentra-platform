@@ -183,7 +183,8 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
     });
     if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record",
       totalled ? innerDatesOf(readings) : undefined);
-    else add("period", "value", form.date, form.dateLocation, ["transaction_date"], "record");
+    // A bill or ticket with one printed date has no transaction date: its date was read as the period's (PRO-176).
+    else add("period", "value", form.date, form.dateLocation, [byField.has("transaction_date") ? "transaction_date" : "service_period_start"], "record");
     // The read's unit field is its first quantity's, whichever box holds that one.
     if (form.secondInMain) pair("quantity", form.quantity, ["alternate_quantity"], []);
     else pair("quantity", form.quantity, ["activity_quantity"], ["activity_unit"]);
