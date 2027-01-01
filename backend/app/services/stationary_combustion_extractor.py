@@ -1479,6 +1479,22 @@ def _as_received_unit(header: str) -> str | None:
             return word
     return None
 
+# a plain line of a bill or a delivery list: "Natural gas 1,200 therms $900", "Coal delivered 24.6 tonnes"
+_LINE_FIGURE = r"(?P<figure>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*" \
+    r"(?P<unit>therms?|ccf|mcf|mmbtu|dth|gallons?|gal|liters?|litres?|short tons?|metric tons?|tonnes?|tons?|lbs|kg)\b"
+_FIGURE_WITH_UNIT_RE = re.compile(_LINE_FIGURE, re.I)
+_FUEL_LINE_RE = re.compile(
+    r"(?P<name>[A-Za-z][A-Za-z0-9 .&/#()-]{0,50}?)\s+" + _LINE_FIGURE
+    + r"(?P<money>(?:\s*@\s*\$\s*[\d.,]+(?:\s*(?:/|per )\s*[a-z]+)?)?\s*\$\s*[\d,]+(?:\.\d{2})?)?\s*", re.I)
+_LOAD_LINE_RE = re.compile(r"(?:truck|load|ticket|trailer|delivery)\s*#?\s*[A-Z0-9-]*\d[A-Z0-9-]*\s*:?\s+"
+                           + _LINE_FIGURE + r"\s*", re.I)
+_LINES_TOTAL_RE = re.compile(r"total(?: (?:for|of) [a-z0-9 ]+?| delivered| deliveries)?\s*:?\s+" + _LINE_FIGURE + r"\s*",
+                             re.I)
+_LINE_USE_WORD_RE = re.compile(r"\b(?:delivered|purchased|used|consumed|received|burned)\b", re.I)
+_LINE_NOT_USE_RE = re.compile(
+    r"\b(?:credit|balance|budget\w*|estimat\w*|quote\w*|order\w*|previous|prior|last|transport\w*|distribution|delivery"
+    r"|capacity|tank|minimum|maximum|forecast\w*|plan\w*|not|no|average|contract\w*)\b|co2|emission", re.I)
+
 _LABELLED_SPACED_FIGURE_RE = re.compile(
     r"[A-Za-z)]\s*:\s*(?P<figure>[1-9]\d{0,2}(?: \d{3})+)\s*(?P<unit>therms?|ccf|mcf|mmbtu|dth)\b", re.I)
 
@@ -2529,6 +2545,53 @@ class StationaryCombustionExtractor:
                     if unit is not None:
                         found[unit] = (stated, cell, row)
         return next(iter(found.values())) if len(found) == 1 else None
+
+    def _plain_line_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """Fuel lines of a bill ("Natural gas 1,200 therms $900", "Coal delivered 24.6 tonnes") or a list of loads
+        ("Truck 101 12.5 tons"), read only when every figure with a unit in the file is one of them or their total.
+        The lines are taken and the total only checks them, never both. Anything else leaves the quantity empty."""
+
+        fuels: list[tuple[re.Match[str], Row]] = []
+        loads: list[tuple[re.Match[str], Row]] = []
+        totals: list[float] = []
+        for row in rows:
+            if row.hidden or row.sheet is not None or row.sheet_row is not None:
+                continue
+            text = " ".join(row.text.split())
+            if _FIGURE_WITH_UNIT_RE.search(text) is None:
+                continue
+            if (total := _LINES_TOTAL_RE.fullmatch(text)) is not None:
+                totals.append(float(total.group("figure").replace(",", "")))
+            elif (load := _LOAD_LINE_RE.fullmatch(text)) is not None:
+                loads.append((load, row))
+            elif ((line := _FUEL_LINE_RE.fullmatch(text)) is not None and self._fuel(line.group("name")) is not None
+                  and _LINE_NOT_USE_RE.search(line.group("name")) is None
+                  and (line.group("money") or _LINE_USE_WORD_RE.search(line.group("name")))):
+                fuels.append((line, row))
+            else:
+                return []  # a figure of some other kind: which ones are the usage is not clear
+        if (fuels and loads) or (loads and len(loads) < 2) or not (fuels or loads):
+            return []
+        lines = fuels or loads
+        figures = [float(m.group("figure").replace(",", "")) for m, _ in lines]
+        if len({(m.group("unit").lower().rstrip("s")) for m, _ in lines}) != 1:
+            return []
+        if fuels and len(set(figures)) != len(figures):
+            return []  # the same figure twice may be one volume billed twice
+        if any(abs(total - sum(figures)) > 0.05 for total in totals):
+            return []
+        records = []
+        for match, row in lines:
+            cell, unit = row.cells[0], match.group("unit")
+            records.append(UsageRecord(
+                quantity=Located(match.group("figure"), list(row.cells), row, CONF_TABLE, context=row.text),
+                quantity_cell=True,
+                unit_raw=unit,
+                unit_located=Located(unit, [cell], row, CONF_TABLE),
+                hint=None,
+                fuel=Located(match.group("name"), [cell], row, CONF_TABLE) if fuels else None,
+            ))
+        return records
 
     def _is_a_number_inside_words(self, text: str) -> bool:
         """Whether ``text`` starts with words that are no unit and say nothing about a figure: "PO 4411"."""
@@ -5582,6 +5645,8 @@ class StationaryCombustionExtractor:
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
         laid_out = self._layout_records(rows) if self.USES_LAYOUT else []
+        if not records and not laid_out and self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID:
+            records = self._plain_line_records(rows)
         if not records and not laid_out:
             records = self._spaced_figure_printed_again(rows)
         if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))

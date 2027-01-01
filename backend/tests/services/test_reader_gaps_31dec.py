@@ -84,3 +84,39 @@ def test_the_as_received_weight_is_read_never_the_dry_one(tmp_path: Path, header
     for day, received, dry in (("2025-01-05", 12, 11), ("2025-01-09", 13, 12)):
         rows.append([day, received, dry] if at == 1 else [day, dry, received])
     assert _quantities(_read(tmp_path, rows)) == [12, 13]
+
+
+def _bill(tmp_path: Path, lines: list[str]) -> list[dict[str, Any]]:
+    import pymupdf
+
+    document = pymupdf.open()
+    page = document.new_page()
+    for number, text in enumerate(["Harbor Supply Co", "Service period: 01/01/2025 - 01/31/2025", *lines]):
+        page.insert_text((50, 50 + 16 * number), text, fontsize=9)
+    path = tmp_path / "bill.pdf"
+    document.save(path)
+    targets = ExtractionTargetService().get_targets_for_canonical_type(stationary.CANONICAL_TYPE_ID)
+    outcome = stationary.StationaryCombustionExtractor().extract(
+        ParserService().parse_document(path, "D", "R"), targets, "EV")
+    records: dict[int, dict[str, Any]] = {}
+    for c in outcome.candidates:
+        records.setdefault(c["record_index"], {})[c["field_name"]] = c["normalized_value"]
+    return list(records.values())
+
+
+@pytest.mark.parametrize(("lines", "quantities"), [
+    (["Natural gas 1,200 therms $900"], [120]),
+    (["Natural gas 1,200 therms $900.00", "Delivery charge $50.00", "Total $950.00"], [120]),
+    (["Propane 250 gallons @ $2.10 $525.00"], [250]),
+    (["Coal delivered 24.6 tonnes"], [24.6]),
+    (["Coal deliveries", "Truck 101 12.5 tons", "Truck 102 14.0 tons", "Total for January 26.5 tons"], [12.5, 14]),
+    (["Coal deliveries", "Truck 101 12.5 tons", "Truck 102 14.0 tons"], [12.5, 14]),
+    # anything that leaves it unclear stays empty
+    (["Coal deliveries", "Truck 101 12.5 tons", "Truck 102 14.0 tons", "Total for January 40 tons"], []),
+    (["Natural gas 1,200 therms $900", "Natural gas 1,200 therms $80"], []),
+    (["Natural gas 1,200 therms $900", "Contract minimum 5,000 therms"], []),
+    (["Natural gas budget 1,200 therms $900"], []),
+    (["Natural gas 1,200 therms"], []),
+])
+def test_plain_lines_of_a_bill_or_a_delivery_list(tmp_path: Path, lines: list[str], quantities: list[float]) -> None:
+    assert _quantities(_bill(tmp_path, lines)) == quantities
