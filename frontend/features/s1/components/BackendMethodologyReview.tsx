@@ -572,6 +572,8 @@ export function acceptable(def: CatalogField, record: MethodologyRecord): boolea
   return Boolean(record.suggestion) && pendingStatus && !oldText;
 }
 
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
 /** The small "p. N" link that opens the document where the quote is. */
 function SourceLink({ fileName, reference, documentId, at, onOpen }: { fileName: string; reference: MethodologySuggestion["source_reference"] | undefined; documentId: string; at: SourceAt; onOpen: (documentId: string, at?: SourceAt) => void }) {
   const place = sourceLocation(reference);
@@ -808,6 +810,15 @@ export function FieldRow({
           </div>
         ))}
         {layout === "list" ? omittedNote : null}
+      </div>
+    ) : layout === "list" && oneLine(suggestion.quote) === oneLine(valueText(suggestion.value)) ? (
+      // The quote is the value just shown: the sentence is said once, and its page link stays.
+      <div className="s1-mb-srcline">
+        <span className="s1-mb-trail">
+          <SourceLink fileName={suggestion.file_name} reference={suggestion.source_reference} documentId={suggestion.document_id} at={{ fieldId: def.fieldId, entry: null, page: pageOf(suggestion.source_reference) }} onOpen={onOpenDocument} />
+        </span>
+        {quoteNote?.(null) ? <span className="s1-mb-notlocated">{quoteNote(null)}</span> : null}
+        {conflictNote}
       </div>
     ) : (
       <div className="s1-mb-srcline">

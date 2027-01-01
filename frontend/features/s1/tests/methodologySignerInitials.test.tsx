@@ -42,3 +42,23 @@ describe("who accepted a Methodology fact", () => {
     expect(screen.getByText("Edited")).toHaveAttribute("title", expect.stringContaining(`Edited by ${initials} ·`));
   });
 });
+
+// Item 39: a text fact whose quote is the value itself is said once, and keeps its page link.
+describe("a fact and its quote", () => {
+  const text = { fieldId: "exclusion:boundary", group: "boundary", label: "Boundary exclusions", kind: "text" } as unknown as CatalogField;
+  const draw = (quote: string) => {
+    const record = { fieldId: text.fieldId, decision: null, history: [], suggestion: { value: "Leased offices are excluded.", quote, document_id: "d1", file_name: "Plan.pdf", source_reference: { page_number: 3 }, origin: "rules" } } as unknown as MethodologyRecord;
+    render(<ul><FieldRow layout="list" engagementId="e1" def={text} record={record} busy={false} entitiesNamed={false} onAct={vi.fn()} onOpenDocument={vi.fn()} /></ul>);
+  };
+
+  it("shows the sentence once with its page link when the quote is the value", () => {
+    draw("Leased offices  are excluded.");
+    expect(screen.getAllByText("Leased offices are excluded.")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Plan\.pdf/ })).toBeInTheDocument();
+  });
+
+  it("keeps a quote that says more than the value", () => {
+    draw("Leased offices are excluded. Vehicles are included.");
+    expect(screen.getByText("Leased offices are excluded. Vehicles are included.")).toBeInTheDocument();
+  });
+});
