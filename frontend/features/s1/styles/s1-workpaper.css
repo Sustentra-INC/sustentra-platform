@@ -4946,7 +4946,7 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-rq-list, .s1-rq-card { min-width: 0; background: var(--sf-card); border-radius: var(--r-card); box-shadow: var(--shadow-card); }
 .s1-rq-list { overflow-x: auto; }
 
-.s1-rq-row, .s1-rq-columns-head { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) minmax(0, 1.2fr) 4.25rem 2.75rem; gap: var(--sp-1-5); align-items: center; width: 100%; padding: var(--sp-2) var(--sp-3); box-sizing: border-box; }
+.s1-rq-row, .s1-rq-columns-head { display: grid; grid-template-columns: 3rem minmax(0, 1fr) minmax(0, 1.2fr) 4.25rem 2.75rem; gap: var(--sp-1-5); align-items: center; width: 100%; padding: var(--sp-2) var(--sp-3); box-sizing: border-box; }
 .s1-rq-columns-head { font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); border-bottom: var(--border-hairline); }
 .s1-rq-rows { list-style: none; margin: 0; padding: 0; }
 .s1-rq-rows li + li { border-top: var(--border-hairline); }
@@ -5001,8 +5001,8 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 /* Inquiry: the list takes the whole width until a line is open on its right. */
 .s1-rq-inquiry { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
 .s1-rq-inquiry-open { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-.s1-rq-row.s1-rq-build-row, .s1-rq-columns-head.s1-rq-build-row { min-width: 32rem; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) var(--avatar-md) 3.25rem 2.75rem; font-size: var(--text-sm); }
-.s1-rq-row.s1-rq-track-row, .s1-rq-columns-head.s1-rq-track-row { min-width: 38rem; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) var(--avatar-md) minmax(0, 1fr) 3.25rem 2.75rem; font-size: var(--text-sm); }
+.s1-rq-row.s1-rq-build-row, .s1-rq-columns-head.s1-rq-build-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) var(--avatar-md) 3.25rem 2.75rem; font-size: var(--text-sm); }
+.s1-rq-row.s1-rq-track-row, .s1-rq-columns-head.s1-rq-track-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) var(--avatar-md) minmax(0, 1fr) 3.25rem 2.75rem; font-size: var(--text-sm); }
 .s1-rq-group { margin: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); background: var(--sf-sunken); }
 .s1-rq-step-note { margin: 0; color: var(--ink-3); }
 .s1-rq-indigo { color: var(--state-active-fg); }
@@ -5021,4 +5021,13 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 
 @media (max-width: 60rem) {
   .s1-rq-columns, .s1-rq-inquiry { grid-template-columns: minmax(0, 1fr); }
+  /* Too narrow for seven columns: the list scrolls sideways rather than running headings together. */
+  .s1-rq-row.s1-rq-build-row, .s1-rq-columns-head.s1-rq-build-row { min-width: 32rem; }
+  .s1-rq-row.s1-rq-track-row, .s1-rq-columns-head.s1-rq-track-row { min-width: 38rem; }
+  .s1-rq-bar > [role="tablist"] { max-width: 100%; flex-wrap: wrap; }
+}
+
+@media (max-width: 30rem) {
+  /* The five columns of a request still fit a phone, headings and "Uncategorised" whole. */
+  .s1-rq-row:not(.s1-rq-build-row, .s1-rq-track-row), .s1-rq-columns-head:not(.s1-rq-build-row, .s1-rq-track-row) { gap: var(--sp-1); padding-inline: var(--sp-2); grid-template-columns: 2.75rem minmax(0, 5fr) minmax(0, 7fr) 4.5rem 3rem; }
 }

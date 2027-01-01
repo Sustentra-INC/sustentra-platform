@@ -345,7 +345,7 @@ export function RequestsPage(props: RequestsPageProps) {
   }
 
   async function conclude(askId: string, answers: ConcludeBody) {
-    const done = { outcome: undefined, corrected: undefined, material: undefined, why: undefined };
+    const done = { outcome: undefined, corrected: undefined, material: undefined, why: undefined, problem: null };
     const ok = await act(askId, "close", "closeProblem", () => server.conclude(engagementId, askId, answers), done, (e) => requestActionMessage(e, "resolve"));
     if (ok) flash(T.statusChanged);
   }
