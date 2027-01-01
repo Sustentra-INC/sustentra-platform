@@ -134,7 +134,7 @@ State object:
 | 422 | `invalid_target_type`, `invalid_target_key`, `invalid_action`, `invalid_note` | |
 
 - Side effects: audit `signoff_signed` / `signoff_cancelled` (target and role; never the note or a file name). The signer's initials come from the Setup engagement team (matched by email, then name), else are derived from the name. The values the sign-off depends on are fingerprinted under the engagement lock in the same transaction.
-- Idempotency: two clicks give one event and one `409`; treat `already_signed` / `not_signed` as "state is already what you wanted" and use the `current` state from the body. **Exception: a stale sign-off is still the current one**, so `sign` on it is `409 already_signed` with `current.stale: true`. To sign again, send `cancel`, then `sign`.
+- Idempotency: two clicks give one event and one `409`; treat `already_signed` / `not_signed` as "state is already what you wanted" and use the `current` state from the body. **A person's own stale sign-off is signed again by one `sign`:** the `cancelled` and `signed` events are written together, or neither is (open flag 176).
 - UI notes: the Sign off button on Methodology review and Verification, and on a calculation line.
 
 ### GET /api/v1/engagements/{engagement_id}/signoffs  `[live on staging]`

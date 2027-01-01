@@ -692,13 +692,18 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     before = await stream()
     mine = held(before)
     taken = mine is not None
+    anew = False  # "Sign again": the person's stale signature is cancelled and the new one written, both or neither
+    if mine is not None and kind != SUMMARY_DOCUMENT and verb == "sign":
+        anew = _stale(mine, (await evidence_lines(db, locked, user)).get(key, {}).get("basis", {})
+                      if kind == EVIDENCE_LINE else await basis_now())["stale"]
+        taken = not anew
     if mine is not None and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and verb == "sign":
         # a person's own review that needs doing again is replaced in one step, never cancelled first
         taken = not _stale(mine, await basis_now())["stale"]
     if kind == "calc_line" and role == DEFAULT_ROLE and verb == "sign" and before and standing(before):
         # one Accept is enough on a line; one that needs review again is replaced by another person's
         holder = standing(before)[0]
-        taken = _person(holder) == str(user.id) or not _stale(holder, await basis_now())["stale"]
+        taken = not _stale(holder, await basis_now())["stale"]
     if verb == "sign" and taken:
         raise await already_signed(before)
     if verb == "cancel" and held(before) is None:
@@ -708,25 +713,43 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         raise SignoffError(409, "line_not_reviewed")
     if verb == "sign" and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and not _holding(accept, document):
         raise SignoffError(409, "document_not_accepted")
-    basis = None
-    if verb == "sign":
-        basis = (line["basis"] if line is not None
-                 else await basis_now() if kind == SUMMARY_DOCUMENT else await compute_basis(db, locked))
-    seq_no = (await db.execute(
-        text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
-             "AND target_type = :tt AND target_key = :tk AND role = :role"),
-        {"eid": locked["id"], "tt": kind, "tk": key, "role": role})).scalar_one()
+    basis: dict[str, str] | None = None
+
+    async def write(signing: bool) -> dict[str, Any]:
+        """One event of the stream and its audit entry."""
+
+        nonlocal basis
+        basis = None
+        if signing:
+            basis = (line["basis"] if line is not None
+                     else await basis_now() if kind == SUMMARY_DOCUMENT else await compute_basis(db, locked))
+        seq_no = (await db.execute(
+            text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
+                 "AND target_type = :tt AND target_key = :tk AND role = :role"),
+            {"eid": locked["id"], "tt": kind, "tk": key, "role": role})).scalar_one()
+        row = (await db.execute(
+            text("INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, "
+                 "role, seq_no, user_id, name, initials, note, basis, at) VALUES (:org, :eid, :tt, :tk, "
+                 ":action, :role, :seq, :uid, :name, :initials, :note, CAST(:basis AS jsonb), "
+                 f"clock_timestamp()) RETURNING {_COLUMNS}, basis"),
+            {"org": locked["org_id"], "eid": locked["id"], "tt": kind, "tk": key,
+             "action": "signed" if signing else "cancelled", "role": role, "seq": seq_no,
+             "uid": user.id, "name": name, "initials": initials, "note": text_note if signing or not anew else None,
+             "basis": json.dumps(basis) if basis is not None else None})).mappings().one()
+        event = _event(dict(row))
+        await write_audit_event(
+            db, "signoff_signed" if signing else "signoff_cancelled",
+            org_id=locked["org_id"], actor_user_id=user.id, actor_role=user.role,
+            target_type="engagement_signoff", target_id=str(event["id"]),
+            request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
+            metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
+                      "role": role})
+        return event
+
     try:
         async with db.begin_nested():
-            row = (await db.execute(
-                text("INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, "
-                     "role, seq_no, user_id, name, initials, note, basis, at) VALUES (:org, :eid, :tt, :tk, "
-                     ":action, :role, :seq, :uid, :name, :initials, :note, CAST(:basis AS jsonb), "
-                     f"clock_timestamp()) RETURNING {_COLUMNS}, basis"),
-                {"org": locked["org_id"], "eid": locked["id"], "tt": kind, "tk": key,
-                 "action": "signed" if verb == "sign" else "cancelled", "role": role, "seq": seq_no,
-                 "uid": user.id, "name": name, "initials": initials, "note": text_note,
-                 "basis": json.dumps(basis) if basis is not None else None})).mappings().one()
+            cancelled = [await write(False)] if anew else []
+            event = await write(verb == "sign")
     except IntegrityError:  # another writer got the same seq_no first (the lock should prevent it)
         if verb == "sign":
             events = await stream()
@@ -734,13 +757,5 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                 raise await already_signed(events) from None
             raise SignoffError(409, "already_signed") from None
         raise SignoffError(409, "not_signed") from None
-    event = _event(dict(row))
-    await write_audit_event(
-        db, "signoff_signed" if verb == "sign" else "signoff_cancelled",
-        org_id=locked["org_id"], actor_user_id=user.id, actor_role=user.role,
-        target_type="engagement_signoff", target_id=str(event["id"]),
-        request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
-        metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
-                  "role": role})
     # the others' signatures are read against what the target depends on now
-    return _state([*before, event], basis or await basis_now(), user)
+    return _state([*before, *cancelled, event], basis or await basis_now(), user)
