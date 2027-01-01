@@ -263,3 +263,14 @@ def test_a_bill_titled_basis_of_reporting_is_never_a_summary() -> None:
     weak, summary = _candidate("CT-S2-ELEC", 0.3), _candidate("CT-GHG-WORKBOOK", 0.2)
     service._credit_narrative(service._get_vocabulary_library(), "CT-GHG-WORKBOOK", [weak, summary], 1)
     assert summary["confidence"] == 0.2 and weak["confidence"] == 0.3
+
+
+@pytest.mark.parametrize("moves, offered", [
+    ([("s1:stationary:propane:company", BLOCK_SUMMARY)], True),
+    ([("supporting:unassigned", "s1:stationary:propane:company"), ("s1:stationary:propane:company", BLOCK_SUMMARY)], True),
+    ([("s1:stationary:propane:company", BLOCK_SUMMARY), (BLOCK_SUMMARY, "s1:stationary:propane:company")], False),
+    ([("s1:stationary:propane:company", "supporting:unassigned")], False),
+], ids=["from a line", "onto a line, then up", "and back", "elsewhere"])
+def test_a_document_moved_up_from_a_calculation_line_is_in_block_one(moves: list, offered: bool) -> None:
+    placements = [{"from": source, "to": target} for source, target in moves]
+    assert mp._in_summary_block("CT-S1-FUELQTY", placements) is offered

@@ -34,6 +34,8 @@ const REFERENCE_KIND = (citation: string): string => {
   return "Reference entry";
 };
 
+/** A value accepted from a workbook that no longer counts says so beside it. */
+
 function openable(source: TraceSourceRef | undefined): source is TraceSourceRef & { document_id: string } {
   return Boolean(source && (source.kind === "document" || source.kind === "workbook_cell") && source.document_id);
 }

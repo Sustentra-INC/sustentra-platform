@@ -4,7 +4,7 @@ came from. The line's default follows it (``stationary.company_defaults``); a re
 * ``known`` is False until the company's workbook is read. Then every gas defaults to Eq. 1, as it always has.
 * A company that gave no heat content (HHV) used Eq. 1 (Claire, 30 Nov): known, with no equation but Eq. 1.
 * ``hhv_basis``: ``"bill"`` (the company used the heat content printed on the bills), ``"default"`` (the source's
-  typical one) or None (not known, or the company used none).
+  typical one) or None (not known, or the company used none). ``heat``: the workbook's own figure.
 """
 
 from __future__ import annotations
@@ -20,12 +20,28 @@ BASES = (BILL, DEFAULT)
 
 
 @dataclass(frozen=True)
+class CompanyHeat:
+    """The heat content the company's workbook gives for the line, as it states it, and its cell."""
+
+    value: float
+    unit: str  # "MMBtu/gal", as read
+    source: tuple[tuple[str, Any], ...] = ()
+    value_id: str = ""  # its id on the company side ("hhv.1"): the value to accept
+    accepted: bool = False  # by a reviewer (or entered by one); until then it moves no figure
+
+
+@dataclass(frozen=True)
 class CompanyMethod:
     known: bool = False
     equations: Mapping[str, str] = field(default_factory=dict)  # gas -> eq_1 | eq_2 | eq_3, where the company's is known
     hhv_basis: str | None = None
     # BE-11g: the id of the Step 2 unit conversion the company used (``stationary_unit``), where known
     unit_conversion: str | None = None
+    heat: CompanyHeat | None = None  # what an Eq. 2 of the company's was worked with; never a typical one in its place
+    # the unit of the activity data the company's equation uses: Step 2 converts the evidence to it (spec B39)
+    activity_unit: str | None = None
+    offers: bool = True  # an unaccepted ``heat`` is there to accept on the company side now
+    awaiting: tuple[float, frozenset[str]] | None = None  # (heat content in the line's unit, gases): Eq. 2 once accepted
 
     def conversion(self) -> str | None:
         """The company's Step 2 conversion; None when the method is unknown or names none."""
@@ -48,19 +64,16 @@ UNKNOWN = CompanyMethod()
 
 
 def company_method(line: Mapping[str, Any]) -> CompanyMethod:
-    """The company's method for the calculation line ``line`` (a stationary line of the recalculation).
+    """The company's method for the calculation line ``line`` (``{"key", "method"}``): what its workbook shows
+    (``company_column.method.identify``), else unknown, and the line is worked as it always was."""
 
-    Today it is unknown: no equation and no HHV of the company's is stored on a line (its company side holds its
-    activity and reported total only), so every line defaults to Eq. 1 and the numbers are as they were.
-    TODO(BE-11c): read the company's equation per gas and its HHV basis from the accepted workbook cells, and return
-    ``CompanyMethod(known=True, equations={...}, hhv_basis=..., unit_conversion=...)``; with no HHV in the workbook, known with no equations.
-    """
-
-    return UNKNOWN
+    found = line.get("method")
+    return found if isinstance(found, CompanyMethod) else UNKNOWN
 
 
-def company_method_of_line(key: str | None) -> CompanyMethod:
-    """The company's method for the line with this key. The category, the line and the trace all ask it this way, with
-    the same line object (its key), so they cannot disagree about a line's method (and so about "on the bills")."""
+def company_method_of_line(key: str | None, methods: Mapping[str, Any] | None = None) -> CompanyMethod:
+    """The company's method for the line with this key, from the run's ``methods`` (``RecalculationInputs.
+    company_methods``). The category, the line and the trace all ask it this way, with the same line and the same
+    methods, so they cannot disagree about a line's method (and so about "on the bills")."""
 
-    return company_method({"key": key})
+    return company_method({"key": key, "method": (methods or {}).get(str(key))})

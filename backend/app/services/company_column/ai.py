@@ -29,9 +29,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.app.adapters.llm.base import LlmClient
 from backend.app.core.config import Settings, get_settings
 from backend.app.services import document_parts as dp
+from backend.app.domain import fuel_units
 from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.grid import Cell, Grid, number_of, parse_a1
-from backend.app.services.company_column.rules import LineRef, _Decider, _header_above, classify, norm, output_unit
+from backend.app.services.company_column.rules import (
+    LineRef, _Decider, _header_above, _rate_unit, classify, norm, output_unit,
+)
 from backend.app.services.company_column.values import Found, Located
 
 logger = logging.getLogger("sustentra.company_column")
@@ -107,8 +110,8 @@ def system_prompt() -> str:
         "in the table that lists it.\n"
         "Value ids: identity (the cell naming the line's facility); activity.record.<n> (each activity record, n "
         "from 1); activity.total; unit_conversion (a fixed factor to MMBtu, e.g. 0.1 per therm); activity.converted "
-        "(the activity in MMBtu); hhv.<n> (heat content, per record or for the line; never a fixed unit "
-        "conversion); carbon_content; ef.<gas> (emission factor); mass.<gas> (mass, before the ownership share); "
+        "(the activity in MMBtu); hhv.<n> (higher heating value, per record or for the line; never a "
+        "lower or net one, never a fixed unit conversion); carbon_content; ef.<gas> (emission factor); mass.<gas> (mass, before the ownership share); "
         "co2e.<gas> (CO2e of one gas, before the share); sum_co2e (CO2e of the gases added, before the share); "
         "share (consolidated or equity share); total (the line's CO2e after the share); gwp.<gas>; ef_source (the "
         "text naming the emission factor database); category.stationary.co2e and category.stationary.<gas> (the "
@@ -153,6 +156,8 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
     cell = grid.get(answer.sheet, *place)
     if cell is None:
         return "cell_not_in_workbook"
+    if level == cv.LINE and located.refuses(key, value_id, cell.sheet, cell.row):
+        return "vehicles"  # a fleet's fuel is never a stationary line's
     if value_id in cv.TEXT_VALUES:
         if not norm(answer.value) or norm(answer.value) not in norm(cell.text):
             return "value_not_in_cell"
@@ -166,8 +171,16 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
         value = cell.number
     unit = None  # the reply's unit is never taken: an output's or a factor's is read from its header, else left unsaid
     head = value_id.split(".", 1)[0]
+    if head == "activity":
+        unit = _printed_unit(grid, cell)
     if head == "ef":
         unit = _factor_unit(grid, cell, value_id.partition(".")[2])
+    if head == "hhv":
+        kind = classify(_header_and_label(grid, cell))
+        if located.lower_at(cell.sheet, cell.ref):
+            return "lower_heating_value"  # never taken for a higher one
+        if kind is not None and kind.name == "heat":
+            unit = _rate_unit(kind, None)
     if head in OUTPUTS or value_id in OUTPUTS:
         label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
         mass = output_unit(f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label}")
@@ -178,11 +191,28 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
                  "Sustentra's AI found it and the cell holds it")
 
 
+def _header_and_label(grid: Grid, cell: Cell) -> str:
+    label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
+    return f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label}"
+
+
+def _printed_unit(grid: Grid, cell: Cell) -> str | None:
+    """A quantity's unit as its column header or row labels print it; None when they print none, or two."""
+
+    texts = [_header_above(grid, cell.sheet, cell.row, cell.column)]
+    texts += [c.text for c in grid.row(cell.sheet, cell.row) if c.number is None and (
+        c.column < cell.column
+        or any((head := grid.get(c.sheet, r, c.column)) is not None and norm(head.text) in ("unit", "units", "uom")
+               for r in grid.rows(c.sheet) if r < c.row))]
+    units = {unit for text in texts if "/" not in text and " per " not in f" {norm(text)} "
+             and (unit := fuel_units.unit_named(text))}
+    return units.pop() if len(units) == 1 else None
+
+
 def _factor_unit(grid: Grid, cell: Cell, gas: str) -> str | None:
     """A factor's unit from its column header and row labels, only when they print both its mass and what it is per."""
 
-    label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
-    kind = classify(f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label} factor")
+    kind = classify(f"{_header_and_label(grid, cell)} factor")
     if kind is None or kind.name != "ef" or kind.gas != gas or kind.numerator is None or kind.per in (None, "ton", "tons"):
         return None
     return _Decider._ef_unit(gas, kind, None, None)  # noqa: SLF001 - the same parse the rules use

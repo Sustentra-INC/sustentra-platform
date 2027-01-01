@@ -19,8 +19,8 @@ Eq. 2 / Eq. 3 (``emissions_calculator.stationary_combustion``) to 1e-9 before it
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, replace
 from typing import Any
 
 from backend.app.domain import fuel_units
@@ -550,6 +550,7 @@ def worked(trace: LineTrace, gas: str, option: str, converted: float, site: Mapp
         ops.verify(operation, converted * site["hhv"] * float(ef.value) / scale)
     else:
         ops.verify(operation, _calculator_mass(context, gas, option, converted, unit, site))
+    row["per_unit"] = (site["hhv"] if option == EQ2 else float(to_kg.value), unit)  # what the activity was multiplied by
     row["equation"] = EQUATION[option][0]
     row["mass_t"] = float(operation.result.value)  # type: ignore[arg-type]
     return Worked(operation, columns, row)
@@ -615,11 +616,31 @@ def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMe
     """The company's method read into the line's heat content source: a company that used the bills' heat content has
     the line on it, when every counted bill has an accepted one. With no company method, the bills' heat contents are the
     default when every counted record has an accepted, in-band one (E4), else the source's typical one. Returns the
-    company's method."""
+    company's method, as it can be worked on this line.
+
+    A company on Eq. 2 with a heat content of its own (``theirs.heat``) has the line on that value (spec C16: "same as
+    company value") once a reviewer has accepted it; until then its Eq. 2 is only offered (``awaiting``).
+    Where the bills carry accepted heat contents they stand only if they say the same; where they do not, or the company's
+    cannot be used, its Eq. 2 is not taken over: never its equation on somebody else's heat content."""
 
     theirs = company_of(context)
     offer = (context or {}).get("hhv_offer")
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
+    if theirs.heat is not None:
+        value = offer.company_in_unit(theirs.heat, str((context or {}).get("fuel"))) if offer is not None else None
+        if value is not None and offer is not None and not theirs.heat.accepted:
+            on_eq2 = frozenset(g for g, e in theirs.equations.items() if e == EQ2)
+            fits = not offer.has_bills or (offer.complete and math.isclose(offer.bill_value(), value, rel_tol=1e-9))
+            theirs = replace(theirs, equations={g: e for g, e in theirs.equations.items() if e != EQ2},
+                             awaiting=(value, on_eq2) if fits and theirs.offers else None)
+        elif offer is not None and value is not None and not offer.has_bills:
+            offer.company, offer.company_value = theirs.heat, value
+        elif choice is not None and offer is not None and value is not None and offer.complete and math.isclose(
+                offer.bill_value(), value, rel_tol=1e-9):
+            choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
+            return theirs
+        else:
+            theirs = replace(theirs, equations={g: e for g, e in theirs.equations.items() if e != EQ2})
     if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.bill_usable:
         choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
     elif choice is not None and offer is not None and theirs.basis() is None and offer.auto_usable:
@@ -638,7 +659,8 @@ def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.C
     if offer is None:
         return None
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
-    basis = choice.chosen if choice is not None and choice.chosen is not None else hhv_source.DEFAULT
+    basis = choice.chosen if choice is not None and choice.chosen is not None else (
+        hhv_source.COMPANY if offer.company_value is not None else hhv_source.DEFAULT)
     value = offer.value_of(basis)
     if value is None:
         basis, value = hhv_source.DEFAULT, offer.default
@@ -646,17 +668,25 @@ def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.C
 
 
 def company_defaults(trace: LineTrace, theirs: company.CompanyMethod, site: Mapping[str, float], explicit: set[str],
-                     routes: dict[str, tuple[str, str]]) -> None:
+                     routes: dict[str, tuple[str, str]], on_eq2: Collection[str] = ()) -> None:
     """Each gas defaults to the company's equation (Eq. 1 when the method is unknown or the company used no HHV), unless
-    a reviewer decided that gas's equation. A gas the line cannot be worked on the company's equation stays on Eq. 1."""
+    a reviewer decided that gas's equation. A gas the line cannot be worked on the company's equation stays on Eq. 1.
+    ``on_eq2``: the choices a reviewer put on Eq. 2 with no heat content of their own; until the company's is accepted that
+    runs on the source's typical one, so the company's stays on offer."""
 
     if not theirs.known:
         return
     for choice in trace.choices:
-        if not choice.id.startswith("equation:") or choice.id in explicit or choice.chosen != EQ1:
+        if not choice.id.startswith("equation:"):
             continue
         gas = choice.id.split(":", 1)[1]
         wanted = theirs.equation(gas)
+        undecided = choice.id not in explicit and choice.chosen == EQ1
+        if (undecided or choice.id in on_eq2) and theirs.awaiting is not None and gas in theirs.awaiting[1] \
+                and theirs.heat is not None and route_refusal(trace, gas, EQ2, {**site, "hhv": theirs.awaiting[0]}) is None:
+            choice.company_awaits = theirs.heat.value_id
+        if not undecided:
+            continue
         if wanted == EQ1 or route_refusal(trace, gas, wanted, site) is not None:
             continue
         routes[choice.id] = (EQ1, wanted)
@@ -682,6 +712,9 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
         item.assumption = offer.gap_note()
         return
     item.recomputed = Side(value, unit, "reference", source)
+    if basis == hhv_source.COMPANY and offer.company is not None:
+        item.assumption = None  # no sentence of its own for it: the value's source says where it was read
+        return
     why = ""
     if theirs.basis() == hhv_source.BILL and not offer.bill_usable:
         why = f" The company used the bills' heat content; {offer.why_no_bill()}"

@@ -291,3 +291,21 @@ def test_a_date_range_or_a_string_around_a_date_is_not_that_date() -> None:
     assert not _agree("statement_date", "date", "2025-02-04", None, "2025-02-04 / 2025-03-05")
     assert parse_day("2025-02-04 / 2025-03-05") is None
     assert parse_day("2025-02-04") is not None
+
+
+def test_two_names_for_one_fuel_agree_and_a_stored_disagreement_between_them_is_not_shown():
+    from backend.app.services.ai_extraction import text_agrees, without_same_fuel_disagreements
+
+    assert text_agrees("fuel_type", "Ultra Low Sulfur Diesel", "Distillate Fuel Oil No. 2")
+    assert text_agrees("fuel_type", "gasoline", "Motor Gasoline")
+    assert not text_agrees("fuel_type", "renewable diesel", "Distillate Fuel Oil No. 2")
+    assert not text_agrees("fuel_type", "propane", "diesel")
+
+    def item(value, other):
+        return {"field_name": "fuel_type", "normalized_value": value, "validation_flags": ["ai_disagrees"],
+                "ai_alternative": {"value": other, "unit": None}}
+
+    same, other = without_same_fuel_disagreements(
+        [item("diesel", "Distillate Fuel Oil No. 2"), item("diesel", "Natural Gas")])
+    assert same["validation_flags"] == [] and "ai_alternative" not in same
+    assert other["validation_flags"] == ["ai_disagrees"] and other["ai_alternative"]["value"] == "Natural Gas"

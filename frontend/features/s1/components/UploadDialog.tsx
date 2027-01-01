@@ -5,7 +5,7 @@ import { Check, FolderUp, X } from "lucide-react";
 import { IconUpload } from "./icons";
 import { createPortal } from "react-dom";
 import { portalRoot } from "./portalRoot";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import type { BatchView } from "../api/documentBatches";
 import type { EvidenceItem } from "../types";
@@ -130,6 +130,7 @@ export function UploadDialog({
   setupWarning?: string | null;
 }) {
   const [drag, setDrag] = useState(false);
+  const filesInput = useRef<HTMLInputElement>(null);
   const [before] = useState(() => new Set(batch.map((item) => item.documentId)));
   const added = batch.filter((item) => !before.has(item.documentId));
   const scripting = !!script && script.stage !== "done";
@@ -208,8 +209,12 @@ export function UploadDialog({
                 ) : null}
               </div>
             ) : (
-              <label
+              <div
                 className={`s1-updlg__drop${drag ? " is-drag" : ""}`}
+                // The empty part of the box chooses files, as the whole box did; the two buttons speak for themselves.
+                onClick={(e) => {
+                  if (!(e.target as Element).closest("label, input")) filesInput.current?.click();
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDrag(true);
@@ -231,7 +236,38 @@ export function UploadDialog({
                 <span className="s1-updlg__hint">
                   Up to {MAX_UPLOAD_MB} MB per file. Zip files too (up to {MAX_ZIP_MB} MB, {MAX_UPLOAD_FILES.toLocaleString("en-US")} files).
                 </span>
-                <span className="s1-button s1-button--pri" aria-hidden="true">Choose files</span>
+                {/* A browser can't pick files and folders in one system window, so the one box holds both. */}
+                <span className="s1-updlg__choose">
+                  <label className="s1-button s1-button--pri">
+                    Choose files
+                    <input
+                      ref={filesInput}
+                      className="s1-file-input"
+                      type="file"
+                      multiple
+                      accept={UPLOAD_PICKER_ACCEPT}
+                      aria-label="Choose files to upload"
+                      onChange={(e) => {
+                        pick(e.target.files);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <label className="s1-button">
+                    <FolderUp aria-hidden /> Choose a folder
+                    <input
+                      className="s1-file-input"
+                      type="file"
+                      multiple
+                      // @ts-expect-error webkitdirectory is not in React's input types
+                      webkitdirectory=""
+                      onChange={(e) => {
+                        pick(e.target.files);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </span>
                 <div className="s1-updlg__chips" aria-hidden="true">
                   <span className="s1-updlg__chip s1-updlg__chip--pdf">PDF</span>
                   <span className="s1-updlg__chip s1-updlg__chip--docx">DOCX</span>
@@ -243,38 +279,8 @@ export function UploadDialog({
                     <span className="s1-updlg__chip-dot" aria-hidden="true" />JPG / PNG
                   </span>
                 </div>
-                <input
-                  className="s1-file-input"
-                  type="file"
-                  multiple
-                  accept={UPLOAD_PICKER_ACCEPT}
-                  aria-label="Choose files to upload"
-                  onChange={(e) => {
-                    pick(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            )}
-
-            {!script ? (
-              <div className="s1-updlg__folder">
-                <label className="s1-button">
-                  <FolderUp aria-hidden /> Choose a folder
-                  <input
-                    className="s1-file-input"
-                    type="file"
-                    multiple
-                    // @ts-expect-error webkitdirectory is not in React's input types
-                    webkitdirectory=""
-                    onChange={(e) => {
-                      pick(e.target.files);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
               </div>
-            ) : null}
+            )}
 
             {!script && onUploadSample && sampleFilename ? (
               <div className="s1-updlg__sample">
