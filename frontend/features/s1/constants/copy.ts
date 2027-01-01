@@ -17,8 +17,6 @@ export const HALT_REASONS = {
 export const AI_TYPE = {
   suggested: "Type suggested by Sustentra's AI, please confirm",
   toCheck: "Type to check",
-  disagreesOn: (rulesType: string, claudeType: string) =>
-    `The rules chose ${rulesType}, but Sustentra's AI read the document as ${claudeType}. The type was not changed.`,
   otherTypes: (names: string[]) => `Parts of this document read as ${names.join(", ")}: it may hold several documents.`,
 } as const;
 
@@ -66,7 +64,7 @@ export const ACCEPT_ALL = {
     ai_reading: "suggested by Sustentra's AI",
     ai_disagrees: "where the two readers read different values",
     date_missing: "on a bill with no accepted service dates",
-    empty: "not found on the document",
+    empty: "not found",
     invalid: "that can't be read as a value",
     category_locked: "in a locked category",
     partly_read: "from a read that stopped partway",

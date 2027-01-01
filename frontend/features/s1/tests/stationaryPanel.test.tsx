@@ -502,6 +502,118 @@ describe("what the review of 27 December found", () => {
     expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1))).toEqual(["2,500.00 mtCO₂e", "1,434.09 mtCO₂e (−1,065.91)"]);
   });
 
+  it("links each company figure of the working to the workbook cell it was read from", async () => {
+    const trace = structuredClone(traceOf("added")) as LineTrace;
+    const cell = (at: string) => ({ kind: "workbook_cell", document_id: "WB-1", file_name: "inventory.xlsx", sheet: "Calc", cell: at });
+    const co2 = trace.steps.flatMap((s) => s.blocks).find((b) => b.id === "emissions.CO2")!;
+    co2.company = {
+      terms: [
+        { op: null, operand: { column: "activity", value: null } },
+        { op: "×", operand: { column: "ef", value: 35.06, unit: "kg/MMBtu", source: cell("D5") } },
+        { op: "×", operand: { column: "conversion", value: null } },
+      ],
+      result: { column: "mass", value: null },
+    } as never;
+    await open(trace);
+    const theirs = grid("Step 3 · CO₂")[1];
+    expect(theirs.join()).toContain("35.06 kg/MMBtu");
+    expect(theirs.join()).not.toMatch(/53\.06/); // never our factor in the company's row
+    await userEvent.setup().click(screen.getByRole("button", { name: "35.06 kg/MMBtu" }));
+    expect(document.body.textContent).toMatch(/cell D5.*inventory\.xlsx.*Sheet: Calc/);
+  });
+
+  it("puts a workbook record beside the bill for its own period, and one with no such bill on its own row", async () => {
+    const trace = traceOf("added");
+    const [bill] = rowsOf(trace);
+    const record = (n: number, value: number, period: object | undefined, row_id?: string) => ({
+      id: `activity.record.${n}`, level: "line" as const, step: "activity", label: `Record ${n}`, status: "suggested" as const, value: null, unit: null, period, row_id,
+      suggestion: { value, unit: "therm", source: { kind: "workbook_cell" as const, document_id: "WB", sheet: "Fuel", cell: `C${n}` } },
+    }) as NonNullable<LineTrace["company_values"]>[number];
+    trace.company_values = [
+      record(1, 200, { text: "Dec 2031", start: "2031-12-01", end: "2031-12-31" }),
+      record(2, 85, { text: "x" }, bill.id),
+      record(3, 7, { text: "Week 3" }),
+      record(4, 9, undefined),
+    ];
+    await open(trace);
+    const table = screen.getByRole("table", { name: "Step 1 · Activity data" });
+    const cells = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent ?? ""));
+    expect(cells[0][0]).toBe(bill.period);
+    expect(cells[0][1]).toContain("85");
+    const own = (value: string) => cells.find((c) => c[1].startsWith(value))!;
+    expect([own("200")[0], own("200")[3]]).toEqual(["12/01/31 – 12/31/31", "—"]);
+    expect(own("7")[0]).toBe("Week 3");
+    expect(own("9")[0]).toBe("—");
+    expect(cells.filter((c) => c[1].startsWith("200"))).toHaveLength(1);
+  });
+
+/** Step 3 with the company's working as the server fills it: the workbook's heat content is a term of each gas. */
+  const withHeat = (chosen: "eq_1" | "eq_2", said: number | null = 1030) => {
+    const trace = traceOf("added");
+    const cell = { kind: "workbook_cell" as const, document_id: "WB", file_name: "a.xlsx", sheet: "Calc", cell: "E2" };
+    for (const gas of ["CO2", "CH4", "N2O"]) {
+      const block = trace.steps.flatMap((s) => s.blocks).find((b) => b.id === `emissions.${gas}`)!;
+      const terms = [
+        { op: null, operand: { column: "activity", value: null } },
+        { op: "×", operand: { column: "hhv", value: said, unit: "Btu/scf", source: said === null ? undefined : cell } },
+        { op: "×", operand: { column: "ef", value: null } },
+        { op: "×", operand: { column: "conversion", value: null } },
+      ];
+      if (said !== null) block.company = { terms, result: { column: "mass", value: null } } as never;
+      if (chosen === "eq_2") block.recomputed!.terms.splice(1, 0, { op: "×", operand: { column: "hhv", value: 0.001026, unit: "MMBtu/scf", input_id: "hhv" } } as never);
+      trace.choices.find((c) => c.id === `equation:${gas}`)!.chosen = chosen;
+    }
+    const heat = (id: string, status: string, value: number) => ({
+      id, level: "line", step: "emissions", label: id, status, value: status === "suggested" ? null : value, unit: "Btu/scf", source: cell, suggestion: { value, unit: "Btu/scf", source: cell },
+    }) as unknown as NonNullable<LineTrace["company_values"]>[number];
+    return { trace, heat };
+  };
+  const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+  const heatCell = (gas: string) => {
+    const table = step3().getByRole("table", { name: `Step 3 · ${gas}` });
+    const at = within(table).getAllByRole("columnheader").findIndex((h) => h.textContent === "Heat content (HHV)");
+    return at < 0 ? null : (within(table).getAllByRole("row")[1].children[at] as HTMLElement);
+  };
+
+  it.each(["eq_1", "eq_2"] as const)("takes the workbook's heat content on its own Heat content (HHV) field, once (%s)", async (chosen) => {
+    const { trace, heat } = withHeat(chosen);
+    trace.company_values = [heat("hhv.1", "suggested", 1030)];
+    await open(structuredClone(trace));
+    expect(step3().queryByRole("group", { name: "Company value hhv.1" })).toBeNull(); // nothing waits for it
+    cleanup();
+    trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits = "hhv.1";
+    await open(structuredClone(trace));
+    expect(document.body.textContent).not.toContain("Workbook heat content");
+    const moves = () => within(within(heatCell("CO₂")!).getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent);
+    expect(within(heatCell("CO₂")!).getAllByRole("button", { name: /1,?030.* Btu\/scf/ })).toHaveLength(1);
+    expect(heatCell("CO₂")!.textContent).toContain("Suggested");
+    expect(moves()).toEqual(["Accept", "Edit"]); // no Reject (Claire, 28 Dec)
+    expect(step3().getAllByRole("group", { name: "Company value hhv.1" })).toHaveLength(1); // not once per gas
+    // No new words in the recomputed cell while the line waits.
+    expect(within(step3().getByRole("table", { name: "Step 3 · CO₂" })).queryByText("Awaiting review")).toBeNull();
+    cleanup();
+    delete trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits;
+    trace.company_values = [heat("hhv.1", "accepted", 1030)];
+    await open(structuredClone(trace));
+    expect(moves()).toEqual(["Edit", "Revert"]);
+  });
+
+  it("shows each heat content once where the workbook's records state different ones", async () => {
+    const { trace, heat } = withHeat("eq_1");
+    for (const b of trace.steps.flatMap((s) => s.blocks)) for (const t of b.company?.terms ?? []) if (t.operand.column === "hhv") t.operand.value = null;
+    trace.company_values = [heat("hhv.1", "accepted", 1030), heat("hhv.2", "accepted", 1040)];
+    await open(trace);
+    expect(within(heatCell("CO₂")!).getAllByRole("button", { name: /Btu\/scf/ }).map((b) => b.textContent)).toEqual(["1030 Btu/scf", "1040 Btu/scf"]);
+    expect(heatCell("CO₂")!.textContent).not.toContain("—");
+  });
+
+  it("adds no words beside a default the company's workbook gave", async () => {
+    const trace = traceOf("added");
+    trace.choices.find((c) => c.id === "equation:CO2")!.chosen_by = "company";
+    await open(trace);
+    expect(within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).queryByText("From the workbook")).toBeNull();
+  });
+
   it("says Edited on a typed share once, not once per gas", async () => {
     await open(traceOf("shared"));
     expect(within(screen.getByRole("region", { name: "Results" })).getAllByText("Edited")).toHaveLength(1);
@@ -556,8 +668,8 @@ describe("what the review of 27 December found", () => {
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "10.612 mt", "10.61 mtCO₂e", "×", "—", "=", "—", "", "—"]);
     expect(document.body.textContent).not.toMatch(/null|undefined|NaN/);
     cleanup();
-    summary("unmapped_company"); // the company's total takes the same share: unknown, never 0
-    expect(grid("Results · CO₂")[1][2]).toBe("13.27 mtCO₂e");
+    summary("unmapped_company"); // the summary's company figures are worked on our factors: never shown as the company's
+    expect(grid("Results · CO₂")[1][2]).toBe("—");
     expect(grid("Total").slice(1).map((r) => r.at(-1))).toEqual(["Not entered", "—"]);
   });
 
@@ -581,7 +693,7 @@ describe("what the review of 27 December found", () => {
     render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), companySource: "typed" }} />);
     await screen.findByRole("region", { name: "Results" });
     const first = within(screen.getAllByRole("table", { name: "Step 1 · Activity data" })[0]).getAllByRole("row").at(-1)!;
-    expect(first.children[1].textContent?.trim()).toBe("Typed in Setup");
+    expect(first.children[1].textContent?.trim()).toBe("Typed on Verification");
     cleanup();
     render(<StationaryFallback line={lineOf("mixed")} extras={{ ...extras(), companySource: "typed" }} />);
     expect(total()).toBe("—");
@@ -648,17 +760,17 @@ describe("what the review of 27 December found", () => {
   });
 
   it("does not compare the worked part of a line with the company's whole figure, on the working or its summary", async () => {
-    const check = () => {
-      expect(grid("Step 2 · Conversion").slice(1).map((r) => r.at(-1))).toEqual(["500.00 MMBtu", "100.00 MMBtu"]);
-      expect(grid("Step 3 · CO₂").slice(1).map((r) => r.at(-1))).toEqual(["36.98 mtCO₂e", "7.40 mtCO₂e"]);
+    const check = (theirs: string[]) => {
+      expect(grid("Step 2 · Conversion").slice(1).map((r) => r.at(-1))).toEqual([theirs[0], "100.00 MMBtu"]);
+      expect(grid("Step 3 · CO₂").slice(1).map((r) => r.at(-1))).toEqual([theirs[1], "7.40 mtCO₂e"]);
       expect(grid("Step 3 · CO₂")[2].join()).toContain("7.396 mt,");
       expect(document.body.textContent).not.toMatch(/\([+−][\d,.]+\)/);
       expect(grid(/^Total/).at(-1)!.at(-1)).toBe("Not available");
     };
     await openLine("no_factor_mixed_company", traceOf("no_factor_mixed_company"));
-    check();
+    check(["—", "—"]); // the summary: nothing worked on our factors under the company's name
     await waitFor(() => expect(document.querySelector('[data-trace-state="partial"]')).toBeTruthy());
-    check();
+    check(["500.00 MMBtu", "36.98 mtCO₂e"]);
   });
 
   it("lists the records of a line of which nothing could be calculated, on the working as on its summary", async () => {
@@ -760,7 +872,7 @@ describe("what the review of 27 December found", () => {
   it("writes the summary's figures as the working writes them", async () => {
     // Every cell the summary fills reads as the working's; what the summary does not have (a difference, a name,
     // the company's share-adjusted mass a mass is aligned to) is left out.
-    const cells = () => screen.getAllByRole("table").flatMap((t) => within(t).getAllByRole("row").slice(1).flatMap((r) => Array.from(r.children).map((c, i) => [`${t.getAttribute("aria-label")!.replace(/^Total.*/, "Total")}|${r.children[0].textContent}|${i}`, (c.textContent ?? "").replace(/ \([+−][\d,.]+\)$/, "").replace(/ Typed in Setup$/, "").replace(/0+ mt$/, " mt")] as const)));
+    const cells = () => screen.getAllByRole("table").flatMap((t) => within(t).getAllByRole("row").slice(1).flatMap((r) => Array.from(r.children).map((c, i) => [`${t.getAttribute("aria-label")!.replace(/^Total.*/, "Total")}|${r.children[0].textContent}|${i}`, (c.textContent ?? "").replace(/ \([+−][\d,.]+\)$/, "").replace(/ Typed on Verification$/, "").replace(/0+ mt$/, " mt")] as const)));
     summary("credit");
     const own = new Map(cells());
     cleanup();

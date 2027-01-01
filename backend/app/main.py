@@ -38,7 +38,9 @@ from .api import (
     processing_runs,
     recalculation,
     request_categories,
+    request_conclusion,
     request_file_placement,
+    request_list,
     request_people,
     request_replies,
     requests,
@@ -91,6 +93,8 @@ S1_ROUTERS = (
     workpaper_items.router,
     requests.files_router,  # DA-2: multipart create (matches only multipart; the JSON route follows)
     requests.router,
+    request_list.router,  # the Requests page: flat list and reminder
+    request_conclusion.router,  # closing a request with its result and reason
     request_replies.router,
     request_people.router,  # BE-10: assignees, tagged clients, follow-up, request notifications
     request_file_placement.router,

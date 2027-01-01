@@ -1,5 +1,7 @@
 import { Cpu, FileText, Sparkles, UserCheck } from "lucide-react";
 
+import { Initials } from "./Initials";
+
 /** Design standard section 7: who did it. Three sources, always words plus an icon. */
 export type ProvenanceSource = "ai" | "system" | "human";
 
@@ -56,6 +58,7 @@ export function ProvenanceLabel({
   source,
   action,
   by,
+  byName,
   at,
   detail,
   read,
@@ -66,6 +69,8 @@ export function ProvenanceLabel({
   source: ProvenanceSource;
   action?: ProvenanceAction;
   by?: string | null;
+  /** Where `by` is initials: the person's full name, on hover and to screen readers. */
+  byName?: string;
   at?: string | null;
   /** Extra words after the time: "was 42.31", "highlighted on page 3". */
   detail?: string;
@@ -88,10 +93,22 @@ export function ProvenanceLabel({
       </span>
     );
   }
+  const who = reviewerName(by);
+  const named = byName && source === "human" && action !== "stated" ? full.indexOf(` by ${who}`) : -1;
   return (
     <span className={`s1-prov s1-prov--${source}${className ? ` ${className}` : ""}`} data-provenance={source}>
       <Icon className="s1-prov__icon" aria-hidden />
-      <span>{full}</span>
+      <span>
+        {named < 0 ? (
+          full
+        ) : (
+          <>
+            {full.slice(0, named + 4)}
+            <Initials name={byName}>{who}</Initials>
+            {full.slice(named + 4 + who.length)}
+          </>
+        )}
+      </span>
     </span>
   );
 }

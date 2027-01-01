@@ -16,6 +16,7 @@ import { useToast } from "./Toast";
 import { AcceptedValuesTable, acceptedRows, onlyDistances } from "./AcceptedValuesTable";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { IconArrowRight, IconChevronDown, IconAiSparkle } from "./icons";
+import { fullName } from "./Initials";
 
 /**
  * One calculation line's data point review: the accepted values (read only) and the line's history. Everything is
@@ -42,6 +43,7 @@ export interface SupportingScheduleProps {
   revision?: number;
   /** Opens a document in the document view, at one value when given. */
   onOpenDocument: (documentId: string, valueId?: string) => void;
+  onDocumentOrder?: (documents: { documentId: string }[]) => void;
   /** Goes to the line's calculation. Today that is Verification results; it will focus the line. */
   onOpenCalculationLine: (lineKey: string) => void;
   /** Gives the app a chance to handle an ended session; true when it did. */
@@ -59,7 +61,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   biogenic: "Biogenic CO₂",
 };
 
-export function SupportingSchedule({ engagementId, engagement, onSaveAsk, serverRecordsActor = false, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, readings, revision, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
+export function SupportingSchedule({ engagementId, engagement, onSaveAsk, serverRecordsActor = false, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, readings, revision, onOpenDocument, onDocumentOrder, onOpenCalculationLine, onError }: SupportingScheduleProps) {
   const [asking, setAsking] = useState<AddToRequestsTarget | null>(null);
   const askingOpen = useStillOpen(asking);
   const { show: flash, toast } = useToast();
@@ -209,7 +211,7 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
           {quantityNote ? <p className="s1-sch-vals__note">{quantityNote}</p> : null}
         </div>
         {rows.length ? (
-          <AcceptedValuesTable rows={rows} onOpenDocument={onOpenDocument} />
+          <AcceptedValuesTable rows={rows} onOpenDocument={onOpenDocument} onDocumentOrder={onDocumentOrder} />
         ) : (
           <p className="s1-sch-vals__empty">No accepted values on this line yet.</p>
         )}
@@ -400,7 +402,7 @@ function LineHistory({ history, total }: { history: LineSchedule["history"]; tot
                         <IconAiSparkle size={14} />
                       </span>
                     ) : (
-                      <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${h.actor_name ? avatarTone(h.actor_name) : 3}`} aria-hidden>
+                      <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${h.actor_name ? avatarTone(h.actor_name) : 3}`} aria-hidden title={fullName(h.actor_name)}>
                         {h.actor_name ? h.actor_initials || initials(h.actor_name) : null}
                       </span>
                     )}

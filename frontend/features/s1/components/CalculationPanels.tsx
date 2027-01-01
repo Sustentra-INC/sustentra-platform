@@ -621,16 +621,24 @@ function Step3Block({
   );
 }
 
+/** The company's side of a panel's last line: the total it reported, as the line's row has it; never one worked out
+ *  from its activity. */
+const reportedText = (line: CalculationLine) =>
+  line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t);
+
+/** What the recomputed total differs by from the reported one; none where the line's row has none. */
+const fromReported = (line: CalculationLine) =>
+  (line.difference_t ?? null) !== null && line.reported_total_co2e_t !== null && line.results.total_co2e_t !== null
+    ? line.results.total_co2e_t - line.reported_total_co2e_t
+    : null;
+
 function ResultsBlock({ line }: { line: CalculationLine }) {
   const company = line.company?.results;
-  const row = (label: string, pick: (r: CalcLineResults) => number | null, extra?: ReactNode, strong = false) => (
-    <tr key={label} className={strong ? "s1-vw-steps__total" : undefined}>
+  const row = (label: string, pick: (r: CalcLineResults) => number | null) => (
+    <tr key={label}>
       <td>{label}</td>
       <td className="s1-vw-num">{company ? formatGasTonnes(pick(company)) : <em className="s1-muted">not reported</em>}</td>
-      <td className="s1-vw-num s1-cp-rec">
-        {formatGasTonnes(pick(line.results))}
-        {extra}
-      </td>
+      <td className="s1-vw-num s1-cp-rec">{formatGasTonnes(pick(line.results))}</td>
     </tr>
   );
   return (
@@ -654,7 +662,14 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
                 {shareText(line.consolidated_share_pct)}
               </td>
             </tr>
-            {row("Total CO₂e (t)", (r) => r.total_co2e_t, <Paren value={line.results.difference_to_company_t} />, true)}
+            <tr className="s1-vw-steps__total">
+              <td>Total CO₂e (t)</td>
+              <td className="s1-vw-num">{reportedText(line)}</td>
+              <td className="s1-vw-num s1-cp-rec">
+                {formatGasTonnes(line.results.total_co2e_t)}
+                <Paren value={fromReported(line)} />
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -674,7 +689,6 @@ function FugitiveResultsBlock({ line }: { line: CalculationLine }) {
     );
   }
   const company = line.company;
-  const companyCo2e = line.results.company_total_co2e_t;
   const gwp = smb.gwp ?? smb.decided_gwp ?? null;
   return (
     <StepBlock title="Results" note={gwp ? `Emitted × ${smb.gas} GWP × consolidated share` : `Awaiting ${smb.awaiting ?? "a GWP"}: nothing counts yet`}>
@@ -695,10 +709,10 @@ function FugitiveResultsBlock({ line }: { line: CalculationLine }) {
             </tr>
             <tr className="s1-vw-steps__total">
               <td>Total CO₂e (t)</td>
-              <td className="s1-vw-num">{companyCo2e === null || companyCo2e === undefined ? <em className="s1-muted">not reported</em> : formatGasTonnes(companyCo2e)}</td>
+              <td className="s1-vw-num">{reportedText(line)}</td>
               <td className="s1-vw-num s1-cp-rec">
                 {gwp ? formatGasTonnes(line.results.total_co2e_t) : <em className="s1-muted">Awaiting review</em>}
-                <Paren value={line.results.difference_to_company_t} />
+                <Paren value={fromReported(line)} />
               </td>
             </tr>
           </tbody>
@@ -915,6 +929,7 @@ function LineDetail({
         onDecided={onDecided}
         canDecide={canDecide}
         stationary={stationary ? extras : undefined}
+        reported={extras.reported}
         fallback={
           stationary ? (
             <StationaryFallback line={line} extras={extras} onOpenDocument={onOpenDocument} />

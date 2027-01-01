@@ -66,10 +66,6 @@ export function DemoSignIn({ onSignIn }: { onSignIn: () => void }) {
             </button>
           </div>
         </div>
-        <label className={styles.keepSignedIn}>
-          <input type="checkbox" className="s1-checkbox" defaultChecked />
-          Keep me signed in
-        </label>
         <button type="submit" className={`s1-button s1-button--pri s1-button--lg ${styles.submitBtn}`}>
           Sign in
         </button>

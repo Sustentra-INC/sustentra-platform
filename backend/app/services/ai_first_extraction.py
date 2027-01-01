@@ -126,7 +126,7 @@ from backend.app.services.ai_extraction import (
     parse_number,
     printed_number,
     render_window,
-    text_agrees,
+    same_fuel_words,
     values_agree,
 )
 from backend.app.services.ai_locator import (
@@ -906,7 +906,75 @@ def fuels_agree(a: Any, b: Any) -> bool:
     """The same fuel, or the same family when one reader names the grade and the other does not (the rules type "heating
     oil" as No. 2 oil; the AI gives "fuel_oil"). A different fuel is never the same."""
 
-    return text_agrees("fuel_type", str(a), str(b)) or fuel_family(a) == fuel_family(b)
+    return same_fuel_words(str(a), str(b)) or fuel_family(a) == fuel_family(b)
+
+
+# A charge line prints the usage again beside a price. The usage table's own figure is the one to highlight (PRO-184).
+_CHARGE_LINE = re.compile(r"[$\u20ac\u00a3@]|\bcharges?\b|\brate\b|\b0\.\d{3,}\b", re.IGNORECASE)
+_OTHER_FIGURES = re.compile(r"\b(?:history|average|avg|daily|last year|comparison)\b", re.IGNORECASE)
+_EARLIER = re.compile(r"\b(?:previous|prior)\b", re.IGNORECASE)
+_USE_WORDS = frozenset({"used", "usage", "billed", "total", "consumption", "quantity"})  # all a unit heading may add
+_MONTHS = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?=\s*'?\d|\s*$)|june?|july?|aug(?:ust)?"
+           r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b")
+_PERIOD = re.compile(rf"\b{_MONTHS}|\b\d{{1,2}}/\d{{1,4}}\b|\b\d{{4}}-\d{{2}}\b", re.IGNORECASE)
+_MONTH_ROW = re.compile(rf"^\s*{_MONTHS}\.?(?:[\s'-]*\d{{2,4}})?(?:[\s|:]+[\d,.]+)*\s*$", re.IGNORECASE)
+TABLE_GAP = 0.02  # of the page's height: lines no further apart than this are one table
+
+
+def usage_column_line(cited: DocumentLine, number: float, unit: str, all_lines: Sequence[DocumentLine],
+                      decimal_comma: bool | None) -> DocumentLine | None:
+    """The one cell that prints ``number`` in the usage column of the cited charge line's own table, else None: same
+    page, same table, under a heading that is the same unit, alone or with a word for use or billing. None in a table
+    with more than one row of periods, or on a page that lists month by month."""
+
+    def box(line: DocumentLine) -> Mapping[str, Any] | None:
+        found = line.source_reference.get("bounding_box")
+        return found if isinstance(found, Mapping) else None
+
+    if not _CHARGE_LINE.search(cited.text) or box(cited) is None:
+        return None
+    table: list[DocumentLine] = []
+    bottom = 0.0
+    for line, b in sorted(((x, b) for x in all_lines if x.page_number == cited.page_number and (b := box(x)) is not None),
+                          key=lambda pair: pair[1]["y"]):
+        if table and b["y"] - bottom > TABLE_GAP:
+            if any(x is cited for x in table):
+                break
+            table = []
+        table.append(line)
+        bottom = max(bottom, b["y"] + b["height"]) if len(table) > 1 else b["y"] + b["height"]
+    if not any(x is cited for x in table) or any(_OTHER_FIGURES.search(x.text) for x in table):
+        return None
+
+    def rows(lines: Sequence[DocumentLine], pattern: re.Pattern[str]) -> int:
+        count, below = 0, -1.0
+        for b in sorted((b for x in lines if pattern.search(x.text) and (b := box(x)) is not None), key=lambda b: b["y"]):
+            if b["y"] > below:
+                count, below = count + 1, b["y"] + b["height"] / 2
+        return count
+
+    if rows(table, _PERIOD) > 1 or rows([x for x in all_lines if x.page_number == cited.page_number], _MONTH_ROW) > 1:
+        return None
+
+    def same_unit(heading: str) -> bool:
+        wanted = fuel_units.unit_named(unit, thermal=True)
+        left = " ".join(w for w in re.findall(r"[A-Za-z0-9]+", heading) if w.casefold() not in _USE_WORDS)
+        return wanted is not None and fuel_units.canonical_unit(left, thermal=True) == wanted  # the whole of what is left
+
+    found = []
+    for line in table:
+        own = box(line)
+        if line is cited or own is None or _CHARGE_LINE.search(line.text) or not any(
+                (read := pn.read_number(token, decimal_comma)) is not None and float(read) == number
+                for token in pn.tokens(line.text)):
+            continue
+        above = [(b["y"], x.text) for x in table if x is not line and (b := box(x)) is not None and b["y"] < own["y"]
+                 and b["x"] < own["x"] + own["width"] and own["x"] < b["x"] + b["width"]
+                 and re.search(r"[A-Za-z]", x.text)]
+        title = max(above)[1] if above else ""
+        if not re.search(r"\d", title) and same_unit(title) and not _CHARGE_LINE.search(title) and not _EARLIER.search(title):
+            found.append(line)
+    return found[0] if len(found) == 1 else None
 
 
 _WHOSE_BEFORE_RE = re.compile(
@@ -1004,6 +1072,8 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             raw, number = printed
             if _is_never_a_quantity(raw, unit, line, all_lines):
                 return "invalid_value"  # never offered as agreed: the field stays with the rules' reading, or empty
+            if (usage := usage_column_line(line, number, unit, all_lines, decimal_comma)) is not None:
+                reference = copy.deepcopy(usage.source_reference)
         else:
             parsed = parse_number(raw, decimal_comma)
             if parsed is None:

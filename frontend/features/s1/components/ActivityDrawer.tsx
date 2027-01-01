@@ -8,6 +8,7 @@ import { ACTIVITY_TABS, activityCode, activityMessage, tabOf, type ActivityFilte
 import { avatarTone, initials } from "../utils/personAvatar";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { IconActivity, IconAlert, IconCheck, IconChecklist, IconClose, IconCompose, IconDownload, IconNote, IconSearch, IconSend, IconUpload } from "./icons";
+import { fullName } from "./Initials";
 
 /**
  * The engagement's activity log (activity-log.md): the server's feed, newest first, in day groups. The kind tabs and
@@ -180,7 +181,7 @@ export function ActivityDrawer({ api, onClose, onEngagementGone }: { api: Activi
     ...members.map((m) => ({
       value: m.user_id,
       label: m.name,
-      leading: <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(m.name)}`}>{initials(m.name)}</span>,
+      leading: <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(m.name)}`} title={m.name}>{initials(m.name)}</span>,
     })),
   ];
 
@@ -371,7 +372,7 @@ function Avatar({ entry, kind }: { entry: ActivityItem; kind: string }) {
   const tone = avatarTone(actor.name);
   return (
     <span className="s1-actlog__avatar" aria-hidden>
-      <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${tone}`}>{text}</span>
+      <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${tone}`} title={fullName(actor.name)}>{text}</span>
       <span className={`s1-actlog__badge s1-actlog__badge--${kind}`}>{BADGE_ICON[kind] ?? BADGE_ICON.other}</span>
     </span>
   );

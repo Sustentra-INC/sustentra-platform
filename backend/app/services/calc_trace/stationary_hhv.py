@@ -9,8 +9,8 @@ Two sources, in the unit Step 2 leaves the line's fuel in (``MMBtu/<unit>``):
 * ``default``: the typical heat content of the line's emission factor source (Hub Table 1 or Subpart C C-1).
 
 Which one a line uses: the company's method (``company_method.hhv_basis``) or the reviewer's choice (``hhv_source``);
-without either, the bills' when every counted record has an accepted, in-band one (``Offer.complete``), else the
-source's (E4). An HHV a reviewer enters for the line wins over both. This module only builds the offer; the
+without either, each bill's accepted, in-band one for its own quantity, the source's typical one for a bill without,
+and the typical one for the line when no bill has one (E4). A company's own accepted heat content comes before both. An HHV a reviewer enters for the line wins over both. This module only builds the offer; the
 equation and the HHV it works with are chosen in ``stationary`` and ``decisions``.
 """
 
@@ -19,16 +19,17 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.services import ef_source
-from backend.app.services.calc_trace.company_method import BILL, DEFAULT
+from backend.app.services.calc_trace.company_method import BILL, DEFAULT, CompanyHeat
 from backend.app.services.calc_trace.model import SourceRef
 from backend.app.services.reviewed_evidence import to_number
 
 CHOICE_ID = "hhv_source"
+COMPANY = "company"  # the heat content in the company's workbook: a basis only a company on Eq. 2 gives, not an option
 FIELD = "heat_content"
 BAND = (0.5, 2.0)  # a bill's heat content is taken within this factor of the source's typical one (Btu is not MMBtu)
 # E4: the bills' heat contents become the line's DEFAULT only within this tighter factor of the source's typical one; a
@@ -61,6 +62,29 @@ class Offer:
     refused: list[str] = field(default_factory=list)  # an accepted bill heat content that cannot be used, and why
     gaps: list[tuple[str, float, bool]] = field(default_factory=list)  # (record, quantity, refused) with no usable bill HHV
 
+    company: CompanyHeat | None = None  # the company's own heat content, when the line is on it
+    company_value: float | None = None  # the same, in ``unit``
+
+    def company_in_unit(self, heat: CompanyHeat, fuel: str) -> float | None:
+        """The company's heat content in the line's unit, or None where it cannot be used: a unit that does not fit, or a
+        value outside the check every heat content passes (Btu for MMBtu)."""
+
+        to_unit = self.unit.split("/", 1)[1]
+        parts = _parts(heat.unit)  # as printed; kBtu is read here, while on a bill "MBtu" and "kBtu" are not
+        energy = fuel_units.canonical_unit(parts[0], thermal=True) if parts else None
+        per = fuel_units.canonical_unit(parts[1]) if parts else None
+        if energy is None or per is None:
+            return None
+        try:
+            value = fuel_units.heat_content_mmbtu_per(heat.value, energy, per, to_unit)
+        except fuel_units.UnitError:
+            return None
+        if not (math.isfinite(value) and value > 0) or ef_source.hhv_problem(fuel, to_unit, value) is not None:
+            return None
+        if self.default is not None and not self.default * BAND[0] <= value <= self.default * BAND[1]:
+            return None
+        return value
+
     @property
     def complete(self) -> bool:
         """Every counted record of the line has a usable accepted heat content."""
@@ -88,6 +112,22 @@ class Offer:
 
         return self.complete and not self.out_of_auto_band()
 
+    def in_auto_band(self) -> Offer:
+        """The offer the bills' DEFAULT is worked from (E4): each bill stands alone, so one outside ``AUTO_BAND`` takes the
+        source's typical heat content for its own quantity and the others keep theirs."""
+
+        far = self.out_of_auto_band()
+        if not far or self.default is None:
+            return self
+        return replace(self, bills=[b for b in self.bills if b not in far],
+                       gaps=[*self.gaps, *((b.record, b.quantity, True) for b in far)],
+                       refused=[*self.refused, self._outside(far)])
+
+    def _outside(self, far: list[BillHHV]) -> str:
+        shown = ", ".join(f"{b.file_name or b.document_id}: {b.value:g}" for b in far)
+        return (f"{len(far)} accepted heat content(s) ({shown} {self.unit}) are outside "
+                f"{AUTO_BAND[0]:g} to {AUTO_BAND[1]:g} times the source's typical {self.default:g}.")
+
     def why_not_auto(self) -> str | None:
         """Why the bills' heat contents are not the line's default, in words (none accepted, partial, out of band, or
         both), or None when they are."""
@@ -102,9 +142,7 @@ class Offer:
                          + (" (see below)." if self.refused else "."))
         far = self.out_of_auto_band()
         if far and self.default is not None:
-            shown = ", ".join(f"{b.file_name or b.document_id}: {b.value:g}" for b in far)
-            parts.append(f"{len(far)} accepted heat content(s) ({shown} {self.unit}) are outside "
-                         f"{AUTO_BAND[0]:g} to {AUTO_BAND[1]:g} times the source's typical {self.default:g}.")
+            parts.append(self._outside(far))
         if not parts:
             return None
         return " ".join(parts) + " The source's typical heat content is the default; choose the bills' to use them."
@@ -150,9 +188,13 @@ class Offer:
                 "source has no typical one to use for them. " + " ".join(self.refused)).strip()
 
     def value_of(self, basis: str) -> float | None:
+        if basis == COMPANY:
+            return self.company_value
         return self.bill_value() if basis == BILL and self.bill_usable else self.default if basis == DEFAULT else None
 
     def source_of(self, basis: str) -> SourceRef:
+        if basis == COMPANY and self.company is not None:
+            return SourceRef(**dict(self.company.source))
         if basis == DEFAULT:
             return SourceRef("reference", dataset="Heat content of the line's emission factor source",
                              citation=self.default_cite or "emission factor source")

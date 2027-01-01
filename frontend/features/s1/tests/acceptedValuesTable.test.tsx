@@ -133,6 +133,10 @@ describe("PRO-76: the Accepted by clock shows the initials from Setup", () => {
   it("uses the server's initials, not ones worked out from the name", () => {
     const rows = [record({ accepted_by: { name: "Casey Quinn", initials: "KQ", at: "2025-03-02T14:41:00" } })];
     render(<AcceptedValuesTable rows={acceptedRows(schedule(rows), [])} onOpenDocument={vi.fn()} />);
-    expect(screen.getByRole("img", { name: /^Accepted by KQ · / })).toBeInTheDocument();
+    // The initials are Setup's; on hover and to screen readers the person is named in full.
+    const clock = screen.getByRole("img", { name: /^Accepted by Casey Quinn · / });
+    expect(clock).not.toHaveAttribute("title"); // one tooltip, not the browser's on top of ours
+    fireEvent.focus(clock);
+    expect(within(clock).getByText(/^Accepted by Casey Quinn · /)).toBeInTheDocument();
   });
 });

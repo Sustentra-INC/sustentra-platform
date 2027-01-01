@@ -23,6 +23,141 @@ No migration and no new route. One new flag code, `found_on_second_read`, and on
 - The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
 
+## 2026-12-29: No GWP time horizon is assumed
+
+No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.
+
+- The calculation no longer takes "Not stated" as 100-year. `gwp_label` no longer says "assumed"; it is the "not accepted" label, and `gwp_horizon` is `Not stated`.
+- Accept is unchanged: a box with a "Not stated" horizon is accepted as before.
+- Methodology review shows "Not stated" where it showed "100-year (assumed — not stated)".
+- The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
+## 2026-12-29: An accepted reported figure wins over a value saved in the removed inputs box
+
+No migration, no new route, field or wording. **A "Reported" figure or unit can change**, and with it that row's difference and status. No recalculated figure changes.
+
+- `settings.recalculation.reported` values with no screen (scope totals, per-gas rows, biogenic CO2) and `reported_units` no longer outrank an accepted summary-document figure. See `verification.md`, "Which reported figure is compared".
+- Category totals typed on their Verification row still win.
+- The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
+## Company workbook: a moved file counts, and a company-wide line's one facility (30 Dec 2026)
+
+No migration, no new route or field, no new wording.
+
+- `inventory_workbooks` (and the automatic read) take only Excel files. A document of another kind typed `CT-GHG-WORKBOOK` (a management plan) is not listed and no longer makes the choice ambiguous.
+- They also take an Excel file a person moved to "Summary documents and workbook" whose content reads as an inventory workbook, whatever type it was read as. Its type does not change.
+- A company-wide line (`...:company`) in a workbook that names sites takes only the company's own row, or the one listed facility's figures where nothing else of the fuel is there; anything uncertain is empty. A company's printed total is shown only where it is the sum of every site's rows; a hidden sheet with the fuel leaves the line empty. See `docs/company-column.md`.
+- Methodology review offers a document moved to "Summary documents and workbook" from a calculation line, as it already did one moved from an unassigned block.
+
+## A company total a reviewer took stays unless the workbook now says otherwise (30 Dec 2026)
+
+- An accepted total stops counting only when the latest read of its workbook refuses its row as one about vehicles (`refused` on the located record) and does not give the same figure. Another figure read elsewhere takes nothing away. A typed figure is never superseded.
+- Where a reviewer's own figure no longer multiplies out with the workbook's on a company row, the workbook's result (or, beside a typed result, the workbook's terms) is left empty.
+
+## A company number needs a certain unit; no new wording for lower heating values (30 Dec 2026)
+
+- A located activity, factor, heat content, carbon content, unit conversion or emissions figure with no unit printed, or whose unit holds a mass the workbook does not print, is left empty. An AI-located quantity takes the unit its header or row prints.
+- `lhv.*` values and suggested values stated on a lower heating basis are not served. The withdrawn-workbook refusal reads "The document is in Excluded documents."; the company heat content has no `assumption` sentence.
+
+## Deploying the company workbook changes below can move recomputed figures (29 Dec 2026)
+
+No migration. **A line whose workbook heat content (a higher one) was already accepted or edited on staging moves once its workbook has been read again**, with no new decision by anyone. Before, that acceptance moved no recomputed figure; now it puts the line on the company's Eq. 2 with that heat content, where the workbook's factors and units support it. In the test (propane, 385 gal at 0.18 MMBtu/gal) the line goes from 2.2102 to 4.3737 t CO2e. The line's totals, the roll-ups and the export follow. This includes a line already decided on or signed, because accepting the heat content was itself a decision on it. Where the entries below say no recomputed figure moves by itself, this is the exception.
+
+- The read is the automatic one, started when the engagement is first opened, so that first answer still has the earlier figure. Until a workbook has been read by these rules no company heat content moves a line. A locked category, an archived engagement or an organization with automatic reading off is not read by itself, so nothing moves there until "Read workbook".
+- **A lower (net) value accepted or edited earlier as a heat content is not used on any line**, signed or decided on included: the recomputed figure and a valid sign-off stay as they were. Neither it (`lhv.<n>`) nor the earlier `hhv.<n>` entry is sent to the screen. The stored decision is kept. This is judged by its workbook cell; a value typed over such a suggestion counts as that cell's.
+- A heat content is `lhv.<n>`, never `hhv.<n>`, when its column header or row says so ("low", "lower", "inferior" or "net" beside heat, heating or calorific, LHV, NCV, LCV), or a note does: one on its sheet, or one for the whole workbook (a note on a tab without figures, or a sentence saying "all", that names no facility and quotes no figure). A column whose own header says HHV, higher or gross is not affected by a note or by an LHV table.
+
+## The company workbook: a line's totals come from its records' tab (30 Dec 2026)
+
+No migration, no new route or field. **No recomputed figure moves**; the company's side of a line can.
+
+- A line with activity records takes its totals (activity, converted activity, masses, CO2e) from their tab and table, or from a table whose activity total is what those records add up to (a year's table over monthly logs). Otherwise none is offered.
+- A total accepted as suggested, from a row that a new read of the same workbook refuses as one about vehicles, stops counting: `company_values[]` shows it `suggested` (the new figure) or `not_found`. A figure the reviewer typed, or a cell they picked, stays. The stored decision is kept.
+- A workbook already read is read again by itself once.
+
+## The company workbook: what a table is about is read from its structure (29 Dec 2026)
+
+No migration, no new route or field. **No recomputed figure moves by itself**, apart from the accepted heat contents above; the company's side of a stationary line can.
+
+- `trace.company_values[]` of a stationary line: no value from a vehicle table however it is laid out, none from a table that may be one (diesel, gasoline, propane), no total that has vehicles in it, and no total where another table of the line is unclear (`ambiguous` lists the cells). An unknown word in a title or a tab is read unless something else in the workbook points to vehicles. A share typed as text ("90%") is read; one that cannot be read is `ambiguous`, and the total is then empty. Tables dropped before because a note, a supplier or a site names a vehicle are read again. Totals labelled "Annual", in a second column or in the fuel's cell are totals, not records.
+- `trace` company side of Steps 2, 3 and Results: masses in `t` and CO2e in `t CO2e`, the panel's fixed units. Before, the workbook's own (kg). `company_values[]` keep the workbook's.
+- `results.gas_total` and `trace.result.company`: at a consolidated share of 100%, the workbook's CO2e before the share where it states no total.
+- `trace.choices[].company_awaits` is also sent where a reviewer chose Eq. 2 before accepting the workbook's heat content.
+- A workbook already read is read again by itself once. What reviewers decided stays.
+
+## The company workbook: a tab per fuel or site is read, a fleet's fuel is not (28 Dec 2026)
+
+No migration, no new route or field. **No recomputed figure moves by itself**, apart from the accepted heat contents above; the company's side of a stationary line can.
+
+- `trace.company_values[]` of a stationary line no longer takes a value from a table about vehicles. Before, a diesel line could show the fleet's gallons as `activity.total`, with the fleet's mass and CO2e.
+- A workbook with a tab per fuel or site now gives the records, the total, the conversion, the factors, the masses and the CO2e of each line, with their units. Before, only what a summary row said.
+- A workbook already read is read again by itself once, for these. What reviewers decided stays, also a value they accepted from a vehicle table: revert it on the line. What Sustentra's AI found stays, except in a vehicle table.
+
+## A company value counts everywhere at once; the company's side is on the line's equation (28 Dec 2026)
+
+No migration, no new route or field.
+
+- `GET .../recalculation`, the Evidence data, quality checks and the export follow an accept, edit, reject or revert of a company value on the next request. Before, they kept the figures from before it until something else changed; the line's panel did not.
+- **`results.company_total_co2e_t`, `results.difference_to_company_t`, `results.company_gas_co2e_t`, `company` and `step3.gases[].company_co2e_t` / `difference_to_company_t` move** on a stationary line worked on Eq. 2 or Eq. 3, and with them the export's "Company figures" sheet: the company's activity is worked on the equation, heat or carbon content and factor of the line, whoever chose them. It was always Eq. 1, so equal activities showed a difference. A gas on Eq. 1 is unchanged.
+- On a source with per-MMBtu factors only, a company activity in gallons (or another fuel unit) is worked through the line's heat content. Before: no company figure and a `company_activity` item.
+- A line whose company equation is only offered (nothing accepted, no figure moved) no longer carries an empty `decisions` (`{"applied": [], "not_applied": []}`).
+
+## The company's heat content counts once accepted; a workbook set aside stops counting (28 Dec 2026)
+
+No migration, no new route.
+
+- `trace.choices[]`, stationary equations: new `company_awaits` (`"hhv.1"`). The company's equation is offered (`company`) while the line stays on Eq. 1; it becomes the default once a reviewer accepts that value (`POST .../company-workbook/values/{value_id}`). Absent when nothing waits.
+- A reviewer's own accept, edit, reject or revert of that heat content also moves a line already signed or decided on, and its sign-off then needs review again. An unaccepted heat content or carbon content leaves the sign-off as it was.
+- A workbook that cannot be opened is `422` on `locate` and writes nothing, as in the automatic read, which tries again when something next changes: what was read before stays.
+- A workbook that is withdrawn, marked a duplicate or replaced gives no value, no method and no figure to compare with. A value a reviewer accepted from it stays on the company side, with `source.set_aside` (`"withdrawn"`, `"duplicate"`, `"superseded"`). `409` on `locate`, and on accepting or linking a cell of it. Restoring it brings all of it back.
+- `source` of a typed company value: `{"kind": "entered", "by", "at", "reason"}`, as the schema asks. The schema also lists `comparison.converted_from`, which was already sent.
+
+## Company records by period, heat contents as printed (28 Dec 2026)
+
+No migration, no new route. **No recomputed figure moves**, apart from the accepted heat contents above.
+
+- `trace.company_values[]`, activity records: new `period` (`{text, start?, end?}`, the workbook's own) and `row_id`, the Step 1 record for the **same period**. They are no longer paired by position. Without `row_id` (no period, no bill for it, or more than one) a record is shown on a row of its own.
+- `hhv.<n>`: the unit is the one its header prints (`Btu/gal`, `MMBtu/gal`, ...), and `null` when none is printed. It was always `MMBtu/...`. A comparison converts it.
+- New ids `lhv.<n>` ("Heat content (LHV)"): a lower or net heating value, never an `hhv.<n>`.
+- A workbook already read is read again by itself once, for these. What Sustentra's AI found and what reviewers decided stay.
+
+## A stationary line starts from the company's method (28 Dec 2026)
+
+No migration, no new route or field. **Recomputed figures can move**, on one kind of line only: its fuel is measured by volume or mass, its workbook has a per-energy factor and one heat content (Eq. 2), a reviewer has accepted that heat content, and nobody had decided on or signed the line before. It goes from Eq. 1 to Eq. 2 with the workbook's heat content. Example (sample workbook A, propane, 385 gal at 0.091 MMBtu/gal, 2025 Hub, AR6): 2.21021185 to 2.211163955 t CO2e. Its category, scope and `difference_t` follow. A company on Eq. 1 moves nothing.
+
+- `trace.choices[]` of a stationary line: `company` is the company's equation per gas, and `chosen_by: "company"` marks a default taken from the workbook (equations, `hhv_source`, `unit_conversion`). `inputs.hhv.recomputed.source` is then the workbook cell.
+- A line with a standing decision, or signed, keeps the method its company values showed when that was made; a later read, or a decision on another company value, does not reach it. A cancelled signature holds nothing. Unknown or doubtful: as before. Nothing is calculated before the emission factor source and GWP are accepted. Details in `docs/company-column.md` 6a.
+- A verification sign-off given before such a method was known reads as needing review again (`stale_parts`: `lines`).
+
+## The company workbook is read by itself (28 Dec 2026)
+
+No migration, no new route or field. **No figure moves**: suggestions only. "Read workbook" (`POST .../company-workbook/locate`) is unchanged.
+
+- Once an engagement has stationary lines and one inventory workbook, `trace.company_values` go from `not_searched` to `suggested` / `not_found` without the button: read in the background by the rules only (`ai: "off"`, no paid call), so the first answer may still say `not_searched`. Details in `docs/company-column.md` 2a.
+- Audit `company_workbook_located` with `automatic: true` and no actor for such a read.
+
+## The company side of the stationary panel is the workbook's (28 Dec 2026)
+
+No migration, no new route. **No recomputed figure, line total, category or roll-up moves**, and neither does the line's company figure (`reported_total_co2e_t`, `difference_t`) or `calculation_lines[].company`.
+
+- `GET .../recalculation/lines/{line_key}/trace`, stationary lines: the `company` side of Steps 1 to 3, Results and Total is what the company's workbook states (`trace.company_values`: accepted or edited, else as read), not the company's activity on Sustentra's factors. `value: null` where the workbook has none; a block with nothing from the workbook has no `company`.
+- **`result.company` and `result.difference` move**: from that our-factor working to the workbook's own total, or `null`.
+- New on a company operand: `source` (the workbook cell, or `kind: "entered"`).
+- `difference` / `differs` are on a block's result only, in the recomputed unit; a term no longer carries one on a stationary line.
+- The activity typed in Setup shows in Step 1, as before, and in no other box unless the workbook states values too.
+
+## Requests: flat list, reminder and conclusion (Requests sheet 29 Dec, piece 2)
+
+No migration. No figure moves. No email. Old requests are not rewritten and the old screen works as before. See `requests.md`.
+
+- New `GET .../requests/list`: every request with its status (`draft`, `sent`, `pending`, `closed`, `withdrawn`), its tab (`review`, `awaiting`, `closed`), category, From, follow-up date and conclusion, and the three tab counts.
+- New `PUT .../requests/{id}/reminder` (`days`: 1, 3, 7 or null). `POST .../requests/send` takes `reminderDays`, **3 when left out**, so requests sent from the old screen get a 3-day reminder too.
+- New `POST .../requests/{id}/conclude`: the server works out one of the seven results; a reason is required; a draft cannot be closed.
+- `reopen` moves a conclusion onto its history event.
+- `source.origin: "inquiry"` is accepted; request ids starting `ASK-INQ-` are refused from a browser.
+- `GET .../requests/list` takes `tz` (the viewer's IANA zone, UTC when missing or unknown): follow-up dates are that person's days.
+- `reminder` days must be whole numbers. A conclusion reason with nothing visible is empty. Text that cannot be stored (half an emoji, a NUL) on `/conclude` and `/resolve` is `422`, no longer `500`.
+
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 
 No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.

@@ -291,8 +291,11 @@ function blockCols(block: TraceBlock, ctx: Ctx, heads: Record<string, string> = 
 
 /* ------------------------------------------ Step 1 ------------------------------------------ */
 
-const confirmed = (v: CompanyValue | undefined): v is CompanyValue & { value: number } =>
-  Boolean(v) && (v?.status === "accepted" || v?.status === "edited") && isNumber(v?.value);
+/** What the workbook says for a Step 1 record: the reviewer's value where one decided it, else the one read. */
+function statedOf(v: CompanyValue | undefined): Pick<TraceOperand, "value" | "unit" | "source"> | null {
+  const held = v?.status === "accepted" || v?.status === "edited" ? v : v?.status === "suggested" ? v.suggestion : undefined;
+  return held && isNumber(held.value) ? { value: held.value, unit: held.unit ?? undefined, source: held.source } : null;
+}
 
 /** The value a record counts at: its size, the sign being its operator's (a credit of −5,000 reads − and 5,000). */
 export const recordSize = (value: number | string, operator: TraceOperator | undefined) => (operator && typeof value === "number" ? Math.abs(value) : value);
@@ -393,19 +396,20 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
   const rows: TraceInputRow[] = input?.rows ?? [];
   const as = printedOf(trace, input?.id);
   const column = block?.columns.find((c) => c.key === shape?.result.column);
-  const values = first ? (trace.company_values ?? []) : [];
-  const valueOf = (id: string) => values.find((v) => v.id === id);
-  const total = valueOf("activity.total");
-  const companyTotal = confirmed(total)
-    ? operandText({ column: column?.key ?? "", value: total.value, unit: total.unit ?? undefined }, column)
-    : hasValue(block?.company)
-      ? operandText(block!.company!.result, column)
-      : null;
+  const values = trace.company_values ?? [];
+  const total = first ? values.find((v) => v.id === "activity.total") : undefined;
+  // The workbook's records with no bill for the same period: each on a row of its own, never beside another period's bill.
+  const alone = first ? values.filter((v) => v.id.startsWith("activity.record.") && !v.row_id && (statedOf(v) || v.status === "rejected")) : [];
+  // The trace's company total: the reviewer's own (accepted, or typed in Setup), else the workbook's.
+  const theirs = hasValue(block?.company) ? block!.company!.result : first ? statedOf(total) : null;
+  const companyTotal = theirs ? operandText({ column: column?.key ?? "", value: theirs.value, unit: theirs.unit }, column) : null;
+  const accepted = total?.status === "accepted" || total?.status === "edited";
+  const totalSource = theirs?.source ?? (accepted ? total?.source : undefined);
   // With a record that could not be calculated, the working's total leaves it out: it is not the records' total.
   const recomputedTotal = leftOut.length || (!block && ctx.noFactor) ? (
     DASH
   ) : block?.recomputed ? (
-    <OperandValue operand={as ? printedOperand(as, block.recomputed.result) : block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company) || confirmed(total)} isResult onOpenDocument={ctx.onOpenDocument} />
+    <OperandValue operand={as ? printedOperand(as, block.recomputed.result) : block.recomputed.result} column={column} side="recomputed" inputs={{}} withDifference={hasValue(block.company)} isResult onOpenDocument={ctx.onOpenDocument} />
   ) : (
     <em className="s1-muted">Awaiting review</em>
   );
@@ -449,9 +453,10 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
           </thead>
           <tbody>
             {input && rows.map((r, i) => {
-              const own = valueOf(`activity.record.${i + 1}`);
-              const co = confirmed(own)
-                ? operandText({ column: column?.key ?? "", value: own.value, unit: own.unit ?? undefined }, column)
+              const own = values.find((v) => v.row_id === r.id);
+              const said = statedOf(own);
+              const co = said
+                ? operandText({ column: column?.key ?? "", value: said.value, unit: said.unit }, column)
                 : r.company && r.company.value !== null && r.company.value !== undefined
                   ? operandText({ column: column?.key ?? "", value: r.company.value, unit: r.company.unit }, column)
                   : null;
@@ -468,8 +473,8 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
                   row={r}
                   company={
                     <>
-                      {co ? (confirmed(own) && own.source ? <TraceSourceNote label={co} side="company" source={own.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
-                      {own ? <div><CompanyValueControls value={own} /></div> : null}
+                      {co ? (said?.source ? <TraceSourceNote label={co} side="company" source={said.source} onOpenDocument={ctx.onOpenDocument} /> : co) : <Missing />}
+                      {own ? <div><CompanyValueControls value={own} inCell={Boolean(said)} /></div> : null}
                     </>
                   }
                 >
@@ -485,11 +490,26 @@ function Records({ block, first, ctx, trace, companySource, leftOut = [] }: { tr
               );
             })}
             {leftOutAt((before) => before >= rows.length)}
+            {alone.map((v) => {
+              const said = statedOf(v);
+              const label = said ? operandText({ column: column?.key ?? "", value: said.value, unit: said.unit }, column ?? QUANTITY) : null;
+              return (
+                <tr key={v.id}>
+                  <td className="s1-sp-period">{(v.period?.start ? periodText(v.period.start, v.period.end ?? null) : v.period?.text) || DASH}</td>
+                  <td>
+                    {label ? <TraceSourceNote label={label} side="company" source={said?.source} onOpenDocument={ctx.onOpenDocument} /> : <Missing />}
+                    <div><CompanyValueControls value={v} inCell={Boolean(label)} /></div>
+                  </td>
+                  <td className="s1-sp-plus s1-sp-shade" />
+                  <td className="s1-sp-shade">{DASH}</td>
+                </tr>
+              );
+            })}
             <tr className="s1-sp-t1__total">
               <td>Total</td>
               <td>
-                {companyTotal ? (confirmed(total) && total.source ? <TraceSourceNote label={companyTotal} side="company" source={total.source} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : companySource ? null : <Missing />}
-                {total ? <div><CompanyValueControls value={total} /></div> : null}
+                {companyTotal ? (totalSource ? <TraceSourceNote label={companyTotal} side="company" source={totalSource} onOpenDocument={ctx.onOpenDocument} /> : companyTotal) : companySource ? null : <Missing />}
+                {total ? <div><CompanyValueControls value={total} inCell={Boolean(theirs?.source)} /></div> : null}
                 {companySource ? <span className="s1-muted"> {COMPANY_SOURCE_TEXT[companySource]}</span> : null}
               </td>
               <td className="s1-sp-plus s1-sp-shade">=</td>
@@ -705,6 +725,33 @@ function gasCols(gas: string, emissions: TraceBlock, gwp: TraceBlock | undefined
 
 const conversionsOf = (blocks: TraceBlock[]) => blocks.filter((b) => b.id.split("#")[0] === "conversion");
 
+/** The company's heat content the line waits for a reviewer to accept. */
+const heatAwaited = (trace: LineTrace) => (trace.choices ?? []).map((c) => c.company_awaits).find(Boolean);
+
+/**
+ * The company cell of the line's "Heat content (HHV)": the workbook's value, taken there. Accepting it puts the gases that
+ * wait for it on the company's Eq. 2.
+ */
+function WorkbookHeat({ trace, ctx, empty, children }: { trace: LineTrace; ctx: Ctx; /** The working has no single value for it. */ empty: boolean; /** The cell as the working has it. */ children: ReactNode }) {
+  const values = trace.company_values ?? [];
+  const awaited = heatAwaited(trace);
+  const heat = values.filter((v) => v.id.startsWith("hhv.") && (v.id === awaited || v.status === "accepted" || v.status === "edited" || v.status === "rejected"));
+  const note = (v: CompanyValue) => {
+    const said = statedOf(v);
+    return said ? <TraceSourceNote label={`${said.value}${said.unit ? ` ${said.unit}` : ""}`} side="company" source={said.source} onOpenDocument={ctx.onOpenDocument} /> : null;
+  };
+  return (
+    <>
+      {empty && heat.some(statedOf) ? null : children}
+      {heat.map((v) => (
+        <div key={v.id}>
+          {empty ? note(v) : null} <CompanyValueControls value={v} inCell={Boolean(statedOf(v))} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 function Step3({ trace, blocks, gwpSet, efSource, ctx, templates, onTemplate }: { trace: LineTrace; blocks: TraceBlock[]; gwpSet: string | null; efSource: string | null; ctx: Ctx; templates: Templates; onTemplate: (choiceId: string, optionId: string | null) => void }) {
   // One per gas, or one per unit or fuel of the gas on a line that mixes them.
   const emissions = (gas: string) => blocks.filter((b) => b.id.split("#")[0] === `emissions.${gas}`);
@@ -729,6 +776,12 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, templates, onTemplate }: 
   });
   const efChoice = (trace.choices ?? []).find((c) => c.id === "ef_source");
   const hhvChoice = (trace.choices ?? []).find((c) => c.id === "hhv_source");
+  const tables = new Map(gases.flatMap((gas) => emissions(gas).map((b, i) => [b.id, gasCols(gas, b, gwpOf(b), ctx, converted[i])] as const)));
+  // The workbook's heat content is the line's: it is taken once, in the first table that has the column.
+  const heatAt = [...tables].find(([, cols]) => cols.some((c) => c.heat))?.[0];
+  const statesHeat = (b: TraceBlock) => isNumber(b.company?.terms.find((t) => t.operand.column === "hhv")?.operand.value);
+  const colsOf = (b: TraceBlock) =>
+    (tables.get(b.id) ?? []).map((c) => (c.heat && b.id === heatAt ? { ...c, company: <WorkbookHeat trace={trace} ctx={ctx} empty={!statesHeat(b)}>{c.company}</WorkbookHeat> } : c));
   // Of a line of several parts, each part's is asked beside its own emissions (the first gas).
   const heatOf = (b: TraceBlock) => (trace.choices ?? []).find((c) => c.id === `hhv_source${tagOf(b.id)}` && tagOf(b.id) && asksHeatSource(trace, c));
   return (
@@ -800,7 +853,7 @@ function Step3({ trace, blocks, gwpSet, efSource, ctx, templates, onTemplate }: 
                 </div>
               ) : null}
               {own ? waitingNote(own) : null}
-              <EquationTable cols={equation && template ? templateCols(gas, template.id, ctx, { activity: activityOf(b) ?? converted[i], unit: unitOf[i], tag: tagOf(b.id), waitsFor: <TemplateInput choice={equation} option={template.id} ctx={ctx} onUsed={() => onTemplate(equation.id, null)} /> }) : gasCols(gas, b, gwpOf(b), ctx, converted[i])} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
+              <EquationTable cols={equation && template ? templateCols(gas, template.id, ctx, { activity: activityOf(b) ?? converted[i], unit: unitOf[i], tag: tagOf(b.id), waitsFor: <TemplateInput choice={equation} option={template.id} ctx={ctx} onUsed={() => onTemplate(equation.id, null)} /> }) : colsOf(b)} name={`Step 3 · ${GAS_LABEL[gas] ?? gas}`} />
               </Fragment>
               );
             })}

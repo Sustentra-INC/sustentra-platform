@@ -272,7 +272,8 @@ export function qualityIssueLines(
           ? `Overlaps ${others.join(", ")} (${String(c.detail.overlap_days)} days)`
           : `Records overlap (${String(c.detail.overlap_days)} days)`
       );
-    else if (c.check === "Q-005") lines.push("Crosses the reporting period");
+    // Q-005 also reports records wholly outside the period: the row's own outside-period marker says that.
+    else if (c.check === "Q-005" && !c.trigger.startsWith("outside_")) lines.push("Crosses the reporting period");
   }
   return Array.from(new Set(lines));
 }
