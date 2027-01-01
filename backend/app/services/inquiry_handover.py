@@ -93,19 +93,19 @@ async def take_back(db: AsyncSession, engagement_id: Any, row: Mapping[str, Any]
     return True
 
 
-async def _actor(db: AsyncSession, line_id: str) -> tuple[rs.Actor, str, Any]:
+async def _actor(db: AsyncSession, line_id: str) -> rs.Actor:
     """Who sent the line: the draft is raised in their name, so the client's answer reaches them."""
 
     found = (await db.execute(text(
-        "SELECT u.id, u.email, u.role, u.first_name, u.last_name FROM inquiry_lines l JOIN users u ON u.id = l.sent_by "
+        "SELECT u.id, u.email, u.first_name, u.last_name FROM inquiry_lines l JOIN users u ON u.id = l.sent_by "
         "WHERE l.id::text = :id"), {"id": line_id})).mappings().one()
     name = " ".join(p for p in (found["first_name"], found["last_name"]) if p) or found["email"]
-    return rs.Actor(user_id=str(found["id"]), name=name, login=found["email"]), found["role"], found["id"]
+    return rs.Actor(user_id=str(found["id"]), name=name, login=found["email"])
 
 
 async def _make(db: AsyncSession, engagement: Mapping[str, Any], row: Mapping[str, Any], missing: str) -> None:
     key = request_id_of(row["id"])
-    actor, role, user_id = await _actor(db, row["id"])
+    actor = await _actor(db, row["id"])
     title, need = _words(row, missing)
     category = str(row["category_key"] or "")
     contact = row["contact_id"] if row["contact_id"] in inquiry.contacts(engagement) else None
@@ -121,10 +121,10 @@ async def _make(db: AsyncSession, engagement: Mapping[str, Any], row: Mapping[st
                                    item_key=key, payload=ask, user_id=None)
     await inquiry.update(db, engagement["id"], row["id"], {"request_id": key})
     if made is not None:
-        await write_audit_event(
-            db, "request_created", org_id=engagement["org_id"], actor_user_id=user_id, actor_role=role,
+        await write_audit_event(  # the system's act, not the act of whoever sent the line
+            db, "inquiry_draft_request_made", org_id=engagement["org_id"], actor_role="system",
             target_type="engagement", target_id=str(engagement["id"]),
-            metadata={"ask_id": key, "type": "missing_document", "origin": "inquiry", "follow_up_of": None})
+            metadata={"ask_id": key, "line_id": row["id"]})
 
 
 def _is_node(engagement: Mapping[str, Any], key: str) -> bool:

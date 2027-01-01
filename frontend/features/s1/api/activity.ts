@@ -64,6 +64,7 @@ export const ALL_ACTIVITY_TABS: { key: string; label: string; types: string[] }[
       "request_created", "request_edited", "request_sent", "request_resolved", "request_reopened", "request_withdrawn", "request_moved", "request_reply_added",
       "request_reply_deleted", "request_people_changed", "request_follow_up", "request_file_downloaded", "request_category_created",
       "request_category_renamed", "request_category_deleted",
+      "inquiry_list_suggested", "inquiry_document_added", "inquiry_document_edited", "inquiry_document_removed", "inquiry_document_sent", "inquiry_document_completed", "inquiry_document_unmarked", "inquiry_draft_request_made", "request_message_drafted", "request_conclusion_drafted",
     ],
   },
   { key: "finding", label: "Findings", types: ["workpaper_item_saved", "workpaper_exported", "workpaper_copy_downloaded"] },

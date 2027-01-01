@@ -347,7 +347,8 @@ async def upload_documents(
             for document in made:
                 await portal.file_in_client_inbox(db, engagement, user, str(document["document_id"]))
             await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
-                "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made)})
+                "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made),
+                **({"inquiry_line_id": str(line["id"])} if line is not None else {})})
             if line is not None:
                 await portal_inquiry.tie(db, engagement, user, line, made, rr._meta(request))
             emails = await portal.on_client_activity(db, engagement, user, kind="upload")

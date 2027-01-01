@@ -41,6 +41,7 @@ from .api import (
     recalculation,
     request_categories,
     request_conclusion,
+    request_drafts,
     request_file_placement,
     request_list,
     request_people,
@@ -99,6 +100,7 @@ S1_ROUTERS = (
     requests.router,
     request_list.router,  # the Requests page: flat list and reminder
     request_conclusion.router,  # closing a request with its result and reason
+    request_drafts.router,  # text Sustentra's AI drafts for a request; saves and sends nothing
     request_replies.router,
     request_people.router,  # BE-10: assignees, tagged clients, follow-up, request notifications
     request_file_placement.router,

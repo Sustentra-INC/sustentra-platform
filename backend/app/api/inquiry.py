@@ -13,9 +13,8 @@
 Changes are s1_writer: another org's engagement answers 404, a provider_admin 403 and an archived engagement 409. A
 client gets 404 on every route here: the portal shows none of this. Errors are ``{"detail": "<code>"}``.
 
-Nothing here writes to a document, a review decision or a calculation, so no total can move. The only audit event is the
-hand-over's ``request_created``: the activity log's words for the rest are a later piece; each line keeps who added, sent,
-completed and removed it.
+Nothing here writes to a document, a review decision or a calculation, so no total can move. Each action writes one
+activity event with the line's id (never its message).
 
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
@@ -35,6 +34,7 @@ from backend.app.services import client_portal_service as portal
 from backend.app.services import engagement_service, inquiry_coverage, inquiry_handover, inquiry_suggest
 from backend.app.services import request_notification_service as notifications
 from backend.app.services import inquiry_service as inquiry
+from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_recalculation_service import setup_facilities
 from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.inquiry_sender import NOT_SENT, InquiryMail, InquirySender, get_inquiry_sender
@@ -57,6 +57,16 @@ def _fields(body: Any, allowed: tuple[str, ...]) -> dict[str, Any]:
     if set(body) - set(allowed):
         raise HTTPException(status_code=422, detail="unknown_field")
     return body
+
+
+async def _log(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, event: str,
+               line_id: Any = None) -> None:
+    """One activity row. Without ``line_id`` it is the suggested list, which is Sustentra's AI's own row."""
+
+    await write_audit_event(
+        db, event, org_id=engagement["org_id"], actor_user_id=user.id if line_id else None,
+        actor_role=user.role if line_id else "system", target_type="engagement", target_id=str(engagement["id"]),
+        metadata={"line_id": str(line_id)} if line_id else {})
 
 
 def _initials(engagement: dict[str, Any], user: CurrentUser) -> str:
@@ -161,6 +171,8 @@ async def suggest_lines(
         values = {**suggestion, "suggested": True, "period_start": start, "period_end": end,
                   "measure": inquiry_coverage.measure_of(suggestion["category_key"], suggestion["period_text"])}
         added += await inquiry.insert(db, engagement["org_id"], engagement["id"], values) is not None
+    if added:
+        await _log(db, engagement, user, "inquiry_list_suggested")
     return {"added": added, **await _page(db, engagement, user)}
 
 
@@ -183,6 +195,7 @@ async def add_line(
     await _room(db, engagement, 1)
     line_id = await inquiry.insert(db, engagement["org_id"], engagement["id"], {
         **values, "added_by": user.id, "added_by_initials": _initials(engagement, user)})
+    await _log(db, engagement, user, "inquiry_document_added", line_id)
     return {"line": await _view(db, engagement, user, await inquiry.locked(db, engagement["id"], str(line_id)))}
 
 
@@ -213,6 +226,7 @@ async def edit_line(
         raise _refuse(exc) from exc
     if any(row[column] != value for column, value in values.items()):
         row = await inquiry.update(db, engagement["id"], line_id, values)
+        await _log(db, engagement, user, "inquiry_document_edited", line_id)
     return {"line": await _view(db, engagement, user, row)}
 
 
@@ -231,6 +245,7 @@ async def remove_line(
     except inquiry.InquiryError as exc:
         raise _refuse(exc) from exc
     await inquiry.update(db, engagement["id"], line_id, {"removed_by": user.id}, ("removed_at",))
+    await _log(db, engagement, user, "inquiry_document_removed", line_id)
     return Response(status_code=204)
 
 
@@ -285,6 +300,7 @@ async def send_line(
     row = await inquiry.update(db, engagement["id"], line_id, {
         "state": inquiry.SENT, "sent_by": user.id, "sent_by_initials": _initials(engagement, user),
         "email_result": result}, ("sent_at",))
+    await _log(db, engagement, user, "inquiry_document_sent", line_id)
     await notifications.notify_inquiry_sent(db, engagement, contact_id)
     note = "No email was sent." if result == NOT_SENT else None
     return {"line": await _view(db, engagement, user, row),
@@ -314,6 +330,7 @@ async def _mark(db: AsyncSession, engagement_id: str, line_id: str, user: Curren
         await inquiry_handover.take_back(db, engagement["id"], row, even_if_edited=True)
     else:
         row = await inquiry.unmark(db, engagement["id"], line_id, user.id, _initials(engagement, user))
+    await _log(db, engagement, user, "inquiry_document_completed" if complete else "inquiry_document_unmarked", line_id)
     return {"line": await _view(db, engagement, user, row)}
 
 

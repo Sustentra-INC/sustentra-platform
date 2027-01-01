@@ -581,3 +581,39 @@ All of it is behind the server setting `REQUEST_EMAIL_FALLBACK_ENABLED` (Paramet
 ## Client portal  `[merging: PR #399]`
 
 The client portal is documented in [client-portal.md](client-portal.md). Clients see only requests that were sent, reply with `author_kind: client`, and cannot reply to a withdrawn request (`409 request_withdrawn`).
+
+## Drafts by Sustentra's AI
+
+For auditors who can edit (`org_admin`, `org_member` on an open engagement). A client gets 404, a `provider_admin` 403,
+an archived engagement 409. Nothing is saved or sent: the text goes into the box for the auditor to accept.
+
+### `GET /v1/engagements/{id}/request-drafts`
+
+`{"available": boolean}`. Draw Improve draft and the grey drafts only when true (AI switched on and set up). Read it once
+when the page opens.
+
+### `POST /v1/engagements/{id}/requests/{ask_id}/draft`
+
+Body: `{"kind": "improve" | "chaser" | "reason", "text"?: string}`. Answer: `{"text": string}`. No other body fields.
+
+| kind | when to call | `text` | request state |
+|---|---|---|---|
+| `improve` | Improve draft button (B20) | the typed text, required, at most 4000 | draft or sent |
+| `chaser` | a follow-up is due and the box is empty (B20) | ignored | sent |
+| `reason` | the conclusion card has a result and Why? is empty (B21) | ignored | sent |
+
+The result of a conclusion is never asked for or answered. When the auditor accepts a `reason` draft with Tab, send
+`reasonDraftedByAi: true` to `conclude`.
+
+Refusals (`{"detail": code}`): 422 `text_required`, `draft_unsupported` (the draft held a figure, date, name, document,
+address or result that is not in the conversation: show no draft); 409 `request_closed`, `request_not_sent`,
+`ai_limit_reached`; 429 `draft_busy` (one at a time per person); 503 `ai_off`, `ai_not_configured`; 502 `ai_unavailable`,
+`ai_misconfigured`.
+
+Each call is in the usage ledger (feature `request_draft`) against the monthly limit. An answered draft writes one
+activity row by Sustentra's AI (`request_message_drafted`, `request_conclusion_drafted`), with the request's id only.
+
+## Workbook
+
+The Requests sheet has `Conclusion` (the result's export wording) and `Reason`, filled for a request closed with a
+conclusion.

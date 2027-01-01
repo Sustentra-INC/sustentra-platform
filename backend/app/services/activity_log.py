@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import audit_query, ef_source, line_gwp
 from backend.app.services import methodology_review as methodology_rules
-from backend.app.services import workpaper_item_service
+from backend.app.services import request_conclusion, workpaper_item_service
 
 MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
@@ -125,7 +125,7 @@ EVENT_LABELS: dict[str, str] = {
     "client_reply_added": "Client replied",  # BE-8
     "client_upload": "Client uploaded files",  # BE-8
     "request_people_changed": "Request people changed",  # BE-10
-    "request_follow_up": "Follow-up sent",  # BE-10
+    "request_follow_up": "Request reminded",  # BE-10
     "client_done": "Client marked uploads as done",  # BE-8b
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
@@ -133,6 +133,17 @@ EVENT_LABELS: dict[str, str] = {
     "request_file_saved": "File saved to Supporting documents",
     "request_file_replaced": "Document replaced",
     "evidence_arrivals_dismissed": "New arrivals dismissed",
+    # Inquiry, and what Sustentra's AI drafts (sheet "Requests", B30)
+    "inquiry_list_suggested": "List suggested",
+    "inquiry_document_added": "Inquiry: document added",
+    "inquiry_document_edited": "Inquiry: document edited",
+    "inquiry_document_removed": "Inquiry: document removed",
+    "inquiry_document_sent": "Inquiry: document sent",
+    "inquiry_document_completed": "Inquiry: marked complete",
+    "inquiry_document_unmarked": "Inquiry: unmarked",
+    "inquiry_draft_request_made": "Inquiry: draft request made for a gap",
+    "request_message_drafted": "Message drafted",
+    "request_conclusion_drafted": "Conclusion drafted",
     # saves
     "workpaper_item_saved": "Saved",
     "document_decision_saved": "Document decision",  # DA-6: withdraw, duplicate, replacing another document, note
@@ -169,6 +180,11 @@ NOT_ENGAGEMENT_EVENTS = frozenset({
     "assistant_question",  # B-8: spend and audit only (target_type engagement_assistant), kept out of the Activity feed
     "ai_read_restarted", "ai_read_resumed_completed",  # RD-1: ids and counts of a long read, no engagement id
 })
+
+_BY_AI = frozenset({"inquiry_list_suggested", "inquiry_draft_request_made", "request_message_drafted",
+                    "request_conclusion_drafted"})
+_INQUIRY_VERBS = {"inquiry_document_added": "added", "inquiry_document_edited": "edited",
+                  "inquiry_document_removed": "removed", "inquiry_document_sent": "sent"}
 
 BOX_ACCEPTED = "methodology_box_accepted"  # PR 2 of 4: one event for every field a whole-box Accept accepted
 BOX_UNDONE = "methodology_box_accept_undone"  # and one for its undo (PRO-159)
@@ -496,6 +512,7 @@ class Context:
     lines: dict[str, str]  # line key -> a reviewer-added line's label
     facilities: dict[str, str]  # slug of a facility id -> its name
     users: dict[str, str] = field(default_factory=dict)  # user id -> name, for the members an event names
+    inquiry: dict[str, str] = field(default_factory=dict)  # Inquiry line id -> its document
 
 
 def _slug(value: Any) -> str:
@@ -561,7 +578,14 @@ async def build_context(db: AsyncSession, engagement: Mapping[str, Any], rows: I
              if isinstance(line, dict) and line.get("key") and line.get("label")}
     facilities = {_slug(f.get("facilityId")): str(f.get("name")) for f in settings.get("facilities") or []
                   if isinstance(f, dict) and f.get("facilityId") and f.get("name")}
-    return Context(str(engagement.get("name") or "the engagement"), documents, requests, lines, facilities, users)
+    line_ids = sorted({str(k) for m in metas for k in (m.get("line_id"), m.get("inquiry_line_id")) if k})
+    asked: dict[str, str] = {}
+    if line_ids:  # removed lines are kept, so their names still show
+        found_lines = await db.execute(text(
+            "SELECT id::text AS id, document FROM inquiry_lines WHERE engagement_id = :e AND id::text = ANY(:ids)"
+        ).bindparams(bindparam("ids", type_=ARRAY(Text()))), {"e": engagement["id"], "ids": line_ids})
+        asked = {str(r.id): _text(r.document) or "" for r in found_lines}
+    return Context(str(engagement.get("name") or "the engagement"), documents, requests, lines, facilities, users, asked)
 
 
 def _document(ctx: Context, meta: Mapping[str, Any]) -> str:
@@ -569,6 +593,11 @@ def _document(ctx: Context, meta: Mapping[str, Any]) -> str:
     if ident is None:
         return "a document"
     return ctx.documents.get(str(ident)) or DELETED
+
+
+def _line_name(ctx: Context, line_id: Any) -> str:
+    name = ctx.inquiry.get(str(line_id))
+    return f"'{name}'" if name else "(unnamed)"
 
 
 def _request(ctx: Context, ask_id: Any) -> str:
@@ -809,7 +838,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "request_message_failed":
             return f"{a} sent {_numbered_request(meta)}, but the email to a client contact could not be delivered"
         case "request_resolved":
-            return f"{a} closed {ask()}"
+            result = request_conclusion.RESULTS.get(str(meta.get("result")))
+            return f"{a} closed {ask()}" + (f": {result.label}" if result else "")
         case "request_reopened":
             return f"{a} reopened {ask()}"
         case "request_withdrawn":
@@ -833,11 +863,27 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "client_reply_added":
             return f"{a} (client) replied to {ask()}"
         case "client_upload":
+            if meta.get("inquiry_line_id"):
+                return f"{a} (client): Inquiry document {_line_name(ctx, meta.get('inquiry_line_id'))} received"
             return f"{a} (client) uploaded {_count(meta.get('file_count'), 'file')} through the portal"
         case "request_people_changed":
             return f"{a} changed who {ask()} is assigned to or tagged to"
         case "request_follow_up":
-            return f"{a} followed up on {ask()}"
+            return f"{a} reminded the client on {ask()}"
+        case "inquiry_document_added" | "inquiry_document_edited" | "inquiry_document_removed" | "inquiry_document_sent":
+            return f"{a} {_INQUIRY_VERBS[event]} the Inquiry document {_line_name(ctx, meta.get('line_id'))}"
+        case "inquiry_document_completed":
+            return f"{a} marked the Inquiry document {_line_name(ctx, meta.get('line_id'))} complete"
+        case "inquiry_document_unmarked":
+            return f"{a} unmarked the Inquiry document {_line_name(ctx, meta.get('line_id'))}"
+        case "inquiry_draft_request_made":
+            return f"{a} made a draft request for a gap: {ask()}"
+        case "inquiry_list_suggested":
+            return f"{a} suggested the Inquiry list"
+        case "request_message_drafted":
+            return f"{a} drafted a message for {ask()}"
+        case "request_conclusion_drafted":
+            return f"{a} drafted the conclusion for {ask()}"
         case "client_done":
             return f"{a} marked their uploads as done"
         case "request_category_created":
@@ -940,6 +986,12 @@ def _target(event: str, meta: Mapping[str, Any], ctx: Context, engagement_id: st
     return {"type": "engagement", "id": engagement_id, "name": ctx.engagement_name}
 
 
+def _label_of(event: str, meta: Mapping[str, Any]) -> str:
+    if event == "client_upload" and meta.get("inquiry_line_id"):
+        return "Inquiry: document received"
+    return (_ACCEPT_LABELS.get(event) if _is_accept(meta) else None) or label_for(event)
+
+
 def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: str) -> list[dict[str, Any]]:
     items = []
     for r in rows:
@@ -948,7 +1000,7 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
         automatic = r["actor_user_id"] is None or bool(meta.get("automatic"))
         actor: dict[str, Any]
         if automatic:
-            by_ai = event.startswith(("methodology_prefill", "line_suggestion"))
+            by_ai = event.startswith(("methodology_prefill", "line_suggestion")) or event in _BY_AI
             actor = {"name": AI if by_ai else "Sustentra", "initials": "AI" if by_ai else "S",
                      "role": "system", "kind": "system",
                      "user_id": None}
@@ -967,7 +1019,7 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
             "at": r["created_at"].isoformat(),
             "actor": actor,
             "event_type": event,
-            "label": (_ACCEPT_LABELS.get(event) if _is_accept(meta) else None) or label_for(event),
+            "label": _label_of(event, meta),
             "target": _target(event, meta, ctx, engagement_id),
             "summary": _summary(event, who, meta, ctx, automatic=automatic),
         }

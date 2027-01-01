@@ -120,3 +120,18 @@ The organization's audit log (the admin screen): sign-ins, user administration, 
   `actor` and `target` are display names (`null` when unknown; `"Sustentra"` for a provider admin; `"Unknown user"`; an automatic event shows its own actor name from its metadata). `actor_user_id` is `null` for system events. `metadata` is the event's own small object (ids and counts; never values).
 - Errors: `401`, `403`, `404 Organization not found`, `400 Invalid cursor`, `400 Cursor does not match the requested organization or filters`, `422 from_date must not be after to_date`, `422` validation array (bad `event_type` pattern, `limit` out of range).
 - Side effects: none.
+
+## Inquiry and requests (sheet "Requests", B30)
+
+| event_type | label | actor |
+|---|---|---|
+| `inquiry_list_suggested` | List suggested | Sustentra's AI |
+| `inquiry_document_added` / `_edited` / `_removed` / `_sent` | Inquiry: document added / edited / removed / sent | the auditor |
+| `client_upload` with `inquiry_line_id` | Inquiry: document received | the client |
+| `inquiry_document_completed` / `_unmarked` | Inquiry: marked complete / unmarked | the auditor |
+| `inquiry_draft_request_made` | Inquiry: draft request made for a gap | Sustentra's AI |
+| `request_follow_up` | Request reminded | the auditor |
+| `request_message_drafted` / `request_conclusion_drafted` | Message drafted / Conclusion drafted | Sustentra's AI |
+
+`request_resolved` names the result in its summary. A client's reply is one row (`client_reply_added`) and a follow-up is
+one row (`request_follow_up`): neither also writes `request_reply_added`.

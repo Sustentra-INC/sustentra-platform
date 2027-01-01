@@ -126,13 +126,14 @@ async def follow_up(
             await notifications.check_message_budget(db, engagement["org_id"], user.id, len(fallback.emails))
         reply = await replies.add_reply(
             db, engagement, user, author, ask_id, body=text_body, files=[], key=None, meta=rr._meta(request),
-            audit_extra={"message_emails_queued": len(fallback.emails)} if fallback.emails else None)
+            logged=False)
     except (notifications.NotificationError, ReplyError) as exc:
         raise _fail(exc) from exc
     emails = await notifications.notify_team_reply(db, engagement, ask, user, kind=notifications.FOLLOW_UP)
     notified = len(await notifications.client_users(db, engagement, notifications.contacts_of(ask)))
     await replies._audit(db, "request_follow_up", engagement, user, rr._meta(request), {
-        "ask_id": ask_id, "reply_id": reply["id"], "notified": notified})
+        "ask_id": ask_id, "reply_id": reply["id"], "notified": notified,
+        **({"message_emails_queued": len(fallback.emails)} if fallback.emails else {})})
     notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     notifications.schedule_message_emails(background, sessions, send_email, engagement["org_id"], engagement["id"], user,
                                           rs.request_number(ask), fallback.emails, rr._meta(request))

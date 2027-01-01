@@ -37,7 +37,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.utils import get_column_letter
 
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
-from backend.app.services import ef_source, line_gwp, methodology_review
+from backend.app.services import ef_source, line_gwp, methodology_review, request_conclusion
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 from backend.app.services.document_total import COUNTED_IN_TOTAL_LABEL
 from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
@@ -1536,11 +1536,14 @@ def build_workbook_with_fingerprint(
     asks = [i["payload"] for i in items if i.get("kind") == "ask"]
     _sheet(
         book, "Requests",
-        ["Item", "Type", "What is needed", "Facility", "Period", "State", "Raised by", "Raised at", "Request no."],
+        ["Item", "Type", "What is needed", "Facility", "Period", "State", "Raised by", "Raised at", "Request no.",
+         "Conclusion", "Reason"],
         [[(a.get("source") or {}).get("itemLabel"), a.get("type"), a.get("whatIsNeeded"),
           (a.get("source") or {}).get("facilityName"), (a.get("source") or {}).get("period"), a.get("state"),
-          a.get("raisedByName"), _when(a.get("raisedAt")), a.get("requestNumber")] for a in asks],
-        [40, 18, 60, 22, 22, 14, 18, 20, 12],
+          a.get("raisedByName"), _when(a.get("raisedAt")), a.get("requestNumber"),
+          (request_conclusion.public(a) or {}).get("printsAs"), (request_conclusion.public(a) or {}).get("reason")]
+         for a in asks],
+        [40, 18, 60, 22, 22, 14, 18, 20, 12, 40, 60],
     )
     findings = [i["payload"] for i in items if i.get("kind") == "finding"]
     _sheet(

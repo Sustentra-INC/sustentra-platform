@@ -133,3 +133,5 @@ Fixed rules, no AI: one line per calculation line (two that would ask for the sa
 | 404 | `engagement_not_found`, `line_not_found`, `not_found` (a client) |
 | 409 | `already_sent`, `line_changed`, `line_done`, `not_sent`, `not_completed`, `nothing_received`, `engagement_archived` |
 | 422 | `document_required`, `message_required`, `contact_required`, `contact_email_required`, `contact_not_found`, `invalid_due`, `invalid_categoryKey`, `invalid_<field>`, `<field>_too_long`, `unknown_field`, `invalid_body`, `too_many_lines` (500) |
+
+Each change writes one activity row (activity-log.md, "Inquiry and requests"). The hand-over's draft is Sustentra's AI's row, not the sender's.
