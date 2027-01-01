@@ -14,6 +14,7 @@ sheets, rows, columns and cells) counts as located. Reads the stored file only.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import unicodedata
@@ -35,9 +36,33 @@ _BLOCK = re.compile(r"-b(\d+)$")
 _A1 = re.compile(r"([A-Z]{1,3})([1-9]\d*)$")
 _ANCHORED_KINDS = ("excel", "xls", "csv", "docx", "doc", "text", "email")  # read from the file itself: no AI, no OCR
 _CSV_ROW = re.compile(r"-r(\d+)-b\d+$")
+_PERCENT = re.compile(r"(\d+(?:,\d{3})*(?:\.\d+)?)%[.,;:)]?$")
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:e-?\d+)?$")
+_SPACED_PERCENT = re.compile(r"(?<=\d)\s+%")
 _QUOTE_CHARS = str.maketrans({c: "'" for c in "\u2018\u2019\u201a\u201b\u2032"}
                              | {c: '"' for c in "\u201c\u201d\u201e\u201f\u00ab\u00bb"}
                              | {c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"})
+
+
+def _percent(word: str) -> float | None:
+    match = _PERCENT.match(word)
+    return float(match.group(1).replace(",", "")) if match else None
+
+
+def _same_word(held: str, wanted: str) -> bool:
+    """The same word, or a quoted percentage and the fraction a workbook stores for it ("5.3%" and 0.053)."""
+
+    rate = _percent(wanted)
+    if rate is None or held == wanted:
+        return held == wanted
+    return bool(_NUMBER.match(held)) and math.isclose(float(held) * 100, rate, rel_tol=1e-9)
+
+
+def _within_number(held: str, wanted: str) -> bool:
+    """Whether a quoted percentage is only the tail of a longer one ("5.3%" in "15.3%")."""
+
+    before = held[:-len(wanted)] if held.endswith(wanted) else ""
+    return _percent(wanted) is not None and before[-1:] in tuple("0123456789.,")
 
 
 def _sheet(line: DocumentLine) -> str | None:
@@ -87,6 +112,9 @@ class SourceFile:
         """The lines a quote could start in: every way ``_covered`` matches leaves the quote's letters together in the
         file's, so only where they are is looked at closely."""
 
+        if any(_percent(word) is not None for word in wanted):  # the file may hold other letters for it
+            yield from (i for i, line in enumerate(self.lines) if _sheet(line) and self.words(i)
+                        and _same_word(self.words(i)[0], wanted[0]))
         key = "".join(wanted).replace("-", "")
         text, offsets = self._text
         at, last = text.find(key) if key else -1, -1
@@ -148,6 +176,7 @@ def _covered(source: SourceFile, at: int, wanted: list[str]) -> int:
     lines = source.lines
     hay: list[str] = []
     squashed = "".join(wanted)
+    rated = any(_percent(word) is not None for word in wanted)
     for count, index in enumerate(range(at, min(at + MAX_SPAN, len(lines))), start=1):
         if _sheet(lines[index]) != _sheet(lines[at]):
             break
@@ -157,7 +186,10 @@ def _covered(source: SourceFile, at: int, wanted: list[str]) -> int:
             hay.extend(tokens[1:])
         else:
             hay.extend(tokens)
-        if any(found < len(source.words(at)) for found in _find(hay, wanted)):
+        if rated and _sheet(lines[at]) and len(hay) == len(wanted) and all(map(_same_word, hay, wanted)):
+            return count  # whole cells only: no part of a longer number
+        if any(found < len(source.words(at)) and not (rated and _within_number(hay[found], wanted[0]))
+               for found in _find(hay, wanted)):
             return count
         if len(squashed) >= SQUASH_CHARS and 0 <= "".join(hay).find(squashed) < len("".join(source.words(at))):
             return count
@@ -236,7 +268,7 @@ def locate(source: SourceFile, quote: str, reference: Mapping[str, Any] | None) 
     named = bool(_named(reference or {})[1])
     out: list[dict[str, Any]] = []
     for number, part in enumerate(parts):
-        wanted = _words(part)
+        wanted = _words(_SPACED_PERCENT.sub("%", part))
         if not wanted:
             continue
         at = stored if number == 0 else None
@@ -245,7 +277,7 @@ def locate(source: SourceFile, quote: str, reference: Mapping[str, Any] | None) 
             count = _covered(source, at, wanted[:-1])
         if not count:
             starts: list[tuple[int, int]] = []
-            for index in source.may_start(wanted):
+            for index in dict.fromkeys(source.may_start(wanted)):
                 if found := _covered(source, index, wanted):
                     starts.append((index, found))
                 if len(starts) > 1:

@@ -163,3 +163,20 @@ def test_a_search_does_not_read_every_line_for_every_quote(tmp_path: Path, monke
     assert [a["line"] for a in sa.locate(source, "organizational boundary", None)] == [501, 502]
     assert sa.locate(source, "nowhere to be found", None) == []
     assert len(calls) < 10
+
+
+def test_a_quoted_percentage_finds_the_fraction_the_workbook_stores(tmp_path: Path) -> None:
+    book = openpyxl.Workbook()
+    book.active.title = "Rates"
+    for row in (["Biodiesel share", 0.053], ["Other share", 0.0531], ["Ten and", 10.053], ["Typed", "15.3%"],
+                ["Renewable share", 0.125], ["Loss", 0.07]):
+        book.active.append(row)
+    path = tmp_path / "rates.xlsx"
+    book.save(path)
+    source = lines_of(path)
+    assert sa.locate(source, "5.3%", ref("Rates", "B1")) == [cell("Rates", "B1")]
+    assert sa.locate(source, "5.3%", None) == [cell("Rates", "B1")]  # not 0.0531, not 10.053
+    assert sa.locate(source, "Renewable share 12.5 %", None) == [cell("Rates", "A5"), cell("Rates", "B5")]
+    assert sa.locate(source, "7%", ref("Rates", "B6")) == [cell("Rates", "B6")]
+    assert sa.locate(source, "5.31%", ref("Rates", "B1")) == []  # the named cell holds another figure
+    assert sa.locate(source, "53%", None) == []
