@@ -93,6 +93,13 @@ export const T = {
   turnOff: "Turn off",
   remindMe: "Remind me",
 
+  improve: "Improve draft",
+  aiDrafted: "Drafted by Sustentra's AI. Check it, then send.",
+  aiImproved: "Improved by Sustentra's AI. Check it, then send.",
+  // The app's own words for a refusal by Sustentra's AI (Ask Sustentra).
+  aiFailed: "Sustentra's AI couldn't answer just now. Try again.",
+  aiLimit: "The monthly limit on Sustentra's AI is reached.",
+  aiOff: "Sustentra's AI is switched off.",
   whatIsNeeded: "What is needed",
   replyToClient: "Reply to the client",
   chaseClient: "Chase the client",

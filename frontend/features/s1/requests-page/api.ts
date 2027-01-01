@@ -98,6 +98,19 @@ export interface ConcludeBody {
   corrected?: boolean;
   material?: boolean;
   reason: string;
+  /** The reason is Sustentra's AI's grey text, taken with Tab. */
+  reasonDraftedByAi?: boolean;
+}
+
+export type DraftKind = "improve" | "chaser" | "reason";
+
+export function draftsAvailable(engagementId: string): Promise<{ available: boolean }> {
+  return bounded((signal) => api<{ available: boolean }>(`/engagements/${encodeURIComponent(engagementId)}/request-drafts`, { signal }));
+}
+
+/** Saves and sends nothing. Its own, longer wait: the AI takes longer than a read. */
+export function draftText(engagementId: string, askId: string, kind: DraftKind, text?: string): Promise<{ text: string }> {
+  return api<{ text: string }>(`${one(engagementId, askId)}/draft`, { method: "POST", body: { kind, ...(text ? { text } : {}) } });
 }
 
 export function conclude(engagementId: string, askId: string, body: ConcludeBody): Promise<unknown> {

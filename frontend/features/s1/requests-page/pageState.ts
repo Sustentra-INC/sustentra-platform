@@ -21,6 +21,11 @@ export interface Draft {
   corrected?: boolean;
   material?: boolean;
   why?: string;
+  /** The box's words came from Sustentra's AI: "drafted" (grey text taken) or "improved". */
+  ai?: "drafted" | "improved";
+  /** "Why?" is Sustentra's AI's draft, taken with Tab. */
+  whyByAi?: boolean;
+  improving?: boolean;
   /** The withdraw reason being typed; present while that box is open. */
   reason?: string;
   /** What the last message said about its email, when it reached nobody. */

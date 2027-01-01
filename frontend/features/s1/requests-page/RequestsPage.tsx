@@ -31,6 +31,7 @@ import { RequestList } from "./RequestList";
 import { said } from "./said";
 import { SendPanel } from "./SendPanel";
 import { T } from "./text";
+import { useDrafts } from "./useDrafts";
 
 const TABS: ListTab[] = ["review", "awaiting", "closed"];
 const LISTS = ["inquiry", "requests"] as const;
@@ -70,6 +71,12 @@ function chaseMessage(error: unknown): string {
 
 /** No answer, or one from something in between: the server may have stored it all the same. */
 const maybeStored = (error: unknown) => !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status >= 502;
+
+function draftProblem(error: unknown): string {
+  if (refusal(error) === "ai_limit_reached") return T.aiLimit;
+  if (refusal(error) === "ai_off" || refusal(error) === "ai_not_configured") return T.aiOff;
+  return error instanceof ApiError && error.status === 401 ? said(error) : T.aiFailed;
+}
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -138,6 +145,8 @@ export function RequestsPage(props: RequestsPageProps) {
   useEffect(() => {
     if (openId) readThread(openId);
   }, [openId, activity, version, readThread]);
+
+  const aiDrafts = useDrafts(engagementId, Boolean(props.canEdit));
 
   const changed = () => {
     setVersion((v) => v + 1);
@@ -244,8 +253,27 @@ export function RequestsPage(props: RequestsPageProps) {
   };
   const saveText = (askId: string) =>
     textChanged(askId)
-      ? act(askId, "save", "problem", () => store.editAsk(askId, draftOf(askId).need!), { need: undefined }, problemText)
+      ? act(askId, "save", "problem", () => store.editAsk(askId, draftOf(askId).need!), { need: undefined, ai: undefined }, problemText)
       : Promise.resolve(true);
+
+  /** "Improve draft": the answer takes the place of the words it was asked about, and only while they are unchanged. */
+  function improve(askId: string, sent: string) {
+    const isDraft = list?.items.find((i) => i.id === askId)?.status === "draft";
+    const saved = list?.items.find((i) => i.id === askId)?.text ?? "";
+    patch(askId, { improving: true, problem: null });
+    const land = (next: (d: Draft) => Draft) =>
+      update((p) => ({ ...p, drafts: { ...p.drafts, [askId]: { ...p.drafts[askId], ...next(p.drafts[askId] ?? {}), improving: false } } }));
+    aiDrafts.improve(askId, sent).then(
+      (text) =>
+        land((d) => {
+          const now = isDraft ? (d.need ?? saved) : (d.text ?? "");
+          if (now !== sent) return {};
+          if (isDraft && text.length > 2000) return { problem: T.aiFailed };
+          return isDraft ? { need: text, ai: "improved" } : { text, key: null, ai: "improved" };
+        }),
+      (error: unknown) => land(() => ({ problem: draftProblem(error) }))
+    );
+  }
 
   /** Saves any edited text first, so the window writes the words on screen. A person still presses Send there. */
   async function openSend(ids: string[]) {
@@ -288,7 +316,7 @@ export function RequestsPage(props: RequestsPageProps) {
     setWarning(sendWarning(outcome));
     for (const id of ids) {
       const own = reminderOf(id);
-      patch(id, { need: undefined, reminder: undefined });
+      patch(id, { need: undefined, reminder: undefined, ai: undefined });
       if (own !== days) await server.setReminder(engagementId, id, own).catch((error: unknown) => patch(id, { problem: said(error) }));
     }
     changed();
@@ -305,7 +333,7 @@ export function RequestsPage(props: RequestsPageProps) {
     const post = () => postReply(engagementId, askId, text, files, key);
     // A follow-up takes no files.
     const chaser = Boolean(list?.items.find((i) => i.id === askId)?.followUpDue) && !files.length;
-    const done: Draft = { text: "", files: [], key: null, chased: undefined };
+    const done: Draft = { text: "", files: [], key: null, chased: undefined, ai: undefined };
     const earlier = d.chased && d.chased.text === text && !files.length ? d.chased : null;
     const attempt = earlier ?? { text, at: Date.now(), known: (threadReads[askId]?.data?.replies ?? []).map((r) => r.id) };
     // Is it in the conversation already, from a press whose answer never came? (Five minutes for the two clocks.)
@@ -347,14 +375,14 @@ export function RequestsPage(props: RequestsPageProps) {
   }
 
   async function conclude(askId: string, answers: ConcludeBody) {
-    const done = { outcome: undefined, corrected: undefined, material: undefined, why: undefined, problem: null };
+    const done = { outcome: undefined, corrected: undefined, material: undefined, why: undefined, whyByAi: undefined, problem: null };
     const ok = await act(askId, "close", "closeProblem", () => server.conclude(engagementId, askId, answers), done, (e) => requestActionMessage(e, "resolve"));
     if (ok) flash(T.statusChanged);
   }
 
   async function withdraw(askId: string, reason: string) {
     // What was typed and not sent stays: the card shows it until the person lets it go.
-    const done = { reason: undefined, why: undefined };
+    const done = { reason: undefined, why: undefined, whyByAi: undefined };
     if (await act(askId, "withdraw", "problem", () => store.withdrawAsk(askId, reason), done, problemText)) flash(T.withdrawn);
   }
 
@@ -576,6 +604,8 @@ export function RequestsPage(props: RequestsPageProps) {
               changed();
             }}
             onFileProblem={setFileProblem}
+            drafts={aiDrafts}
+            onImprove={(text) => improve(item.id, text)}
           />
         ) : null}
       </div>

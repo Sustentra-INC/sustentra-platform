@@ -9,10 +9,11 @@ export function answersOf(draft: Draft): ConcludeBody | null {
   const { outcome, corrected, material } = draft;
   const reason = draft.why?.trim();
   if (!outcome || !reason) return null;
-  if (outcome === "no_issue" || outcome === "no_evidence") return { outcome, reason };
+  const said = draft.whyByAi ? { reason, reasonDraftedByAi: true } : { reason };
+  if (outcome === "no_issue" || outcome === "no_evidence") return { outcome, ...said };
   if (corrected === undefined) return null;
-  if (outcome === "nonconformity" || corrected) return { outcome, corrected, reason };
-  return material === undefined ? null : { outcome, corrected, material, reason };
+  if (outcome === "nonconformity" || corrected) return { outcome, corrected, ...said };
+  return material === undefined ? null : { outcome, corrected, material, ...said };
 }
 
 /** The sheet's result, two words at most, as the answers stand; null while a question is open. */
@@ -65,14 +66,19 @@ export function ConclusionCard({
   draft,
   onDraft,
   onClose,
+  suggestion,
 }: {
   askId: string;
   draft: Draft;
   onDraft: (patch: Draft) => void;
   onClose: (answers: ConcludeBody) => void;
+  /** Sustentra's AI's reason as grey text; Tab turns it into typed text. */
+  suggestion?: string;
 }) {
   const answers = answersOf(draft);
   const result = resultOf(draft);
+  const grey = !draft.why && !draft.busy ? suggestion : undefined;
+  const hintId = `why-hint-${askId}`;
   const asks = draft.outcome === "misstatement" || draft.outcome === "nonconformity";
   return (
     <section className="s1-rq-card" aria-label={T.conclusionTitle}>
@@ -92,8 +98,22 @@ export function ConclusionCard({
       ) : null}
       <label className="s1-rq-box">
         <span className="s1-field-label">{T.why}</span>
-        <textarea className="s1-textarea" rows={3} maxLength={2000} value={draft.why ?? ""} onChange={(e) => onDraft({ why: e.target.value })} />
+        <textarea className="s1-textarea" rows={3} maxLength={2000} value={draft.why ?? ""}
+          placeholder={grey}
+          aria-describedby={grey ? hintId : undefined}
+          onChange={(e) => onDraft({ why: e.target.value, ...(e.target.value ? {} : { whyByAi: false }) })}
+          onKeyDown={(e) => {
+            if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !grey) return;
+            e.preventDefault();
+            onDraft({ why: grey, whyByAi: true });
+          }}
+        />
       </label>
+      {grey ? (
+        <span id={hintId} className="s1-sr-only">
+          {T.inquiry.tabHint}
+        </span>
+      ) : null}
       {result ? <p className="s1-rq-wait">{T.result(result)}</p> : null}
       {draft.closeProblem ? (
         <p className="s1-field-error" role="alert">

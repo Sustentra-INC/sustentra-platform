@@ -85,6 +85,8 @@ export function MessageBox({
   onReminder,
   onSave,
   onSend,
+  onImprove,
+  suggestion,
 }: {
   askId: string;
   mode: "draft" | "reply" | "chase";
@@ -97,8 +99,9 @@ export function MessageBox({
   /** A draft's "Save" of the edited text. */
   onSave: () => void;
   onSend: () => void;
-  /** Piece 9 (Sustentra's AI): "Improve draft" and the chaser as grey text. Nothing is drawn for them yet. */
-  onImprove?: (text: string) => Promise<string>;
+  /** "Improve draft"; absent while Sustentra's AI is not there to ask. */
+  onImprove?: (text: string) => void;
+  /** The chaser as grey text; Tab turns it into typed text. Never shown over typed words. */
   suggestion?: string;
 }) {
   const isDraft = mode === "draft";
@@ -109,6 +112,8 @@ export function MessageBox({
   const changed = isDraft && draft.need !== undefined && draft.need.trim() !== savedText;
   const empty = !text.trim() && (isDraft || files.length === 0);
   const labelId = `reminder-${askId}`;
+  const hintId = `hint-${askId}`;
+  const grey = !text && !busy ? suggestion : undefined;
   return (
     <div className="s1-rq-box">
       <label className="s1-rq-box">
@@ -119,9 +124,26 @@ export function MessageBox({
           maxLength={isDraft ? 2000 : 10000}
           value={text}
           readOnly={busy}
-          onChange={(e) => onDraft(isDraft ? { need: e.target.value, problem: null } : { text: e.target.value, key: null, problem: null, notice: null })}
+          placeholder={grey}
+          aria-describedby={grey ? hintId : undefined}
+          onChange={(e) => {
+            const cleared = e.target.value ? {} : { ai: undefined };
+            onDraft(isDraft ? { need: e.target.value, problem: null, ...cleared } : { text: e.target.value, key: null, problem: null, notice: null, ...cleared });
+          }}
+          onKeyDown={(e) => {
+            // Tab turns the grey text into typed text; the next Tab moves on as usual.
+            if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !grey) return;
+            e.preventDefault();
+            onDraft({ text: grey, key: null, problem: null, ai: "drafted" });
+          }}
         />
       </label>
+      {grey ? (
+        <span id={hintId} className="s1-sr-only">
+          {T.inquiry.tabHint}
+        </span>
+      ) : null}
+      {draft.ai && text ? <p className="s1-rq-wait">{draft.ai === "drafted" ? T.aiDrafted : T.aiImproved}</p> : null}
       {isDraft ? null : <Attach files={files} disabled={busy} onChange={(next) => onDraft({ files: next, key: null, problem: null })} />}
       {draft.problem ? (
         <p className="s1-field-error" role="alert">
@@ -129,6 +151,16 @@ export function MessageBox({
         </p>
       ) : null}
       <div className="s1-rq-box-bar">
+        {onImprove ? (
+          <button
+            className="s1-button"
+            type="button"
+            disabled={busy || Boolean(draft.improving) || !text.trim() || text.length > 4000}
+            onClick={() => onImprove(text)}
+          >
+            {T.improve}
+          </button>
+        ) : null}
         <div className="s1-rq-box-end">
           <span id={labelId} className="s1-field-label">
             {T.reminder}

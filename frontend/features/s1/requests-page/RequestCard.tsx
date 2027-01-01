@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ActionMenu, type ActionMenuEntry } from "../components/ActionMenu";
 import { IconActivity, IconTrash } from "../components/icons";
@@ -13,7 +13,7 @@ import { readablePeriod } from "../utils/formatPeriod";
 import type { FiledAnswer } from "../api/requestThreads";
 import type { ConcludeBody, ListItem, ReminderDays } from "./api";
 import { ClosedRecord } from "./ClosedRecord";
-import { ConclusionCard } from "./ConclusionCard";
+import { ConclusionCard, resultOf } from "./ConclusionCard";
 import { Conversation, messagesOf } from "./Conversation";
 import { useReplyFiles } from "./FileActions";
 import { messageTime, shortDay } from "./format";
@@ -22,6 +22,7 @@ import { StatusMark } from "./marks";
 import type { Draft } from "./pageState";
 import { Stranded } from "./Stranded";
 import { T } from "./text";
+import type { Drafts } from "./useDrafts";
 
 export interface CardProps {
   engagement: EngagementConfig;
@@ -50,6 +51,8 @@ export interface CardProps {
   onRecordFile: (fileId: string, action: FileAction, answer: { fileName: string; documentId: string }) => void;
   onFiled: (file: ThreadFile, answer: FiledAnswer, line: string) => void | Promise<void>;
   onFileProblem: (text: string) => void;
+  drafts: Drafts;
+  onImprove: (text: string) => void;
 }
 
 /** The open request: its fields, conversation, message box, and the conclusion card or closed record. */
@@ -85,6 +88,17 @@ export function RequestCard(props: CardProps) {
   const sent = item.status === "sent" || item.status === "pending";
   const waiting = sent && item.lastReplyKind !== "client";
   const mode = item.status === "draft" ? "draft" : item.lastReplyKind === "client" ? "reply" : "chase";
+
+  // Grey drafts: the chaser once a follow-up is due, the reason once a result is picked. Only into an empty box.
+  const { available, want, grey } = props.drafts;
+  const chaseKey = `${item.id}:chaser:${item.lastActivityAt}`;
+  const reasonKey = `${item.id}:reason:${item.lastActivityAt}`;
+  const wantsChaser = available && waiting && mode === "chase" && item.followUpDue && !draft.text;
+  const wantsReason = available && sent && Boolean(resultOf(draft)) && !draft.why;
+  useEffect(() => {
+    if (wantsChaser) want(item.id, "chaser", chaseKey);
+    if (wantsReason) want(item.id, "reason", reasonKey);
+  }, [wantsChaser, wantsReason, chaseKey, reasonKey, item.id, want]);
 
   const entries: ActionMenuEntry[] = [
     ...(open ? [{ label: T.withdraw, action: () => onDraft({ reason }), icon: <IconTrash size={16} />, danger: true }] : []),
@@ -238,11 +252,13 @@ export function RequestCard(props: CardProps) {
             onReminder={props.onReminder}
             onSave={props.onSaveText}
             onSend={item.status === "draft" ? props.onSend : props.onReply}
+            onImprove={available ? props.onImprove : undefined}
+            suggestion={wantsChaser ? grey(chaseKey) : undefined}
           />
         ) : null}
       </section>
 
-      {sent ? <ConclusionCard askId={item.id} draft={draft} onDraft={onDraft} onClose={props.onConclude} /> : null}
+      {sent ? <ConclusionCard askId={item.id} draft={draft} onDraft={onDraft} onClose={props.onConclude} suggestion={wantsReason ? grey(reasonKey) : undefined} /> : null}
       {open ? null : <ClosedRecord item={item} draft={draft} onReopen={props.onReopen} />}
       {files.overlays}
     </div>
