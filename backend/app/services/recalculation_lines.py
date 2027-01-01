@@ -1210,10 +1210,11 @@ class _Builder:
         if not new:
             # nothing decided since: what is said of the line's decisions stays; only its figures follow the parts
             # A heat content saved before parts were named stays used for whatever joins the line: nothing saved moves.
-            # Not one undone since, nor where the company's own method moves the line: there Step 3 shows the parts.
-            theirs = method_source.company_method_of_line(out.get("key"), self.inputs.company_methods)
-            saved = any(parts.is_heat_stream(k) and (r.get("decision") or {}).get("status") in ("accepted", "edited")
-                        for k, r in before.items()) and all(theirs.equation(g) == "eq_1" for g in ("CO2", "CH4", "N2O"))
+            # Not one undone since, nor where the company's accepted heat content moves the line: Step 3 shows the parts.
+            theirs = method_source.company_method_of_line(out.get("key"), self.inputs.company_methods).heat
+            saved = not (theirs is not None and theirs.accepted) and any(
+                parts.is_heat_stream(k) and (r.get("decision") or {}).get("status") in ("accepted", "edited")
+                for k, r in before.items())
             if saved or not self._differs(out, worked):
                 return
             self._add_parts(family, out, bucket, subs, worked, [dict(e) for e in said["applied"]])
@@ -1236,8 +1237,12 @@ class _Builder:
         if results is None or results.get("total_co2e_t") is None:
             return False
         shown: list[tuple[Mapping[str, float], float]] = []
-        for _, line, decided in worked:
+        counted = {tuple(s) for s, mass, _ in self.parts.get(id(out), []) if any(mass.values())}
+        for sub, line, decided in worked:
             found = line.get("results") or {}
+            mine = decided.figures.mass_t if decided.figures is not None else found.get("mass_t") or {}
+            if tuple(sub) in counted and not any(mine.values()):
+                return False  # the line counts this part and it has no figure of its own: following the parts would drop it
             if decided.figures is not None:
                 shown.append((decided.figures.mass_t, decided.figures.total_co2e_t))
             elif found.get("total_co2e_t") is not None:
