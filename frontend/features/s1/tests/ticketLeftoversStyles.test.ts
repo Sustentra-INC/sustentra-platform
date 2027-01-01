@@ -38,3 +38,13 @@ describe("PRO-52: Accept, Correct, Request and Reject share one row", () => {
     expect(rule(".s1-xr-card .s1-xr-actions .s1-button")).not.toContain("ellipsis");
   });
 });
+
+describe("the calculation panel's value box stays readable in a narrow window", () => {
+  it("keeps at least 8 characters, with the unit wrapping under the box", () => {
+    expect(rule(".s1-cp-valuefield")).toContain("flex-wrap: wrap");
+    // The later rule wins over the shared min-width: 0 above it.
+    // Basis 0: the box shares the unit's line while 8 characters fit; the inherited width: 100% would always push the unit down.
+    const floor = css.indexOf(".s1-cp-valuefield input { flex: 1 1 0; min-width: calc(8ch");
+    expect(floor).toBeGreaterThan(css.indexOf(".s1-cp-valuefield input { min-width: 0"));
+  });
+});

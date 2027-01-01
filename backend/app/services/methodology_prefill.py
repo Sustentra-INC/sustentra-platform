@@ -1489,6 +1489,10 @@ def _in_summary_block(canonical_type_id: str, placements: Any) -> bool:
     summary document moved out is no longer read. Whatever the machine type."""
 
     default = cl.document_slots(canonical_type_id or None, [cl.RecordPlacement(category=None)])
+    if not cl.in_summary_block(default):  # it was on the lines its moves start from, which only its records could say
+        moves = [m for m in (placements if isinstance(placements, list) else []) if isinstance(m, dict)]
+        default = [*default, *(cl.Slot(source, {0}) for source in sorted(
+            {str(m.get("from")) for m in moves if m.get("from")} - cl.FIXED_TARGETS - {cl.ALL_PLACES}))]
     return cl.in_summary_block(cl.apply_placements(default, placements))
 
 

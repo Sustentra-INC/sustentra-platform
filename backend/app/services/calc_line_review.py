@@ -220,9 +220,9 @@ async def current(db: AsyncSession, engagement_id: uuid.UUID, line_key: str | No
     """The current event of every stream (the highest ``seq``) of the engagement, or of one line.
 
     ``company``: the company column's events (``target: "company"``, BE-11c) instead. They are never in the default
-    read, so the line decisions, the decision routes and the decisions list never see them: a company value cannot
-    change a recomputed number. ``run_recalculation`` reads them apart, for the lines' company side only
-    (``company_column.company_side``)."""
+    read, so the line decisions, the decision routes and the decisions list never see them. ``run_recalculation`` reads
+    them apart, for the lines' company side (``company_column.company_side``) and the company's method, whose accepted heat
+    content moves the recomputed line (``company_column.method``)."""
 
     where = "engagement_id = :engagement_id AND kind = :kind" + (" AND payload ->> 'line_key' = :line_key"
                                                                   if line_key is not None else "")
@@ -262,6 +262,41 @@ async def all_events(db: AsyncSession, engagement_id: uuid.UUID, line_key: str) 
         {"engagement_id": engagement_id, "kind": KIND, "line_key": line_key},
     )
     return [_row(r)["payload"] for r in rows.mappings()]
+
+
+async def company_events(db: AsyncSession, engagement_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Every event of the company column ever stored, oldest first per stream (the rows are add-only). For
+    ``company_column.method``: what a line's company values were when it was decided on."""
+
+    rows = await db.execute(
+        text(
+            """
+            SELECT kind, item_key, payload, created_by, created_at, updated_by, updated_at
+              FROM workpaper_items
+             WHERE engagement_id = :engagement_id AND kind = :kind AND payload ->> 'target' = 'company'
+             ORDER BY payload ->> 'line_key', payload ->> 'stream', (payload ->> 'seq')::int
+            """
+        ),
+        {"engagement_id": engagement_id, "kind": KIND},
+    )
+    return [_row(r)["payload"] for r in rows.mappings()]
+
+
+async def signed_since(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, str]:
+    """Since when each signed calculation line is signed, as ``{line key: stamp}``: the first signature after the last
+    cancel (a line has one signature at a time, ``signoff_service.standing``). A line whose signature was cancelled is not
+    in it."""
+
+    from backend.app.services.request_service import stamp
+
+    rows = await db.execute(
+        text("SELECT target_key, min(at) AS at FROM engagement_signoffs s "
+             "WHERE engagement_id = :engagement_id AND target_type = 'calc_line' AND action = 'signed' "
+             "AND seq_no > (SELECT coalesce(max(c.seq_no), 0) FROM engagement_signoffs c "
+             "WHERE c.engagement_id = s.engagement_id AND c.target_type = 'calc_line' AND c.target_key = s.target_key "
+             "AND c.role = s.role AND c.action = 'cancelled') GROUP BY target_key"),
+        {"engagement_id": engagement_id})
+    return {str(r["target_key"]): stamp(r["at"]) for r in rows.mappings()}
 
 
 def _name_of(by: Any) -> str:

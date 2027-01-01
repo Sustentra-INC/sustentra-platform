@@ -206,3 +206,123 @@ def test_a_locked_stationary_category_takes_no_locate_and_no_category_total(act_
         total = client.post(f"{BASE}/values/category.stationary.co2e", json={"action": "accept"})
         assert total.status_code == 409 and "category_locked" in total.text
     assert company.events == []
+
+
+# --- a workbook that is withdrawn, a duplicate or replaced (review of 13371137, 3C) -------------------------------------
+@pytest.mark.parametrize(("decisions", "why"), [
+    ({"WB-1": {"disposition": "withdrawn"}}, "withdrawn"),
+    ({"WB-1": {"relationships": [{"kind": "duplicate", "otherDocumentId": "WB-0"}]}}, "duplicate"),
+    ({"WB-2": {"relationships": [{"kind": "supersedes", "otherDocumentId": "WB-1"}]}}, "superseded"),
+])
+def test_a_workbook_set_aside_gives_nothing_more_and_what_was_accepted_stays(  # noqa: ANN001
+        act_as, company: Rows, monkeypatch: pytest.MonkeyPatch, decisions: dict[str, Any], why: str) -> None:
+    from backend.app.api import evidence_tree
+    from backend.app.services import evidence_cache
+
+    act_as("org_member", ORG_A)
+    aside: dict[str, Any] = {}
+
+    async def document_decisions(db: Any, engagement: dict[str, Any]) -> dict[str, Any]:
+        return dict(aside)
+
+    monkeypatch.setattr(evidence_tree, "document_decisions", document_decisions)
+    trace_url = f"/v1/engagements/ENG-1/recalculation/lines/{GAS_KC}/trace"
+
+    def seen(client: TestClient) -> tuple[dict[str, Any], dict[str, Any]]:
+        evidence_cache.RECALCULATION.clear()
+        trace = client.get(trace_url).json()["trace"]
+        jsonschema.validate(trace, SCHEMA)
+        return trace, {v["id"]: v for v in trace["company_values"]}
+
+    with TestClient(app) as client:
+        client.post(f"{BASE}/locate", json={"document_id": "WB-1"})
+        client.post(f"{BASE}/values/activity.total", json={"line_key": GAS_KC, "action": "accept"})
+        before, values = seen(client)
+        assert values["total"]["status"] == "suggested" and before["result"]["company"] == pytest.approx(53.2)
+        assert "set_aside" not in values["activity.total"]["source"]
+        aside.update(decisions)
+        after, values = seen(client)
+        assert values["total"]["status"] == "not_searched" and "suggestion" not in values["total"]
+        assert values["gwp.CH4"]["status"] == "not_searched"  # the engagement-wide ones too
+        assert after["result"]["company"] is None
+        kept = values["activity.total"]
+        assert (kept["status"], kept["value"]) == ("accepted", 1000.0)
+        assert (kept["source"]["set_aside"], kept["source"]["file_name"]) == (why, "company.xlsx")
+        line = next(ln for ln in client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
+                    if ln["key"] == GAS_KC)
+        assert line["company_source"] == "workbook"
+        everywhere = client.get(BASE).json()["lines"][GAS_KC]
+        assert next(v for v in everywhere if v["id"] == "total")["status"] == "not_searched"
+        # nothing more is taken from it; what stands can still be taken back or typed over
+        assert client.post(f"{BASE}/locate", json={"document_id": "WB-1"}).status_code == 409
+        assert client.post(f"{BASE}/values/total", json={"line_key": GAS_KC, "action": "accept"}).status_code == 409
+        linked = {"line_key": GAS_KC, "action": "edit", "value": 53.2, "document_id": "WB-1", "sheet": "Calc", "cell": "E2"}
+        assert client.post(f"{BASE}/values/total", json=linked).status_code == 409
+        typed = client.post(f"{BASE}/values/total", json={"line_key": GAS_KC, "action": "edit", "value": 50, "unit": "t CO2e"})
+        assert typed.status_code == 200, typed.text
+        assert seen(client)[1]["total"]["value"] == 50
+        aside.clear()  # restored: it counts again
+        assert "set_aside" not in seen(client)[1]["activity.total"]["source"]
+
+
+@pytest.mark.parametrize("printed, unit", [(91000, "Btu/gal"), (0.18, "MMBtu/gal")])
+def test_accepting_the_workbooks_heat_content_moves_the_line_and_nothing_else_does(  # noqa: ANN001
+        act_as, company: Rows, wired: FakeStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, printed: float,  # noqa: F811
+        unit: str) -> None:
+    """Review of 13371137, 1B and 3B, through the routes: propane, 385 gal."""
+
+    from backend.app.api import evidence_tree
+    from backend.app.services import evidence_cache
+
+    aside: dict[str, Any] = {}
+
+    async def document_decisions(db: Any, engagement: dict[str, Any]) -> dict[str, Any]:
+        return dict(aside)
+
+    monkeypatch.setattr(evidence_tree, "document_decisions", document_decisions)
+    key = "s1:stationary:propane:fac-kc01"
+    wired.add_document("P1", "CT-S1-FUELQTY", [{
+        **_gas(385, fuel="propane", start="2025-01-01", end="2025-01-31"), "activity_quantity": (385, "gal"),
+        "activity_unit": ("gal", None)}], org_id=str(ORG_A))
+    book = Workbook()
+    for row in (["Site", "Fuel", "Annual quantity", "Unit", f"Heat content ({unit})", "CO2 EF (kg/MMBtu)",
+                 "CH4 EF (kg/MMBtu)", "N2O EF (kg/MMBtu)"],
+                ["Kansas City Plant", "Propane", 385, "gal", printed, 62.87, 0.003, 0.0006]):
+        book.active.append(row)
+    book.save(tmp_path / "company.xlsx")
+    act_as("org_member", ORG_A)
+
+    def line(client: TestClient) -> dict[str, Any]:
+        evidence_cache.RECALCULATION.clear()
+        lines = client.get("/v1/engagements/ENG-1/recalculation").json()["calculation_lines"]
+        return next(ln for ln in lines if ln["key"] == key)["results"]
+
+    def trace(client: TestClient) -> dict[str, Any]:
+        found = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()["trace"]
+        jsonschema.validate(found, SCHEMA)
+        return found
+
+    def move(client: TestClient, action: str, **more: Any) -> None:
+        done = client.post(f"{BASE}/values/hhv.1", json={"line_key": key, "action": action, **more})
+        assert done.status_code == 200, done.text
+
+    with TestClient(app) as client:
+        plain = line(client)
+        assert client.post(f"{BASE}/locate", json={"document_id": "WB-1"}).status_code == 200
+        assert line(client) == plain  # read, not accepted: nothing moves, the typo's 0.18 included
+        offered = {c["id"]: c for c in trace(client)["choices"]}["equation:CO2"]
+        assert (offered["chosen"], offered["company"], offered["company_awaits"]) == ("eq_1", "eq_2", "hhv.1")
+        value = next(v for v in trace(client)["company_values"] if v["id"] == "hhv.1")["suggestion"]
+        assert (value["value"], value["unit"]) == (printed, unit)
+        move(client, "accept")
+        mmbtu = 0.091 if unit == "Btu/gal" else 0.18
+        assert line(client)["mass_t"]["CO2"] == pytest.approx(385 * mmbtu * 62.87 / 1e3, rel=1e-12)
+        taken = {c["id"]: c for c in trace(client)["choices"]}["equation:CO2"]
+        assert (taken["chosen"], taken["chosen_by"]) == ("eq_2", "company") and "company_awaits" not in taken
+        aside["WB-1"] = {"disposition": "withdrawn"}
+        assert line(client) == plain  # its workbook was withdrawn
+        aside.clear()
+        move(client, "revert")
+        assert line(client) == plain
+        move(client, "reject", reason="Not the plant's")
+        assert line(client) == plain and "company_awaits" not in {c["id"]: c for c in trace(client)["choices"]}["equation:CO2"]

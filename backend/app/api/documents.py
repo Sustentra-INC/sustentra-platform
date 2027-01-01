@@ -43,6 +43,7 @@ from backend.app.services.uploader_names import with_uploader_names
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.printed_values import with_printed_units
 from backend.app.services.read_trail import without_read_trail
+from backend.app.services.ai_extraction import without_same_fuel_disagreements
 from backend.app.services.reviewed_evidence import (
     READ_AT,
     mark_reread_items,
@@ -581,7 +582,8 @@ def extraction_result_view(results: list[dict], reviews: list[dict]) -> dict:
         "status": latest.get("status"),
         "candidate_count": latest.get("candidate_count", 0),
         # each item names the read it is from, and the page sends it back with a decision on it (PRO-135)
-        "items": with_printed_units([{**i, READ_AT: latest.get("created_at")} for i in without_read_trail(items)]),
+        "items": with_printed_units([{**i, READ_AT: latest.get("created_at")}
+                                     for i in without_same_fuel_disagreements(without_read_trail(items))]),
         "created_at": latest.get("created_at"),
         # Claude's facility suggestion for a bill that names none (a suggestion, not a placement); absent otherwise
         # the model id stays in the stored record; no customer sees it

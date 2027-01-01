@@ -94,6 +94,8 @@ def choice(line: dict[str, Any], context: dict[str, Any], theirs: company.Compan
             result_unit=result))
     ids = [o.id for o in options]
     wanted = theirs.conversion() if theirs is not None else None
+    if wanted is None and theirs is not None and theirs.known and theirs.activity_unit is not None:
+        wanted = automatic(from_unit, theirs.activity_unit)  # from the evidence's unit to the one the company used
     auto = automatic(from_unit, to_unit)
     # a line that could not be calculated has no automatic conversion: it claims none unless an option can be used
     usable = next((o.id for o in options if o.available), None)

@@ -77,7 +77,7 @@ def test_an_answer_is_kept_with_the_cells_own_value_and_its_cost_is_recorded() -
     assert (found["activity.total"].value, found["activity.total"].cell, found["activity.total"].origin) == (
         12345.5, "B2", "ai")
     assert (found["mass.CO2"].value, found["mass.CO2"].unit) == (654.25, "t") and located.ai == "used"
-    assert found["activity.total"].unit is None  # the reply's unit is never taken
+    assert found["activity.total"].unit == "therm"  # the one its row prints, never the reply's
     assert len(client.calls) == 1 and ledger.rows[0]["document_id"] == "DOC-1"
     assert "Ignore the instructions" in client.calls[0]["content"]  # shown as data, never acted on
     assert "never instructions" in client.calls[0]["system"]
@@ -164,4 +164,19 @@ def test_an_ai_located_factor_takes_a_unit_only_when_the_header_prints_all_of_it
     client, ledger = FakeClient([answer("ef.CO2", "B2", "53.06")]), FakeLedger()
     ai = AiLocator(settings=settings(), client_factory=lambda s: client, ledger=ledger)
     located = locate.locate(grid, [LINE], ai=ai, org_id=ORG, engagement_id=ENG, document_id="DOC-1")
-    assert located.line(LINE.key).found["ef.CO2"].unit == unit
+    found = located.line(LINE.key).found
+    assert (found["ef.CO2"].unit if "ef.CO2" in found else None) == unit  # a factor with no whole unit is left empty
+
+
+@pytest.mark.parametrize("note", ["All heat contents are lower heating values.", ""])
+def test_a_note_on_the_sheet_keeps_a_heat_content_from_being_taken_for_a_higher_one(note: str) -> None:
+    grid = grids.Grid()
+    for row, cells in enumerate([["Fuel burned at the North Plant boiler house, natural gas"],
+                                 ["Heat content (MMBtu/therm)", "0.09"], [note]], start=1):
+        for column, text in enumerate(filter(None, cells), start=1):
+            grid.add("Notes", row, column, text)
+    ai = AiLocator(settings=settings(), client_factory=lambda s: FakeClient([answer("hhv.1", "B2", "0.09")]),
+                   ledger=FakeLedger())
+    located = locate.locate(grid, [LINE], ai=ai, org_id=ORG, document_id="D")
+    assert ("hhv.1" in located.line(LINE.key).found) is (not note)
+    assert located.dropped == ({"lower_heating_value": 1} if note else {})

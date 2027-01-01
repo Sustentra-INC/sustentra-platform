@@ -42,6 +42,7 @@ export interface SupportingScheduleProps {
   revision?: number;
   /** Opens a document in the document view, at one value when given. */
   onOpenDocument: (documentId: string, valueId?: string) => void;
+  onDocumentOrder?: (documents: { documentId: string }[]) => void;
   /** Goes to the line's calculation. Today that is Verification results; it will focus the line. */
   onOpenCalculationLine: (lineKey: string) => void;
   /** Gives the app a chance to handle an ended session; true when it did. */
@@ -59,7 +60,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   biogenic: "Biogenic CO₂",
 };
 
-export function SupportingSchedule({ engagementId, engagement, onSaveAsk, serverRecordsActor = false, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, readings, revision, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
+export function SupportingSchedule({ engagementId, engagement, onSaveAsk, serverRecordsActor = false, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, readings, revision, onOpenDocument, onDocumentOrder, onOpenCalculationLine, onError }: SupportingScheduleProps) {
   const [asking, setAsking] = useState<AddToRequestsTarget | null>(null);
   const askingOpen = useStillOpen(asking);
   const { show: flash, toast } = useToast();
@@ -209,7 +210,7 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
           {quantityNote ? <p className="s1-sch-vals__note">{quantityNote}</p> : null}
         </div>
         {rows.length ? (
-          <AcceptedValuesTable rows={rows} onOpenDocument={onOpenDocument} />
+          <AcceptedValuesTable rows={rows} onOpenDocument={onOpenDocument} onDocumentOrder={onDocumentOrder} />
         ) : (
           <p className="s1-sch-vals__empty">No accepted values on this line yet.</p>
         )}
