@@ -268,21 +268,28 @@ def resolve(
     ask: Mapping[str, Any], link: str | None, note: str | None, actor: Actor, at: datetime
 ) -> dict[str, Any]:
     _check(ask, "resolve")
-    return _appended(
+    resolved = _appended(
         ask,
         _event("resolved", actor, at),
         state=RESOLVED,
         resolution={"at": stamp(at), "by": actor.name, "link": link, "note": note},
     )
+    resolved.pop("conclusion", None)  # only ``request_conclusion.conclude`` puts one on this closing
+    return resolved
 
 
 def reopen(ask: Mapping[str, Any], actor: Actor, at: datetime) -> dict[str, Any]:
     """A resolved request goes back to ``requested``. Its status is not stored: ``derive_status`` shows
     ``awaiting_review`` when the client wrote last, else ``awaiting_client``. The resolution is cleared; the history
-    keeps the ``resolved`` event."""
+    keeps the ``resolved`` event. A conclusion leaves the request and is kept on the ``reopened`` event."""
 
     _check(ask, "reopen")
-    return _appended(ask, _event("reopened", actor, at), state=REQUESTED, resolution=None)
+    event = _event("reopened", actor, at)
+    if ask.get("conclusion") is not None:
+        event["conclusion"] = copy.deepcopy(ask["conclusion"])
+    reopened = _appended(ask, event, state=REQUESTED, resolution=None)
+    reopened.pop("conclusion", None)
+    return reopened
 
 
 def withdraw(ask: Mapping[str, Any], reason: str, actor: Actor, at: datetime) -> dict[str, Any]:

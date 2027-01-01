@@ -106,6 +106,18 @@ No migration, no new route. **No recomputed figure, line total, category or roll
 - `difference` / `differs` are on a block's result only, in the recomputed unit; a term no longer carries one on a stationary line.
 - The activity typed in Setup shows in Step 1, as before, and in no other box unless the workbook states values too.
 
+## Requests: flat list, reminder and conclusion (Requests sheet 29 Dec, piece 2)
+
+No migration. No figure moves. No email. Old requests are not rewritten and the old screen works as before. See `requests.md`.
+
+- New `GET .../requests/list`: every request with its status (`draft`, `sent`, `pending`, `closed`, `withdrawn`), its tab (`review`, `awaiting`, `closed`), category, From, follow-up date and conclusion, and the three tab counts.
+- New `PUT .../requests/{id}/reminder` (`days`: 1, 3, 7 or null). `POST .../requests/send` takes `reminderDays`, **3 when left out**, so requests sent from the old screen get a 3-day reminder too.
+- New `POST .../requests/{id}/conclude`: the server works out one of the seven results; a reason is required; a draft cannot be closed.
+- `reopen` moves a conclusion onto its history event.
+- `source.origin: "inquiry"` is accepted; request ids starting `ASK-INQ-` are refused from a browser.
+- `GET .../requests/list` takes `tz` (the viewer's IANA zone, UTC when missing or unknown): follow-up dates are that person's days.
+- `reminder` days must be whole numbers. A conclusion reason with nothing visible is empty. Text that cannot be stored (half an emoji, a NUL) on `/conclude` and `/resolve` is `422`, no longer `500`.
+
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 
 No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.
