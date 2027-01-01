@@ -165,12 +165,22 @@ class NormalizedQuantity:
 
 # A UK (imperial) gallon is 1.2 US gallons. It is no unit we hold: never read as "gal", so no figure is calculated.
 _IMPERIAL_GALLON_RE = re.compile(
-    r"(?<![A-Za-z])(?:(?:imperial|imp\.?|u\.?k\.?|british)[\s-]*gal(?:lon)?s?(?![A-Za-z])"
-    r"|gal(?:lon)?s?\.?\s*(?:[\(\[,]\s*)?(?:imperial|imp\.?|u\.?k\.?|british)(?![A-Za-z]))", re.IGNORECASE)
+    r"(?<![A-Za-z])(?:(?:imperial|imp\.?|u\.?k\.?|british(?!\s+columbia))[\s-]*gal(?:lon)?s?(?![A-Za-z])"
+    r"|gal(?:lon)?s?\.?\s*(?:[\(\[,]\s*)?(?:imperial|imp\.?|u\.?k\.?|british(?!\s+columbia))(?![A-Za-z]))", re.IGNORECASE)
+
+
+_BRACKETED_FIGURE_RE = re.compile(r"\s*[\(\[][^()\[\]]*\d[^()\[\]]*[\)\]]")
+
+
+def _without_uk_equivalent(text: str) -> str:
+    """"1,000 litres (220 imperial gallons)" states litres: the bracketed UK figure only restates it."""
+
+    return _BRACKETED_FIGURE_RE.sub(
+        lambda m: "" if _IMPERIAL_GALLON_RE.search(m.group(0)) else m.group(0), text)
 
 
 def is_imperial_gallon(text: str | None) -> bool:
-    return text is not None and _IMPERIAL_GALLON_RE.search(str(text).replace("_", " ")) is not None
+    return text is not None and _IMPERIAL_GALLON_RE.search(_without_uk_equivalent(str(text).replace("_", " "))) is not None
 
 
 def canonical_unit(text: str | None, thermal: bool = False) -> str | None:
@@ -179,7 +189,7 @@ def canonical_unit(text: str | None, thermal: bool = False) -> str | None:
 
     if text is None or is_imperial_gallon(text):
         return None
-    key = " ".join(str(text).strip().rstrip(".").replace("(", " ").replace(")", " ").split()).lower()
+    key = " ".join(_without_uk_equivalent(str(text)).strip().rstrip(".").replace("(", " ").replace(")", " ").split()).lower()
     return _ALIASES.get(key) or (_THERMAL_ALIASES.get(key) if thermal else None)
 
 
@@ -188,6 +198,7 @@ def find_unit(text: str | None, thermal: bool = False) -> str | None:
 
     if not text or is_imperial_gallon(text):
         return None
+    text = _without_uk_equivalent(text)
     whole = canonical_unit(text, thermal)
     if whole is not None:
         return whole

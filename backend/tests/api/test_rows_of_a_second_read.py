@@ -125,12 +125,5 @@ def test_a_total_accepted_before_the_reread_keeps_its_figure(page: MemoryDriver,
     assert shown["other_records"] == sorted({i["record_index"] for i in _added(items)})
 
 
-def test_the_notes_say_when_the_file_is_too_long_for_a_second_reading(tmp_path: Path,
-                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    path = tmp_path / "usage.csv"
-    path.write_text(LAST_YEAR)
-    parsed = ParserService().parse_document(path, document_id=DOC, processing_run_id="R")
-    monkeypatch.setattr(gas, "SECOND_READ_MAX_ROWS", 0)
-    outcome = gas.StationaryCombustionExtractor().extract(
-        parsed, ExtractionTargetService().get_targets_for_canonical_type(gas.CANONICAL_TYPE_ID), EVIDENCE)
-    assert "rows after a blank one may not have been read" in " ".join(outcome.notes)
+def test_a_file_too_long_for_a_second_reading_keeps_the_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not _added(_first_only(tmp_path, LAST_YEAR, monkeypatch))

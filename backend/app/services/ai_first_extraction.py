@@ -918,7 +918,7 @@ _CYLINDERS_AFTER_RE = re.compile(
 _CYLINDERS_BEFORE_RE = re.compile(r"\b(?:cylinders?|bottles?)(?: delivered| exchanged| count| qty)?\s*[:=#]?\s*$", re.I)
 _GROSS_OR_DRY_BEFORE_RE = re.compile(
     r"\b(?:gross|dry)(?: basis| weight| wt\.?| tons| lbs)?\s*(?:\([a-z]+\))?\s*[:=]?\s*$", re.I)
-_GROSS_OR_DRY_AFTER_RE = re.compile(r"\s*(?:tons?|tonnes?|lbs?|kg)?\s*\(?(?:gross|dry)\b", re.I)
+_GROSS_OR_DRY_AFTER_RE = re.compile(r"\s*(?:tons?|tonnes?|lbs?|kg)?\s*\(?(?:gross|dry)\b(?![\s:=]*\d)", re.I)
 _FIRST_GROUP_BEFORE_RE = re.compile(
     r"(?:^|[:$(|]|\b(?:billed|used|usage|consumption|delivered|quantity|total|volume)\b)\s*\d{1,3}[ \u00a0\u202f]$", re.I)
 _MASS_UNITS = frozenset({"short_ton", "metric_ton", "lb", "kg"})
@@ -944,6 +944,11 @@ def _is_never_a_quantity(raw: str, unit: str, line: DocumentLine, all_lines: Seq
         for found in re.finditer(rf"(?<![\d.,]){re.escape(raw)}(?![\d]|[.,]\d)", cell):
             before, after = cell[:found.start()], cell[found.end():]
             name = header[index].strip(" :#") if header else ""
+            # a column that itself names a fuel quantity wins over any word in a neighbouring cell
+            if (name and fuel_units.find_unit(name) is not None and not _counts_cylinders(name)
+                    and re.search(r"\b(?:gross|tare|dry)\b", name) is None):
+                places.append(False)
+                continue
             with_unit = _UNIT_AFTER_RE.match(after) is not None
             places.append(
                 (not with_unit and _WHOSE_BEFORE_RE.search(before) is not None)
