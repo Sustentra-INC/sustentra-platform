@@ -1449,6 +1449,14 @@ _LABELLED_SPACED_FIGURE_RE = re.compile(
     r"[A-Za-z)]\s*:\s*(?P<figure>[1-9]\d{0,2}(?: \d{3})+)\s*(?P<unit>therms?|ccf|mcf|mmbtu|dth)\b", re.I)
 
 
+def _speaks_of_metric_tons(text: str) -> bool:
+    return re.search(r"\bmetric\b|\btonnes?\b|\(mt\)", text) is not None and re.search(r"co2|emission", text) is None
+
+
+def _names_renewable_gas(text: str) -> bool:
+    return _RENEWABLE_GAS_RE.search(text) is not None
+
+
 def slash_dates_are_day_first(texts: Sequence[str]) -> bool:
     """True when some dd/mm date has dd > 12 and no mm/dd date has dd > 12."""
 
@@ -5048,8 +5056,7 @@ class StationaryCombustionExtractor:
                     if (self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID  # fleet statements and thermal bills drop non-fuel lines
                             or _norm(header_cells[columns["product"]].text).strip(" :#") not in _FUEL_PRODUCT_HEADERS):
                         if not (_THE_GAS_ITSELF_RE.search(_norm(product_cell.text))
-                                and any(_RENEWABLE_GAS_RE.search(_norm(c.text)) for r in rows[header_row.index + 1:]
-                                        for c in r.cells)):
+                                and self._somewhere(rows, _names_renewable_gas)):
                             continue  # non-fuel line item
                         # "Gas commodity" beside a renewable gas line is that much gas too: kept, with no fuel of its own
                         unnamed_gas = True
@@ -6844,6 +6851,15 @@ class StationaryCombustionExtractor:
         values["activity_unit"] = (unit_loc, unit_text, normalized)
         return values
 
+    def _somewhere(self, rows: Sequence[Row], says: Callable[[str], bool]) -> bool:
+        """Whether any visible cell ``says`` it: looked up once for each document, not again for every record."""
+
+        found = self.__dict__.setdefault("_said_somewhere", {})
+        seen = found.get(says)
+        if seen is None or seen[0] is not rows:
+            seen = found[says] = (rows, any(says(_norm(c.text)) for r in rows if not r.hidden for c in r.cells))
+        return seen[1]
+
     def _ton_may_be_metric(self, unit_text: str, rows: Sequence[Row]) -> bool:
         """Whether a unit read as short tons only by a bare "ton" could be the metric tons the document speaks of."""
 
@@ -6852,8 +6868,7 @@ class StationaryCombustionExtractor:
             return False
         if (self._canonical_unit(low) or "short_ton") != "short_ton" or not re.search(r"\bton(?:s)?\b", low):
             return False
-        return any(re.search(r"\bmetric\b|\btonnes?\b|\(mt\)", t) and not re.search(r"co2|emission", t)
-                   for r in rows if not r.hidden for c in r.cells for t in [_norm(c.text)])
+        return self._somewhere(rows, _speaks_of_metric_tons)
 
     @staticmethod
     def _date_value(located: Located | None, *, first: bool, inherited: bool) -> tuple[Located, str] | None:
