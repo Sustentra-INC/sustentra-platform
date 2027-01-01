@@ -347,7 +347,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
   const lineMap = useMemo(() => new Map((tree?.lines ?? []).map((l) => [l.key, l])), [tree]);
   const filtered = facilityId !== null;
-  // The labels the server already sends, for the full "Also in" path.
   if (problem) {
     return (
         <div className="s1-system-banner" role="alert">
@@ -499,8 +498,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // The document opens for the calculation line its row sits on.
     const open = () => props.onOpenExtraction(doc.document_id, lineMap.has(from) ? from : undefined);
     const period = doc.period_start && doc.period_end ? formatPeriod(doc.period_start, doc.period_end) : null;
-    // Where the server has not placed the document, the reviewer's own choice replaces the names its rows print.
-    const facility = doc.facility_id ? doc.facility_name : (props.docDetails?.chosenFacility(doc.document_id) ?? doc.facility_name);
+    // The chip is this row's own; the reviewer's choice for the whole document stands in only where the row names none.
+    const facility = doc.facility_name ?? props.docDetails?.chosenFacility(doc.document_id);
     // This session's own state wins; else what the server kept (so a reload still shows it, and the way to try again).
     const local = props.rereads?.[doc.document_id];
     const kept = doc.reread;
@@ -530,7 +529,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           {arrival ? <ArrivalMeta from={arrival.fromRequest} /> : null}
           {/* Under a facility's own line the facility is already named by the line. */}
           {facility && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
-            <span className="s1-chip">{facility}</span>
+            <span className="s1-chip" title={facility}>{facility}</span>
           ) : null}
           {doc.facility_suggestion ? (
             <AiFacilityNote

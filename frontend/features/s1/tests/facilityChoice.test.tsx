@@ -18,7 +18,7 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import type { EvidenceItem } from "../types";
 import { applyDocumentView } from "../utils/documentView";
-import { choose, optionsOf } from "./dropdown";
+import { choose, optionsOf, valueOf } from "./dropdown";
 
 const ENG = "eng-1";
 const LONG = "Ridgeback Cold Storage Annex 排放 ".repeat(6).trim();
@@ -128,14 +128,18 @@ const show = async () => {
 };
 
 describe("PRO-180: choosing a facility under a document", () => {
-  it("offers the list that waits for Accept, saves the choice, and then shows no picker", async () => {
+  it("offers the list that waits for Accept, saves the choice, and lets it be changed until the server places it", async () => {
     const doc = await show();
     const picker = await within(doc).findByLabelText("Set facility");
     expect(optionsOf(picker).map((o) => o.label)).toEqual(["Quarry Road Depot", LONG]);
     choose(picker, "facility-annex");
     expect(saved.mock.lastCall?.[0][0]).toMatchObject({ facilityId: "facility-annex", facilityName: LONG, facilityState: "resolved" });
-    expect(within(doc).queryByLabelText("Set facility")).toBeNull();
-    expect(within(doc).getByText(LONG)).toHaveClass("s1-chip");
+    // The row prints its own name; the choice shows in the picker, which stays.
+    expect(within(doc).getByText("Quarry Rd")).toHaveClass("s1-chip");
+    const again = within(doc).getByLabelText("Set facility");
+    expect(valueOf(again)).toBe("facility-annex");
+    choose(again, "facility-quarry");
+    expect(saved.mock.lastCall?.[0][0]).toMatchObject({ facilityId: "facility-quarry" });
   });
 
   it("shows no picker on a document the server already placed", async () => {

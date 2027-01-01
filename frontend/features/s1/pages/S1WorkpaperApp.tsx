@@ -2475,7 +2475,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
     const walk = () => {
-      const list = documentOrders[shownView.name] ?? [];
+      const listed = documentOrders[shownView.name] ?? [];
+      // A data point review's rows are all of its one line.
+      const list = shownView.name === "schedule" ? listed.map((d) => ({ ...d, lineKey: shownView.lineKey })) : listed;
       const to = (step: -1 | 1) => neighbourOf(list, activeView.documentId, activeView.lineKey, step);
       const open = (d: ListedDocument | null | undefined) => (d ? () => openExtraction(d.documentId, undefined, undefined, d.lineKey) : null);
       const [previous, next] = [to(-1), to(1)];

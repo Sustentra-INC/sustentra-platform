@@ -5,7 +5,7 @@ import { Check, FolderUp, X } from "lucide-react";
 import { IconUpload } from "./icons";
 import { createPortal } from "react-dom";
 import { portalRoot } from "./portalRoot";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import type { BatchView } from "../api/documentBatches";
 import type { EvidenceItem } from "../types";
@@ -130,6 +130,7 @@ export function UploadDialog({
   setupWarning?: string | null;
 }) {
   const [drag, setDrag] = useState(false);
+  const filesInput = useRef<HTMLInputElement>(null);
   const [before] = useState(() => new Set(batch.map((item) => item.documentId)));
   const added = batch.filter((item) => !before.has(item.documentId));
   const scripting = !!script && script.stage !== "done";
@@ -210,6 +211,10 @@ export function UploadDialog({
             ) : (
               <div
                 className={`s1-updlg__drop${drag ? " is-drag" : ""}`}
+                // The empty part of the box chooses files, as the whole box did; the two buttons speak for themselves.
+                onClick={(e) => {
+                  if (!(e.target as Element).closest("label, input")) filesInput.current?.click();
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDrag(true);
@@ -236,6 +241,7 @@ export function UploadDialog({
                   <label className="s1-button s1-button--pri">
                     Choose files
                     <input
+                      ref={filesInput}
                       className="s1-file-input"
                       type="file"
                       multiple
