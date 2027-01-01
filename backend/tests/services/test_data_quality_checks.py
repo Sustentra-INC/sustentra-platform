@@ -397,3 +397,12 @@ def test_a_year_of_empty_records_is_missing_every_month_and_a_zero_covers_its_mo
     empty = run_checks([replace(r, amounts=(None,)) for r in year], YEAR)
     assert len(next(f for f in empty if f["trigger"] == "missing_month")["detail"]["missing_months"]) == 12
     assert "missing_month" not in [f["trigger"] for f in run_checks([replace(r, amounts=(0.0,)) for r in year], YEAR)]
+
+
+# PRO-180: the trigger is what tells a record that crosses the edge from one wholly outside it
+def test_only_a_record_across_the_edge_gets_the_crossing_trigger() -> None:
+    dated = _dated("2024-11-05")
+    across = bill("B", "2024-12-15", "2025-01-14")
+    found = {f["record_refs"][0]["document_id"]: f["trigger"] for f in run_checks([dated, across], YEAR)
+             if f["check"] == "Q-005"}
+    assert found == {dated.document_id: "outside_period", "B": "cross_year_counted_in_full"}
