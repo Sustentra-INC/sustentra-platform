@@ -132,7 +132,7 @@ Same behavior and errors as the team's routes ([requests.md](requests.md)), allo
 
 ### POST /api/v1/portal/engagements/{engagement_id}/uploads
 
-A general upload (not tied to a request). Multipart form: `files` (1 to 10), optional `client_upload_id` (a UUID; sending the same one again is a replay: no second copy, no second event). Each file is checked first (type, size, content); then stored as a document tagged `uploaded_by_client`, queued for the normal reading, and filed in the Evidence tree's **"Uploaded by client"** folder (a Supporting documents node, `kind: "client_uploads"`, `feedsCalculation: false`). A reviewer can move a document from there onto a line.
+A general upload (not tied to a request). With `inquiry_line_id` it is tied to that Inquiry line ([inquiry.md](inquiry.md#the-clients-side); `404 line_not_found`). The client's own lines: `GET .../engagements/{engagement_id}/inquiry`, same page. Multipart form: `files` (1 to 10), optional `client_upload_id` (a UUID; sending the same one again is a replay: no second copy, no second event). Each file is checked first (type, size, content); then stored as a document tagged `uploaded_by_client`, queued for the normal reading, and filed in the Evidence tree's **"Uploaded by client"** folder (a Supporting documents node, `kind: "client_uploads"`, `feedsCalculation: false`). A reviewer can move a document from there onto a line.
 
 Response `201`:
 

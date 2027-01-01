@@ -2,8 +2,8 @@
 
 The documents an auditor asks the client for once at the start, and then tracks (sheet "Requests", Inquiry). `[merging]`
 
-- Audit team only. A client gets `404` on every route here, and the portal returns none of this.
-- **Send changes the state only. No email leaves in this version.**
+- The routes here are the audit team's: a client gets `404`. The client's side is [below](#the-clients-side).
+- **An email leaves only when a person presses Send and `REQUEST_EMAIL_FALLBACK_ENABLED` is on** (off by default). Nothing else here sends anything.
 - Coverage (what arrived, what is missing) is worked out on every read and never stored. It uses the dates **as read**, accepted or not. It feeds no total: emissions count accepted values only.
 - Read: org admin, assigned member, provider admin. Change: org admin and assigned member. Another org or engagement: `404`. Archived engagement: reads work, changes answer `409 engagement_archived`.
 
@@ -12,6 +12,7 @@ The documents an auditor asks the client for once at the start, and then tracks 
 | Route | Body | Answers |
 |---|---|---|
 | `GET` | | the page below |
+| `POST /sync` | | the page, plus `draftsMade`, `draftsRemoved` |
 | `POST /suggest` | | the page, plus `added` |
 | `POST /lines` (201) | any of the editable fields, or `{}` for an empty draft | `{line}` |
 | `PATCH /lines/{line_id}` | editable fields, optional `version`. Sent line: `due` only, until Done | `{line}` |
@@ -37,7 +38,7 @@ Editable fields: `document`, `category`, `categoryKey`, `facility`, `period`, `c
 }
 ```
 
-`notDone`: lines not yet Done, drafts included (the Inquiry count). `toCome`: sent lines not Done. `inRequests`: sent lines with a `requestId` (always 0 until the hand-over is built). `toCheck`: sent lines not Done with a file whose dates could not be read.
+`notDone`: lines not yet Done, drafts included (the Inquiry count). `toCome`: sent lines not Done. `inRequests`: sent lines with a `requestId`. `toCheck`: sent lines not Done with a file whose dates could not be read.
 
 ## A line
 
@@ -86,6 +87,29 @@ Editable fields: `document`, `category`, `categoryKey`, `facility`, `period`, `c
 {"line": { "…": "…" }, "email": {"sent": false, "result": "not_sent", "note": "No email was sent."}}
 ```
 
+Setting on: `{"sent": true, "result": "queued", "note": null}`; the email leaves after the answer and the line's `emailResult` then reads `sent` or `failed`. It is the `request_message` email with the line's `message`, subject "Your audit team has sent you a request". A contact with portal access gets a portal link; one without gets no link and Reply-To the sender. A contact whose access was removed gets no email (`not_sent`). Each counts as one message in the hourly limit shared with request emails (`429 too_many_emails`). A contact with portal access also gets an in-app notification (`inquiry_sent`), setting on or off.
+
+## The due-date hand-over
+
+`POST /sync` (call it when an auditor opens Inquiry). The reader process also runs the same function every hour, and once when it starts, on deployments where the reader is active (`S1_STORE` Postgres). For each sent line that is due (`due` <= today, **UTC**) and has a gap, one draft request `ASK-INQ-<line id>` is made, once: type `missing_document`, title `<document>, <missing>`, "Please send the <document> for <facility>, <missing>.", `source.origin: "inquiry"`, `source.inquiryLineId`, the line's contact in `client_contacts`, no assignee, raised in the name of whoever sent the line. It sends and emails nothing.
+
+- A Done line gets no draft. An unsent draft **nobody has edited** is taken back when the documents arrive (kept, in no list; `requestId` reads null), comes back if they stop covering the line, and its text follows what is still missing. An edited draft is left alone.
+- Mark complete takes back an unsent draft, edited or not.
+- A sent request is not changed by the hand-over.
+
+## The client's side
+
+`GET /v1/portal/engagements/{engagement_id}/inquiry` (client only): the sent lines **addressed to the contact this client signs in as**.
+
+```json
+{"items": [{"id": "6d1b…", "title": "Electricity bills, Alder Mill", "period": "Jan to Dec 2025", "due": "2026-01-15",
+            "missing": "Sep to Dec 2025", "files": [{"name": "Alder power.pdf", "uploadedAt": "2026-01-09T09:49:00.000Z"}]}]}
+```
+
+`files` are the ones this client uploaded on the line. `period`, `due`, `missing` may be null. Nothing else of a line is returned.
+
+Upload: `POST /v1/portal/engagements/{engagement_id}/uploads` with the form field `inquiry_line_id` (see [client-portal.md](client-portal.md)). A draft, removed, unknown or someone else's line: `404 line_not_found`, and nothing is stored. The files are filed in "Uploaded by client" as always, nothing is accepted by itself, and they count as received on that line. When the line's request has been sent, a client reply "Uploaded by client: <file names>" is added to its thread, which moves it to Review (the files stay documents; `received` on the line holds their ids).
+
 ## What counts as received
 
 Same category (`categoryKey`: one fuel, or a whole category) and facility (`Company-wide` takes any; see below). Withdrawn, duplicate and replaced documents do not count. A month covered only in part is still missing. A file in "Uploaded by client" counts where the system would file it.
@@ -94,7 +118,9 @@ Same category (`categoryKey`: one fuel, or a whole category) and facility (`Comp
 
 Unmark complete keeps who had marked the line and who took the mark off (`completion_history`, not returned).
 
-Nothing is matched automatically for the `Boundary` category, for a line with no facility or no category, or for a document that is on no line and in no category's Unassigned folder. Mark complete needs at least one received document, so such a line cannot be finished yet.
+Nothing is matched automatically for the `Boundary` category, for a line with no facility or no category, or for a document that is on no line and in no category's Unassigned folder.
+
+**A file the client uploaded on a line is that line's**, whatever it is matched to (also elsewhere by its own category). On a line with no period it makes the line Done (also a Company-wide one). On a line with a period its dates count, unless it was read as another category or another facility than the line's: then it is received and covers no month.
 
 ## Suggest
 

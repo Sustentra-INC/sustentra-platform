@@ -1,5 +1,9 @@
 # Changelog
 
+## Inquiry: client uploads on a line and the due-date hand-over, server only (31 Dec 2026)
+
+Migration `0067_inquiry_uploads` (adds one table). New: `GET /portal/engagements/{id}/inquiry`, form field `inquiry_line_id` on the portal upload, `POST /engagements/{id}/inquiry/sync` (also run hourly by the reader). Inquiry Send now emails when `REQUEST_EMAIL_FALLBACK_ENABLED` is on (`email.sent` true, `result: "queued"`); off, as before. Inquiry emails count in the hourly request-message limit. Drafts the hand-over took back are left out of the request lists and counts. See [inquiry.md](inquiry.md). No screen uses this yet; no figure moves.
+
 ## Requests: flat list, reminder and conclusion (Requests sheet 29 Dec, piece 2)
 
 No migration. No figure moves. No email. Old requests are not rewritten and the old screen works as before. See `requests.md`.
