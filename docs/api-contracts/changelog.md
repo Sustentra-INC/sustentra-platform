@@ -27,6 +27,7 @@ No migration, no new route or response field, no new wording on screen. **No num
 - A second model call reads each answer that passes those checks against the looked-up records and can only refuse it: one more call per answered question (two when the answer is retried).
 - The limit per model call is 8,000 tokens (it was 4,000).
 - A drafted request that does not pass is dropped and the answer stays. The second reading now gets, per sentence, only what the server looked up for it, and is no longer lost when under 30 seconds remain.
+- The second reading is given both counts of a narrowed set, every member with its state, and the right two files of a comparison; a `no_data` reply's draft is read too. A share of one scope said to be of the whole footprint, and a "$" on a quantity, are refused.
 - A conversion's source is labelled by its two units only.
 - File names and document text are never evidence for a figure.
 - A source's label for a document figure is the file name, without internal names or field lists.

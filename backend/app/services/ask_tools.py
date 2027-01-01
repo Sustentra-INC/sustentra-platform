@@ -573,7 +573,9 @@ async def records(ctx: Context) -> ask_facts.Records:
                 if row is not None and key == "activity_quantity":
                     number, unit = _number_of(row.get("quantity")), str(row.get("unit") or unit)
                 counted = standing == "counted" and reviewed and (page is None or row is not None)
-                values.append(ask_facts.Value(number, unit, reviewed, counted, months, site))
+                values.append(ask_facts.Value(number, unit, reviewed, counted, months, site,
+                                              key.removesuffix("_total").replace("_", " ")
+                                              if summary and key.endswith("_total") else ""))
         halted = "halted" if item.get("halted") else "partly_read" if item.get("partly_read") else (
             "not_read" if str(item.get("processing_status") or "").lower() not in {"completed", "complete", "read"}
             else "")
@@ -601,6 +603,7 @@ async def records(ctx: Context) -> ask_facts.Records:
         ("client contacts", [c.get("name") for c in settings.get("clientContacts") or [] if isinstance(c, dict)])) if v}
     for entry in _exclusions({row["item_key"]: row["payload"] for row in decided}, Collector()):
         out.exclusions[entry["ref"]] = "accepted" if entry["review_status"] == "accepted" else "waiting"
+        out.excluded[entry["ref"]] = entry["excluded"]
     gaps = []
     for check in r.get("quality_checks") or []:
         ref = f"calc:check:{safe(check.get('id'))}"

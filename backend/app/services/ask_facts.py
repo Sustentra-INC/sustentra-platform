@@ -37,6 +37,7 @@ class Value:
     counted: bool = False
     months: frozenset[str] = frozenset()  # "2025-01"
     site: str = ""
+    covers: str = ""  # what a company's stated total is of: "scope1"
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ class Records:
     line_sites: dict[str, str] = field(default_factory=dict)  # "line:KEY" -> the one facility all its bills are of
     setup: frozenset[str] = frozenset()  # casefolded: the accepted approach and GWP set, the client and its contacts
     about: dict[str, Any] = field(default_factory=dict)  # the same, as the second reading gets it
+    excluded: dict[str, str] = field(default_factory=dict)  # "meth:KEY" -> what is left out, as written
     names: list[tuple[str, frozenset[str], re.Pattern[str]]] | None = field(default=None, repr=False, compare=False)
 
 
@@ -474,6 +476,44 @@ class About:
     bill: bool = False  # a bill's own figure, not a summary's or a total
 
 
+def own_site(records: Records, named: str) -> str:
+    """The engagement's facility of that name; a name only a document gives is never listed as one."""
+
+    return next((s for s in records.sites if s.casefold() == named.casefold()), "not one of the engagement's")
+
+
+def gap_sites(records: Records) -> list[str]:
+    named = {g.site.casefold() for g in records.gaps}
+    return sorted(s for s in records.sites if s.casefold() in named)
+
+
+def _member(records: Records, ref: str, number: str = "", labels: Mapping[str, str] | None = None) -> str:
+    """One member of a group with its own state, whatever the group was asked about."""
+
+    if doc := records.documents.get(ref):
+        state = ("accepted" if doc.fields and all(doc.fields) else
+                 "partly accepted" if any(doc.fields) else "not accepted")
+        if number:
+            held = [v.accepted for v in doc.values if str(v.number) == number]
+            state = "accepted" if held and all(held) else "not accepted"
+        flags = [word for word, true in (("withdrawn", doc.withdrawn), ("set aside", doc.aside),
+                                         ("flagged as a possible duplicate", doc.flagged),
+                                         (doc.read, bool(doc.read))) if true]
+        about = [f"{doc.name}{': ' + number if number else ''}: {', '.join([state, *flags])}",
+                 ", ".join(sorted(doc.sites)), _filed(doc.tags),
+                 ", ".join(sorted({m for v in doc.values for m in v.months}))]
+        return "; ".join(a for a in about if a)
+    if ref in records.requests:
+        return f"{records.requests[ref][2]}: {', '.join(sorted(records.requests[ref][1]))}"
+    if ref in records.exclusions:
+        return f"{records.excluded.get(ref) or (labels or {}).get(ref) or ref}: {records.exclusions[ref]}"
+    return ref.removeprefix("site:")
+
+
+def _gap_lines(gaps: Iterable[Gap], records: Records) -> list[str]:
+    return [f"{own_site(records, g.site)}; {_filed(g.tags)}: no bill for {', '.join(sorted(g.months))}" for g in gaps]
+
+
 class Checker:
     def __init__(self, records: Records, facts: Iterable[ask_claims.Fact],
                  labels: Mapping[str, str] | None = None) -> None:
@@ -586,6 +626,8 @@ class Checker:
             out["a share of"] = whole
         if months:
             out["months"] = sorted(months)
+        if ("setting", "tolerance") in tags:
+            out["of"] = "the tolerance a reported and a recalculated figure may differ by"
         if ("pending", "yes") in tags:
             out["holds values not accepted yet"] = True
         return out
@@ -601,7 +643,9 @@ class Checker:
                                    **{kind: value for kind, value in sorted(doc.tags)},
                                    "values": [{"value": str(v.number), "unit": v.unit, "months": sorted(v.months),
                                                "facility": v.site, "accepted": v.accepted,
-                                               "in the totals": v.counted and not doc.aside} for v in doc.values[:12]]}
+                                               "in the totals": v.counted and not doc.aside,
+                                               **({"company's stated total of": v.covers} if v.covers else {})}
+                                              for v in doc.values[:12]]}
             if len(doc.values) > 12:
                 out["values not listed"] = len(doc.values) - 12
             for word, true in (("withdrawn", doc.withdrawn), ("set aside", doc.aside),
@@ -613,10 +657,12 @@ class Checker:
             number, states, title = records.requests[ref]
             return {"request": title, "number": number, "state": sorted(states)}
         if ref in records.exclusions:
-            return {"exclusion": self.labels.get(ref) or ref, "review": records.exclusions[ref]}
+            return {"exclusion": self.labels.get(ref) or ref, "left out": records.excluded.get(ref, ""),
+                    "review": records.exclusions[ref]}
         for gap in records.gaps:
             if gap.ref == ref:
-                return {"facility": gap.site, **dict(sorted(gap.tags)), "months with no bill": sorted(gap.months)}
+                return {**dict(sorted(gap.tags)), "facility": own_site(records, gap.site),
+                        "months with no bill": sorted(gap.months)}
         if ref in records.duplicate_checks:
             return {"possible duplicates": [records.documents[f"doc:{d}"].name for d in records.duplicate_checks[ref]
                                             if f"doc:{d}" in records.documents]}
@@ -916,9 +962,12 @@ class Checker:
             out.number(stated, "%" if percent else unit)
             out.about[stated] = [self._both(out)]
             out.proven |= {stated, abs(stated)}
-        first_, second_ = ((out.held[i] if i < len(out.held) else {}) for i in (0, 1))
-        out.held.append({"compared": f"{a} {unit} ({first_.get('of') or first_.get('file') or 'the first figure'}) is "
-                                     f"{direction} than {b} {unit} ({second_.get('of') or second_.get('file') or 'the second'})",
+        def called(side: tuple[Any, ...]) -> str:
+            ref = _base(side[0])
+            doc = self.records.documents.get(ref)
+            return doc.name if doc else self.labels.get(ref) or ref
+
+        out.held.append({"compared": f"{a} {unit} ({called(each[0])}) is {direction} than {b} {unit} ({called(each[1])})",
                          "difference": str(abs(a - b)),
                          **({"percent of the second": str(round(abs(a - b) / abs(b) * 100, 2))} if b else {})})
 
@@ -1029,17 +1078,24 @@ class Checker:
             raise Wrong(f"The {name} that are {state.replace('_', ' ')} are not just those listed.")
         out.every = bool(members) and len(matching) == len(members)
 
-        def called(ref: str, number: str) -> str:
-            doc = self.records.documents.get(ref)
-            name = doc.name if doc else self.records.requests[ref][2] if ref in self.records.requests else ref
-            return f"{name}: {number}" if number else name
-
-        inside = set(matching)
+        whole = self.universe(name, (), (), frozenset())
+        named = [] if name in ("requests", "exclusions", "facilities") else [
+            f"{k} {v}" for k, v in sorted(labels) if k in ("category", "fuel", "refrigerant")]
+        if name in ("documents", "values"):
+            named = [*(f"facility {s}" for s in sorted(sites)), *named,
+                     *([f"months {', '.join(sorted(period))}"] if period else []),
+                     *(["bills only"] if bills and name == "documents" else [])]
+        asked = state.replace("_", " ")
         out.held.append({
-            "set": f"every one of the engagement's {name} the words could mean", "state asked": state.replace("_", " "),
-            "facility": sorted(sites), "months": sorted(period), "how many there are": len(members),
-            "those that are so": [called(*m) for m in matching],
-            "those that are not": [called(*m) for m in members if m not in inside] if state else []})
+            "set": name, "filters used": named,
+            f"in the whole engagement ({name})": len(whole),
+            **({f"of the whole engagement, {asked}": sum(1 for m in whole if self.holds(state, *m))} if state else {}),
+            "after the filters" if named else "counted here": len(members),
+            **({f"of those, {asked}": len(matching)} if state else {}),
+            "every one of those, each with its own state": [_member(self.records, ref, number, self.labels)
+                                                            for ref, number in members],
+            **({"months with no bill": _gap_lines(self.gaps(sites, labels), self.records)}
+               if name in ("documents", "values") else {})})
         if re.search(rf"\bof\s+(?:the\s+|these\s+|its\s+)?{len(members)}\b", claim.words):  # "6 of the 15"
             out.number(Decimal(len(members)), "")
         value = claim.value.strip()
@@ -1091,7 +1147,7 @@ class Checker:
             sites = set(named)
         gaps = self.gaps(sites, labels)
         out.held += [self.record(g.ref) for g in gaps] or [{"months with no bill": [], "facility": sorted(sites)}]
-        out.held.append({"facilities with a month with no bill": sorted({g.site for g in self.records.gaps}),
+        out.held.append({"facilities with a month with no bill": gap_sites(self.records),
                          "facilities": list(self.records.sites)})
         if kind == "count" and of_sites:
             have = {g.site.casefold() for g in self.gaps(sites, ())  # "gas at one, electricity at another"
@@ -1463,8 +1519,14 @@ _NAMES = {"doc": "the file name", "req": "the request", "site": "the facility", 
 _STATED_IN_A_DRAFT = ("number", "state")  # a request asks: the files, months and sites it asks about are no claim
 
 
+_MONEY = frozenset(("$", "usd", "eur", "gbp", "€", "£"))
+_OF_EVERYTHING = re.compile(r"\s*(?:%|percent)\s+of\s+(?:the\s+|our\s+|its\s+|their\s+)?"
+                            r"(?:(?:company(?:'s)?|whole|total|entire|overall|combined|gross)\s+)*"
+                            r"(?:footprint|emissions|inventory)\b", re.IGNORECASE)
+
+
 def uncovered(text: str, claims: Sequence[Checked], records: Records, marker: re.Pattern[str], *,
-              draft: bool = False, drafted: bool = False) -> list[str]:
+              draft: bool = False, drafted: bool = False, both_scopes: bool = False) -> list[str]:
     """What the text says that no checked fact stands behind."""
 
     marks = [(m.start(), m.end(), _base(m[1])) for m in marker.finditer(text)]
@@ -1511,6 +1573,12 @@ def uncovered(text: str, claims: Sequence[Checked], records: Records, marker: re
                 continue
         if not here:
             out.append(f"No fact covers {_NAMES[token.kind]} '{quoted}'.")
+        elif token.kind == "number" and text[:token.start].rstrip().endswith(("$", "€", "£")) and not any(
+                unit.casefold() in _MONEY for c in here for unit in c.numbers.get(token.value, ())):
+            out.append(f"'{quoted}' is not an amount of money: leave the currency sign out.")
+        elif token.kind == "number" and both_scopes and _OF_EVERYTHING.match(plain, token.end) and any(
+                ("share", "yes") in c.tags and any(k == "whole:scope" for k, _ in c.tags) for c in here):
+            out.append(f"'{quoted}' is a share of one scope, not of the whole footprint: name the whole it is of.")
         elif not _backed(token, here, records):
             out.append(f"{_NAMES[token.kind].capitalize()} '{quoted}' does not match the fact given for those words.")
     out += _tied(found, spans, sentences)
@@ -1581,14 +1649,15 @@ def problems(texts: Sequence[str], claims: Sequence[Any], records: Records, fact
             checked.append(checker.check(claim, held, said, around))
         except Wrong as why:
             wrong.append(f"'{claim.words[:120]}': {why}")
+    both = all(any(ref.startswith(f"calc:scope{n}") for ref in checker.held) for n in (1, 2))
     for text in drafts:
         reading.draft += draft_problems(marker.sub(" ", text), records)
     if not out:
         for text in texts:
-            out += uncovered(text, checked, records, marker, drafted=bool(drafts))
+            out += uncovered(text, checked, records, marker, drafted=bool(drafts), both_scopes=both)
     if not reading.draft:
         for text in drafts:
-            reading.draft += uncovered(text, checked, records, marker, draft=True)
+            reading.draft += uncovered(text, checked, records, marker, draft=True, both_scopes=both)
     reading.draft = list(dict.fromkeys(reading.draft))[:8]
     if not out:
         for drafted, text in [(False, t) for t in texts] + [(True, t) for t in ([] if reading.draft else drafts)]:
@@ -1598,7 +1667,7 @@ def problems(texts: Sequence[str], claims: Sequence[Any], records: Records, fact
 
 def engagement_record(records: Records) -> dict[str, Any]:
     return {"facilities": list(records.sites), "reporting months": sorted(records.months),
-            "facilities with a month with no bill": sorted({g.site for g in records.gaps}), **records.about}
+            "facilities with a month with no bill": gap_sites(records), **records.about}
 
 
 def _looked_up(text: str, checker: Checker, checked: Sequence[Checked], marker: re.Pattern[str],
@@ -1622,10 +1691,29 @@ def _looked_up(text: str, checker: Checker, checked: Sequence[Checked], marker: 
         refs |= {_base(m[1]) for m in marker.finditer(text) if a <= m.start() < b + 1}
         held += [checker.record(ref) for ref in sorted(refs)
                  if ref in records.documents or ref in records.requests or ref in checker.held]
+        if group := _group(checker, named_here):
+            held.append(group)
         if drafted:
             held += _on_file(records, {t.value for t in named_here if t.kind == "site"})
         out.append((" ".join(text[a:b].split()), held))
     return out
+
+
+def _group(checker: Checker, named: Sequence[Token]) -> dict[str, Any] | None:
+    """For a sentence that speaks of a facility's or a fuel's records, or of records in some state, without naming
+    one file: every member with its own state, and the months with no bill."""
+
+    if any(t.kind in ("doc", "req") for t in named):
+        return None
+    records = checker.records
+    sites = {t.value for t in named if t.kind == "site"}
+    labels = {t.value for t in named if t.kind == "label" and t.value[0] in ("category", "fuel", "refrigerant")}
+    if not (sites or labels or any(t.kind in ("state", "quantifier") for t in named)):
+        return None
+    of = [*(f"facility {s}" for s in sorted(sites)), *(f"{k} {v}" for k, v in sorted(labels))]
+    return {"every document of": of or "the whole engagement",
+            "documents": [_member(records, ref) for ref, _ in checker.universe("documents", sites, labels, frozenset())],
+            "months with no bill": _gap_lines(checker.gaps(sites, labels), records)}
 
 
 def _filed(tags: Collection[tuple[str, str]]) -> str:
@@ -1644,15 +1732,30 @@ def _on_file(records: Records, sites: set[str]) -> list[dict[str, Any]]:
         for site in records.sites if not sites or site.casefold() in sites]
 
 
-_DRAFTED = re.compile(r"\bdraft\w*\b", re.IGNORECASE)
+# a sentence about a request that is not there: "draft", or one that hands a request over or asks about sending it
+_DRAFTED = re.compile(
+    r"\bdraft\w*\b|\b(?:here(?:'s|\s+is)|below\s+is)\b[^.?!:]{0,30}\brequest\b|^\W*(?:a\s+|the\s+)?request\s+"
+    r"(?:for|to)\s+the\s+client\b|\bthis\s+request\b[^.!]*\?|\bsend\b[^.!]*\brequest\b[^.!]*\?"
+    r"|\bi(?:'ve|\s+have)?\s+(?:prepared|written|made)\b[^.?!]{0,30}\brequest\b", re.IGNORECASE)
+_REF = re.compile(r"\[[^\[\]\s]*\]")
 
 
 def without_draft_talk(answer: str, records: Records) -> str:
-    """The answer without its sentences about a draft that is not going out; one that also states a figure, a state
-    or a file stays, to be checked."""
+    """The answer without its sentences about a draft that is not shown. One about a request that exists stays, and one
+    that also states a figure, a state or a file stays, to be checked."""
 
-    kept = [part for part in re.split(r"((?<=[.!?])[ \t]+|\n)", answer)
-            if not _DRAFTED.search(part) or any(t.kind in ("number", "state", "doc") for t in tokens(part, records)[0])]
+    def stays(part: str) -> bool:
+        said = part.strip()
+        if not _DRAFTED.search(said):
+            return True
+        if "[req:" in said:
+            return True
+        found = tokens(_REF.sub(" ", said), records)[0]
+        if any(t.kind == "req" and t.value in records.requests for t in found):
+            return True
+        return not said.endswith(("?", ":")) and any(t.kind in ("number", "state", "doc") for t in found)
+
+    kept = [part for part in re.split(r"((?<=[.!?:])[ \t]+(?!\[)|\n)", answer) if stays(part)]
     return re.sub(r"[ \t]+\n", "\n", "".join(kept)).strip()
 
 

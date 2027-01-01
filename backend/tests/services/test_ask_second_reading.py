@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from decimal import Decimal
 from typing import Any
 
 import pytest
 
-from backend.app.services import ask_facts
+from backend.app.services import ask_claims, ask_facts
 from backend.app.services import ask_sustentra as ask
 from backend.tests.services.ask_stated import agrees, stated
 from backend.tests.services.test_ask_facts import JAN, RECORDS, refused
@@ -218,3 +219,120 @@ def test_a_draft_the_second_reading_does_not_find_backed_is_dropped_and_the_answ
     out = drafted(no_to_drafts)
     assert out.status == "answered" and out.draft_request is None
     assert out.answer.startswith("gas-jan.pdf holds 310 MMBtu [doc:J].") and "drafted" not in out.answer
+
+
+# --- what the second reading is told about groups, comparisons and requests ------------------------------------
+
+def _bill(name: str, fuel: str, site: str, month: str, accepted: bool = True) -> ask_facts.DocState:
+    held = ask_facts.Value(Decimal("10"), "gal", accepted, accepted, frozenset({month}), site)
+    return ask_facts.DocState(name, values=(held,), fields=(accepted,), sites=frozenset({site}),
+                              tags=frozenset({("fuel", fuel), ("category", "stationary")}))
+
+
+GROUP = ask_facts.Records(
+    documents={"doc:A": _bill("a.pdf", "propane", "Tacoma Works", "2025-01"),
+               "doc:B": _bill("b.pdf", "propane", "Tacoma Works", "2025-02", accepted=False),
+               "doc:C": _bill("c.pdf", "diesel", "Savannah Depot", "2025-01", accepted=False)},
+    gaps=(ask_facts.Gap("calc:check:steam", "Tacoma Works", frozenset({("category", "steam")}),
+                        frozenset({"2025-03"})),
+          ask_facts.Gap("calc:check:odd", "Read From A File Ltd", frozenset(), frozenset({"2025-03"}))),
+    sites=("Tacoma Works", "Savannah Depot"), months=ask_facts.period_of("2025-01..2025-03"))
+
+
+def read(answer: str, *facts: dict, records: ask_facts.Records = GROUP, figures: tuple = (), **kw: Any) -> tuple:
+    reading = ask_facts.Reading()
+    claims = [ask.Claim.model_validate(f) for f in facts]
+    problems = ask_facts.problems([answer], claims, records, list(figures), ask.MARKER, reading=reading, **kw)
+    return problems, [held for _, held, _ in reading.sentences]
+
+
+def test_a_set_gives_both_counts_the_filters_and_every_member_with_its_state() -> None:
+    words = "1 propane document from January is waiting for review"
+    records = ask_facts.Records(documents={**GROUP.documents, "doc:B": _bill("b.pdf", "propane", "Tacoma Works",
+                                                                             "2025-01", accepted=False)},
+                                sites=GROUP.sites, months=GROUP.months)
+    problems, held = read(words + ".", stated(words, ("documents",), kind="count", value="1", state="waiting",
+                                              period="2025-01"), records=records)
+    assert problems == []
+    told = next(r for r in held[0] if r.get("set"))
+    assert told["filters used"] == ["fuel propane", "months 2025-01"]
+    assert told["in the whole engagement (documents)"] == 3 and told["of the whole engagement, waiting"] == 2
+    assert told["after the filters"] == 2 and told["of those, waiting"] == 1
+    assert [line.split(";")[0] for line in told["every one of those, each with its own state"]] == [
+        "a.pdf: accepted", "b.pdf: not accepted"]
+
+
+def test_a_sentence_about_a_group_comes_with_every_member_and_the_gaps() -> None:
+    words = "Tacoma Works' bill from January is accepted"  # the fact lists only the file that agrees
+    problems, held = read(words + ".", stated(words, ("doc:A",), kind="state", state="accepted", period="2025-01"))
+    assert problems == []
+    group = next(r for r in held[0] if "every document of" in r)
+    assert [line.split(";")[0] for line in group["documents"]] == ["a.pdf: accepted", "b.pdf: not accepted"]
+    assert group["months with no bill"] == ["Tacoma Works; steam: no bill for 2025-03"]
+    assert ask_facts.engagement_record(GROUP)["facilities with a month with no bill"] == ["Tacoma Works"]
+
+
+def test_a_comparison_names_both_its_files() -> None:
+    figures = tuple(ask_claims.Fact(Decimal(10 + n), "gal", f"doc:{ref}", frozenset())
+                    for n, ref in ((0, "A"), (0, "A"), (2, "C")))
+    records = ask_facts.Records(documents={
+        "doc:A": GROUP.documents["doc:A"],
+        "doc:C": ask_facts.DocState("c.pdf", values=(ask_facts.Value(Decimal(12), "gal", True, True, frozenset(), ""),),
+                                    fields=(True,))})
+    words = "a.pdf is lower than c.pdf"
+    problems, held = read(words + ".", stated(words, ("doc:A", "10", "gal"), ("doc:C", "12", "gal"),
+                                              kind="comparison", state="lower"), records=records, figures=figures)
+    assert problems == []
+    [compared] = [r["compared"] for r in held[0] if "compared" in r]
+    assert compared == "10 gal (a.pdf) is lower than 12 gal (c.pdf)"
+
+
+@pytest.mark.parametrize("said", ["Here is a request for the client:", "Request for the client:",
+                                  "Do you want to send this request now?", "I have drafted a request [doc:A] for you."])
+def test_a_request_that_is_not_shown_is_not_announced(said: str) -> None:
+    assert ask_facts.without_draft_talk(f"a.pdf is accepted. {said}", GROUP) == "a.pdf is accepted."
+
+
+def test_talk_of_a_request_that_exists_stays() -> None:
+    records = ask_facts.Records(requests={"req:1": (1, frozenset({"requested"}), "Bill")})
+    for said in ("Then send the request for diesel [req:1].", "ASK-1 is still a draft.", "This request was sent."):
+        assert ask_facts.without_draft_talk(said, records) == said
+
+
+def test_a_percentage_of_one_scope_is_not_a_share_of_the_footprint_and_a_quantity_has_no_dollar() -> None:
+    figures = (ask_claims.Fact(Decimal(79), "%", "calc:worked:1", frozenset({("share", "yes"), ("whole:scope", "2"),
+                                                                           ("category", "electricity")})),
+               ask_claims.Fact(Decimal(5), "t", "calc:scope1", frozenset({("scope", "1")})),
+               ask_claims.Fact(Decimal(9), "t", "calc:scope2", frozenset({("scope", "2")})))
+    words = "Electricity is 79% of the whole footprint"
+    assert read(words + ".", stated(words, ("calc:worked:1", "79", "%")), figures=figures)[0]
+    right = "Electricity is 79% of Scope 2"
+    assert read(right + ".", stated(right, ("calc:worked:1", "79", "%")), figures=figures)[0] == []
+    money = "Scope 1 is $5 t"
+    assert read(money + ".", stated(money, ("calc:scope1", "5", "t")), figures=figures)[0]
+
+
+@pytest.mark.parametrize("judge", [None, "no", "yes"])
+def test_the_draft_of_a_no_data_reply_is_read_too(judge: str | None) -> None:
+    async def no(system: str, content: str) -> ask.Judgement:
+        return ask.Judgement.model_validate({"verdicts": [
+            {"sentence": s["sentence"], "follows": False} for s in json.loads(content)["sentences"]]})
+
+    async def model(system: str, content: str) -> ask.Step:
+        return ask.Step.model_validate({"answerable": False, "answer": "No data answers that.", "draft_request": [
+            {"title": "Gas bill", "body": "Please send the June gas bill for Kent.", "type": "missing_document",
+             "category": "", "recipients": []}]})
+
+    async def look(call: ask.ToolCall, evidence: ask.Evidence) -> str:
+        return "{}"
+
+    async def records() -> ask_facts.Records:
+        return RECORDS
+
+    async def limit() -> None:
+        return None
+
+    out = asyncio.run(ask.run("q", [], ask=model, look=look, check_limit=limit, contacts=ask.Contacts({}),
+                              category_ok=lambda key: False, records=records,
+                              judge={None: None, "no": no, "yes": agrees}[judge]))
+    assert out.status == "no_data" and (out.draft_request is not None) == (judge == "yes")

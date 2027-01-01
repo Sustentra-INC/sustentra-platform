@@ -777,6 +777,10 @@ def check_answer(step: Step, evidence: Evidence, records: ask_facts.Records | No
         elif not valid:
             problems.append("The answer cites no source. Cite each claim with a ref from a lookup, or set answerable "
                             "to false if the lookups do not answer the question.")
+    if step.answerable and not step.draft_request and records is not None:
+        without = ask_facts.without_draft_talk(step.answer, records)  # no request is shown: none is announced
+        if re.search(r"\w", MARKER.sub(" ", without)):
+            step.answer, answer = without, clean_answer(without)
     said = answer if step.answerable else ""  # a no-data reply's own words are not shown
     if "dashboard" in said.casefold() and (_ATTENTION.search(said) or any(":attention:" in r for r in valid)):
         problems.append("The Dashboard shows no list of what needs attention: say what needs doing and leave the "
@@ -1082,6 +1086,18 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
             problems, stands = await _second_reading(judge, question, reading, held)
             if step.draft_request and not stands:
                 problems += _drop_draft(step, reading, held)
+        elif not problems and step.draft_request:  # a "no data" reply: its draft is read too, or it is not shown
+            stands = False
+            if held is not None and reading.sentences:
+                try:
+                    await check_limit()
+                except LimitReached:
+                    pass
+                else:
+                    judged += 1
+                    _, stands = await _second_reading(judge, question, reading, held)
+            if not stands:
+                step.draft_request = []
         if not problems:
             if step.answerable:
                 answer = clean_answer(step.answer)
