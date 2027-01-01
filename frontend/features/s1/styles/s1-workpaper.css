@@ -4929,3 +4929,6 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-xr-values .s1-mb-quote { flex: 1 1 10rem; max-width: max-content; } /* a short link stays beside its quote */
 .s1-xr-values .s1-mb-source { white-space: normal; text-align: left; }
 .s1-dd__opt-primary { overflow-wrap: anywhere; }
+
+/* Client portal access, under a client contact's fields (SHOW_CLIENT_ACCESS). */
+.s1-people__access { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: 0 0 var(--sp-2); font-size: var(--text-sm); }
