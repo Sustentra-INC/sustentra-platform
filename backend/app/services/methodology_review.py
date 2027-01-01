@@ -865,10 +865,10 @@ def _note_trim(before: Mapping[str, Any], after: dict[str, Any]) -> dict[str, An
 
 
 def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
-           max_year: int | None = None, box: str | None = None, only_set: bool = False) -> dict[str, Any]:
+           max_year: int | None = None, box: str | None = None) -> dict[str, Any]:
     """Take the suggestion's value, or the value already set on the field. An ``edited`` field is accepted again here
     (MVP-436, Claire 9 Dec): its edited value stays and the decision is ``accepted`` with ``edited: true``, the marker.
-    ``box``: the whole-box Accept that made it, written on the history event. ``only_set``: see ``only_gwp_set``."""
+    ``box``: the whole-box Accept that made it, written on the history event."""
 
     original = record
     if field["field_id"] == SCOPES_ID and isinstance(record.get("suggestion"), Mapping):
@@ -882,7 +882,7 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
     accepted = _note_trim(record, review_field.accept(record, field["label"], _validator(field, max_year), actor, now,
                                                       event_extra={"box": box} if box else None, reaccept_edited=True))
     if field.get("kind") == "gwp":
-        _drop_limiting_note(accepted["decision"]["value"], only_set)
+        _drop_refrigerant_note(accepted["decision"]["value"])
     if record is not original:  # only the decision was trimmed: the suggestion stays as the AI wrote it, with its evidence
         accepted["suggestion"] = copy.deepcopy(original["suggestion"])
     return accepted
@@ -894,32 +894,36 @@ def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor:
     Verification page until accepted again (``edited: true`` stays on the decision after that)."""
 
     value = _carry_edition(record, field, value)
-    if field.get("kind") == "gwp" and isinstance(value, dict):  # an older client may still send it: not kept
-        value = {k: v for k, v in value.items() if k != "applies_to"}
+    if field.get("kind") == "gwp":
+        value = _carry_use_note(record, value)
     return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now,
                                                 extra={"edited": True}))
 
 
-def only_gwp_set(field_id: str, records: Mapping[str, Mapping[str, Any]]) -> bool:
-    """Whether no other GWP row of the engagement holds a set (suggested, waiting or accepted)."""
-
-    return not any(
-        key != field_id and (key == "gwp" or key.startswith("gwp:")) and status_of(record) != REJECTED
-        and (record.get("decision") or record.get("suggestion"))
-        for key, record in records.items())
-
-
-def _drop_limiting_note(value: dict[str, Any], only_set: bool) -> None:
-    """The use note is not on the page (the founder and Claire, 30 Dec), so an Accept does not keep one that would stop
-    the set the reviewer sees from applying. Refrigerants only: dropped, and two different sets are refused by the
-    calculation with its own message. Information only ("embedded in factors"): dropped when it is the only set; beside
-    another it stays information and drives nothing. The suggestion keeps the note."""
+def _drop_refrigerant_note(value: dict[str, Any]) -> None:
+    """The use note is not on the page (the founder and Claire, 30 Dec), so an Accept does not keep one that limits the
+    set to refrigerants: the set the reviewer sees applies, and two different sets are refused by the calculation with
+    its own message. "Embedded in factors" stays: such a set never becomes the inventory's. The suggestion keeps both."""
 
     from backend.app.services import methodology_gwp  # late: it imports services that import this module
 
-    use = methodology_gwp.use_of(value.get("applies_to"))
-    if use == methodology_gwp.REFRIGERANTS or (use == methodology_gwp.EMBEDDED and only_set):
+    if methodology_gwp.use_of(value.get("applies_to")) == methodology_gwp.REFRIGERANTS:
         value.pop("applies_to", None)
+
+
+def _carry_use_note(record: Mapping[str, Any], value: Any) -> Any:
+    """The form has no use note, so a save keeps the stored one while the set is the same: the decision's, else the
+    suggestion's. A note sent by the client is not read, and a new set starts with none."""
+
+    if not isinstance(value, dict):
+        return value
+    value = {k: v for k, v in value.items() if k != "applies_to"}
+    held = (record.get("decision") or {}).get("value")
+    if not isinstance(held, dict) or not held.get("set"):  # nothing decided, a blank row or a rejected one
+        held = (record.get("suggestion") or {}).get("value")
+    if isinstance(held, dict) and held.get("applies_to") and held.get("set") == value.get("set"):
+        value["applies_to"] = held["applies_to"]
+    return value
 
 
 def _carry_edition(record: Mapping[str, Any], field: Mapping[str, Any], value: Any) -> Any:

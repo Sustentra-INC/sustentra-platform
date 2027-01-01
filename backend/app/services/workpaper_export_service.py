@@ -669,6 +669,10 @@ def _method_rows(items: list[dict[str, Any]]) -> list[list[Any]]:
                and i.get("kind") == methodology_review.KIND and isinstance(i.get("payload"), Mapping)}
     try:
         shown: Any = methodology_review.on_page(records)
+        scopes = (records.get(methodology_review.SCOPES_ID) or {}).get("decision") or {}
+        if scopes.get("status") != methodology_review.ACCEPTED:  # a suggestion never removes an accepted answer
+            shown = {*shown, *(key for key, record in records.items()
+                               if (record.get("decision") or {}).get("status") == methodology_review.ACCEPTED)}
     except (KeyError, TypeError, AttributeError, ValueError):
         shown = records
     for position, item in enumerate(items):
