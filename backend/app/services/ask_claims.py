@@ -793,7 +793,8 @@ class _Sentence:
         flows, flow = self.said("flow", at), fact.get("flow")
         if flows and (not flows <= flow if flow else "recovered" in flows):
             return False
-        if len(fact.get("site")) == 1 and self.sites > 1 and _ALL_SITES.search(self.text):
+        coverage = fact.unit == "%" and not fact.get("share")  # "each site" has its own check, each 34.4% covered
+        if not coverage and len(fact.get("site")) == 1 and self.sites > 1 and _ALL_SITES.search(self.text):
             return False  # one site's figure is not every site's
         if fact.get("share"):
             return self._share_fits(fact, at)
