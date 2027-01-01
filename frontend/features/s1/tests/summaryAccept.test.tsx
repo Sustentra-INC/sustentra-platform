@@ -66,8 +66,10 @@ describe("PRO-62: Accept and sign-off on a summary document", () => {
 
   it("keeps the name readable and lets the controls wrap rather than cut", () => {
     const css = readFileSync(join(__dirname, "../styles/s1-workpaper.css"), "utf8");
-    expect(css).toMatch(/\.s1-et-doc--checked \{ grid-template-columns: minmax\(12rem, 1fr\) minmax\(0, auto\) /);
+    expect(css).toMatch(/\.s1-et-doc--checked \{ grid-template-columns: minmax\(12rem, 1fr\) auto /);
     expect(css).toMatch(/\.s1-et-doc__accept \{[^}]*flex-wrap: wrap/);
+    // A sign-off's pill is as wide as its words: never squeezed into an oval.
+    expect(css).toMatch(/\.s1-et-doc__accept > \.s1-signoff \.s1-state \{ flex: none; width: max-content;/);
   });
 });
 
