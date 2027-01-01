@@ -8,6 +8,7 @@ per MWh; AR5 CH4 28, N2O 265."""
 
 from __future__ import annotations
 
+import json
 from io import BytesIO
 from typing import Any
 
@@ -139,6 +140,10 @@ def test_a_reviewers_decision_that_brings_a_site_to_0_keeps_the_rest_of_the_line
     assert scope2(response) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
 
 
+def scope2_figures(response: dict[str, Any]) -> list[Any]:
+    return [response["scope_totals"][s] for s in ("scope2_location", "scope2_market")]
+
+
 def decided(bill: str, value: float) -> dict[str, Any]:
     """A reviewer's edit of one bill's MWh in the company line's working."""
 
@@ -186,9 +191,33 @@ def test_a_reverted_decision_leaves_the_site_at_0_again(records: list[Record], d
     assert scope2(without) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
 
 
-def test_edits_that_still_net_to_0_ask_nothing() -> None:
-    _, without = after_region_is_lost([power("KC", 100), power("STL", 50), power("STL", -50)],
-                                      [decided("D1", 20), decided("D2", -20)], "not_set")
+def out_of_date(decision: dict[str, Any]) -> dict[str, Any]:
+    """An edit made on a figure the bill no longer gives: it is not applied."""
+
+    decision["record"]["decision"]["basis"] = json.dumps(
+        {"value": 7, "unit": "MWh", "source": None, "grid_region": "NYUP"})
+    return decision
+
+
+@pytest.mark.parametrize("lost", ["not_set", "two_subregions"])
+@pytest.mark.parametrize("edits", [
+    lambda: [decided("D1", 20), decided("D2", -20)],
+    lambda: [decided("D1", 20), out_of_date(decided("D2", -20))],
+], ids=["edits_that_cancel", "one_out_of_date"])
+def test_a_site_at_0_with_an_edited_bill_always_asks_for_its_region(edits: Any, lost: str) -> None:
+    """Open flag 137: which saved edits still apply is worked out only with a region, so any edit asks for one."""
+
+    with_region, without = after_region_is_lost(
+        [power("KC", 100), power("STL", 50), power("STL", -50)], edits(), lost)
+    assert [i["facility"] for i in without["needs_input"] if i["kind"] == "grid_region"] == ["St Louis Plant"]
+    assert scope2_figures(without) == [None, None]
+    assert line(with_region, POWER)["results"] is not None
+
+
+def test_an_accepted_bill_figure_that_changes_nothing_asks_nothing() -> None:
+    accepted = decided("D1", 50)
+    accepted["record"]["decision"]["status"] = "accepted"
+    _, without = after_region_is_lost([power("KC", 100), power("STL", 50), power("STL", -50)], [accepted], "not_set")
     assert [i for i in without["needs_input"] if i["kind"] == "grid_region"] == []
     assert scope2(without) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
 

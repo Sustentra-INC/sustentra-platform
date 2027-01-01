@@ -2722,13 +2722,13 @@ class EngagementRecalculationService:
         return all(line is not None and cl.spans_facilities(line) and line.key in held for line in lines_of(mine))
 
     def _zero_as_decided(self, bills: list[Contribution]) -> bool:
-        """These electricity bills still net to 0 MWh with the reviewer's decisions on their lines read in. A decided
-        line total says nothing of one site's amount, so with one the site is never taken to be 0."""
+        """These electricity bills, which net to 0 MWh, still do with the reviewer's decisions on their lines. With a
+        decided line total, or a saved edit of one of them, the site is never taken to be 0: which edits still apply is
+        worked out only with a grid region. A bill accepted at the figure it gives changes nothing."""
 
         filing = self._filing
         if filing is None:
             return False
-        amounts: list[float] = []
         for c in bills:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
             saved = self._line_decisions.get(line.key, {}) if line is not None else {}
@@ -2740,12 +2740,13 @@ class EngagementRecalculationService:
             if decided("activity.total") is not None:
                 return False
             own = decided(f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
-            quantity, unit = (own.get("value"), own.get("unit") or "MWh") if own is not None else (c.counted, c.unit)
-            number = _number(quantity)
-            if number is None:
+            if own is None:
+                continue
+            value = _number(own.get("value"))
+            if own.get("status") == "edited" or value is None or value != c.counted \
+                    or str(own.get("unit") or "MWh").lower() != c.unit.lower():
                 return False
-            amounts.append(number / 1000 if str(unit).strip().lower() == "kwh" else number)
-        return recalculation_lines.netted(sum(amounts), sum(map(abs, amounts))) == 0
+        return True
 
     def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
         """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
