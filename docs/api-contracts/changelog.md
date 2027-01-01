@@ -1,5 +1,12 @@
 # Changelog
 
+## Email as the fallback for a client contact without portal access (31 Dec 2026)
+
+Migration 0065 (only adds: `request_replies.via` and `recorded_by`, notification kind `inquiry_sent`). Behind `REQUEST_EMAIL_FALLBACK_ENABLED`, **off by default**.
+
+- On: emails to a contact without portal access carry Reply-To (the team member who pressed Send); replies and follow-ups reach them by email with their text, and the response lists `emails`; `POST …/requests/{id}/replies` takes `receivedByEmailFrom` to record an answer that came by email. See `requests.md`.
+- Off: no behaviour change. A portal reply now stores `via: portal` (not returned).
+
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 
 No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.

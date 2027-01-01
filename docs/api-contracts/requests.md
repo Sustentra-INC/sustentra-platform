@@ -472,6 +472,15 @@ Team replies (`POST .../replies`) also notify the tagged clients with portal acc
 
 ---
 
+## Email as the fallback for a contact without portal access
+
+All of it is behind the server setting `REQUEST_EMAIL_FALLBACK_ENABLED` (Parameter Store `/<env>/request_email_fallback_enabled`), **off by default** until the email wording is approved. Off, every route answers and emails as before, and `receivedByEmailFrom` is `409 email_fallback_off`. Nothing is sent without a person pressing Send; there is no timer. A contact **with** portal access keeps today's notices and emails.
+
+- **Send** (`POST .../requests/send`): the message to a recipient without portal access carries **Reply-To**, the sign-in address of the team member who pressed Send, and says so in place of "<Firm> will share a secure link to reply." and "Replies to this email are not read." No request or response field changes. Reply-To is never text from a request body.
+- **Reply** (`POST .../requests/{id}/replies`, team) and **follow-up** (`POST .../follow-up`): each tagged contact without portal access gets the reply's text by email (same template and Reply-To; subject "Your audit team replied to a request." or "Your audit team is following up on a request."). Only the text that was written: no title, file name, attachment, note or value. A files-only reply sends no email. Not for a draft or withdrawn request. The response gains `emails`: `[{ contactId, name, status }]` for every tagged contact, `status` one of `queued`, `portal` (has access), `no_address`, `access_removed` (access was removed or the account suspended: no text by email), `same_address` (another email to that mailbox covers it), `no_text`. A repeated `Idempotency-Key` sends nothing and has no `emails`.
+- **Limit**: these emails share the hourly budget of typed-text emails (50 per person, 200 per organisation). Over it: `429 too_many_emails` with `Retry-After`, and nothing is saved or sent. Delivery is recorded as `request_message_sent` / `request_message_failed`.
+- **Record an answer that came by email**: `POST .../requests/{id}/replies` with the form field `receivedByEmailFrom` = a Setup client contact id (writers; `body` and `files` as for any reply). It is the client's side of the thread (`authorKind: "client"`, so a sent request moves to `awaiting_review`), marked `via: "email"` and `recordedByUserId`; `authorName` is "<contact> (by email, recorded by <team member>)", which is also what the portal shows. The team member who recorded it may delete it. Audit `request_reply_added` with the team member as actor and `recorded_by_team`, `via`, `contact_id`; never `client_reply_added`. No email or notification. Errors: `409 email_fallback_off`, `409 request_not_sent`, `409 request_withdrawn`, `422 unknown_contact`.
+
 ## Client portal  `[merging: PR #399]`
 
 The client portal is documented in [client-portal.md](client-portal.md). Clients see only requests that were sent, reply with `author_kind: client`, and cannot reply to a withdrawn request (`409 request_withdrawn`).

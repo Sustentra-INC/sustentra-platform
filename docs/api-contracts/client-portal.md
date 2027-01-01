@@ -9,6 +9,8 @@ Two parts:
 
 All errors are `{"detail": "<code>"}`. All writes need the same-origin rule and cookie described in the [README](README.md#base-url-and-authentication).
 
+An answer a contact sent by email and a team member recorded ([requests.md](requests.md#email-as-the-fallback-for-a-contact-without-portal-access)) shows in the thread with `kind: "client"`, `mine: false` and an `authorName` that says who recorded it.
+
 ## The client role
 
 - A client is a user of the auditor's organization with role `client`. One email is one user: an email that already belongs to a team user cannot be invited as a client (`409 email_is_team_user`). A client user can never be org_admin or org_member.
