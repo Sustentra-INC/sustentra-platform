@@ -1458,8 +1458,10 @@ select:focus-visible,
 .s1-cv__tab:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-cv__layout { width: 100%; height: 70vh; border: var(--border-hairline); border-radius: var(--radius-input); background: var(--sf-card); }
 .s1-cv__scroll { overflow: auto; max-height: 70vh; border: var(--border-hairline); border-radius: var(--radius-input); background: var(--sf-card); }
-.s1-cv__grid { border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.s1-cv__grid th, .s1-cv__grid td { border: var(--border-hairline); padding: 0 var(--sp-2); height: var(--sp-6); white-space: nowrap; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+/* Separate borders, each cell its right and lower line: a pinned cell then carries its own lines and sits at the very edge
+   (collapsed borders stay with the table, and leave a pinned cell half a line in). */
+.s1-cv__grid { border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.s1-cv__grid th, .s1-cv__grid td { border: 0; border-right: var(--border-hairline); border-bottom: var(--border-hairline); padding: 0 var(--sp-2); height: var(--sp-6); white-space: nowrap; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .s1-cv__colhead, .s1-cv__rowhead, .s1-cv__corner { position: sticky; background: var(--sf-sunken); color: var(--ink-3); font-weight: var(--weight-strong); text-align: center; z-index: 1; }
 .s1-cv__colhead, .s1-cv__corner { top: 0; }
 .s1-cv__rowhead { left: 0; text-align: right; }

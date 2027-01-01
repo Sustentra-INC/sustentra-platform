@@ -357,9 +357,9 @@ def _check_ole(data: bytes) -> bool:
     return bool(names & _VBA_NAMES)
 
 
-def xls_cell_value(cell_type: int, value: Any, datemode: int) -> str | int | float | bool | None:
+def xls_cell_value(cell_type: int, value: Any, datemode: int, keep_dates: bool = False) -> Any:
     """An xlrd cell as ``openpyxl`` gives the same cell of an ``.xlsx``, then coerced the
-    same way (``excel_parser._coerce_cell_value``)."""
+    same way (``excel_parser._coerce_cell_value``). ``keep_dates`` leaves a date or time uncoerced."""
 
     if cell_type == _TEXT:
         return str(value)
@@ -369,7 +369,8 @@ def xls_cell_value(cell_type: int, value: Any, datemode: int) -> str | int | flo
         from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, from_excel
 
         try:
-            return _coerce_cell_value(from_excel(value, MAC_EPOCH if datemode else WINDOWS_EPOCH))
+            converted = from_excel(value, MAC_EPOCH if datemode else WINDOWS_EPOCH)
+            return converted if keep_dates else _coerce_cell_value(converted)
         except (OverflowError, ValueError, TypeError):
             return _number(value)
     if cell_type == _BOOLEAN:
@@ -397,7 +398,7 @@ def hidden_sheet_names(book: Any) -> list[str]:
     return [str(name) for name, state in zip(book.sheet_names(), visibility) if (state & 0x03) != 0]  # only the visibility bits: 1 hidden, 2 very hidden
 
 
-def xls_worksheets(book: Any, budget: XlsBudget, *, max_columns: int | None = None
+def xls_worksheets(book: Any, budget: XlsBudget, *, max_columns: int | None = None, keep_dates: bool = False
                    ) -> Iterator[tuple[str, Iterator[FilledCells]]]:
     """Each worksheet's name and its rows, every row (empty ones too) as its filled cells,
     only the first ``max_columns`` looked at. A sheet is loaded when its rows are first
@@ -405,11 +406,11 @@ def xls_worksheets(book: Any, budget: XlsBudget, *, max_columns: int | None = No
     sheet is loaded."""
 
     for index, name in enumerate(book.sheet_names()):
-        yield str(name), _worksheet_rows(book, index, str(name), budget, max_columns)
+        yield str(name), _worksheet_rows(book, index, str(name), budget, max_columns, keep_dates)
 
 
-def _worksheet_rows(book: Any, index: int, name: str, budget: XlsBudget, max_columns: int | None
-                    ) -> Iterator[FilledCells]:
+def _worksheet_rows(book: Any, index: int, name: str, budget: XlsBudget, max_columns: int | None,
+                    keep_dates: bool = False) -> Iterator[FilledCells]:
     if budget.rows_left <= 0:
         budget.stopped = budget.stopped or f"before sheet '{name}' ({MAX_XLS_LOADED_ROWS} rows already loaded)"
         return
@@ -425,7 +426,7 @@ def _worksheet_rows(book: Any, index: int, name: str, budget: XlsBudget, max_col
             cells: FilledCells = []
             for match in _FILLED.finditer(types):
                 column = match.start()
-                value = xls_cell_value(types[column], values[column], book.datemode)
+                value = xls_cell_value(types[column], values[column], book.datemode, keep_dates)
                 # A whitespace-only text cell is kept in the table row (``openpyxl`` keeps "  "),
                 # but ``_positional`` gives it no coordinate, so it is not a block.
                 cells.append((column, value))
