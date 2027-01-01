@@ -230,3 +230,15 @@ def test_a_percentage_spaced_another_way_is_found_in_a_csv_and_a_text_file(
     assert sa.locate(lines_of(tmp_path / "a.csv"), quoted, None) == [{"kind": "row", "row": 1, "column": 1}]
     found = sa.locate(lines_of(tmp_path / "a.txt"), quoted, None)
     assert [a["line"] for a in found] == [1]
+
+
+@pytest.mark.parametrize("separator", ["---------- Forwarded message ---------", "-----Original Message-----", "----------"])
+def test_a_quote_running_across_an_emails_forwarding_line_is_located(tmp_path: Path, separator: str) -> None:
+    path = tmp_path / "forward.eml"
+    path.write_bytes(("From: marcus@quillfern.example\r\nSubject: Fwd: June\r\nContent-Type: text/plain\r\n\r\n"
+                      f"Can you send this to Priya?\r\n\r\n{separator}\r\nFrom: Lakeshore Billing\r\n"
+                      "Your June statement is ready\r\n").encode())
+    source = lines_of(path)
+    quote = f"Can you send this to Priya? {separator} From: Lakeshore Billing"
+    first = next(i for i, line in enumerate(source.lines, start=1) if line.text == "Can you send this to Priya?")
+    assert [a["line"] for a in sa.locate(source, quote, None)] == [first, first + 1, first + 2]  # whole lines
