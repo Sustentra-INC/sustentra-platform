@@ -194,8 +194,7 @@ import { SHOW_COVERAGE, SHOW_NEW_REQUESTS } from "../constants/features";
 import { RequestsPage } from "../requests-page/RequestsPage";
 import { useRequestsPageState } from "../requests-page/pageState";
 import { Elsewhere as RequestsElsewhere } from "../requests-page/Elsewhere";
-import { T as REQUESTS_TEXT } from "../requests-page/text";
-import { UnsavedDialog } from "../document-panel/leave";
+import { SignOutDialog } from "../requests-page/SignOutDialog";
 import { getList as getRequestList, type ListItem } from "../requests-page/api";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
@@ -519,7 +518,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // The new Requests page (SHOW_NEW_REQUESTS): its open tab and request, and what is typed and not sent.
-  const [requestsPage, updateRequestsPage, requestsUnsent] = useRequestsPageState(engagement.engagementId);
+  const [requestsPage, updateRequestsPage, requestsUnsent, forgetRequestsPage] = useRequestsPageState(engagement.engagementId);
+  // Read when a session ends, which may be told to a handler made on an earlier render.
+  const requestsUnsentRef = useRef(false);
+  useEffect(() => {
+    requestsUnsentRef.current = requestsUnsent;
+  });
   // Sign out asks first while something typed on Requests is not sent.
   const [askSignOut, setAskSignOut] = useState(false);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
@@ -803,8 +807,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
     // Something sent has no answer yet: it may have been saved.
     const sent = awaitingAnswer();
-    const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false);
+    // A reply or a new request typed on today's Requests screen, which keeps its words to itself.
+    const typedThere = [...document.querySelectorAll<HTMLTextAreaElement>(".s1-reqthread__composer textarea, textarea.s1-req-add__need")].some((t) => t.value.trim());
+    const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false) || requestsUnsentRef.current || typedThere;
     clearKeptEdits();
+    forgetRequestsPage();
     if (sent || unsaved) setEndedUnsaved({ signIn: path, what: sent ? "unsure" : "notSaved" });
     setSessionEnded(true);
     if (path && !sent && !unsaved) window.location.assign(path);
@@ -2922,11 +2929,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       >
         {activeView.name === "extraction" ? null : lostEditBanner}
         {SHOW_NEW_REQUESTS && dataMode === "backend" && shownView.name !== "requests" ? (
-          <RequestsElsewhere page={requestsPage} update={updateRequestsPage} asks={requests.asks} lines onOpen={openRequestsList} />
+          <RequestsElsewhere page={requestsPage} update={updateRequestsPage} asks={requests.asks} lines onOpen={() => setActiveView({ name: "requests" })} />
         ) : null}
         {askSignOut ? (
-          <UnsavedDialog
-            why={REQUESTS_TEXT.unsavedWhy}
+          <SignOutDialog
             onAnswer={(leave) => {
               setAskSignOut(false);
               if (leave) void signOut();

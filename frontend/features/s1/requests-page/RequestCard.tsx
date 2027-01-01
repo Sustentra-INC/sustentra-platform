@@ -108,7 +108,7 @@ export function RequestCard(props: CardProps) {
           <NoteButton target={{ type: "request", key: item.id }} name={item.text ?? title} />
           <ActionMenu label={T.actions(title)} entries={entries} isOpen={menu} onOpenChange={setMenu} />
         </div>
-        <h2 className="s1-rq-card-title">{title}</h2>
+        {title ? <h2 className="s1-rq-card-title">{title}</h2> : null}
         {thread && item.status !== "draft" ? (
           <p className="s1-rq-wait">
             {T.activity(replies.length + 1, fileCount, item.lastActivityAt ? messageTime(item.lastActivityAt) : null, actor ?? null)}
@@ -242,7 +242,7 @@ export function RequestCard(props: CardProps) {
         ) : null}
       </section>
 
-      {sent ? <ConclusionCard askId={item.id} unsent={Boolean(draft.text?.trim() || draft.files?.length)} draft={draft} onDraft={onDraft} onClose={props.onConclude} /> : null}
+      {sent ? <ConclusionCard askId={item.id} draft={draft} onDraft={onDraft} onClose={props.onConclude} /> : null}
       {open ? null : <ClosedRecord item={item} draft={draft} onReopen={props.onReopen} />}
       {files.overlays}
     </div>

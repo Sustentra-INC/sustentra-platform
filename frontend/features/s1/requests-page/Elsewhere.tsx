@@ -29,7 +29,7 @@ export function Elsewhere({
   if (lines)
     for (const [id, why] of Object.entries(page.inquiry.problems)) {
       if (!why) continue;
-      const open = () => update((p) => ({ ...p, list: "inquiry" as const, inquiry: { ...p.inquiry, selected: id } }));
+      const open = () => update((p) => ({ ...p, list: "inquiry" as const, inquiry: { ...p.inquiry, selected: id, follow: true } }));
       failed.push({ id: `line-${id}`, text: T.failedElsewhere(T.inquiry.list, why), open });
     }
   return failed.map((f) => (

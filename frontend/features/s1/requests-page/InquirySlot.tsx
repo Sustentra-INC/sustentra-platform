@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { CountBadge } from "../components/CountBadge";
 import { IconPlus } from "../components/icons";
 import { useToast } from "../components/Toast";
@@ -35,6 +37,13 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
     ? inStep.filter((l) => [l.document, l.category, l.facility, l.to?.name ?? "", l.period].join("\n").toLowerCase().includes(q))
     : inStep;
   const line = inStep.find((l) => l.id === selected);
+  // Opened by an alert from elsewhere: go to the step the line is on, once the list says which.
+  const followed = state.follow ? lines.find((l) => l.id === selected) : undefined;
+  const followTo = followed ? (followed.state === "sent" ? "track" : "build") : null;
+  const updateInquiry = inquiry.update;
+  useEffect(() => {
+    if (followTo) updateInquiry((s) => ({ ...s, step: followTo, follow: false }));
+  }, [followTo, updateInquiry]);
   const count = { build: data?.build.documents, track: sent.length };
   const groups = sentGroups(sent);
 

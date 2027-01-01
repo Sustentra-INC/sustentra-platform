@@ -52,6 +52,8 @@ export interface InquiryState {
   edits: Record<string, LineEdits>;
   /** Why the last change to a line did not go through. */
   problems: Record<string, string | null>;
+  /** The selected line was opened from elsewhere: the step it is on is opened with it. */
+  follow?: boolean;
   /** What the last Send said about its email, when none left. */
   notice: string | null;
 }
@@ -100,7 +102,7 @@ export const withRequestOpen = (page: PageState, askId: string, tab?: ListTab): 
 });
 
 /** The page's state for each engagement. Leaving the site with something typed and not sent asks first. */
-export function useRequestsPageState(engagementId: string): [PageState, UpdatePage, boolean] {
+export function useRequestsPageState(engagementId: string): [PageState, UpdatePage, boolean, () => void] {
   const [all, setAll] = useState<Record<string, PageState>>({});
   // The updater keeps the engagement it was made for: an answer that comes back later lands there.
   const update = useCallback<UpdatePage>(
@@ -108,11 +110,12 @@ export function useRequestsPageState(engagementId: string): [PageState, UpdatePa
     [engagementId]
   );
   const dirty = Object.values(all).some(hasUnsent);
+  const clear = useCallback(() => setAll({}), []);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  return [all[engagementId] ?? EMPTY_PAGE, update, dirty];
+  return [all[engagementId] ?? EMPTY_PAGE, update, dirty, clear];
 }

@@ -26,7 +26,9 @@ export const T = {
   verifier: "Verifier",
   followUpTooSoon: (minutes: number) =>
     `A follow-up already went out on this request in the last hour. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`, // NEEDS OK
-  unsavedWhy: "Save what you typed, or close without it.",
+  unsavedTitle: "Your changes aren't saved",
+  unsentLost: "What you haven't sent will be lost.", // NEEDS OK (the client portal's sentence)
+  signOut: "Sign out",
   result: (result: string) => `Result: ${result}`,
   results: {
     no_issue: "No issue",
