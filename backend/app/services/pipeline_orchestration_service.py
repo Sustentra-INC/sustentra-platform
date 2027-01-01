@@ -980,6 +980,7 @@ class PipelineOrchestrationService:
                     file_name=resolved_file_name, org_id=org_id, engagement_id=engagement_id, started=started,
                     include_optional=include_optional, include_deprecated=include_deprecated)
                 extraction_result = combined_statement.merge(combined, extraction_result, other)
+                other_warnings = [*combined.notes, *other_warnings]
                 warnings.extend(w for w in other_warnings if w not in warnings)
                 if other_held and overall_status == "completed":
                     overall_status = "partial"

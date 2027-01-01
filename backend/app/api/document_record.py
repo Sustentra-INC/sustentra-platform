@@ -211,7 +211,7 @@ class Loaded:
         """The items the record is built from: with records on several calculation lines, the first record's alone (sheet,
         Supporting Documents I15: each line shows only its own values)."""
 
-        return self.record_items if self.shape == dt.SEPARATE else self.all_items
+        return self.record_items if self.shape == dt.SEPARATE else dt.of_type(self.canonical, self.all_items)
 
 
 def _first_outside(items: list[dict[str, Any]], reference: frozenset[Any]) -> int | None:
@@ -241,7 +241,8 @@ def _guard_writable(db: AsyncSession, loaded: Loaded, user: CurrentUser) -> "add
 
     place = added._guard_writable(db, loaded.document, user, per_record=True)
     held = {loaded.index} if loaded.shape != dt.TOTAL else {
-        r.record_index for r in loaded.counted.records if r.holds_total or not rec.is_turned_down(r)}
+        r.record_index for r in loaded.counted.records
+        if r.holds_total or (r.canonical_type_id == loaded.canonical and not rec.is_turned_down(r))}
     if place is not None and held & {r.record_index for r in place.reference}:
         raise _refuse(409, "reference_document")
     return place
@@ -518,13 +519,14 @@ def _tokens(loaded: Loaded, *, values: bool = True) -> dict[str, str]:
             gone = {i for a in own for i in (str(d["review_decision_id"]) for d in a.values)}
             kept = [d for d in loaded.decisions if str(d.get("review_decision_id")) not in gone]
     merged = items_with_added(loaded.items, kept)
+    shown = merged if loaded.shape == dt.SEPARATE else dt.of_type(loaded.canonical, merged)
     pairs = [(i, r) for i, r in zip(merged, resolve_decisions(merged, kept))
-             if loaded.shape != dt.SEPARATE or loaded.holds(i)]
+             if (loaded.holds(i) if loaded.shape == dt.SEPARATE else i in shown)]
     # a quantity read with its own unit is changed by a re-read through that unit, not the unit field's
     own_unit = any(i.get("field_name") == "activity_quantity" and not rec._blank(i.get("unit")) for i, _ in pairs)
     turned_down: set[Any] = set()  # the records whose quantity was rejected: they give a total no other figure or date
     if loaded.shape == dt.TOTAL:
-        turned_down = rec.counting_quantities(loaded.canonical, merged, kept)[1]
+        turned_down = rec.counting_quantities(loaded.canonical, shown, kept)[1]
     out: dict[str, list[str]] = {}
     for item, resolved in pairs:
         decision = resolved.decision
@@ -942,7 +944,7 @@ def _source_of_total(loaded: Loaded, name: str, value: Any, place: dict[str, Any
     account number); a figure added up from several has the page or sheet they are all on, else no place."""
 
     document_id = str(loaded.document["document_id"])
-    refs = [(i.get("normalized_value"), ref) for i in loaded.all_items
+    refs = [(i.get("normalized_value"), ref) for i in dt.of_type(loaded.canonical, loaded.all_items)
             if i.get("field_name") == name and isinstance(ref := i.get("source_reference"), dict)]
     same = next((ref for read, ref in refs if rec.same_value(read, value)), None)
     if place is not None or not refs:
@@ -1069,7 +1071,7 @@ def _accept(loaded: Loaded, record: dict[str, Any], state: dict[str, Any], reque
     # in the activity log the read's figures are counted in the total, never rejected
     also = [{"event_type": COUNTED_EVENT, "metadata": {
         "document_id": str(loaded.document["document_id"]),
-        "count": rec.added_up(loaded.canonical, loaded.all_items, loaded.decisions)}}] if total else []
+        "count": rec.added_up(loaded.canonical, loaded.shown_items, loaded.decisions)}}] if total else []
     _write(loaded, request, user, ACCEPTED_EVENT, plan, state, *also)
 
 

@@ -210,8 +210,9 @@ def test_with_ai_on_each_service_is_read_from_its_own_lines(tmp_path: Path, type
     assert read["pipeline_run"]["status"] == "completed", read["pipeline_run"].get("warnings")
 
 
-def test_a_kwh_answered_for_the_gas_never_reaches_the_gas_record(tmp_path: Path) -> None:
-    read = _ai_read(tmp_path, TwoServiceAI(electric_as_gas="8,450"), f"{GAS},{ELEC}")
+@pytest.mark.parametrize("answered", ["8,450", "412"])  # the other service's figure; the gas's own, called kWh
+def test_a_kwh_answered_for_the_gas_never_reaches_the_gas_record(tmp_path: Path, answered: str) -> None:
+    read = _ai_read(tmp_path, TwoServiceAI(electric_as_gas=answered), f"{GAS},{ELEC}")
     gas = next(i for i in read["extraction_result"]["items"]
                if i["field_name"] == "activity_quantity" and i["record_type"] == GAS)
     assert (gas["normalized_value"], gas["unit"]) == (41.2, "MMBtu")
@@ -220,10 +221,10 @@ def test_a_kwh_answered_for_the_gas_never_reaches_the_gas_record(tmp_path: Path)
 
 # --- through the routes a reviewer uses ------------------------------------------------------------------------------
 
-def _reads(tmp_path: Path) -> tuple[list[dict], list[dict]]:
+def _reads(tmp_path: Path, text: str | None = None) -> tuple[list[dict], list[dict]]:
     """(what is read today, the gas alone; what is read now) of one statement, as stored items of one document."""
 
-    text = LAYOUTS["two_sections"][0]
+    text = text or LAYOUTS["two_sections"][0]
     path = tmp_path / "utility_statement.txt"
     path.write_text(text)
     parsed = ParserService().parse_document(path, document_id=DOC, processing_run_id="R")
@@ -328,3 +329,31 @@ def test_the_two_services_are_no_duplicate_or_overlap_of_each_other(page: Memory
     result = page.recalculated()
     said = str(result.get("warnings")) + str([line.get("warnings") for line in result["calculation_lines"]])
     assert "overlap" not in said.lower() and "duplicate" not in said.lower(), said
+
+
+TWO_GAS_METERS = (
+    HEADER + "Natural Gas Service\nBilling Period: 02/01/2025 - 02/28/2025\n"
+    "Meter #\tPrevious Read\tCurrent Read\tMetered Usage (Therms)\nG-7781\t10\t422\t412\nG-7782\t50\t150\t100\n\n"
+    + ELECTRIC_PART + FOOTER)
+
+
+@pytest.mark.parametrize("edited, counted", [(None, 51.2), (60, 60.0)])
+def test_an_accepted_total_keeps_counting_for_its_own_service(
+        page: MemoryDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: int | None, counted: float) -> None:
+    monkeypatch.setattr(MemoryDriver, "dated", True)
+    today, now = _reads(tmp_path, TWO_GAS_METERS)
+    page.read_again(today)
+    if edited:
+        shown = page.show()
+        shown["record"]["quantity"]["number"] = edited
+        assert page.save(shown["record"], shown["version"])[0] == 200
+    assert page.accept()[0] == 200
+    assert _amounts(page) == [pytest.approx(counted)]
+    page.read_again(now)
+    assert _amounts(page) == [pytest.approx(counted)]
+    shown = page.show()
+    assert shown["accepted"] and shown["counted_in_total"] == [1, 2] and shown["other_records"] == [3]
+    assert page.accept_all()[0] == 200  # the electricity waits for its own accept
+    assert _amounts(page) == [pytest.approx(8.45), pytest.approx(counted)]
+    assert page.undo()[0] == 200
+    assert _amounts(page) == [pytest.approx(8.45)]

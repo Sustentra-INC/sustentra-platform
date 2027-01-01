@@ -56,6 +56,7 @@ from backend.app.services.reviewed_evidence import (
     items_with_added,
     record_identity,
     record_key_of,
+    record_types,
     resolve_decisions,
     retracted_ids,
     reviewed_field,
@@ -212,8 +213,13 @@ def shape(document: dict[str, Any], canonical_type_id: str, items: list[dict[str
     lines: set[Any] = set()
     on_a_site = on_none = no_fuel = False
     grouped = group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
-    if len({r.canonical_type_id for r in grouped}) > 1:  # PRO-185: gas and electricity are never one total
-        return SEPARATE
+    # PRO-185: gas and electricity are never one total. The records of the document's own type are added up (or not) as
+    # they would be alone; the other service's stand beside them
+    combined = len({r.canonical_type_id for r in grouped}) > 1
+    if combined:
+        grouped = [r for r in grouped if r.canonical_type_id == canonical_type_id]
+        if len(grouped) < 2:
+            return SEPARATE
     for record in grouped:
         if loose and record.record_index is None:  # fields of the whole document: no figure of their own
             continue
@@ -274,11 +280,20 @@ def _digest(written: list[tuple[str, str]]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def of_type(canonical_type_id: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The items of the records of the document's own type: every item, unless the document bills two services."""
+
+    types = record_types(items)
+    if not types:
+        return items
+    return [i for i in items if types.get(i.get("record_index"), canonical_type_id) == canonical_type_id]
+
+
 def _entries(canonical_type_id: str, items: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> dict[Any, list[Any]]:
     """What each record puts into ``built_from``, by its number (a record added by hand: its identity, as its number
     depends on how many records the read has)."""
 
-    merged = items_with_added(rec.without_held(items, reviews), reviews)
+    merged = of_type(canonical_type_id, items_with_added(rec.without_held(items, reviews), reviews))
     resolved_of = {id(i): r for i, r in zip(merged, resolve_decisions(merged, reviews))}
     names = rec.record_fields(canonical_type_id) | {BASIS_FIELD}
     of_the_figure = rec.usage_fields(canonical_type_id) | {"activity_quantity", BASIS_FIELD}
@@ -404,12 +419,19 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
     several = shape(document, canonical_type_id, items, reviews, placing)
     if several == TOTAL:
         total = next((a for a in reversed(accepts) if a.total and a.whole), None)
-        if total is None or total.built_from != built_from(canonical_type_id, items, reviews):
+        stands = total is not None and total.built_from == built_from(canonical_type_id, items, reviews)
+        # the other service's records count one by one, each as it was accepted, beside the total or without it
+        beside = [r for r in records if record_types(items).get(r.record_index, canonical_type_id) != canonical_type_id]
+        if not stands and not beside:
             return Counted(records)
-        parts = group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
-        out = _with_total(document, canonical_type_id, records, parts, total, with_history, held)
-        _apply_typed_lines(canonical_type_id, out.records[0], total.record, placing)
-        return out
+        if stands:
+            own = [r for r in records if r not in beside]
+            parts = [p for p in group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
+                     if p.record_index in {r.record_index for r in own}]
+            out = _with_total(document, canonical_type_id, own, parts, total, with_history, held)
+            _apply_typed_lines(canonical_type_id, out.records[0], total.record, placing)
+            out.records.extend(beside)
+            return out
     merged = items_with_added(items, reviews)
     standing: dict[Any, set[str]] = {}
     for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
