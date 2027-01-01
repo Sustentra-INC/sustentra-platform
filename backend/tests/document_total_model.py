@@ -483,6 +483,14 @@ def schedules(tree: Any, engagement: dict[str, Any], decisions: dict[str, Any],
             for line in result["calculation_lines"]]
 
 
+def overrides(model: Any, m: Meter) -> bool:
+    """Whether the read's choice is the quantity turned down while the other one was accepted: Accept all leaves it."""
+
+    picked, other = ("second", "quantity") if m.basis == "alternate" else ("quantity", "second")
+    taken = model.now(m, other)
+    return model.value_of(m, picked) is None and taken is not None and taken.kind != "rejected"
+
+
 def accepted_numbers(found: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[tuple[str, str], list[float]]:
     return {(str(line["facility_id"]), str(line["level2_key"])): [
         float(r["activity_quantity"][0]["number"]) for r in s["accepted_values"]["rows"]] for line, s in found}
@@ -707,7 +715,8 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
     elif move == "accept_all":
         status, body = driver.accept_all()
         waiting = [
-            (m, n) for m in model.meters if not model.total_stands() or model.waits_beside(m) for n in (*VALUES, BASIS) if model.has(m, n) and model.now(m, n) is None]
+            (m, n) for m in model.meters if not model.total_stands() or model.waits_beside(m) for n in (*VALUES, BASIS) if model.has(m, n) and model.now(m, n) is None
+            and not (n == BASIS and overrides(model, m))]
         if lost:
             assert status == 503, (where, body)
         else:

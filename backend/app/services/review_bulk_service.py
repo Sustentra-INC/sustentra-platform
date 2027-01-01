@@ -159,6 +159,30 @@ class Plan:
         return len(self.accept)
 
 
+def _turned_down(pairs: list[tuple[dict[str, Any], Any]]) -> tuple[set[tuple[Any, Any]], set[tuple[Any, Any]]]:
+    """The (record, field) of the values a person rejected or asked more evidence for with no other reading of the same
+    value accepted, and of the values accepted or edited."""
+
+    said: dict[tuple[Any, Any], set[str]] = {}
+    for item, resolved in pairs:
+        if resolved.decision is not None:
+            said.setdefault((item.get("record_index"), item.get("field_name")), set()).add(
+                str(resolved.decision.get("decision")))
+    return ({value for value, decisions in said.items() if decisions <= {"rejected", "needs_more_evidence"}},
+            {value for value, decisions in said.items() if decisions & {"accepted", "edited"}})
+
+
+def _overrides(basis: dict[str, Any], turned_down: set[tuple[Any, Any]], taken: set[tuple[Any, Any]]) -> bool:
+    """Whether the read's choice between a bill's two quantities is the one turned down while the other one was
+    accepted."""
+
+    picked, other = "activity_quantity", "alternate_quantity"
+    if basis.get("normalized_value") == "alternate":
+        picked, other = other, picked
+    record = basis.get("record_index")
+    return (record, picked) in turned_down and (record, other) in taken
+
+
 def plan_accept_all(
     results: list[dict[str, Any]],
     reviews: list[dict[str, Any]],
@@ -212,6 +236,7 @@ def plan_accept_all(
     decided = resolve_decisions(items, applying)
     pairs = [*zip(items, decided), *found.total_items]
     outsides = [*outside_record(canonical, items, decided), *([None] * len(found.total_items))]
+    turned_down, taken = _turned_down(pairs)
     for number, ((item, resolved), outside) in enumerate(zip(pairs, outsides)):
         key = str(item.get("candidate_id") or "")
         summary = item.get("record_index") in reference  # Block 1: only a value asked for by name is answered
@@ -244,6 +269,9 @@ def plan_accept_all(
         elif resolved.decision is not None:
             awaiting = resolved.decision.get("decision") == "needs_more_evidence"
             plan.skipped.append({"field": key, "reason": AWAITING_EVIDENCE if awaiting else ALREADY_DECIDED})
+        elif item.get("field_name") == BASIS_FIELD and _overrides(item, turned_down, taken):
+            # accepting the choice would count the quantity a person turned down and drop the one they accepted
+            plan.skipped.append({"field": key, "reason": ALREADY_DECIDED})
         elif locked:
             plan.skipped.append({"field": key, "reason": CATEGORY_LOCKED})
         elif partly_read:
