@@ -74,7 +74,9 @@ def figure(document: str, field: str, site: str, of: str = "", state: str = "cou
 def test_documents_come_with_their_accept_state_and_quantities(wired: FakeStore,
                                                               monkeypatch: pytest.MonkeyPatch) -> None:
     text = seen(wired, monkeypatch, DOCS)
-    assert '"quantity":43067,"unit":"therm"' in text and '"site":"Kent Cannery"' in text
+    # February's bill waits on its fuel type, so the page counts January's alone
+    assert '"quantity":20000,"unit":"therm"' in text and '"quantity":23067,"unit":"therm"' in text
+    assert '"quantity":43067' not in text
     assert '"quantity":32.5,"unit":"lb"' in text and '"review":"not accepted"' in text
     assert '"quantity":376.45,' in text and "376.45074" not in text
     assert "not_all_shown" not in text
@@ -114,7 +116,7 @@ def test_a_conversion_of_a_typed_number_or_across_kinds_is_refused(wired: FakeSt
                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     text = seen(wired, monkeypatch, ("calculate", {"operation": "convert", "values": "999 therm;MMBtu"}),
                 ("calculate", {"operation": "convert", "values": "43067 therm;gallon"}))
-    assert "a quantity and unit from the question" in text and "without a heating value" in text
+    assert "exactly as the question writes them" in text and "without a heating value" in text
 
 
 def test_sixty_documents_are_listed_by_name_with_none_cut(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,7 +129,7 @@ def test_sixty_documents_are_listed_by_name_with_none_cut(wired: FakeStore, monk
 
 KENT = figure("KentElec", "activity_quantity", "Kent Cannery")
 RIGHT = [
-    ([DOCS], "Kent Cannery used 43,067 therms of natural gas [doc:KentGas]."),
+    ([DOCS], "Kent Cannery used 20,000 therms of natural gas in January [doc:KentGas]."),
     ([DOCS], "By accepted bills Tacoma Works used 75.5 MWh of electricity [doc:TacElec] and Kent Cannery 40 MWh "
              "[doc:KentElec]."),
     ([DOCS], "These are not accepted: TacElecFeb.pdf [doc:TacElecFeb] and Statement.pdf [doc:Statement]."),
@@ -138,7 +140,8 @@ RIGHT = [
     ([TOTALS], "The statement states Scope 1 of 1,234.6 t CO2e, not accepted yet [doc:Statement]."),
 ]
 WRONG = [
-    ([DOCS], "Tacoma Works used 43,067 therms of natural gas [doc:KentGas]."),
+    ([DOCS], "Tacoma Works used 20,000 therms of natural gas [doc:KentGas]."),
+    ([DOCS], "Kent Cannery used 43,067 therms of natural gas [doc:KentGas]."),
     ([DOCS], "Kent Cannery used 376.45 therms of natural gas [doc:TacGas]."),
     ([DOCS], "Kent Cannery used 75.5 MWh of electricity [doc:TacElec]."),
     ([DOCS], "R-404A 32.5 lb was added [doc:Refrig]."),
@@ -163,3 +166,93 @@ def test_a_conversion_of_the_questions_own_quantity_goes_out(wired: FakeStore,
     lookups = [("calculate", {"operation": "convert", "values": "43067 therm;MMBtu"})]
     assert answered(wired, monkeypatch, lookups, "43,067 therms is 4,306.7 MMBtu [calc:worked:1].",
                     "What is 43,067 therms in MMBtu?") == "answered"
+
+
+# --- an answer names its file; what the documents do not hold is "not found" (invented data) ------------------------
+
+def invented(wired: FakeStore) -> str:
+    eid = engagement(wired, docs=0)
+    wired.add_document("HM", "CT-S1-FUELQTY", [_gas(742, "2025-03-01", "2025-03-31", plant="Tacoma Works")],
+                       engagement_id=eid, org_id=str(ORG_A))
+    wired.documents[-1]["file_name"] = "harbor-mill-gas-march.pdf"
+    return eid
+
+
+VALUES = ("get_document_values", {"document_id": "HM"})
+
+
+@pytest.mark.parametrize("reply", [
+    {"answer": "Tacoma Works used 742 MMBtu of natural gas in March [doc:HM#p1].", "cited": []},
+    {"answer": "Tacoma Works used 742 MMBtu of natural gas in March.", "cited": ["doc:HM#p1"]},
+])
+def test_an_answer_names_the_file_it_came_from(wired: FakeStore, monkeypatch: pytest.MonkeyPatch,
+                                               reply: dict[str, Any]) -> None:
+    use(monkeypatch, FakeModel(calls(VALUES), reply))
+    body = ask_it(invented(wired), "What did Tacoma use in March?").json()
+    assert body["status"] == "answered" and "[doc:HM#p1]" in body["answer"]
+    assert "harbor-mill-gas-march.pdf" in body["citations"][0]["label"]
+
+
+def test_a_converted_document_figure_names_its_file(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    given = figure("HM", "activity_quantity", "Tacoma Works", "natural_gas")
+    use(monkeypatch, FakeModel(calls(DOCS), calls(("calculate", {"operation": "convert", "values": given + ";therm"})),
+                               {"answer": "742 MMBtu is 7,420 therms [calc:worked:1]."}))
+    body = ask_it(invented(wired), "What is it in therms?").json()
+    assert body["status"] == "answered", body
+    assert "harbor-mill-gas-march.pdf" in body["citations"][0]["label"]
+
+
+def test_what_the_documents_do_not_answer_is_plainly_not_found(wired: FakeStore,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    made_up = {"answerable": False, "answer": "The boiler was replaced by Nordvik Heating for 9,800 dollars."}
+    use(monkeypatch, FakeModel(calls(DOCS), made_up))
+    body = ask_it(invented(wired), "Who replaced the boiler?").json()
+    assert body["status"] == "no_data" and body["answer"] == ask.NO_DATA_NOTE and body["citations"] == []
+
+
+@pytest.mark.parametrize("reply", [
+    {"answer": "The boiler was replaced in 2025 for 9,800 dollars [doc:HM#p1]."},
+    {"answer": "The boiler was replaced by Nordvik Heating."},
+])
+def test_a_made_up_answer_with_a_number_or_no_source_never_goes_out(wired: FakeStore, monkeypatch: pytest.MonkeyPatch,
+                                                                    reply: dict[str, Any]) -> None:
+    use(monkeypatch, FakeModel(calls(VALUES), reply, reply, reply))
+    body = ask_it(invented(wired), "Who replaced the boiler?").json()
+    assert body["status"] == "unverified" and body["answer"] == ask.UNVERIFIED and body["citations"] == []
+
+
+# --- review of 45ec8342: one page's count, a typed quantity keeps its unit, side and basis are not mixed ------------
+
+def test_records_flagged_against_each_other_are_never_added(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=0)
+    wired.add_document("OV", "CT-S1-FUELQTY", [_gas(100, "2025-01-01", "2025-01-31"),
+                                               _gas(120, "2025-02-01", "2025-02-28"),
+                                               _gas(220, "2025-01-01", "2025-02-28")],
+                       engagement_id=eid, org_id=str(ORG_A))
+    model = FakeModel(calls(("list_documents", {})), {"answerable": False, "answer": "x"})
+    use(monkeypatch, model)
+    ask_it(eid, "How much gas?")
+    assert '"quantity":440' not in model.contents[-1] and "flagged as a possible duplicate" in model.contents[-1]
+
+
+@pytest.mark.parametrize(("question", "values", "allowed"), [
+    ("What is 43,067 therms in MMBtu?", "43067 therm;MMBtu", True),
+    ("What is 43,067 kWh in MMBtu?", "43067 MWh;MMBtu", False),
+    ("What is 500 metric tons in kg?", "500 ton;kg", False),
+    ("What is 100 ccf in therms?", "100 therm;MMBtu", False),
+])
+def test_a_typed_quantity_keeps_its_own_unit(wired: FakeStore, monkeypatch: pytest.MonkeyPatch,
+                                             question: str, values: str, allowed: bool) -> None:
+    calc = ("calculate", {"operation": "convert", "values": values})
+    model = FakeModel(calls(calc), {"answerable": False, "answer": "x"})
+    use(monkeypatch, model)
+    assert ask_it(engagement(wired, docs=0), question).status_code == 200
+    assert ('"result"' in model.contents[-1]) is allowed
+
+
+def test_a_typed_quantity_is_not_the_companys(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    calc = ("calculate", {"operation": "convert", "values": "999 therm;MMBtu"})
+    reply = {"answer": "Kent Cannery used 99.9 MMBtu of natural gas [calc:worked:1]."}
+    use(monkeypatch, FakeModel(calls(calc), reply, reply, reply))
+    body = ask_it(engagement(wired, docs=0), "Kent used 999 therms, what is that in MMBtu?").json()
+    assert body["status"] == "unverified"

@@ -161,6 +161,7 @@ class _Totals:
     lines_left_out: set[str]
     records_left_out: set[tuple[str, str]]  # (document, record label)
     duplicates: dict[str, set[str]]  # record key -> the keys it is flagged against, unless resolved
+    rows: dict[str, dict[Any, dict[str, Any]]] | None = None  # document -> value id -> the row the page counts
 
 
 async def _loaded(ctx: Context, db: AsyncSession) -> Any:
@@ -239,8 +240,37 @@ def _keep_totals(ctx: Context, r: dict[str, Any]) -> _Totals:
     held = ctx.read["totals"] = _Totals(
         {str(ln.get("key")) for ln in r.get("calculation_lines") or []
          if ln.get("excluded_from_boundary") or ln.get("locked")},
-        {(str(x.get("document_id")), str(x.get("record"))) for x in r.get("excluded") or []}, duplicates)
+        {(str(x.get("document_id")), str(x.get("record"))) for x in r.get("excluded") or []}, duplicates,
+        _page_rows(r))
     return held
+
+
+def _page_rows(r: dict[str, Any]) -> dict[str, dict[Any, dict[str, Any]]] | None:
+    """The records each calculation line counts, as the page shows them; None when the lines say nothing of records."""
+
+    lines = [ln for ln in r.get("calculation_lines") or [] if isinstance(ln.get("step1"), dict) and "rows" in ln["step1"]]
+    if not lines:
+        return None
+    out: dict[str, dict[Any, dict[str, Any]]] = {}
+    for line in lines:
+        for row in line["step1"]["rows"] or []:
+            key = row.get("candidate_id") or (row.get("quantity"), row.get("unit"))
+            out.setdefault(str(row.get("document_id")), {})[key] = {**row, "line_key": line.get("key")}
+    return out
+
+
+def _page_row(doc: Any, record: Any, rows: dict[Any, dict[str, Any]]) -> dict[str, Any] | None:
+    """The page's row for this record, if a line counts it."""
+
+    for item in record.fields.values():
+        if item.candidate_id and item.candidate_id in rows:
+            return rows[item.candidate_id]
+    typed = record.fields.get("activity_quantity")
+    if typed is not None and not typed.candidate_id:
+        number = _number_of(typed.value)
+        return next((row for key, row in rows.items() if isinstance(key, tuple) and number is not None
+                     and _number_of(key[0]) == number), None)
+    return None
 
 
 def _record_standing(doc: Any, position: int, record: Any, aside: bool, totals: _Totals) -> str:
@@ -251,9 +281,19 @@ def _record_standing(doc: Any, position: int, record: Any, aside: bool, totals: 
         return "summary"
     lines = targets - cl.FIXED_TARGETS
     if (aside or not lines or lines <= totals.lines_left_out
-            or (doc.document_id, record.label) in totals.records_left_out):
+            or (doc.document_id, record.label) in totals.records_left_out or _held_back(doc, record, totals)):
         return "not_counted"
     return "counted"
+
+
+def _held_back(doc: Any, record: Any, totals: _Totals) -> bool:
+    """A quantity someone accepted that the page still does not count (its fuel type is not accepted, say)."""
+
+    from backend.app.services.reviewed_evidence import REVIEWED
+
+    item = record.fields.get("activity_quantity") or record.fields.get("refrigerant_added")
+    return (totals.rows is not None and item is not None and item.status in REVIEWED
+            and _page_row(doc, record, totals.rows.get(doc.document_id, {})) is None)
 
 
 _STANDING = {"summary": "summary document or company workbook: reference only, never added to other values",
@@ -470,71 +510,141 @@ def _review_of(doc: Any) -> str:
 
 
 def _quantities(ctx: Context, doc: Any, loaded: Any, totals: _Totals | None, refs: Collector) -> list[dict[str, Any]]:
-    """What one document holds, as printed: its quantities per facility and unit, accepted or not, and the totals a
-    company statement or workbook states. Records of one kind are added up here, exactly."""
+    """What one document holds: its quantities per facility and unit, and the totals a company statement or workbook
+    states. What is counted is what the page counts (the calculation lines' own rows); records the quality check flags
+    against each other are listed one by one, never added up."""
 
     from backend.app.services.engagement_recalculation_service import record_key_of
     from backend.app.services.reviewed_evidence import REVIEWED
 
     if doc is None:
         return []
-    ref = f"doc:{doc.document_id}"
-    name = clip(doc.document.get("file_name"), 120) or "Document"
     summary = doc.canonical_type_id in cl.SUMMARY_TYPES
-    groups: dict[tuple[str, str, str, str, str], list[tuple[Decimal, Any, int, dict[str, Any]]]] = {}
+    page = None if totals is None or totals.rows is None else totals.rows.get(doc.document_id, {})
+    found: list[_Held] = []
+    used: list[Any] = []
     for position, record in enumerate(doc.records):
         standing = "unknown" if totals is None else _record_standing(doc, position, record, doc in loaded.aside, totals)
         site = _site_of(ctx, doc.facility_ids[position] if position < len(doc.facility_ids) else None)
         kind = record.fields.get("refrigerant_type") or record.fields.get("fuel_type")
         unit_field = record.fields.get("activity_unit")
+        row = None if page is None or summary else _page_row(doc, record, page)
+        if row is not None:
+            used.append(row)
+        keys = frozenset(record_key_of(x) for x in (record.parts or [record]))
         for key, item in record.fields.items():
             if item.status == "rejected" or not (key in _QUANTITIES or (summary and key.endswith("_total"))):
                 continue
-            accepted = item.status in REVIEWED
-            number = _number_of(item.value if accepted else item.extracted)
+            reviewed = item.status in REVIEWED
+            number = _number_of(item.value if reviewed else item.extracted)
             unit = item.unit or (str(unit_field.value or unit_field.extracted or "") if unit_field else "")
+            if row is not None and key == "activity_quantity":
+                number, unit = _number_of(row.get("quantity")), str(row.get("unit") or unit)
             if number is None or not unit:
                 continue
             what = str((kind.value or kind.extracted or "") if kind else "")
             when = {k: str(v) for k in ("service_period_start", "service_period_end", "service_date",
                                         "transaction_date")
                     if (f := record.fields.get(k)) and (v := f.value if f.status in REVIEWED else f.extracted)}
-            group = (key, site, unit, what, standing if accepted else f"{standing}, not accepted")
-            groups.setdefault(group, []).append((number, record, position, when))
+            counted = reviewed if summary or page is None else row is not None and reviewed
+            state = standing if counted or summary or standing == "not_counted" else "not_counted" if reviewed \
+                else f"{standing}, not accepted"
+            if summary and not reviewed:
+                state = f"{standing}, not accepted"
+            found.append(_Held(key, site, unit, what, state, counted, not reviewed, number, record.record_index,
+                               position, keys, when))
+    for row in (page or {}).values():  # a document's accepted total is a row of its own
+        if row not in used and (number := _number_of(row.get("quantity"))) is not None and row.get("unit"):
+            index = len(found)
+            found.append(_Held("activity_quantity", "", str(row["unit"]), "", "counted", True, False, number, None,
+                               -1 - index, frozenset(), {"service_period_start": str(row.get("period_start") or ""),
+                                                         "service_period_end": str(row.get("period_end") or "")}))
+    groups: dict[tuple[str, str, str, str, str], list[_Held]] = {}
+    for one in found:
+        groups.setdefault((one.key, one.site, one.unit, one.what, one.state), []).append(one)
     out = []
-    for (key, site, unit, what, state), rows in groups.items():
-        standing, _, waiting = state.partition(", ")
-        total = sum((r[0] for r in rows), Decimal(0))
-        starts = [d for r in rows for k, d in r[3].items() if k != "service_period_end"]
-        ends = [d for r in rows for k, d in r[3].items() if k != "service_period_start"]
-        period = {"service_period_start": min(starts), "service_period_end": max(ends)} if starts and ends else {}
-        keys = frozenset(record_key_of(x) for _, record, _, _ in rows for x in (record.parts or [record]))
-        flagged = frozenset().union(*((totals.duplicates.get(k, set()) for k in keys) if totals else ()))
-        lines = sorted({slot.target for slot in doc.slots for _, _, i, _ in rows if i in slot.records}
-                       - cl.FIXED_TARGETS)
-        where = {**({"on_line": lines} if lines else {}), **({"site": site} if site else {}), **period}
-        covers = frozenset().union(*(bill("", doc.document_id, f"r:{r.record_index}") for _, r, _, _ in rows))
-        pending = frozenset(f"{doc.document_id}:{r.record_index}" for _, r, _, _ in rows) if waiting else frozenset()
-        about = ask_claims.row_tags(where)
-        identity: dict[str, Any] = {"measure": "activity" if key == "activity_quantity" else f"field:{key}",
-                                    "covers": covers}
-        if key.endswith("_total"):  # a company's own total: the reported side of that comparison
-            identity = {"measure": "co2e", "side": "reported", "covers": _covers_of_total(key)}
-            about |= ask_claims.tags_of_ref(f"calc:{key}")
-            unit = "t CO2e" if unit.casefold() == "tco2e" else unit
-        label = f"{name}, {_field_label(key)}" + (f", {site}" if site else "") + (f", {what}" if what else "")
-        figure = f"quantity|{key}|{site}|{what}|{state}".replace(";", ",")
-        _figure(refs, ref, figure, total, unit, label, standing=standing, records=keys, duplicates=flagged,
-                about=about, pending=pending, **identity)
-        stated = key.endswith("_total")
-        out.append({"ref": ref, "figure": f"{ref}|{figure}", "field": _field_label(key),
-                    "reported" if stated else "quantity": quantity(float(total)), "unit": unit,
-                    **({"total_of": key} if stated else {}), **({"on_line": lines} if lines else {}),
-                    **({"site": site} if site else {}), **({"of": what} if what else {}),
-                    **period, "accepted": not waiting,
-                    **({"records": len(rows)} if len(rows) > 1 else {}),
-                    **({"in_totals": _STANDING[standing]} if standing in _STANDING else {})})
+    for rows in groups.values():
+        every = frozenset().union(*(r.keys for r in rows))
+        duplicates = totals.duplicates if totals else {}
+        apart = [r for r in rows if len(rows) > 1
+                 and any(duplicates.get(k, set()) & (every - r.keys) for k in r.keys)]
+        together = [r for r in rows if r not in apart]
+        for n, group in enumerate(([together] if together else []) + [[r] for r in apart]):
+            separate = group[0] in apart
+            entry = _quantity_entry(doc, group, totals, refs, summary, f"|record {n + 1}" if separate else "")
+            if entry is None:
+                continue
+            if separate:
+                entry["not_added"] = ("flagged as a possible duplicate of, or overlapping with, another record of this "
+                                      "document: listed on its own, a person decides")
+            out.append(entry)
     return out
+
+
+@dataclass(frozen=True)
+class _Held:
+    key: str
+    site: str
+    unit: str
+    what: str
+    state: str
+    counted: bool
+    pending: bool
+    number: Decimal
+    index: Any
+    position: int
+    keys: frozenset[str]
+    when: dict[str, str]
+
+
+def _quantity_entry(doc: Any, group: list[_Held], totals: _Totals | None, refs: Collector, summary: bool,
+                    suffix: str) -> dict[str, Any] | None:
+    from backend.app.services.engagement_recalculation_service import DATA_POINTS
+
+    first = group[0]
+    key, site, unit, what = first.key, first.site, first.unit, first.what
+    standing, _, waiting = first.state.partition(", ")
+    total = sum((r.number for r in group), Decimal(0))
+    if not math.isfinite(float(total)):
+        return None
+    ref = f"doc:{doc.document_id}"
+    name = clip(doc.document.get("file_name"), 120) or "Document"
+    starts = [d for r in group for k, d in r.when.items() if k != "service_period_end" and d]
+    ends = [d for r in group for k, d in r.when.items() if k != "service_period_start" and d]
+    period = {"service_period_start": min(starts), "service_period_end": max(ends)} if starts and ends else {}
+    keys = frozenset().union(*(r.keys for r in group))
+    flagged = frozenset().union(*((totals.duplicates.get(k, set()) for k in keys) if totals else ()))
+    positions = {r.position for r in group}
+    lines = sorted({slot.target for slot in doc.slots if positions & set(slot.records)} - cl.FIXED_TARGETS)
+    where = {**({"on_line": lines} if lines else {}), **({"site": site} if site else {}), **period}
+    covers = frozenset().union(*(bill("", doc.document_id, f"r:{r.index}") for r in group))
+    pending = frozenset(f"{doc.document_id}:{r.index}" for r in group if r.pending)
+    about = ask_claims.row_tags(where)
+    flow = {"refrigerant_added": "added", "refrigerant_recovered": "recovered"}.get(key)
+    if flow:
+        about |= {("flow", flow)}
+    identity: dict[str, Any] = {"measure": "activity" if key == "activity_quantity" else f"field:{key}",
+                                "covers": covers}
+    label_field = _field_label(key)
+    if summary and key.endswith("_total"):  # a company's own total: the reported side of that comparison
+        identity = {"measure": "co2e", "side": "reported", "covers": _covers_of_total(key),
+                    "basis": "market" if "market" in key else "location" if key.startswith("scope2") else ""}
+        about |= ask_claims.tags_of_ref(f"calc:{key}")
+        unit = "t CO2e" if unit.casefold() == "tco2e" else unit
+        label_field = next((label for k, label, *_ in DATA_POINTS if k == key), label_field)
+    label = f"{name}, {label_field}" + (f", {site}" if site else "") + (f", {what}" if what else "")
+    figure = f"quantity|{key}|{site}|{what}|{first.state}{suffix}".replace(";", ",")
+    _figure(refs, ref, figure, total, unit, label, standing=standing, records=keys, duplicates=flagged,
+            about=about, pending=pending, **identity)
+    stated = summary and key.endswith("_total")
+    accepted = all(r.counted for r in group)
+    return {"ref": ref, "figure": f"{ref}|{figure}", "field": label_field,
+            "reported" if stated else "quantity": quantity(float(total)), "unit": unit,
+            **({"total_of": key} if stated else {}), **({"on_line": lines} if lines else {}),
+            **({"site": site} if site else {}), **({"of": what} if what else {}),
+            **period, "accepted": accepted,
+            **({"records": len(group)} if len(group) > 1 else {}),
+            **({"in_totals": _STANDING[standing]} if standing in _STANDING else {})}
 
 
 def _covers_of_total(key: str) -> frozenset[tuple[str, ...]]:
@@ -546,7 +656,7 @@ def _number_of(value: Any) -> Decimal | None:
         number = Decimal(str(value).replace(",", "").strip())
     except InvalidOperation:
         return None
-    return number if number.is_finite() else None
+    return number if number.is_finite() and math.isfinite(float(number)) else None
 
 
 def _ai_check(item: Any) -> dict[str, Any]:
@@ -609,11 +719,12 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
                             + (f", p. {page}" if page else f", {sheet}!{cell}" if (sheet or cell) else ""),
                             document_id=wanted, page=page, sheet=sheet, cell=cell))
             shown = item.value if reviewed else item.extracted
+            flow = {"refrigerant_added": "added", "refrigerant_recovered": "recovered"}.get(name)
             if item.status != "rejected":
                 _figure(refs, ref, f"{_field_label(name)}|{record.record_index}", shown, item.unit, _field_label(name),
                         measure="activity" if name == "activity_quantity" else f"field:{name}",
                         covers=bill("", wanted, f"r:{record.record_index}"), standing=standing, records=keys,
-                        duplicates=flagged, about=ask_claims.row_tags(where),
+                        duplicates=flagged, about=ask_claims.row_tags(where) | ({("flow", flow)} if flow else set()),
                         pending=frozenset() if reviewed else frozenset({f"{wanted}:{record.record_index}"}))
             values.append({
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
@@ -1384,7 +1495,8 @@ def _refusal(operation: str, figures: list[Figure]) -> str | None:
     if len({f.measure for f in figures}) > 1:
         return MEASURE_REFUSAL
     if operation == "difference":
-        return None
+        both = len({f.side for f in figures}) > 1 and len({f.basis for f in figures if f.basis}) > 1
+        return ask_claims.BOTH_REFUSAL if both else None
     if operation == "sum":
         if any(f.standing == "summary" for f in figures):
             return SUMMARY_REFUSAL
@@ -1413,39 +1525,56 @@ def _refusal(operation: str, figures: list[Figure]) -> str | None:
     return None
 
 
+_UNIT_SHOWN = {"short_ton": "short tons", "metric_ton": "metric tons", "ton_hour": "ton-hours"}
+
+
+def _unit_of(text: str) -> tuple[str | None, str]:
+    """(the unit a whole label names, " CO2e" when it is of that): never a unit merely mentioned inside other words."""
+
+    base = re.sub(r"(?i)\s*co2e$", "", text.strip().replace("₂", "2"))
+    return fuel_units.canonical_unit(base, True), " CO2e" if base != text.strip().replace("₂", "2") else ""
+
+
 def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
     """A quantity in another unit of the same kind (therms to MMBtu, pounds to kg): one looked-up figure, or a quantity
-    the auditor typed in the question, never any other number."""
+    and its unit as they stand together in the question, never any other number."""
 
     given, _, target = values.partition(";")
     name = _named_figure(given.strip().strip("[]"), evidence)
     held = evidence.figures.get(name)
+    typed = held is None
     if held is not None:
         number, unit = held.value, held.unit
     else:
         parts = given.strip().split(None, 1)
         found = _number_of(parts[0]) if parts else None
-        if found is None or len(parts) != 2 or found not in evidence.asked:
-            return {"error": "Give a figure's name, or a quantity and unit from the question, then ; and the new unit."}
-        number, unit = found, parts[1]
-    source, goal = fuel_units.unit_named(unit, True), fuel_units.unit_named(target.strip(), True)
+        unit = parts[1] if len(parts) == 2 else ""
+        source = _unit_of(unit)[0]
+        if found is None or not source or not ask_claims.stated_with_unit(evidence.question, found, source):
+            return {"error": "Give a figure's name, or a quantity with its unit exactly as the question writes them, "
+                             "then ; and the new unit."}
+        number = found
+    (source, of), (goal, _) = _unit_of(unit), _unit_of(target)
     try:
         if not source or not goal:
             raise fuel_units.UnitError("unknown unit")
-        out = fuel_units.convert(number, source, goal)
+        out = fuel_units.convert_exact(number, source, goal)
     except fuel_units.UnitError:
         return {"error": "These two units cannot be converted into one another without a heating value or a density."}
+    was, now = _UNIT_SHOWN.get(source, source) + of, _UNIT_SHOWN.get(goal, goal) + of
     ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"
-    evidence.add_ref(Ref(ref, "calculation", clip(f"Conversion: {unit} to {target.strip()}", 120)))
+    source_name = "" if held is None else f", {held.label}"  # the file the quantity came from
+    evidence.add_ref(Ref(ref, "calculation", clip(f"Conversion: {was} to {now}{source_name}", 120)))
     shown = quantity(out)
     identity: dict[str, Any] = {} if held is None else {"about": held.about, "pending": held.pending}
-    evidence.figures[f"{ref}|result"] = Figure(Decimal(str(out)), target.strip(), "Conversion", **identity)
+    evidence.figures[f"{ref}|result"] = Figure(Decimal(str(out)), now, "Conversion", **identity)
+    start = quantity(float(number))
+    evidence.converted[ref] = (str(shown), Decimal(str(start)), number, source, typed)
     missing = ("1 value is not accepted yet",) if held is not None and held.pending else ()
     if missing:  # the answer says so, as for a sum of it
         evidence.incomplete[ref] = (ask.dump(shown), missing)
-    return {"ref": ref, "operation": "convert", "from": {"quantity": quantity(float(number)), "unit": unit},
-            "result": shown, "unit": target.strip(),
-            **({"missing": list(missing)} if missing else {})}
+    return {"ref": ref, "operation": "convert", "from": {"quantity": start, "unit": was},
+            "result": shown, "unit": now, **({"missing": list(missing)} if missing else {})}
 
 
 def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:

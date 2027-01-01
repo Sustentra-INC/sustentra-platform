@@ -272,7 +272,8 @@ class Evidence:
     shown: set[tuple[Decimal, int]] = field(default_factory=set)  # rounded for a screen: only exactly as shown
     excluded: dict[str, str] = field(default_factory=dict)  # Methodology exclusions: ref -> the text that names them
     figures: dict[str, Figure] = field(default_factory=dict)  # by "ref|key", what calculate may use
-    asked: set[Decimal] = field(default_factory=set)  # the numbers typed in the question: calculate may convert one
+    question: str = ""  # calculate may convert a quantity that stands in it
+    converted: dict[str, tuple[str, Decimal, Decimal, str, bool]] = field(default_factory=dict)  # what was converted
     incomplete: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)  # result ref -> (figure, gaps)
     facts: list[ask_claims.Fact] = field(default_factory=list)  # each figure with its unit, labels and source
     compared: dict[str, ask_claims.Difference] = field(default_factory=dict)  # the differences calculate worked out
@@ -714,6 +715,7 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
         rules: dict[str, Any] = {"marker": MARKER, "number": _NUMBER, "exempt": _EXEMPT, "grounded": grounded,
                                  "sites": evidence.sites, "file_name": _FILE}
         if step.answerable:
+            problems.extend(ask_claims.conversion_problems(answer, valid, evidence.converted, MARKER, evidence.sites))
             problems.extend(ask_claims.problems(answer, valid, facts, worked=evidence.compared,
                                                 lines=evidence.fuel_lines, **rules))
         for draft in step.draft_request:
@@ -851,7 +853,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
     used; neither loses the calls already made (the route records each as it returns)."""
 
     system = system_prompt()
-    evidence = Evidence(asked=numbers_in(question))
+    evidence = Evidence(question=normal(question))
     done: list[tuple[ToolCall, str]] = []
     used: list[str] = []
     for first in standing:  # read for every question before the model is asked (the Methodology exclusions)
@@ -906,7 +908,10 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
             problems += _wording_problems(clean_answer(step.answer))
         if not problems:
             if step.answerable:
-                answer = _not_complete(clean_answer(step.answer), valid, evidence)
+                answer = clean_answer(step.answer)
+                if not MARKER.search(answer):  # the panel names a source only where the text holds its ref
+                    answer = f"{answer} {''.join(f'[{r}]' for r in valid)}"
+                answer = _not_complete(answer, valid, evidence)
             else:
                 answer, valid = _as_returned(clean_answer(step.answer), [r for _, r in done], own_sentences), []
             draft = next((d for d in (normalise_draft(x, contacts, category_ok) for x in step.draft_request[:1])

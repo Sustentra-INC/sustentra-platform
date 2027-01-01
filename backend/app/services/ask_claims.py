@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from backend.app.domain import fuel_units
 from backend.app.services import ask_fuels
 
 Tags = frozenset[tuple[str, str]]  # what a figure is about: (kind, value)
@@ -95,8 +96,61 @@ ZERO_REFUSAL = "A share of zero or of a negative figure cannot be worked out."
 PART_REFUSAL = "The first figure is not a part of the second, so it has no share of it."
 OVERLAP_REFUSAL = "These overlap (the same figure, or a total and one of its parts), so adding them counts twice."
 WHOLE_REFUSAL = "A share is only of one looked-up line, category or scope total, or of both scopes together."
-REFUSALS = (WHOLE_REFUSAL, SUMMARY_REFUSAL, UNCOUNTED_REFUSAL, FLAGGED_REFUSAL, MEASURE_REFUSAL, SIDE_REFUSAL, BASIS_REFUSAL,
+BOTH_REFUSAL = ("Reported against recalculated is compared on one basis: location with location, market with market.")
+REFUSALS = (BOTH_REFUSAL, WHOLE_REFUSAL, SUMMARY_REFUSAL, UNCOUNTED_REFUSAL, FLAGGED_REFUSAL, MEASURE_REFUSAL, SIDE_REFUSAL, BASIS_REFUSAL,
             ZERO_REFUSAL, PART_REFUSAL, OVERLAP_REFUSAL)
+
+
+def stated_with_unit(text: str, number: Decimal, unit: str) -> bool:
+    """Whether ``number`` stands in ``text`` right before ``unit`` (by any of the unit's names)."""
+
+    for found in re.finditer(r"(?<![\w.,])\d[\d,]*(?:\.\d+)?", text):
+        if _decimal(found.group(0)) != number:
+            continue
+        rest = text[found.end():]
+        first = re.match(r"[\s-]{0,2}(?=[A-Za-z])", rest)
+        if first is None:
+            continue
+        ends = [m.end() for m in re.finditer(r"(?:CO2e?(?![A-Za-z])|[A-Za-z]+[³3]?)", rest[first.end():])][:4]
+        words = rest[first.end():]
+        for end in reversed(ends):  # the longest name that is a unit: "metric tons", never its "tons"
+            named = fuel_units.canonical_unit(re.sub(r"(?i)\s*co2e$", "", words[:end]), True)
+            if named:
+                if named == unit:
+                    return True
+                break
+    return False
+
+
+# words that make a typed quantity sound like the engagement's own
+_OUR_DATA = re.compile(r"\b(?:company|client|bills?|invoices?|documents?|meters?|records?|accepted|used|uses|usage|"
+                       r"consum\w*|bought|purchased|emit\w*|emissions|sites?|facilit\w*|engagement|scope)\b",
+                       re.IGNORECASE)
+
+
+def conversion_problems(answer: str, cited: Collection[str], converted: Mapping[str, tuple[str, Decimal, Decimal, str, bool]],
+                        marker: re.Pattern[str], sites: Collection[str]) -> list[str]:
+    """A converted figure is said with what it was converted from; a quantity the auditor typed is never made to sound
+    like the engagement's."""
+
+    out: list[str] = []
+    bare = _blank(marker, answer)
+    stated = {_decimal(m.group(0).rstrip(",.")) for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", bare)}
+    for ref, (shown, start, exact, unit, typed) in converted.items():
+        if ref not in cited and _decimal(shown) not in stated:
+            continue
+        if not (stated_with_unit(bare, start, unit) or stated_with_unit(bare, exact, unit)):
+            out.append(f"Say what was converted, with its unit: {start} {unit}.")
+        if typed:
+            for part in _SENTENCE.split(answer):
+                plain = _blank(marker, part)
+                about = ref in part or any(_decimal(m.group(0).rstrip(",.")) == _decimal(shown)
+                                           for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", plain))
+                if about and (_OUR_DATA.search(plain)
+                              or any(p.search(plain) for _, p in site_patterns(sites))):
+                    out.append("The quantity converted was typed in the question: say only the conversion, not whose "
+                               "it is.")
+    return out
 
 
 def _plain_words(text: str) -> str:
@@ -140,11 +194,13 @@ def tags_of_ref(ref: str) -> Tags:
                 out.add(("fuel", fuel))
             if code := _REFRIGERANT.fullmatch(parts[2]):
                 out.add(("refrigerant", code[1]))
+            if parts[1] == "fugitive":
+                out.add(("flow", "added"))  # a fugitive line holds what was lost or added, never what was recovered
         return frozenset(out)
     if kind != "calc" or key.startswith(("worked", "attention")):
         return _NONE
     scope = ("1" if key.startswith(("scope1", "stationary", "mobile", "fugitive", "process", "biogenic")) else
-             "2" if key.startswith(("scope2", "purchased")) else "")
+             "2" if key.startswith(("scope2", "purchased")) else "3" if key.startswith("scope3") else "")
     if scope:
         out.add(("scope", scope))
     if scope == "2":
@@ -243,6 +299,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
             if isinstance(named, str) and ":" in named:
                 ref, unit, tags = named, "", tags_of_ref(named)
             tags = tags | row_tags(node)
+            if flow := {"Refrigerant added": "added", "Refrigerant recovered": "recovered"}.get(str(node.get("field"))):
+                tags = tags | {("flow", flow)}
             if isinstance(node.get("total_of"), str):  # a total a company's document states
                 tags = tags | tags_of_ref(f"calc:{node['total_of']}")
             if "coverage_percent" in node:
@@ -334,7 +392,7 @@ def combined(figures: Collection[Any], operation: str) -> Tags:
         named = [*whole.about, ("basis", whole.basis), ("side", whole.side), ("label", whole.label.casefold())]
         return frozenset({("share", "yes")} | kept | {("whole:" + k, v) for k, v in named if v})
     out: set[tuple[str, str]] = {("sum", "yes")} if operation == "sum" else set()
-    for kind in ("scope", "category", "fuel", "gas", "refrigerant", "site", "month", "year", "basis"):
+    for kind in ("scope", "category", "fuel", "gas", "refrigerant", "flow", "site", "month", "year", "basis"):
         held = [{v for k, v in f.about if k == kind} | ({f.basis} - {""} if kind == "basis" else set()) for f in figures]
         if all(held) or (kind == "basis" and any(held)):
             out |= {(kind, v) for values in held for v in values}
@@ -401,7 +459,8 @@ _LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
                  ("recalculated", r"\bre-?calculat\w+|\bre-?comput\w+|\bours\b|\bour\s+(?:figure|total|number|calculation)\b|"
                                   r"\bwe\s+(?:get|got|calculated?|computed?|work(?:ed)?\s+(?:it\s+)?out|make\s+it)\b|"
                                   r"\bsustentra(?:'s)?\s+(?:figure|total|number|is|scope[\s-]*[12])\b")),
-        "scope": (("1", r"\bscope[\s-]*1\b"), ("2", r"\bscope[\s-]*2\b")),
+        "scope": (("1", r"\bscope[\s-]*1\b"), ("2", r"\bscope[\s-]*2\b"), ("3", r"\bscope[\s-]*3\b")),
+        "flow": (("recovered", r"\brecover(?:ed|y|ies)?\b"), ("added", r"\badded\b|\btopped[\s-]up\b|\brecharged\b")),
         "category": (("stationary", r"\bstationary\b"), ("mobile", r"\bmobile\b"),
                      ("fugitive", r"\bfugitive\b|\brefrigerants?\b"), ("process", r"\bprocess\s+emissions?\b"),
                      ("electricity", r"\belectricity\b|\bpower\b"), ("steam", r"\bsteam\b"),
@@ -410,6 +469,8 @@ _LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
                 ("n2o", r"\bN2O\b|\bnitrous\s+oxide\b"), ("hfcs", r"\bHFCs?\b"), ("pfcs", r"\bPFCs?\b"), ("sf6", r"\bSF6\b"),
                 ("nf3", r"\bNF3\b"), ("biogenic", r"\bbiogenic\b")),
     }.items()}
+_ALL_SITES = re.compile(r"\b(?:all|every|both|each)\s+(?:of\s+)?(?:the\s+|its\s+)?(?:\w+\s+)?"
+                        r"(?:sites?|facilit(?:y|ies)|plants|locations)\b|\bacross\s+the\s+company\b", re.IGNORECASE)
 _ENTITIES = ("scope", "category", "fuel", "gas", "refrigerant", "site", "basis")
 _BREAK = re.compile(r";|,\s|:\s(?=\d)|\b(?:and|but|while|whereas|versus|vs\.?|against|than|compared)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\[\"'])|\n+")
@@ -492,6 +553,7 @@ class _Sentence:
 
     def __init__(self, text: str, sites: tuple[tuple[str, re.Pattern[str]], ...]) -> None:
         self.text = text
+        self.sites = len(sites)
         patterns = {**_LABELS, "site": sites}
         self.found = {kind: sorted((m.start(), value) for value, pattern in held for m in pattern.finditer(text))
                       for kind, held in patterns.items()}
@@ -606,7 +668,8 @@ class _Sentence:
             named = {word for where, word in self.found["scope"] if as_whole(where)}
             if len(named) == 1 and not re.search(_BOTH_SCOPES, self.text, re.IGNORECASE):
                 return False  # one scope named as the whole of a share of both
-        elif _EVERYTHING.search(_blank(_NOT_EVERYTHING, self.text)):
+        elif _EVERYTHING.search(_blank(_NOT_EVERYTHING, self.text)) \
+                or re.search(r"\b(?:in\s+total|overall|altogether)\b", self.text, re.IGNORECASE):
             return False
         if not self._names_whole(fact, at, as_whole, after_of, both) or not self._subject_is_the_part(fact, at):
             return False
@@ -727,6 +790,11 @@ class _Sentence:
             return False
         if fact.get("bills") and fact.get("sum") and not fact.get("share") and not self._period_fits(fact, at):
             return False
+        flows, flow = self.said("flow", at), fact.get("flow")
+        if flows and (not flows <= flow if flow else "recovered" in flows):
+            return False
+        if len(fact.get("site")) == 1 and self.sites > 1 and _ALL_SITES.search(self.text):
+            return False  # one site's figure is not every site's
         if fact.get("share"):
             return self._share_fits(fact, at)
         for kind in ("side", *_ENTITIES):
@@ -953,6 +1021,11 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
             plain = _blank(file_name, plain)
         sentence = _Sentence(plain, patterns)
         masked = _blank(_NOT_FIGURE, _blank(_DATE, _blank(exempt, _blank(ask_fuels.pattern(), plain))))
+        if sources and _has_figure(plain):
+            for ref, held in (worked or {}).items():
+                bases = {v for tags in (held.first, held.second) for k, v in tags if k == "basis"}
+                if ref in refs and len(bases) > 1 and len(sentence.every("basis")) < 2:
+                    out.append("This difference is between location-based and market-based: name both.")
         if sources:
             out += [f"{why}." for why in (_direction(sentence, refs, pairs, worked or {}), _limit(plain, refs, facts))
                     if why]

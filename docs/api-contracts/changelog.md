@@ -1,5 +1,15 @@
 # Changelog
 
+## Ask Sustentra: counted records, typed units, named sources (31 Dec 2026)
+
+No migration, no new route or response field. **No number changes** on any screen. See `assistant.md`.
+
+- Quantities in the documents list are what the recalculation page counts; records flagged as duplicates or overlaps are never added.
+- A typed quantity is converted only with the unit it was typed with, and is not called the company's.
+- A difference never mixes both the basis and reported against recalculated.
+- Recovered is not said of refrigerant that was added, one site's bills are not called all sites', and a share of one scope is not a share of the total.
+- An answer's sources are always shown in its text, and a conversion's citation names the file.
+
 ## Ask Sustentra: fuels, months and company figures in the answer check (30 Dec 2026)
 
 No migration, no new route or response field, no new wording. **No number changes**. See `assistant.md`.
