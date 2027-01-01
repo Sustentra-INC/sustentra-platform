@@ -913,15 +913,24 @@ def _drop_refrigerant_note(value: dict[str, Any]) -> None:
 
 def _carry_use_note(record: Mapping[str, Any], value: Any) -> Any:
     """The form has no use note, so a save keeps the stored one while the set is the same: the decision's, else the
-    suggestion's. A note sent by the client is not read, and a new set starts with none."""
+    suggestion's. A save that goes back to a set the row had takes the note from the last stored value with that set,
+    else from the suggestion; a refrigerants note is not brought back. A note sent by the client is not read."""
 
     if not isinstance(value, dict):
         return value
+    from backend.app.services import methodology_gwp  # late: it imports services that import this module
+
     value = {k: v for k, v in value.items() if k != "applies_to"}
+    suggested = (record.get("suggestion") or {}).get("value")
     held = (record.get("decision") or {}).get("value")
     if not isinstance(held, dict) or not held.get("set"):  # nothing decided, a blank row or a rejected one
-        held = (record.get("suggestion") or {}).get("value")
-    if isinstance(held, dict) and held.get("applies_to") and held.get("set") == value.get("set"):
+        held = suggested
+    back = not isinstance(held, dict) or held.get("set") != value.get("set")
+    if back:
+        earlier = [entry.get("value") for entry in reversed(record.get("value_history") or []) if isinstance(entry, dict)]
+        held = next((v for v in (*earlier, suggested) if isinstance(v, dict) and v.get("set") == value.get("set")), None)
+    if isinstance(held, dict) and held.get("applies_to") and not (
+            back and methodology_gwp.use_of(held["applies_to"]) == methodology_gwp.REFRIGERANTS):
         value["applies_to"] = held["applies_to"]
     return value
 

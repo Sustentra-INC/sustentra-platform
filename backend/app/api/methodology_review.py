@@ -502,8 +502,8 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
                                                            mime_type=document.get("mime_type")))
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
-            _WORKBOOK_ROWS[key] = [{**row, "report": True} for row in facility_tables.from_document(
-                written, document_id, document.get("file_name"), inventory, is_list)]
+            _WORKBOOK_ROWS[key] = facility_tables.from_document(
+                written, document_id, document.get("file_name"), inventory, is_list)
         if key not in _WORKBOOK_ROWS:
             parsed = ParserService().parse_document(path, document_id, "facility-list", mime_type=document.get("mime_type"))
             grid = facility_tables.grid_of(parsed)
@@ -511,9 +511,11 @@ def _workbook_rows(document: dict[str, Any], inventory: facility_tables.Inventor
                 raise ValueError("no cells")
             if len(_WORKBOOK_ROWS) >= _WORKBOOK_ROWS_MAX:
                 _WORKBOOK_ROWS.clear()
-            _WORKBOOK_ROWS[key] = facility_tables.from_grid(
+            rows = facility_tables.from_grid(
                 grid, document_id, document.get("file_name"), inventory, is_list, ghg_workbook) + facility_tables.hidden_lists(
                 parsed, document_id, document.get("file_name"), is_list)
+            earlier = facility_tables.earlier_workbook(grid, document.get("file_name"), inventory)
+            _WORKBOOK_ROWS[key] = [{**row, "earlier": True} for row in rows] if earlier else rows
         return _WORKBOOK_ROWS[key]
     except Exception as exc:  # noqa: BLE001 - the page must open without it; log the type only
         logging.getLogger(__name__).warning("methodology: workbook %s not read for facilities (%s)",
@@ -564,8 +566,9 @@ async def _suggested_facilities(db: AsyncSession, engagement: dict[str, Any], lo
             records, rows, unread_documents=unread,
             exclusions=known.exclusions_of(stored.get(known.EXCLUSION_ID)), **facility_list.reviewer_of(settings))
 
-    if _accepted_without_reports(settings) and any(row.get("report") for row in tables):
-        before = suggested([row for row in tables if not row.get("report")])
+    if _accepted_without_reports(settings) and any(row.get("report") or row.get("earlier") for row in tables):
+        # as it was read then: no report's table, and an earlier year's workbook like any other
+        before = suggested([{k: v for k, v in row.items() if k != "earlier"} for row in tables if not row.get("report")])
         if facility_list.state_of(before, settings) != "pending":
             return before
     return suggested(tables)

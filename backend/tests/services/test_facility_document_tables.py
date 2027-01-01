@@ -142,15 +142,93 @@ def _current() -> list[dict[str, Any]]:
 ])
 def test_the_table_of_a_report_only_suggests_facilities(tmp_path: Path, suffix: str, before: tuple[str, ...], earlier: bool) -> None:
     rows = facility_tables.from_document(_report(tmp_path / f"plan{suffix}", before), "r1", f"plan{suffix}", INVENTORY)
-    assert [r["excluded"] for r in rows] == ([None, None, None] if earlier else [None, False, False])
-    rows = [{**r, "report": True} for r in rows]
+    assert [(r["report"], r["earlier"]) for r in rows] == [(True, earlier)] * 3
     # with no other list, nobody already listed is taken off it and nobody is named excluded
     alone = facility_list.suggest([], rows, TYPED)
     assert {f["name"] for f in alone["facilities"]} == {"Larch Works", "Maple Depot", "Alder Shop", "Old Mill"}
     assert alone["excluded"] == []
-    # beside the current workbook: its Alder Shop stays out unless a report with no earlier year has it in
+    # beside the current workbook: its Alder Shop stays out, whatever the report says and whatever its year
     found = facility_list.suggest([], [*rows, *_current()], TYPED)
-    assert {f["name"] for f in found["facilities"]} >= {"Larch Works", "Maple Depot", "Old Mill"}
-    assert [(e["name"], e["source"]["file_name"]) for e in found["excluded"]] == (
-        [("Alder Shop", "Tamarack_GHG_2025.xlsx")] if earlier else [])
+    assert {f["name"] for f in found["facilities"]} == {"Larch Works", "Maple Depot", "Old Mill"}
+    assert [(e["name"], e["source"]["file_name"]) for e in found["excluded"]] == [("Alder Shop", "Tamarack_GHG_2025.xlsx")]
     assert not found["unread"], found["unread_rows"]
+
+
+def _sheet(rows: list[list[str]], name: str = "Tamarack_GHG_2025.xlsx", document: str = "w1") -> list[dict[str, Any]]:
+    grid = Grid()
+    for r, row in enumerate(rows, start=1):
+        for c, text in enumerate(row, start=1):
+            grid.add("Facilities", r, c, text)
+    return facility_tables.from_grid(grid, document, name, INVENTORY)
+
+
+def _written(rows: list[list[str]], name: str = "plan.docx", title: str = "Facilities") -> list[dict[str, Any]]:
+    output = {"text_blocks": [{"text": title}, *({"text": "\t".join(row)} for row in rows)]}
+    return facility_tables.from_document(output, "r1", name, INVENTORY)
+
+
+OWNED = [["Facility", "Ownership %", "Status"], ["Larch Works", "60%", "In scope"], ["Maple Depot", "100%", "In scope"]]
+SAYS_40 = [["Facility", "Address", "Ownership %", "Status"], ["Larch Works", "12 Quarry Rd, Dayton, OH 45402", "40%", "In scope"]]
+
+
+@pytest.mark.parametrize("title", ["Facilities", EARLIER])
+def test_a_report_never_replaces_a_share_and_the_source_is_where_the_value_came_from(title: str) -> None:
+    book = _sheet(OWNED)
+    person = [{"facilityId": "F1", "name": "Larch Works", "jointVenturePct": 60.0,
+               "controlShare": {"approach": "Financial Control", "pct": 60}}]
+    plain, found = facility_list.suggest([], book, person), facility_list.suggest([], [*_written(SAYS_40, title=title), *book], person)
+    larch = next(f for f in found["facilities"] if f["name"] == "Larch Works")
+    assert (larch["jointVenturePct"], larch["controlShare"]["pct"], larch["source"]["file_name"]) == (60.0, 60, "Tamarack_GHG_2025.xlsx")
+    assert found["signature"] == plain["signature"] and len(found["facilities"]) == 2
+    # the reviewer's own share, where no document gives one
+    alone = facility_list.suggest([], _written(SAYS_40, title=title), person)["facilities"]
+    assert [(f["jointVenturePct"], f["controlShare"]["pct"]) for f in alone] == [(60.0, 60)]
+
+
+def test_a_report_fills_a_share_nobody_gives_unless_it_is_of_an_earlier_year() -> None:
+    book = _sheet([["Facility", "Status"], ["Larch Works", "In scope"]])
+    [filled] = facility_list.suggest([], [*_written(SAYS_40), *book])["facilities"]
+    assert (filled["jointVenturePct"], filled["source"]["file_name"]) == (40.0, "plan.docx")
+    for name, title, rows in (("BaseYear23.pdf", "Facilities", SAYS_40), ("plan.docx", "Facilities, FY23 inventory", SAYS_40),
+                              ("plan.docx", "Facilities", [[*SAYS_40[0], "Notes"], [*SAYS_40[1], "2023 inventory"]])):
+        [kept] = facility_list.suggest([], [*_written(rows, name, title), *book])["facilities"]
+        assert "jointVenturePct" not in kept, (name, title)
+
+
+def test_an_unreadable_row_of_a_report_switches_off_no_exclusion() -> None:
+    rows = _written([["Facility", "Grid region"], ["Larch Works", "RFCW"], ["Average", "RFCW"], ["n/a", "CAMX"]])
+    found = facility_list.suggest([], [*rows, *_current()])
+    assert found["unread"] and [e["name"] for e in found["excluded"]] == ["Alder Shop"]
+
+
+def test_a_city_in_the_workbook_and_the_full_address_in_a_report_are_one_facility() -> None:
+    book = _sheet([["Facility", "Address"], ["Larch Works", "Dayton, OH"]])
+    [one] = facility_list.suggest([], [*_written(SAYS_40), *book])["facilities"]
+    assert one["address"] == "Dayton, OH"
+    typed = [{"facilityId": "F1", "name": "Larch Works", "address": "Dayton, OH"}]
+    [mine] = facility_list.suggest([], _written(SAYS_40), typed)["facilities"]
+    assert (mine["facilityId"], mine["address"]) == ("F1", "Dayton, OH")
+    elsewhere = _sheet([["Facility", "Address"], ["Larch Works", "Reno, NV"]])
+    assert len(facility_list.suggest([], [*_written(SAYS_40), *elsewhere])["facilities"]) == 2
+
+
+def test_an_earlier_years_workbook_only_suggests_too() -> None:
+    old = _sheet([["Facilities in the 2023 inventory"], ["Facility", "Ownership %", "Status"], ["Larch Works", "40%", "In scope"],
+                  ["Alder Shop", "100%", "In scope"]], "Base2023.xlsx", "b1")
+    old = [{**row, "earlier": True} for row in old]
+    found = facility_list.suggest([], [*old, *_sheet(OWNED + [["Alder Shop", "100%", "Out of scope"]])])
+    assert [(f["name"], f.get("jointVenturePct")) for f in found["facilities"]] == [("Larch Works", 60.0), ("Maple Depot", None)]
+    assert [e["name"] for e in found["excluded"]] == ["Alder Shop"]
+
+
+@pytest.mark.parametrize("lines, name, earlier", [
+    (["Facilities in the 2023 inventory"], "list.xlsx", True), ([], "Base2023.xlsx", True), ([], "BaseYear23.xlsx", True),
+    (["Sites, FY23"], "list.xlsx", True), (["2025 inventory. Base year 2019."], "list.xlsx", False), ([], "list.xlsx", False),
+])
+def test_a_workbook_is_of_an_earlier_year_by_its_name_and_titles(lines: list[str], name: str, earlier: bool) -> None:
+    grid = Grid()
+    rows = [*([line] for line in lines), ["Facility", "Opened"], ["Larch Works", "2019"]]
+    for r, row in enumerate(rows, start=1):
+        for c, text in enumerate(row, start=1):
+            grid.add("Facilities", r, c, text)
+    assert facility_tables.earlier_workbook(grid, name, INVENTORY) is earlier

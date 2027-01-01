@@ -698,9 +698,11 @@ def test_a_record_told_by_where_a_figure_is_taken_from_is_kept_with_its_own_quot
 def test_a_bill_that_is_not_a_utilitys_is_not_a_utility_invoice() -> None:
     terms = mp._OPTION_TERMS["Utility invoices"]
     for quote in ("the weight on each bill of lading", "the gallons of gas on each bill of lading",
-                  "the monthly bills from the waste hauler", "Supplier bills are kept by purchasing."):
+                  "the monthly bills from the waste hauler", "Supplier bills are kept by purchasing.",
+                  "waste tonnage billed by the supplier", "Monthly bills feed the greenhouse gas inventory."):
         assert mp.names_option(quote, terms) == "no", quote
-    for quote in ("the kWh on each bill", "monthly bills for natural gas", "the therms on the supplier bills"):
+    for quote in ("the kWh on each bill", "monthly bills for natural gas", "the therms on the supplier bills",
+                  "Dekatherms on each bill", "billed by the supplier"):
         assert mp.names_option(quote, terms) == "yes", quote
 
 

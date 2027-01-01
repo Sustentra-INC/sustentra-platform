@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from backend.app.services import methodology_assistant as assistant
 from backend.app.services import methodology_gwp
 from backend.app.services import methodology_review as rules
@@ -120,3 +122,24 @@ def test_an_unaccepted_suggestion_never_removes_an_accepted_answer_from_the_work
     assert scopes is not None
     records["scopes:covered"] = rules.accept(records["scopes:covered"], scopes, ACTOR, NOW)
     assert "Market-based Purchased Electricity" not in labels()  # the reviewer's own scopes leave the box off
+
+
+@pytest.mark.parametrize("through, accepted_between", [("AR6", False), ("AR5", True), ("AR5", False)])
+def test_a_set_changed_and_changed_back_has_its_note_again(through: str, accepted_between: bool) -> None:
+    field = rules.row_field("gwp:abcd1234")
+    assert field is not None
+
+    def save(record: dict[str, Any], set_: str) -> dict[str, Any]:
+        return rules.edit(record, field, {"set": set_, "horizon": "100-year"}, ACTOR, NOW)
+
+    for start in (_gwp(NOTE, "AR4", "gwp:abcd1234"), _accept(_gwp(NOTE, "AR4", "gwp:abcd1234"), "gwp:abcd1234")):
+        changed = save(start, through)
+        assert "applies_to" not in changed["decision"]["value"]
+        if accepted_between:
+            changed = _accept(changed, "gwp:abcd1234")
+        assert save(changed, "AR4")["decision"]["value"] == {"set": "AR4", "horizon": "100-year", "applies_to": NOTE}
+    # a refrigerants note an Accept dropped stays dropped
+    dropped = _accept(_gwp("refrigerants only", "AR4", "gwp:abcd1234"), "gwp:abcd1234")
+    assert save(save(dropped, through), "AR4")["decision"]["value"] == {"set": "AR4", "horizon": "100-year"}
+    fresh = _gwp("refrigerants only", "AR4", "gwp:abcd1234")
+    assert save(save(fresh, through), "AR4")["decision"]["value"] == {"set": "AR4", "horizon": "100-year"}

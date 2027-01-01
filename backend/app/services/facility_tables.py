@@ -117,6 +117,7 @@ _TITLE_WORDS = frozenset((
     "former new owned leased rented managed included excluded in out not no scope boundary inventory organizational "
     "organisational ghg reporting status company by for with joint venture ventures office offices manufacturing "
     "production distribution warehouse retail domestic international overseas year period fy").split())
+_SHORT_YEAR = re.compile(r"(?<![a-z])(?:fy|cy|base[ _-]?year)[ _'-]?(\d\d)(?!\d)", re.I)  # "FY23", "BaseYear23"
 _LEGAL_FORM = frozenset("inc incorporated llc ltd limited corp corporation co plc llp lp".split())
 _HARMLESS_NOTE = re.compile(
     rf"^(?:(?:prepared|reviewed|approved|updated|last updated|compiled) (?:by|on)\b.{{0,60}}|source: company records|"
@@ -1176,24 +1177,37 @@ def _document_tables(parser_output: Mapping[str, Any]) -> list[tuple[int | None,
     return found
 
 
+def _years_in(line: str) -> set[str]:
+    return {*_YEAR.findall(line), *(f"20{year}" for year in _SHORT_YEAR.findall(line))}
+
+
 def _of_earlier_year(parser_output: Mapping[str, Any], file_name: str | None, inventory: Inventory) -> bool:
-    """Whether the file's name or any line of the document (its title, a caption, a heading, a header or footer) gives a
+    """Whether the file's name or anything in the document (its title, a caption, a heading, a table's own cell) gives a
     year before the inventory's, or another reporting year."""
 
     if not inventory.years:
         return False
     lines = [file_name or "", *(line for block in parser_output.get("text_blocks") or [] if isinstance(block, Mapping)
-                                for line in str(block.get("text") or "").split("\n") if "\t" not in line)]
-    return any(_of_another_year(line, inventory) or any(year < inventory.years[0] for year in _YEAR.findall(line))
+                                for line in str(block.get("text") or "").split("\n"))]
+    return any(_of_another_year(line, inventory) or any(year < inventory.years[0] for year in _years_in(line))
                for line in lines)
+
+
+def earlier_workbook(grid: Grid, file_name: str | None, inventory: Inventory) -> bool:
+    """Whether a workbook is of an earlier year: its name, a sheet's name or a line of one cell gives a year before the
+    inventory's and none of them gives one of its years. A table's own cells ("Opened 2019") say nothing of the file."""
+
+    lines = [file_name or "", *grid.sheets,
+             *(row[0].text for sheet in grid.sheets for n in grid.rows(sheet) if len(row := grid.row(sheet, n)) == 1)]
+    years = {year for line in lines for year in _years_in(line)}
+    return bool(inventory.years) and not years & set(inventory.years) and any(year < inventory.years[0] for year in years)
 
 
 def from_document(parser_output: Mapping[str, Any], document_id: str, file_name: str | None,
                   inventory: Inventory = Inventory(), is_list: bool = False) -> list[dict[str, Any]]:
-    """The facilities of the facility tables written in a Word document or a PDF, read as a workbook's sheet is. Such a
-    table only suggests facilities: it leaves none out (``excluded`` is never True), and it has no ``rest``, so it never
-    makes another document's row unreadable. In a document that gives an earlier year it does not say who is in either
-    (``excluded`` is None)."""
+    """The facilities of the facility tables written in a Word document or a PDF, read as a workbook's sheet is. Each row
+    says it is a ``report``'s, and whether the document is of an ``earlier`` year: ``facility_list`` takes such a row as a
+    suggestion only."""
 
     earlier = _of_earlier_year(parser_output, file_name, inventory)
     out: list[dict[str, Any]] = []
@@ -1205,11 +1219,7 @@ def from_document(parser_output: Mapping[str, Any], document_id: str, file_name:
                     grid.add("", number, column, text)
         for entry in from_grid(grid, document_id, file_name, inventory, is_list):
             entry["source"].pop("source_reference", None)
-            if not entry.get("unread"):
-                if page is not None:
-                    entry["source"]["source_reference"] = {"page_number": page}
-                entry.pop("rest", None)
-                entry.pop("line", None)
-                entry.update(excluded=None if earlier or entry["excluded"] else False, reason="")
-            out.append(entry)
+            if page is not None and not entry.get("unread"):
+                entry["source"]["source_reference"] = {"page_number": page}
+            out.append({**entry, "report": True, "earlier": earlier})
     return out

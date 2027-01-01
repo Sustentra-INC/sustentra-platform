@@ -97,6 +97,53 @@ def _region_of(row: Mapping[str, Any]) -> str:
     return "" if row.get("region_differs") else _subregion(row.get("region"))
 
 
+# --- rows that only suggest -------------------------------------------------------------------------------------------
+def _only_suggests(row: Mapping[str, Any]) -> bool:
+    """A row of a table written in a report, or of an earlier year's workbook."""
+
+    return bool(row.get("report") or row.get("earlier"))
+
+
+def _one_site(one: str, other: str) -> bool:
+    """Whether a report's address and another's, for one name, are one site: either has none, they are the same, or one
+    gives no street and the city (and the state, where both do) agree."""
+
+    if not one or not other or same_address(one, other):
+        return True
+    a, b = place_of(one), place_of(other)
+    return not (a.street and b.street) and bool(a.city) and a.city == b.city and (not a.state or not b.state or a.state == b.state)
+
+
+def _add_suggestions(merged: dict[str, dict[str, Any]], rows: Sequence[Mapping[str, Any]]) -> tuple[int, list[dict[str, Any]]]:
+    """Add what the rows that only suggest bring: a facility nobody else lists, and for one somebody does, the fields that
+    are empty there (``fill``). They never change a value, a source or who is excluded, and an earlier year's row gives no
+    share. Returns how many repeated a facility, and those that could not be told apart."""
+
+    found, repeated, unclear = _merged([
+        {**{k: v for k, v in r.items() if k not in ("rest", "line")}, "excluded": False, "reason": "",
+         "jv": None if r.get("earlier") else r["jv"]} for r in rows])
+    listed = list(merged)
+    for key, row in found.items():
+        same = [k for k in listed if key_of(merged[k]["name"]) == key_of(row["name"])
+                and _one_site(merged[k]["address"], row["address"])]
+        if not same:
+            merged[key] = {**row, "suggested": True}
+            continue
+        repeated += 1
+        if len(same) > 1:
+            continue
+        kept = merged[same[0]]
+        fill = kept.setdefault("fill", {})
+        values = {"address": row["address"], "accounts": row["accounts"], "meters": row["meters"], "jv": row["jv"],
+                  "region": _region_of(row)}
+        for field, value in values.items():
+            if value not in (None, "", []) and kept.get(field) in (None, "", []) and field not in fill:
+                fill[field] = value
+                if field == "jv":
+                    fill["source"] = row["source"]
+    return repeated, unclear
+
+
 # --- the suggested list ---------------------------------------------------------------------------------------------
 def _slug(name: str) -> str:
     """The name in an id. One cut short, or with nothing usable in it, ends in a hash of the whole name."""
@@ -187,6 +234,8 @@ def _match(listed: Mapping[str, Mapping[str, Any]], existing: Sequence[Mapping[s
     for field in (0, 1):
         take(pairs(field, lambda a, b: bool(a) and place_of(a) == place_of(b)), first=True)
         take(pairs(field, same_address))
+    for field in (0, 1):  # one that only a report lists: "Dayton, OH" typed is its full address there
+        take([(key, i) for key, i in pairs(field, lambda a, b: bool(a and b) and _one_site(a, b)) if listed[key].get("suggested")])
     count = Counter(_parts(key)[0] for key in listed)
     gone = {key for key in listed if key not in out and any(
         _may_be(key, r) and (count[_parts(key)[0]] == 1 or (_parts(key)[1] and _parts(r)[1])) for r in removed)}
@@ -352,6 +401,8 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     ``unread_documents``: the workbooks that could not be read (``{document_id, file_name, is_list}``); ``documents``: the
     ids of the documents that gave a facility."""
 
+    aside = [r for r in tables if _only_suggests(r)]
+    tables = [r for r in tables if not _only_suggests(r)]
     as_tables = {r["source"].get("document_id") for r in tables}  # their records are the same rows, read once more
     in_tables = {(r["source"].get("document_id"), key_of(r["name"])) for r in tables if not r.get("unread")}
     unread = [r for r in [*records, *tables] if r.get("unread") and not (r in records and r["source"].get("document_id") in as_tables)]
@@ -368,13 +419,16 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     unread += [unread_row(r["line"], r["source"]) for i, r in enumerate(r for r in read if "rest" in r) if i in differ]
     listed_rows += [r for r in read if "rest" not in r] + [
         r for i, r in enumerate(r for r in read if "rest" in r) if i not in differ]
-    listed_rows.sort(key=lambda r: bool(r.get("report")))  # a report's table comes after what the others say
     merged, repeated, unclear = _merged(listed_rows)
     unread += unclear
     said, not_read = _said_excluded([r for r in merged.values() if r["excluded"]], exclusions)
     unread += not_read
     for row in merged.values():
         row["excluded"] = row["excluded"] and not unread and not unread_documents and key_of(row["name"]) in said
+    # Added after who is excluded is settled: an unreadable row of theirs switches off nothing.
+    more, not_clear = _add_suggestions(merged, [r for r in aside if not r.get("unread")])
+    repeated += more
+    unread += [*(r for r in aside if r.get("unread")), *not_clear]
     # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
     # A grid region is not part of it: a list already accepted stays accepted with what it was accepted with.
     says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
@@ -400,18 +454,30 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
                                                      "address") if old.get(k) not in (None, "", [])}
         # A name that is not the one the document gave is the reviewer's.
         renamed = old.get("listKey") and _plain_name(old) and key_of(_plain_name(old)) != _parts(old["listKey"])[0]
-        entry.update({"facilityId": ids_of[key], "name": old["name"] if renamed else row["name"], "listKey": key,
-                      "source": row["source"]})
-        if not entry.get("gridRegion") and (region := _region_of(row)):  # the reviewer's own stands
+        suggested = bool(row.get("suggested"))  # only a report lists it: what is there already stands
+        fill = row.get("fill") or {}
+        entry.update({"facilityId": ids_of[key], "name": old["name"] if renamed or (suggested and old.get("name")) else row["name"],
+                      "listKey": key, "source": row["source"]})
+        if not entry.get("gridRegion") and (region := _region_of(row) or fill.get("region")):  # the reviewer's own stands
             entry["gridRegion"] = region
-        if row["address"]:
+        if row["address"] and not (suggested and entry.get("address")):
             entry["address"] = row["address"]
         elif entry.get("address"):  # a document that leaves the address out does not take it away
             entry["listKey"] = list_key(row["name"], entry["address"])
-        for kind, numbers in ((ids.ACCOUNT, row["accounts"]), (ids.METER, row["meters"])):
-            if numbers:
-                entry[ids.KINDS[kind][0]] = numbers[:ids.MAX_PER_FACILITY]
-        if row["jv"] is not None and math.isfinite(row["jv"]):
+        elif fill.get("address"):
+            entry["address"] = fill["address"]
+        for kind, field in ((ids.ACCOUNT, "accounts"), (ids.METER, "meters")):
+            stored = ids.KINDS[kind][0]
+            numbers = row[field] or (fill.get(field) if not entry.get(stored) else None)
+            if numbers and not (suggested and entry.get(stored)):
+                entry[stored] = numbers[:ids.MAX_PER_FACILITY]
+        shared = any(old.get(k) not in (None, "") for k in ("jointVenturePct", "controlShare", "sharePct"))
+        if row["jv"] is None and (filled := fill.get("jv")) is not None and math.isfinite(filled):
+            if not shared:
+                entry["jointVenturePct"] = filled
+            if entry.get("jointVenturePct") == filled:
+                entry["source"] = fill["source"]
+        if row["jv"] is not None and math.isfinite(row["jv"]) and not (suggested and shared):
             chosen = old.get("controlShare")
             if isinstance(chosen, dict) and chosen.get("pct") not in (None, 0, 100) and chosen["pct"] == old.get("jointVenturePct"):
                 entry["controlShare"] = {**chosen, "pct": row["jv"]}  # it was the joint venture's %, which the document changes
@@ -421,14 +487,14 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         used = {id(f) for f in matched.values()}
         facilities += [dict(f) for f in existing if f.get("added") and id(f) not in used]
         stay = _left([f for f in accepted if not f.get("added") and id(f) not in used], [k for k, r in merged.items() if r["excluded"]])
-        if all(r.get("report") for r in listed_rows):  # tables of reports only suggest: nobody listed before goes
+        if not listed_rows:  # only rows that suggest: nobody listed before goes
             stay = [f for f in existing if not f.get("added") and id(f) not in used]
         # With a ``listKey``, so that a removal is remembered for one typed in before the lists too.
         facilities += [{**f, "listKey": f.get("listKey") or list_key(_plain_name(f), f.get("address"))} for f in stay]
     _name_apart(facilities, Counter(_parts(k)[0] for k in merged))
     return {"signature": signature, "facilities": facilities, "excluded": left_out, "removed": sorted(still),
             "repeated": repeated, "unread": len(unread), "unread_rows": _by_file(unread), "unread_documents": [dict(d) for d in unread_documents],
-            "documents": sorted({str(r["source"].get("document_id")) for r in listed_rows})}
+            "documents": sorted({str(r["source"].get("document_id")) for r in [*listed_rows, *(a for a in aside if not a.get("unread"))]})}
 
 
 def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:

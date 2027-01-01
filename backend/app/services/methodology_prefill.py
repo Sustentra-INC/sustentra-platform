@@ -756,10 +756,20 @@ _INCLUDING = frozenset({"include", "includes", "included", "including", "cover",
 
 
 # Words for a bill that need not be a utility's ("each bill of lading", "monthly bills from the waste hauler"): they name
-# an option only in a quote that also names the energy billed for.
+# an option only in a quote that also names the energy billed for. "Billed by the supplier" may leave the energy to the
+# words around it, so it only must not be about something else.
 _ANY_BILL = frozenset({"each bill", "monthly bills", "supplier bills"})
-_ENERGY_WORDS = re.compile(r"\b(?:utilit(?:y|ies)|electric(?:ity)?|power|[km]wh|therms?|mmbtu|[cm]cf|gas|steam|heat(?:ing)?|"
-                           r"cooling|chilled water)\b")
+_BILLED_BY = frozenset({"billed by the supplier", "billed by the utility"})
+_ENERGY_WORDS = re.compile(r"\b(?:utilit(?:y|ies)|electric(?:ity)?|power|[km]wh|(?:deka)?therms?|dth|mmbtu|[cm]cf|gas|steam|"
+                           r"heat(?:ing)?|cooling|chilled water)\b")
+_INVENTORY_NAME = re.compile(r"\bgreen[- ]?house[- ]gas(?:es)?\b")  # the inventory's own name says no energy
+_NOT_ENERGY = re.compile(r"\b(?:waste|hauler|tonnage|landfill|recycling|freight)\b")
+
+
+def _bills_energy(term: str, text: str) -> bool:
+    if term in _ANY_BILL:
+        return bool(_ENERGY_WORDS.search(_INVENTORY_NAME.sub(" ", text)))
+    return term not in _BILLED_BY or bool(_ENERGY_WORDS.search(_INVENTORY_NAME.sub(" ", text))) or not _NOT_ENERGY.search(text)
 
 
 def names_option(quote: str, terms: Sequence[str], negations: frozenset[str] | set[str] = _NEGATIONS,
@@ -771,7 +781,7 @@ def names_option(quote: str, terms: Sequence[str], negations: frozenset[str] | s
     text = match_text(quote)
     negated = False
     for term in terms:
-        if term in _ANY_BILL and not _ENERGY_WORDS.search(text):
+        if not _bills_energy(term, text):
             continue
         pattern = r"(?<![0-9a-z.])(?<!\d,)" + re.escape(norm(term)) + r"(?![0-9a-z])(?![.,]\d)(?! of lading)"
         for match in re.finditer(pattern, text):
