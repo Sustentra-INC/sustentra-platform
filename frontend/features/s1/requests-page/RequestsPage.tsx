@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ApiError } from "../../../lib/api";
+
 import type { DraftRequest } from "../api/assistantAsk";
-import { requestTreeMessage } from "../api/requestTree";
-import { requestActionMessage } from "../api/requests";
+import { getRequestTree, requestTreeMessage, requestTreeView } from "../api/requestTree";
+import { requestActionMessage, tooManyEmails } from "../api/requests";
 import { deleteReply, getThread, newIdempotencyKey, postReply, threadMessage, type ThreadResponse } from "../api/requestThreads";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import { CountBadge } from "../components/CountBadge";
@@ -12,7 +14,7 @@ import { Dropdown } from "../components/Dropdown";
 import { IconPlus, IconSearch, IconSend } from "../components/icons";
 import { useToast } from "../components/Toast";
 import type { BackendRequestsStore } from "../requests/backendRequestsStore";
-import { problemText } from "../requests/maybePromise";
+import { NOT_SAVED_TITLE, problemText } from "../requests/maybePromise";
 import { sendLine, sendWarning } from "../requests/sendOutcome";
 import { EMPTY_THREAD, type RequestThreads } from "../requests/threads";
 import type { EngagementConfig } from "../types";
@@ -47,12 +49,21 @@ export interface RequestsPageProps {
   onRequestDraftOpened?: () => void;
   /** Opens what a request was raised on ("From"), or null when there is nothing to open. */
   openFrom: (item: ListItem) => (() => void) | null;
+  /** The Review tab's count, each time the list is read: the sidebar badge says the same. */
+  onReviewCount?: (count: number) => void;
 }
 
-function matches(item: ListItem, query: string): boolean {
+const refusal = (error: unknown) => (error instanceof ApiError ? (error.body as { detail?: unknown } | null)?.detail : undefined);
+
+function chaseMessage(error: unknown): string {
+  if (error instanceof ApiError && refusal(error) === "follow_up_too_soon") return tooManyEmails(error.retryAfter);
+  return refusal(error) === "request_not_open" ? NOT_SAVED_TITLE : threadMessage(error);
+}
+
+function matches(item: ListItem, query: string, fileNames: string[]): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [item.title, item.text, String(item.number ?? ""), T.typeName(item.type), item.category.label, item.facility, item.period]
+  return [item.title, item.text, String(item.number ?? ""), T.typeName(item.type), item.category.label, item.facility, item.period, ...fileNames]
     .join("\n")
     .toLowerCase()
     .includes(q);
@@ -95,6 +106,16 @@ export function RequestsPage(props: RequestsPageProps) {
     },
     [engagementId]
   );
+  const reviewCount = list?.counts.review;
+  const { onReviewCount } = props;
+  const countRef = useRef(onReviewCount);
+  useEffect(() => {
+    countRef.current = onReviewCount;
+  });
+  useEffect(() => {
+    if (reviewCount !== undefined) countRef.current?.(reviewCount);
+  }, [reviewCount]);
+
   const openId = item?.id;
   const activity = item?.lastActivityAt;
   useEffect(() => {
@@ -113,6 +134,32 @@ export function RequestsPage(props: RequestsPageProps) {
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState<{ draft?: DraftRequest } | null>(null);
   const [panel, setPanel] = useState<{ ids: string[]; pending: boolean; problem: string | null } | null>(null);
+
+  // Search also finds a request by a file's name, as today: the document it was raised on (the Supporting documents
+  // tree has those), and the files of the conversations read.
+  const searching = search.trim() !== "";
+  const [raisedOn, setRaisedOn] = useState<{ id: string; names: Record<string, string> } | null>(null);
+  useEffect(() => {
+    if (!searching) return;
+    let live = true;
+    getRequestTree(engagementId, "documents").then(
+      (tree) => {
+        if (!live) return;
+        const rows = [...requestTreeView({ documents: tree }).requests.values()];
+        setRaisedOn({ id: engagementId, names: Object.fromEntries(rows.flatMap((r) => (r.fileName ? [[r.id, r.fileName]] : []))) });
+      },
+      // The search then goes on without those names.
+      () => live && setRaisedOn({ id: engagementId, names: {} })
+    );
+    return () => {
+      live = false;
+    };
+  }, [searching, engagementId, asks, version]);
+  const namesRead = raisedOn?.id === engagementId ? raisedOn.names : null;
+  const fileNamesOf = (askId: string) => [
+    namesRead?.[askId] ?? "",
+    ...(threadReads[askId]?.data?.replies ?? []).flatMap((r) => r.files.map((f) => f.name)),
+  ];
 
   const { requestDraft, onRequestDraftOpened } = props;
   const opened = useRef<DraftRequest | null>(null);
@@ -201,7 +248,18 @@ export function RequestsPage(props: RequestsPageProps) {
     if (!text && !files.length) return;
     const key = d.key ?? newIdempotencyKey();
     patch(askId, { key });
-    void act(askId, "reply", "problem", () => postReply(engagementId, askId, text, files, key), { text: "", files: [], key: null }, threadMessage);
+    const post = () => postReply(engagementId, askId, text, files, key);
+    // A chaser goes by the follow-up route. With a file it is a reply (the route takes none), and so it is when no
+    // contact is tagged: there is nobody to notify or to limit.
+    const chaser = list?.items.find((i) => i.id === askId)?.lastReplyKind !== "client" && !files.length;
+    const run = chaser
+      ? () =>
+          server.followUp(engagementId, askId, text).catch((error: unknown) => {
+            if (refusal(error) !== "no_client_contacts") throw error;
+            return post();
+          })
+      : post;
+    void act(askId, "reply", "problem", run, { text: "", files: [], key: null }, chaser ? chaseMessage : threadMessage);
   }
 
   function reminder(target: ListItem, days: ReminderDays) {
@@ -241,7 +299,7 @@ export function RequestsPage(props: RequestsPageProps) {
   }
 
   const inTab = list?.items.filter((i) => i.tab === tab) ?? [];
-  const shown = inTab.filter((i) => (!typeFilter || i.type === typeFilter) && matches(i, search));
+  const shown = inTab.filter((i) => (!typeFilter || i.type === typeFilter) && matches(i, search, fileNamesOf(i.id)));
   const draftAsks = asks.filter((a) => a.state === "not_yet_sent");
   const me = (engagement.engagementTeam ?? []).find((m) => m.login === engagement.signedInLogin)?.name ?? engagement.signedInName ?? "";
   // A failure on a request that is not the open one is still said, with its title.
@@ -353,6 +411,10 @@ export function RequestsPage(props: RequestsPageProps) {
             )
           ) : shown.length ? (
             <RequestList items={shown} selected={selected} onSelect={(id) => update((p) => ({ ...p, selected: id }))} />
+          ) : searching && !namesRead && inTab.length ? (
+            <p className={styles.note} role="status">
+              {T.loading}
+            </p>
           ) : (
             <p className={styles.note}>{inTab.length ? T.noMatch : T.noRequests}</p>
           )}

@@ -36,9 +36,9 @@ export function ClosedRecord({ item, draft, onReopen }: { item: ListItem; draft:
           </>
         )}
       </div>
-      {draft.closeProblem ? (
+      {draft.closeProblem || draft.problem ? (
         <p className="s1-field-error" role="alert">
-          {draft.closeProblem}
+          {draft.closeProblem || draft.problem}
         </p>
       ) : null}
       {item.state === "resolved" ? (

@@ -193,7 +193,7 @@ import type { RequestTab } from "../requests/requestTree";
 import { SHOW_COVERAGE, SHOW_NEW_REQUESTS } from "../constants/features";
 import { RequestsPage } from "../requests-page/RequestsPage";
 import { useRequestsPageState } from "../requests-page/pageState";
-import type { ListItem } from "../requests-page/api";
+import { getList as getRequestList, type ListItem } from "../requests-page/api";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
@@ -569,10 +569,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (!engagement.engagementId) return;
     let live = true;
     const timer = window.setTimeout(() => {
-      requestTreeApi
-        .load("documents")
-        .then((tree) => {
-          if (live) setAwaitingReview(awaitingReviewCount(tree));
+      // The new Requests page: the badge is its Review tab's count.
+      (SHOW_NEW_REQUESTS && dataMode === "backend"
+        ? getRequestList(engagement.engagementId).then((list) => list.counts.review)
+        : requestTreeApi.load("documents").then(awaitingReviewCount)
+      )
+        .then((count) => {
+          if (live) setAwaitingReview(count);
         })
         .catch(() => {
           // The badge waits for the next read; the Requests screen says if the tree can't be read.
@@ -582,7 +585,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId, requestsChanged]);
+  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId, requestsChanged, dataMode]);
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -2975,6 +2978,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             requestDraft={requestDraft}
             onRequestDraftOpened={() => setRequestDraft(null)}
             openFrom={openRequestSource}
+            onReviewCount={setAwaitingReview}
           />
         ) : shownView.name === "requests" || shownView.name === "coverage" ? (
           <EvidenceRequests

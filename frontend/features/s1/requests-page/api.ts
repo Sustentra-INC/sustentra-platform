@@ -81,6 +81,12 @@ export function send(
   return bounded((signal) => api<SentRequest>(`${base(engagementId)}/send`, { method: "POST", body, signal }));
 }
 
+/** A chaser (requests.md, follow-up): a team reply that notifies the tagged contacts, once an hour per request, with its
+ *  own record. It takes no files. */
+export function followUp(engagementId: string, askId: string, message: string): Promise<unknown> {
+  return bounded((signal) => api(`${one(engagementId, askId)}/follow-up`, { method: "POST", body: { message }, signal }));
+}
+
 export function setReminder(engagementId: string, askId: string, days: ReminderDays): Promise<unknown> {
   return bounded((signal) => api(`${one(engagementId, askId)}/reminder`, { method: "PUT", body: { days }, signal }));
 }

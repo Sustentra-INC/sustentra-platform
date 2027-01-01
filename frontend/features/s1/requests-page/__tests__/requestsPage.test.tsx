@@ -58,6 +58,24 @@ let items: ListItem[];
 let calls: { method: string; path: string; body: unknown; headers: Headers }[];
 /** A path suffix that answers with this status instead. */
 let fail: Record<string, number>;
+/** The code a failing path answers with. */
+let failCode: string;
+/** The replies of each request's thread. */
+let replies: Record<string, unknown[]>;
+/** Each request's raised-on document, as the Supporting documents tree names it. */
+let raisedOn: Record<string, string>;
+const counted = vi.fn();
+
+const fileReply = (askId: string, name = "meter_august.pdf") => ({
+  id: `reply-${askId}`,
+  authorKind: "client",
+  authorName: "Morgan Osei",
+  authorUserId: "client-1",
+  body: "Attached.",
+  createdAt: "2031-01-10T09:00:00.000Z",
+  deleted: false,
+  files: [{ id: `file-${askId}`, name, type: "application/pdf", size: 2048, pageCount: 1 }],
+});
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -65,21 +83,51 @@ beforeEach(() => {
   items = [];
   calls = [];
   fail = {};
+  failCode = "Refused for the test.";
+  replies = {};
+  raisedOn = {};
+  vi.clearAllMocks();
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const path = url.replace("/api/v1/engagements/" + encodeURIComponent(engagementConfig.engagementId), "");
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
     calls.push({ method, path, body, headers: new Headers(init.headers) });
     const failed = Object.keys(fail).find((suffix) => path.endsWith(suffix));
-    if (failed) return json({ detail: "Refused for the test." }, fail[failed]);
+    if (failed) return new Response(JSON.stringify({ detail: failCode }), { status: fail[failed], headers: { "Retry-After": "1800" } });
     if (path === "/requests/list") {
       const counts = { review: 0, awaiting: 0, closed: 0 };
       items.forEach((i) => (counts[i.tab] += 1));
       return json({ items, counts });
     }
     const thread = path.match(/^\/requests\/([^/]+)\/thread$/);
-    if (thread) return json({ ask: { raisedBy: "Dana Ortiz" }, replies: [] });
-    if (path.startsWith("/requests/tree")) return json({ detail: "no" }, 404);
+    if (thread) return json({ ask: { raisedBy: "Dana Ortiz" }, replies: replies[thread[1]] ?? [] });
+    if (path.startsWith("/requests/tree")) {
+      const requests = Object.entries(raisedOn).map(([id, fileName]) => ({ id, fileName }));
+      const uncategorised = { key: "root:documents", label: "Uncategorised", kind: "system", children: [], requests, openCount: 0, closedCount: 0 };
+      return json({ tab: "documents", nodes: [], uncategorised, openCount: 0, closedCount: 0 });
+    }
+    if (path.endsWith("/preview")) return new Response("%PDF", { headers: { "Content-Type": "application/pdf" } });
+    if (path.endsWith("/placement-suggestions"))
+      return json({
+        folder: { key: "f-gas", path: ["Scope 1", "Natural Gas"] },
+        folders: [{ key: "f-gas", path: ["Scope 1", "Natural Gas"] }],
+        replace: null,
+        documents: [{ document_id: "doc-old", file_name: "old_bill.pdf", facility: "North Plant", period: "Aug 2031" }],
+        ai_used: false,
+        ai_pending: false,
+      });
+    if (path.endsWith("/save") || path.endsWith("/replace"))
+      return json(
+        {
+          document_id: "doc-new",
+          document: { document_id: "doc-new", file_name: "meter_august.pdf", processing_run: {} },
+          already_saved: false,
+          action: path.endsWith("/save") ? "saved" : "replaced",
+          folder_key: "f-gas",
+          folder_path: ["Scope 1", "Natural Gas"],
+        },
+        201
+      );
     return json({});
   });
 });
@@ -96,6 +144,8 @@ const store = {
   reopenAsk: vi.fn(async () => {}),
 };
 
+const filed = vi.fn();
+
 function Host() {
   const [page, update] = useRequestsPageState(engagementConfig.engagementId);
   const asks = items.map(ask);
@@ -110,6 +160,8 @@ function Host() {
       threads={{}}
       onThreadsChange={() => {}}
       openFrom={() => null}
+      onReplyFileFiled={filed}
+      onReviewCount={counted}
     />
   );
 }
@@ -164,7 +216,7 @@ describe("Requests page", () => {
     await show();
     expect(row("A").title).toContain(LONG);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search requests" }), { target: { value: "nothing like it" } });
-    expect(screen.getByText("No requests match.")).toBeInTheDocument();
+    expect(await screen.findByText("No requests match.")).toBeInTheDocument();
   });
 
   it("keeps typed text with its own request when another is opened", async () => {
@@ -180,20 +232,20 @@ describe("Requests page", () => {
   });
 
   it("keeps a failed reply, says so from another request, and retries with the same key", async () => {
-    items = [item("A"), item("B")];
+    const answered = { tab: "review", status: "pending", lastReplyKind: "client" } as const;
+    items = [item("A", answered), item("B", answered)];
     await show();
-    fireEvent.click(tab(/Awaiting/));
     await open("A");
     fail = { "/A/replies": 500 };
-    fireEvent.change(screen.getByRole("textbox", { name: "Chase the client" }), { target: { value: "any news?" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to the client" }), { target: { value: "any news?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await open("B");
     expect(await screen.findByRole("button", { name: /^Title A: / })).toBeInTheDocument();
     await open("A");
-    expect(screen.getByRole("textbox", { name: "Chase the client" })).toHaveValue("any news?");
+    expect(screen.getByRole("textbox", { name: "Reply to the client" })).toHaveValue("any news?");
     fail = {};
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Chase the client" })).toHaveValue(""));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Reply to the client" })).toHaveValue(""));
     const [first, second] = posted("/A/replies");
     expect(second.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
     expect(posted("/B/replies")).toHaveLength(0);
@@ -264,5 +316,163 @@ describe("Requests page", () => {
     expect(screen.getByText("Conclusion: No evidence")).toBeInTheDocument();
     expect(screen.getByText(/drafted by Sustentra's AI/)).toBeInTheDocument();
     expect(screen.getAllByRole("img", { name: "Dana Ortiz" })[0]).toHaveTextContent("DO");
+  });
+});
+
+const attach = (name: string) => {
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  fireEvent.change(input, { target: { files: [new File(["x"], name)] } });
+};
+const openAwaiting = async (id: string) => {
+  await show();
+  fireEvent.click(tab(/Awaiting/));
+  await open(id);
+};
+const chaser = () => screen.getByRole("textbox", { name: "Chase the client" });
+
+describe("Requests page: files", () => {
+  beforeEach(() => {
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+    URL.revokeObjectURL = vi.fn();
+    items = [item("A", { status: "pending", tab: "review", lastReplyKind: "client" })];
+    replies = { A: [fileReply("A")] };
+  });
+  const openFile = async () => {
+    await show();
+    await open("A");
+    await screen.findByText("meter_august.pdf");
+  };
+
+  it("previews a file from the conversation", async () => {
+    await openFile();
+    fireEvent.click(screen.getByRole("button", { name: "Preview meter_august.pdf" }));
+    const panel = await screen.findByRole("dialog", { name: "Preview meter_august.pdf" });
+    await waitFor(() => expect(within(panel).getByTitle("meter_august.pdf")).toHaveAttribute("src", "blob:preview"));
+  });
+
+  it("saves a file to the folder picked", async () => {
+    await openFile();
+    fireEvent.click(screen.getByRole("button", { name: "Save meter_august.pdf to Supporting documents" }));
+    await screen.findByRole("radio", { name: /Natural Gas/ });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    expect(posted("/files/file-A/save")[0].body).toEqual({ folder_key: "f-gas", new_folder_label: null });
+    await waitFor(() => expect(filed).toHaveBeenCalledWith(expect.objectContaining({ askId: "A" })));
+  });
+
+  it("replaces the document picked", async () => {
+    await openFile();
+    fireEvent.click(screen.getByRole("button", { name: "Replace a document with meter_august.pdf" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /old_bill\.pdf/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    });
+    expect(posted("/files/file-A/replace")[0].body).toEqual({ document_id: "doc-old" });
+    expect(await screen.findByText("Replaced old_bill.pdf")).toBeInTheDocument();
+  });
+
+  it("finds a request by the name of a file, raised on it or in a conversation read", async () => {
+    items = [...items, item("B", { status: "pending", tab: "review" })];
+    raisedOn = { B: "scan_of_the_boiler.pdf" };
+    await openFile();
+    const search = screen.getByRole("searchbox", { name: "Search requests" });
+    fireEvent.change(search, { target: { value: "boiler" } });
+    await waitFor(() => expect(row("B")).not.toBeNull());
+    expect(row("A")).toBeNull();
+    fireEvent.change(search, { target: { value: "meter_august" } });
+    await waitFor(() => expect(row("A")).not.toBeNull());
+    expect(row("B")).toBeNull();
+  });
+});
+
+describe("Requests page: chasing, replying and the rest", () => {
+  it("sends a chaser by the follow-up route and says when it is too soon", async () => {
+    items = [item("A")];
+    await openAwaiting("A");
+    fireEvent.change(chaser(), { target: { value: "any news?" } });
+    fail = { "/follow-up": 429 };
+    failCode = "follow_up_too_soon";
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(screen.getByText("You have sent a lot of messages to clients in the last hour. Try again in 30 minutes.")).toBeInTheDocument();
+    expect(chaser()).toHaveValue("any news?");
+    expect(posted("/follow-up")[0].body).toEqual({ message: "any news?" });
+    expect(posted("/replies")).toHaveLength(0);
+  });
+
+  it("sends a chaser as a reply when no contact is tagged", async () => {
+    items = [item("A")];
+    await openAwaiting("A");
+    fireEvent.change(chaser(), { target: { value: "noted" } });
+    fail = { "/follow-up": 422 };
+    failCode = "no_client_contacts";
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(posted("/replies")).toHaveLength(1);
+    await waitFor(() => expect(chaser()).toHaveValue(""));
+  });
+
+  it("answers a client by the reply route, with the attached file", async () => {
+    items = [item("A", { status: "pending", tab: "review", lastReplyKind: "client" })];
+    await show();
+    await open("A");
+    attach("answer.pdf");
+    expect(screen.getByRole("button", { name: "Remove answer.pdf" })).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect((posted("/replies")[0].body as FormData).getAll("files")).toHaveLength(1);
+    expect(posted("/follow-up")).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove answer.pdf" })).toBeNull());
+  });
+
+  it("withdraws with a reason", async () => {
+    items = [item("A")];
+    await openAwaiting("A");
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Title A" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Withdraw" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Reason (required)" }), { target: { value: "Not needed" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
+    });
+    expect(store.withdrawAsk).toHaveBeenCalledWith("A", "Not needed");
+  });
+
+  it("adds a new request with its file and opens it under Review", async () => {
+    store.saveAsk.mockImplementation(async () => {
+      const made = item("N", { status: "draft", tab: "review", state: "not_yet_sent", number: null });
+      items = [made];
+      return ask(made);
+    });
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "New request" }));
+    const dialog = screen.getByRole("dialog", { name: "New request" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "What is needed" }), { target: { value: "The September bill" } });
+    attach("note.pdf");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add request" }));
+    });
+    expect(store.saveAsk).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: "requests_tab", whatIsNeeded: "The September bill", type: "clarify" }),
+      expect.objectContaining({ files: [expect.any(File)], idempotencyKey: expect.any(String) })
+    );
+    expect(await screen.findByRole("region", { name: "Request: Title N" })).toBeInTheDocument();
+  });
+
+  it("sends several drafts together, leaving out the one unticked", async () => {
+    const draft = (id: string) => item(id, { status: "draft", tab: "review", state: "not_yet_sent", number: null });
+    items = [draft("D"), draft("E"), draft("F")];
+    await show();
+    await waitFor(() => expect(counted).toHaveBeenLastCalledWith(3));
+    fireEvent.click(screen.getByRole("button", { name: "Send 3 not yet sent" }));
+    const panel = await screen.findByRole("dialog", { name: "Send requests" });
+    fireEvent.click(within(panel).getByRole("checkbox", { name: "Title E" }));
+    await act(async () => {
+      fireEvent.click(within(panel).getByRole("button", { name: /^(Send|Record as sent)$/ }));
+    });
+    expect(posted("/requests/send")[0].body).toMatchObject({ askIds: ["D", "F"], lineNumbers: { D: 1, F: 2 }, reminderDays: 3 });
   });
 });
