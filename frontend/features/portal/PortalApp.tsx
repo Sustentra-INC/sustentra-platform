@@ -189,7 +189,8 @@ export function PortalApp({
           <p className={styles.note}>{PORTAL_TEXT.noEngagements}</p>
         ) : (
           <EngagementView
-            key={`${engagement.id}-${chosen.round}`}
+            key={engagement.id}
+            refresh={chosen.round}
             engagement={engagement}
             selected={chosen.ask}
             onSelect={select}

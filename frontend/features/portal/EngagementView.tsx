@@ -14,18 +14,21 @@ import styles from "./portal.module.css";
 const READS_AT_ONCE = 4;
 
 /** Whose message is last; a system line is not a message, and the request itself is the team's. */
-export function lastByOf(thread: PortalThread): "team" | "client" {
-  const messages = thread.replies.filter((r) => r.kind !== "system");
-  return messages.at(-1)?.kind === "client" ? "client" : "team";
+export function lastByOf(thread: PortalThread): LastBy[string] {
+  const last = thread.replies.filter((r) => r.kind !== "system").at(-1);
+  return { kind: last?.kind === "client" ? "client" : "team", name: last?.authorName ?? null };
 }
 
 export function EngagementView({
   engagement,
+  refresh,
   selected,
   onSelect,
   onRefused,
 }: {
   engagement: PortalEngagement;
+  /** Changes when the lists are to be read again (a notification was opened). */
+  refresh: number;
   selected: string | null;
   onSelect: (id: string | null) => void;
   onRefused: (error: unknown) => void;
@@ -50,7 +53,7 @@ export function EngagementView({
       if (!on) return;
       setGroups(found);
       const requests = found.flatMap((g) => g.requests);
-      setLastBy(Object.fromEntries(requests.filter((r) => r.replyCount === 0).map((r) => [r.id, "team" as const])));
+      setLastBy(Object.fromEntries(requests.filter((r) => r.replyCount === 0).map((r) => [r.id, { kind: "team" as const, name: null }])));
       const queue = requests.filter((r) => r.replyCount > 0);
       const read = async () => {
         for (let next = queue.shift(); next && on; next = queue.shift()) {
@@ -67,7 +70,7 @@ export function EngagementView({
     return () => {
       on = false;
     };
-  }, [engagement.id, round, onRefused, note]);
+  }, [engagement.id, round, refresh, onRefused, note]);
 
   const request = Array.isArray(groups) ? (groups.flatMap((g) => g.requests).find((r) => r.id === selected) ?? null) : null;
 
@@ -114,6 +117,7 @@ export function EngagementView({
                 key={selected}
                 engagement={engagement}
                 askId={selected}
+                refresh={refresh}
                 onRead={note}
                 onSent={() => setRound((n) => n + 1)}
                 onRefused={onRefused}
@@ -131,12 +135,14 @@ export function EngagementView({
 function OpenRequest({
   engagement,
   askId,
+  refresh,
   onRead,
   onSent,
   onRefused,
 }: {
   engagement: PortalEngagement;
   askId: string;
+  refresh: number;
   onRead: (id: string, thread: PortalThread) => void;
   onSent: () => void;
   onRefused: (error: unknown) => void;
@@ -165,7 +171,7 @@ function OpenRequest({
     return () => {
       on = false;
     };
-  }, [engagement.id, askId, round, onRead, onRefused]);
+  }, [engagement.id, askId, round, refresh, onRead, onRefused]);
 
   if (thread === null) return <p className={styles.note}>{PORTAL_TEXT.loading}</p>;
   if (thread === "gone") return <p className={styles.note}>{PORTAL_TEXT.requestGone}</p>;

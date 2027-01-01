@@ -4,8 +4,8 @@ import type { PortalGroup, PortalRequest } from "./api";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
-/** Who wrote the last message: "client", or "team" (the request itself counts). Absent: not known. */
-export type LastBy = Record<string, "team" | "client">;
+/** Who wrote the last message (the request itself counts as the team's). Absent: not known. */
+export type LastBy = Record<string, { kind: "team" | "client"; name: string | null }>;
 
 export const typeLabel = (type: string) => REQUEST_TYPES.find((t) => t.value === type)?.label ?? null;
 
@@ -49,8 +49,8 @@ export function RequestList({
                       {typeLabel(request.type) ? <span className={styles.meta}>{typeLabel(request.type)}</span> : null}
                       {last ? (
                         <span className={styles.last}>
-                          <Badge kind={last} name={last === "team" ? auditor : null} />
-                          <span className={styles.meta}>{last === "client" ? PORTAL_TEXT.lastYours : PORTAL_TEXT.lastTheirs(auditor)}</span>
+                          <Badge kind={last.kind} name={last.name ?? auditor} small />
+                          <span className={styles.meta}>{last.kind === "client" ? PORTAL_TEXT.lastYours : PORTAL_TEXT.lastTheirs(last.name ?? auditor)}</span>
                         </span>
                       ) : null}
                     </span>
