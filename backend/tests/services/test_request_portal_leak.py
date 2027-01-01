@@ -1,6 +1,6 @@
 """The client portal's answers hold none of the team's own facts about a request: the conclusion, its result and
 reason, the reminder and who it is assigned to. The portal builds each answer field by field; this fails if one of
-them is ever copied over. No database: the two reads the portal makes are replaced."""
+them is ever copied over. No database: the reads the portal makes are replaced."""
 
 from __future__ import annotations
 
@@ -64,21 +64,33 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
     async def thread(_db: Any, _engagement: Any, ask_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         return found[ask_id], []
 
+    async def recorded_from(*_args: Any) -> frozenset[str]:
+        return frozenset()
+
+    async def visible_counts(*_args: Any) -> dict[str, tuple[int, int]]:
+        return {}
+
+    monkeypatch.setattr(portal, "recorded_from", recorded_from)
+    monkeypatch.setattr(portal, "visible_counts", visible_counts)
     monkeypatch.setattr(workpaper_item_service, "list_items", list_items)
     monkeypatch.setattr(replies, "activity", activity)
     monkeypatch.setattr(replies, "thread", thread)
     return found
 
 
+def _client() -> Any:
+    return SimpleNamespace(id=uuid.uuid4(), email="client@client.test")
+
+
 def test_the_clients_request_list_holds_none_of_it(stored: dict[str, dict[str, Any]]) -> None:
-    groups = asyncio.run(portal.requests_of(None, {"id": uuid.uuid4(), "settings": {}}))  # type: ignore[arg-type]
+    groups = asyncio.run(portal.requests_of(None, {"id": uuid.uuid4(), "settings": {}}, _client()))  # type: ignore[arg-type]
     asks = [r for g in groups for r in g["requests"]]
     assert len(asks) == 3 and all(set(r) == REQUEST_KEYS for r in asks)
     _check(groups)
 
 
 def test_the_clients_thread_holds_none_of_it(stored: dict[str, dict[str, Any]]) -> None:
-    user = SimpleNamespace(id=uuid.uuid4())
+    user = _client()
     for ask_id in stored:
         answer = asyncio.run(portal.thread_of(None, {"id": uuid.uuid4()}, ask_id, user))  # type: ignore[arg-type]
         assert set(answer) == {"request", "replies"} and set(answer["request"]) == REQUEST_KEYS
