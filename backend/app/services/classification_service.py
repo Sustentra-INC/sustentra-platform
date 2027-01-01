@@ -461,11 +461,15 @@ class ClassificationService:
 
         kept: list[dict[str, Any]] = []
         electricity_named = bool(ELECTRICITY_RE.search(search_text))
+        # A gas bill with no word of a vehicle or a road fuel: "receipt", "volume" or "fuel" in its small print
+        plain_gas_bill = (has_gas_quantity and bool(CHARGE_RE.search(search_text)) and "natural gas" in search_text
+                          and not any(cue.search(search_text)
+                                      for cue in (VEHICLE_RE, DISTANCE_RE, MOBILE_USE_RE, ROAD_FUEL_RE)))
         for candidate in candidates:
             type_id = candidate["canonical_type_id"]
             if type_id == ELECTRICITY_TYPE and not electricity_named and STATIONARY_TYPE in credits:
                 continue  # gas units and no kWh: not an electricity bill
-            if type_id == MOBILE_TYPE and stationary_site_use:
+            if type_id == MOBILE_TYPE and (stationary_site_use or plain_gas_bill):
                 # Fuel burned on site (a dryer, a boiler, deliveries to a tank) is not a vehicle's fuel.
                 candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
                 candidate["review_required"] = True
