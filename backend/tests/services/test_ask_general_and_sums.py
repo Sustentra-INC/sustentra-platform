@@ -16,6 +16,7 @@ from backend.app.services import ask_tools
 from backend.app.services.ask_sustentra import Evidence, Figure, ToolCall
 from backend.tests.services.test_ask_faults import ENGAGEMENT, Offline, answers
 from backend.tests.services.test_ask_sustentra import Script, call, go, step
+from backend.tests.services.ask_stated import stated
 
 GENERAL = "Location-based uses the grid's average. Market-based uses what a company bought. Both are Scope 2."
 ASKED = "How do location-based and market-based differ?"
@@ -122,7 +123,8 @@ def test_the_answer_itself_says_what_is_missing() -> None:
         return text
 
     script = Script(step(tool_calls=[call("calculate", operation="share", values="calc:a|x; calc:b|x")]),
-                    step(answer="A is 25% of B [calc:worked:1]."))
+                    step(answer="A is 25% of B [calc:worked:1].",
+                         facts=[stated("A is 25% of B", ("calc:worked:1", "25", "%"))]))
     out = go(script, look=fake)
     assert out.status == "answered"
     assert out.answer == "A is 25% of B [calc:worked:1].\n\nNot complete: 1 item needs input."

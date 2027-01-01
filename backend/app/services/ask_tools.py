@@ -36,7 +36,7 @@ from backend.app.domain import fuel_units
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_general import GLOSSARY
 from backend.app.services import calculation_lines as cl
-from backend.app.services import ask_claims, ask_status, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
+from backend.app.services import ask_claims, ask_facts, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
@@ -200,34 +200,28 @@ def _site_of(ctx: Context, anchor: Any) -> str:
     return ""
 
 
-def _note_fuels(ctx: Context, r: dict[str, Any]) -> None:
-    """Every line of the engagement that names a fuel, with its site and category: a fuel word in an answer goes to
-    the one of them it fits best."""
+async def _recalculation_of(ctx: Context, db: AsyncSession) -> dict[str, Any]:
+    """The recalculation, worked out once a question."""
 
-    found = set()
-    for line in r.get("calculation_lines") or []:
-        key = str(line.get("key"))
-        tags = dict(ask_claims.tags_of_ref(f"line:{key}"))
-        if "fuel" in tags:
-            site = _site_of(ctx, key.rsplit(":", 1)[-1]).casefold()
-            found.add((tags["fuel"], site, tags.get("category", "")))
-    ctx.read["fuels"] = frozenset(found)
+    from backend.app.api import recalculation as recalculation_api
+
+    if "recalculation" not in ctx.read:
+        ctx.read["recalculation"] = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
+    held: dict[str, Any] = ctx.read["recalculation"]
+    return held
 
 
 async def _totals(ctx: Context, db: AsyncSession) -> _Totals | None:
     """None when the recalculation cannot be read: then no record's value is added to another."""
 
-    from backend.app.api import recalculation as recalculation_api
-
     if "totals" in ctx.read:
         held: _Totals = ctx.read["totals"]
         return held
     try:
-        r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
+        r = await _recalculation_of(ctx, db)
     except Exception as exc:  # noqa: BLE001
         logger.warning("ask_sustentra: totals not read (%s)", type(exc).__name__)
         return None
-    _note_fuels(ctx, r)
     return _keep_totals(ctx, r)
 
 
@@ -515,8 +509,8 @@ def _review_of(doc: Any) -> str:
     return "accepted" if done == len(states) else "not accepted" if not done else "partly accepted"
 
 
-async def document_states(ctx: Context) -> dict[str, ask_status.DocState]:
-    """Every document's real state, for checking what an answer says of it. Raises when it cannot be read."""
+async def records(ctx: Context) -> ask_facts.Records:
+    """Every record an answer's facts are checked against, read from the engagement itself. Raises when it cannot be."""
 
     from backend.app.api import documents as documents_api
     from backend.app.services.engagement_recalculation_service import record_key_of
@@ -526,26 +520,90 @@ async def document_states(ctx: Context) -> dict[str, ask_status.DocState]:
         listed = await documents_api.list_documents(ctx.engagement_id, user=ctx.user, db=db)
         loaded = await _loaded(ctx, db)
         totals = await _totals(ctx, db)
+        requests = await workpaper_item_service.list_items(db, ctx.engagement["id"], "ask")
+        activity = await replies.activity(db, ctx.engagement["id"])
+        decided = await workpaper_item_service.list_items(db, ctx.engagement["id"], methodology_review.KIND)
+        approach = await consolidation_basis.accepted_approach(db, ctx.engagement["id"])
     if totals is None:
         raise LookupError("totals not read")
+    r = ctx.read["recalculation"]
     read = {d.document_id: d for d in [*loaded.docs, *loaded.aside]}
-    out = {}
+    out = ask_facts.Records(sites=tuple(str(f["name"]) for f in _sites(ctx.engagement)),
+                            approach_set=bool(approach))
+    period = [str(ctx.engagement.get(f"reporting_period_{end}") or "") for end in ("start", "end")]
+    out.months = ask_facts.months_between(*period)
     for item in listed["items"]:
         doc = read.get(str(item.get("document_id")))
-        values: list[tuple[Decimal | None, bool]] = []
+        values: list[ask_facts.Value] = []
+        fields: list[bool] = []
+        tags: set[tuple[str, str]] = set()
+        sites: set[str] = set()
         flagged = False
-        for record in doc.records if doc else []:
+        if doc:
+            lines = {slot.target for slot in doc.slots} - cl.FIXED_TARGETS
+            tags = {t for key in lines for t in ask_claims.tags_of_ref(f"line:{key}")}
+            sites = {site for facility in doc.facility_ids if (site := _site_of(ctx, facility))}
+        page = None if totals.rows is None or doc is None else totals.rows.get(doc.document_id, {})
+        summary = doc is not None and doc.canonical_type_id in cl.SUMMARY_TYPES
+        for position, record in enumerate(doc.records if doc else []):
+            assert doc is not None
+            site = _site_of(ctx, doc.facility_ids[position] if position < len(doc.facility_ids) else None)
             held = _held_back(doc, record, totals)
+            standing = _record_standing(doc, position, record, doc in loaded.aside, totals)
             flagged = flagged or any(totals.duplicates.get(record_key_of(x)) for x in (record.parts or [record]))
-            for key, item_field in record.fields.items():
-                if item_field.status == "rejected":
+            unit_field = record.fields.get("activity_unit")
+            row = None if page is None or summary else _page_row(doc, record, page)
+            when = [str((f.value if f.status in REVIEWED else f.extracted) or "")
+                    for k in ("service_period_start", "service_period_end", "service_date", "transaction_date")
+                    if (f := record.fields.get(k))]
+            months = ask_facts.months_between(min(w for w in when if w), max(when)) if any(when) else frozenset()
+            for key, field_ in record.fields.items():
+                if field_.status == "rejected":
                     continue
-                reviewed = item_field.status in REVIEWED
-                values.append((_number_of(item_field.value if reviewed else item_field.extracted),
-                               reviewed and not (held and key in _QUANTITIES)))
-        out[str(item["document_id"])] = ask_status.DocState(
-            clip(item.get("file_name"), 120) or "Document", tuple(values), bool(item.get("withdrawn")),
-            bool(item.get("set_aside") or item.get("withdrawn")), flagged)
+                reviewed = field_.status in REVIEWED and not (held and key in _QUANTITIES and doc not in loaded.aside)
+                fields.append(reviewed)
+                if not (key in _QUANTITIES or (summary and key.endswith("_total"))):
+                    continue
+                number = _number_of(field_.value if field_.status in REVIEWED else field_.extracted)
+                unit = field_.unit or (str(unit_field.value or unit_field.extracted or "") if unit_field else "")
+                if row is not None and key == "activity_quantity":
+                    number, unit = _number_of(row.get("quantity")), str(row.get("unit") or unit)
+                counted = standing == "counted" and reviewed and (page is None or row is not None)
+                values.append(ask_facts.Value(number, unit, reviewed, counted, months, site))
+        halted = "halted" if item.get("halted") else "partly_read" if item.get("partly_read") else (
+            "not_read" if str(item.get("processing_status") or "").lower() not in {"completed", "complete", "read"}
+            else "")
+        out.documents[f"doc:{item['document_id']}"] = ask_facts.DocState(
+            clip(item.get("file_name"), 120) or "Document", tuple(values), tuple(fields), bool(item.get("withdrawn")),
+            bool(item.get("set_aside") or item.get("withdrawn")), flagged, halted, frozenset(tags), frozenset(sites))
+    for row in requests:
+        ask_ = row.get("payload")
+        if isinstance(ask_, dict) and ask_.get("id"):
+            s = rts.request_summary(ask_, rts.key_of(ask_), None, activity.get(str(ask_.get("id"))))
+            digits = re.search(r"\d+", str(s.get("requestNumber") or s["id"]))
+            out.requests[f"req:{safe(s['id'])}"] = (int(digits[0]) if digits else None,
+                                                    frozenset({str(s.get("state")), str(s.get("status"))}),
+                                                    str(s.get("title") or ""))
+    for entry in _exclusions({row["item_key"]: row["payload"] for row in decided}, Collector()):
+        out.exclusions[entry["ref"]] = "accepted" if entry["review_status"] == "accepted" else "waiting"
+    gaps = []
+    for check in r.get("quality_checks") or []:
+        ref = f"calc:check:{safe(check.get('id'))}"
+        if absent := (check.get("detail") or {}).get("missing_months") or check.get("missing_months"):
+            months = frozenset(m for text_ in absent for m in ask_facts.months_between(str(text_), str(text_)))
+            gaps.append(ask_facts.Gap(ref, str(check.get("facility") or ""), ask_claims.check_tags(check), months))
+        elif check.get("trigger") in data_quality_checks.DUPLICATE_TRIGGERS:
+            out.duplicate_checks[ref] = frozenset(str(d) for d in check.get("documents") or [])
+    out.gaps = tuple(gaps)
+    out.lines_left_out = frozenset(f"line:{safe(key)}" for key in totals.lines_left_out)
+    on: dict[str, set[str]] = {}
+    for doc in loaded.docs:
+        for slot in doc.slots:
+            if slot.target not in cl.FIXED_TARGETS:
+                on.setdefault(f"line:{safe(slot.target)}", set()).update(
+                    _site_of(ctx, doc.facility_ids[i]) for i in slot.records if i < len(doc.facility_ids))
+    # a line's total is a facility's only when every bill on it is that facility's
+    out.line_sites = {ref: next(iter(sites)).casefold() for ref, sites in on.items() if len(sites) == 1 and "" not in sites}
     return out
 
 
@@ -672,7 +730,7 @@ def _quantity_entry(doc: Any, group: list[_Held], totals: _Totals | None, refs: 
         about |= ask_claims.tags_of_ref(f"calc:{key}")
         unit = "t CO2e" if unit.casefold() == "tco2e" else unit
         label_field = next((label for k, label, *_ in DATA_POINTS if k == key), label_field)
-    label = f"{name}, {label_field}" + (f", {site}" if site else "") + (f", {what}" if what else "")
+    label = name  # what a source label calls a document: its file name, never an internal field or fuel key
     figure = f"quantity|{key}|{site}|{what}|{first.state}{suffix}".replace(";", ",")
     _figure(refs, ref, figure, total, unit, label, standing=standing, records=keys, duplicates=flagged,
             about=about, pending=pending, **identity)
@@ -873,7 +931,7 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                                 if isinstance(f, dict) and not f.get("resolved"))
             if v.get("decision") != "rejected":
                 _figure(refs, ref, f"quantity|{month}", picked["quantity"], picked.get("unit"),
-                        f"{clip(v.get('file_name'), 40)} {month}".strip(), measure="activity",
+                        clip(v.get("file_name"), 80) or "Document", measure="activity",
                         covers=bill(key, did, f"s:{month}:{v.get('page')}"), standing=standing,
                         records=frozenset({str(v["record_key"])}) if v.get("record_key") else frozenset(),
                         duplicates=flagged, about=ask_claims.row_tags({**picked, **where}),
@@ -1183,10 +1241,8 @@ def _by_kind(rows: _Worded, examples: int) -> list[dict[str, Any]]:
 
 
 async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
-    from backend.app.api import recalculation as recalculation_api
 
-    r = await recalculation_api.get_recalculation(ctx.engagement_id, user=ctx.user, db=db)
-    _note_fuels(ctx, r)
+    r = await _recalculation_of(ctx, db)
     out = await asyncio.to_thread(_recalculation, r, args, refs, partial(_site_of, ctx))  # a large engagement: off the event loop
     if not args.query.strip():  # beside the totals: what the company's own documents state, accepted or not
         try:
@@ -1604,6 +1660,13 @@ def _unit_of(text: str) -> tuple[str | None, str]:
     return fuel_units.canonical_unit(base, True), " CO2e" if base != text.strip().replace("₂", "2") else ""
 
 
+def _apart(labels: list[str]) -> list[str]:
+    """Two parts of the same name are told apart as two sources are: " (2)"."""
+
+    return [label if labels[:i].count(label) == 0 else f"{label} ({labels[:i].count(label) + 1})"
+            for i, label in enumerate(labels)]
+
+
 def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
     """A quantity in another unit of the same kind (therms to MMBtu, pounds to kg): one looked-up figure, or a quantity
     and its unit as they stand together in the question, never any other number."""
@@ -1611,7 +1674,6 @@ def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
     given, _, target = values.partition(";")
     name = _named_figure(given.strip().strip("[]"), evidence)
     held = evidence.figures.get(name)
-    typed = held is None
     if held is not None:
         number, unit = held.value, held.unit
     else:
@@ -1638,7 +1700,6 @@ def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
     identity: dict[str, Any] = {} if held is None else {"about": held.about, "pending": held.pending}
     evidence.figures[f"{ref}|result"] = Figure(Decimal(str(out)), now, "Conversion", **identity)
     start = quantity(float(number))
-    evidence.converted[ref] = (str(shown), Decimal(str(start)), number, source, typed)
     missing = ("1 value is not accepted yet",) if held is not None and held.pending else ()
     if missing:  # the answer says so, as for a sum of it
         evidence.incomplete[ref] = (ask.dump(shown), missing)
@@ -1683,7 +1744,7 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
     missing = tuple(dict.fromkeys(gaps))
     ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"
     words = {"sum": "Sum", "difference": "Difference", "share": "Share"}[operation]
-    evidence.add_ref(Ref(ref, "calculation", clip(f"{words}: " + ", ".join(f.label for f in figures), 120)))
+    evidence.add_ref(Ref(ref, "calculation", clip(f"{words}: " + ", ".join(_apart([f.label for f in figures])), 120)))
     # only a sum is still a part of the inventory that can be combined again
     identity: dict[str, Any] = {} if operation != "sum" else {
         "measure": figures[0].measure, "side": figures[0].side,
@@ -1691,10 +1752,6 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
         "covers": frozenset().union(*(f.covers for f in figures)), "standing": figures[0].standing,
         "records": frozenset().union(*(f.records for f in figures)),
         "duplicates": frozenset().union(*(f.duplicates for f in figures))}
-    if operation == "difference":
-        first, second = (f.about | {(kind, held) for kind, held in (("basis", f.basis), ("side", f.side)) if held}
-                         for f in figures)
-        evidence.compared[ref] = ask_claims.Difference(frozenset(first), frozenset(second), (values[0], values[1]))
     about = ask_claims.combined(figures, operation)
     if operation == "sum" and any(c[0] == "use" and c[2] for f in figures for c in f.covers):
         about |= {("bills", "yes")}  # its period is the bills' own dates
@@ -1755,6 +1812,13 @@ STANDING = (ToolCall(tool="get_methodology", arguments=ToolArgs.model_validate({
 FAILED = "This lookup failed, so its data is not available. Say what could not be read; do not guess."
 
 
+def _file_names(node: Any) -> set[str]:
+    if isinstance(node, dict):
+        held = {str(v) for k, v in node.items() if k == "file_name" and v}
+        return held.union(*(_file_names(v) for v in node.values()))
+    return set().union(*(_file_names(v) for v in node)) if isinstance(node, list) else set()
+
+
 async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     """Run one lookup and return its result as the model sees it (JSON, cut to size). The sources it named that are
     still in that text become citable; the figures in it are the ones an answer may state."""
@@ -1790,7 +1854,8 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     for name, (source, figure) in refs.figures.items():
         if source in text:
             evidence.figures.setdefault(name, figure)
-    found = ask.numbers_in(text)
+    # what is written in a file's name is never a figure of the engagement
+    found = ask.numbers_in(ask_claims.without_file_names(text, _file_names(result)))
     raws = set()
     for value, out in rounded:  # a rounded figure may be stated as shown; rounding starts from the unrounded one
         as_shown = format(Decimal(str(out)), "f")
@@ -1802,8 +1867,6 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     evidence.numbers |= found | raws
     evidence.chars += len(text)
     evidence.numbers |= years
-    evidence.sites = tuple(str(f["name"]) for f in _sites(ctx.engagement))
-    evidence.fuel_lines = ctx.read.get("fuels", frozenset())
     evidence.facts += ask_claims.facts_of(shown_dates(result), rounded)
     for row in result.get("exclusions") or []:
         if row["ref"] in evidence.refs:

@@ -1,5 +1,14 @@
 # Changelog
 
+## Ask Sustentra: every stated fact is checked against the records (31 Dec 2026)
+
+No migration, no new route or response field, no new wording on screen. **No number changes**. See `assistant.md`.
+
+- The model lists the facts its answer states; the server checks each against the records, and an answer with a file, number, month, facility or state word outside every checked fact is not given. This replaces the checks that read the sentence.
+- A failed answer gets one more try (it was two).
+- File names and document text are never evidence for a figure.
+- A source's label for a document figure is the file name, without internal names or field lists.
+
 ## Ask Sustentra: counted records, typed units, named sources (31 Dec 2026)
 
 No migration, no new route or response field. **No number changes** on any screen. See `assistant.md`.

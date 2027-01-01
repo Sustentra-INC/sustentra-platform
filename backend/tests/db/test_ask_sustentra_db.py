@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from backend.tests.services.ask_stated import stated
 from backend.app.adapters.llm.base import StructuredReply, TokenUsage
 from backend.app.api import assistant as assistant_api
 from backend.app.api import documents as documents_api
@@ -186,7 +187,10 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
         return (f"Kent's gas bill for 2025-01-16 to 2025-02-15 reads 310 MMBtu [{page_doc}], filed on the line "
                 f"[{line_ref}]. Scope 1 recalculates to 16 t CO2e [{total}].", [page_doc, line_ref, total])
 
-    model = FakeModel(FULL_LOOKUP, second, final(pick))
+    facts = [stated("reads 310 MMBtu", ("doc:D0", "310", "MMBtu")),
+             stated("Kent's gas bill for 2025-01-16 to 2025-02-15", ("doc:D0",)),
+             stated("Scope 1 recalculates to 16 t CO2e", ("calc:scope1", "16", "t CO2e"))]
+    model = FakeModel(FULL_LOOKUP, second, final(pick, facts=facts))
     use(monkeypatch, model)
     response = ask_it(eid)
     assert response.status_code == 200, response.text
@@ -276,7 +280,7 @@ def test_an_answer_that_invents_a_number_or_a_source_is_never_returned(
     use(monkeypatch, model)
     body = ask_it(eid).json()
     assert body["status"] == "unverified" and "777" not in body["answer"] and body["citations"] == []
-    assert len(usage(eid)) == 4  # the sent-back answers were paid for and are recorded
+    assert len(usage(eid)) == 3  # one more try, and the sent-back answers were paid for and are recorded
 
 
 # --- scope: only this engagement's data --------------------------------------------------------------------------
@@ -431,8 +435,12 @@ def test_a_draft_request_comes_back_as_an_object_and_nothing_is_saved_or_sent(
         ref = ref_of(refs, "calc:check:")
         return f"No bill covers Mar 2025 [{ref}]. A draft request is attached.", [ref]
 
-    model = FakeModel(tools(("get_recalculation", {}), ("list_request_categories", {}), ("get_engagement", {})),
-                      final(pick, draft_request=[draft]))
+    def reply(content: str) -> dict[str, Any]:
+        gap = ref_of(refs_in(content), "calc:check:")
+        facts = [stated("No bill covers Mar 2025", (gap,), kind="missing", period="2025-03")]
+        return final(pick, draft_request=[draft], facts=facts)(content)
+
+    model = FakeModel(tools(("get_recalculation", {}), ("list_request_categories", {}), ("get_engagement", {})), reply)
     use(monkeypatch, model)
     response = ask_it(eid, "Draft a request for the missing March gas bill")
     assert response.status_code == 200, response.text
@@ -457,7 +465,9 @@ def test_the_requests_lookup_reads_real_requests_and_an_answer_can_cite_them(
     def pick(refs: list[str]) -> tuple[str, list[str]]:
         return "One request is open: the March gas bill [req:ASK-1].", ["req:ASK-1"]
 
-    use(monkeypatch, FakeModel(tools(("list_requests", {})), final(pick)))
+    facts = [stated("One request is open: the March gas bill", ("requests",), ("req:ASK-1",), kind="count",
+                    value="1", state="open")]
+    use(monkeypatch, FakeModel(tools(("list_requests", {})), final(pick, facts=facts)))
     body = ask_it(eid, "What have we asked the client for?").json()
     assert body["status"] == "answered" and body["citations"] == [
         {"ref": "req:ASK-1", "kind": "request", "label": "March gas bill", "request_id": "ASK-1"}]
@@ -494,7 +504,7 @@ def test_asking_changes_nothing_but_the_ledger_and_one_audit_event_per_question(
         return f"{SECRET}-ANSWER 310 [doc:D0#p1]", ["doc:D0#p1"]
 
     use(monkeypatch, FakeModel(tools(("get_document_values", {"document_id": "D0"}), ("get_recalculation", {})),
-                               final(pick)))
+                               final(pick, facts=[stated(f"{SECRET}-ANSWER 310", ("doc:D0", "310"))])))
     assert ask_it(eid, f"{SECRET} what did Kent use?", history=[
         {"role": "user", "text": "earlier"}, {"role": "assistant", "text": "reply"}]).status_code == 200
     assert counts() == before and call("GET", f"{BASE}/{eid}", "a_member").json() == state_before
@@ -604,7 +614,8 @@ def test_slow_calls_fit_the_budget_two_lookup_rounds_and_a_retry(wired: FakeStor
     bad = {"answer": "Kent used 777 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"]}
 
     def good(content: str) -> dict[str, Any]:
-        return {"answer": "Kent used 310 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"]}
+        return {"answer": "Kent used 310 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"],
+                "facts": [stated("Kent used 310 MMBtu", ("doc:D0", "310", "MMBtu"))]}
 
     model = FakeModel(tools(("list_documents", {})), tools(("get_document_values", {"document_id": "D0"})), bad, good,
                       delay=0.16)

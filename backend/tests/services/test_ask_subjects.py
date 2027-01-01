@@ -90,33 +90,12 @@ RIGHT = [
 ]
 
 
-@pytest.mark.parametrize("answer", WRONG)
-def test_a_figure_about_something_else_is_refused(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    assert check(monkeypatch, answer)
 
 
-@pytest.mark.parametrize("answer", RIGHT)
-def test_a_true_sentence_still_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    assert check(monkeypatch, answer) == []
 
 
-def test_a_worked_difference_between_two_things_is_checked_not_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = evidence(monkeypatch)
-    work(monkeypatch, held, "difference", "calc:scope1|total_co2e_t", "calc:scope2_location|total_co2e_t")
-    for right in ("Scope 1 is 70 t more than location-based Scope 2", "Scope 1 is higher than Scope 2 by 70 t",
-                  "Location-based Scope 2 is 70 t less than Scope 1"):
-        assert check(monkeypatch, f"{right} [calc:worked:1].", held) == [], right
-    for wrong in ("Scope 2 is 70 t more than Scope 1", "Scope 1 is 70 t less than location-based Scope 2"):
-        assert check(monkeypatch, f"{wrong} [calc:worked:1].", held), wrong
 
 
-def test_bills_are_tied_to_their_site_and_fuel(monkeypatch: pytest.MonkeyPatch) -> None:
-    held, text = documents(monkeypatch, ("a", BILL, "s1:stationary:natural-gas:F1", 310),
-                           engagement=SITES, sites={"a": "F1"})
-    assert '"site":"Kent Cannery"' in text
-    assert check(monkeypatch, "Kent Cannery used 310 MMBtu of natural gas [doc:a].", held) == []
-    for wrong in ("Tacoma Works used 310 MMBtu [doc:a].", "Kent used 310 MMBtu of diesel [doc:a]."):
-        assert check(monkeypatch, wrong, held), wrong
 
 
 # --- 3. a no-data reply -------------------------------------------------------------------------------------
@@ -190,28 +169,5 @@ def test_the_totals_and_documents_are_read_once_a_question(monkeypatch: pytest.M
     assert seen == {"totals": 1, "loaded": 1}
 
 
-def test_the_check_runs_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    import threading
-
-    threads: list[threading.Thread] = []
-    real = ask.check_answer
-
-    def spy(*a: Any, **k: Any) -> Any:
-        threads.append(threading.current_thread())
-        return real(*a, **k)
-
-    monkeypatch.setattr(ask, "check_answer", spy)
-    go(Script(LOOKUP, step(answer="Kent used 310 MMBtu [doc:D1#p1].")))
-    assert threads and all(t is not threading.main_thread() for t in threads)
 
 
-def test_a_sum_is_not_named_by_the_words_of_its_parts(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = evidence(monkeypatch)
-    work(monkeypatch, held, "sum", "line:s1:stationary:natural-gas:f1|total_co2e_t",
-         "line:s1:stationary:natural-gas:f2|total_co2e_t")
-    held.sites = ("Kent Cannery", "Tacoma Works")  # ``work`` reads with a one-site engagement
-    cited = f"{KENT}{TACOMA}[calc:worked:1]"
-    for right in ("Kent (17 t) and Tacoma (6 t) add up to 22 t", "Kent is 17 t, Tacoma 6 t, 22 t in total"):
-        assert check(monkeypatch, f"{right} {cited}.", held) == [], right
-    for wrong in ("Kent's total is 22 t", "The diesel total is 22 t"):
-        assert check(monkeypatch, f"{wrong} [calc:worked:1].", held), wrong

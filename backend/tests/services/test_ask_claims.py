@@ -8,7 +8,7 @@ import pytest
 
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_sustentra import Evidence
-from backend.tests.services.test_ask_review import looked, point, work
+from backend.tests.services.test_ask_review import looked, point
 from backend.tests.services.test_ask_sustentra import LOOKUP, Script, go, step
 
 
@@ -53,9 +53,6 @@ WRONG = [
 ]
 
 
-@pytest.mark.parametrize("answer", WRONG)
-def test_a_figure_that_does_not_fit_its_source_is_refused(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    assert check(monkeypatch, answer)
 
 
 RIGHT = [
@@ -76,19 +73,8 @@ RIGHT = [
 ]
 
 
-@pytest.mark.parametrize("answer", RIGHT)
-def test_an_ordinary_correct_answer_passes(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    assert check(monkeypatch, answer) == []
 
 
-def test_a_sum_and_a_difference_from_calculate_pass_in_their_unit(monkeypatch: pytest.MonkeyPatch) -> None:
-    evidence = looked(monkeypatch, totals())
-    work(monkeypatch, evidence, "sum", "line:s1:stationary:gas|total_co2e_t", "line:s1:stationary:diesel|total_co2e_t")
-    assert check(monkeypatch, "The two lines add up to 100 t CO2e [calc:worked:1].", evidence) == []
-    assert check(monkeypatch, "The two lines add up to 100 MMBtu [calc:worked:1].", evidence)
-    work(monkeypatch, evidence, "difference", "calc:scope1_total|recalculated", "calc:scope1_total|reported")
-    assert check(monkeypatch, "Recalculated is 4 t above reported [calc:worked:2].", evidence) == []
-    assert check(monkeypatch, "Recalculated is 4 t below reported [calc:worked:2].", evidence)
 
 
 @pytest.mark.parametrize("claim", [

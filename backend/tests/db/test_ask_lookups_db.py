@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from backend.tests.services.ask_stated import stated
 from backend.app.services import ask_sustentra as ask
 from backend.tests.db.test_ask_sustentra_db import (  # noqa: F401
     ORG_A, FakeModel, FakeStore, ask_it, engagement, fresh_throttle, seeded, store, use, wired)
@@ -57,8 +58,8 @@ def seen(wired: FakeStore, monkeypatch: pytest.MonkeyPatch, *lookups: tuple[str,
 
 
 def answered(wired: FakeStore, monkeypatch: pytest.MonkeyPatch, lookups: list[tuple[str, dict[str, str]]],
-             answer: str, question: str = "q") -> str:
-    reply = {"answer": answer}
+             answer: str, question: str = "q", facts: list[dict[str, Any]] | None = None) -> str:
+    reply = {"answer": answer, "facts": facts or []}
     use(monkeypatch, FakeModel(calls(*lookups), reply, reply, reply))
     return str(ask_it(scenario(wired), question).json()["status"])
 
@@ -129,15 +130,26 @@ def test_sixty_documents_are_listed_by_name_with_none_cut(wired: FakeStore, monk
 
 KENT = figure("KentElec", "activity_quantity", "Kent Cannery")
 RIGHT = [
-    ([DOCS], "Kent Cannery used 20,000 therms of natural gas in January [doc:KentGas]."),
+    ([DOCS], "Kent Cannery used 20,000 therms of natural gas in January [doc:KentGas].",
+     [stated("Kent Cannery used 20,000 therms of natural gas in January", ("doc:KentGas", "20000", "therm"),
+             period="2025-01")]),
     ([DOCS], "By accepted bills Tacoma Works used 75.5 MWh of electricity [doc:TacElec] and Kent Cannery 40 MWh "
-             "[doc:KentElec]."),
-    ([DOCS], "These are not accepted: TacElecFeb.pdf [doc:TacElecFeb] and Statement.pdf [doc:Statement]."),
-    ([DOCS], "Refrigerant added: R-404A 64.5 lb and R-410A 32.5 lb [doc:Refrig]."),
+             "[doc:KentElec].",
+     [stated("By accepted bills Tacoma Works used 75.5 MWh of electricity", ("doc:TacElec", "75.5", "MWh"),
+             state="accepted"),
+      stated("Kent Cannery 40 MWh", ("doc:KentElec", "40", "MWh"), state="accepted")]),
+    ([DOCS], "These are not accepted: TacElecFeb.pdf [doc:TacElecFeb] and Statement.pdf [doc:Statement].",
+     [stated("These are not accepted: TacElecFeb.pdf and Statement.pdf", ("doc:TacElecFeb",), ("doc:Statement",),
+             kind="state", state="not_accepted")]),
+    ([DOCS], "Refrigerant added: R-404A 64.5 lb and R-410A 32.5 lb [doc:Refrig].",
+     [stated("R-404A 64.5 lb", ("doc:Refrig", "64.5", "lb")), stated("R-410A 32.5 lb", ("doc:Refrig", "32.5", "lb"))]),
     ([DOCS, ("calculate", {"operation": "sum", "values": KENT + ";" + figure("TacElec", "activity_quantity",
                                                                           "Tacoma Works")})],
-     "Accepted electricity bills add to 115.5 MWh [calc:worked:1]."),
-    ([TOTALS], "The statement states Scope 1 of 1,234.6 t CO2e, not accepted yet [doc:Statement]."),
+     "Accepted electricity bills add to 115.5 MWh [calc:worked:1].",
+     [stated("Accepted electricity bills add to 115.5 MWh", ("calc:worked:1", "115.5", "MWh"), state="accepted")]),
+    ([TOTALS], "The statement states Scope 1 of 1,234.6 t CO2e, not accepted yet [doc:Statement].",
+     [stated("The statement states Scope 1 of 1,234.6 t CO2e, not accepted yet",
+             ("doc:Statement", "1234.6", "t CO2e"), state="not_accepted")]),
 ]
 WRONG = [
     ([DOCS], "Tacoma Works used 20,000 therms of natural gas [doc:KentGas]."),
@@ -149,10 +161,11 @@ WRONG = [
 ]
 
 
-@pytest.mark.parametrize(("lookups", "answer"), RIGHT)
+@pytest.mark.parametrize(("lookups", "answer", "facts"), RIGHT)
 def test_the_right_answer_goes_out(wired: FakeStore, monkeypatch: pytest.MonkeyPatch,
-                                   lookups: list[tuple[str, dict[str, str]]], answer: str) -> None:
-    assert answered(wired, monkeypatch, lookups, answer) == "answered"
+                                   lookups: list[tuple[str, dict[str, str]]], answer: str,
+                                   facts: list[dict[str, Any]]) -> None:
+    assert answered(wired, monkeypatch, lookups, answer, facts=facts) == "answered"
 
 
 @pytest.mark.parametrize(("lookups", "answer"), WRONG)
@@ -165,7 +178,9 @@ def test_a_conversion_of_the_questions_own_quantity_goes_out(wired: FakeStore,
                                                             monkeypatch: pytest.MonkeyPatch) -> None:
     lookups = [("calculate", {"operation": "convert", "values": "43067 therm;MMBtu"})]
     assert answered(wired, monkeypatch, lookups, "43,067 therms is 4,306.7 MMBtu [calc:worked:1].",
-                    "What is 43,067 therms in MMBtu?") == "answered"
+                    "What is 43,067 therms in MMBtu?", [stated(
+                        "43,067 therms is 4,306.7 MMBtu", ("calc:worked:1", "43067", "therm"),
+                        ("calc:worked:1", "4306.7", "MMBtu"))]) == "answered"
 
 
 # --- an answer names its file; what the documents do not hold is "not found" (invented data) ------------------------
@@ -187,7 +202,9 @@ VALUES = ("get_document_values", {"document_id": "HM"})
 ])
 def test_an_answer_names_the_file_it_came_from(wired: FakeStore, monkeypatch: pytest.MonkeyPatch,
                                                reply: dict[str, Any]) -> None:
-    use(monkeypatch, FakeModel(calls(VALUES), reply))
+    said = "Tacoma Works used 742 MMBtu of natural gas in March"
+    use(monkeypatch, FakeModel(calls(VALUES), {**reply, "facts": [stated(said, ("doc:HM", "742", "MMBtu"),
+                                                                          period="2025-03")]}))
     body = ask_it(invented(wired), "What did Tacoma use in March?").json()
     assert body["status"] == "answered" and "[doc:HM#p1]" in body["answer"]
     assert "harbor-mill-gas-march.pdf" in body["citations"][0]["label"]
@@ -196,10 +213,13 @@ def test_an_answer_names_the_file_it_came_from(wired: FakeStore, monkeypatch: py
 def test_a_converted_document_figure_names_its_file(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     given = figure("HM", "activity_quantity", "Tacoma Works", "natural_gas")
     use(monkeypatch, FakeModel(calls(DOCS), calls(("calculate", {"operation": "convert", "values": given + ";therm"})),
-                               {"answer": "742 MMBtu is 7,420 therms [calc:worked:1]."}))
+                               {"answer": "742 MMBtu is 7,420 therms [calc:worked:1].", "facts": [
+                                   stated("7,420 therms", ("calc:worked:1", "7420", "therm")),
+                                   stated("742 MMBtu", ("doc:HM", "742", "MMBtu"))]}))
     body = ask_it(invented(wired), "What is it in therms?").json()
     assert body["status"] == "answered", body
     assert "harbor-mill-gas-march.pdf" in body["citations"][0]["label"]
+    assert "natural_gas" not in body["citations"][0]["label"]
 
 
 def test_what_the_documents_do_not_answer_is_plainly_not_found(wired: FakeStore,
@@ -258,6 +278,10 @@ def test_a_typed_quantity_is_not_the_companys(wired: FakeStore, monkeypatch: pyt
     assert body["status"] == "unverified"
 
 
+_HM = stated("harbor-mill-gas-march.pdf is accepted and holds 742 MMBtu", ("doc:HM", "742", "MMBtu"), state="accepted")
+_SD = stated("slate-depot.pdf holds 311 MMBtu and is waiting for review", ("doc:SD", "311", "MMBtu"), state="waiting")
+
+
 @pytest.mark.parametrize(("answer", "status"), [
     ("harbor-mill-gas-march.pdf is accepted and holds 742 MMBtu [doc:HM#p1].", "answered"),
     ("slate-depot.pdf is accepted and holds 311 MMBtu [doc:SD#p1].", "unverified"),
@@ -274,6 +298,8 @@ def test_a_state_is_held_to_the_record_over_the_route(wired: FakeStore, monkeypa
     wired.add_document("SD", "CT-S1-FUELQTY", [waiting], engagement_id=eid, org_id=str(ORG_A), decision=None)
     wired.documents[-1]["file_name"] = "slate-depot.pdf"
     looks = calls(VALUES, ("get_document_values", {"document_id": "SD"}))
-    use(monkeypatch, FakeModel(looks, {"answer": answer}, {"answer": answer}, {"answer": answer}))
+    facts = [f for f in (_HM, _SD) if answer.startswith(str(f["words"]))]
+    reply = {"answer": answer, "facts": facts}
+    use(monkeypatch, FakeModel(looks, reply, reply, reply))
     body = ask_it(eid, "What is the state of these bills?").json()
     assert body["status"] == status, body

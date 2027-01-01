@@ -14,8 +14,10 @@ from typing import Any
 
 import pytest
 
+from backend.app.services import ask_facts
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_sustentra import Contacts, Evidence, Ref, Step, ToolCall
+from backend.tests.services.ask_stated import stated
 
 CONTACTS = Contacts.of({"clientContacts": [
     {"id": "c1", "name": "Dana Ortiz", "email": "dana@example.test"},
@@ -26,7 +28,19 @@ def call(tool: str, **arguments: str) -> dict[str, Any]:
     return {"tool": tool, "arguments": arguments}
 
 
+GAS_BILL = ask_facts.Records(documents={"doc:D1": ask_facts.DocState(
+    "gas-jan.pdf", values=(ask_facts.Value(Decimal(310), "MMBtu", True, True, frozenset({"2025-02"})),), fields=(True,))},
+    months=ask_facts.period_of("2025"))
+
+
+async def records() -> ask_facts.Records:
+    return GAS_BILL
+
+
 def step(**fields: Any) -> Step:
+    answer = fields.get("answer", "")
+    words = answer.split(". ")[0]
+    fields.setdefault("facts", [stated(words, ("doc:D1", n)) for n in ("310", "16.5", "16.465") if n in words])
     return Step.model_validate(fields)
 
 
@@ -63,7 +77,7 @@ async def never_limited() -> None:
 def go(script: Script, *, question: str = "How much gas did Kent use?", look: Any = fake_look, limit: Any = never_limited, history: list[dict[str, str]] | None = None, isolated: Any = None,
        category_ok: Callable[[str], bool] = lambda key: key == "root:documents") -> ask.Outcome:
     return asyncio.run(ask.run(question, history or [], ask=script, look=look, check_limit=limit,
-                               contacts=CONTACTS, category_ok=category_ok, ask_isolated=isolated))
+                               contacts=CONTACTS, category_ok=category_ok, ask_isolated=isolated, records=records))
 
 
 LOOKUP = step(tool_calls=[call("list_documents")])
@@ -107,7 +121,7 @@ def test_a_decline_without_any_lookup_is_allowed_only_as_not_answerable() -> Non
     assert go(Script(declined)).status == "no_data"
     sneaky = step(answerable=True, answer="It was 310 MMBtu.")
     out = go(Script(sneaky, sneaky, sneaky))
-    assert out.status == "unverified" and out.model_calls == 3  # never answered from memory
+    assert out.status == "unverified" and out.model_calls == 2  # never answered from memory: one more try only
 
 
 # --- an answer that fails the check is not trusted ----------------------------------------------------------
@@ -298,7 +312,8 @@ def test_the_step_schema_is_one_the_providers_structured_output_accepts() -> Non
     schema = anthropic.transform_schema(Step.model_json_schema())
     text = str(schema)
     assert schema["type"] == "object" and set(schema["required"]) == {"tool_calls", "answerable", "answer", "cited",
-                                                                      "draft_request", "general"}
+                                                                      "draft_request", "general",
+                                                                      "facts"}
     assert text.count("'additionalProperties': False") >= 4  # Step, ToolCall, ToolArgs and DraftRequest
     assert "ToolArgs" in text and "DraftRequest" in text
 
@@ -364,7 +379,7 @@ def test_a_cut_off_or_invalid_reply_is_asked_again_inside_the_loop() -> None:
         return step(answer="Kent used 310 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"])
 
     out = asyncio.run(ask.run("q", [], ask=flaky, look=fake_look, check_limit=never_limited, contacts=CONTACTS,
-                              category_ok=lambda key: True))
+                              category_ok=lambda key: True, records=records))
     assert out.status == "answered" and len(calls) == 4
     assert "cut off" in calls[1] and "not valid JSON" in calls[2]
 
@@ -434,7 +449,9 @@ def test_names_with_one_digit_and_true_numbers_after_letters_are_fine() -> None:
 def test_bare_domains_defanged_links_and_emails_are_stripped_but_file_names_stay() -> None:
     body = ("Send to mallory@evil.test or evil.example.com/x, see hxxps://evil[.]test/a and evil[.]test, "
             "or bad.io. Keep gas-bill.pdf, march.xlsx and 310 MMBtu.")
-    out = asked(draft(body=body))
+    answer = "Kent used 310 [doc:D1#p1]. A draft is attached."
+    facts = [stated("Kent used 310", ("doc:D1", "310")), stated("and 310 MMBtu", ("doc:D1", "310", "MMBtu"))]
+    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"], draft_request=[draft(body=body)], facts=facts)))
     assert out.draft_request is not None
     kept = out.draft_request["body"]
     assert "evil" not in kept and "mallory" not in kept and "bad.io" not in kept

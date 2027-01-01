@@ -80,7 +80,7 @@ def _ask_all(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> SpyModel:  # 
 
     def pick(refs: list[str]) -> tuple[str, list[str]]:
         doc = ref_of(refs, "doc:D0#p")
-        return f"The bill reads one value [{doc}].", [doc]
+        return f"The bill has been read [{doc}].", [doc]
 
     model = SpyModel(tools(("get_evidence_tree", {})), second, final(pick))
     use(monkeypatch, model)
