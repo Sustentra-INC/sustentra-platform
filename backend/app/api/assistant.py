@@ -212,10 +212,12 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
 
     async def call_model(system: str, content: str, output_type: type[Reply]) -> Reply:
         left = deadline - time.monotonic()
-        if left < ask.CALL_SECONDS:  # not enough time left for a call to finish in
+        judge = output_type is ask.Judgement
+        if left < (ask.JUDGE_MIN_SECONDS if judge else ask.CALL_SECONDS):  # not enough time for a call to finish in
             raise TimeoutError
         totals["calls"] += 1
-        task = asyncio.ensure_future(call_and_record(system, content, left, output_type))
+        task = asyncio.ensure_future(call_and_record(
+            system, content, left if judge else max(left - ask.JUDGE_RESERVE, left / 2), output_type))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # never an unretrieved exception
         calls.append(task)
         reply: StructuredReply[Reply] | None = None

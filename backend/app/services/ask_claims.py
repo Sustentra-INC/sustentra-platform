@@ -278,6 +278,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
             if isinstance(named, str) and ":" in named:
                 ref, unit, tags = named, "", tags_of_ref(named)
             tags = tags | row_tags(node)
+            if node.get("company_source") == "workbook":
+                tags = tags | {("source", "workbook")}
             if flow := {"Refrigerant added": "added", "Refrigerant recovered": "recovered"}.get(str(node.get("field"))):
                 tags = tags | {("flow", flow)}
             if isinstance(node.get("total_of"), str):  # a total a company's document states
@@ -317,6 +319,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
             own = "t"
         elif key in ("reported", "recalculated", "difference", *_VALUE_KEYS):
             own = unit
+        if key.startswith("reported") and ("source", "workbook") in tags:
+            tags = tags | {("side", "workbook")}
         if key.startswith("reported"):
             tags = frozenset(t for t in tags if not (t[0] == "basis" and ref.startswith("line:"))) | {("side", "reported")}
             if ref.startswith("line:") and ("scope", "2") in tags:
@@ -389,7 +393,7 @@ LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     kind: tuple((value, re.compile(pattern, re.IGNORECASE)) for value, pattern in found)
     for kind, found in {
         "basis": (("location", r"\blocation(?:[\s-]+based|\s+basis)\b"), ("market", r"\bmarket(?:[\s-]+based|\s+basis)\b")),
-        "side": (("reported", r"(?<![\w-])reported\b|\bworkbook\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
+        "side": (("workbook", r"\bworkbook\b"), ("reported", r"(?<![\w-])reported\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
                               r"\bcompany(?:'s)?\s+(?=\d)|\b(?:statement|assertion)\b|"
                               r"\bcompany\s+(?:put|puts|states?|stated|says?|said|gives?|gave|shows?|showed|lists?|listed|has|had)\b"),
                  ("reported", _OWNED),

@@ -104,7 +104,10 @@ def test_a_draft_may_ask_for_a_month_but_may_not_state_a_figure_or_a_state() -> 
     claims = [ask.Claim.model_validate(JAN)]
 
     def held(draft: str) -> list[str]:
-        return ask_facts.problems(["gas-jan.pdf is accepted."], claims, RECORDS, FIGURES, ask.MARKER, drafts=[draft])
+        reading = ask_facts.Reading()
+        assert ask_facts.problems(["gas-jan.pdf is accepted."], claims, RECORDS, FIGURES, ask.MARKER, drafts=[draft],
+                                  reading=reading) == []  # the answer is not refused for its draft
+        return reading.draft
 
     assert held("Please send the gas bill for September 2025.") == []
     assert held("The February bill of 290 MMBtu is accepted.")
@@ -136,3 +139,43 @@ def test_one_more_try_is_told_why_and_an_invented_number_is_still_refused_after_
                               category_ok=lambda key: False, records=records))
     assert (out.status, out.answer, out.model_calls) == ("unverified", ask.UNVERIFIED, 3)
     assert "311" in asked[2] and "No lookup gives" in asked[2]
+
+
+# --- an id alone backs a name; a number belongs to what is named beside it -------------------------------------
+
+def test_an_id_alone_backs_a_name_and_nothing_said_of_it() -> None:
+    assert refused("gas-jan.pdf [doc:J].", stated("gas-jan.pdf", ("doc:J",))) == []
+    assert refused("gas-jan.pdf was altered by the supplier [doc:J].",
+                   stated("gas-jan.pdf was altered by the supplier", ("doc:J",)))
+    assert refused("gas-jan.pdf shows 310 MMBtu.", stated("gas-jan.pdf shows 310 MMBtu", ("doc:J",)))
+
+
+def test_swapped_figures_are_refused() -> None:
+    def said(first: str, second: str) -> list[str]:
+        words = f"gas-jan.pdf shows {first} MMBtu and gas-feb.pdf shows {second} MMBtu"
+        return refused(words + ".", stated(words, ("doc:J", "310", "MMBtu")), stated(words, ("doc:F", "290", "MMBtu")))
+
+    assert said("310", "290") == []
+    assert said("290", "310")
+
+
+def test_a_request_title_in_a_sentence_about_a_document_is_no_claim_on_the_request() -> None:
+    records = ask_facts.Records(documents=RECORDS.documents, gaps=RECORDS.gaps, sites=RECORDS.sites,
+                                months=RECORDS.months, requests={"req:1": ("1", frozenset({"requested"}), "July gas bill")})
+    words = "The July gas bill is missing"
+    assert refused(words + ".", stated(words, ("calc:check:gas",), kind="missing", period="2025-07"),
+                   records=records) == []
+
+
+def test_every_month_covered_is_all_the_months_and_a_figure_may_be_over_another_by_both_amounts() -> None:
+    records = ask_facts.Records(documents=RECORDS.documents, sites=("Kent",),
+                                months=ask_facts.period_of("2025-01..2025-03"))
+    words = "Kent has gas bills for all three months"
+    assert refused(words + ".", stated(words, ("months",), ("site:Kent",), kind="all", state="covered"),
+                   records=records) == []
+    over = (("doc:J", "310", "MMBtu"), ("doc:F", "290", "MMBtu"))
+    assert refused("January is over February by 20 MMBtu, or 6.9%.",
+                   stated("January is over February by 20 MMBtu", *over, kind="comparison", state="higher", value="20"),
+                   stated("or 6.9%", *over, kind="comparison", state="higher", value="6.9", unit="%")) == []
+    assert refused("February is over January by 20 MMBtu.",
+                   stated("February is over January by 20 MMBtu", *over, kind="comparison", state="higher", value="20"))

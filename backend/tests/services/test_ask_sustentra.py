@@ -269,10 +269,10 @@ def test_a_draft_without_a_title_or_body_is_dropped_and_only_the_first_is_kept()
     assert out.draft_request is not None and out.draft_request["title"] == "First"
 
 
-def test_a_draft_with_an_invented_number_fails_the_same_check_as_the_answer() -> None:
+def test_a_draft_with_an_invented_number_is_dropped_and_the_answer_stays() -> None:
     bad = draft(body="Please send the 2025-09 bill, about 777 MMBtu.")
     out = go(Script(LOOKUP, *[step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"], draft_request=[bad])] * 3))
-    assert out.status == "unverified" and out.draft_request is None
+    assert out.status == "answered" and out.draft_request is None and out.answer.startswith("Kent used 310")
 
 
 def test_a_draft_is_clipped_to_the_request_limits() -> None:
@@ -503,7 +503,7 @@ def test_an_invisible_character_between_digits_makes_the_text_unchecked(gap: str
     assert out.status == "unverified", repr(gap)
     drafted = step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"],
                    draft_request=[draft(body=f"Send 98{gap}765 please.")])
-    assert go(Script(LOOKUP, drafted, drafted, drafted)).status == "unverified", repr(gap)
+    assert go(Script(LOOKUP, drafted, drafted, drafted)).draft_request is None, repr(gap)
 
 
 def test_invisible_characters_away_from_digits_are_only_removed() -> None:
@@ -516,7 +516,7 @@ def test_private_use_characters_in_a_draft_cannot_break_the_link_stripper() -> N
     cleaned = ask.strip_urls(body)
     assert cleaned == "Send gas-bill.pdf 0 and 999 now" and "\ue000" not in cleaned
     bad = step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"], draft_request=[draft(body=body)])
-    out = go(Script(LOOKUP, bad, bad, bad))  # digits next to private-use marks cannot be checked: refused, not a crash
-    assert out.status == "unverified"
+    out = go(Script(LOOKUP, bad, bad, bad))  # digits next to private-use marks cannot be checked: dropped, not a crash
+    assert out.draft_request is None
     ok = asked(draft(body="Send gas-bill.pdf \ue000x\ue001 now"))
     assert ok.draft_request is not None and "\ue000" not in ok.draft_request["body"]

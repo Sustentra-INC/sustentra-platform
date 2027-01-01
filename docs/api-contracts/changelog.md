@@ -9,6 +9,7 @@ No migration, no new route or response field, no new wording on screen. **No num
 - Every sentence needs a fact; the set a claim covers, and any narrowing, come from the words; a draft must ask for a facility there is, a month of the period and a bill that is not here.
 - A second model call reads each answer that passes those checks against the looked-up records and can only refuse it: one more call per answered question (two when the answer is retried).
 - The limit per model call is 8,000 tokens (it was 4,000).
+- A drafted request that does not pass is dropped and the answer stays. The second reading now gets, per sentence, only what the server looked up for it, and is no longer lost when under 30 seconds remain.
 - A conversion's source is labelled by its two units only.
 - File names and document text are never evidence for a figure.
 - A source's label for a document figure is the file name, without internal names or field lists.

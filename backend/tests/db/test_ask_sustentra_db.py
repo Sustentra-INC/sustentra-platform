@@ -649,6 +649,19 @@ def test_each_call_is_given_the_time_left_as_its_timeout(wired: FakeStore, monke
     assert seen[0] is None and seen[-1] is not None and 100 < seen[-1] <= ask.MAX_SECONDS
 
 
+def test_the_second_reading_runs_in_what_is_left_of_the_time(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1)
+    monkeypatch.setattr(ask, "MAX_SECONDS", 4)
+    monkeypatch.setattr(ask, "CALL_SECONDS", 3)  # after two calls of 0.7 s no lookup call could start
+    good = {"answer": "Kent used 310 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"],
+            "facts": [stated("Kent used 310 MMBtu", ("doc:D0", "310", "MMBtu"))]}
+    model = FakeModel(tools(("get_document_values", {"document_id": "D0"})), good, delay=0.7)
+    use(monkeypatch, model)
+    response = ask_it(eid)
+    assert response.status_code == 200 and response.json()["status"] == "answered", response.text
+    assert len(model.judged) == 1
+
+
 def test_no_call_starts_without_its_own_timeout_left(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
     monkeypatch.setattr(ask, "MAX_SECONDS", 5)
@@ -690,5 +703,6 @@ def test_private_use_markers_in_a_draft_give_a_normal_answer_not_a_500(wired: Fa
     use(monkeypatch, FakeModel(tools(("get_engagement", {})), *[final(pick, draft_request=[draft])] * 3))
     response = ask_it(eid)
     assert response.status_code == 200, response.text
-    assert response.json()["status"] == "unverified"  # digits next to private-use marks are not accepted
+    body = response.json()  # digits next to private-use marks are not accepted; nothing else was said
+    assert body["status"] == "unverified" and body["draft_request"] is None
     assert "\ue000" not in response.text

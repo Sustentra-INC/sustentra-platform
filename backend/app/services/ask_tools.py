@@ -543,6 +543,10 @@ async def records(ctx: Context) -> ask_facts.Records:
             lines = {slot.target for slot in doc.slots} - cl.FIXED_TARGETS
             tags = {t for key in lines for t in ask_claims.tags_of_ref(f"line:{key}")}
             sites = {site for facility in doc.facility_ids if (site := _site_of(ctx, facility))}
+        for record in doc.records if doc else []:  # the refrigerant a record is filed as, as a line's key would say it
+            filed = record.fields.get("refrigerant_type")
+            if filed and (code := ask_claims.REFRIGERANT.search(str(filed.value or filed.extracted or ""))):
+                tags.add(("refrigerant", code[1].casefold()))
         page = None if totals.rows is None or doc is None else totals.rows.get(doc.document_id, {})
         summary = doc is not None and doc.canonical_type_id in cl.SUMMARY_TYPES
         for position, record in enumerate(doc.records if doc else []):
@@ -591,6 +595,10 @@ async def records(ctx: Context) -> ask_facts.Records:
     known = [approach, value.get("set") if isinstance(value, dict) else value, ctx.engagement.get("client_name"),
              *(c.get("name") for c in settings.get("clientContacts") or [] if isinstance(c, dict))]
     out.setup = frozenset(" ".join(str(x).casefold().replace("-", " ").split()) for x in known if x)
+    out.about = {k: v for k, v in (
+        ("accepted approach", approach), ("accepted GWP set", value.get("set") if isinstance(value, dict) else value),
+        ("client", ctx.engagement.get("client_name")),
+        ("client contacts", [c.get("name") for c in settings.get("clientContacts") or [] if isinstance(c, dict)])) if v}
     for entry in _exclusions({row["item_key"]: row["payload"] for row in decided}, Collector()):
         out.exclusions[entry["ref"]] = "accepted" if entry["review_status"] == "accepted" else "waiting"
     gaps = []
