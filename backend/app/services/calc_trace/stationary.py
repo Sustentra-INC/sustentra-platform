@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, cast
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import (
@@ -640,12 +640,22 @@ def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMe
         theirs = replace(theirs, equations={g: e for g, e in theirs.equations.items() if e != EQ2}, awaiting=awaiting)
     if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.bill_usable:
         choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
-    elif choice is not None and offer is not None and theirs.basis() is None and offer.bills and offer.bill_usable \
-            and not offer.refused and not offer.out_of_auto_band():
+    elif choice is not None and offer is not None and theirs.basis() is None and offer.bill_usable \
+            and offer.in_auto_band().bills:
         # E4 (R39): with no heat content entered and no company method, the accepted, in-band heat contents on the bills
         # are the default, each for its own bill; the reviewer can still choose the typical one.
         choice.chosen = hhv_source.BILL
     return theirs
+
+
+def _offer_used(trace: LineTrace, context: dict[str, Any] | None) -> hhv_source.Offer | None:
+    """The line's offer as its heat content is worked: the bills' DEFAULT leaves out a bill outside E4's band; a reviewer's
+    or the company's choice of the bills' takes every accepted one."""
+
+    offer: hhv_source.Offer | None = (context or {}).get("hhv_offer")
+    by_default = any(c.id == hhv_source.CHOICE_ID and c.chosen == hhv_source.BILL and c.chosen_by == "default"
+                     for c in trace.choices)
+    return offer.in_auto_band() if offer is not None and by_default else offer
 
 
 def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.CompanyMethod) -> tuple[float, str] | None:
@@ -653,7 +663,7 @@ def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.C
     the line is on them (the company's or the reviewer's choice) and every counted bill has an accepted one, else the
     emission factor source's typical one; None when there is neither."""
 
-    offer: hhv_source.Offer | None = (context or {}).get("hhv_offer")
+    offer = _offer_used(trace, context)
     if offer is None:
         return None
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
@@ -696,7 +706,7 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
     """The heat content Eq. 2 worked with, on the line's HHV input, with its source: the bills and their documents, or
     the emission factor source's typical one."""
 
-    offer: hhv_source.Offer = (context or {})["hhv_offer"]
+    offer = cast(hhv_source.Offer, _offer_used(trace, context))
     item = trace.inputs.get("hhv")
     if item is None or item.recomputed is None:
         return

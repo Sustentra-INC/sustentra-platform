@@ -3,6 +3,7 @@ workbooks are fictional; the figures below are worked by hand from their cells a
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import jsonschema
@@ -181,6 +182,64 @@ def test_a_heat_content_or_a_pick_the_reviewer_made_on_the_line_still_wins() -> 
     typed = event(PROPANE, "input|hhv|recomputed", "edited", 0.093)
     line = line_of(run(propane_store(bill), ok(cells(hhv=0.095)), line_decisions=[typed]), PROPANE)
     assert line["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.093 * 62.87 / 1e3, rel=1e-12)
+
+
+@pytest.mark.parametrize("second", [(91, "MMBtu/gal"), (0.12, "MMBtu/gal")])
+def test_a_bill_heat_content_that_cannot_be_the_default_takes_the_typical_one_for_that_bill_only(second: Any) -> None:
+    store = propane_store((0.0905, "MMBtu/gal"))
+    store.add_document("P2", "CT-S1-FUELQTY", [{**_gas(200, fuel="propane"), "activity_quantity": (200, "gal"),
+                                               "activity_unit": ("gal", None), "heat_content": second}])
+    chosen = event(PROPANE, "choice|equation:CO2|", "edited", "eq_2")
+    chosen["record"]["decision"]["basis"] = json.dumps({"eq2_typical_hhv": True})  # picked on today's Eq. 2
+    line = line_of(run(store, line_decisions=[chosen]), PROPANE)
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx((385 * 0.0905 + 200 * 0.091) * 62.87 / 1e3, rel=1e-9)  # 3.334782
+    assert "P2.pdf" in line["trace"]["inputs"]["hhv"]["assumption"]
+
+
+def mixed_store(fuel: str, first: tuple[float, str], second: tuple[float, str]) -> FakeStore:
+    store = FakeStore()
+    for name, (quantity, unit) in (("M1", first), ("M2", second)):
+        store.add_document(name, "CT-S1-FUELQTY", [{**_gas(quantity, fuel=fuel), "activity_quantity": (quantity, unit),
+                                                    "activity_unit": (unit, None)}])
+    return store
+
+
+def adds_up(response: dict[str, Any], key: str) -> float:
+    """Step 3 as shown, the line, its trace and Results are one figure."""
+
+    line = line_of(response, key)
+    shown = sum(b["recomputed"]["result"]["value"] * {"CO2": 1, "CH4": 28, "N2O": 265}[b["id"].split(".")[1][:3]]
+                for s in line["trace"]["steps"] for b in s["blocks"] if b["id"].startswith("emissions."))
+    total = line["results"]["total_co2e_t"]
+    for found in (shown, line["trace"]["result"]["recomputed"], response["scope_totals"]["scope1"]["total_co2e"],
+                  sum(g["co2e_t"] for g in line["step3"]["gases"])):
+        assert found == pytest.approx(total, rel=1e-9)
+    return total
+
+
+def test_a_line_in_volume_and_energy_totals_the_parts_as_shown() -> None:
+    response = run(mixed_store("propane", (385, "gal"), (50, "MMBtu")), ok(cells(hhv=0.095)))
+    assert adds_up(response, PROPANE) == pytest.approx(
+        (385 * 0.095 + 50) * (62.87 + 0.003 * 28 + 0.0006 * 265) / 1e3, rel=1e-9)
+    assert response["scope_totals"]["scope1"]["mass_t"]["CO2"] == pytest.approx(5.44297025, rel=1e-9)
+
+
+def test_an_applied_pick_on_a_part_adds_up_too() -> None:
+    picked = event(PROPANE, "choice|equation:CO2#propane.gal|", "edited", "eq_2")
+    picked["record"]["decision"]["basis"] = json.dumps({"eq2_typical_hhv": True, "named": True})
+    response = run(mixed_store("propane", (385, "gal"), (50, "MMBtu")), line_decisions=[picked])
+    assert adds_up(response, PROPANE) > 0
+    assert line_of(response, PROPANE)["decisions"]["applied"]
+
+
+@pytest.mark.parametrize("option", ["eq_2", "eq_3"])  # eq_2 with no basis waits to be confirmed; eq_3 is not available
+def test_a_pick_on_a_part_that_is_refused_does_not_move_the_total(option: str) -> None:
+    store = mixed_store("propane", (385, "gal"), (50, "MMBtu"))
+    plain = adds_up(run(store, ok(cells(hhv=0.095))), PROPANE)
+    refused = event(PROPANE, "choice|equation:CO2#propane.gal|", "edited", option)
+    response = run(store, ok(cells(hhv=0.095)), line_decisions=[refused])
+    assert adds_up(response, PROPANE) == pytest.approx(plain, rel=1e-12)
+    assert line_of(response, PROPANE)["decisions"]["not_applied"]
 
 
 def test_nothing_is_calculated_before_the_source_and_the_gwp_are_accepted() -> None:
@@ -448,3 +507,24 @@ def test_what_the_ai_had_as_a_higher_value_is_kept_as_the_lower_one_it_is() -> N
     assert "lhv.1" not in again["not_found"]
     assert "hhv.1" in column.with_ai_answers(record(cells(hhv=None)), before)["found"]
 
+
+@pytest.mark.parametrize("stream, value, unit", [("input|hhv|recomputed", 0.093, "MMBtu/gal"),
+                                                 ("choice|hhv_source|", "bill", None)])
+@pytest.mark.parametrize("theirs", [None, 0.095])
+def test_a_heat_content_undone_on_a_mixed_line_leaves_the_total_it_had(stream: str, value: Any, unit: Any,
+                                                                      theirs: float | None) -> None:
+    store = mixed_store("propane", (385, "gal"), (50, "MMBtu"))
+    store.add_document("M3", "CT-S1-FUELQTY", [{**_gas(100, fuel="propane"), "activity_quantity": (100, "gal"),
+                                               "activity_unit": ("gal", None), "heat_content": (0.0905, "MMBtu/gal")}])
+    column = ok(cells(hhv=theirs)) if theirs else None
+    plain = adds_up(run(store, column), PROPANE)
+    undone = event(PROPANE, stream, "pending", None, unit)
+    assert adds_up(run(store, column, line_decisions=[undone]), PROPANE) == pytest.approx(plain, rel=1e-12)
+
+
+def test_a_heat_content_typed_before_parts_were_named_counts_in_the_total_too() -> None:
+    typed = event(PROPANE, "input|hhv|recomputed", "edited", 0.093, "MMBtu/gal")
+    store = mixed_store("propane", (385, "gal"), (50, "MMBtu"))
+    response = run(store, ok(cells(hhv=0.095)), line_decisions=[typed])
+    assert adds_up(response, PROPANE) == pytest.approx(
+        (385 * 0.093 + 50) * (62.87 + 0.003 * 28 + 0.0006 * 265) / 1e3, rel=1e-9)
