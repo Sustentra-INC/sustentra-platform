@@ -1,8 +1,10 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { SHOW_CLIENT_PORTAL } from "../features/s1/constants/features";
 import { S1WorkpaperApp } from "../features/s1/pages/S1WorkpaperApp";
-import { getMe } from "../lib/auth-guard";
+import { getMe, type TeamRole } from "../lib/auth-guard";
+import { PORTAL_PATH } from "../lib/portal-path";
 import { loginUrlFor, parseRealm, REALM_COOKIE } from "../lib/realm-cookie";
 
 /**
@@ -33,13 +35,16 @@ export default async function HomePage({
     const search = query.toString();
     redirect(loginUrlFor(realm, search ? `/?${search}` : "/"));
   }
+  // A client never gets the auditor app.
+  if (SHOW_CLIENT_PORTAL && me.role === "client") redirect(PORTAL_PATH);
   return (
     <S1WorkpaperApp
       user={{
         id: me.id,
         email: me.email,
         firstName: me.first_name ?? null,
-        role: me.role,
+        // With the portal switch off a client gets the app as before; the server refuses their calls.
+        role: me.role as TeamRole,
         orgSlug: me.org_slug ?? null,
         orgId: me.org_id ?? null,
         orgName: me.org_name ?? null,

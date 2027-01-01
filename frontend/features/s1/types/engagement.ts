@@ -38,6 +38,15 @@ export interface ClientContact {
   company: string;
   title?: string;
   phone?: string;
+  /** Their client portal access: worked out by the server, never typed and never stored in settings. */
+  portal?: ContactPortal;
+}
+
+export interface ContactPortal {
+  status: "none" | "invited" | "active" | "revoked";
+  userId: string | null;
+  invitedAt: string | null;
+  lastLoginAt: string | null;
 }
 
 /** A member of the engagement team, selectable as "raised by" on a request. */

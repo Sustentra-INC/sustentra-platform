@@ -105,7 +105,8 @@ class _BaseDocumentRepository:
         Never matches another organization's or engagement's document."""
 
         for record in self.list_by_engagement(engagement_id):
-            if record.get("client_upload_id") == client_upload_id and _same_owner(record.get("org_id"), org_id):
+            if (record.get("client_upload_id") == client_upload_id and _same_owner(record.get("org_id"), org_id)
+                    and not record.get("upload_discarded")):
                 return record
         return None
 
@@ -244,9 +245,10 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
         return None
 
     def get_by_client_upload_id(self, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
-        return self._table.find_in_record(
+        found = self._table.find_in_record(
             "client_upload_id", client_upload_id, engagement_id=engagement_id, org_id=org_id
-        )
+        )  # the newest: a discarded one is only newest when nothing was stored since
+        return None if found is None or found.get("upload_discarded") else found
 
     def get_latest_by_evidence(self, evidence_id: str) -> dict | None:
         return self._table.latest(evidence_id=evidence_id)

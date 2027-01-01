@@ -1,0 +1,26 @@
+/** Words of the access controls on Engagement setup. All of them NEEDS OK: the design does not word them. */
+export const ACCESS_TEXT = {
+  state: { none: "No portal access", invited: "Invited", active: "Has portal access", revoked: "Access removed" },
+  give: "Give access",
+  resend: "Send invite again",
+  remove: "Remove access",
+  forName: (action: string, name: string) => `${action}: ${name}`,
+  confirmTitle: "Remove access",
+  confirmMessage: (name: string) => `${name} will no longer be able to open this engagement in the client portal.`,
+  sent: (email: string) => `Invite sent to ${email}.`,
+  already: "Already has access. Nothing was sent.",
+  notSaved: "This contact's email is not saved yet. Try again in a moment.",
+  failed: "That didn't go through. Try again.",
+  codes: {
+    contact_not_found: "This contact is not saved yet. Try again in a moment.",
+    contact_email_required: "Add a valid email first.",
+    email_is_team_user: "That email belongs to a team user, so it can't be a client.",
+    client_suspended: "This client account is suspended.",
+    portal_access_for_other_email: "Access was given to another email. Remove access first.",
+    client_limit_reached: "Your organization has reached its limit of client users.",
+    engagement_archived: "This engagement is archived: nothing can be added to it.",
+    already_accepted: "The invite has already been accepted.",
+    invite_not_found: "There is no invite to send again.",
+    no_portal_access: "This contact has no access to remove.",
+  } as Record<string, string>,
+} as const;
