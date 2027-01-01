@@ -963,9 +963,10 @@ def test_a_gwp_set_without_a_horizon_is_stored_with_its_note_and_can_be_accepted
     assert row["suggestion"]["quote"] == "embed AR5 values"
     # these words limit nothing (``use_of``: general), so the Accept keeps the value as read
     assert act(eid, row["field_id"], "accept").json()["decision"]["value"] == row["suggestion"]["value"]
-    # a reviewer can pick Not stated as the horizon; a note an older client still sends is not kept
+    # a reviewer can pick Not stated as the horizon; the stored note stays with its set, and one a client sends is not read
     edited = act(eid, "gwp", "edit", {"value": {"set": "AR6", "horizon": "Not stated", "applies_to": "Kältemittel"}})
-    assert edited.status_code == 200 and edited.json()["decision"]["value"] == {"set": "AR6", "horizon": "Not stated"}
+    assert edited.status_code == 200 and edited.json()["decision"]["value"] == {
+        "set": "AR6", "horizon": "Not stated", "applies_to": "by default"}
     # a document that names no set: nothing is suggested
     other = create()["id"]
     monkeypatch.setattr(mp, "read_documents", lambda candidates, **kw: [doc([(1, "Energy use is reported in MWh.")])])
