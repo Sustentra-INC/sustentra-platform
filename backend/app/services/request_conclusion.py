@@ -7,6 +7,7 @@ the same refusals), plus a ``conclusion`` on the request. Nothing here is ever s
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,6 +21,17 @@ NONCONFORMITY = "nonconformity"
 NO_EVIDENCE_OUTCOME = "no_evidence"
 OUTCOMES = (NO_ISSUE_OUTCOME, MISSTATEMENT, NONCONFORMITY, NO_EVIDENCE_OUTCOME)  # "How did it end?"
 MAX_REASON = 2000
+
+
+# Characters that draw nothing but are not in Unicode's control or space classes: fillers, the blank braille cell.
+_BLANKS = frozenset(map(chr, (0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0)))
+
+
+def has_visible_text(value: str) -> bool:
+    """Whether a person would see anything: a letter, number, punctuation mark or symbol (emoji included). Spaces,
+    zero-width and direction characters, and marks with nothing to sit on do not count."""
+
+    return any(unicodedata.category(ch)[0] in "LNPS" and ch not in _BLANKS for ch in value)
 
 
 @dataclass(frozen=True)
@@ -77,7 +89,7 @@ def conclude(
     closed = rs.resolve(ask, None, None, actor, at)
     result = result_of(outcome, corrected, material)
     reason = reason.strip()
-    if not reason:
+    if not has_visible_text(reason):
         raise rs.RequestInvalid("reason_required")
     closed["conclusion"] = {
         "outcome": outcome,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 import pytest
@@ -133,3 +133,59 @@ def test_categories_user_made_general_and_unknown() -> None:
     assert not lists.needs_documents([{"category": "cat-0123456789ab"}, {"category": "block:summary"}], settings)
     assert lists.needs_documents([{"source": {"documentId": "document::1"}}], settings)
     assert lists.needs_documents([{"category": "stationary:natural-gas"}], settings)
+
+
+CHICAGO = lists.zone_of("America/Chicago")
+
+
+def due_on(sent_at: datetime, days: int = 3, zone: tzinfo = CHICAGO) -> date | None:
+    body = rs.send({"ASK-1": ask()}, 1, None, ACTOR, sent_at)["ASK-1"]
+    return lists.follow_up_on({**body, "reminder": lists.reminder(days, ACTOR, sent_at)}, None, zone)
+
+
+def status_at(sent_at: datetime, now: datetime, zone: tzinfo = CHICAGO) -> str:
+    body = rs.send({"ASK-1": ask()}, 1, None, ACTOR, sent_at)["ASK-1"]
+    body = {**body, "reminder": lists.reminder(3, ACTOR, sent_at)}
+    return lists.status_and_tab(body, None, now.astimezone(zone).date(), zone)[0]
+
+
+def local(*parts: int) -> datetime:
+    return datetime(*parts, tzinfo=CHICAGO).astimezone(UTC)  # type: ignore[misc, arg-type]
+
+
+def test_an_evening_send_counts_from_the_senders_own_day() -> None:
+    sent_at = local(2026, 12, 31, 20, 32)
+    assert sent_at.date() == date(2027, 1, 1)  # already next year in UTC
+    assert due_on(sent_at) == date(2027, 1, 3) and due_on(sent_at, zone=UTC) == date(2027, 1, 4)
+    assert status_at(sent_at, local(2027, 1, 2, 23, 59)) == "sent"
+    assert status_at(sent_at, local(2027, 1, 3, 0, 0)) == "pending"
+
+
+@pytest.mark.parametrize(("sent_at", "due"), [
+    (local(2027, 1, 5, 23, 59), date(2027, 1, 8)),
+    (local(2027, 1, 6, 0, 0), date(2027, 1, 9)),
+    (local(2027, 1, 30, 21, 0), date(2027, 2, 2)),   # month end
+    (local(2027, 2, 27, 21, 0), date(2027, 3, 2)),
+    (local(2028, 2, 27, 21, 0), date(2028, 3, 1)),   # leap year
+    (local(2027, 3, 12, 23, 30), date(2027, 3, 15)),  # clocks go forward on 14 March
+    (local(2027, 11, 5, 23, 30), date(2027, 11, 8)),  # clocks go back on 7 November
+])
+def test_midnight_month_end_and_clock_changes(sent_at: datetime, due: date) -> None:
+    assert due_on(sent_at) == due
+    midnight = local(due.year, due.month, due.day, 0, 0)
+    assert status_at(sent_at, midnight - timedelta(minutes=1)) == "sent"
+    assert status_at(sent_at, midnight) == "pending"
+
+
+@pytest.mark.parametrize("name", [None, "", "Mars/Olympus", "America", "../etc/passwd", "/etc/localtime", "a\x00b",
+                                  "x" * 5000, "zone.tab"])
+def test_a_missing_or_unknown_zone_is_utc(name: str | None) -> None:
+    assert lists.zone_of(name) is UTC
+
+
+def test_the_list_uses_the_viewers_zone() -> None:
+    body = rs.send({"ASK-1": ask()}, 1, None, ACTOR, local(2026, 12, 31, 20, 32))["ASK-1"]
+    body = {**body, "reminder": lists.reminder(3, ACTOR, local(2026, 12, 31, 20, 32))}
+    built = lists.build_list([("ASK-1", body)], {}, lists.Categories(None, None), date(2027, 1, 3), CHICAGO)
+    assert (built["items"][0]["followUpOn"], built["items"][0]["followUpDue"]) == ("2027-01-03", True)
+    assert built["counts"]["review"] == 1
