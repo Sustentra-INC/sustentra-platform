@@ -121,3 +121,13 @@ def test_a_failed_check_leaves_no_bytes_behind(tmp_path: Path) -> None:
     else:
         raise AssertionError("expected the upload to fail")
     assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+
+
+def test_a_failed_file_is_never_the_original_of_the_same_bytes_sent_again(tmp_path: Path) -> None:
+    svc = service(tmp_path)
+    failed = upload(svc, "ENG-1", "a.pdf")
+    svc.update_processing_status(failed["document_id"], "failed")  # failed before uploads were marked discarded
+    again = upload(svc, "ENG-1", "a.pdf")
+    assert again["exact_duplicate_of"] is None
+    assert exact_copies(svc.list_documents("ENG-1")) == {failed["document_id"]: again["document_id"]}
+    assert upload(svc, "ENG-1", "a.pdf")["exact_duplicate_of"] == again["document_id"]

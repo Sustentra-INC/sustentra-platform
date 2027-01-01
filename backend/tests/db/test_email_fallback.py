@@ -205,3 +205,17 @@ def test_who_cannot_record_and_what_is_refused() -> None:
     assert own.status_code == 201, own.text
     stored = rows("SELECT via, recorded_by FROM request_replies")[0]
     assert (stored["via"], stored["recorded_by"]) == ("portal", None)
+
+
+def test_a_key_already_used_by_another_kind_of_reply_is_refused_and_nothing_is_lost() -> None:
+    engagement, ids, _ = sent_to_both()
+    url = f"{BASE}/{engagement}/requests/ASK-1/replies"
+    key = {"Idempotency-Key": "same-key"}
+
+    def post(**data: str) -> Any:
+        return req("POST", url, "a_member", data=data, multipart=True, headers=key)
+
+    assert post(body="Team words").status_code == 201
+    refused = post(body="Client words", receivedByEmailFrom=ids[SAM["email"]])
+    assert (refused.status_code, refused.json()) == (409, {"detail": "idempotency_key_reused"})
+    assert post(body="Team words").status_code == 200  # the same submit again is still the same reply

@@ -20,6 +20,7 @@ completed and removed it.
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Response
@@ -77,7 +78,9 @@ async def _arrivals(db: AsyncSession, engagement: dict[str, Any], user: CurrentU
     if not any(r["state"] == inquiry.SENT for r in rows):
         return []  # nothing is tracked yet: no need to read the documents
     ties = await inquiry.ties(db, engagement["id"])
-    return inquiry_coverage.arrivals(await _loaded(db, engagement, user), ties)
+    names = await inquiry.upload_names(db, engagement["id"])
+    return [replace(a, file_name=names.get(a.document_id) or a.file_name)  # the client's name where it was kept
+            for a in inquiry_coverage.arrivals(await _loaded(db, engagement, user), ties)]
 
 
 def _sites(engagement: dict[str, Any]) -> int:

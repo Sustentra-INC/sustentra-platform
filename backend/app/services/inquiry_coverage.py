@@ -129,6 +129,33 @@ class Arrival:
     dated_type: bool  # the document type carries dates, so a missing date means they could not be read
     facility: str | None = None  # the facility's name as written, None when none could be told
     lines: frozenset[str] = frozenset()  # ids of the Inquiry lines the client uploaded this file for
+    facility_id: str | None = None  # the Setup facility it is placed on
+    elsewhere: bool = False  # it names a site that is none of Setup's
+    held: bool = False  # a value of the record's site or dates, or its quantity, was rejected or waits for evidence
+    shared_name: bool = False  # two Setup facilities have the name of the one it is placed on
+
+
+# the fields that say where and when, beside the values that count
+_PLACE_AND_DATE = ("facility_name", "service_address", "service_period_start", "service_period_end",
+                   "transaction_date", "service_date")
+
+
+def _held(record: Any) -> bool:
+    return record is not None and any(
+        item.status in ("rejected", "needs_more_evidence") and (item.counts_as_value or item.name in _PLACE_AND_DATE)
+        for field_ in record.fields.values() for item in field_.each())
+
+
+def _names_a_site(record: Any) -> bool:
+    """Whether the record says where, also in a reading nobody has decided."""
+
+    if record is None:
+        return False
+    for name in ("facility_name", "service_address"):
+        found = record.fields.get(name)
+        if str(record.best(name) or "").strip() or (found is not None and found.ai_reads):
+            return True
+    return False
 
 
 def arrivals(loaded: Any, ties: Mapping[str, frozenset[str]] | None = None) -> list[Arrival]:
@@ -139,6 +166,8 @@ def arrivals(loaded: Any, ties: Mapping[str, frozenset[str]] | None = None) -> l
     lines = {line.key: line for line in loaded.lines}
     written = {cl.facility_anchor_id(f): str(f.get("name")) for f in loaded.facilities}
     setup = {key: _name(name) for key, name in written.items()}
+    names_of_all = [_name(f.get("name")) for f in loaded.facilities]
+    twins = {name for name in names_of_all if names_of_all.count(name) > 1}
     out: list[Arrival] = []
     for doc in loaded.docs:
         dated_type = doc.canonical_type_id in DATED_TYPES
@@ -167,9 +196,12 @@ def arrivals(loaded: Any, ties: Mapping[str, frozenset[str]] | None = None) -> l
             if facility_id in setup:
                 names.add(setup[facility_id])
             start, end = (None, None) if record is None else cl.record_period(record)
+            placed = facility_id if facility_id in setup else None
             out.append(Arrival(doc.document_id, file_name, str(arrived_at) if arrived_at else None, category, level2,
                                frozenset(names), start, end, dated_type,
-                               written.get(str(facility_id)) or (line.label if line is not None and names else None)))
+                               written.get(str(facility_id)) or (line.label if line is not None and names else None),
+                               facility_id=placed, elsewhere=placed is None and _names_a_site(record),
+                               held=_held(record), shared_name=bool(names & twins)))
     return _tied(out, loaded, ties or {})
 
 
@@ -288,32 +320,38 @@ def coverage(line: Mapping[str, Any], found: Sequence[Arrival], sites: int = 0) 
     covers, missing = False, None
     months: list[str] = []
     by_facility: list[dict[str, Any]] = []
-    shared = sites != 1 and _name(line.get("facility")) == _name(COMPANY_WIDE)
+    company_wide = _name(line.get("facility")) == _name(COMPANY_WIDE)
+    # what may count a month: not a record that is rejected or waits for evidence, nor one of a site not in Setup
+    counting = [a for a in mine if not a.held and not a.elsewhere]
+    twin = not company_wide and any(a.shared_name for a in mine)  # which of the two the line means is not known
+    grouped = twin or (company_wide and sites != 1)
     if measure == NONE:
         covers = bool(received)
     elif measure == PERIOD and start is not None and end is not None:
-        if shared:
+        if grouped:
             sent: dict[str, list[Arrival]] = {}
-            for a in mine:
+            for a in counting:
                 if a.facility:
-                    sent.setdefault(a.facility, []).append(a)
-            for name in sorted(sent, key=str.casefold):
-                gaps = _missing_months(start, end, sent[name])
+                    sent.setdefault(a.facility_id or a.facility, []).append(a)
+            for group in sorted(sent.values(), key=lambda g: (str(g[0].facility).casefold(), str(g[0].facility_id))):
+                gaps = _missing_months(start, end, group)
                 if gaps:
-                    by_facility.append({"facility": name, "missing": _runs(gaps), "missingMonths": gaps})
+                    by_facility.append({"facility": group[0].facility, "missing": _runs(gaps), "missingMonths": gaps})
             # no facility could be told of any file: the files without one are a group of their own, so the months
             # they cover are not asked for again (with none at all, every month is missing)
             months = (sorted({m for entry in by_facility for m in entry["missingMonths"]}) if sent
-                      else _missing_months(start, end, mine))
+                      else _missing_months(start, end, counting))
         else:
-            months = _missing_months(start, end, mine)
-        covers = not months
+            months = _missing_months(start, end, counting)
+        # Done by itself only on bills placed at a facility: one naming no site counts its months and no more
+        placed = [a for a in counting if a.facility_id] if company_wide else counting
+        covers = not grouped and not _missing_months(start, end, placed)
         if months:
             every = (end.year - start.year) * 12 + end.month - start.month + 1
             missing = period_text if len(months) == every else _runs(months)
     elif not received:
         missing = period_text or None
-    if shared and not (measure == NONE and any(line_id in a.lines for a in mine)):
+    if grouped and not (measure == NONE and any(line_id in a.lines for a in mine)):
         covers = False
     return {"missingByFacility": by_facility, "received": sorted(received.values(), key=lambda e: (e["arrivedAt"] or "", e["fileName"])),
             "coversPeriod": covers, "missing": missing, "missingMonths": months,

@@ -129,6 +129,14 @@ async def ties(db: AsyncSession, engagement_id: Any) -> dict[str, frozenset[str]
     return {document: frozenset(lines) for document, lines in out.items()}
 
 
+async def upload_names(db: AsyncSession, engagement_id: Any) -> dict[str, str]:
+    """``{document_id: the client's own file name}`` of the files uploaded for a line."""
+
+    found = await db.execute(text("SELECT document_id, file_name FROM inquiry_uploads WHERE engagement_id = :e"),
+                             {"e": engagement_id})
+    return {row["document_id"]: row["file_name"] for row in found.mappings()}
+
+
 async def tie(db: AsyncSession, org_id: Any, engagement_id: Any, line_id: str, document_id: str, file_name: str,
               user_id: Any) -> None:
     await db.execute(text(

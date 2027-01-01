@@ -47,6 +47,7 @@ from backend.tests.db.test_inquiry_db import add, add_bill, make, totals, url
 from backend.tests.db.test_request_replies import pdf_file
 
 MARTA = "marta@client.test"
+SECRET = "Only Ivo may read this."
 
 
 @pytest.fixture(autouse=True)
@@ -203,7 +204,14 @@ def test_what_a_client_sees_and_an_upload_tied_to_a_line() -> None:
     fleet = sent_line(engagement, people["Marta Ibarra"], 30, document="Vehicle list", category="",
                       categoryKey="", facility="Company-wide", period="")
     gas = sent_line(engagement, people["Marta Ibarra"], -1)
-    draft = add(engagement, people["Marta Ibarra"])
+    draft = add(engagement, people["Marta Ibarra"], message="Not sent yet.")
+    assert req("PATCH", url(engagement, "lines", gas["id"]), body={"message": "A later edit"}).status_code == 409
+    with_access = req("PATCH", f"{BASE}/{engagement}", body={"settings": {"clientContacts": [
+        {"id": people["Marta Ibarra"], "name": "Marta Ibarra", "email": MARTA},
+        {"name": "Ivo Brandt", "email": "ivo@client.test"}]}})
+    assert with_access.status_code == 200, with_access.text
+    ivo = next(c["id"] for c in with_access.json()["settings"]["clientContacts"] if c["name"] == "Ivo Brandt")
+    sent_line(engagement, ivo, 30, document="Delivery notes", message=SECRET)
 
     def seen() -> dict[str, Any]:
         response = req("GET", f"{PORTAL}/engagements/{engagement}/inquiry", token)
@@ -213,8 +221,11 @@ def test_what_a_client_sees_and_an_upload_tied_to_a_line() -> None:
     items = seen()
     assert set(items) == {fleet["id"], gas["id"]}
     assert items[gas["id"]] == {"id": gas["id"], "title": "Gas bills, Kansas City Plant", "period": "Jan to Dec 2025",
-                                "due": ended().isoformat(), "missing": "Jan to Dec 2025", "files": []}
+                                "due": ended().isoformat(), "missing": "Jan to Dec 2025", "files": [],
+                                "message": "Please send the Gas bills."}
 
+    # another contact's line, its message included, is not there
+    assert SECRET not in req("GET", f"{PORTAL}/engagements/{engagement}/inquiry", token).text
     stored = "SELECT count(*) AS n FROM s1_documents WHERE engagement_id = $1"
     other, others = make()
     for wrong in (draft["id"], sent_line(other, others["Marta Ibarra"], -1)["id"], "nonsense"):
@@ -223,12 +234,14 @@ def test_what_a_client_sees_and_an_upload_tied_to_a_line() -> None:
     assert rows(stored, engagement)[0]["n"] == 0
 
     before = totals(engagement)
-    assert upload(engagement, token, fleet["id"]).status_code == 201
+    made = upload(engagement, token, fleet["id"], "Fleet list March.pdf")
+    assert made.status_code == 201 and [i["name"] for i in made.json()["items"]] == ["Fleet list March.pdf"]
     [file] = seen()[fleet["id"]]["files"]
-    assert file["name"] == "fleet.pdf" and file["uploadedAt"]
+    assert file["name"] == "Fleet list March.pdf" and file["uploadedAt"]
     body = req("GET", url(engagement)).json()
     assert tracked(body, fleet)["status"] == "done" and len(tracked(body, fleet)["received"]) == 1
     assert tracked(body, gas)["received"] == []
+    assert [r["fileName"] for r in tracked(body, fleet)["received"]] == ["Fleet list March.pdf"]
     assert rows("SELECT count(*) AS n FROM inquiry_uploads")[0]["n"] == 1
     assert totals(engagement) == before
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -129,6 +130,35 @@ def test_a_company_wide_line_lists_the_missing_months_of_each_facility_that_has_
     assert seen["missing"] == "Aug to Dec 2025" and not seen["coversPeriod"]
     nothing = coverage.coverage(_line(facility="Company-wide"), [], 3)
     assert nothing["missing"] == "Jan to Dec 2025" and nothing["missingByFacility"] == []
+
+
+def test_one_listed_site_is_done_only_on_bills_placed_there() -> None:
+    line = _line(facility="Company-wide")
+    half = ("A", "2025-01-01", "2025-06-30")
+    for plant, missing in (("Boise Depot", "Jul to Dec 2025"), ("", None)):  # another site; no site named
+        store = _bills(half)
+        store.add_document("B", "CT-S1-FUELQTY", [_gas(100, "2025-07-01", "2025-12-31", plant=plant)], decision=None)
+        seen = coverage.coverage(line, _found(store), 1)
+        assert not seen["coversPeriod"] and seen["missing"] == missing and len(seen["received"]) == 2, plant
+
+
+@pytest.mark.parametrize("facility", ["Kansas City Plant", "Company-wide"])
+@pytest.mark.parametrize("decision", ["rejected", "needs_more_evidence"])
+def test_a_rejected_or_waiting_record_covers_nothing(facility: str, decision: str) -> None:
+    store = FakeStore()
+    store.add_document("Y", "CT-S1-FUELQTY", [_gas(100, "2025-01-01", "2025-12-31")], decision=decision)
+    seen = coverage.coverage(_line(facility=facility), _found(store), 1)
+    assert not seen["coversPeriod"] and seen["missing"] == "Jan to Dec 2025"  # a rejected name also loses the site
+
+
+def test_two_sites_of_one_name_are_never_finished_by_one_of_them() -> None:
+    first = coverage.Arrival("D1", "a.pdf", None, "stationary", "natural-gas", frozenset({"plant"}), date(2025, 1, 1),
+                             date(2025, 12, 31), True, "Plant", facility_id="f1", shared_name=True)
+    seen = coverage.coverage(_line(facility="Plant"), [first], 2)
+    assert not seen["coversPeriod"] and seen["received"]
+    second = replace(first, document_id="D2", facility_id="f2", end=date(2025, 3, 31))
+    seen = coverage.coverage(_line(facility="Plant"), [first, second], 2)
+    assert [e["missing"] for e in seen["missingByFacility"]] == ["Apr to Dec 2025"] and not seen["coversPeriod"]
 
 
 def test_files_naming_no_facility_are_a_group_of_their_own() -> None:
