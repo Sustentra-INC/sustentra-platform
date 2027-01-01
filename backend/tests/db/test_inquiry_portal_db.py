@@ -240,7 +240,10 @@ def test_send_emails_only_with_the_setting_on(email_on: None) -> None:
 
 def test_the_readers_tick_makes_the_draft() -> None:
     engagement, people = make()
-    line = sent_line(engagement, people["Marta Ibarra"], 0)
+    covered = sent_line(engagement, people["Marta Ibarra"], 0)
+    line = sent_line(engagement, people["Marta Ibarra"], 0, facility="St Louis Plant")
+    add_bill(engagement, "2025-01-01", "2025-12-31", accepted=False)  # the tick must read what has arrived
     assert inquiry_tick.run() == 1 and inquiry_tick.run() == 0
+    assert covered["id"] != line["id"]
     assert [a["id"] for a in asks(engagement)] == [f"ASK-INQ-{line['id']}"]
     assert MAILS == []

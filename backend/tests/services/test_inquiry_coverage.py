@@ -131,6 +131,21 @@ def test_a_company_wide_line_lists_the_missing_months_of_each_facility_that_has_
     assert nothing["missing"] == "Jan to Dec 2025" and nothing["missingByFacility"] == []
 
 
+def test_files_naming_no_facility_are_a_group_of_their_own() -> None:
+    store = FakeStore()
+    store.add_document("Y", "CT-S1-FUELQTY", [_gas(100, "2025-01-01", "2025-02-28", plant="")], decision=None)
+    seen = coverage.coverage(_line(facility="Company-wide"), _found(store), 2)
+    assert seen["received"] and seen["missing"] == "Mar to Dec 2025" and seen["missingByFacility"] == []
+    whole = coverage.coverage(_line(facility="Company-wide"), _found(_bills_without_a_site()), 2)
+    assert whole["missing"] is None and not whole["coversPeriod"]  # only Mark complete finishes it
+
+
+def _bills_without_a_site() -> FakeStore:
+    store = FakeStore()
+    store.add_document("Z", "CT-S1-FUELQTY", [_gas(100, "2025-01-01", "2025-12-31", plant="")], decision=None)
+    return store
+
+
 def test_a_company_wide_line_with_no_period_is_not_finished_by_one_sites_list() -> None:
     listed = coverage.Arrival("L", "list.xlsx", None, "mobile", None, frozenset({"kansas city plant"}), None, None,
                               False, "Kansas City Plant")

@@ -301,9 +301,10 @@ def coverage(line: Mapping[str, Any], found: Sequence[Arrival], sites: int = 0) 
                 gaps = _missing_months(start, end, sent[name])
                 if gaps:
                     by_facility.append({"facility": name, "missing": _runs(gaps), "missingMonths": gaps})
-            # no facility has sent anything: every month is missing
+            # no facility could be told of any file: the files without one are a group of their own, so the months
+            # they cover are not asked for again (with none at all, every month is missing)
             months = (sorted({m for entry in by_facility for m in entry["missingMonths"]}) if sent
-                      else _missing_months(start, end, []))
+                      else _missing_months(start, end, mine))
         else:
             months = _missing_months(start, end, mine)
         covers = not months
