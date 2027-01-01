@@ -1262,7 +1262,9 @@ function DocumentMeta({
   ];
   const ask = latestAsk(asks, item.documentId);
   const notes = item.notes ?? [];
-  const pickFacility = writesEnabled && !excluded && !placed && item.facilityState === "unresolved" && facilityChoices.length > 0;
+  // A choice that is only the reviewer's stays changeable until the server places the document.
+  const pickFacility =
+    writesEnabled && !excluded && !placed && (item.facilityState === "unresolved" || item.facilitySource === "reviewer") && facilityChoices.length > 0;
   const pickType =
     writesEnabled &&
     !excluded &&
