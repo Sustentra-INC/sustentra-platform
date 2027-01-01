@@ -96,3 +96,54 @@ def test_rows_that_say_company_wide_are_read_as_before() -> None:
         ["Facility", "Fuel", "Quantity", "Unit"], ["Company-wide", "Propane", 500, "gal"],
         ["Alder Point Plant", "Propane", 250, "gal"]]}
     assert said(read(book)) == {"activity.total": 500}
+
+
+# --- anything else of the fuel that is not the one facility's ------------------------------------------------------
+ALDER: list[list[object]] = [HEAD, *rows("Alder Point Plant", 400, 600), total("Alder Point Plant", 1000)]
+DOVER: list[list[object]] = [["Month", "Quantity (gal)"], ["January 2024", 200], ["February 2024", 300]]
+
+
+def under(heading: str) -> list[list[object]]:
+    return [[heading, "Fuel", "Month", "Quantity", "Unit"], ["Dover Yard", "Propane", "January 2024", 500, "gal"]]
+
+
+LONG: list[list[object]] = [*ALDER, *[["Alder Point Plant", "Diesel", "March 2024", 1, "gal", 0.001]] * 45,
+                            ["Dover Yard", "Propane", "March 2024", 500, "gal", 0.5]]
+
+
+@pytest.mark.parametrize("book", [
+    {"Stationary": [*ALDER, ["Total", "Propane", None, 1500, "gal", 1.5]]},
+    {"Stationary": ALDER, "Dover Yard": [["Dover Yard propane"], [], *DOVER]},
+    {"Stationary": ALDER, "Dover Yard": [["Month", "Fuel", "Quantity", "Unit"], ["March 2024", "Propane", 500, "gal"]]},
+    {"Stationary": ALDER, "Dover Yard": DOVER},
+    *({"Stationary": ALDER, "Other": under(h)}
+      for h in ("Facility ID", "Site ID", "Facility/Site", "Branch", "Store", "Entity")),
+    {"Stationary": ALDER, "Other": [["Propane use, second site"], [], *DOVER]},
+    {"Stationary": ALDER, "By site": [["Month", "Alder Point Plant", "Dover Yard"], ["January 2024", 400, 200],
+                                      ["February 2024", 600, 300]]},
+    {"Stationary": ALDER, "Propane": [["Month", "Dover Yard"], ["January 2024", 500]]},
+    {"Stationary": ALDER, "Propane": [["Month", "Dover Plant"], ["January 2024", 500]]},
+    {"Stationary": ALDER, "Propane": [["Month", "Alder Point Plant", "Birch Buildings"], ["January 2024", 1000, 500]]},
+    {"Stationary": ALDER, "Propane": [["Month", "Plant No. 2"], ["January 2024", 500]]},
+    {"Stationary": [*ALDER, [], [None, "Propane", "March 2024", 500, "gal", 0.5]]},
+    {"Stationary": LONG},
+], ids=["a printed total that is more", "a titled tab", "a tab of its own", "a tab with no fuel named",
+        "Facility ID", "Site ID", "Facility/Site", "Branch", "Store", "Entity", "only the title names the fuel",
+        "a column per site", "a column for the other site", "a plant column", "plant columns", "a numbered plant column", "a blank facility further down", "past the header's reach"])
+def test_another_quantity_of_the_fuel_leaves_the_whole_line_empty(book: dict[str, list[list[object]]]) -> None:
+    located = read(book)
+    assert located.line(KEY).found == {}
+    for sheet in book:
+        assert located.refuses(KEY, "activity.total", sheet, 2)
+        assert located.refuses(KEY, "hhv.1", sheet, 2)
+
+
+@pytest.mark.parametrize("book", [
+    {"Stationary": [*ALDER, ["Total", "Propane", None, 1000, "gal", 1.0]]},
+    {"Stationary": ALDER, "Summary": [["Fuel", "Quantity (gal)"], ["Propane", 1000]]},
+    {"Stationary": ALDER, "Factors": [["Fuel", "HHV (MMBtu/gal)", "EF CO2 (kg/MMBtu)"], ["Propane", 0.091, 62.87]]},
+    {"Stationary": ALDER, "Other": [["Month", "Fuel", "Quantity", "Unit"], ["March 2024", "Diesel", 500, "gal"]]},
+    {"Stationary": ALDER, "Fleet": FLEET},
+], ids=["a total of its rows", "a summary of its rows", "factors", "another fuel", "vehicles"])
+def test_what_adds_up_to_the_one_facility_leaves_it_read(book: dict[str, list[list[object]]]) -> None:
+    assert said(read(book))["activity.total"] == 1000

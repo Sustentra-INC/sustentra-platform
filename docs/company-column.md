@@ -146,7 +146,9 @@ wrong read stop counting (Block 1 is reference only); they and the decisions on 
 **Company-wide line.** Rows that say "Company-wide" are read as before. Where no other line has the fuel and the
 workbook's Facility column names exactly one facility for that fuel on non-vehicle rows (every tab read), the line reads
 that facility's rows too, and the suggestion shows the row it came from. With several facilities nothing is read: never
-a sum, never one of them.
+a sum, never one of them. The whole line is also left empty where any table that is read, vehicles aside, holds
+another quantity of the fuel that is neither that facility's row nor the sum of its rows: a larger printed total, a
+tab or a column of another site, a site under another heading, or a row further down than the reader reaches.
 
 ## 3. Verification at confirm time
 
