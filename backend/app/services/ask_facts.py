@@ -1038,8 +1038,8 @@ class Checker:
         out.held.append({
             "set": f"every one of the engagement's {name} the words could mean", "state asked": state.replace("_", " "),
             "facility": sorted(sites), "months": sorted(period), "how many there are": len(members),
-            "those that are so": [called(*m) for m in matching[:60]],
-            "those that are not": [called(*m) for m in members if m not in inside][:60] if state else []})
+            "those that are so": [called(*m) for m in matching],
+            "those that are not": [called(*m) for m in members if m not in inside] if state else []})
         if re.search(rf"\bof\s+(?:the\s+|these\s+|its\s+)?{len(members)}\b", claim.words):  # "6 of the 15"
             out.number(Decimal(len(members)), "")
         value = claim.value.strip()
@@ -1638,7 +1638,7 @@ def _on_file(records: Records, sites: set[str]) -> list[dict[str, Any]]:
     return [{"facility": site, "bills on file": [
         f"{d.name}: {_filed(d.tags)} {', '.join(sorted(m for x in d.values for m in x.months))}"
         for d in records.documents.values() if d.tags and not (d.withdrawn or d.aside)
-        and site.casefold() in {s.casefold() for s in d.sites}][:80],
+        and site.casefold() in {s.casefold() for s in d.sites}],
         "months with no bill": [f"{_filed(g.tags)}: {', '.join(sorted(g.months))}"
                                 for g in records.gaps if g.site.casefold() == site.casefold()]}
         for site in records.sites if not sites or site.casefold() in sites]
