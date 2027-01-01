@@ -516,7 +516,7 @@ function TeamRows({
   const row = `s1-people__row s1-people__row--team${picking ? " s1-people__row--picked" : ""}`;
   const invited = (m: TeamMember) =>
     directory?.members.find((p) => p.email.toLowerCase() === m.login.toLowerCase())?.status === "invited";
-  // A person picked from the list keeps their name, so no one's sign-off shows another's initials: remove the row and
+  // A person picked from the list keeps their name and initials, so no one's sign-off shows another's initials: remove the row and
   // pick again to change the person. Someone invited has no userId yet: their sign-in is their email.
   const picked = (m: TeamMember) =>
     Boolean(m.userId) || Boolean(picking && isEmail(m.login) && m.email?.toLowerCase() === m.login.toLowerCase());
@@ -550,6 +550,7 @@ function TeamRows({
             placeholder={initials(m.name)}
             maxLength={INITIAL_MAX}
             value={m.initials ?? initials(m.name)}
+            readOnly={picked(m)}
             onChange={(e) => patchMember(i, typedInitials(e.target.value))}
           />
           <input
