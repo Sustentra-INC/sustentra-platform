@@ -17,8 +17,6 @@ export const HALT_REASONS = {
 export const AI_TYPE = {
   suggested: "Type suggested by Sustentra's AI, please confirm",
   toCheck: "Type to check",
-  disagreesOn: (rulesType: string, claudeType: string) =>
-    `The rules chose ${rulesType}, but Sustentra's AI read the document as ${claudeType}. The type was not changed.`,
   otherTypes: (names: string[]) => `Parts of this document read as ${names.join(", ")}: it may hold several documents.`,
 } as const;
 
@@ -36,8 +34,6 @@ export const AI_FACILITY = {
 
 /** Claude's reading of a value (backend services/ai_extraction.py). */
 export const AI_VALUE = {
-  suggested: "Suggested by Sustentra's AI",
-  suggestedHelp: "Sustentra's AI read this where the rules found nothing. Check it against the page, then accept or correct it.",
   conflict: "Sustentra's AI read two different values here",
   conflictHelp: "Sustentra's AI read another value for this field elsewhere in the document. Check the page.",
   disagrees: "Sustentra's AI read a different value here",
