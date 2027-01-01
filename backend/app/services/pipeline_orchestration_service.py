@@ -864,7 +864,7 @@ class PipelineOrchestrationService:
                 if type_disputed and (ai_routing or {}).get("canonical_type_id") == combined.other:
                     type_disputed = False  # it is both: the double-check read the other service
                     warnings[:] = [w for w in warnings if not str(w).startswith("ai_type_disagrees")]
-                    ai_routing = {**ai_routing, "disagrees": False}
+                    ai_routing = {**(ai_routing or {}), "disagrees": False}
 
             if extraction_targets:
                 extraction_result = self._extraction_service.extract(
@@ -975,11 +975,11 @@ class PipelineOrchestrationService:
             extraction_result = printed_total.noted(extraction_result, reading_output)
             if combined is not None and not extraction_result.get("halt_reason") \
                     and not any(str(w).startswith(dp.READING) for w in warnings):
-                other, other_warnings, other_held = self._read_other_service(
+                other_result, other_warnings, other_held = self._read_other_service(
                     combined, evidence_id=resolved_evidence_id, document_id=resolved_document_id,
                     file_name=resolved_file_name, org_id=org_id, engagement_id=engagement_id, started=started,
                     include_optional=include_optional, include_deprecated=include_deprecated)
-                extraction_result = combined_statement.merge(combined, extraction_result, other)
+                extraction_result = combined_statement.merge(combined, extraction_result, other_result)
                 other_warnings = [*combined.notes, *other_warnings]
                 warnings.extend(w for w in other_warnings if w not in warnings)
                 if other_held and overall_status == "completed":

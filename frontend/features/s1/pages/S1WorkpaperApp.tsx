@@ -2194,7 +2194,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ...value,
         facilityId: item.facilityId,
         notYetKnown: !item.facilityId,
-        documentType: item.detectedType ?? value.documentType,
+        documentType: value.recordType ?? item.detectedType ?? value.documentType,
         withdrawn: item.disposition === "withdrawn" || Boolean(value.withdrawn),
         withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };

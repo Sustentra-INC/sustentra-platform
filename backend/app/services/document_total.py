@@ -424,7 +424,7 @@ def counted(document: dict[str, Any], canonical_type_id: str, items: list[dict[s
         beside = [r for r in records if record_types(items).get(r.record_index, canonical_type_id) != canonical_type_id]
         if not stands and not beside:
             return Counted(records)
-        if stands:
+        if stands and total is not None:
             own = [r for r in records if r not in beside]
             parts = [p for p in group_reviewed_records(document, canonical_type_id, _as_seen(items), reviews)
                      if p.record_index in {r.record_index for r in own}]

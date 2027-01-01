@@ -58,6 +58,9 @@ export interface ReviewValue {
   documentId: string;
   filename: string;
   documentType: string;
+  /** This record's own type, on a document whose records are of more than one: it is what the card names, not the
+   *  document's. */
+  recordType?: string;
 
   // navigator placement
   facilityId: string | null;

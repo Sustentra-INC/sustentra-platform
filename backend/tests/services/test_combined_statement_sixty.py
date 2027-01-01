@@ -188,6 +188,46 @@ PRICED: dict[str, str] = {
 }
 assert len(PRICED) >= 30
 
+# One service billed, with a second, made-up one described in free words: advice, a conversion, someone else's bill.
+_ASIDES_ELEC = [  # beside a gas bill
+    "Thinking of a heat pump?\nElectricity used 4,100 kWh\nElectric charges: $380.00",
+    "Your neighbour's home on electricity\nElectric used: 6,000 kWh\nElectric charge $540.00",
+    "What you would pay with electric heat\nElectric usage 8,089 kWh\nElectric charges $720.00",
+    "Electric heat instead of gas\nEnergy used: 8,089 kWh\nCharge: $720.00",
+    "Tenant pays electricity directly\nElectric usage: 2,200 kWh billed to tenant\nElectric charges: $240.00",
+    "Moving to electric cooking\nElectric used 300 kWh\nElectric charge $31.00",
+    "Electric vehicle owners\nCharging at home used 250 kWh\nElectric charges $28.00",
+    "Electricity, for your information\nUsage 1,000 kWh\nElectric charge $110.00",
+    "Electric Service\nHomes like yours used 900 kWh\nElectric charges: $95.00",
+    "Electric Service\nMany families choose it. Total kWh used: 900 kWh\nElectric charges: $95.00",
+    "Electric Service\nUsage: 900 kWh\nElectric charges: $95.00",
+    "Electric Service\nProjected use after conversion: 7,000 kWh\nElectric charges: $610.00",
+    "Electric Service\nMeter Number: none installed\nUsage: 7,000 kWh\nElectric charges: $610.00",
+    "We also sell power\nElectric used 500 kWh costs about $50\nElectric charge: $50.00",
+    "Electric Service\nCall 800-555-0142 to start. Usage 500 kWh\nElectric charges $45.00",
+    "Your solar neighbour\nElectric used: 120 kWh\nElectric amount due $12.00",
+]
+_ASIDES_GAS = [  # beside an electricity bill
+    "Thinking of natural gas?\nGas used 60 therms\nGas charges: $55.00",
+    "What you would pay with gas heat\nGas usage 120 therms\nGas charges $101.00",
+    "Gas instead of electric\nUsage: 120 therms\nGas charge: $101.00",
+    "Your landlord pays the gas\nGas used: 75 therms\nGas charges: $66.00",
+    "Moving to gas cooking\nGas used 12 therms\nGas charge $11.00",
+    "Natural Gas Service\nHomes like yours used 90 therms\nGas charges: $80.00",
+    "Natural Gas Service\nUsage: 90 therms\nGas charges: $80.00",
+    "Natural Gas Service\nProjected use after conversion: 700 therms\nGas charges: $610.00",
+    "Natural Gas Service\nNew lines on your street. Gas used 50 therms\nGas charges: $45.00",
+    "Gas, for your information\nUsage 100 therms\nGas charge $88.00",
+]
+ASIDES: dict[str, str] = {
+    **{f"gas_aside_{n}": GAS_BILL + text + "\n" + TOTAL for n, text in enumerate(_ASIDES_ELEC, 1)},
+    **{f"electric_aside_{n}": ELEC_BILL + text + "\n" + TOTAL for n, text in enumerate(_ASIDES_GAS, 1)},
+    **{f"aside_first_{n}": HEAD + text + "\n\n" + gas() + TOTAL for n, text in enumerate(_ASIDES_ELEC[:6], 1)},
+    **{f"aside_no_meter_bill_{n}": HEAD + PERIOD + "Gas used: 412 therms\nGas charges: $388.20\n" + text + "\n" + TOTAL
+       for n, text in enumerate(_ASIDES_ELEC[:6], 1)},
+}
+assert len(ASIDES) >= 30
+
 
 def _workbook(text: str, path: Path) -> None:
     book = openpyxl.Workbook()
@@ -233,10 +273,10 @@ def test_a_statement_of_both_services(tmp_path: Path, name: str, form: str) -> N
 
 
 @pytest.mark.parametrize("form", FORMS)
-@pytest.mark.parametrize("name", sorted([*SINGLE, *PRICED]))
+@pytest.mark.parametrize("name", sorted([*SINGLE, *PRICED, *ASIDES]))
 def test_a_statement_of_one_service_is_read_as_without_the_split(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, form: str) -> None:
-    with_split = _records(_read(tmp_path, {**SINGLE, **PRICED}[name], form))
+    with_split = _records(_read(tmp_path, {**SINGLE, **PRICED, **ASIDES}[name], form))
     assert all(r["type"] is None for r in with_split), with_split
     monkeypatch.setattr(cs, "find", lambda *a, **k: None)
-    assert with_split == _records(_read(tmp_path, {**SINGLE, **PRICED}[name], form))
+    assert with_split == _records(_read(tmp_path, {**SINGLE, **PRICED, **ASIDES}[name], form))

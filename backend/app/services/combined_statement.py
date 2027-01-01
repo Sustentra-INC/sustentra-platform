@@ -7,12 +7,11 @@ Sustentra's AI where it is switched on) from a copy of the parsed file that hold
 the two share. So the other service's meter, period and figures are not there to be taken.
 
 A document is split only on proof that both services are billed on it: for each, by the rules, a billed quantity of its
-own in its own units on a line that reads as its usage, and a sign of its own that it is billed (a charge or amount due
-for that service, or its own meter with a reading or a service period). A kWh figure alone never makes a record. When in
-doubt nothing is split and the document is read as it is. The proof names the service or stands in its own part, is never
-the line the quantity was read on (a table with a meter column may show it on that row), and an offer, sample, example or comparison is
-never proof. Energy in kWh inside a gas part is the gas's, unless its line says electric. A period, meter or address that cannot be placed on one of the
-two for certain is left off it: neither is given the other's.
+own in its own units on a line that reads as its usage, and its own meter number or service period, printed in its own
+part (or on a line naming it) or on its row of a table. A usage line and a charge are not enough, and a kWh figure alone
+never makes a record; energy in kWh inside a gas part is the gas's, unless its line says electric. A meter or period
+whose service cannot be told is left off both records: neither is given the other's. When in doubt nothing is split and
+the document is read as it is.
 """
 
 from __future__ import annotations
@@ -41,9 +40,9 @@ _HEADING = re.compile(r"^(?:your\s+|current\s+)?(?:(natural gas|gas)|(electric(?
 HEADING_WORDS = 9
 # The word for the service itself: a kWh is not one, a gas bill states its energy in it too.
 _NAMED = {GAS: re.compile(r"\b(?:natural gas|gas)\b"), ELECTRIC: re.compile(r"\belectric(?:ity|al)?\b")}
-# What is shown beside a bill and is not one.
-_OFFER = re.compile(r"\b(?:offers?|samples?|examples?|quotation|promotion\w*|illustration|introducing|compare|comparison)\b")
-OFFER_HEADING_REACH = 3  # a service's heading this soon after an offer's is the offer's own
+# A specimen of a bill carries a meter and dates of its own, and is not one.
+_SAMPLE = re.compile(r"\b(?:samples?|examples?|specimen)\b")
+SAMPLE_HEADING_REACH = 3  # a service's heading this soon after a sample's is the sample's own
 # What ends a part: the lines the whole statement shares.
 _SHARED = re.compile(r"^(?:total amount|amount due|total due|total current|total charges|account summary|payment|"
                      r"important|messages?\b|notices?\b)")
@@ -53,12 +52,14 @@ _EMISSIONS = re.compile(r"\b(?:carbon|co2e?|tonnes?)\b")
 _OTHER = re.compile(r"^(?:your\s+)?(?:water|sewer|wastewater|storm ?water|steam|chilled water|irrigation|trash|refuse)\b")
 # A heading whose part states no bill: a history, an explanation, a comparison.
 _NOT_BILLED = re.compile(r"\b(?:prior|previous|last|history|compar\w+|footprint|glossary|terms|rates?|tips?|about)\b")
-# What a service is charged: a charge or amount due, with an amount of money.
-_CHARGE = re.compile(r"\b(?:charges?|amount due)\b.*?(?:\$\s?\d|\d\.\d\d?\b)")
 _GAS_NAMED = re.compile(r"\b(?:natural gas|gas|therms?|dekatherms?|dth)\b")
 _METER = re.compile(r"\bmeter\b\W*(?:(?:number|no|id)\b)?\W*(?=[a-z-]*\d)[a-z0-9-]{3,}")
 _METER_ID = re.compile(r"\b(?:[a-z]{1,5}-?\d{2,}|\d{4,})\b")
-_READING = re.compile(r"\b(?:previous|prior|current|present|reading|read)\b")
+_METER_COLUMN = re.compile(r"^meter(?:\s*(?:#|no\.?|number|id))?$")
+_PERIOD = re.compile(r"\b(?:(?:billing|service|bill) (?:period|dates?)|service from)\b|^(?:period|from)\b")
+_DATE = re.compile(r"\b(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2}|"
+                   r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2})\b")
+_DATE_COLUMN = re.compile(r"\b(?:from|start|period|service dates?)\b")
 # The lines that say where and when a service was, and on which meter: what can stand above a heading.
 _PLACED_BY_LINE = {
     "address": re.compile(r"^(?:service |site |premises? )?(?:address|location)\b|^(?:site|premises?)\b"),
@@ -124,7 +125,7 @@ def services_of(rows: list[Row]) -> tuple[list[str | None], set[int], list[str |
     out: list[str | None] = []
     unbilled: set[int] = set()
     stands_in: list[str | None] = []
-    offer: int | None = None  # the row an offer or sample opened at
+    sample: int | None = None  # the row a sample opened at
     parts: list[tuple[int, str]] = []  # (the heading's row, its service)
     segment: list[int] = []  # the rows of a part carried onto a later page
     part: str | None = None
@@ -158,20 +159,20 @@ def services_of(rows: list[Row]) -> tuple[list[str | None], set[int], list[str |
         opened = _heading(text)
         if _SHARED.match(text):
             close()
-            part, billed, footer, offer = None, True, True, None
+            part, billed, footer, sample = None, True, True, None
             out.append(None)
-        elif _OFFER.search(text) and len(text.split()) <= HEADING_WORDS and not (
+        elif _SAMPLE.search(text) and len(text.split()) <= HEADING_WORDS and not (
                 _GAS_FIGURE.search(text) or _POWER_FIGURE.search(text)):
             close()
-            part, billed, footer, offer = None, True, False, i
+            part, billed, footer, sample = None, True, False, i
             out.append(OTHER)
-        elif offer is not None and (opened is None or i - offer <= OFFER_HEADING_REACH):
+        elif sample is not None and (opened is None or i - sample <= SAMPLE_HEADING_REACH):
             out.append(OTHER)
-        elif _OFFER.search(text):
+        elif _SAMPLE.search(text):
             out.append(OTHER)
         elif opened is not None:
             close()
-            part, billed, footer, offer = opened, not _NOT_BILLED.search(text), False, None
+            part, billed, footer, sample = opened, not _NOT_BILLED.search(text), False, None
             parts.append((i, opened))
             out.append(opened)
         elif _EMISSIONS.search(text):
@@ -203,13 +204,57 @@ def services_of(rows: list[Row]) -> tuple[list[str | None], set[int], list[str |
         if not billed or out[i] == OTHER:
             unbilled.add(i)
     close()
-    _above_headings(texts, out, parts)
+    doubtful = _doubtful(texts, out, stands_in)
+    above = _above_headings(texts, out, parts)
+    _untold(texts, out, stands_in, doubtful - above)
     return out, unbilled, stands_in
 
 
-def _above_headings(texts: list[str], out: list[str | None], parts: list[tuple[int, str]]) -> None:
+def _doubtful(texts: list[str], out: list[str | None], stands_in: list[str | None]) -> set[int]:
+    """The rows of a part that may be the other service's, under a heading that was not recognised: from the last line
+    of the part's own service before a line of the other, to the part's end."""
+
+    found: set[int] = set()
+    own_at = 0
+    doubt = False
+    for i, (mine, part) in enumerate(zip(out, stands_in)):
+        if i == 0 or part != stands_in[i - 1] or _heading(texts[i]):
+            own_at, doubt = i, False
+        if part not in (GAS, ELECTRIC) or mine == OTHER:
+            continue
+        gas, electric = _says(texts[i])
+        if part == GAS and not _NAMED[ELECTRIC].search(texts[i]):
+            electric = False
+        if electric if part == GAS else gas:
+            if not doubt:
+                found.update(range(own_at + 1, i))
+            doubt = True
+        elif gas or electric:
+            own_at = i
+        if doubt:
+            found.add(i)
+    return found
+
+
+def _untold(texts: list[str], out: list[str | None], stands_in: list[str | None], doubtful: set[int]) -> None:
+    """A meter or period whose service cannot be told goes to neither record. One period outside both parts is both's,
+    when neither has its own."""
+
+    for i in doubtful:
+        carried = out[i] in (GAS, ELECTRIC) and out[i] != stands_in[i]  # a later page's, by what that page says
+        if _kind(texts[i]) in ("meter", "period") and not any(_says(texts[i])) and not carried:
+            out[i] = OTHER
+    own_period = any(mine in (GAS, ELECTRIC) and _PERIOD.search(text) for text, mine in zip(texts, out))
+    for i, (text, mine) in enumerate(zip(texts, out)):
+        kind = _kind(text)
+        if mine is None and stands_in[i] is None and (kind == "meter" or (kind == "period" and own_period)):
+            out[i] = OTHER
+
+
+def _above_headings(texts: list[str], out: list[str | None], parts: list[tuple[int, str]]) -> set[int]:
     """An address, period or meter printed above a service's heading is that service's, unless the heading's own part
-    says its own."""
+    says its own. A period or meter is only when the other service has one too; else it is nobody's. Returns the rows
+    given to a service here."""
 
     above: list[list[int]] = []
     for at, _service in parts:
@@ -230,15 +275,20 @@ def _above_headings(texts: list[str], out: list[str | None], parts: list[tuple[i
             if j not in taken and (kind := _kind(texts[j])):
                 found.add(kind)
         own.append(found)
+    given: set[int] = set()
     for n, ((_at, service), run) in enumerate(zip(parts, above)):
         for j in run:
             kind = _kind(texts[j])
             if kind in own[n]:
                 continue
             # above the first heading a line may be the whole statement's: it is this part's when another part has its own
-            if n or any(kind in own[m] or any(_kind(texts[k]) == kind for k in above[m])
-                        for m in range(len(parts)) if m != n and parts[m][1] != service):
+            if (n and kind == "address") or any(kind in own[m] or any(_kind(texts[k]) == kind for k in above[m])
+                                                for m in range(len(parts)) if m != n and parts[m][1] != service):
                 out[j] = service
+                given.add(j)
+            elif n and kind != "address":
+                out[j] = OTHER
+    return given
 
 
 def view(parser_output: dict, rows: list[Row], services: list[str | None], service: str) -> dict:
@@ -337,9 +387,19 @@ def _quantity_row(item: dict[str, Any], rows: list[Row], billed: set[int]) -> in
     return next((n for n in sorted(billed) if any(_squash(c.text) == snippet for c in rows[n].cells)), None)
 
 
+def _header_row(rows: list[Row], at: int) -> Row | None:
+    return next((r for r in reversed(rows[max(at - HEADER_REACH, 0):at])
+                 if len(r.cells) > 1 and not re.search(r"\d", r.text)), None)
+
+
 def _header(rows: list[Row], at: int) -> str:
-    return next((_text(r) for r in reversed(rows[max(at - HEADER_REACH, 0):at])
-                 if len(r.cells) > 1 and not re.search(r"\d", r.text)), "")
+    row = _header_row(rows, at)
+    return _text(row) if row else ""
+
+
+def _header_cells(rows: list[Row], at: int) -> list[str]:
+    row = _header_row(rows, at)
+    return [" ".join(_norm(c.text).split()) for c in row.cells] if row else []
 
 
 def _reads_as_usage(item: dict[str, Any], rows: list[Row], billed: set[int]) -> bool:
@@ -354,25 +414,22 @@ def _reads_as_usage(item: dict[str, Any], rows: list[Row], billed: set[int]) -> 
     return bool(_USAGE.search(text) or _USAGE.search(_header(rows, at)))
 
 
-def _is_billed(service: str, records: list[list[dict[str, Any]]], rows: list[Row], billed: set[int],
-               own: set[int], quantity_rows: set[int]) -> bool:
-    """A sign of its own that the service is billed here: a charge, or a meter with a reading or a service period.
-    ``own``: the billed rows that name the service or stand in its part. The line a quantity was read on is no proof,
-    except that a row of a table with a meter column shows its meter."""
+def _is_billed(service: str, rows: list[Row], billed: set[int], own: set[int], quantity_rows: set[int]) -> bool:
+    """Whether the service has its own meter number or service period. ``own``: the billed rows that name the service or
+    stand in its part. The line a quantity was read on shows neither, except as a row of a table."""
 
-    texts = {n: _text(rows[n]) for n in billed}
-    if service == GAS and not any(_GAS_NAMED.search(t) for t in texts.values()):
+    if service == GAS and not any(_GAS_NAMED.search(_text(rows[n])) for n in billed):
         return False  # volumes alone can be water's
-    proof = own - quantity_rows
-    if any(_CHARGE.search(texts[n]) and not _NOT_USAGE.search(texts[n]) for n in proof):
-        return True
-    dated = any(i.get("field_name") == "service_period_start" and i.get("normalized_value") for r in records for i in r)
-    table_rows = {n for n in quantity_rows & own if len(rows[n].cells) > 1 and "meter" in _header(rows, n)}
-    for n in proof | table_rows:
-        text, header = texts[n], _header(rows, n)
-        metered = _METER.search(text) or ("meter" in header and len(rows[n].cells) > 1 and _METER_ID.search(text))
-        if metered and (dated or _READING.search(header) or any(_READING.search(t) for t in texts.values())):
+    for n in own:
+        text = _text(rows[n])
+        if n not in quantity_rows and (_METER.search(text) or (_PERIOD.search(text) and _DATE.search(text))):
             return True
+        if len(rows[n].cells) > 1:
+            above = _header_cells(rows, n)
+            if any(_METER_COLUMN.match(c) for c in above) and _METER_ID.search(text):
+                return True
+            if any(_DATE_COLUMN.search(c) for c in above) and _DATE.search(text):
+                return True
     return False
 
 
@@ -419,7 +476,7 @@ def find(parser_output: dict, canonical_type_id: str | None,
         if service == GAS and any(i.get("field_name") == "fuel_type" and i.get("normalized_value") not in
                                   (None, "natural_gas") for i in result.get("items") or []):
             return None
-        if not _is_billed(service, records, rows, billed, own, quantity_rows):
+        if not _is_billed(service, rows, billed, own, quantity_rows):
             return None
         views[type_id] = seen
     other = ELECTRICITY if canonical_type_id == STATIONARY else STATIONARY

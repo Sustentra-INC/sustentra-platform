@@ -109,12 +109,14 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
       // A card id must be unique even if an extraction repeats a candidate id.
       const repeat = seen.get(field.fieldKey) ?? 0;
       seen.set(field.fieldKey, repeat + 1);
+      const recordType = mixed.has(field.documentId) ? resolveCanonicalTypeDisplayName({ canonical_type_id: field.canonicalTypeId }) : undefined;
       return {
         id: repeat ? `${field.fieldKey}#${repeat + 1}` : field.fieldKey,
         documentId: field.documentId,
         filename: document?.filename ?? field.documentId,
+        ...(recordType ? { recordType } : {}),
         documentType:
-          (mixed.has(field.documentId) ? resolveCanonicalTypeDisplayName({ canonical_type_id: field.canonicalTypeId }) : undefined) ??
+          recordType ??
           document?.detectedType ??
           resolveCanonicalTypeDisplayName({ canonical_type_id: field.canonicalTypeId }) ??
           "Unclassified document",
