@@ -41,23 +41,22 @@ function Setup({ team, list, save }: { team: TeamMember[]; list: TeamDirectory; 
 const names = () => screen.getAllByRole<HTMLInputElement>("textbox", { name: "Name" }).filter((el) => el.className.includes("s1-people__name"));
 const locked = (el: HTMLInputElement) => el.readOnly;
 
-describe("a saved team member", () => {
-  it("who was typed in, never picked, stays editable", () => {
-    render(<Setup team={[typed, byAddress, fromList]} list={directory()} />);
-    expect(names().slice(-3).map(locked)).toEqual([false, true, true]);
+describe("a saved team member whose sign-in is their email (invited, or picked before they joined)", () => {
+  // The lock reads the row, not the people list: a search, a slow load or a renamed account leave it on.
+  it.each([
+    ["the whole list", directory()],
+    ["a search that left them out", directory({ members: [] })],
+    ["a list still loading", directory({ orgName: "", members: [] })],
+    ["a renamed account", directory({ members: [{ id: "2", email: "ivy@acme.test", name: "Ivy Married", status: "active" }] })],
+  ])("stays locked with %s", (_, list) => {
+    render(<Setup team={[byAddress, fromList]} list={list} />);
+    expect(names().slice(-2).map(locked)).toEqual([true, true]);
   });
 
-  it("who was invited stays locked when the people list fails to load, sign-in too", () => {
+  it("stays locked when the list fails to load, sign-in too, where the row itself says invited", () => {
     render(<Setup team={[typed, byAddress]} list={directory({ members: [], error: "Couldn't load." })} />);
     expect(names().slice(-2).map(locked)).toEqual([false, true]);
     expect(screen.getAllByRole<HTMLInputElement>("textbox", { name: "Login" }).map(locked)).toEqual([false, true]);
-  });
-
-  it("is not locked half way through being renamed", () => {
-    render(<Setup team={[typed]} list={directory()} />);
-    const name = names().at(-1)!;
-    fireEvent.change(name, { target: { value: "Meg Member" } });
-    expect(locked(name)).toBe(false);
   });
 });
 

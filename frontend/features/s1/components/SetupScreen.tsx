@@ -520,13 +520,14 @@ function TeamRows({
   const invited = (m: TeamMember) =>
     directory?.members.find((p) => p.email.toLowerCase() === m.login.toLowerCase())?.status === "invited";
   // A person picked from the list keeps their name and initials, so no one's sign-off shows another's initials: remove the row and
-  // pick again to change the person. Someone invited has no userId yet: their sign-in is their email, and their name is
-  // that email or the one the list has for it. An older typed member whose sign-in is an email was never picked.
+  // pick again to change the person. Someone invited has no userId yet: their sign-in is their email. The lock reads
+  // the row, never the loaded list, which a search replaces. With no list, only a row whose name is still that email says
+  // it was invited (an older typed member has their own name).
   const picked = (m: TeamMember, id: string) => {
     if (m.userId) return true;
     const login = m.login.toLowerCase();
-    if (!directory || typed.has(id) || !isEmail(login) || m.email?.toLowerCase() !== login) return false;
-    return m.name.toLowerCase() === login || directory.members.some((p) => p.email.toLowerCase() === login && p.name === m.name);
+    if (!directory || !isEmail(login) || m.email?.toLowerCase() !== login) return false;
+    return Boolean(picking) || (m.name.toLowerCase() === login && !typed.has(id));
   };
   // A refused name can be an account renamed since the list was read: it is read again.
   const nameRefused = errorAt("member-name") !== null;
