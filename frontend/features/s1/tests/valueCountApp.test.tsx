@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-/** PRO-125: Dashboard, Requests and Findings show the one count the Evidence tree carries. */
+/** PRO-125: Requests and Findings show the one count the Evidence tree carries. */
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,7 +85,8 @@ const SOON = { timeout: 8_000 };
 const nav = (name: RegExp) => fireEvent.click(screen.getAllByRole("button", { name })[0]);
 const text = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
 const shows = (...parts: string[]) => waitFor(() => parts.forEach((part) => expect(text()).toContain(part)), SOON);
-const dashboard = (accepted: number, left: number) => shows(`${accepted} / ${accepted + left}`, `${left} left`);
+/** The Dashboard shows no value count (Claire's sheet); this waits for the page. */
+const dashboard = () => shows("Summary documents and workbook");
 const findings = (accepted: number, left: number) => shows(`${accepted} of ${accepted + left} values reviewed`);
 const requests = (left: number) => shows(`${left} values waiting for review`);
 
@@ -94,16 +95,16 @@ const start = (view: Parameters<typeof viewToSearch>[0]) => {
   return render(<S1WorkpaperApp user={USER} />);
 };
 
-describe("one value count on Dashboard, Requests and Findings", () => {
-  it("is the same on all three, before and after a decision that saves after the reviewer has left", async () => {
+describe("one value count on Requests and Findings", () => {
+  it("is the same on both, before and after a decision that saves after the reviewer has left", async () => {
     const { container } = start({ name: "extraction", documentId: "BILL", mode: "snippet" });
     await waitFor(() => expect(container.querySelectorAll(".s1-xr-card").length).toBeGreaterThan(0), SOON);
     fireEvent.click(screen.getAllByRole("button", { name: /^Accept( |$)/ })[0]);
     await waitFor(() => expect(server.saveStarted).toBe(true), SOON);
     nav(/^Dashboard/);
-    await dashboard(4, 5);
+    await dashboard();
     server.release!();
-    await dashboard(5, 4);
+    await dashboard();
     nav(/^Requests/);
     await requests(4);
     nav(/^Findings and conclusions/);
@@ -112,7 +113,7 @@ describe("one value count on Dashboard, Requests and Findings", () => {
 
   it("agrees on a plain read", async () => {
     start({ name: "dashboard" });
-    await dashboard(4, 5);
+    await dashboard();
     nav(/^Requests/);
     await requests(5);
     nav(/^Findings and conclusions/);
@@ -137,7 +138,7 @@ describe("one value count on Dashboard, Requests and Findings", () => {
     ["Findings", /^Findings and conclusions/, () => findings(2, 7)],
   ] as const)("is read again when %s is opened", async (_, button, shown) => {
     start({ name: "dashboard" });
-    await dashboard(4, 5);
+    await dashboard();
     Object.assign(server, { accepted: 2, toReview: 7 }); // changed elsewhere, nothing done on this screen
     nav(button);
     await shown();
@@ -154,9 +155,9 @@ describe("one value count on Dashboard, Requests and Findings", () => {
 
   it("offers the values of a split document's records outside Block 1 only, and opens the waiting one", async () => {
     server.split = true;
-    const { container } = start({ name: "dashboard" });
-    await dashboard(4, 5);
-    fireEvent.click(await screen.findByRole("button", { name: "Review values" }, SOON));
+    const { container } = start({ name: "requests" });
+    await requests(5);
+    fireEvent.click(await screen.findByRole("button", { name: "Review now" }, SOON));
     await waitFor(() => expect(container.querySelectorAll(".s1-xr-card")).toHaveLength(1), SOON);
     const card = container.querySelector(".s1-xr-card")!.textContent;
     expect(card).toContain("500");

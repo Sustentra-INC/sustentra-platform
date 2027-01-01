@@ -20,27 +20,10 @@ import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence"
 import { seedAsks } from "../fixtures/requests/seedAsks";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import type { EngagementConfig, EvidenceItem } from "../types";
-import type { DashboardFigures } from "../utils/engagementActivity";
 import { formatReportingPeriod } from "../utils/formatPeriod";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
 import { demoTreeApi } from "./demoRequestTree";
 
-const NO_FIGURES: DashboardFigures = {
-  documents: 0,
-  documentsReadable: 0,
-  blockedDocuments: 0,
-  documentsNeedingYou: 0,
-  valuesReviewed: 0,
-  valuesToReview: 0,
-  requestsNotSent: 0,
-  requestsAwaitingClient: 0,
-  requestsResolved: 0,
-  requestsRaised: 0,
-  coverage: null,
-  dataPointsCalculated: 0,
-  dataPointsExamined: 0,
-  findings: 0,
-};
 
 /** An engagement as the backend returns it after Setup saved a start date and no end date. */
 const ROW: BackendEngagement = {
@@ -82,23 +65,23 @@ describe("formatReportingPeriod", () => {
 describe("reporting period with no end date", () => {
   const engagement: EngagementConfig = engagementFromBackend(ROW);
 
+  const dashboard = (shown: EngagementConfig) => {
+    const loading = { state: "loading" } as const;
+    render(<DashboardScreen engagement={shown} sections={{ requests: loading, summary: loading, supporting: loading, methodology: loading, verification: loading, blocked: loading }} />);
+    return screen.getByRole("button", { name: "Engagement information" });
+  };
+
   it("shows on the dashboard as a start date with the end not set", () => {
-    const withRegulation = { ...engagement, regulation: "SB 253: Climate Corporate Data Accountability Act" };
-    render(<DashboardScreen engagement={withRegulation} figures={NO_FIGURES} />);
-    // The regulation and the period are the line's only two items.
-    expect(screen.getByText("SB 253 · Oct 8, 2026 – end date not set")).toBeInTheDocument();
+    expect(dashboard(engagement)).toHaveTextContent("Reporting periodOct 8, 2026 – end date not set");
     expect(screen.queryByText(/Invalid Date/)).toBeNull();
   });
 
   it("still shows a whole period on the dashboard as before", () => {
-    render(<DashboardScreen engagement={engagementConfig} figures={NO_FIGURES} />);
-    expect(screen.getByText(/Jan 1, 2025 – Dec 31, 2025/)).toBeInTheDocument();
+    expect(dashboard(engagementConfig)).toHaveTextContent("Jan 1, 2025 – Dec 31, 2025");
   });
 
-  it("says the period is not set when neither date is", () => {
-    const blank = engagementFromBackend({ ...ROW, reporting_period_start: null });
-    render(<DashboardScreen engagement={blank} figures={NO_FIGURES} />);
-    expect(screen.getByText("Reporting period not set")).toBeInTheDocument();
+  it("shows a dash on the dashboard when neither date is set", () => {
+    expect(dashboard(engagementFromBackend({ ...ROW, reporting_period_start: null }))).toHaveTextContent("Reporting period—");
   });
 
   it("shows the same words in the engagement bar's details", () => {

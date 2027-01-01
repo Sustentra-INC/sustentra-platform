@@ -10,7 +10,10 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { userFacingApiError } from "../api/s1Backend";
 import {
   acceptBox,
+  boundaryListWaits,
   boxAccepted,
+  methodologyBoxViews,
+  SECTION_OF,
   undoAcceptBox,
   addRow,
   getBoxHistory,
@@ -105,12 +108,6 @@ export const GWP_ASSUMED = "100-year (assumed — not stated)";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
 const ADD_ROW_TEXT: Record<string, string> = { "factor:scope1": "Add source", "factor:scope2": "Add source" };
-/** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
-const SECTION_OF: Record<string, string> = {
-  boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
-  scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
-  factors_scope1: "Methods", factors_scope2: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
-};
 /** In the boundary box the facility list comes before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
 const BOUNDARY_TAIL_START = "exclusion:boundary";
 /** The one-sentence stand-in the server keeps where the facility list now sits. */
@@ -1355,15 +1352,8 @@ export function BackendMethodologyReview({
   const [changedOn, setChangedOn] = useState<typeof data>(null);
   const listWaits =
     (data !== null && changedOn === data) ||
-    (listed.length === 0
-      ? // every facility of an accepted list was removed
-        Boolean(data?.facilityShares?.emptied)
-      : !!data?.facilityShares &&
-        (data.facilityList?.state === "pending" ||
-          data.facilityShares.state !== "accepted" ||
-          facilities?.save?.state === "saving" ||
-          facilities?.save?.state === "error" ||
-          listed.some((f) => !String(f?.name ?? "").trim())));
+    boundaryListWaits(data, listed) ||
+    (listed.length > 0 && !!data?.facilityShares && (facilities?.save?.state === "saving" || facilities?.save?.state === "error"));
 
   // A line that was accepted or rejected before is not news when the box is accepted again (28 Dec): only why a line
   // that still waits was left is said under it.
@@ -1422,31 +1412,7 @@ export function BackendMethodologyReview({
   }, [autoActive, load]);
 
   const records = useMemo(() => new Map((data?.fields ?? []).map((r) => [r.fieldId, r])), [data]);
-  // The page is drawn box by box, in the server's order. A server that sends no boxes gets one box per group, so the page still shows.
-  const boxList = useMemo<MethodologyBox[]>(
-    () =>
-      data?.boxes.length
-        ? data.boxes
-        : (data?.groups ?? []).map((g) => ({ box: g.group, label: g.label, fieldIds: [], rowGroups: [], shown: true, notesKey: g.group, requestKey: `box:${g.group}` })),
-    [data]
-  );
-  const boxViews = useMemo(
-    () =>
-      boxList
-        .filter((box) => box.shown !== false && (SHOW_METHODOLOGY_BIOGENIC || box.box !== "biogenic"))
-        .map((box) => {
-          const all = (data?.catalog ?? []).filter((d) => (d.box ?? d.group) === box.box && records.has(d.fieldId) && records.get(d.fieldId)?.shown !== false);
-          // The box's fixed fields come in the server's order; rows added or found (entities, factor sources, GWP sets) follow in catalog order.
-          const rank = (d: CatalogField) => (box.fieldIds.includes(d.fieldId) ? box.fieldIds.indexOf(d.fieldId) : box.fieldIds.length);
-          const ordered = box.fieldIds.length ? [...all].sort((x, y) => rank(x) - rank(y)) : all;
-          // "Needs review": a suggestion still waiting for the reviewer, or an edit waiting for Accept.
-          const defs = ordered;
-          return { box, defs };
-        })
-        // "Must appear" boxes always draw: the two emission factors boxes hold only rows, so they have none until one is read or added.
-        .filter((v) => v.defs.length > 0 || v.box.box === "factors_scope1" || v.box.box === "factors_scope2"),
-    [boxList, data, records]
-  );
+  const boxViews = useMemo(() => methodologyBoxViews(data, SHOW_METHODOLOGY_BIOGENIC), [data]);
 
   // Optional rows with nothing on them stay off the page until "Add an item" brings one on.
   const hiddenOptional = (data?.catalog ?? []).filter((d) => records.get(d.fieldId)?.shown === false);

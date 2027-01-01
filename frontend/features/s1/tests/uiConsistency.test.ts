@@ -139,10 +139,8 @@ describe("every control is a shared part", () => {
     "s1-ws-gr__toggle": "a document-type group header that folds the group",
     "s1-reqtree-toggle": "the chevron that folds a request category",
     "s1-reqtree-title": "a request category name that folds the category",
-    "s1-dash__details-btn": "the dashboard's Details disclosure",
     // A whole row or card that opens something.
-    "s1-stage-card": "a dashboard stage card: the whole card opens its screen",
-    "s1-queue__row": "a dashboard queue row: the whole row opens its work",
+    "s1-dash__card": "a dashboard section: the whole card opens the page its figures come from",
     "s1-vw-rowbtn": "a Verification table row: the whole row opens its working",
     "s1-filepop__opt": "a row in the reply-file placement list",
     "s1-filepop__suggest": "the suggested placement card in the reply-file list",
@@ -169,7 +167,6 @@ describe("every control is a shared part", () => {
     "s1-xr-filter": "a state filter chip in document review",
     "s1-ws-marker": "a note or request marker on a document row that opens it",
     "s1-mb-summary__chip": "an item chip in the Methodology summary that jumps to its row",
-    "s1-state": "the dashboard's setup state, which opens Engagement setup",
   };
 
   /** Fields that are a designed part of one surface, with the reason. */

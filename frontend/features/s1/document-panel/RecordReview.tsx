@@ -51,7 +51,10 @@ export function RecordReview({
   const [draw] = useState(markDrawer);
   const totals = useMemo(() => totalPlaces(answer?.printed_totals, file.format), [answer?.printed_totals, file.format]);
   const marks = useMemo(() => (form && answer ? draw(form, answer.fields, readings, Boolean(state.accepted), totals) : NO_MARKS), [draw, form, answer, readings, state.accepted, totals]);
-  const select = useCallback((field: string) => setAsked((cur) => (cur?.field === field ? cur : { field })), []);
+  // In a workbook or CSV a quantity's box asks again each time it is focused or clicked, so its cell comes back after
+  // scrolling away. Elsewhere that would turn a page back or re-centre text that is already in sight.
+  const again = file.format === "xlsx" || file.format === "csv";
+  const select = useCallback((field: string) => setAsked((cur) => (cur?.field === field && !(again && field.startsWith("quantity")) ? cur : { field })), [again]);
   const pick = useCallback((field: string) => {
     setAsked({ field });
     setFocus({ field });

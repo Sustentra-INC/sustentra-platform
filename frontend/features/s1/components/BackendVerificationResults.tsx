@@ -29,6 +29,7 @@ import {
 import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig, RecalculationSettings } from "../types";
 import type { Finding } from "../types/verification";
+import type { ResultBoxKey } from "../types/verificationResults";
 import type { VerificationStore } from "../verification/verificationStore";
 import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
@@ -83,6 +84,7 @@ export function BackendVerificationResults({
   onError,
   onOpenDocument,
   focusLineKey,
+  focusBox,
   onOpenEvidence,
   onOpenEvidenceTree,
   canDecide = true,
@@ -112,6 +114,8 @@ export function BackendVerificationResults({
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   /** Opens the calculation panel holding this line key, with the line expanded (Evidence links here). */
   focusLineKey?: string;
+  /** The box the Dashboard links to: it opens unfolded and in view. */
+  focusBox?: ResultBoxKey;
   /** Shows "Open in Evidence" on each line; called with the line key. */
   onOpenEvidence?: (lineKey: string) => void;
   /** Opens the Evidence tree (the notice about values not on a calculation line links here). */
@@ -323,6 +327,7 @@ export function BackendVerificationResults({
       onSaveFinding={onSaveFinding}
       opens={new Set([...openLines, ...unplaced].map(rowOfLine))}
       focus={focused ? { row: rowOfLine(focused), key: focused.key } : undefined}
+      focusBox={focusBox}
       lineHead={(line) => {
         const only = panelsOfRow(line.id, openLines, unplaced);
         return only.length ? panelHeader(only, openLines, unplaced, result.comparisons) : null;
