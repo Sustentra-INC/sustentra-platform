@@ -904,6 +904,47 @@ def fuels_agree(a: Any, b: Any) -> bool:
     return text_agrees("fuel_type", str(a), str(b)) or fuel_family(a) == fuel_family(b)
 
 
+# A charge line prints the usage again beside a price. The usage table's own figure is the one to highlight (PRO-184).
+_CHARGE_LINE = re.compile(r"[$\u20ac\u00a3@]|\bcharges?\b|\brate\b|\b0\.\d{3,}\b", re.IGNORECASE)
+_USAGE_HEADER = re.compile(r"\b(?:usage|used|consumption|consumed|therms?|ccf|mcf|mmbtu|kwh|mwh|gallons)\b", re.IGNORECASE)
+_NOT_THIS_PERIOD = re.compile(r"\b(?:history|previous|prior|last year|average)\b", re.IGNORECASE)
+
+
+def usage_column_line(cited: DocumentLine, number: float, all_lines: Sequence[DocumentLine],
+                      decimal_comma: bool | None) -> DocumentLine | None:
+    """The one cell of a usage table that prints ``number``, when the cited line is a charge line; else None. A cell:
+    it names no price, prints this figure, and stands on the same page under a column heading that names usage."""
+
+    if not _CHARGE_LINE.search(cited.text):
+        return None
+
+    def box(line: DocumentLine) -> Mapping[str, Any] | None:
+        found = line.source_reference.get("bounding_box")
+        return found if isinstance(found, Mapping) else None
+
+    def heading(cell: DocumentLine) -> str:
+        """The nearest line above the cell, in its column, that has no figure."""
+
+        own = box(cell)
+        above = [(b["y"], line.text) for line in all_lines
+                 if line.page_number == cell.page_number and (b := box(line)) is not None and own is not None
+                 and b["y"] + b["height"] <= own["y"] + own["height"] / 2 and b["x"] < own["x"] + own["width"]
+                 and own["x"] < b["x"] + b["width"] and not re.search(r"\d", line.text)]
+        return max(above)[1] if above else ""
+
+    found = []
+    for line in all_lines:
+        if line is cited or box(line) is None or _CHARGE_LINE.search(line.text):
+            continue
+        if not any((read := pn.read_number(token, decimal_comma)) is not None and float(read) == number
+                   for token in pn.tokens(line.text)):
+            continue
+        title = heading(line)
+        if _USAGE_HEADER.search(title) and not _CHARGE_LINE.search(title) and not _NOT_THIS_PERIOD.search(title):
+            found.append(line)
+    return found[0] if len(found) == 1 else None
+
+
 def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
                 all_lines: Sequence[DocumentLine], confidence_of: Callable[[DocumentLine], float],
                 decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
@@ -943,6 +984,8 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             if isinstance(printed, str):
                 return printed
             raw, number = printed
+            if (usage := usage_column_line(line, number, all_lines, decimal_comma)) is not None:
+                reference = copy.deepcopy(usage.source_reference)
         else:
             parsed = parse_number(raw, decimal_comma)
             if parsed is None:

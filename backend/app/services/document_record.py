@@ -520,7 +520,7 @@ def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], can
             columns.add(str(read.get("field_name")) if read is not None else name if not turned else
                         ALTERNATE_FIELD if name == pv.QUANTITY else pv.QUANTITY)
             figures.append(pv.Figure(number, unit, None if read is None else found.get(id(read)),
-                                     None if read is None else pv.number_of(read.get("raw_value"))))
+                                     None if read is None else pv.figure_of(read.get("raw_value"))))
         number, unit = _total([s for _, s in usage], name, "activity_unit" if name == pv.QUANTITY else None)
         if (pair := pv.total(figures, number, unit)) is not None:
             sums.append(("quantity", pair))
