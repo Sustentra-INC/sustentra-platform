@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { IconPlus, IconTrash } from "./icons";
 
+import { DATA_SCOPE_OPTIONS, shownDataScope } from "../constants/dataScope";
 import { SHOW_SETUP_DATA_POINTS } from "../constants/features";
 import type { ClientContact, EngagementConfig, TeamMember } from "../types";
 import type { InScopeField } from "../types/scope";
@@ -45,7 +46,6 @@ const REGULATION_OPTIONS = [
 const METHODOLOGY_OPTIONS = ["GHG Protocol Corporate Standard"];
 // Scope 3 is not calculated, so it is not offered (realness audit, M8). An engagement saved with another scope keeps
 // showing its saved choice until it is changed.
-const DATA_SCOPE_OPTIONS = ["Scope 1 & 2"];
 const ASSURANCE_STANDARD_OPTIONS = ["ISO 14064-3"];
 const ASSURANCE_LEVEL_SEG = [
   { value: "Limited assurance", label: "Limited" },
@@ -252,7 +252,7 @@ export function SetupScreen({
                 id="setup-datascope-label"
                 label="Data scope"
                 options={[...DATA_SCOPE_OPTIONS, ...(engagement.dataScope && !DATA_SCOPE_OPTIONS.includes(engagement.dataScope) ? [engagement.dataScope] : [])].map((v) => ({ value: v, label: v }))}
-                value={engagement.dataScope ?? DATA_SCOPE_OPTIONS[0]}
+                value={shownDataScope(engagement)}
                 onChange={(v) => set({ dataScope: v })}
               />
               <SegmentedField
