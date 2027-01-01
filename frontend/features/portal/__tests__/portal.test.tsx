@@ -53,10 +53,13 @@ beforeEach(() => {
     }),
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.sessionStorage.clear();
+});
 
 const navigate = vi.fn();
-const show = (ask: string | null = null, e: string | null = null) => {
+const show = (ask: string | null = null, e: string | null = ask ? "E1" : null) => {
   navigate.mockClear();
   return render(<PortalApp email="c@client.test" initialEngagementId={e} initialAskId={ask} navigate={navigate} />);
 };
@@ -146,7 +149,7 @@ describe("replying", () => {
     fireEvent.change(box, { target: { value: "Here they are" } });
     pick("reply-files", [pdf()]);
     send();
-    expect(await screen.findByText("That didn't go through. Try again.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("That didn't go through. Try again.").length).toBeGreaterThan(0));
     send();
     await waitFor(() => expect(posts("/replies")).toHaveLength(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());

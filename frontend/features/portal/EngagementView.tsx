@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
 import { RequestList, requestTitle, typeLabel, type LastBy } from "./RequestList";
 import { UploadArea } from "./UploadArea";
+import type { PortalStore } from "./store";
 import { codeOf, getThread, listRequests, type PortalEngagement, type PortalGroup, type PortalThread } from "./api";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
@@ -16,17 +17,19 @@ const READS_AT_ONCE = 4;
 /** Whose message is last; a system line is not a message, and the request itself is the team's. */
 export function lastByOf(thread: PortalThread): LastBy[string] {
   const last = thread.replies.filter((r) => r.kind !== "system").at(-1);
-  return { kind: last?.kind === "client" ? "client" : "team", name: last?.authorName ?? null };
+  return { kind: last?.kind === "client" ? "client" : "team", name: last?.authorName ?? null, mine: Boolean(last?.mine) };
 }
 
 export function EngagementView({
   engagement,
+  store,
   refresh,
   selected,
   onSelect,
   onRefused,
 }: {
   engagement: PortalEngagement;
+  store: PortalStore;
   /** Changes when the lists are to be read again (a notification was opened). */
   refresh: number;
   selected: string | null;
@@ -37,6 +40,16 @@ export function EngagementView({
   const [lastBy, setLastBy] = useState<LastBy>({});
   const [round, setRound] = useState(0);
   const note = useCallback((id: string, thread: PortalThread) => setLastBy((now) => ({ ...now, [id]: lastByOf(thread) })), []);
+
+  // A reply that got through is the last message, wherever the client is by then.
+  useEffect(
+    () =>
+      store.onSent((draft, reply) => {
+        if (draft.engagementId === engagement.id)
+          setLastBy((now) => ({ ...now, [draft.askId]: { kind: "client", name: reply.authorName, mine: true } }));
+      }),
+    [store, engagement.id]
+  );
 
   useEffect(() => {
     let on = true;
@@ -53,7 +66,7 @@ export function EngagementView({
       if (!on) return;
       setGroups(found);
       const requests = found.flatMap((g) => g.requests);
-      setLastBy(Object.fromEntries(requests.filter((r) => r.replyCount === 0).map((r) => [r.id, { kind: "team" as const, name: null }])));
+      setLastBy(Object.fromEntries(requests.filter((r) => r.replyCount === 0).map((r) => [r.id, { kind: "team" as const, name: null, mine: false }])));
       const queue = requests.filter((r) => r.replyCount > 0);
       const read = async () => {
         for (let next = queue.shift(); next && on; next = queue.shift()) {
@@ -76,7 +89,7 @@ export function EngagementView({
 
   return (
     <>
-      <UploadArea engagement={engagement} onRefused={onRefused} />
+      <UploadArea engagement={engagement} store={store} onRefused={onRefused} />
       <div className={`${styles.columns}${selected ? ` ${styles.hasOpen}` : ""}`}>
         <nav className={styles.list} aria-label={PORTAL_TEXT.title}>
           {groups === null ? (
@@ -96,7 +109,7 @@ export function EngagementView({
               </button>
             </p>
           ) : (
-            <RequestList groups={groups} lastBy={lastBy} selected={selected} auditor={engagement.auditorName} onSelect={onSelect} />
+            <RequestList groups={groups} lastBy={lastBy} failed={new Set(store.failedDrafts().filter((d) => d.engagementId === engagement.id).map((d) => d.askId))} selected={selected} auditor={engagement.auditorName} onSelect={onSelect} />
           )}
         </nav>
         <section className={styles.detail}>
@@ -116,10 +129,11 @@ export function EngagementView({
               <OpenRequest
                 key={selected}
                 engagement={engagement}
+                store={store}
+                title={request ? requestTitle(request) : ""}
                 askId={selected}
                 refresh={refresh}
                 onRead={note}
-                onSent={() => setRound((n) => n + 1)}
                 onRefused={onRefused}
               />
             </>
@@ -134,25 +148,24 @@ export function EngagementView({
 
 function OpenRequest({
   engagement,
+  store,
+  title,
   askId,
   refresh,
   onRead,
-  onSent,
   onRefused,
 }: {
   engagement: PortalEngagement;
+  store: PortalStore;
+  title: string;
   askId: string;
   refresh: number;
   onRead: (id: string, thread: PortalThread) => void;
-  onSent: () => void;
   onRefused: (error: unknown) => void;
 }) {
   const [thread, setThread] = useState<PortalThread | "failed" | "gone" | null>(null);
   const [round, setRound] = useState(0);
-  const onSentRef = useRef(onSent);
-  useEffect(() => {
-    onSentRef.current = onSent;
-  });
+  const draft = store.draftOf(engagement.id, askId);
 
   useEffect(() => {
     let on = true;
@@ -171,7 +184,7 @@ function OpenRequest({
     return () => {
       on = false;
     };
-  }, [engagement.id, askId, round, refresh, onRead, onRefused]);
+  }, [engagement.id, askId, round, refresh, draft.rev, onRead, onRefused]);
 
   if (thread === null) return <p className={styles.note}>{PORTAL_TEXT.loading}</p>;
   if (thread === "gone") return <p className={styles.note}>{PORTAL_TEXT.requestGone}</p>;
@@ -194,7 +207,6 @@ function OpenRequest({
 
   const closed =
     engagement.status === "archived" ? PORTAL_TEXT.archived : thread.request.status === "withdrawn" ? PORTAL_TEXT.withdrawn : null;
-  const reread = () => setRound((n) => n + 1);
   return (
     <div className="s1-reqthread">
       <Conversation
@@ -205,21 +217,16 @@ function OpenRequest({
         onRefused={onRefused}
       />
       {closed ? (
-        <p className="s1-reqthread__closed">{closed}</p>
+        <div className="s1-reqthread__closed">
+          <span>{closed}</span>
+          {draft.failed ? (
+            <span className={`s1-field-error ${styles.wrap}`} role="alert">
+              {draft.problems.join(" ")} {draft.text}
+            </span>
+          ) : null}
+        </div>
       ) : (
-        <Composer
-          engagementId={engagement.id}
-          askId={askId}
-          onSent={() => {
-            reread();
-            onSentRef.current();
-          }}
-          onRefused={(error) => {
-            // The server may have taken it (or the request changed): show what it holds now.
-            reread();
-            onRefused(error);
-          }}
-        />
+        <Composer store={store} draft={draft} about={{ engagementName: engagement.name, title }} onRefused={onRefused} />
       )}
     </div>
   );

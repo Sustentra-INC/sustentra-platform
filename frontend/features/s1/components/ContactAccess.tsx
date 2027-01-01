@@ -11,8 +11,15 @@ import { ACCESS_TEXT } from "./contactAccessText";
 
 const email = (value: string | undefined) => (value ?? "").trim().toLowerCase();
 
-/** One saved client contact's portal access. The invite goes to the saved email, so that is checked before sending. */
-export function ContactAccess({ engagementId, contact }: { engagementId: string; contact: ClientContact & { id: string } }) {
+type Props = { engagementId: string; contact: ClientContact & { id: string } };
+
+/** One saved client contact's portal access. What an action said belongs to that contact only. */
+export function ContactAccess(props: Props) {
+  return <Access key={`${props.engagementId}:${props.contact.id}`} {...props} />;
+}
+
+/** The invite goes to the saved email, so that is checked before sending. */
+function Access({ engagementId, contact }: Props) {
   // What an action here answered, until the contact comes back from the server again.
   const [mine, setMine] = useState<{ base: ClientContact["portal"]; email: string; portal: ContactPortal } | null>(null);
   const [busy, setBusy] = useState(false);

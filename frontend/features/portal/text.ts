@@ -27,6 +27,7 @@ export const PORTAL_TEXT = {
   attach: "Attach files", // NEEDS OK
   removeFile: (name: string) => `Remove ${name}`, // REUSED
   send: "Send", // SHEET
+  attachAgain: "Attach your files again.", // NEEDS OK
   sending: "Sending…", // NEEDS OK
   preview: "Preview", // SHEET
   download: "Download", // SHEET

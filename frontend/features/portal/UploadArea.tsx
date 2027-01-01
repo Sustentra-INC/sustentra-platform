@@ -1,92 +1,40 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { UPLOAD_ACCEPT } from "../s1/constants/uploads";
-import { markDone, newId, uploadFile, codeOf, type PortalEngagement } from "./api";
-import { fileProblem, problemText } from "./files";
+import type { PortalEngagement } from "./api";
+import type { PortalStore } from "./store";
 import { dayOf, periodText } from "./format";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
-interface Item {
-  id: string; // also the server's upload id: trying again stores no second copy
-  file: File;
-  state: "waiting" | "sent" | "failed";
-  problem: string | null;
-  /** The browser refused it: trying again cannot help. */
-  refused: boolean;
-}
-
-/** Documents not tied to a request, and the Done button. */
-export function UploadArea({ engagement, onRefused }: { engagement: PortalEngagement; onRefused: (error: unknown) => void }) {
-  const [items, setItems] = useState<Item[]>([]);
-  const [progress, setProgress] = useState<{ at: number; of: number } | null>(null);
+/** Documents not tied to a request, and the Done button. The uploads themselves run in the store. */
+export function UploadArea({
+  engagement,
+  store,
+  onRefused,
+}: {
+  engagement: PortalEngagement;
+  store: PortalStore;
+  onRefused: (error: unknown) => void;
+}) {
   const [over, setOver] = useState(false);
-  const [done, setDone] = useState<"idle" | "sending" | "sent" | "failed">("idle");
-  const [doneAt, setDoneAt] = useState(engagement.lastDoneAt);
-  const busy = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const archived = engagement.status === "archived";
+  const uploads = store.uploadsOf(engagement.id);
+  const { items, progress, done } = uploads;
+  const doneAt = uploads.doneAt ?? engagement.lastDoneAt;
 
-  useEffect(() => {
-    if (!progress) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [progress]);
+  const add = (picked: File[]) => {
+    if (!archived && picked.length) store.addUploads(engagement.id, engagement.name, picked, onRefused);
+  };
 
-  const patch = (id: string, change: Partial<Item>) =>
-    setItems((now) => now.map((item) => (item.id === id ? { ...item, ...change } : item)));
-
-  async function run(queue: Item[]) {
-    if (busy.current || !queue.length) return;
-    busy.current = true;
-    setDone("idle");
-    for (const [index, item] of queue.entries()) {
-      setProgress({ at: index + 1, of: queue.length });
-      patch(item.id, { state: "waiting", problem: null });
-      try {
-        await uploadFile(engagement.id, item.file, item.id);
-        patch(item.id, { state: "sent" });
-      } catch (error) {
-        const problem = problemText(error);
-        patch(item.id, { state: "failed", problem });
-        onRefused(error);
-        // Over the hourly limit, no access or a closed engagement: the rest would be refused the same way.
-        if (["too_many_uploads", "engagement_not_found", "engagement_archived"].includes(codeOf(error) ?? "")) {
-          for (const rest of queue.slice(index + 1)) patch(rest.id, { state: "failed", problem });
-          break;
-        }
-      }
-    }
-    setProgress(null);
-    busy.current = false;
-  }
-
-  function add(picked: File[]) {
-    if (busy.current || archived) return;
-    const added = picked.map((file): Item => {
-      const problem = fileProblem(file);
-      return { id: newId(), file, state: problem ? "failed" : "waiting", problem, refused: problem !== null };
-    });
-    setItems((now) => [...now, ...added]);
-    void run(added.filter((i) => !i.refused));
-  }
-
-  async function finish() {
-    setDone("sending");
-    try {
-      const answer = await markDone(engagement.id);
-      setDoneAt(answer.doneAt);
-      setDone("sent");
-    } catch (error) {
-      setDone("failed");
-      onRefused(error);
-    }
-  }
-
-  const retry = items.filter((i) => i.state === "failed" && !i.refused);
+  const retry = items.filter((i) => i.state === "failed" && !i.refused && i.file);
+  // "All files received" is only true while nothing is still to go or was refused.
+  const allIn =
+    items.every((i) => i.state === "sent") &&
+    !store.failedDrafts().some((d) => d.engagementId === engagement.id && d.files.length > 0);
 
   return (
     <section className={styles.upload}>
@@ -122,7 +70,7 @@ export function UploadArea({ engagement, onRefused }: { engagement: PortalEngage
               e.target.value = "";
             }}
           />
-          <button type="button" className="s1-button" disabled={progress !== null} onClick={() => picker.current?.click()}>
+          <button type="button" className="s1-button" onClick={() => picker.current?.click()}>
             {PORTAL_TEXT.chooseFiles}
           </button>
         </div>
@@ -136,7 +84,7 @@ export function UploadArea({ engagement, onRefused }: { engagement: PortalEngage
         <ul className={styles.uploads}>
           {items.map((item) => (
             <li key={item.id}>
-              <span className={styles.wrap}>{item.file.name}</span>
+              <span className={styles.wrap}>{item.name}</span>
               {item.state === "sent" ? <span className={styles.meta}>{PORTAL_TEXT.uploaded}</span> : null}
               {item.state === "failed" ? (
                 <span className="s1-field-error" role="alert">
@@ -149,7 +97,7 @@ export function UploadArea({ engagement, onRefused }: { engagement: PortalEngage
       ) : null}
       <div className={styles.doneRow}>
         {retry.length && !progress && !archived ? (
-          <button type="button" className="s1-button" onClick={() => void run(retry)}>
+          <button type="button" className="s1-button" onClick={() => store.retryUploads(engagement.id, onRefused)}>
             {PORTAL_TEXT.tryAgain}
           </button>
         ) : null}
@@ -158,12 +106,12 @@ export function UploadArea({ engagement, onRefused }: { engagement: PortalEngage
             type="button"
             className="s1-button s1-button--pri"
             disabled={progress !== null || done === "sending"}
-            onClick={() => void finish()}
+            onClick={() => void store.finish(engagement.id, onRefused)}
           >
             {PORTAL_TEXT.done}
           </button>
         ) : null}
-        {done === "sent" ? (
+        {done === "sent" && allIn ? (
           <span role="status">{PORTAL_TEXT.doneSent(engagement.auditorName)}</span>
         ) : doneAt ? (
           <span className={styles.meta}>{PORTAL_TEXT.doneOn(dayOf(doneAt))}</span>

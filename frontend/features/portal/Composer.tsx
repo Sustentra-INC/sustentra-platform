@@ -1,70 +1,32 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, type FormEvent } from "react";
 
 import { fileMeta } from "../s1/requests/threads";
 import { UPLOAD_ACCEPT } from "../s1/constants/uploads";
-import { newId, postReply } from "./api";
-import { fileProblem, problemText, replyFilesProblem } from "./files";
+import type { Draft, PortalStore } from "./store";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
-/** The reply box. One submit has one key: pressing Send again after a failure sends the same reply, never a second. */
+/** The reply box. What is in it, and the send itself, live in the store, so leaving the request loses nothing. */
 export function Composer({
-  engagementId,
-  askId,
-  onSent,
+  store,
+  draft,
+  about,
   onRefused,
 }: {
-  engagementId: string;
-  askId: string;
-  onSent: () => void;
+  store: PortalStore;
+  draft: Draft;
+  about: { engagementName: string; title: string };
   onRefused: (error: unknown) => void;
 }) {
   const id = useId();
-  const [text, setText] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [problems, setProblems] = useState<string[]>([]);
-  const [sending, setSending] = useState(false);
-  const key = useRef<string | null>(null);
-  const busy = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
+  const { engagementId, askId, text, files, problems, sending } = draft;
 
-  // A changed reply is a new submit.
-  const changed = () => {
-    key.current = null;
-    setProblems([]);
-  };
-
-  function add(picked: File[]) {
-    changed();
-    const refused = picked.map(fileProblem).filter((p): p is string => p !== null);
-    setFiles((now) => [...now, ...picked.filter((f) => !fileProblem(f))]);
-    setProblems(refused);
-  }
-
-  async function send(event: FormEvent) {
+  function send(event: FormEvent) {
     event.preventDefault();
-    if (busy.current) return;
-    const stop = !text.trim() && files.length === 0 ? PORTAL_TEXT.emptyReply : replyFilesProblem(files);
-    if (stop) return setProblems([stop]);
-    busy.current = true;
-    setSending(true);
-    setProblems([]);
-    key.current ??= newId();
-    try {
-      await postReply(engagementId, askId, text, files, key.current);
-      key.current = null;
-      setText("");
-      setFiles([]);
-      onSent();
-    } catch (error) {
-      setProblems([problemText(error)]);
-      onRefused(error);
-    } finally {
-      busy.current = false;
-      setSending(false);
-    }
+    void store.send(engagementId, askId, about, onRefused);
   }
 
   return (
@@ -79,10 +41,7 @@ export function Composer({
         maxLength={10000}
         value={text}
         readOnly={sending}
-        onChange={(e) => {
-          changed();
-          setText(e.target.value);
-        }}
+        onChange={(e) => store.type(engagementId, askId, e.target.value)}
       />
       {files.length ? (
         <ul className="s1-reqthread__pending">
@@ -97,10 +56,7 @@ export function Composer({
                 className="s1-button s1-button--compact"
                 aria-label={PORTAL_TEXT.removeFile(file.name)}
                 disabled={sending}
-                onClick={() => {
-                  changed();
-                  setFiles(files.filter((_, j) => j !== i));
-                }}
+                onClick={() => store.detach(engagementId, askId, i)}
               >
                 ×
               </button>
@@ -122,7 +78,7 @@ export function Composer({
           accept={UPLOAD_ACCEPT}
           data-testid="reply-files"
           onChange={(e) => {
-            add(Array.from(e.target.files ?? []));
+            store.attach(engagementId, askId, Array.from(e.target.files ?? []));
             e.target.value = "";
           }}
         />

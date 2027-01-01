@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ApiError } from "../../lib/api";
 import { loginUrlFor } from "../../lib/realm-cookie";
@@ -12,6 +12,7 @@ import { codeOf, listEngagements, type PortalEngagement } from "./api";
 import { Notifications } from "./Notifications";
 import { EngagementView } from "./EngagementView";
 import { periodText } from "./format";
+import { createStore, draftKey } from "./store";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
@@ -34,6 +35,8 @@ export function PortalApp({
   const [chosen, setChosen] = useState({ e: initialEngagementId, ask: initialAskId, round: 0 });
   const [lost, setLost] = useState(false);
   const [round, setRound] = useState(0);
+  const [store] = useState(() => createStore(email));
+  useSyncExternalStore(store.subscribe, store.version, () => 0);
   const chosenRef = useRef(chosen);
   useEffect(() => {
     chosenRef.current = chosen;
@@ -46,8 +49,9 @@ export function PortalApp({
     if (e) query.set("e", e);
     if (ask) query.set("ask", ask);
     const next = query.size ? `${PORTAL_PATH}?${query}` : PORTAL_PATH;
+    store.leave(); // what is typed is kept in this tab and comes back after signing in
     navigate(loginUrlFor(realm?.kind === "org" ? realm : null, next));
-  }, [navigate]);
+  }, [navigate, store]);
 
   /** A refused call: signed out, not a client's session any more, or access to the engagement removed. */
   const refused = useCallback(
@@ -65,15 +69,27 @@ export function PortalApp({
   );
 
   useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (store.unsaved()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [store]);
+
+  useEffect(() => {
     let on = true;
     listEngagements()
       .then((items) => {
         if (!on) return;
         const wanted = chosenRef.current.e;
-        if (wanted && !items.some((i) => i.id === wanted)) {
-          setLost(true);
-          setChosen((now) => ({ e: items[0]?.id ?? null, ask: null, round: now.round }));
-        }
+        const found = items.find((i) => i.id === wanted);
+        if (wanted && !found) setLost(true);
+        // From here on the shown engagement is named. A request is only ever opened in the engagement it came with.
+        setChosen((now) => ({
+          e: (found ?? items[0])?.id ?? null,
+          ask: found && now.e === found.id ? now.ask : null,
+          round: now.round,
+        }));
         setEngagements(items);
       })
       .catch((error) => {
@@ -105,6 +121,31 @@ export function PortalApp({
     if (chosen.ask) query.set("ask", chosen.ask);
     window.history.replaceState(window.history.state, "", `${PORTAL_PATH}?${query}`);
   }, [engagement, chosen.ask]);
+
+  // Sends that failed on a screen the client is not looking at.
+  const openKey = engagement && chosen.ask ? draftKey(engagement.id, chosen.ask) : null;
+  const elsewhere = list
+    ? [
+        ...store
+          .failedDrafts()
+          .filter((d) => draftKey(d.engagementId, d.askId) !== openKey)
+          .map((d) => ({
+            key: draftKey(d.engagementId, d.askId),
+            e: d.engagementId,
+            ask: d.askId as string | null,
+            text: `${d.engagementId === engagement?.id ? "" : `${d.engagementName} · `}${d.title}: ${d.problems.join(" ")}`,
+          })),
+        ...store
+          .failedUploads()
+          .filter((u) => u.engagementId !== engagement?.id)
+          .map((u) => ({
+            key: u.item.id,
+            e: u.engagementId,
+            ask: null,
+            text: `${u.engagementName} · ${u.item.name}: ${PORTAL_TEXT.notUploaded}. ${u.item.problem}`,
+          })),
+      ]
+    : [];
 
   const select = useCallback((ask: string | null) => setChosen((now) => ({ ...now, ask })), []);
 
@@ -151,6 +192,7 @@ export function PortalApp({
             type="button"
             className="s1-linklike"
             onClick={() => {
+              store.clear();
               void logout()
                 .catch(() => {})
                 .then(() => {
@@ -169,6 +211,21 @@ export function PortalApp({
             {PORTAL_TEXT.noAccess}
           </p>
         ) : null}
+        {elsewhere.map((failed) => (
+          <p key={failed.key} className={styles.banner} role="alert">
+            {list!.some((i) => i.id === failed.e) ? (
+              <button
+                type="button"
+                className={`s1-linklike ${styles.wrap}`}
+                onClick={() => setChosen((now) => ({ e: failed.e, ask: failed.ask, round: now.round + 1 }))}
+              >
+                {failed.text}
+              </button>
+            ) : (
+              <span className={styles.wrap}>{failed.text}</span>
+            )}
+          </p>
+        ))}
         {engagements === null ? (
           <p className={styles.note}>{PORTAL_TEXT.loading}</p>
         ) : engagements === "failed" ? (
@@ -190,6 +247,7 @@ export function PortalApp({
         ) : (
           <EngagementView
             key={engagement.id}
+            store={store}
             refresh={chosen.round}
             engagement={engagement}
             selected={chosen.ask}

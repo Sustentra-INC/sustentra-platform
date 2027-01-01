@@ -155,21 +155,36 @@ const canPreview = (file: PortalFile) => isImage(file) || (file.type === "applic
 
 /** Pictures only: an image itself, or a PDF's pages as the server draws them. */
 function Preview({ engagementId, askId, reply, file }: { engagementId: string; askId: string; reply: string; file: PortalFile }) {
-  const [failed, setFailed] = useState(false);
   const sources = isImage(file)
     ? [previewPath(engagementId, askId, reply, file.id)]
     : Array.from({ length: file.pageCount ?? 0 }, (_, i) => pagePath(engagementId, askId, reply, file.id, i + 1));
   return (
     <div className={styles.preview} tabIndex={0}>
-      {failed ? (
-        <p className="s1-field-error" role="alert">
-          {PORTAL_TEXT.fileGone}
-        </p>
-      ) : null}
       {sources.map((src, i) => (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img key={src} src={src} alt={`${file.name} ${i + 1}`} loading="lazy" onError={() => setFailed(true)} />
+        <PreviewPage key={src} src={src} alt={`${file.name} ${i + 1}`} />
       ))}
     </div>
+  );
+}
+
+/** One page: loaded when scrolled to (it keeps a page's height until then), and it fails on its own. */
+function PreviewPage({ src, alt }: { src: string; alt: string }) {
+  const [state, setState] = useState<"loading" | "shown" | "failed">("loading");
+  if (state === "failed")
+    return (
+      <p className="s1-field-error" role="alert">
+        {PORTAL_TEXT.fileGone}
+      </p>
+    );
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      className={state === "loading" ? styles.pageWaiting : undefined}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onLoad={() => setState("shown")}
+      onError={() => setState("failed")}
+    />
   );
 }

@@ -5,7 +5,7 @@ import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
 /** Who wrote the last message (the request itself counts as the team's). Absent: not known. */
-export type LastBy = Record<string, { kind: "team" | "client"; name: string | null }>;
+export type LastBy = Record<string, { kind: "team" | "client"; name: string | null; mine: boolean }>;
 
 export const typeLabel = (type: string) => REQUEST_TYPES.find((t) => t.value === type)?.label ?? null;
 
@@ -14,12 +14,15 @@ export const requestTitle = (request: PortalRequest) => request.title || PORTAL_
 export function RequestList({
   groups,
   lastBy,
+  failed,
   selected,
   auditor,
   onSelect,
 }: {
   groups: PortalGroup[];
   lastBy: LastBy;
+  /** Requests whose last reply did not go through. */
+  failed: ReadonlySet<string>;
   selected: string | null;
   auditor: string;
   onSelect: (id: string) => void;
@@ -50,9 +53,10 @@ export function RequestList({
                       {last ? (
                         <span className={styles.last}>
                           <Badge kind={last.kind} name={last.name ?? auditor} small />
-                          <span className={styles.meta}>{last.kind === "client" ? PORTAL_TEXT.lastYours : PORTAL_TEXT.lastTheirs(last.name ?? auditor)}</span>
+                          <span className={styles.meta}>{last.mine ? PORTAL_TEXT.lastYours : PORTAL_TEXT.lastTheirs(last.name ?? auditor)}</span>
                         </span>
                       ) : null}
+                      {failed.has(request.id) ? <span className="s1-field-error">{PORTAL_TEXT.failed}</span> : null}
                     </span>
                   </button>
                 </li>
