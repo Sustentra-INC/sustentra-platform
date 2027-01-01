@@ -186,6 +186,28 @@ export interface ViewHistory {
   requestedEngagement: string | null;
 }
 
+const OWN_INPUT = ["wheel", "touchstart", "pointerdown", "keydown"];
+
+/** Whether the Dashboard is drawn with every card answered: until then it grows, and a place on it moves. */
+const dashboardDrawn = () => Boolean(document.querySelector(".s1-dash")) && !document.querySelector('.s1-dash [aria-busy="true"]');
+
+/** Scrolls to `top` once the Dashboard is drawn and tall enough for it, unless the person does something first. Gives up
+ *  after 10 s. Returns what stops it. */
+function returnTo(top: number): () => void {
+  let tries = 100;
+  const stop = () => {
+    window.clearInterval(timer);
+    for (const name of OWN_INPUT) window.removeEventListener(name, stop, true);
+  };
+  const timer = window.setInterval(() => {
+    if (dashboardDrawn() && document.documentElement.scrollHeight - window.innerHeight >= top) window.scrollTo({ top, left: 0, behavior: "instant" });
+    else if (--tries > 0) return;
+    stop();
+  }, 100);
+  for (const name of OWN_INPUT) window.addEventListener(name, stop, true);
+  return stop;
+}
+
 /**
  * The active workpaper view, kept in step with browser history.
  *
@@ -216,6 +238,16 @@ export function useViewHistory(engagementId: string): ViewHistory {
   const settled = useRef(false);
   // The screen under an open document panel: closing the panel onto it is not a new screen.
   const underRef = useRef<WorkpaperView | null>(null);
+  const stopReturning = useRef<() => void>(() => undefined);
+  // Where each Dashboard entry was last seen, by its place in the history.
+  const places = useRef(new Map<number, number>());
+  useEffect(() => {
+    const seen = () => {
+      if (viewRef.current.name === "dashboard" && dashboardDrawn()) places.current.set(indexRef.current, window.scrollY);
+    };
+    window.addEventListener("scroll", seen, { passive: true });
+    return () => window.removeEventListener("scroll", seen);
+  }, []);
   useEffect(() => {
     if (view.name !== "extraction") underRef.current = view;
   }, [view]);
@@ -250,6 +282,9 @@ export function useViewHistory(engagementId: string): ViewHistory {
         return;
       }
       indexRef.current = restored?.index ?? 0;
+      stopReturning.current();
+      const at = places.current.get(indexRef.current);
+      if (target.name === "dashboard" && at) stopReturning.current = returnTo(at);
       // Restoring: the entry already holds this state, so only the React state follows.
       viewRef.current = target;
       prevRef.current = restored?.previous ?? null;
@@ -257,7 +292,10 @@ export function useViewHistory(engagementId: string): ViewHistory {
       setPrevious(prevRef.current);
     };
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      stopReturning.current();
+    };
   }, [commit]);
 
   // The app's engagement: loaded after mount in backend mode, and it can change.
@@ -273,7 +311,10 @@ export function useViewHistory(engagementId: string): ViewHistory {
       commit("replace", { name: "dashboard" }, null);
       return;
     }
-    if (!first) indexRef.current = 0; // switched: earlier entries are another engagement's
+    if (!first) {
+      indexRef.current = 0; // switched: earlier entries are another engagement's
+      places.current.clear();
+    }
     commit("replace", viewRef.current, first ? prevRef.current : null);
   }, [engagementId, commit, initial.requested]);
 
@@ -282,7 +323,11 @@ export function useViewHistory(engagementId: string): ViewHistory {
       const target = typeof next === "function" ? next(viewRef.current) : next;
       if (sameView(target, viewRef.current)) return;
       const from = viewRef.current;
+      stopReturning.current();
+      if (from.name === "dashboard" && dashboardDrawn()) places.current.set(indexRef.current, window.scrollY);
       indexRef.current += 1;
+      // The entries from here on are replaced by this one.
+      for (const index of places.current.keys()) if (index >= indexRef.current) places.current.delete(index);
       commit("push", target, from);
       // A new screen starts at its top (a document panel opens over the one there is). After the push, so the entry
       // being left keeps its place for Back; before the new screen draws, so its own scroll to a linked place stands.
