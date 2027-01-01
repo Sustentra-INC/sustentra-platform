@@ -55,6 +55,7 @@ from backend.app.services import (
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
 from backend.app.services import document_total as dt
+from backend.app.services import document_record, printed_values
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import electricity as electricity_trace
@@ -801,6 +802,9 @@ class EngagementRecalculationService:
             found = dt.counted(document, str(latest.get("canonical_type_id") or ""), latest.get("items") or [], reviews,
                                placing)
             pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
+            # what the document prints for its stored figures and their sums (PRO-161), for the export to show
+            printed = [p for _, p in document_record.as_printed(read_items, reviews,
+                                                                str(latest.get("canonical_type_id") or ""))[0]]
             for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
                 if number < len(read_items) and item.get("record_index") in found.in_total - found.turned_down \
@@ -821,6 +825,11 @@ class EngagementRecalculationService:
                     "reviewer": review.get("reviewer_id"), "reviewed_at": review.get("reviewed_at"),
                     "page": (item.get("source_reference") or {}).get("page_number"),
                     "snippet": (item.get("source_reference") or {}).get("text_snippet"),
+                    **{key: {"number": float(said.amount), "unit": said.printed_unit or None}
+                       for key, said in (("printed", printed_values.shown_as(printed, item.get("normalized_value"), item.get("unit"))),
+                                         ("printed_reviewed", printed_values.shown_as(
+                                             printed, review.get("reviewed_value"), review.get("reviewed_unit") or item.get("unit"))))
+                       if said is not None},
                 })
         return {"documents": documents, "values": values}
 
