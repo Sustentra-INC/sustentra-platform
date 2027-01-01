@@ -227,9 +227,8 @@ function ValueLink({ row, column, value, onOpenDocument }: { row: AcceptedRow; c
 function AcceptedBy({ name, initials, at }: { name: string; initials?: string; at: string | null }) {
   const [place, setPlace] = useState<{ right: number; top: number } | null>(null);
   const time = at ? formatStampTime(at) : "";
-  const stamp = (who: string) => `Accepted by ${who}${time ? ` · ${time}` : ""}`;
-  const text = stamp(initials || stampInitials(name));
-  const full = fullName(name);
+  // This text is itself the hover, so it names the person in full where the name is known.
+  const text = `Accepted by ${fullName(name) ?? (initials || stampInitials(name))}${time ? ` · ${time}` : ""}`;
   const show = (el: HTMLElement) => {
     const box = el.getBoundingClientRect();
     setPlace({ right: document.documentElement.clientWidth - box.right, top: box.bottom });
@@ -238,8 +237,7 @@ function AcceptedBy({ name, initials, at }: { name: string; initials?: string; a
     <span
       className="s1-sch-values__btn"
       role="img"
-      aria-label={full ? stamp(full) : text}
-      title={full}
+      aria-label={text}
       tabIndex={0}
       onMouseEnter={(e) => show(e.currentTarget)}
       onMouseLeave={() => setPlace(null)}

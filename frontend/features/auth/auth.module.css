@@ -239,7 +239,6 @@
   outline-offset: var(--focus-offset);
 }
 
-/* Keep me signed in checkbox + label */
 /* Sign-in link beside the password label */
 .labelRow .link {
   font-size: var(--text-base);

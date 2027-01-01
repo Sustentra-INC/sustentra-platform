@@ -472,7 +472,6 @@
   --auth-dot:           22px; /* chip avatar, ready banner mark */
   --auth-icon-tile:     56px; /* verify screen icon tile */
   --auth-otp-h:         60px; /* one code box */
-  --auth-check:         18px; /* keep me signed in checkbox */
 
   --input-h:    40px;   /* standard form input height */
   --input-h-md: 44px;   /* medium form input — setup and similar screens */
