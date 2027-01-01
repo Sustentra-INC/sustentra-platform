@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from backend.app.services import partly_read
 from backend.app.services import stationary_combustion_extractor as gas
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.parser_service import ParserService
@@ -126,4 +127,11 @@ def test_a_total_accepted_before_the_reread_keeps_its_figure(page: MemoryDriver,
 
 
 def test_a_file_too_long_for_a_second_reading_keeps_the_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert not _added(_first_only(tmp_path, LAST_YEAR, monkeypatch))
+    path = tmp_path / "usage.csv"
+    path.write_text(LAST_YEAR)
+    parsed = ParserService().parse_document(path, document_id=DOC, processing_run_id="R")
+    monkeypatch.setattr(gas, "SECOND_READ_MAX_ROWS", 0)
+    outcome = gas.StationaryCombustionExtractor().extract(
+        parsed, ExtractionTargetService().get_targets_for_canonical_type(gas.CANONICAL_TYPE_ID), EVIDENCE)
+    assert not _added(outcome.candidates)
+    assert any(partly_read.reasons_of({"warnings": [note]}) for note in outcome.notes)

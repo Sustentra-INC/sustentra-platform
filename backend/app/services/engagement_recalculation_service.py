@@ -2014,6 +2014,14 @@ class EngagementRecalculationService:
                         "placed_by": view.placed_by, "placed_at": view.placed_at})
         return sorted(out, key=lambda n: (n["document_id"], n["record"]))
 
+    @staticmethod
+    def _await_uk_gallons(record: ReviewedRecord, awaiting: list[dict[str, Any]]) -> None:
+        """A unit accepted as "UK gal" was counted as US gallons before: it now waits for a person again."""
+
+        if fuel_units.is_imperial_gallon(str(record.unit_of("activity_quantity") or record.reviewed("activity_unit") or "")):
+            awaiting.append({"document_id": record.document_id, "record": record.label,
+                             "canonical_type_id": record.canonical_type_id, "fields": ["activity_unit"]})
+
     def _require_reviewed(self, record: ReviewedRecord, names: tuple[str, ...], awaiting: list[dict[str, Any]]
                           ) -> bool:
         fuel = self._fuel_type(record) if line_fuel.FIELD in names else None
@@ -2116,6 +2124,7 @@ class EngagementRecalculationService:
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
+                self._await_uk_gallons(record, awaiting)
                 continue
             quantity, unit = amount
             code = str(self._fuel_type(record).value)
@@ -2275,6 +2284,7 @@ class EngagementRecalculationService:
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
+                self._await_uk_gallons(record, awaiting)
                 continue
             quantity, unit = amount
             fuel, flags = self._fuel_choice("mobile", str(self._fuel_type(record).value), unit, inputs, needs_input)

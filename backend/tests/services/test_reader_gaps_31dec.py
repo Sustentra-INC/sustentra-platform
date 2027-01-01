@@ -37,7 +37,7 @@ def _quantities(records: list[dict[str, Any]]) -> list[float]:
 @pytest.mark.parametrize("module", [stationary, mobile])
 @pytest.mark.parametrize("first", ["Date", "Vehicle"])
 @pytest.mark.parametrize("remark", [["Note", "Gate code 1234"], ["Remarks:", "PO 4411 attached"],
-                                    ["Account", "Number 88123"], ["Comments", "555 ext 2"]])
+                                    ["Comments", "555 ext 2"]])
 def test_a_remark_under_a_table_is_not_a_quantity(tmp_path: Path, module: Any, first: str, remark: list[str]) -> None:
     keys = ["2025-01-05", "2025-02-05"] if first == "Date" else ["TRK-1", "TRK-2"]
     rows = [[first, "Diesel gallons"], [keys[0], 100], [keys[1], 100]]

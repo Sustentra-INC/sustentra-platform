@@ -1,5 +1,14 @@
 # Changelog
 
+## Fuel readers: what a later reading may no longer change (31 Dec 2026)
+
+No migration, no new route, field or screen text. Calculation rules version `2026-12-31-uk-gallon`.
+
+- A UK (imperial) gallon is never counted as a US gallon. A figure already accepted with such a unit counts nothing: it is listed under `needs_input` (unit not usable) and under `awaiting_review` (`activity_unit`).
+- A fuel table of the file that was not read no longer goes unsaid: what was read is kept, every quantity is flagged `period_rows_not_read`, and a note names the rows.
+- Rows after a month with nothing entered are found by the second reading, so they wait for a person.
+- A "Dry" column beside an "As received" one is not added to it. Metallurgical, foundry and coke-oven coke are left with no fuel.
+
 ## A table's own total row is never usage (29 Dec 2026, PRO-137)
 
 - A usage table's last row labelled "Sum" counted as one more month (21,727 therms read as 43,454). Two kinds of row are now left out: one that adds up two or more rows above it and holds only a total label (its first words, not repeated down its column) and figures; and, as before, a last row with no date, meter or word at all.
@@ -20,7 +29,7 @@ No migration and no new route. One new flag code, `found_on_second_read`, and on
 - Accepting an added row ends an accepted total of that document, as adding any record does: Accept the record again and the total holds it.
 - The record answer gains `waiting_from_total: number[]`: of `other_records`, the rows the second reading found that the latest Accept of a total counted (after an Undo accept, an edit, or a read without the AI). No screen shows it yet.
 - An accepted total also stays when a later read finds by its second reading some of the values the total was built from, all unchanged. With more than 8 such rows, only all of them, or all with a figure, are tried.
-- The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (a note on the read says rows after a blank one may not have been read).
+- The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (the read says so as a "Read in part" ending, `ai_read_in_part`, so the document is partly read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
 
 ## 2026-12-29: No GWP time horizon is assumed

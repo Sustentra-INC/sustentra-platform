@@ -1450,13 +1450,6 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             })
 
         self._resolve_empty_fuel(rows, records)
-        if records and self._unread_table_of_another_fuel(rows, records):
-            return ExtractionOutcome(candidates=[], halt_reason={
-                "code": HALT_UNSUPPORTED,
-                "message": "The document names different fuels (a table header and its text disagree, or a header names "
-                "two) and these lines name none of their own, so which fuel they are is not clear. It is held for a "
-                "reviewer.",
-            })
         issuer = self._issuer(rows)
         # a single pump receipt's own address; never a statement's (a card or location column, or the word
         # "statement" / "account summary", means a statement: its letterhead is the issuer's)
@@ -1570,6 +1563,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 f"{cycle[2].isoformat()} to {cycle[3].isoformat()}"
                 + (", which runs over a year end, so each may belong to either year." if crossing else "."))
         notes += subtotal_notes + undated_notes + held_undated
+        if records:
+            self._hold_for_unread_rows(rows, records, candidates, notes)
         return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------

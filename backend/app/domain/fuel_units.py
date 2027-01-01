@@ -165,7 +165,7 @@ class NormalizedQuantity:
 
 # A UK (imperial) gallon is 1.2 US gallons. It is no unit we hold: never read as "gal", so no figure is calculated.
 _IMPERIAL_GALLON_RE = re.compile(
-    r"(?<![A-Za-z])(?:(?:imperial|imp\.?|u\.?k\.?|british(?!\s+columbia))[\s-]*gal(?:lon)?s?(?![A-Za-z])"
+    r"(?<![A-Za-z])(?:ukg(?:al)?s?(?![A-Za-z])|(?:imperial|imp\.?|u\.?k\.?|british(?!\s+columbia))[\s-]*gal(?:lon)?s?(?![A-Za-z])"
     r"|gal(?:lon)?s?\.?\s*(?:[\(\[,]\s*)?(?:imperial|imp\.?|u\.?k\.?|british(?!\s+columbia))(?![A-Za-z]))", re.IGNORECASE)
 
 

@@ -989,7 +989,8 @@ _GROSS_OR_DRY_BEFORE_RE = re.compile(
 _GROSS_OR_DRY_AFTER_RE = re.compile(r"\s*(?:tons?|tonnes?|lbs?|kg)?\s*\(?(?:gross|dry)\b(?![\s:=]*\d)", re.I)
 _FIRST_GROUP_BEFORE_RE = re.compile(
     r"(?:^|[:$(|]|\b(?:billed|used|usage|consumption|delivered|quantity|total|volume)\b)\s*\d{1,3}[ \u00a0\u202f]$", re.I)
-_MASS_UNITS = frozenset({"short_ton", "metric_ton", "lb", "kg"})
+_QUANTITY_WORD_RE = re.compile(r"\b(?:gallons?|litres?|liters?|therms?|quantity|qty|delivered|volume|usage)\b", re.I)
+_WEIGHT_UNIT_NAMES = frozenset({"short_ton", "metric_ton", "lb", "kg"})
 
 
 def _is_never_a_quantity(raw: str, unit: str, line: DocumentLine, all_lines: Sequence[DocumentLine]) -> bool:
@@ -997,7 +998,7 @@ def _is_never_a_quantity(raw: str, unit: str, line: DocumentLine, all_lines: Seq
     the last group of a figure written with spaces ("27 905"). True when every place the figure stands on the line is
     one of these."""
 
-    mass = (fuel_units.canonical_unit(unit) or unit) in _MASS_UNITS
+    mass = (fuel_units.canonical_unit(unit) or unit) in _WEIGHT_UNIT_NAMES
     cells = line.text.split(" | ")
     header: list[str] = []
     if len(cells) > 1:
@@ -1007,6 +1008,8 @@ def _is_never_a_quantity(raw: str, unit: str, line: DocumentLine, all_lines: Seq
             names = earlier.text.split(" | ")
             if len(names) == len(cells) and not re.search(r"\d", earlier.text):
                 header = [norm(n) for n in names]
+    # a gross or dry weight is only refused beside the weight it is not: a net, a tare or an as-received one
+    other_weight = any(re.search(r"\b(?:net|tare|as[- ]received)\b", norm(x.text)) for x in all_lines)
     places: list[bool] = []
     for index, cell in enumerate(cells):
         for found in re.finditer(rf"(?<![\d.,]){re.escape(raw)}(?![\d]|[.,]\d)", cell):
@@ -1019,14 +1022,15 @@ def _is_never_a_quantity(raw: str, unit: str, line: DocumentLine, all_lines: Seq
                 continue
             with_unit = _UNIT_AFTER_RE.match(after) is not None
             places.append(
-                (not with_unit and _WHOSE_BEFORE_RE.search(before) is not None)
+                (not with_unit and _WHOSE_BEFORE_RE.search(before) is not None
+                 and _QUANTITY_WORD_RE.search(before) is None)
                 or _CYLINDERS_AFTER_RE.match(after) is not None
                 or (not with_unit and _CYLINDERS_BEFORE_RE.search(before) is not None)
-                or (mass and (_GROSS_OR_DRY_BEFORE_RE.search(before) is not None
-                              or _GROSS_OR_DRY_AFTER_RE.match(after) is not None))
+                or (mass and other_weight and (_GROSS_OR_DRY_BEFORE_RE.search(before) is not None
+                                               or _GROSS_OR_DRY_AFTER_RE.match(after) is not None))
                 or (re.fullmatch(r"\d{3}", raw) is not None and _FIRST_GROUP_BEFORE_RE.search(before) is not None)
                 or (bool(name) and (_WHOSE_LABEL_RE.fullmatch(name) is not None or _counts_cylinders(name)
-                                    or (mass and re.search(r"\b(?:gross|tare|dry)\b", name) is not None
+                                    or (mass and other_weight and re.search(r"\b(?:gross|tare|dry)\b", name) is not None
                                         and re.search(r"\bnet\b", name) is None))))
     return bool(places) and all(places)
 
