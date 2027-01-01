@@ -495,6 +495,8 @@ END_LABELS: tuple[tuple[str, ...], ...] = (
 DELIVERY_DATE_LABELS: tuple[tuple[str, ...], ...] = (("delivery date", "date delivered", "delivered on", "fill date"),)
 QUANTITY_LABELS: tuple[tuple[str, ...], ...] = (
     ("total usage", "billed usage", "total consumption", "gas used", "net gallons", "gallons delivered",
+     # a weighed load: its net weight, never the gross or the tare
+     "net weight", "net tons", "net wt", "tons delivered",
      "total gallons", "quantity delivered", "litres delivered", "liters delivered", "usage", "consumption",
      "quantity",
      # a gas bill's label-value row that names the billed volume by its unit: "Billed CCF | 1,000"
@@ -1374,6 +1376,28 @@ def _is_blank_month_row(row: Row) -> bool:
 
     return (len(row.cells) > 0 and _MONTH_ALONE_RE.fullmatch(row.cells[0].text) is not None
             and all(c.text.strip() in _BLANK_PART for c in row.cells[1:]))
+
+
+_NET_WEIGHT_HEADERS = ("net", "net weight", "net wt", "net tons")
+
+
+def _counts_cylinders(header: str) -> bool:
+    """A column of how many cylinders or bottles ("Cylinders delivered", "No. of cylinders"), with no fuel unit."""
+
+    low = " ".join(header.replace("_", " ").split())
+    return (re.search(r"\b(?:cylinders?|bottles?)\b", low) is not None and fuel_units.find_unit(low) is None
+            and re.search(r"\b(?:weight|wt|size|capacity|id|no$|number$|serial|type)\b", low) is None)
+
+
+def _weighs(header: str) -> bool:
+    """A column of weights: headed by a weight word or by a unit of mass."""
+
+    low = " ".join(header.replace("_", " ").split())
+    paren = re.search(r"\(([^()]{1,20})\)\s*$", low)
+    unit = fuel_units.canonical_unit(low) or fuel_units.find_unit(low) or (
+        fuel_units.canonical_unit(paren.group(1)) if paren else None)
+    return (re.search(r"\b(?:weight|wt)\b", low) is not None
+            or (unit is not None and fuel_units.dimension_of(unit) == fuel_units.MASS))
 
 
 def slash_dates_are_day_first(texts: Sequence[str]) -> bool:
@@ -4280,6 +4304,11 @@ class StationaryCombustionExtractor:
             header = self._usage_header(row, two_columns=two, csv_two_columns=csv_two_columns)
             if header is None or (csv_two_columns and "label_period" in header):
                 continue  # a CSV table of months or quarters stays with the period-row read (and its history rule)
+            texts = [_norm(c.text) for c in row.cells]
+            if (texts[header["quantity"]].strip(" :#") in ("quantity", "qty") and "unit" not in header
+                    and len(weights := self._weight_columns(texts, {header["quantity"]})) == 1
+                    and any(re.search(r"\bcylinders?\b", _norm(c.text)) for r in rows[: row.index + 1] for c in r.cells)):
+                header["quantity"] = weights[0]  # "Quantity" of a cylinder table is how many: the weight is the fuel
             records = self._table_records(rows, row, header)
             if records and self._table_fits(records):
                 return records
@@ -4297,6 +4326,7 @@ class StationaryCombustionExtractor:
         if len(row.cells) < (2 if two_columns else 3):
             return None
         texts = [_norm(c.text) for c in row.cells]
+        weighed = any(re.search(r"\btare\b", t) for t in texts)  # a weighbridge table: gross and tare are no usage
         # "Read on January 1, 2025" is a label that names a date, not a value: blank dates first.
         # "L/100 km" is a rate header, not a value
         undated = [_PER_HUNDRED_RE.sub(" ", _blank_dates(t)) for t in texts]
@@ -4308,10 +4338,15 @@ class StationaryCombustionExtractor:
         for index, text in enumerate(texts):
             if self._not_usage(text) or (drop_peak and _BARE_PEAK.search(text) and not _TOTAL_WORD.search(text)):
                 continue  # variance, year to date, prior year, inventory, on-peak, solar...: never the usage column
+            if weighed and re.search(r"\b(?:tare|gross)\b", text):
+                continue
             score = self._quantity_header_score(text)
             if score > 0:
                 scores.append((score, index))
         sum_tou = False
+        counts = {i for i, t in enumerate(texts) if _counts_cylinders(t)}
+        if not scores and counts and len(row.cells) >= 3 and any(t.strip(" :#") in self.DATE_HEADERS for t in texts):
+            scores.append((1, min(counts)))  # a dated table of cylinder counts: its rows, with no quantity
         if not scores and self.SUMS_TIME_OF_USE and len(row.cells) >= 3:
             parts = self._tou_columns(texts)
             if parts:
@@ -4326,6 +4361,13 @@ class StationaryCombustionExtractor:
         columns: dict[str, int] = {"quantity": max(scores)[1]}
         if sum_tou:
             columns["tou_sum"] = 1
+        if counts and (columns["quantity"] in counts or self._find_unit(texts[columns["quantity"]]) is None):
+            # A count of cylinders is never the fuel: the weight beside it is; with none, the quantity stays empty.
+            weights = self._weight_columns(texts, counts)
+            if len(weights) == 1:
+                columns["quantity"] = weights[0]
+            elif columns["quantity"] in counts:
+                columns["count_only"] = 1
         # A table with exactly one actual-quantity column and a planned, budgeted, ordered, forecast or estimated one
         # reads the actual column, whichever sits to the right. With none or several, today's pick (and its flag) stays.
         if len(row.cells) > 2 and any(_PLANNED_OR_ESTIMATED_HEADER.search(texts[i]) for _, i in scores):
@@ -4383,6 +4425,12 @@ class StationaryCombustionExtractor:
             if better is not None:
                 columns["product_alt"] = better  # taken only if its cells really name a fuel (_table_records)
         return columns
+
+    def _weight_columns(self, texts: list[str], counts: set[int]) -> list[int]:
+        """The columns of fuel weights: never a cylinder's size, nor a gross, tare, empty or full weight."""
+
+        return [i for i, t in enumerate(texts) if i not in counts and _weighs(t) and not self._not_usage(t)
+                and not re.search(r"\b(?:gross|tare|empty|full|size|capacity|tank|price|cost|rate|per)\b|\$|/", t)]
 
     def _two_column_header_is_usage(self, texts: list[str], scores: list[tuple[int, int]]) -> bool:
         """On a spreadsheet, a two-column table is usage only when one column is plainly a quantity (its header names a unit or a
@@ -4454,7 +4502,7 @@ class StationaryCombustionExtractor:
         if any(word in text for word in self.QTY_EXCLUDE) or bare in self.UNIT_HEADERS or bare.endswith(" unit"):
             return 0
         unit = self._canonical_unit(text) or self._find_unit(text)
-        if unit is None and any(w in text for w in _QUANTITY_WORDS):
+        if unit is None and any(w in text for w in (*_QUANTITY_WORDS, "weight", "net ")):
             # "Fuel Dispensed (L)": a unit in parentheses ends a header, so even a bare "L" is the unit here,
             # but only for a header that also names a quantity ("Tank Capacity (L)" is not one). A bare "L"
             # in free text stays ambiguous: find_unit skips it.
@@ -4472,6 +4520,8 @@ class StationaryCombustionExtractor:
             score += 2 + (1 if fuel_units.dimension_of(unit) == fuel_units.ENERGY else 0)
             if self._canonical_unit(text) is not None:
                 score += 1  # the whole header is a unit, e.g. "Dth", "Gallons"
+        if bare in _NET_WEIGHT_HEADERS:
+            score += 1
         if "difference" in text:
             score = min(score, 1)
         return score
@@ -4877,7 +4927,9 @@ class StationaryCombustionExtractor:
                                and _SPACE_GROUPED_RE.fullmatch(qty_cell.text) is None)))
             no_quantity = False
             passed_further = False
-            if not self.SKIP_QUANTITYLESS_DATED_ROWS and (qty_cell is None or number is None or broken):
+            if "count_only" in columns and number is not None:
+                number, qty_cells, no_quantity = (0.0, ""), [], True
+            elif not self.SKIP_QUANTITYLESS_DATED_ROWS and (qty_cell is None or number is None or broken):
                 no_quantity = self._is_row_without_quantity(rows, position, row, assigned, header_cells, columns,
                                                             document_year, shape)
                 if not no_quantity and self._reads_on and "tou_sum" not in columns:
@@ -4964,7 +5016,7 @@ class StationaryCombustionExtractor:
             self._row_dates(record, row, assigned, columns, header_row, document_year)
             if not quarter_between:
                 shape.unseen.append(assigned)  # a quarter's row is no pattern for the months
-            if no_quantity:
+            if no_quantity and "count_only" not in columns:
                 passed_blank = passed_blank or not passed_further
                 blank.append(record)
                 continue
@@ -6290,6 +6342,9 @@ class StationaryCombustionExtractor:
                 if cell not in located.cells and self._canonical_unit(cell.text):
                     unit_raw, unit_located = cell.text, Located(cell.text, [cell], located.row, CONF_NEXT_CELL)
                     break
+        if (unit_raw is None and located.label_cell is not None and not located.raw.split(number[1], 1)[-1].strip()
+                and re.search(r"\b(?:net tons|tons delivered)\b", _norm(located.label_cell.text))):
+            unit_raw = "tons"
         quantity = Located(number[1], located.cells, located.row, located.confidence, located.label_cell,
                            context=located.row.text if located.row else located.raw)
         glued = (not _DOC_NET_WORDING.get() and number[0] > 0 and located.label_cell is not None
@@ -6675,6 +6730,8 @@ class StationaryCombustionExtractor:
             record.unit_note = "not_fit"  # a note's unit that cannot be this fuel's: no unit is taken
             unit_text = None
             unit_loc = None
+        if unit_text and self._ton_may_be_metric(unit_text, rows or ()):
+            unit_text, unit_loc = None, None  # a bare "ton" on a document that speaks of metric tons: a person says which
         if (number is not None or record.no_quantity) and unit_text:
             try:
                 normalized = fuel_units.normalize_quantity(number[0] if number else 0, unit_text)
@@ -6683,6 +6740,17 @@ class StationaryCombustionExtractor:
         values["activity_quantity"] = (record.quantity, number, normalized)
         values["activity_unit"] = (unit_loc, unit_text, normalized)
         return values
+
+    def _ton_may_be_metric(self, unit_text: str, rows: Sequence[Row]) -> bool:
+        """Whether a unit read as short tons only by a bare "ton" could be the metric tons the document speaks of."""
+
+        low = _norm(unit_text)
+        if "short" in low or self._find_unit(low) not in (None, "short_ton"):
+            return False
+        if (self._canonical_unit(low) or "short_ton") != "short_ton" or not re.search(r"\bton(?:s)?\b", low):
+            return False
+        return any(re.search(r"\bmetric\b|\btonnes?\b|\(mt\)", t) and not re.search(r"co2|emission", t)
+                   for r in rows if not r.hidden for c in r.cells for t in [_norm(c.text)])
 
     @staticmethod
     def _date_value(located: Located | None, *, first: bool, inherited: bool) -> tuple[Located, str] | None:
