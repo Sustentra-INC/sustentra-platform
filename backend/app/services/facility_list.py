@@ -114,6 +114,13 @@ def _one_site(one: str, other: str) -> bool:
     return not (a.street and b.street) and bool(a.city) and a.city == b.city and (not a.state or not b.state or a.state == b.state)
 
 
+def _contradicts(facility: Mapping[str, Any], region: str) -> bool:
+    """Whether a facility has another grid region than the one a document states."""
+
+    own = facility.get("gridRegion")
+    return bool(region and own and (_subregion(own) or own) != region)
+
+
 def _add_suggestions(merged: dict[str, dict[str, Any]], rows: Sequence[Mapping[str, Any]]) -> tuple[int, list[dict[str, Any]]]:
     """Add what the rows that only suggest bring: a facility nobody else lists, and for one somebody does, the fields that
     are empty there (``fill``). They never change a value, a source or who is excluded, and an earlier year's row gives no
@@ -124,6 +131,8 @@ def _add_suggestions(merged: dict[str, dict[str, Any]], rows: Sequence[Mapping[s
          **({"jv": None, "region": ""} if r.get("earlier") else {})} for r in rows])
     listed = list(merged)
     for key, row in found.items():
+        if "jv_source" in row:  # of the rows put together, the one with the share is the one named
+            row = {**row, "source": row["jv_source"]}
         same = [k for k in listed if key_of(merged[k]["name"]) == key_of(row["name"])
                 and _one_site(merged[k]["address"], row["address"])]
         if not same:
@@ -142,7 +151,7 @@ def _add_suggestions(merged: dict[str, dict[str, Any]], rows: Sequence[Mapping[s
             if value not in (None, "", []) and kept.get(field) in (None, "", []) and field not in fill:
                 fill[field] = value
                 if field == "jv":
-                    fill["source"] = row["source"]
+                    fill["source"], fill["region"] = row["source"], _region_of(row)
     return repeated, unclear
 
 
@@ -337,6 +346,7 @@ def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]
         same = [s for s in same if place_of(s["address"]) == place_of(row["address"])] or same
         if not same:
             sites.append({**row, "accounts": list(row["accounts"]), "meters": list(row["meters"]),
+                          **({"jv_source": row["source"]} if row["jv"] is not None else {}),
                           "region_from": {row["source"].get("document_id")} if row.get("region") else set()})
             continue
         gap = row.get("record") and same[0]["address"] and not row["address"] and (
@@ -354,7 +364,8 @@ def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]
         if row["at"] < kept["at"]:
             kept.update({k: row[k] for k in ("at", "name", "source")})
         kept["reason"] = kept["reason"] or row["reason"]
-        kept["jv"] = kept["jv"] if kept["jv"] is not None else row["jv"]
+        if kept["jv"] is None and row["jv"] is not None:
+            kept["jv"], kept["jv_source"] = row["jv"], row["source"]
         if row.get("region"):
             kept["region_from"].add(row["source"].get("document_id"))
             kept["region_differs"] = kept.get("region_differs") or bool(kept.get("region")) and _subregion(kept["region"]) != _subregion(row["region"])
@@ -433,6 +444,14 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     more, not_clear = _add_suggestions(merged, [r for r in aside if not r.get("unread")])
     repeated += more
     unread += [*(r for r in aside if r.get("unread")), *not_clear]
+    # A report is not named beside a region of the reviewer's that it contradicts; naming one the reviewer added is then
+    # nothing new.
+    against = {key: f for key, row in merged.items() if row.get("suggested") for f in existing
+               if _contradicts(f, _region_of(row))
+               and any(_may_be(key, list_key(name, _address_of(f))) for name in _names(f))}
+    for key, facility in against.items():
+        if facility.get("added"):
+            del merged[key]
     # What the documents say (never ids or reviewer values): a new signature means the list is suggested again.
     # A grid region is not part of it: a list already accepted stays accepted with what it was accepted with.
     says = sorted([k, r["address"], sorted(r["accounts"]), sorted(r["meters"]), r["jv"], r["excluded"]]
@@ -474,12 +493,13 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
             if numbers and not (suggested and entry.get(stored)):
                 entry[stored] = numbers[:ids.MAX_PER_FACILITY]
         shared = any(old.get(k) not in (None, "") for k in ("jointVenturePct", "controlShare", "sharePct"))
-        if row["jv"] is None and (filled := fill.get("jv")) is not None and math.isfinite(filled):
+        if row["jv"] is None and (filled := fill.get("jv")) is not None and math.isfinite(filled) and not _contradicts(
+                old, fill.get("region", "")):
             if not shared:
                 entry["jointVenturePct"] = filled
             if entry.get("jointVenturePct") == filled:
                 entry["source"] = fill["source"]
-        if row["jv"] is not None and math.isfinite(row["jv"]) and not (suggested and shared):
+        if row["jv"] is not None and math.isfinite(row["jv"]) and not (suggested and (shared or key in against)):
             chosen = old.get("controlShare")
             if isinstance(chosen, dict) and chosen.get("pct") not in (None, 0, 100) and chosen["pct"] == old.get("jointVenturePct"):
                 entry["controlShare"] = {**chosen, "pct": row["jv"]}  # it was the joint venture's %, which the document changes
@@ -487,6 +507,8 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         # the reviewer's own stands; a document's only where that document is the one shown
         if not entry.get("gridRegion") and (region := _region_of(row)) and entry["source"].get("document_id") in row["region_from"]:
             entry["gridRegion"] = region
+        if key in against:
+            del entry["source"]
         facilities.append(entry)
     if facilities:  # with none from the documents there is no list to suggest, and the reviewer's stands
         used = {id(f) for f in matched.values()}

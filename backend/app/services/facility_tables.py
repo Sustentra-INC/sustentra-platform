@@ -1122,26 +1122,24 @@ def _table_header(cells: Sequence[str]) -> dict[int, tuple[str, str]] | None:
     return columns
 
 
-def _document_tables(parser_output: Mapping[str, Any]) -> list[tuple[int | None, list[list[str]], list[str]]]:
-    """``(page, rows, the two lines above it)`` of each facility table of a parsed Word document (a table row is one tab-separated line) or PDF
+def _document_tables(parser_output: Mapping[str, Any]) -> list[tuple[int | None, list[list[str]]]]:
+    """``(page, rows)`` of each facility table of a parsed Word document (a table row is one tab-separated line) or PDF
     (cells are pieces of text placed under the header's). Each row is its cells by column, header first."""
 
     blocks = [b for b in parser_output.get("text_blocks") or [] if isinstance(b, Mapping)]
-    found: list[tuple[int | None, list[list[str]], list[str]]] = []
+    found: list[tuple[int | None, list[list[str]]]] = []
     if not any(isinstance(b.get("bounding_box"), Mapping) for b in blocks):
         table: list[list[str]] | None = None
-        prose: list[str] = []
         for block in blocks:
             for line in str(block.get("text") or "").split("\n"):
                 cells = [" ".join(c.split()) for c in line.split("\t")]
                 if len(cells) > 1 and _table_header(cells):
                     table = [cells]
-                    found.append((None, table, prose[-2:]))
+                    found.append((None, table))
                 elif table is not None and 1 < len(cells) <= len(table[0]):
                     table.append(cells)
                 else:
                     table = None
-                    prose += [line] if line.strip() else []
         return found
     pages: dict[int, list[Mapping[str, Any]]] = {}
     for block in blocks:
@@ -1156,7 +1154,6 @@ def _document_tables(parser_output: Mapping[str, Any]) -> list[tuple[int | None,
             if columns is None:
                 continue
             table = [[p[0] for p in header]]
-            above = [" ".join(p[0] for p in row) for row in rows[max(0, at - 3):at - 1]]
             name = next(i for i, (kind, _) in columns.items() if kind == "name")
             bottom = header[0][4]
             while at < len(rows):
@@ -1176,7 +1173,7 @@ def _document_tables(parser_output: Mapping[str, Any]) -> list[tuple[int | None,
                     break
                 bottom = row[0][4]
                 at += 1
-            found.append((page, table, above))
+            found.append((page, table))
     return found
 
 
@@ -1190,16 +1187,43 @@ _BASE_YEAR = re.compile(r"\bbase(?:line)?[ _-]?year\b(?![ _-]*(?:report|inventor
 _FACTOR_SET = re.compile(r"factors?\b|egrid|green-?e\b|\b(?:epa|hub|defra|desnz|gwps?|ipcc)\b")
 
 
+# When a document was written or saved is not the year of its list ("Prepared March 2024", "Last updated 12/15/2024",
+# "Facilities 2024-12-31.xlsx"), and neither is a street number. The date a period ends on is.
+_FULL_DATE = r"(?<!\d)(?:(?:19|20)\d\d-\d\d-\d\d|\d{1,2}[/.-]\d{1,2}[/.-](?:(?:19|20)\d\d|\d\d))(?!\d)"
+_WRITTEN_ON = re.compile(
+    r"\b(?:prepared|updated|revised|printed|issued|generated|exported|created|saved|modified|reviewed|approved|compiled|dated?|"
+    r"version)\b(?:(?!\b(?:for|inventory|year|period|ended|ending)\b|\d{4}).){0,40}?"
+    rf"(?:{_FULL_DATE}|(?:\d{{1,2}} )?(?:\b(?:{_MONTH})\.? (?:\d{{1,2}}(?:st|nd|rd|th)?,? )?)?(?<!\d)(?:19|20)\d\d(?!\d))", re.I)
+_DATE_ALONE = re.compile(
+    rf"(?<!ended )(?<!ending )(?<!through )(?<!period )(?<!from )(?<! to )(?<!as of ){_FULL_DATE}", re.I)
+_STREET_NUMBER = re.compile(
+    r"\b(?:19|20)\d\d(?= +(?:[A-Z0-9][\w.']* +){1,3}(?i:street|st|avenue|ave|road|rd|boulevard|blvd|way|drive|dr|lane|ln|"
+    r"parkway|pkwy|highway|hwy|court|ct|place|pl)\b)")
+
+
+def _said(lines: Iterable[str]) -> list[str]:
+    """The lines that can say which year a list is of, without their dates of writing and their street numbers."""
+
+    return [_STREET_NUMBER.sub(" ", _DATE_ALONE.sub(" ", _WRITTEN_ON.sub(" ", line.replace("_", " "))))
+            for line in lines if not _FACTOR_SET.search(key_of(line))]
+
+
+def _speaks_of_another_year(lines: Iterable[str], inventory: Inventory) -> bool:
+    """Whether any of these gives a year before the inventory's, or another reporting year."""
+
+    return bool(inventory.years) and any(
+        _of_another_year(line, inventory) or any(year < inventory.years[0] for year in _years_in(line)) for line in _said(lines))
+
+
 def _gives_current(lines: Iterable[str], inventory: Inventory) -> bool:
-    return any(_years_in(line) & set(inventory.years) for line in lines if not _FACTOR_SET.search(key_of(line)))
+    return any(_years_in(line) & set(inventory.years) for line in _said(lines))
 
 
 def _of_earlier(lines: Iterable[str], inventory: Inventory) -> bool:
     """Whether these give a year before the inventory's, or another reporting year, and none of its years."""
 
-    said = [line for line in lines if not _FACTOR_SET.search(key_of(line))]
-    return bool(inventory.years) and not _gives_current(said, inventory) and any(
-        _of_another_year(line, inventory) or any(year < inventory.years[0] for year in _years_in(line)) for line in said)
+    said = list(lines)
+    return not _gives_current(said, inventory) and _speaks_of_another_year(said, inventory)
 
 
 def _titles(lines: Iterable[str]) -> list[str]:
@@ -1228,18 +1252,16 @@ def earlier_workbook(grid: Grid, file_name: str | None, inventory: Inventory) ->
 def from_document(parser_output: Mapping[str, Any], document_id: str, file_name: str | None,
                   inventory: Inventory = Inventory(), is_list: bool = False) -> list[dict[str, Any]]:
     """The facilities of the facility tables written in a Word document or a PDF, read as a workbook's sheet is. Each row
-    says it is a ``report``'s, and whether the document is of an ``earlier`` year: ``facility_list`` takes such a row as a
-    suggestion only."""
+    says it is a ``report``'s: ``facility_list`` takes such a row as a suggestion only. A document that speaks of another
+    year anywhere, in a table cell or its file name too, gives nothing."""
 
+    lines = [file_name or "", *(line for block in parser_output.get("text_blocks") or [] if isinstance(block, Mapping)
+                                for line in str(block.get("text") or "").split("\n"))]
+    if _speaks_of_another_year(_titles(lines), inventory):
+        return []
     tables = _document_tables(parser_output)
-    first = next((line for block in parser_output.get("text_blocks") or [] if isinstance(block, Mapping)
-                  for line in str(block.get("text") or "").split("\n") if line.strip()), "")
-    # the document's title and what heads each table; else the file's name
-    titles = _titles([first, *(line for _, _, above in tables for line in above)])
-    earlier = _of_earlier(titles, inventory) or (
-        _of_earlier([file_name or ""], inventory) and not _gives_current(titles, inventory))
     out: list[dict[str, Any]] = []
-    for page, rows, _ in tables:
+    for page, rows in tables:
         grid = Grid(document_id=document_id)
         for number, cells in enumerate(rows, start=1):
             for column, text in enumerate(cells, start=1):
@@ -1249,5 +1271,5 @@ def from_document(parser_output: Mapping[str, Any], document_id: str, file_name:
             entry["source"].pop("source_reference", None)
             if page is not None and not entry.get("unread"):
                 entry["source"]["source_reference"] = {"page_number": page}
-            out.append({**entry, "report": True, "earlier": earlier})
+            out.append({**entry, "report": True})
     return out

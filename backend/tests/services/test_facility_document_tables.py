@@ -133,7 +133,7 @@ def _current() -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize("suffix", [".docx", ".pdf"])
-@pytest.mark.parametrize("before, earlier", [
+@pytest.mark.parametrize("before, another", [
     ((EARLIER, "2. Facilities"), True),  # the title
     (("2. Facilities", "Table 3: sites in the 2023 inventory"), True),  # a caption
     (("Base Year Report 2023",), True),  # the document's own heading
@@ -143,9 +143,13 @@ def _current() -> list[dict[str, Any]]:
     (("Methodology", "Emissions are compared with a 2019 base year."), False),
     (("Facilities", "EPA Hub 2023 factors were used."), False),
 ])
-def test_the_table_of_a_report_only_suggests_facilities(tmp_path: Path, suffix: str, before: tuple[str, ...], earlier: bool) -> None:
+def test_the_table_of_a_report_only_suggests_facilities(
+        tmp_path: Path, suffix: str, before: tuple[str, ...], another: bool) -> None:
     rows = facility_tables.from_document(_report(tmp_path / f"plan{suffix}", before), "r1", f"plan{suffix}", INVENTORY)
-    assert [(r["report"], r["earlier"]) for r in rows] == [(True, earlier)] * 3
+    if another:  # a report that speaks of another year suggests nothing
+        assert rows == []
+        return
+    assert [r["report"] for r in rows] == [True] * 3
     # with no other list, nobody already listed is taken off it and nobody is named excluded
     alone = facility_list.suggest([], rows, TYPED)
     assert {f["name"] for f in alone["facilities"]} == {"Larch Works", "Maple Depot", "Alder Shop", "Old Mill"}
@@ -174,31 +178,72 @@ OWNED = [["Facility", "Ownership %", "Status"], ["Larch Works", "60%", "In scope
 SAYS_40 = [["Facility", "Address", "Ownership %", "Status"], ["Larch Works", "12 Quarry Rd, Dayton, OH 45402", "40%", "In scope"]]
 
 
-@pytest.mark.parametrize("title", ["Facilities", EARLIER])
-def test_a_report_never_replaces_a_share_and_the_source_is_where_the_value_came_from(title: str) -> None:
+def test_a_report_never_replaces_a_share_and_the_source_is_where_the_value_came_from() -> None:
     book = _sheet(OWNED)
     person = [{"facilityId": "F1", "name": "Larch Works", "jointVenturePct": 60.0,
                "controlShare": {"approach": "Financial Control", "pct": 60}}]
-    plain, found = facility_list.suggest([], book, person), facility_list.suggest([], [*_written(SAYS_40, title=title), *book], person)
+    plain, found = facility_list.suggest([], book, person), facility_list.suggest([], [*_written(SAYS_40), *book], person)
     larch = next(f for f in found["facilities"] if f["name"] == "Larch Works")
     assert (larch["jointVenturePct"], larch["controlShare"]["pct"], larch["source"]["file_name"]) == (60.0, 60, "Tamarack_GHG_2025.xlsx")
     assert found["signature"] == plain["signature"] and len(found["facilities"]) == 2
     # the reviewer's own share, where no document gives one
-    alone = facility_list.suggest([], _written(SAYS_40, title=title), person)["facilities"]
+    alone = facility_list.suggest([], _written(SAYS_40), person)["facilities"]
     assert [(f["jointVenturePct"], f["controlShare"]["pct"]) for f in alone] == [(60.0, 60)]
 
 
-def test_a_report_fills_a_share_nobody_gives_unless_it_is_of_an_earlier_year() -> None:
+def test_a_report_fills_a_share_nobody_gives_unless_it_speaks_of_another_year() -> None:
     book = _sheet([["Facility", "Status"], ["Larch Works", "In scope"]])
     [filled] = facility_list.suggest([], [*_written(SAYS_40), *book])["facilities"]
     assert (filled["jointVenturePct"], filled["source"]["file_name"]) == (40.0, "plan.docx")
+    noted = [[*SAYS_40[0], "Notes"], [*SAYS_40[1], "2023 inventory"]]
     for name, title, rows in (("BaseYear23.pdf", "Facilities", SAYS_40), ("plan.docx", "Facilities, FY23 inventory", SAYS_40),
-                              ):
-        [kept] = facility_list.suggest([], [*_written(rows, name, title), *book])["facilities"]
-        assert "jointVenturePct" not in kept, (name, title)
-    # a year inside the table is not the document's
-    [filled] = facility_list.suggest([], [*_written([[*SAYS_40[0], "Notes"], [*SAYS_40[1], "2023 inventory"]]), *book])["facilities"]
-    assert filled["jointVenturePct"] == 40.0
+                              ("plan.docx", "Facilities", noted), ("plan.docx", "Figures for 2025, compared with 2023", SAYS_40),
+                              ("plan.docx", "Reporting year 2026", SAYS_40)):
+        assert _written(rows, name, title) == [], (name, title, rows)
+
+
+@pytest.mark.parametrize("name, title, address", [
+    ("plan.docx", "Prepared March 2024", "12 Quarry Rd, Dayton, OH 45402"),
+    ("plan.docx", "Last updated 12/15/2024", "12 Quarry Rd, Dayton, OH 45402"),
+    ("plan.docx", "Prepared by Ana Ruiz on March 3, 2024", "12 Quarry Rd, Dayton, OH 45402"),
+    ("Facilities 2024-12-31.docx", "Facilities", "12 Quarry Rd, Dayton, OH 45402"),
+    ("plan.docx", "Facilities", "2000 Market St, Dayton, OH 45402"),  # a street number is not a year
+])
+def test_a_date_of_the_document_is_not_the_year_of_its_list(name: str, title: str, address: str) -> None:
+    assert len(_written([SAYS_40[0], ["Larch Works", address, "40%", "In scope"]], name, title)) == 1
+    grid = Grid()
+    for r, row in enumerate(([title], ["Facility", "Address"], ["Larch Works", address]), start=1):
+        for c, text in enumerate(row, start=1):
+            grid.add("Facilities", r, c, text)
+    assert facility_tables.earlier_workbook(grid, name.replace(".docx", ".xlsx"), INVENTORY) is False
+
+
+def test_a_share_is_shown_beside_the_document_that_states_it() -> None:
+    old = [{**row, "earlier": True} for row in _sheet(OWNED, "BaseYear23.xlsx", "b1")]
+    found = facility_list.suggest([], [*old, *_written(SAYS_40)])["facilities"]
+    larch = next(f for f in found if f["name"] == "Larch Works")
+    assert (larch["jointVenturePct"], larch["source"]["file_name"]) == (40.0, "plan.docx")
+
+
+def test_a_report_is_not_named_beside_a_region_of_the_reviewers_that_it_contradicts() -> None:
+    book = _sheet([["Facility", "Address"], ["Maple Depot", "40 Mill St, Fresno, CA 93721"]])
+    added = {"facilityId": "R1", "name": "Larch Works", "address": K, "gridRegion": "NWPP", "added": True}
+    report = _written([["Facility", "Address", "Grid region", "Ownership %"], ["Larch Works", K, "CAMX", "40%"]])
+    plain, found = facility_list.suggest([], book, [added]), facility_list.suggest([], [*report, *book], [added])
+    assert found["signature"] == plain["signature"] and found["facilities"] == plain["facilities"]
+    # one accepted before from a report, whose region the reviewer changed since: still listed, beside no document
+    accepted = {**added, "added": False}
+    before, after = facility_list.suggest([], report), facility_list.suggest([], report, [accepted])
+    [kept] = after["facilities"]
+    assert after["signature"] == before["signature"] and "source" not in kept and "jointVenturePct" not in kept
+    assert kept["gridRegion"] == "NWPP"
+    # beside a workbook that lists it, its share is not taken from a report that contradicts the region
+    listing = _sheet([["Facility", "Address"], ["Larch Works", K]])
+    [mine] = facility_list.suggest([], [*report, *listing], [accepted])["facilities"]
+    assert mine["source"]["file_name"] == "Tamarack_GHG_2025.xlsx" and "jointVenturePct" not in mine
+    # one that agrees is named
+    [agrees] = facility_list.suggest([], report, [{**accepted, "gridRegion": "CAMX"}])["facilities"]
+    assert agrees["source"]["file_name"] == "plan.docx"
 
 
 def test_an_unreadable_row_of_a_report_switches_off_no_exclusion() -> None:
@@ -250,8 +295,7 @@ def test_a_region_is_filled_only_beside_the_document_that_states_it() -> None:
     assert "gridRegion" not in listed and listed["source"]["file_name"] == "Tamarack_GHG_2025.xlsx"
     [only] = facility_list.suggest([], _written(REGION))["facilities"]
     assert (only["gridRegion"], only["source"]["file_name"]) == ("CAMX", "plan.docx")
-    [old] = facility_list.suggest([], _written(REGION, "BaseYear23.docx"))["facilities"]
-    assert "gridRegion" not in old
+    assert _written(REGION, "BaseYear23.docx") == []
     # nor from a second workbook, and a share is not moved beside a region another document states
     second = _sheet(REGION, "Second.xlsx", "w2")
     first, other = facility_list.suggest([], [*book, *second])["facilities"][0], facility_list.suggest([], [*second, *book])["facilities"][0]
