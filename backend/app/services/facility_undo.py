@@ -127,6 +127,12 @@ def restore(settings: Mapping[str, Any], changed: Mapping[str, Any] | None) -> d
                                                 "removed": list(accepted.get("removed") or [])}
             elif draft is not None:
                 _put(out, facility_list.DRAFT_KEY, draft["before"])
+    elif list_entry is not None:  # removals saved since keep the record: the sites it left out still go back
+        now, after = facility_list.accepted_of(out), list_entry["after"].get("value") or {}
+        if now is not None and now.get("excluded") == after.get("excluded"):
+            before = (list_entry["before"].get("value") or {}).get("excluded")
+            kept = {k: v for k, v in now.items() if k != "excluded"}
+            out[facility_list.ACCEPTED_KEY] = {**kept, **({"excluded": before} if before else {})}
     for field, entries in (changed.get("inputs") or {}).items():
         values = _inputs(out, field)
         found = dict(values)

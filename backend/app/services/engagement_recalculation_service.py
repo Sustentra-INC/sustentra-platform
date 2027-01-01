@@ -67,7 +67,7 @@ from backend.app.services.company_column import company_side
 from backend.app.services.methodology_gwp import GwpChoice, no_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
-from backend.app.services import facility_choices
+from backend.app.services import facility_choices, facility_list
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
 from backend.app.services.calculation_lines import GROUP_ID, LINE_KEY, facility_anchor_id
 from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported: callers import them here
@@ -89,6 +89,7 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     resolve_fuel_name,
     FACILITY_LINES_DISAGREE,
     NAME_FIELDS,
+    EXCLUDED_SITE,
     place_on_facility,
     resolve_setup_facility,
     set_aside_reason,
@@ -592,7 +593,9 @@ def facility_labels(facilities: list[dict[str, Any]]) -> dict[str, str]:
 
 def setup_facilities(settings: dict[str, Any] | None) -> list[dict[str, Any]]:
     raw = (settings or {}).get("facilities") or []
-    return [f for f in raw if isinstance(f, dict) and f.get("name")]
+    # the mark of a site left out is the recalculation's own: never taken from what is stored
+    return [{k: v for k, v in f.items() if k != EXCLUDED_SITE} if EXCLUDED_SITE in f else f
+            for f in raw if isinstance(f, dict) and f.get("name")]
 
 
 # =========================================================================================
@@ -736,6 +739,7 @@ class EngagementRecalculationService:
         self._ledger = Ledger()
         # Claude's facility suggestions by document, read with the records (a suggestion is not a placement).
         self._suggested_facilities: dict[str, dict[str, Any]] = {}
+        self._left_out_ids: set[str] = set()  # the facility ids of the sites the accepted list left out
 
     @property
     def reference(self) -> EmissionFactorReference:
@@ -967,10 +971,19 @@ class EngagementRecalculationService:
             self.reviewed_records(engagement_id, can_see, reads, placing), decisions)
         if not gwp_choice["supported"]:
             placed = []  # blocked: no number is calculated on a set or horizon the data does not hold
-        self._facilities = setup_facilities(engagement.get("settings"))
-        self._labels = facility_labels(self._facilities)
-        inputs.grid_regions = facility_choices.by_label(inputs.grid_regions, self._facilities, self._labels)
-        inputs.steam_heat_content = facility_choices.by_label(inputs.steam_heat_content, self._facilities, self._labels)
+        listed = setup_facilities(engagement.get("settings"))
+        self._labels = facility_labels(listed)
+        inputs.grid_regions = facility_choices.by_label(inputs.grid_regions, listed, self._labels)
+        inputs.steam_heat_content = facility_choices.by_label(inputs.steam_heat_content, listed, self._labels)
+        # The sites the accepted facility list left out stand beside it for placement only: their bills count at 0%.
+        left_out_sites = facility_list.excluded_sites(engagement.get("settings"))
+        self._facilities = [*listed, *left_out_sites]
+        self._left_out_ids = {facility_anchor_id(f) for f in left_out_sites}
+        for site in left_out_sites:  # a label of its own, never one a listed facility's figures are added up under
+            label = site["name"]
+            if label in self._labels.values():
+                label = with_address(label, site["address"]) if site["address"] else f"{label} (2)"
+            self._labels[facility_anchor_id(site)] = label
         self._company = engagement.get("client_name")
         self._decisions = decisions
         self._ledger = Ledger()
@@ -1138,6 +1151,8 @@ class EngagementRecalculationService:
                 # reported outside Scope 1, never counted
                 reasons[record_key_of(r)] = "montreal_gas" if gas.montreal else "outside_seven_gas"
         for r in placed:
+            if self._left_out(r):  # a site left out has no missing month, and its bills repeat nothing that counts
+                continue
             e = self._evidence_record(r)
             if e is None:
                 continue
@@ -2054,6 +2069,9 @@ class EngagementRecalculationService:
         names = {facility_anchor_id(f): f.get("name") for f in self._facilities}
         for part in contributions:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, part) if filing is not None else None
+            if self._left_out(part.record) and (line is None or cl.spans_facilities(line)
+                                                or line.facility_id in self._left_out_ids):
+                continue
             if line is not None and line.anchor_kind != "facility":
                 return False  # counted on a vehicle group's line, in full, whatever facility the record names
             anchor = line.anchor_id if line is not None else None
@@ -2701,6 +2719,9 @@ class EngagementRecalculationService:
         for c in contribs:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
             setup = self._setup_facility(c.record)
+            if self._left_out(c.record) and (line is None or cl.spans_facilities(line)
+                                             or line.facility_id in self._left_out_ids):
+                continue
             if line is None or not cl.spans_facilities(line) or setup is None:
                 return False
             share = consolidation_basis.resolve(inputs.consolidation_basis, setup["name"], cl.facility_anchor_id(setup))
@@ -3274,6 +3295,11 @@ class EngagementRecalculationService:
                 one = replace(one, corrected=cl.dates_within((one.start, one.end), corrected))
             out.append(replace(one, **changed))
         return out
+
+    def _left_out(self, record: ReviewedRecord) -> bool:
+        """Whether the bill is at a site the accepted facility list left out."""
+
+        return bool(self._left_out_ids) and bool((self._setup_facility(record) or {}).get(EXCLUDED_SITE))
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""

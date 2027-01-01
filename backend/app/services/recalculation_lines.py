@@ -58,7 +58,7 @@ from backend.app.services.calc_trace.panel_shape import share_adjusted
 from backend.app.services.calc_trace import parts
 from backend.app.services.calc_trace.two_parts import WorkingPart
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
-from backend.app.services.reviewed_evidence import ReviewedRecord, place_on_facility, to_date
+from backend.app.services.reviewed_evidence import EXCLUDED_SITE, ReviewedRecord, place_on_facility, to_date
 
 if TYPE_CHECKING:
     from backend.app.services.engagement_recalculation_service import RecalculationInputs
@@ -2270,6 +2270,8 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     built = Built()
     def share_of_facility(anchor_id: str) -> basis.Share:
+        if builder.setup_facilities.get(anchor_id, {}).get(EXCLUDED_SITE):
+            return basis.left_out()
         return basis.resolve(inputs.consolidation_basis, facility_names.get(anchor_id), anchor_id)
 
     unmapped_seen: set[tuple[str, str]] = set()
@@ -2285,6 +2287,11 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                 builder.bill_shares[id(c.record)] = resolved.pct
             bucket.share_source = line_shares.line_source(inputs.consolidation_basis)
             bucket.excluded = bool(found_shares) and all(r.excluded for _, r in found_shares)
+            left = [r for c, r in found_shares
+                    if (getattr(placements.get(id(c.record)), "facility", None) or {}).get(EXCLUDED_SITE)]
+            # the source says why the line is below 100% when only the sites left out make it so
+            if left and (len(left) == len(found_shares) or not inputs.consolidation_basis):
+                bucket.share_source = left[0].source
             bucket.unmapped = bool(found_shares) and all(r.unmapped for _, r in found_shares)
             control = (inputs.consolidation_basis or {}).get("approach") in basis.CONTROL
             loose = [c.record.label for c, _ in found_shares

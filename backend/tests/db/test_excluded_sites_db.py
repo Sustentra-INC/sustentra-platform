@@ -1,0 +1,128 @@
+"""The sites the company lists as out of scope are kept with the accepted facility list, through the API (Postgres
+RLS): written by the Accept only, replaced by the next one, given back by its undo. The documents are fakes."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from backend.app.api import methodology_review as api
+from backend.app.services import facility_tables
+from backend.tests.db.test_client_portal import engagement_with_contacts, invited_client, req
+from backend.tests.db.test_engagements import BASE, _admin, call, create, pytestmark, seeded  # noqa: F401
+from backend.tests.db.test_facility_list_db import chosen_of, listed, listing, send
+from backend.tests.db.test_facility_shares_db import approach
+from backend.tests.db.test_methodology_box_undo_db import accept_boundary_box, undo
+
+RENO = facility_tables.row_of("Reno Depot", {"document_id": "d1", "file_name": "Facility list.xlsx", "quote": "Reno Depot"},
+                              excluded=True, reason="sold 2024")
+SPARKS = facility_tables.row_of("Sparks Yard", {"document_id": "d1", "file_name": "Facility list.xlsx", "quote": "Sparks Yard"},
+                                excluded=True, reason="closed")
+
+
+@pytest.fixture
+def rows(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The company's workbook rows; change the list to stand for another document."""
+
+    found = [RENO]
+    doc = SimpleNamespace(document_id="d1", document={"file_name": "Facility list.pdf"},
+                          canonical_type_id="CT-GHG-FACSRCLIST", slots=[],
+                          records=[listed("Kent Cannery"), listed("Kent Plant")])
+
+    async def loaded(db: Any, engagement: Any, user: Any) -> Any:
+        return SimpleNamespace(docs=[doc])
+
+    monkeypatch.setattr(api, "_loaded", loaded)
+    monkeypatch.setattr(api, "_workbook_rows", lambda document, inventory, is_list, ghg_workbook=False: list(found))
+    return found
+
+
+def settings_of(eid: str) -> dict[str, Any]:
+    return call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]
+
+
+def left_out(eid: str) -> list[str]:
+    return [s["name"] for s in (settings_of(eid).get("facilityList") or {}).get("excluded") or []]
+
+
+def accept_list(eid: str) -> None:
+    done = send(eid, *chosen_of(eid))
+    assert done.status_code == 200, done.text
+
+
+def fresh() -> str:
+    eid = create(settings={})["id"]
+    approach(eid, "Operational Control")
+    return eid
+
+
+def test_the_accept_keeps_them_and_a_newer_document_replaces_them(rows: list[Any]) -> None:
+    eid = fresh()
+    assert left_out(eid) == []  # nothing before the Accept
+    accept_list(eid)
+    assert left_out(eid) == ["Reno Depot"]
+    rows[:] = [SPARKS]
+    assert listing(eid)["state"] == "pending" and left_out(eid) == ["Reno Depot"]  # until it is accepted
+    accept_list(eid)
+    assert left_out(eid) == ["Sparks Yard"]
+    rows[:] = []
+    accept_list(eid)
+    assert "excluded" not in settings_of(eid)["facilityList"]
+
+
+def test_a_list_accepted_without_them_gains_them_by_accepting_again(rows: list[Any]) -> None:
+    eid = fresh()
+    accept_list(eid)
+    asyncio.run(_admin("UPDATE engagements SET settings = settings #- '{facilityList,excluded}' "
+                       f"WHERE id = '{eid}'::uuid"))  # as one accepted before this
+    assert left_out(eid) == [] and listing(eid)["state"] == "accepted"
+    accept_list(eid)
+    assert left_out(eid) == ["Reno Depot"]
+
+
+def test_undo_of_the_boxs_accept_takes_them_back(rows: list[Any]) -> None:
+    eid = fresh()
+    accept_boundary_box(eid)
+    assert left_out(eid) == ["Reno Depot"]
+    assert undo(eid, "boundary").status_code == 200
+    assert left_out(eid) == [] and listing(eid)["state"] == "pending"
+
+
+def facility_list_body(eid: str) -> Any:
+    signature, chosen = chosen_of(eid)
+    return {"signature": signature, "facilities": chosen}
+
+
+def test_no_settings_save_writes_them(rows: list[Any]) -> None:
+    forged = {"signature": "s", "removed": [], "excluded": [{"name": "Kent Cannery"}]}
+    eid = create(settings={"facilityList": forged})["id"]
+    assert "facilityList" not in settings_of(eid)
+    approach(eid, "Operational Control")
+    accept_list(eid)
+    stored = settings_of(eid)["facilityList"]
+    current = call("GET", f"{BASE}/{eid}", "a_member").json()
+    for token in ("a_member", "a_admin"):
+        call("PATCH", f"{BASE}/{eid}", token, {"settings": {**current["settings"], "facilityList": forged},
+                                              "facilities_rev": current["facilities_rev"]})
+        assert settings_of(eid)["facilityList"] == stored
+    other = call("PATCH", f"{BASE}/{eid}", "b_member", {"settings": {"facilityList": forged}})
+    assert other.status_code == 404
+    assert call("POST", f"{BASE}/{eid}/methodology-review/facility-shares/accept", "b_member",
+                facility_list_body(eid)).status_code == 404
+    assert settings_of(eid)["facilityList"] == stored
+
+
+def test_a_client_writes_nothing(rows: list[Any]) -> None:
+    eid, ids = engagement_with_contacts()
+    from backend.tests.db.test_client_portal import DANA
+
+    token = invited_client(eid, ids[DANA["email"]])
+    before = settings_of(eid).get("facilityList")
+    assert req("PATCH", f"{BASE}/{eid}", token,
+               body={"settings": {"facilityList": {"excluded": [{"name": "Kent Cannery"}]}}}).status_code in (403, 404)
+    assert req("POST", f"{BASE}/{eid}/methodology-review/facility-shares/accept", token,
+               body={}).status_code in (403, 404)
+    assert settings_of(eid).get("facilityList") == before

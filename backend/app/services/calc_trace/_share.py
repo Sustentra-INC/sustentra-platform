@@ -17,6 +17,9 @@ def source_ref(line: dict[str, Any]) -> SourceRef:
         label = (f"{source.get('approach')}: every facility in the boundary counts in full"
                  if source.get("basis") == "control" else f"{source.get('approach')}: the share entered for this facility")
         return SourceRef("methodology", field=str(source.get("field") or "consolidation_approach"), label=label)
+    if source.get("kind") == "excluded_site":
+        return SourceRef("methodology", field=str(source.get("field")),
+                         label="Regions or specific facilities excluded from organizational boundary")
     if source.get("kind") == "per_bill":
         return SourceRef("methodology", field=str(source.get("field") or "consolidation_approach"),
                          label=f"{source.get('approach')}: each record at its own facility's share")

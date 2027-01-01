@@ -121,6 +121,8 @@ def _source_text(line: Mapping[str, Any]) -> str:
                 + ("every facility counts in full" if source.get("basis") == "control" else "the facility's entered share"))
     if source.get("kind") == "per_bill":
         return f"Methodology review, {source.get('approach')}: each record at its own facility's share"
+    if source.get("kind") == "excluded_site":
+        return "Regions or specific facilities excluded from organizational boundary"
     if source.get("kind") == "entered":
         return "entered by a reviewer for this line"
     if source.get("kind") == "none":

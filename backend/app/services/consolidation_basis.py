@@ -52,6 +52,7 @@ from backend.app.services.reviewed_evidence import without_address
 KIND = "methodology"
 APPROACH_FIELD = "consolidation_approach"
 ENTITY_PREFIX = "entity:"
+EXCLUSION_FIELD = "exclusion:boundary"  # Methodology review's item that names the sites left out
 ATTACHED = "methodology_consolidation"  # the key the engagement dict carries the basis under
 ACCEPTED_KEY = "facilityShares"  # the settings key the share list's Accept writes (an action-owned setting)
 EQUITY, FINANCIAL, OPERATIONAL = CONSOLIDATION_APPROACHES
@@ -193,6 +194,12 @@ def default_share() -> Share:
     """100: the share while no approach is accepted. (The share typed in Setup is deprecated and not read.)"""
 
     return Share(100.0, {"kind": "default", "field": APPROACH_FIELD})
+
+
+def left_out() -> Share:
+    """A site the accepted facility list left out: outside the boundary, under any approach or none."""
+
+    return Share(0.0, {"kind": "excluded_site", "field": EXCLUSION_FIELD}, excluded=True)
 
 
 def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, facility_id: str | None = None) -> Share:

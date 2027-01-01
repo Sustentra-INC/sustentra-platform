@@ -673,8 +673,29 @@ def _own_row_elsewhere(facilities: list[dict[str, Any]], record: Any, chosen: di
     return found
 
 
+# Marks a site the accepted facility list left out (``facility_list.excluded_sites``). The recalculation places bills on
+# it beside the listed facilities, and counts them as a facility at 0%.
+EXCLUDED_SITE = "excludedSite"
+
+
 def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,
                       record: ReviewedRecord, company: Any = None) -> FacilityPlacement:
+    """``_place_on_facility``. With sites left out among ``facilities``, a bill is at one only when it clearly is: by the
+    same steps with them in, ending on that site alone (or its own row naming it). In every other case, an unclear match
+    included, it is placed as it would be without them."""
+
+    listed = [f for f in facilities if not f.get(EXCLUDED_SITE)]
+    if len(listed) != len(facilities):
+        found = _place_on_facility(facilities, decisions, document_id, record, company)
+        for site in (found.facility, found.row_names):
+            if site is not None and site.get(EXCLUDED_SITE):
+                return found if found.facility is site else FacilityPlacement(
+                    site, "Facility name in Methodology review", by="facility_name")
+    return _place_on_facility(listed, decisions, document_id, record, company)
+
+
+def _place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,
+                       record: ReviewedRecord, company: Any = None) -> FacilityPlacement:
     """The one place a record's Setup facility is decided: the reviewer's choice, else the facility name and
     address (``match_facility_state``, with the engagement's ``company``), else (PROVISIONAL, see
     ``facility_identifiers``) the account or meter number.

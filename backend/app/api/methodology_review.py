@@ -746,9 +746,9 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: 
     out["facilities"] = facilities
     if "recalculation" in out:
         out["recalculation"] = facility_choices.keep_with_sites(out["recalculation"], settings.get("facilities") or [], facilities)
-    out[facility_list.ACCEPTED_KEY] = {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
-                                       "documents": suggestion["documents"],
-                                       "removed": removed}
+    out[facility_list.ACCEPTED_KEY] = facility_list.with_excluded(
+        {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
+         "documents": suggestion["documents"], "removed": removed}, suggestion, facilities)
     return out
 
 
@@ -770,6 +770,10 @@ async def _accept_list(db: AsyncSession, request: Request, user: CurrentUser, en
         raise HTTPException(status_code=422, detail="Every facility needs a name.")
     if pending:
         settings = _take_over(settings, suggestion, body.signature if body else None, user)
+    elif (accepted := facility_list.accepted_of(settings)) and accepted.get("signature") == suggestion["signature"]:
+        # the same list accepted again: a facility added since is no longer left out, and a list accepted before the
+        # sites left out were kept gets them now
+        settings[facility_list.ACCEPTED_KEY] = facility_list.with_excluded(accepted, suggestion, current)
     basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
     approach = (basis or {}).get("approach")
     chosen = consolidation_basis.control_choices(approach, settings)
