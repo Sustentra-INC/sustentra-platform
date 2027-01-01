@@ -1176,10 +1176,26 @@ def _document_tables(parser_output: Mapping[str, Any]) -> list[tuple[int | None,
     return found
 
 
+def _of_earlier_year(parser_output: Mapping[str, Any], file_name: str | None, inventory: Inventory) -> bool:
+    """Whether the file's name or any line of the document (its title, a caption, a heading, a header or footer) gives a
+    year before the inventory's, or another reporting year."""
+
+    if not inventory.years:
+        return False
+    lines = [file_name or "", *(line for block in parser_output.get("text_blocks") or [] if isinstance(block, Mapping)
+                                for line in str(block.get("text") or "").split("\n") if "\t" not in line)]
+    return any(_of_another_year(line, inventory) or any(year < inventory.years[0] for year in _YEAR.findall(line))
+               for line in lines)
+
+
 def from_document(parser_output: Mapping[str, Any], document_id: str, file_name: str | None,
                   inventory: Inventory = Inventory(), is_list: bool = False) -> list[dict[str, Any]]:
-    """The facilities of the facility tables written in a Word document or a PDF, read as a workbook's sheet is."""
+    """The facilities of the facility tables written in a Word document or a PDF, read as a workbook's sheet is. Such a
+    table only suggests facilities: it leaves none out (``excluded`` is never True), and it has no ``rest``, so it never
+    makes another document's row unreadable. In a document that gives an earlier year it does not say who is in either
+    (``excluded`` is None)."""
 
+    earlier = _of_earlier_year(parser_output, file_name, inventory)
     out: list[dict[str, Any]] = []
     for page, rows in _document_tables(parser_output):
         grid = Grid(document_id=document_id)
@@ -1189,7 +1205,11 @@ def from_document(parser_output: Mapping[str, Any], document_id: str, file_name:
                     grid.add("", number, column, text)
         for entry in from_grid(grid, document_id, file_name, inventory, is_list):
             entry["source"].pop("source_reference", None)
-            if page is not None and not entry.get("unread"):
-                entry["source"]["source_reference"] = {"page_number": page}
+            if not entry.get("unread"):
+                if page is not None:
+                    entry["source"]["source_reference"] = {"page_number": page}
+                entry.pop("rest", None)
+                entry.pop("line", None)
+                entry.update(excluded=None if earlier or entry["excluded"] else False, reason="")
             out.append(entry)
     return out

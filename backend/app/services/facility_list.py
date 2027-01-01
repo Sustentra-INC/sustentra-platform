@@ -368,6 +368,7 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
     unread += [unread_row(r["line"], r["source"]) for i, r in enumerate(r for r in read if "rest" in r) if i in differ]
     listed_rows += [r for r in read if "rest" not in r] + [
         r for i, r in enumerate(r for r in read if "rest" in r) if i not in differ]
+    listed_rows.sort(key=lambda r: bool(r.get("report")))  # a report's table comes after what the others say
     merged, repeated, unclear = _merged(listed_rows)
     unread += unclear
     said, not_read = _said_excluded([r for r in merged.values() if r["excluded"]], exclusions)
@@ -420,6 +421,8 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         used = {id(f) for f in matched.values()}
         facilities += [dict(f) for f in existing if f.get("added") and id(f) not in used]
         stay = _left([f for f in accepted if not f.get("added") and id(f) not in used], [k for k, r in merged.items() if r["excluded"]])
+        if all(r.get("report") for r in listed_rows):  # tables of reports only suggest: nobody listed before goes
+            stay = [f for f in existing if not f.get("added") and id(f) not in used]
         # With a ``listKey``, so that a removal is remembered for one typed in before the lists too.
         facilities += [{**f, "listKey": f.get("listKey") or list_key(_plain_name(f), f.get("address"))} for f in stay]
     _name_apart(facilities, Counter(_parts(k)[0] for k in merged))
