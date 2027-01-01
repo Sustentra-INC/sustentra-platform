@@ -4,6 +4,7 @@ A workbook set to the wrong type is put right by moving it to "Summary documents
 an Excel file that reads as an inventory workbook. Only Excel files count, whatever their type says.
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,9 @@ import pytest
 
 from backend.app.api import company_column as api
 from backend.app.api import company_column_auto as auto
+from backend.app.api import methodology_review
+from backend.app.services import facility_list
+from backend.app.services.company_column.rules import LineRef
 
 SUMMARY = "block:summary"
 LINE = "s1:stationary:propane:company"
@@ -107,3 +111,40 @@ def test_a_document_that_is_not_excel_neither_counts_nor_stands_in_the_way(libra
 def test_a_typed_workbook_that_was_also_moved_is_named_once(library) -> None:  # noqa: ANN001
     library.add("WB", INVENTORY, "CT-GHG-WORKBOOK")
     assert library({"WB": moved((LINE, SUMMARY))}) == ["WB"]
+
+
+# --- the facility list a company-wide line asks for ------------------------------------------------------------------
+COMPANY = [LineRef("s1:stationary:propane:company", "company", ("Company-wide",), "Propane", "gal")]
+
+
+@pytest.mark.parametrize("stored, found, state, unread, names", [
+    (["Works"], [], "accepted", [], ["Works"]),
+    ([], ["Works"], "pending", [], ["Works"]),
+    (["Works"], ["works", "Depot"], "pending", [], ["works", "Depot"]),
+    ([], [], "none", [], []),
+    (["Works"], [], "accepted", [{"is_list": True}], None),
+], ids=["stored", "found in documents", "stored and found", "none", "a list nobody could read"])
+def test_the_facility_list_is_the_one_methodology_review_has(
+        monkeypatch: pytest.MonkeyPatch, stored: list[str], found: list[str], state: str, unread: list[dict[str, Any]],
+        names: list[str] | None) -> None:
+    async def loaded(db: Any, engagement: Any, user: Any) -> object:
+        return object()
+
+    async def suggested(db: Any, engagement: Any, docs: Any, kept: Any) -> dict[str, Any]:
+        return {"unread_documents": unread}
+
+    monkeypatch.setattr(methodology_review, "_loaded", loaded)
+    monkeypatch.setattr(methodology_review, "_suggested_facilities", suggested)
+    monkeypatch.setattr(facility_list, "state_of", lambda suggestion, settings: state)
+    monkeypatch.setattr(facility_list, "waiting", lambda suggestion, settings: ([{"name": n} for n in found], []))
+    engagement = {"settings": {"facilities": [{"name": n} for n in stored]}}
+    assert asyncio.run(api._facility_names(None, engagement, None, COMPANY)) == names  # type: ignore[arg-type]
+
+
+def test_a_list_that_cannot_be_read_is_unknown_and_no_other_line_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(db: Any, engagement: Any, user: Any) -> object:
+        raise RuntimeError("no documents")
+
+    monkeypatch.setattr(methodology_review, "_loaded", broken)
+    assert asyncio.run(api._facility_names(None, {"settings": {}}, None, COMPANY)) is None  # type: ignore[arg-type]
+    assert asyncio.run(api._facility_names(None, {}, None, [])) is None  # type: ignore[arg-type]

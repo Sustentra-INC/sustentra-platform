@@ -145,12 +145,16 @@ async def read(sessions: Any, job: _Job) -> int:
         if not missing:
             return 0
 
+        async with review._short_transaction(sessions, job.org_id) as db:
+            facilities = await api._facility_names(db, engagement, system, job.lines)
+
         def rules() -> tuple[dict[str, Any], Any]:
             document, path = api._workbook(document_id, system, engagement)
             grid = locator.parse_workbook(path, document_id, document.get("mime_type"))
             return document, locator.locate(grid, job.lines, year=api._reporting_year(engagement),
                                               reporting=api._reporting_period(engagement),
-                                              client=str(engagement.get("client_name") or ""))
+                                              client=str(engagement.get("client_name") or ""),
+                                              facilities=facilities)
 
         document, located = await run_in_threadpool(rules)
         async with review._short_transaction(sessions, job.org_id) as db:

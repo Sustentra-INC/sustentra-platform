@@ -19,6 +19,7 @@ event in the same transaction: ``company_workbook_located`` (document id and cou
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+import logging
 import uuid
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -40,7 +41,7 @@ from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import calc_line_review as line_store
-from backend.app.services import category_lock, reported_totals
+from backend.app.services import category_lock, facility_list, reported_totals
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import ALL_PLACES, BLOCK_SUMMARY, LINE_KEY
 from backend.app.services.classification_service import ClassificationService
@@ -61,6 +62,7 @@ from backend.app.services.review_field import ReviewConflict, ReviewInvalid, sta
 router = APIRouter(prefix="/v1", tags=["company-column"])
 STATIONARY_CATEGORY = "stationary"
 WORKBOOK_KINDS = ("excel", "xls")
+logger = logging.getLogger("sustentra.company_workbook")
 _ai = AiLocator()
 
 
@@ -149,7 +151,8 @@ async def locate_company_values(
         locator.locate, grid, lines, ai=current_ai(), org_id=str(engagement["org_id"]),
         engagement_id=str(engagement["id"]), document_id=str(document["document_id"]),
         year=_reporting_year(engagement), reporting=_reporting_period(engagement),
-        client=str(engagement.get("client_name") or "")))
+        client=str(engagement.get("client_name") or ""),
+        facilities=await _facility_names(db, engagement, user, lines)))
     actor = actor_of(user)
     summary, written = await save_located(
         db, engagement, document, lines, located, by={"name": actor.name, "login": actor.login}, user_id=user.id,
@@ -238,6 +241,32 @@ def shown(values: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _states(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return column.by_line(events)
+
+
+async def _facility_names(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
+                          lines: Sequence[LineRef]) -> list[str] | None:
+    """The names on the engagement's facility list, as Methodology review has it: the stored one and, while a list found
+    in the documents waits for Accept, that one too. None where no company-wide line asks, or it cannot be known."""
+
+    if not any(line.key.endswith(":company") for line in lines):
+        return None
+    from backend.app.api import methodology_review  # imports this module's neighbours, so not at the top
+
+    settings = engagement.get("settings")
+    try:
+        loaded = await methodology_review._loaded(db, engagement, user)
+        if loaded is None:
+            return None
+        suggestion = await methodology_review._suggested_facilities(db, engagement, loaded, {})
+        if any(d.get("is_list") for d in suggestion.get("unread_documents") or []):
+            return None  # a facility list nobody could read: the list may not be the whole one
+        listed = list(setup_facilities(settings))
+        if facility_list.state_of(suggestion, settings) == "pending":
+            listed += facility_list.waiting(suggestion, settings)[0]
+    except Exception as exc:  # noqa: BLE001 - an unknown list only leaves a company-wide line empty
+        logger.warning("company_column_facility_list_unread", extra={"error_type": type(exc).__name__})
+        return None
+    return list({" ".join(str(f["name"]).split()).casefold(): str(f["name"]) for f in listed if f.get("name")}.values())
 
 
 def _inventory_workbooks(engagement_id: str, decisions: Mapping[str, Any], user: CurrentUser) -> list[str]:

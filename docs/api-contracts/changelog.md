@@ -6,8 +6,7 @@ No migration, no new route or field, no new wording.
 
 - `inventory_workbooks` (and the automatic read) take only Excel files. A document of another kind typed `CT-GHG-WORKBOOK` (a management plan) is not listed and no longer makes the choice ambiguous.
 - They also take an Excel file a person moved to "Summary documents and workbook" whose content reads as an inventory workbook, whatever type it was read as. Its type does not change.
-- A company-wide line (`...:company`) reads the workbook's one facility for its fuel, where the workbook lists exactly one and no other line has that fuel. With several facilities it stays empty, and Sustentra's AI may not take a single facility's row for it.
-- Where any other quantity of that fuel is neither the one facility's row nor the sum of its rows (a larger printed total, another site's tab or column), the whole company-wide line is left empty.
+- A company-wide line (`...:company`) takes a named site's figures only where a total the workbook prints for no one site agrees with them, or the engagement's facility list is that one facility; a printed total that differs is the only figure; otherwise it is empty. See `docs/company-column.md`.
 - Methodology review offers a document moved to "Summary documents and workbook" from a calculation line, as it already did one moved from an unassigned block.
 
 ## A company total a reviewer took stays unless the workbook now says otherwise (30 Dec 2026)

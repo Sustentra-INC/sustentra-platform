@@ -143,12 +143,18 @@ person moved to "Summary documents and workbook" that read as one (three or more
 second is how a workbook set to the wrong type is put right: move **every** row of the file there. Its records from the
 wrong read stop counting (Block 1 is reference only); they and the decisions on them are kept.
 
-**Company-wide line.** Rows that say "Company-wide" are read as before. Where no other line has the fuel and the
-workbook's Facility column names exactly one facility for that fuel on non-vehicle rows (every tab read), the line reads
-that facility's rows too, and the suggestion shows the row it came from. With several facilities nothing is read: never
-a sum, never one of them. The whole line is also left empty where any table that is read, vehicles aside, holds
-another quantity of the fuel that is neither that facility's row nor the sum of its rows: a larger printed total, a
-tab or a column of another site, a site under another heading, or a row further down than the reader reaches.
+**Company-wide line.** A figure that names a site (a Facility, Site, Branch or similar column, or a title or tab that
+names the one listed facility) is that site's. Rows in the company's own name are read as before. Where there are none
+and no other line has the fuel, the one site's figures fill the line only when either
+
+- a total the workbook prints for no one site agrees with them (a total or summary row for the fuel, or a stationary
+  combustion or Scope 1 total equal to the site's CO2e: then no other site has any of the fuel), or
+- the engagement's facility list (the stored one, and one found in documents and waiting for Accept) is that one
+  facility.
+
+In both, the workbook must hold no other quantity or CO2e of the fuel that the site's figures do not explain, typed as
+text included. A printed total that differs is the only thing said. Otherwise the line is empty, for Sustentra's AI too.
+A figure whose fuel nothing names (row, column, title or tab) is not seen by this check.
 
 ## 3. Verification at confirm time
 
