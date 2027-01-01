@@ -6,8 +6,8 @@ import { ApiError } from "../../../lib/api";
 
 import type { DraftRequest } from "../api/assistantAsk";
 import { getRequestTree, requestTreeMessage, requestTreeView } from "../api/requestTree";
-import { requestActionMessage, tooManyEmails } from "../api/requests";
-import { deleteReply, getThread, newIdempotencyKey, postReply, threadMessage, type ThreadResponse } from "../api/requestThreads";
+import { requestActionMessage } from "../api/requests";
+import { deleteReply, getThread, newIdempotencyKey, postReply, type ThreadResponse } from "../api/requestThreads";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import { CountBadge } from "../components/CountBadge";
 import { Dropdown } from "../components/Dropdown";
@@ -20,16 +20,17 @@ import { EMPTY_THREAD, type RequestThreads } from "../requests/threads";
 import type { EngagementConfig } from "../types";
 import { REQUEST_TYPES, type Ask } from "../types/requests";
 import * as server from "./api";
+import { Elsewhere } from "./Elsewhere";
 import type { ConcludeBody, ListItem, ListTab, ReminderDays, RequestList as ListData } from "./api";
 import { useInquiry } from "./inquiry/useInquiry";
 import { InquirySlot } from "./InquirySlot";
 import { NewRequestDialog } from "./NewRequestDialog";
-import { patchDraft, type Draft, type PageState, type UpdatePage } from "./pageState";
+import { patchDraft, withRequestOpen, type Draft, type PageState, type UpdatePage } from "./pageState";
 import { RequestCard } from "./RequestCard";
 import { RequestList } from "./RequestList";
+import { said } from "./said";
 import { SendPanel } from "./SendPanel";
 import { T } from "./text";
-import styles from "./requests.module.css";
 
 const TABS: ListTab[] = ["review", "awaiting", "closed"];
 const LISTS = ["inquiry", "requests"] as const;
@@ -63,14 +64,19 @@ export interface RequestsPageProps {
 const refusal = (error: unknown) => (error instanceof ApiError ? (error.body as { detail?: unknown } | null)?.detail : undefined);
 
 function chaseMessage(error: unknown): string {
-  if (error instanceof ApiError && refusal(error) === "follow_up_too_soon") return tooManyEmails(error.retryAfter);
-  return refusal(error) === "request_not_open" ? NOT_SAVED_TITLE : threadMessage(error);
+  if (error instanceof ApiError && refusal(error) === "follow_up_too_soon") return T.followUpTooSoon(Math.max(1, Math.ceil((error.retryAfter ?? 3600) / 60)));
+  return refusal(error) === "request_not_open" ? NOT_SAVED_TITLE : said(error);
 }
+
+/** No answer, or one from something in between: the server may have stored it all the same. */
+const maybeStored = (error: unknown) => !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status >= 502;
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function matches(item: ListItem, query: string, fileNames: string[]): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [item.title, item.text, String(item.number ?? ""), T.typeName(item.type), item.category.label, item.facility, item.period, ...fileNames]
+  return [item.title, item.text, String(item.number ?? ""), T.typeName(item.type), item.category?.label, item.facility, item.period, ...fileNames]
     .join("\n")
     .toLowerCase()
     .includes(q);
@@ -92,7 +98,11 @@ export function RequestsPage(props: RequestsPageProps) {
       (data) => call === listCall.current && setRead({ id: engagementId, data }),
       (error: unknown) =>
         call === listCall.current &&
-        setRead((cur) => ({ id: engagementId, data: cur.id === engagementId ? cur.data : undefined, problem: requestTreeMessage(error) }))
+        setRead((cur) => ({
+          id: engagementId,
+          data: cur.id === engagementId ? cur.data : undefined,
+          problem: error instanceof ApiError && error.status === 401 ? said(error) : requestTreeMessage(error),
+        }))
     );
   }, [engagementId, asks, version]);
   const list = read.id === engagementId ? read.data : undefined;
@@ -108,7 +118,7 @@ export function RequestsPage(props: RequestsPageProps) {
         call === threadCalls.current[askId] && setThreadReads((cur) => ({ ...cur, [askId]: { data: next.data ?? cur[askId]?.data, problem: next.problem } }));
       getThread(engagementId, askId).then(
         (data) => put({ data }),
-        (error: unknown) => put({ problem: threadMessage(error) })
+        (error: unknown) => put({ problem: said(error) })
       );
     },
     [engagementId]
@@ -198,7 +208,7 @@ export function RequestsPage(props: RequestsPageProps) {
 
   function openRequest(requestId: string) {
     const target = list?.items.find((i) => i.id === requestId);
-    return target ? { number: target.number, open: () => update((p) => ({ ...p, list: "requests", tab: target.tab, selected: target.id })) } : null;
+    return target ? { number: target.number, open: () => update((p) => withRequestOpen(p, target.id, target.tab)) } : null;
   }
 
   /** "From: Inquiry" opens the line the request was drafted for. */
@@ -214,7 +224,7 @@ export function RequestsPage(props: RequestsPageProps) {
   /** One change on one request: marked busy until the server answers, its failure kept with that request. */
   async function act(askId: string, busy: NonNullable<Draft["busy"]>, field: "problem" | "closeProblem", run: () => Promise<unknown>, done: Draft, message: (error: unknown) => string) {
     if (draftOf(askId).busy) return false;
-    patch(askId, { busy, [field]: null });
+    patch(askId, { busy, [field]: null, notice: null, tab: list?.items.find((i) => i.id === askId)?.tab });
     try {
       await run();
     } catch (error) {
@@ -242,6 +252,10 @@ export function RequestsPage(props: RequestsPageProps) {
     setPanel({ ids, pending: false, problem: null });
   }
 
+  const sendKey = panel?.ids.join(",") ?? "";
+  const keepSendText = (next: { subject?: string; body?: string }) =>
+    update((p) => ({ ...p, sendText: { ...p.sendText, [sendKey]: { ...p.sendText?.[sendKey], ...next } } }));
+
   const reminderOf = (askId: string): ReminderDays => {
     const days = draftOf(askId).reminder;
     return days === undefined ? 3 : days;
@@ -262,17 +276,23 @@ export function RequestsPage(props: RequestsPageProps) {
       return;
     }
     setPanel(null);
+    update((p) => {
+      const sendText = { ...p.sendText };
+      delete sendText[sendKey];
+      return { ...p, sendText };
+    });
     const outcome = { requestNumber: sent.requestNumber, emailsQueued: sent.emails_queued, emailResults: sent.email_results, warning: sent.warning };
     flash(sendLine(outcome));
     setWarning(sendWarning(outcome));
     for (const id of ids) {
       const own = reminderOf(id);
       patch(id, { need: undefined, reminder: undefined });
-      if (own !== days) await server.setReminder(engagementId, id, own).catch((error: unknown) => patch(id, { problem: threadMessage(error) }));
+      if (own !== days) await server.setReminder(engagementId, id, own).catch((error: unknown) => patch(id, { problem: said(error) }));
     }
     changed();
   }
 
+  /** An ordinary message goes by the reply route, as often as needed; the follow-up route only once one is due. */
   function reply(askId: string) {
     const d = draftOf(askId);
     const text = (d.text ?? "").trim();
@@ -281,22 +301,47 @@ export function RequestsPage(props: RequestsPageProps) {
     const key = d.key ?? newIdempotencyKey();
     patch(askId, { key });
     const post = () => postReply(engagementId, askId, text, files, key);
-    // A chaser goes by the follow-up route. With a file it is a reply (the route takes none), and so it is when no
-    // contact is tagged: there is nobody to notify or to limit.
-    const chaser = list?.items.find((i) => i.id === askId)?.lastReplyKind !== "client" && !files.length;
-    const run = chaser
-      ? () =>
-          server.followUp(engagementId, askId, text).catch((error: unknown) => {
-            if (refusal(error) !== "no_client_contacts") throw error;
-            return post();
-          })
-      : post;
-    void act(askId, "reply", "problem", run, { text: "", files: [], key: null }, chaser ? chaseMessage : threadMessage);
+    // A follow-up takes no files.
+    const chaser = Boolean(list?.items.find((i) => i.id === askId)?.followUpDue) && !files.length;
+    const done: Draft = { text: "", files: [], key: null, chased: undefined };
+    const earlier = d.chased && d.chased.text === text && !files.length ? d.chased : null;
+    const attempt = earlier ?? { text, at: Date.now(), known: (threadReads[askId]?.data?.replies ?? []).map((r) => r.id) };
+    // Is it in the conversation already, from a press whose answer never came? (Five minutes for the two clocks.)
+    const stored = async () =>
+      (await getThread(engagementId, askId)).replies.some(
+        (r) =>
+          r.authorKind === "team" &&
+          !r.deleted &&
+          !attempt.known.includes(r.id) &&
+          Date.parse(r.createdAt) >= attempt.at - 300_000 &&
+          oneLine(r.body ?? "") === oneLine(text)
+      );
+    const chase = async () => {
+      try {
+        const answer = (await server.followUp(engagementId, askId, text)) as { notified?: number } | null;
+        if (answer?.notified === 0) done.notice = T.inquiry.noEmail;
+      } catch (error) {
+        if (refusal(error) !== "no_client_contacts") throw error;
+        await post();
+        done.notice = T.inquiry.noEmail;
+      }
+    };
+    const run = async () => {
+      if (earlier && (await stored())) return;
+      try {
+        await (chaser ? chase() : post());
+      } catch (error) {
+        if (files.length || !maybeStored(error)) throw error;
+        patch(askId, { chased: attempt });
+        if (!(await stored().catch(() => false))) throw error;
+      }
+    };
+    void act(askId, "reply", "problem", run, done, chaser ? chaseMessage : said);
   }
 
   function reminder(target: ListItem, days: ReminderDays) {
     if (target.status === "draft") patch(target.id, { reminder: days });
-    else void act(target.id, "reminder", "problem", () => server.setReminder(engagementId, target.id, days), {}, threadMessage);
+    else void act(target.id, "reminder", "problem", () => server.setReminder(engagementId, target.id, days), {}, said);
   }
 
   async function conclude(askId: string, answers: ConcludeBody) {
@@ -306,8 +351,8 @@ export function RequestsPage(props: RequestsPageProps) {
   }
 
   async function withdraw(askId: string, reason: string) {
-    // What was typed and not sent goes with a withdrawn request.
-    const done = { need: undefined, text: "", files: [], key: null, why: undefined };
+    // What was typed and not sent stays: the card shows it until the person lets it go.
+    const done = { reason: undefined, why: undefined };
     if (await act(askId, "withdraw", "problem", () => store.withdrawAsk(askId, reason), done, problemText)) flash(T.withdrawn);
   }
 
@@ -334,17 +379,10 @@ export function RequestsPage(props: RequestsPageProps) {
   const shown = inTab.filter((i) => (!typeFilter || i.type === typeFilter) && matches(i, search, fileNamesOf(i.id)));
   const draftAsks = asks.filter((a) => a.state === "not_yet_sent");
   const me = (engagement.engagementTeam ?? []).find((m) => m.login === engagement.signedInLogin)?.name ?? engagement.signedInName ?? "";
-  // A failure on a request that is not the open one is still said, with its title.
-  const elsewhere = Object.entries(drafts).flatMap(([id, d]) => {
-    const why = d.problem ?? d.closeProblem;
-    if (!why || id === openId) return [];
-    return [{ id, text: T.failedElsewhere(asks.find((a) => a.id === id)?.source.itemLabel ?? "", why) }];
-  });
-
   return (
-    <section className={`s1-content ${styles.page}`}>
-      <header className={styles.head}>
-        <div className={styles.tools}>
+    <section className={`s1-content s1-rq-page`}>
+      <header className="s1-rq-head">
+        <div className="s1-rq-tools">
           <h1>{T.title}</h1>
           <div
             role="tablist"
@@ -375,7 +413,7 @@ export function RequestsPage(props: RequestsPageProps) {
             ))}
           </div>
         </div>
-        <div className={styles.tools}>
+        <div className="s1-rq-tools">
           <label className="s1-search">
             <IconSearch size={15} aria-hidden />
             <input
@@ -403,14 +441,10 @@ export function RequestsPage(props: RequestsPageProps) {
           </button>
         </div>
       ) : null}
-      {elsewhere.map((e) => (
-        <div key={e.id} className="s1-system-banner" role="alert">
-          <strong>{T.changeNotSaved}</strong>
-          <button type="button" className="s1-linklike" onClick={() => update((p) => ({ ...p, selected: e.id }))}>
-            {e.text}
-          </button>
-        </div>
-      ))}
+      <Elsewhere
+        page={{ ...page, drafts: Object.fromEntries(Object.entries(drafts).map(([id, d]) => [id, { ...d, tab: list?.items.find((i) => i.id === id)?.tab ?? d.tab }])) }}
+        update={update}
+        asks={asks} openId={which === "requests" ? openId : undefined} />
       {fileProblem ? (
         <div className="s1-system-banner" role="alert">
           <strong>{T.changeNotSaved}</strong>
@@ -435,7 +469,7 @@ export function RequestsPage(props: RequestsPageProps) {
         />
       ) : (
         <>
-      <div className={styles.bar}>
+      <div className="s1-rq-bar">
         <div
           role="tablist"
           aria-label={T.tabsLabel}
@@ -465,13 +499,13 @@ export function RequestsPage(props: RequestsPageProps) {
             </button>
           ))}
         </div>
-        <div className={styles.tools}>
+        <div className="s1-rq-tools">
           {tab === "review" && draftAsks.length > 1 ? (
             <button className="s1-button" type="button" onClick={() => void openSend(draftAsks.map((a) => a.id))}>
               <IconSend size={14} aria-hidden /> {T.sendPanel.sendNotSent(draftAsks.length)}
             </button>
           ) : null}
-          <div className={styles.filter}>
+          <div className="s1-rq-filter">
             <Dropdown
               value={typeFilter}
               onChange={setTypeFilter}
@@ -482,28 +516,28 @@ export function RequestsPage(props: RequestsPageProps) {
         </div>
       </div>
 
-      <div className={styles.columns}>
-        <div className={styles.list} role="tabpanel" aria-label={T.tabs[tab]}>
+      <div className="s1-rq-columns">
+        <div className="s1-rq-list" role="tabpanel" aria-label={T.tabs[tab]}>
           {!list ? (
             listProblem ? null : (
-              <p className={styles.note} role="status">
+              <p className="s1-rq-note" role="status">
                 {T.loading}
               </p>
             )
           ) : shown.length ? (
             <RequestList items={shown} selected={selected} onSelect={(id) => update((p) => ({ ...p, selected: id }))} />
           ) : searching && !namesRead && inTab.length ? (
-            <p className={styles.note} role="status">
+            <p className="s1-rq-note" role="status">
               {T.loading}
             </p>
           ) : (
-            <p className={styles.note}>{inTab.length ? T.noMatch : T.noRequests}</p>
+            <p className="s1-rq-note">{inTab.length ? T.noMatch : T.noRequests}</p>
           )}
         </div>
         {item ? (
           <RequestCard
             key={item.id}
-            engagementId={engagementId}
+            engagement={engagement}
             item={item}
             ask={asks.find((a) => a.id === item.id)}
             draft={draftOf(item.id)}
@@ -552,6 +586,8 @@ export function RequestsPage(props: RequestsPageProps) {
           drafts={panel.ids.map((id) => draftAsks.find((a) => a.id === id)).filter((a): a is Ask => Boolean(a))}
           problem={panel.problem}
           pending={panel.pending}
+          kept={page.sendText?.[sendKey]}
+          onKeep={keepSendText}
           onClose={() => setPanel(null)}
           onSend={(ids, lineNumbers, message) => void send(ids, lineNumbers, message)}
           onCopied={() => flash(T.copied)}

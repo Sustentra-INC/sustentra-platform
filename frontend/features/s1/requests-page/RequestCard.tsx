@@ -7,6 +7,7 @@ import { IconActivity, IconTrash } from "../components/icons";
 import { NoteButton } from "../components/Notes";
 import type { ThreadResponse } from "../api/requestThreads";
 import type { FileAction, RequestThread, ThreadFile } from "../requests/threads";
+import type { EngagementConfig } from "../types";
 import type { Ask } from "../types/requests";
 import { readablePeriod } from "../utils/formatPeriod";
 import type { FiledAnswer } from "../api/requestThreads";
@@ -15,15 +16,15 @@ import { ClosedRecord } from "./ClosedRecord";
 import { ConclusionCard } from "./ConclusionCard";
 import { Conversation, messagesOf } from "./Conversation";
 import { useReplyFiles } from "./FileActions";
-import { shortDay } from "./format";
+import { messageTime, shortDay } from "./format";
 import { MessageBox } from "./MessageBox";
 import { StatusMark } from "./marks";
 import type { Draft } from "./pageState";
+import { Stranded } from "./Stranded";
 import { T } from "./text";
-import styles from "./requests.module.css";
 
 export interface CardProps {
-  engagementId: string;
+  engagement: EngagementConfig;
   item: ListItem;
   /** The stored request: who raised it and its history. */
   ask: Ask | undefined;
@@ -53,12 +54,12 @@ export interface CardProps {
 
 /** The open request: its fields, conversation, message box, and the conclusion card or closed record. */
 export function RequestCard(props: CardProps) {
-  const { engagementId, item, ask, draft, thread, kept, myUserId, onDraft } = props;
+  const { engagement, item, ask, draft, thread, kept, myUserId, onDraft } = props;
+  const { engagementId } = engagement;
   const [menu, setMenu] = useState(false);
   const [history, setHistory] = useState(false);
-  const [withdrawing, setWithdrawing] = useState(false);
-  const [reason, setReason] = useState("");
-  const messages = messagesOf(engagementId, item, ask, thread, myUserId);
+  const reason = draft.reason ?? "";
+  const messages = messagesOf(engagement, item, ask, thread, myUserId);
   const files = useReplyFiles({
     engagementId,
     askId: item.id,
@@ -71,28 +72,49 @@ export function RequestCard(props: CardProps) {
     me: props.me,
   });
   const title = item.title ?? "";
+  // Typed, and shown by no box now: the request was sent, closed or withdrawn since.
+  const inNoBox = item.status === "draft" ? [] : [draft.need?.trim() !== item.text?.trim() ? draft.need : undefined];
+  if (!["draft", "sent", "pending"].includes(item.status)) inNoBox.push(draft.text, ...(draft.files ?? []).map((f) => f.name));
+  const stranded = inNoBox.filter((w): w is string => Boolean(w?.trim()));
+  // What today's screen says of a request, here on the card (the sheet keeps the list to number, type and category).
+  const replies = (thread?.replies ?? []).filter((r) => !r.opening && !r.deleted);
+  const fileCount = replies.reduce((n, r) => n + r.files.length, 0);
+  const actor = replies.at(-1)?.authorName ?? ask?.history.at(-1)?.actorName ?? ask?.raisedByName;
+  const fresh = item.hasNewClientFile ? T.newReplyWithFile : item.status === "pending" && item.lastReplyKind === "client" ? T.newReply : null;
   const open = item.status === "draft" || item.status === "sent" || item.status === "pending";
   const sent = item.status === "sent" || item.status === "pending";
   const waiting = sent && item.lastReplyKind !== "client";
   const mode = item.status === "draft" ? "draft" : item.lastReplyKind === "client" ? "reply" : "chase";
 
   const entries: ActionMenuEntry[] = [
-    ...(open ? [{ label: T.withdraw, action: () => setWithdrawing(true), icon: <IconTrash size={16} />, danger: true }] : []),
+    ...(open ? [{ label: T.withdraw, action: () => onDraft({ reason }), icon: <IconTrash size={16} />, danger: true }] : []),
     { label: history ? T.hideHistory : T.history, action: () => setHistory((v) => !v), icon: <IconActivity size={16} /> },
   ];
 
   return (
-    <div className={styles.stack}>
-      <section className={styles.card} aria-label={T.requestLabel(title)}>
-        <div className={styles.cardHead}>
+    <div className="s1-rq-stack">
+      <section className="s1-rq-card" aria-label={T.requestLabel(title)}>
+        <div className="s1-rq-card-head">
           <strong>{T.request(item.number)}</strong>
           <StatusMark status={item.status} />
-          <span className={styles.spacer} />
+          <span>{T.statusLine(T.status[item.status])}</span>
+          {fresh ? (
+            <span className="s1-reqtree-new">
+              <span className="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress" aria-hidden />
+              {fresh}
+            </span>
+          ) : null}
+          <span className="s1-rq-spacer" />
           <NoteButton target={{ type: "request", key: item.id }} name={item.text ?? title} />
           <ActionMenu label={T.actions(title)} entries={entries} isOpen={menu} onOpenChange={setMenu} />
         </div>
-        <h2 className={styles.cardTitle}>{title}</h2>
-        <dl className={styles.facts}>
+        <h2 className="s1-rq-card-title">{title}</h2>
+        {thread && item.status !== "draft" ? (
+          <p className="s1-rq-wait">
+            {T.activity(replies.length + 1, fileCount, item.lastActivityAt ? messageTime(item.lastActivityAt) : null, actor ?? null)}
+          </p>
+        ) : null}
+        <dl className="s1-rq-facts">
           <div>
             <dt>{T.facility}</dt>
             <dd>{item.facility ?? T.facilityUnknown}</dd>
@@ -120,12 +142,12 @@ export function RequestCard(props: CardProps) {
         </dl>
 
         {history && ask ? (
-          <div className={styles.record}>
+          <div className="s1-rq-record">
             <strong>{T.record}</strong>
             {ask.history.map((h, i) => (
               <div key={i}>
                 <span className="s1-muted">
-                  {h.actorName} · {shortDay(h.at)}
+                  {h.actorName} · {messageTime(h.at)}
                 </span>{" "}
                 {h.kind}
                 {h.detail ? ` · ${h.detail}` : ""}
@@ -139,18 +161,18 @@ export function RequestCard(props: CardProps) {
           </div>
         ) : null}
 
-        {withdrawing && open ? (
+        {draft.reason !== undefined && open ? (
           <div className="s1-req-box">
             <strong>{T.withdraw}</strong>
             <label className="s1-setup-field">
               <span>{T.withdrawReason}</span>
-              <input className="s1-input" autoFocus maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+              <input className="s1-input" autoFocus maxLength={1000} value={reason} onChange={(e) => onDraft({ reason: e.target.value })} />
             </label>
             <div className="s1-modal__actions">
               <button className="s1-button" type="button" disabled={!reason.trim() || Boolean(draft.busy)} onClick={() => props.onWithdraw(reason.trim())}>
                 {T.withdraw}
               </button>
-              <button className="s1-button" type="button" onClick={() => setWithdrawing(false)}>
+              <button className="s1-button" type="button" onClick={() => onDraft({ reason: undefined })}>
                 {T.cancel}
               </button>
             </div>
@@ -167,14 +189,14 @@ export function RequestCard(props: CardProps) {
             </button>
           </div>
         ) : !thread ? (
-          <p className={styles.wait} role="status">
+          <p className="s1-rq-wait" role="status">
             {T.conversationLoading}
           </p>
         ) : null}
 
-        {item.status === "draft" ? <p className={styles.wait}>{T.notSent}</p> : null}
+        {item.status === "draft" ? <p className="s1-rq-wait">{T.notSent}</p> : null}
         {waiting ? (
-          <p className={styles.wait}>
+          <p className="s1-rq-wait">
             {item.followUpDue ? (
               T.followUpDue
             ) : item.followUpOn ? (
@@ -195,6 +217,16 @@ export function RequestCard(props: CardProps) {
           </p>
         ) : null}
 
+        {draft.notice ? (
+          <p className={`s1-rq-wait s1-rq-due`} role="status">
+            {draft.notice}
+          </p>
+        ) : null}
+        <Stranded
+          words={stranded}
+          onDrop={() => onDraft(open ? { need: undefined } : { need: undefined, text: "", files: [], key: null, problem: null })}
+        />
+
         {open ? (
           <MessageBox
             askId={item.id}
@@ -210,7 +242,7 @@ export function RequestCard(props: CardProps) {
         ) : null}
       </section>
 
-      {sent ? <ConclusionCard askId={item.id} draft={draft} onDraft={onDraft} onClose={props.onConclude} /> : null}
+      {sent ? <ConclusionCard askId={item.id} unsent={Boolean(draft.text?.trim() || draft.files?.length)} draft={draft} onDraft={onDraft} onClose={props.onConclude} /> : null}
       {open ? null : <ClosedRecord item={item} draft={draft} onReopen={props.onReopen} />}
       {files.overlays}
     </div>

@@ -9,7 +9,6 @@ import type { ReminderDays } from "./api";
 import { fileExt } from "./FileActions";
 import type { Draft } from "./pageState";
 import { T } from "./text";
-import styles from "./requests.module.css";
 
 /** The Attach file control (PDF, Excel, CSV, PNG or JPG, 25 MB at most) over files the caller keeps. */
 export function Attach({ files, onChange, disabled }: { files: File[]; onChange: (files: File[]) => void; disabled?: boolean }) {
@@ -111,8 +110,8 @@ export function MessageBox({
   const empty = !text.trim() && (isDraft || files.length === 0);
   const labelId = `reminder-${askId}`;
   return (
-    <div className={styles.box}>
-      <label className={styles.box}>
+    <div className="s1-rq-box">
+      <label className="s1-rq-box">
         <span className="s1-field-label">{label}</span>
         <textarea
           className="s1-textarea"
@@ -120,7 +119,7 @@ export function MessageBox({
           maxLength={isDraft ? 2000 : 10000}
           value={text}
           readOnly={busy}
-          onChange={(e) => onDraft(isDraft ? { need: e.target.value, problem: null } : { text: e.target.value, key: null, problem: null })}
+          onChange={(e) => onDraft(isDraft ? { need: e.target.value, problem: null } : { text: e.target.value, key: null, problem: null, notice: null })}
         />
       </label>
       {isDraft ? null : <Attach files={files} disabled={busy} onChange={(next) => onDraft({ files: next, key: null, problem: null })} />}
@@ -129,12 +128,12 @@ export function MessageBox({
           {draft.problem}
         </p>
       ) : null}
-      <div className={styles.boxBar}>
-        <div className={styles.boxEnd}>
+      <div className="s1-rq-box-bar">
+        <div className="s1-rq-box-end">
           <span id={labelId} className="s1-field-label">
             {T.reminder}
           </span>
-          <div className={styles.reminderPick}>
+          <div className="s1-rq-reminder-pick">
             <Dropdown
               value={reminderDays === null ? "off" : String(reminderDays)}
               onChange={(v) => onReminder(v === "off" ? null : (Number(v) as ReminderDays))}

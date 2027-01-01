@@ -17,6 +17,26 @@ export const T = {
   everything: "Everything",
   columns: { number: "#", type: "Type", category: "Category", reminder: "Reminder", status: "Status" },
   today: "Today",
+  statusLine: (status: string) => `Status: ${status}`,
+  newReply: "New reply",
+  newReplyWithFile: "New reply with file",
+  activity: (replies: number, files: number, at: string | null, who: string | null) =>
+    [`Replies ${replies}`, files ? `${files} ${files === 1 ? "file" : "files"}` : null, at ? `Last activity ${at}` : null, who].filter(Boolean).join(" · "),
+  client: "Client",
+  verifier: "Verifier",
+  followUpTooSoon: (minutes: number) =>
+    `A follow-up already went out on this request in the last hour. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`, // NEEDS OK
+  unsavedWhy: "Save what you typed, or close without it.",
+  result: (result: string) => `Result: ${result}`,
+  results: {
+    no_issue: "No issue",
+    corrected_misstatement: "Corrected misstatement",
+    immaterial_misstatement: "Immaterial misstatement",
+    material_misstatement: "Material misstatement",
+    corrected_nonconformity: "Corrected nonconformity",
+    open_nonconformity: "Open nonconformity",
+    no_evidence: "No evidence",
+  },
   noMatch: "No requests match.",
   noRequests: "No requests.", // NEEDS OK
   loading: "Loading requests.", // NEEDS OK

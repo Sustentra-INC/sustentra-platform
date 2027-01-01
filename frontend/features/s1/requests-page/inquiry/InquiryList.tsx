@@ -2,14 +2,13 @@ import { dayOf, shortDay } from "../format";
 import { Badge, StatusMark } from "../marks";
 import { T } from "../text";
 import type { Line } from "./api";
-import styles from "../requests.module.css";
 
 /** What the Missing column says. Never blank for a sent line that is not Done. */
-export function missingWords(line: Line): { text: string; amber: boolean } {
-  if (line.state !== "sent" || line.status === "done") return { text: "", amber: false };
-  if (line.missing) return { text: line.missing, amber: true };
-  if (line.noDates) return { text: T.inquiry.noDates, amber: true };
-  return { text: line.received.length ? T.inquiry.checkFacilities : "", amber: false };
+export function missingWords(line: Line): { text: string; noDates: boolean } {
+  if (line.state !== "sent" || line.status === "done") return { text: "", noDates: false };
+  if (line.missing) return { text: line.missing, noDates: line.noDates };
+  if (line.noDates) return { text: "", noDates: true };
+  return { text: line.received.length ? T.inquiry.checkFacilities : "", noDates: false };
 }
 
 const ORDER: Record<string, number> = { pending: 0, sent: 1, done: 2, draft: 3 };
@@ -26,30 +25,31 @@ export function sentGroups(lines: Line[]): { date: string; lines: Line[] }[] {
 
 function Rows({ lines, track, selected, onSelect }: { lines: Line[]; track: boolean; selected: string | null; onSelect: (id: string) => void }) {
   return (
-    <ul className={styles.rows}>
+    <ul className="s1-rq-rows">
       {lines.map((line) => {
         const missing = missingWords(line);
-        const gaps = line.missingByFacility.map((m) => T.inquiry.missingAt(m.facility, m.missing)).join(" ");
+        const gaps = (line.missingByFacility ?? []).map((m) => T.inquiry.missingAt(m.facility, m.missing)).join(" ");
         return (
           <li key={line.id}>
             <button
               type="button"
-              className={`${styles.row} ${track ? styles.trackRow : styles.buildRow} ${selected === line.id ? styles.rowOn : ""}`}
+              className={`s1-linklike s1-rq-row ${track ? "s1-rq-track-row" : "s1-rq-build-row"} ${selected === line.id ? "s1-rq-row-on" : ""}`}
               aria-current={selected === line.id ? "true" : undefined}
               data-line={line.id}
               onClick={() => onSelect(line.id)}
             >
-              <span className={styles.cell}>{line.document || <span className="s1-muted">{T.inquiry.unnamed}</span>}</span>
-              <span className={styles.cell}>{line.category}</span>
-              <span className={styles.cell}>{line.facility}</span>
-              <span className={styles.cell}>{line.to ? <Badge name={line.to.name} kind="client" /> : null}</span>
+              <span className="s1-rq-cell">{line.document || <span className="s1-muted">{T.inquiry.unnamed}</span>}</span>
+              <span className="s1-rq-cell">{line.category}</span>
+              <span className="s1-rq-cell">{line.facility}</span>
+              <span className="s1-rq-cell">{line.to ? <Badge name={line.to.name} kind="client" /> : null}</span>
               {track ? (
-                <span className={`${styles.cell} ${missing.amber ? styles.due : "s1-muted"}`} title={gaps || undefined}>
+                <span className="s1-rq-cell" title={gaps || undefined}>
                   {missing.text}
+                  {missing.noDates ? <span className="s1-rq-due"> {T.inquiry.noDates}</span> : null}
                 </span>
               ) : null}
-              <span className={styles.cell}>{line.due && line.status !== "done" ? shortDay(line.due) : ""}</span>
-              <span className={styles.statusCell}>
+              <span className="s1-rq-cell">{line.due && line.status !== "done" ? shortDay(line.due) : ""}</span>
+              <span className="s1-rq-status-cell">
                 <StatusMark status={line.status} />
               </span>
             </button>
@@ -76,21 +76,21 @@ export function InquiryList({
   const groups = track ? sentGroups(lines) : [];
   return (
     <>
-      <div className={`${styles.columnsHead} ${track ? styles.trackRow : styles.buildRow}`} aria-hidden="true">
+      <div className={`s1-rq-columns-head ${track ? "s1-rq-track-row" : "s1-rq-build-row"}`} aria-hidden="true">
         <span>{c.document}</span>
         <span>{c.category}</span>
         <span>{c.facility}</span>
         <span>{c.to}</span>
         {track ? <span>{c.missing}</span> : null}
         <span>{c.due}</span>
-        <span className={styles.statusCell}>{c.status}</span>
+        <span className="s1-rq-status-cell">{c.status}</span>
       </div>
       {!track ? (
         <Rows lines={lines} track={false} selected={selected} onSelect={onSelect} />
       ) : groups.length > 1 ? (
         groups.map((g) => (
           <section key={g.date} aria-label={T.inquiry.sentGroup(g.date, g.lines.length)}>
-            <h3 className={styles.group}>{T.inquiry.sentGroup(g.date, g.lines.length)}</h3>
+            <h3 className="s1-rq-group">{T.inquiry.sentGroup(g.date, g.lines.length)}</h3>
             <Rows lines={g.lines} track selected={selected} onSelect={onSelect} />
           </section>
         ))

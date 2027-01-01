@@ -64,12 +64,15 @@ const page = () => {
 };
 
 let handOver = { draftsMade: 0 };
+/** "METHOD /path-suffix" whose answer waits for this. */
+let held: Record<string, Promise<void>>;
 
 beforeEach(() => {
   lines = [];
   calls = [];
   refuse = {};
   requests = [];
+  held = {};
   canEdit = false;
   handOver = { draftsMade: 0 };
   onChanged.mockClear();
@@ -78,6 +81,8 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body });
+    const wait = Object.entries(held).find(([key]) => key.startsWith(`${method} `) && path.endsWith(key.split(" ")[1]));
+    if (wait) await wait[1];
     const refused = Object.entries(refuse).find(([key]) => key.startsWith(`${method} `) && path.endsWith(key.split(" ")[1]));
     if (refused) return json({ detail: refused[1].detail }, refused[1].status);
     if (path === "/requests/list") return json({ items: requests, counts: { review: requests.length, awaiting: 0, closed: 0 } });
@@ -181,6 +186,21 @@ describe("Inquiry list", () => {
     ]);
   });
 
+  for (const [button, request] of [["Send", "POST /send"], ["Remove", "DELETE /lines/a"]]) {
+    it(`leaves the line being typed in open when a slow ${button} on another comes back`, async () => {
+      lines = [line("a", { message: "Please send." }), line("b")];
+      let answer = () => {};
+      held[request] = new Promise((resolve) => (answer = resolve));
+      await show();
+      fireEvent.click(within(open("a")).getByRole("button", { name: button }));
+      const name = within(open("b")).getByRole("textbox", { name: "Document" });
+      fireEvent.change(name, { target: { value: "Words for B" } });
+      answer();
+      await waitFor(() => expect(row("a")).toBeNull());
+      expect(screen.getByRole("textbox", { name: "Document" })).toHaveValue("Words for B");
+    });
+  }
+
   it("keeps what was typed when someone else saved first, and does not send", async () => {
     lines = [line("a", { message: "Please send." })];
     refuse["PATCH /lines/a"] = { status: 409, detail: "line_changed" };
@@ -255,7 +275,7 @@ describe("Inquiry list", () => {
     fireEvent.click(step(/^Track/));
     const card = open("a");
     expect(within(card).getByText("Sep to Dec 2025 was still missing on 15 Jan. Sustentra’s AI drafted a request for it.")).toBeInTheDocument();
-    expect(within(card).queryByLabelText("Due")).not.toBeInTheDocument();
+    expect(within(card).getByLabelText("Due")).toHaveValue("2020-01-15"); // a wrong date can still be put right
     fireEvent.click(await within(card).findByRole("button", { name: "Request 3" }));
     expect(screen.getByRole("tab", { name: /^Requests/ })).toHaveAttribute("aria-selected", "true");
   });
