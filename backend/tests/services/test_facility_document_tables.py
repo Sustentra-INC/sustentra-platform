@@ -135,10 +135,13 @@ def _current() -> list[dict[str, Any]]:
 @pytest.mark.parametrize("suffix", [".docx", ".pdf"])
 @pytest.mark.parametrize("before, earlier", [
     ((EARLIER, "2. Facilities"), True),  # the title
-    (("2. Facilities", "Table 3: sites in the 2023 base year"), True),  # a caption
+    (("2. Facilities", "Table 3: sites in the 2023 inventory"), True),  # a caption
     (("Base Year Report 2023",), True),  # the document's own heading
     (("Reporting year 2023",), True),
     (("2. Facilities",), False),  # no year at all
+    (("Facilities", "Base year 2019"), False),  # a base year is not the document's year
+    (("Methodology", "Emissions are compared with a 2019 base year."), False),
+    (("Facilities", "EPA Hub 2023 factors were used."), False),
 ])
 def test_the_table_of_a_report_only_suggests_facilities(tmp_path: Path, suffix: str, before: tuple[str, ...], earlier: bool) -> None:
     rows = facility_tables.from_document(_report(tmp_path / f"plan{suffix}", before), "r1", f"plan{suffix}", INVENTORY)
@@ -190,9 +193,12 @@ def test_a_report_fills_a_share_nobody_gives_unless_it_is_of_an_earlier_year() -
     [filled] = facility_list.suggest([], [*_written(SAYS_40), *book])["facilities"]
     assert (filled["jointVenturePct"], filled["source"]["file_name"]) == (40.0, "plan.docx")
     for name, title, rows in (("BaseYear23.pdf", "Facilities", SAYS_40), ("plan.docx", "Facilities, FY23 inventory", SAYS_40),
-                              ("plan.docx", "Facilities", [[*SAYS_40[0], "Notes"], [*SAYS_40[1], "2023 inventory"]])):
+                              ):
         [kept] = facility_list.suggest([], [*_written(rows, name, title), *book])["facilities"]
         assert "jointVenturePct" not in kept, (name, title)
+    # a year inside the table is not the document's
+    [filled] = facility_list.suggest([], [*_written([[*SAYS_40[0], "Notes"], [*SAYS_40[1], "2023 inventory"]]), *book])["facilities"]
+    assert filled["jointVenturePct"] == 40.0
 
 
 def test_an_unreadable_row_of_a_report_switches_off_no_exclusion() -> None:
@@ -231,4 +237,49 @@ def test_a_workbook_is_of_an_earlier_year_by_its_name_and_titles(lines: list[str
     for r, row in enumerate(rows, start=1):
         for c, text in enumerate(row, start=1):
             grid.add("Facilities", r, c, text)
+    assert facility_tables.earlier_workbook(grid, name, INVENTORY) is earlier
+
+
+K = "12 Quarry Rd, Dayton, OH 45402"
+REGION = [["Facility", "Address", "Grid region"], ["Larch Works", K, "CAMX"]]
+
+
+def test_a_region_is_filled_only_beside_the_document_that_states_it() -> None:
+    book = _sheet([["Facility", "Address"], ["Larch Works", K]])
+    [listed] = facility_list.suggest([], [*_written(REGION), *book])["facilities"]
+    assert "gridRegion" not in listed and listed["source"]["file_name"] == "Tamarack_GHG_2025.xlsx"
+    [only] = facility_list.suggest([], _written(REGION))["facilities"]
+    assert (only["gridRegion"], only["source"]["file_name"]) == ("CAMX", "plan.docx")
+    [old] = facility_list.suggest([], _written(REGION, "BaseYear23.docx"))["facilities"]
+    assert "gridRegion" not in old
+    # nor from a second workbook, and a share is not moved beside a region another document states
+    second = _sheet(REGION, "Second.xlsx", "w2")
+    first, other = facility_list.suggest([], [*book, *second])["facilities"][0], facility_list.suggest([], [*second, *book])["facilities"][0]
+    assert first.get("gridRegion") is None and (other["gridRegion"], other["source"]["file_name"]) == ("CAMX", "Second.xlsx")
+    [both] = facility_list.suggest([], [*_written(SAYS_40), *_sheet(REGION)])["facilities"]
+    assert (both["gridRegion"], both["source"]["file_name"]) == ("CAMX", "Tamarack_GHG_2025.xlsx")
+    assert "jointVenturePct" not in both
+
+
+@pytest.mark.parametrize("sheets, name, earlier", [
+    ({"Facilities": [], "eGRID2023": [["CAMX", "428"]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [], "EPA Hub 2024": [["Natural gas", "53"]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [], "2019": [["Scope 1", "10"]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [], "Base Year 2019": [["Scope 1", "10"]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [], "Notes": [["EPA Hub 2023 factors were used."]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [], "Notes": [["Base year 2019"]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [["Base year 2019"]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [["EPA Hub 2023 factors were used."]]}, "GHG inventory.xlsx", False),
+    ({"Facilities": [["Facilities in the 2023 inventory"]]}, "list.xlsx", True),
+    ({"2023 facilities": []}, "list.xlsx", True),
+    ({"Facilities": []}, "Inventory 2023.xlsx", True),
+])
+def test_a_workbooks_year_is_its_file_name_or_its_facility_sheets_title(
+        sheets: dict[str, list[list[str]]], name: str, earlier: bool) -> None:
+    grid = Grid()
+    for index, (sheet, above) in enumerate(sheets.items()):
+        rows = [*above, ["Facility", "Address"], ["Larch Works", K]] if index == 0 else above
+        for r, row in enumerate(rows, start=1):
+            for c, text in enumerate(row, start=1):
+                grid.add(sheet, r, c, text)
     assert facility_tables.earlier_workbook(grid, name, INVENTORY) is earlier

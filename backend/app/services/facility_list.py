@@ -121,7 +121,7 @@ def _add_suggestions(merged: dict[str, dict[str, Any]], rows: Sequence[Mapping[s
 
     found, repeated, unclear = _merged([
         {**{k: v for k, v in r.items() if k not in ("rest", "line")}, "excluded": False, "reason": "",
-         "jv": None if r.get("earlier") else r["jv"]} for r in rows])
+         **({"jv": None, "region": ""} if r.get("earlier") else {})} for r in rows])
     listed = list(merged)
     for key, row in found.items():
         same = [k for k in listed if key_of(merged[k]["name"]) == key_of(row["name"])
@@ -134,8 +134,10 @@ def _add_suggestions(merged: dict[str, dict[str, Any]], rows: Sequence[Mapping[s
             continue
         kept = merged[same[0]]
         fill = kept.setdefault("fill", {})
-        values = {"address": row["address"], "accounts": row["accounts"], "meters": row["meters"], "jv": row["jv"],
-                  "region": _region_of(row)}
+        # No grid region: it would be shown beside a document that does not state it. Nor a share beside one the
+        # listing document does state.
+        values = {"address": row["address"], "accounts": row["accounts"], "meters": row["meters"],
+                  "jv": None if _region_of(kept) else row["jv"]}
         for field, value in values.items():
             if value not in (None, "", []) and kept.get(field) in (None, "", []) and field not in fill:
                 fill[field] = value
@@ -334,7 +336,8 @@ def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]
         same = [s for s in sites if not row["address"] or same_address(s["address"], row["address"])]
         same = [s for s in same if place_of(s["address"]) == place_of(row["address"])] or same
         if not same:
-            sites.append({**row, "accounts": list(row["accounts"]), "meters": list(row["meters"])})
+            sites.append({**row, "accounts": list(row["accounts"]), "meters": list(row["meters"]),
+                          "region_from": {row["source"].get("document_id")} if row.get("region") else set()})
             continue
         gap = row.get("record") and same[0]["address"] and not row["address"] and (
             row["source"].get("document_id") == same[0]["source"].get("document_id"))
@@ -353,6 +356,7 @@ def _merged(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, dict[str, Any]
         kept["reason"] = kept["reason"] or row["reason"]
         kept["jv"] = kept["jv"] if kept["jv"] is not None else row["jv"]
         if row.get("region"):
+            kept["region_from"].add(row["source"].get("document_id"))
             kept["region_differs"] = kept.get("region_differs") or bool(kept.get("region")) and _subregion(kept["region"]) != _subregion(row["region"])
             kept["region"] = kept.get("region") or row["region"]
         for numbers in ("accounts", "meters"):
@@ -458,8 +462,6 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
         fill = row.get("fill") or {}
         entry.update({"facilityId": ids_of[key], "name": old["name"] if renamed or (suggested and old.get("name")) else row["name"],
                       "listKey": key, "source": row["source"]})
-        if not entry.get("gridRegion") and (region := _region_of(row) or fill.get("region")):  # the reviewer's own stands
-            entry["gridRegion"] = region
         if row["address"] and not (suggested and entry.get("address")):
             entry["address"] = row["address"]
         elif entry.get("address"):  # a document that leaves the address out does not take it away
@@ -482,6 +484,9 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
             if isinstance(chosen, dict) and chosen.get("pct") not in (None, 0, 100) and chosen["pct"] == old.get("jointVenturePct"):
                 entry["controlShare"] = {**chosen, "pct": row["jv"]}  # it was the joint venture's %, which the document changes
             entry["jointVenturePct"] = row["jv"]
+        # the reviewer's own stands; a document's only where that document is the one shown
+        if not entry.get("gridRegion") and (region := _region_of(row)) and entry["source"].get("document_id") in row["region_from"]:
+            entry["gridRegion"] = region
         facilities.append(entry)
     if facilities:  # with none from the documents there is no list to suggest, and the reviewer's stands
         used = {id(f) for f in matched.values()}

@@ -827,7 +827,9 @@ def test_an_accepted_list_stays_accepted_when_a_report_states_a_grid_region(
     assert undone.status_code == 200, undone.text
     found = listing(eid)
     assert found["state"] == "pending"
-    assert {f["name"]: f.get("gridRegion") for f in found["facilities"]}["Kent Cannery"] == "NWPP"
+    # only beside the document that states it: Kent Cannery is shown with the list that names it, not with the report
+    regions = {f["name"]: f.get("gridRegion") for f in found["facilities"]}
+    assert regions["Kent Cannery"] is None and regions["Birch Annex"] == "NWPP"
 
 
 def test_a_typed_list_accepted_before_report_tables_were_read_does_not_go_back_to_waiting(
