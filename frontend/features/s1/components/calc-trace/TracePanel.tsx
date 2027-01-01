@@ -144,7 +144,8 @@ const hasValue = (op: TraceOperation | undefined) => Boolean(op) && op?.result.v
 function OperationTable({ block, name, inputs, reported, onOpenDocument }: { block: TraceBlock; name: string; inputs: Inputs; /** On the panel's last line: the company's side of it is the total the company reported. */ reported?: ReportedFigures; onOpenDocument?: OpenDocument }) {
   const columns = new Map(block.columns.map((c) => [c.key, c]));
   const shape = block.recomputed ?? block.company;
-  if (!shape) return <p className="s1-muted">Not calculated.</p>;
+  // Nothing worked on either side: a panel's last line still says what the company reported.
+  if (!shape) return reported ? <ReportedLine block={block} name={name} total={reported.total} /> : <p className="s1-muted">Not calculated.</p>;
   const single = isSingle(shape);
   const resultColumn = columns.get(shape.result.column);
   const label = (key: string) => columns.get(key)?.label ?? key;
@@ -249,6 +250,43 @@ function OperationTable({ block, name, inputs, reported, onOpenDocument }: { blo
         <tbody>
           {row("company", block.company)}
           {row("recomputed", block.recomputed)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The block drawn where a trace stops before its last line. */
+const LINE_TOTAL: TraceBlock = { id: "results.total", label: "Line total", columns: [{ key: "total", label: "Total", unit: "t CO2e", is_result: true, display: { dp: 2 } }] };
+
+/** A last line with no working: the reported total beside a recomputed side that is not calculated. */
+function ReportedLine({ block, name, total }: { block: TraceBlock; name: string; total: number | null }) {
+  const column = block.columns.find((c) => c.is_result);
+  return (
+    <div className="s1-vw-scroll">
+      <table className="s1-vw-steps s1-cp-grid s1-cp-ops" aria-label={name}>
+        <thead>
+          <tr>
+            <th />
+            <th className="s1-vw-num s1-cp-out-head">
+              {column?.label ?? "Total"}
+              {column?.unit ? <span className="s1-cp-unit"> ({column.display_unit ?? prettyUnit(column.unit)})</span> : null}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="s1-cp-co">
+            <td>{SIDE_NAME.company}</td>
+            <td className="s1-vw-num s1-cp-out">
+              {total === null ? <span className="s1-muted">Not entered</span> : operandText({ column: column?.key ?? "total", value: total, unit: column?.unit }, column)}
+            </td>
+          </tr>
+          <tr className="s1-cp-rec">
+            <td>{SIDE_NAME.recomputed}</td>
+            <td className="s1-vw-num s1-cp-out">
+              <em className="s1-muted">Not calculated.</em>
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -470,6 +508,12 @@ export function TracePanel({ trace, decisions, reported, onOpenDocument }: { tra
       {(trace.steps ?? []).map((s) => (
         <StepView key={s.id} step={s} trace={trace} reported={reported} onOpenDocument={onOpenDocument} />
       ))}
+      {/* A trace that stops before its results still ends on the reported total. A line held for its source choice has
+          its summary figures under the panel instead. */}
+      {reported && reported.total !== null && !(trace.steps ?? []).some((s) => (s.blocks ?? []).some((b) => b.id === "results.total"))
+        && !(!trace.steps?.length && choices.some((c) => c.id === "ef_source")) ? (
+        <ReportedLine block={LINE_TOTAL} name="Results · Line total" total={reported.total} />
+      ) : null}
     </div>
     </NotAppliedProvider>
   );

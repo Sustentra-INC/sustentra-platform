@@ -70,3 +70,19 @@ describe("the last line of a calculation panel", () => {
     expect(rows()[0]).not.toContain("—");
   });
 });
+
+// No accepted evidence and no company activity: nothing is worked, and the reported total still ends the panel.
+describe("a line with nothing worked", () => {
+  const empty = { ...TRACE, steps: [{ ...TRACE.steps[0], blocks: [{ ...TRACE.steps[0].blocks[0], company: undefined, recomputed: undefined }] }] } as unknown as LineTrace;
+  const none = { ...TRACE, state: "blocked", steps: [] } as unknown as LineTrace;
+
+  it.each(["mobile", "electricity", "steam", "fugitive"] as const)("shows the reported total on a %s panel", (panel) => {
+    for (const trace of [empty, none]) {
+      render(<TracePanel trace={{ ...trace, panel } as LineTrace} reported={{ total: 1134, difference: null }} />);
+      const [company, recomputed] = rows();
+      expect(company).toMatch(/Company1,134/);
+      expect(recomputed).toContain("Not calculated.");
+      cleanup();
+    }
+  });
+});
