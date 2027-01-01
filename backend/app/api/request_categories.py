@@ -29,6 +29,7 @@ from backend.app.core.db import get_db_session
 from backend.app.services import engagement_service, request_service, workpaper_item_service
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
+from backend.app.services.request_service import removed_draft
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
 
@@ -135,7 +136,8 @@ async def get_request_tree(
     engagement = await _visible(db, engagement_id, user)
     rows = await workpaper_item_service.list_items(db, engagement["id"], KIND)
     context = await _context(db, engagement, user) if tab == "documents" else None
-    return rts.build_tree(tab, engagement.get("settings"), [r["payload"] for r in rows if isinstance(r["payload"], dict)],
+    return rts.build_tree(tab, engagement.get("settings"), [r["payload"] for r in rows
+                                                       if isinstance(r["payload"], dict) and not removed_draft(r["payload"])],
                           context, await replies.activity(db, engagement["id"]))
 
 

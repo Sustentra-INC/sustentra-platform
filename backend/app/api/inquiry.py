@@ -1,19 +1,21 @@
 """Inquiry: the documents an auditor asks the client for once, and tracks (sheet "Requests", B9 to B15).
 
 * GET    /v1/engagements/{id}/inquiry                              Build and Track, with coverage worked out now (s1_reader)
+* POST   /v1/engagements/{id}/inquiry/sync                         the due-date hand-over (no email)
 * POST   /v1/engagements/{id}/inquiry/suggest                      add the suggested lines that are not there yet
 * POST   /v1/engagements/{id}/inquiry/lines                        add a line
 * PATCH  /v1/engagements/{id}/inquiry/lines/{line_id}              edit a draft; on a sent line only ``due``
 * DELETE /v1/engagements/{id}/inquiry/lines/{line_id}              remove a draft (marked, never deleted)
-* POST   /v1/engagements/{id}/inquiry/lines/{line_id}/send         a person sends it: the state changes, no email leaves yet
+* POST   /v1/engagements/{id}/inquiry/lines/{line_id}/send         a person sends it (email behind its setting)
 * POST   /v1/engagements/{id}/inquiry/lines/{line_id}/complete     Mark complete
 * POST   /v1/engagements/{id}/inquiry/lines/{line_id}/uncomplete   Unmark complete
 
 Changes are s1_writer: another org's engagement answers 404, a provider_admin 403 and an archived engagement 409. A
 client gets 404 on every route here: the portal shows none of this. Errors are ``{"detail": "<code>"}``.
 
-Nothing here writes to a document, a review decision or a calculation, so no total can move. No audit events yet: the
-activity log's words for them are a later piece; each line keeps who added, sent, completed and removed it.
+Nothing here writes to a document, a review decision or a calculation, so no total can move. The only audit event is the
+hand-over's ``request_created``: the activity log's words for the rest are a later piece; each line keeps who added, sent,
+completed and removed it.
 
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
@@ -29,7 +31,9 @@ from backend.app.api.request_replies import _engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import engagement_service, inquiry_coverage, inquiry_suggest
+from backend.app.services import client_portal_service as portal
+from backend.app.services import engagement_service, inquiry_coverage, inquiry_handover, inquiry_suggest
+from backend.app.services import request_notification_service as notifications
 from backend.app.services import inquiry_service as inquiry
 from backend.app.services.engagement_recalculation_service import setup_facilities
 from backend.app.services.engagement_setup import team_initials_for
@@ -72,22 +76,35 @@ async def _arrivals(db: AsyncSession, engagement: dict[str, Any], user: CurrentU
                     rows: list[dict[str, Any]]) -> list[inquiry_coverage.Arrival]:
     if not any(r["state"] == inquiry.SENT for r in rows):
         return []  # nothing is tracked yet: no need to read the documents
-    return inquiry_coverage.arrivals(await _loaded(db, engagement, user))
+    ties = await inquiry.ties(db, engagement["id"])
+    return inquiry_coverage.arrivals(await _loaded(db, engagement, user), ties)
 
 
 def _sites(engagement: dict[str, Any]) -> int:
     return len(setup_facilities(engagement.get("settings")))
 
 
+async def _shown(db: AsyncSession, engagement: dict[str, Any],
+                 views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A draft the hand-over took back is not a request anyone can open: the line shows none."""
+
+    if any(v["requestId"] for v in views):
+        hidden = await inquiry_handover.removed_drafts(db, engagement["id"])
+        views = [{**v, "requestId": None} if v["requestId"] in hidden else v for v in views]
+    return views
+
+
 async def _view(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, row: dict[str, Any]) -> dict[str, Any]:
     found = await _arrivals(db, engagement, user, [row])
-    return inquiry.view(row, inquiry.contacts(engagement), found, _sites(engagement))
+    view = inquiry.view(row, inquiry.contacts(engagement), found, _sites(engagement))
+    return (await _shown(db, engagement, [view]))[0]
 
 
 async def _page(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> dict[str, Any]:
     rows = await inquiry.rows(db, engagement["id"])
     people, found = inquiry.contacts(engagement), await _arrivals(db, engagement, user, rows)
-    return inquiry.page([inquiry.view(r, people, found, _sites(engagement)) for r in rows])
+    return inquiry.page(await _shown(db, engagement, [
+        inquiry.view(r, people, found, _sites(engagement)) for r in rows]))
 
 
 async def _room(db: AsyncSession, engagement: dict[str, Any], adding: int) -> None:
@@ -104,6 +121,22 @@ async def get_inquiry(
 ) -> dict[str, Any]:
     engagement = await _engagement(db, engagement_id, user, write=False)
     return await _page(db, engagement, user)
+
+
+@router.post(_BASE + "/sync")
+async def sync_inquiry(
+    engagement_id: str,
+    user: CurrentUser = Depends(s1_writer),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """The due-date hand-over (``services/inquiry_handover``), for the page to call when an auditor opens it; the reader
+    process also runs it every hour. Sends nothing. Answers like the GET, with ``draftsMade`` and ``draftsRemoved``."""
+
+    engagement = await _engagement(db, engagement_id, user, write=True)
+    rows = await inquiry.rows(db, engagement["id"])
+    found = await _arrivals(db, engagement, user, rows)
+    done = await inquiry_handover.sync(db, engagement, found, _sites(engagement))
+    return {"draftsMade": done["made"], "draftsRemoved": done["removed"], **await _page(db, engagement, user)}
 
 
 @router.post(_BASE + "/suggest")
@@ -212,7 +245,7 @@ async def send_line(
     send: InquirySender = Depends(get_inquiry_sender),
 ) -> dict[str, Any]:
     """Moves the line to Track, once: a second Send, or a second auditor at the same moment, gets 409 ``already_sent``.
-    NO EMAIL LEAVES in this version, and the answer says so (``email.sent`` false)."""
+    The email leaves only with ``REQUEST_EMAIL_FALLBACK_ENABLED`` on; the answer says which (``email``)."""
 
     engagement = await _engagement(db, engagement_id, user, write=True)
     version = _fields(body, ("version",)).get("version")
@@ -234,14 +267,28 @@ async def send_line(
             raise inquiry.InquiryError(422, "contact_email_required")
     except inquiry.InquiryError as exc:
         raise _refuse(exc) from exc
-    result = send(background, InquiryMail(line_id, str(engagement["id"]), row["contact_id"], email, row["message"],
-                                          str(user.id)))
+    contact_id = row["contact_id"]
+    access = bool(await notifications.client_users(db, engagement, [contact_id]))
+    revoked = not access and (await portal.portal_statuses(db, engagement["id"], [contact_id]))[contact_id][
+        "status"] == "revoked"
+    result = NOT_SENT
+    if not revoked:  # someone took this contact's access away: no text of ours reaches them by email
+        if notifications.email_fallback_on():
+            try:
+                await notifications.check_message_budget(db, engagement["org_id"], user.id, 1)
+            except notifications.NotificationError as exc:
+                raise HTTPException(status_code=exc.status, detail=exc.code, headers=exc.headers) from exc
+        firm = await notifications.org_name_of(db, engagement["org_id"])
+        result = send(background, InquiryMail(
+            line_id, str(engagement["org_id"]), email,
+            notifications.inquiry_email(engagement, row["message"], access, firm), user))
     row = await inquiry.update(db, engagement["id"], line_id, {
         "state": inquiry.SENT, "sent_by": user.id, "sent_by_initials": _initials(engagement, user),
         "email_result": result}, ("sent_at",))
+    await notifications.notify_inquiry_sent(db, engagement, contact_id)
     note = "No email was sent." if result == NOT_SENT else None
     return {"line": await _view(db, engagement, user, row),
-            "email": {"sent": False, "result": result, "note": note}}
+            "email": {"sent": result != NOT_SENT, "result": result, "note": note}}
 
 
 async def _mark(db: AsyncSession, engagement_id: str, line_id: str, user: CurrentUser,
@@ -264,6 +311,7 @@ async def _mark(db: AsyncSession, engagement_id: str, line_id: str, user: Curren
     if complete:
         row = await inquiry.update(db, engagement["id"], line_id, {
             "completed_by": user.id, "completed_by_initials": _initials(engagement, user)}, ("completed_at",))
+        await inquiry_handover.take_back(db, engagement["id"], row, even_if_edited=True)
     else:
         row = await inquiry.unmark(db, engagement["id"], line_id, user.id, _initials(engagement, user))
     return {"line": await _view(db, engagement, user, row)}

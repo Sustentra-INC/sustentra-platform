@@ -106,6 +106,15 @@ def stamp(at: datetime) -> str:
     return at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond // 1000:03d}Z"
 
 
+REMOVED_DRAFT = "inquiryRemoved"
+
+
+def removed_draft(ask: Mapping[str, Any]) -> bool:
+    """A draft made from an Inquiry gap and taken back before anyone sent or edited it: kept, but in no list."""
+
+    return bool(ask.get(REMOVED_DRAFT))
+
+
 def request_number(ask: Mapping[str, Any]) -> int | None:
     """The number of the request the ask was sent in, or None if it was never sent."""
 

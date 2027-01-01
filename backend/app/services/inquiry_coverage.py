@@ -12,7 +12,7 @@ from __future__ import annotations
 import calendar
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -128,9 +128,10 @@ class Arrival:
     end: date | None
     dated_type: bool  # the document type carries dates, so a missing date means they could not be read
     facility: str | None = None  # the facility's name as written, None when none could be told
+    lines: frozenset[str] = frozenset()  # ids of the Inquiry lines the client uploaded this file for
 
 
-def arrivals(loaded: Any) -> list[Arrival]:
+def arrivals(loaded: Any, ties: Mapping[str, frozenset[str]] | None = None) -> list[Arrival]:
     """The records of every live document with the category, fuel and facility they sit under. A client upload still
     waiting in "Uploaded by client" counts where the system would file it; a record a person moved off its line does not
     count for that line."""
@@ -169,7 +170,44 @@ def arrivals(loaded: Any) -> list[Arrival]:
             out.append(Arrival(doc.document_id, file_name, str(arrived_at) if arrived_at else None, category, level2,
                                frozenset(names), start, end, dated_type,
                                written.get(str(facility_id)) or (line.label if line is not None and names else None)))
+    return _tied(out, loaded, ties or {})
+
+
+def _tied(found: list[Arrival], loaded: Any, ties: Mapping[str, frozenset[str]]) -> list[Arrival]:
+    """``found`` with each file's Inquiry lines on it. A tied file that sits under no category (not read yet, a list, a
+    Boundary document) is added, so its line still receives it."""
+
+    if not ties:
+        return found
+    out = [replace(a, lines=ties.get(a.document_id, frozenset())) for a in found]
+    placed = {a.document_id for a in out}
+    for doc in loaded.docs:
+        if doc.document_id in ties and doc.document_id not in placed:
+            arrived = doc.document.get("uploaded_at")
+            out.append(Arrival(doc.document_id, str(doc.document.get("file_name") or ""),
+                               str(arrived) if arrived else None, "", None, frozenset(), None, None,
+                               doc.canonical_type_id in DATED_TYPES, lines=ties[doc.document_id]))
     return out
+
+
+def _mine(line: Mapping[str, Any], arrival: Arrival) -> Arrival | None:
+    """The arrival as this line sees it, or None when it is not the line's. A file uploaded for the line is always its
+    own; its dates do not count when it was read as another category, or another facility, than the line's."""
+
+    key, facility = str(line.get("category_key") or ""), str(line.get("facility") or "")
+    if matches(key, facility, arrival):
+        return arrival
+    if str(line.get("id") or "") not in arrival.lines:
+        return None
+    category, _, level2 = key.partition(":")
+    other_category = bool(category in cl.CATEGORY_LABEL and arrival.category and (
+        category != arrival.category or (level2 and level2 != "general" and arrival.level2 and level2 != arrival.level2)))
+    wanted = _name(facility)
+    other_site = bool(wanted and wanted != _name(COMPANY_WIDE) and arrival.facility_names
+                      and wanted not in arrival.facility_names)
+    if other_category or other_site:
+        return replace(arrival, start=None, end=None, dated_type=False)
+    return arrival
 
 
 def _slot(slots: Iterable[Any], index: int | None) -> Any:
@@ -226,10 +264,12 @@ def coverage(line: Mapping[str, Any], found: Sequence[Arrival], sites: int = 0) 
     never covered by itself: one site's bills say nothing of the others'. Its months are worked out for each facility
     that has sent something, and only Mark complete finishes it."""
 
-    mine = [a for a in found if matches(str(line.get("category_key") or ""), str(line.get("facility") or ""), a)]
+    line_id = str(line.get("id") or "")
+    mine = [seen for seen in (_mine(line, a) for a in found) if seen is not None]
     measure = line.get("measure")
     if measure == NONE:
-        mine = [a for a in mine if not a.dated_type]  # a fuel bill is not a vehicle list
+        # a fuel bill is not a vehicle list, unless the client uploaded it for this line
+        mine = [a for a in mine if not a.dated_type or line_id in a.lines]
     start, end = line.get("period_start"), line.get("period_end")
     period_text = str(line.get("period_text") or "")
 
@@ -272,7 +312,7 @@ def coverage(line: Mapping[str, Any], found: Sequence[Arrival], sites: int = 0) 
             missing = period_text if len(months) == every else _runs(months)
     elif not received:
         missing = period_text or None
-    if shared:
+    if shared and not (measure == NONE and any(line_id in a.lines for a in mine)):
         covers = False
     return {"missingByFacility": by_facility, "received": sorted(received.values(), key=lambda e: (e["arrivedAt"] or "", e["fileName"])),
             "coversPeriod": covers, "missing": missing, "missingMonths": months,

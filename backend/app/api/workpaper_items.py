@@ -107,6 +107,8 @@ async def list_workpaper_items(
     rows = await workpaper_item_service.list_items(db, engagement["id"], kind)
     items = []
     for row in rows:
+        if row["kind"] == "ask" and request_service.removed_draft(row["payload"]):
+            continue  # taken back by the Inquiry hand-over before anyone used it
         if row["kind"] == "methodology":  # same shape as the review's GET; removed rows are not listed
             if row["payload"].get("removed") or row["item_key"] == methodology_review.META_KEY:
                 continue  # the page-state item is not a field

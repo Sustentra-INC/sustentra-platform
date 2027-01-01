@@ -45,6 +45,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
+from backend.app.workers import inquiry_tick
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.observability import configure_logging
@@ -62,6 +63,7 @@ from backend.app.workers import reader_health
 
 EXIT_OVERRAN = 75  # EX_TEMPFAIL: a read ran past max_run_seconds
 REQUEUE_EVERY_SECONDS = 30
+HANDOVER_EVERY_SECONDS = 3600  # the Inquiry due-date hand-over (``inquiry_tick``)
 IDLE_TOUCH_SECONDS = 30
 ERROR_BACKOFF_SECONDS = (2, 5, 15, 30, 60)
 
@@ -142,7 +144,9 @@ class ProcessingReader:
         clock: Callable[[], float] = time.monotonic,
         chunks: Any | None = None,
         chunk_service: Any | None = None,
+        handover: Callable[[], int] | None = None,
     ) -> None:
+        self._handover = handover
         self._chunks: Any = chunks  # the chunk queue (None: no chunk is ever claimed)
         self._chunk_service: Any = chunk_service
         self._runs = runs
@@ -357,6 +361,7 @@ class ProcessingReader:
             "heartbeat_seconds": s.heartbeat_seconds, "max_run_seconds": s.max_run_seconds})
         failures = 0
         last_requeue: float | None = None
+        last_handover: float | None = None
         while not self.stop.is_set():
             try:
                 self._touch_alive()
@@ -364,6 +369,12 @@ class ProcessingReader:
                 if last_requeue is None or now - last_requeue >= REQUEUE_EVERY_SECONDS:
                     last_requeue = now  # before the call: a failing requeue must not block the claims
                     self.requeue_expired()
+                if self._handover is not None and (last_handover is None or now - last_handover >= HANDOVER_EVERY_SECONDS):
+                    last_handover = now
+                    try:
+                        self._handover()
+                    except Exception as exc:  # it must never stop the reading
+                        logger.error("inquiry_handover_failed", extra=_failure(exc, "handover_failed"))
                 ran = self.run_once()
                 failures = 0
                 if ran is None:
@@ -387,7 +398,8 @@ def build_reader(settings: Settings, stop: threading.Event) -> ProcessingReader:
                                          ChunkingSettings.from_settings(settings))
     return ProcessingReader(
         ProcessingRunRepository(), uploads, PipelineOrchestrationService(), uploads.storage_service,
-        settings=ReaderSettings.from_settings(settings), stop=stop, chunks=chunks, chunk_service=chunk_service)
+        settings=ReaderSettings.from_settings(settings), stop=stop, chunks=chunks, chunk_service=chunk_service,
+        handover=inquiry_tick.run)
 
 
 def idle(stop: threading.Event, reason: str, alive_file: Path | None = None) -> int:

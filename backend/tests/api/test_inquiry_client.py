@@ -1,8 +1,7 @@
-"""Inquiry is the audit team's: no portal route and no portal answer holds any of it, and a client is refused."""
+"""The team's Inquiry routes refuse a client, who has one read of their own (``tests/db/test_inquiry_portal_db.py``)."""
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable
 from typing import Any
 
@@ -10,17 +9,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.api import inquiry as inquiry_api
-from backend.app.api import portal as portal_api
 from backend.app.core.db import get_db_session
 from backend.app.main import app
-from backend.app.services import client_portal_service
 from backend.tests.api.conftest import ORG_A
 
 
-def test_the_client_portal_holds_nothing_of_inquiry() -> None:
-    assert not [p for p in app.openapi()["paths"] if "portal" in p and "inquiry" in p]
-    for module in (portal_api, client_portal_service):
-        assert "inquiry" not in inspect.getsource(module).lower()
+def test_the_portal_has_one_inquiry_route_and_it_is_the_clients_own() -> None:
+    paths = [p for p in app.openapi()["paths"] if "portal" in p and "inquiry" in p]
+    assert paths and {p.split("/portal/", 1)[1] for p in paths} == {"engagements/{engagement_id}/inquiry"}
 
 
 @pytest.mark.parametrize(("method", "path"), sorted(

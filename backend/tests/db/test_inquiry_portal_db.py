@@ -1,0 +1,246 @@
+# ruff: noqa: F811
+"""Inquiry's client side and the due-date hand-over through the real app and Postgres RLS: one draft per gap, also for
+two syncs at once; an edited draft kept; an untouched one taken back; uploads tied to a line; what a client sees; Send
+with the email setting on and off; the reader's tick. Invented data.
+
+Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import create_engine
+
+from backend.app.api import documents as documents_api
+from backend.app.api import reviews as reviews_api
+from backend.app.core.config import get_settings
+from backend.app.core.db import to_sync_url
+from backend.app.repositories.document_repository import PostgresDocumentRepository
+from backend.app.repositories.extraction_result_repository import PostgresExtractionResultRepository
+from backend.app.repositories.pipeline_repository import PostgresPipelineRunRepository
+from backend.app.repositories.review_repository import PostgresReviewDecisionRepository
+from backend.app.services import evidence_cache, inquiry_handover
+from backend.app.services.document_upload_service import DocumentUploadService
+from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
+from backend.app.services.review_decision_service import ReviewDecisionService
+from backend.app.services.local_storage_service import LocalStorageService
+from backend.app.workers import inquiry_tick
+from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` and `seeded` are autouse fixtures
+    APP_URL,
+    BASE,
+    MAILS,
+    PORTAL,
+    _send,
+    clear_mail,
+    invited_client,
+    pytestmark,
+    req,
+    rows,
+    seeded,
+)
+from backend.tests.db.test_inquiry_db import add, add_bill, make, totals, url
+from backend.tests.db.test_request_replies import pdf_file
+
+MARTA = "marta@client.test"
+
+
+@pytest.fixture(autouse=True)
+def stores(tmp_path: Any) -> Iterator[None]:
+    engine = create_engine(to_sync_url(APP_URL or ""), pool_size=2, max_overflow=0)
+    original = (documents_api._upload_service, documents_api._pipeline_service, documents_api._storage_service,
+                reviews_api.current_service())
+    documents_api.configure_services(
+        upload_service=DocumentUploadService(storage_service=LocalStorageService(tmp_path / "uploads"),
+                                             document_repository=PostgresDocumentRepository(engine)),
+        pipeline_service=PipelineOrchestrationService(
+            pipeline_repository=PostgresPipelineRunRepository(engine),
+            extraction_result_repository=PostgresExtractionResultRepository(engine)))
+    reviews_api.configure_service(ReviewDecisionService(repository=PostgresReviewDecisionRepository(engine)))
+    evidence_cache.LOADED.clear()
+    evidence_cache.RECALCULATION.clear()
+    yield
+    documents_api.configure_services(upload_service=original[0], pipeline_service=original[1],
+                                     storage_service=original[2])
+    reviews_api.configure_service(original[3])
+    engine.dispose()
+
+
+@pytest.fixture()
+def email_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("REQUEST_EMAIL_FALLBACK_ENABLED", "true")
+    get_settings.cache_clear()
+    yield
+    monkeypatch.delenv("REQUEST_EMAIL_FALLBACK_ENABLED")
+    get_settings.cache_clear()
+
+
+def send_line(engagement: str, line: dict[str, Any]) -> dict[str, Any]:
+    response = req("POST", url(engagement, "lines", line["id"], "send"))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def sent_line(engagement: str, contact: str, due_in: int, **fields: Any) -> dict[str, Any]:
+    due = (inquiry_handover.today() + timedelta(days=due_in)).isoformat()
+    return send_line(engagement, add(engagement, contact, due=due, **fields))["line"]
+
+
+def sync(engagement: str) -> dict[str, Any]:
+    response = req("POST", url(engagement, "sync"))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def tracked(body: dict[str, Any], line: dict[str, Any]) -> dict[str, Any]:
+    return next(x for g in body["track"]["groups"] for x in g["lines"] if x["id"] == line["id"])
+
+
+def asks(engagement: str) -> list[dict[str, Any]]:
+    response = req("GET", f"{BASE}/{engagement}/requests/list")
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+def due_now(engagement: str, line: dict[str, Any]) -> None:
+    changed = req("PATCH", url(engagement, "lines", line["id"]),
+                  body={"due": inquiry_handover.today().isoformat()})
+    assert changed.status_code == 200, changed.text
+
+
+def upload(engagement: str, token: str, line_id: str | None, name: str = "fleet.pdf") -> Any:
+    return req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token,
+               data={"inquiry_line_id": line_id} if line_id else None, files=[pdf_file(name)], multipart=True)
+
+
+def test_one_draft_on_the_due_date_also_for_two_syncs_at_once() -> None:
+    engagement, people = make()
+    line = sent_line(engagement, people["Marta Ibarra"], 1)
+    add_bill(engagement, "2025-01-01", "2025-08-31", accepted=False)
+    assert sync(engagement)["draftsMade"] == 0 and asks(engagement) == []  # the day before
+    due_now(engagement, line)
+
+    async def both() -> list[Any]:
+        return list(await asyncio.gather(*[_send("POST", url(engagement, "sync"), "a_member") for _ in range(2)]))
+
+    answers = asyncio.run(both())
+    assert [a.status_code for a in answers] == [200, 200], answers[0].text
+    assert sorted(a.json()["draftsMade"] for a in answers) == [0, 1]
+    assert sync(engagement)["draftsMade"] == 0
+    key = f"ASK-INQ-{line['id']}"
+    [ask] = asks(engagement)
+    assert (ask["id"], ask["status"], ask["from"], ask["title"], ask["text"], ask["period"]) == (
+        key, "draft", "inquiry", "Gas bills, Sep to Dec 2025",
+        "Please send the Gas bills for Kansas City Plant, Sep to Dec 2025.", "Sep to Dec 2025")
+    assert tracked(sync(engagement), line)["requestId"] == key
+    assert MAILS == []  # no email leaves from a send with the setting off, or from a sync
+
+    add_bill(engagement, "2025-09-01", "2025-10-31", accepted=False)  # a late document shrinks what is asked
+    sync(engagement)
+    assert asks(engagement)[0]["period"] == "Nov to Dec 2025"
+    before = totals(engagement)
+    add_bill(engagement, "2025-11-01", "2025-12-31", accepted=False)
+    assert sync(engagement)["draftsRemoved"] == 1
+    assert asks(engagement) == [] and totals(engagement) == before
+    after = tracked(sync(engagement), line)
+    assert after["status"] == "done" and after["requestId"] is None
+    assert len(rows("SELECT 1 FROM workpaper_items WHERE item_key = $1", key)) == 1  # kept
+
+
+def test_documents_first_no_draft_an_edited_draft_is_kept_and_mark_complete_removes_it() -> None:
+    engagement, people = make()
+    marta = people["Marta Ibarra"]
+    whole = sent_line(engagement, marta, 0)
+    add_bill(engagement, "2025-01-01", "2025-12-31", accepted=False)
+    assert sync(engagement)["draftsMade"] == 0
+    assert tracked(sync(engagement), whole)["requestId"] is None
+
+    edited = sent_line(engagement, marta, 0, facility="St Louis Plant")
+    other = sent_line(engagement, marta, 0, facility="St Louis Plant", document="Delivery notes")
+    assert sync(engagement)["draftsMade"] == 2
+    changed = req("PATCH", f"{BASE}/{engagement}/requests/ASK-INQ-{edited['id']}", body={"whatIsNeeded": "My words"})
+    assert changed.status_code == 200, changed.text
+    add_bill(engagement, "2025-01-01", "2025-03-31", accepted=False)
+    assert req("POST", url(engagement, "lines", other["id"], "complete")).status_code == 409  # nothing for St Louis
+    assert [a["text"] for a in asks(engagement) if a["id"].endswith(edited["id"])] == ["My words"]
+
+    kansas = sent_line(engagement, marta, 0, period="Jan 2025 to Jan 2026")
+    assert sync(engagement)["draftsMade"] == 1
+    done = req("POST", url(engagement, "lines", kansas["id"], "complete"))
+    assert done.status_code == 200, done.text
+    assert done.json()["line"]["requestId"] is None
+    assert not [a for a in asks(engagement) if a["id"].endswith(kansas["id"])]
+    assert req("POST", url(engagement, "lines", kansas["id"], "uncomplete")).status_code == 200
+    assert sync(engagement)["draftsMade"] == 0  # the same draft comes back, never a second
+    assert [a for a in asks(engagement) if a["id"].endswith(kansas["id"])]
+
+
+def test_what_a_client_sees_and_an_upload_tied_to_a_line() -> None:
+    engagement, people = make()
+    token = invited_client(engagement, people["Marta Ibarra"], MARTA)
+    fleet = sent_line(engagement, people["Marta Ibarra"], 30, document="Vehicle list", category="",
+                      categoryKey="", facility="Company-wide", period="")
+    gas = sent_line(engagement, people["Marta Ibarra"], 0)
+    draft = add(engagement, people["Marta Ibarra"])
+
+    def seen() -> dict[str, Any]:
+        response = req("GET", f"{PORTAL}/engagements/{engagement}/inquiry", token)
+        assert response.status_code == 200, response.text
+        return {i["id"]: i for i in response.json()["items"]}
+
+    items = seen()
+    assert set(items) == {fleet["id"], gas["id"]}
+    assert items[gas["id"]] == {"id": gas["id"], "title": "Gas bills, Kansas City Plant", "period": "Jan to Dec 2025",
+                                "due": inquiry_handover.today().isoformat(), "missing": "Jan to Dec 2025", "files": []}
+
+    stored = "SELECT count(*) AS n FROM s1_documents WHERE engagement_id = $1"
+    other, others = make()
+    for wrong in (draft["id"], sent_line(other, others["Marta Ibarra"], 0)["id"], "nonsense"):
+        refused = upload(engagement, token, wrong)
+        assert (refused.status_code, refused.json()) == (404, {"detail": "line_not_found"})
+    assert rows(stored, engagement)[0]["n"] == 0
+
+    before = totals(engagement)
+    assert upload(engagement, token, fleet["id"]).status_code == 201
+    [file] = seen()[fleet["id"]]["files"]
+    assert file["name"] == "fleet.pdf" and file["uploadedAt"]
+    body = req("GET", url(engagement)).json()
+    assert tracked(body, fleet)["status"] == "done" and len(tracked(body, fleet)["received"]) == 1
+    assert tracked(body, gas)["received"] == []
+    assert rows("SELECT count(*) AS n FROM inquiry_uploads")[0]["n"] == 1
+    assert totals(engagement) == before
+
+    assert sync(engagement)["draftsMade"] == 1
+    key = f"ASK-INQ-{gas['id']}"
+    sent = req("POST", f"{BASE}/{engagement}/requests/send", body={"askIds": [key]})
+    assert sent.status_code == 200, sent.text
+    assert [a["status"] for a in asks(engagement)] == ["sent"]
+    assert upload(engagement, token, gas["id"], "march.pdf").status_code == 201
+    assert [(a["status"], a["lastReplyKind"]) for a in asks(engagement)] == [("pending", "client")]
+    thread = req("GET", f"{PORTAL}/engagements/{engagement}/requests/{key}/thread", token).json()
+    assert [(r["body"], r["files"]) for r in thread["replies"]] == [("Uploaded by client: march.pdf", [])]
+    assert tracked(req("GET", url(engagement)).json(), gas)["noDates"] is False  # not read yet: received only
+    assert req("GET", f"{PORTAL}/engagements/{engagement}/inquiry", "a_member").status_code == 404
+
+
+def test_send_emails_only_with_the_setting_on(email_on: None) -> None:
+    engagement, people = make()
+    body = send_line(engagement, add(engagement, people["Marta Ibarra"]))
+    assert body["email"] == {"sent": True, "result": "queued", "note": None}
+    [(template, to, variables)] = MAILS
+    assert (template, to, variables["message"], variables["link"]) == (
+        "request_message", MARTA, "Please send the Gas bills.", "")
+    assert variables["reply_to"] == "member@acme.test"
+    assert rows("SELECT email_result FROM inquiry_lines")[0]["email_result"] == "sent"
+
+
+def test_the_readers_tick_makes_the_draft() -> None:
+    engagement, people = make()
+    line = sent_line(engagement, people["Marta Ibarra"], 0)
+    assert inquiry_tick.run() == 1 and inquiry_tick.run() == 0
+    assert [a["id"] for a in asks(engagement)] == [f"ASK-INQ-{line['id']}"]
+    assert MAILS == []

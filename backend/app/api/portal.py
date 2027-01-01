@@ -5,7 +5,7 @@
 * GET  /v1/portal/engagements/{engagement_id}/requests/{ask_id}/thread                          the request and its replies
 * POST /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies                         reply (multipart: ``body`` + 0-10 ``files``)
 * GET  /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/download | preview | pages/{n}/image
-* POST /v1/portal/engagements/{engagement_id}/uploads                                           a general upload (multipart ``files``)
+* POST /v1/portal/engagements/{engagement_id}/uploads                                           a general upload (multipart ``files``; ``inquiry_line_id``)
 * GET  /v1/portal/notifications                                                                 the client's own notifications (BE-10)
 * POST /v1/portal/notifications/{notification_id}/read | /v1/portal/notifications/read-all      mark them read (BE-10)
 * POST /v1/portal/engagements/{engagement_id}/done                                              the client's "Done" button (BE-8b)
@@ -40,6 +40,7 @@ from backend.app.core.config import get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import client_portal_service as portal
 from backend.app.services import document_audit
+from backend.app.services import portal_inquiry_service as portal_inquiry
 from backend.app.services import request_notification_service as notifications
 from backend.app.services.client_portal_service import PortalError
 from backend.app.services.otp_delivery import TaskEmailSender, get_task_email_sender
@@ -288,6 +289,7 @@ async def upload_documents(
     background: BackgroundTasks,
     files: list[UploadFile] | None = File(None),
     client_upload_id: str | None = Form(None),
+    inquiry_line_id: str | None = Form(None),
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
@@ -306,6 +308,8 @@ async def upload_documents(
         if any(refuses_macros(info.file_name, content) for content, info in checked):
             raise UploadRejected(415, "unsupported_type")
         await portal.check_upload_rate(db, user, len(checked))
+        line = (await portal_inquiry.line_of(db, engagement, user, inquiry_line_id)  # before anything is stored
+                if inquiry_line_id else None)
     except PortalError as exc:
         raise portal.http_error(exc) from exc
     except UploadRejected as exc:
@@ -344,6 +348,8 @@ async def upload_documents(
                 await portal.file_in_client_inbox(db, engagement, user, str(document["document_id"]))
             await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
                 "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made)})
+            if line is not None:
+                await portal_inquiry.tie(db, engagement, user, line, made, rr._meta(request))
             emails = await portal.on_client_activity(db, engagement, user, kind="upload")
             if get_settings().s1_processing == "queued":  # the normal reading, last: nothing is read that is not filed
                 for document in made:

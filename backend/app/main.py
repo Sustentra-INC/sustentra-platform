@@ -36,6 +36,7 @@ from .api import (
     partial_acceptance,
     pipeline,
     portal,
+    portal_inquiry,
     processing_runs,
     recalculation,
     request_categories,
@@ -68,6 +69,7 @@ S1_ROUTERS = (
     engagement_members.router,  # BE-9
     client_contacts.router,  # BE-8: invite / resend / revoke a client contact's portal access
     portal.router,  # BE-8: the client portal (the only routes a client user may call)
+    portal_inquiry.router,  # the client's own Inquiry lines
     documents.router,
     document_batches.router,
     processing_runs.router,

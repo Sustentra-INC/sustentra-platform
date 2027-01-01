@@ -73,6 +73,7 @@ FOLLOW_UP = "request_follow_up"
 CLIENT_UPLOAD = "client_upload"
 CLIENT_DONE = "client_done"
 REOPENED = "request_reopened"  # migration 0050
+INQUIRY_SENT = "inquiry_sent"  # migration 0065; the client's only
 REQUEST_KINDS = (ASSIGNED, SENT, REPLY, FOLLOW_UP, CLIENT_UPLOAD, CLIENT_DONE, REOPENED)
 
 MAX_PEOPLE = 50  # assignees, and tagged contacts, per request
@@ -393,11 +394,13 @@ async def check_message_budget(db: AsyncSession, org_id: Any, user_id: Any, emai
     cfg = get_settings()
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"request-message:{org_id}"})
     row = (await db.execute(
-        text("SELECT COALESCE(sum((metadata->>'message_emails_queued')::int), 0) AS org_total, "
-             "COALESCE(sum((metadata->>'message_emails_queued')::int) FILTER (WHERE actor_user_id = :uid), 0) AS mine, "
-             "extract(epoch FROM min(created_at) + interval '1 hour' - now()) AS wait "
+        text("SELECT COALESCE(sum(n), 0) AS org_total, COALESCE(sum(n) FILTER (WHERE uid = :uid), 0) AS mine, "
+             "extract(epoch FROM min(at) + interval '1 hour' - now()) AS wait FROM ("
+             "SELECT actor_user_id AS uid, (metadata->>'message_emails_queued')::int AS n, created_at AS at "
              "FROM audit_logs WHERE org_id = :org AND event_type IN ('request_sent', 'request_reply_added') "
-             "AND metadata ? 'message_emails_queued' AND created_at > now() - interval '1 hour'"),
+             "AND metadata ? 'message_emails_queued' AND created_at > now() - interval '1 hour' "
+             "UNION ALL SELECT sent_by, 1, sent_at FROM inquiry_lines WHERE org_id = :org "
+             "AND email_result IN ('queued', 'sent', 'failed') AND sent_at > now() - interval '1 hour') AS queued"),
         {"org": org_id, "uid": user_id})).mappings().one()
     if row["mine"] + emails > cfg.request_message_user_per_hour or row["org_total"] + emails > cfg.request_message_org_per_hour:
         wait = max(60, min(3600, int(row["wait"] or 3600)))
@@ -581,6 +584,23 @@ async def plan_fallback(db: AsyncSession, engagement: Mapping[str, Any], ask: Ma
                 "footer": message_footer(firm, False)}, contact_id, (ask_id,)))
         report.append({"contactId": contact_id, "name": name, "status": status})
     return Fallback(tuple(emails), tuple(report))
+
+
+async def notify_inquiry_sent(db: AsyncSession, engagement: Mapping[str, Any], contact_id: str) -> None:
+    """The portal notice for an Inquiry send, for a contact with access. In the app only: the email is the sender's."""
+
+    await _notify(db, engagement, await client_users(db, engagement, [contact_id]), kind=INQUIRY_SENT, ask_id=None,
+                  title="Your audit team has sent you a request", link=client_link(engagement["id"]), mail=None)
+
+
+def inquiry_email(engagement: Mapping[str, Any], message: str, portal_access: bool, firm: str) -> dict[str, Any]:
+    """The variables of the ``request_message`` email for one Inquiry line: the words of a request email."""
+
+    return {"email_subject": "Your audit team has sent you a request", "message": message,
+            "link": _full(client_link(engagement["id"])) if portal_access else "",
+            "link_label": "Open your requests in Sustentra",
+            "reply_note": "" if portal_access else f"{firm} will share a secure link to reply.",
+            "footer": message_footer(firm, portal_access)}
 
 
 # --- the events --------------------------------------------------------------------------------------

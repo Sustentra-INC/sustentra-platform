@@ -22,6 +22,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from backend.app.api import portal as portal_api
+from backend.app.api import portal_inquiry as portal_inquiry_api
 from backend.app.api.v1 import auth as auth_api
 from backend.app.api.v1 import router as v1_router
 from backend.app.core.auth import CurrentUser, get_current_user, require_role
@@ -129,7 +130,7 @@ def _endpoints(router: Any) -> Iterator[Any]:
 
 
 def test_only_the_portal_and_the_session_routes_are_marked_allows_client() -> None:
-    marked = {r.endpoint for r in portal_api.router.routes}  # type: ignore[attr-defined]
+    marked = {r.endpoint for router in (portal_api.router, portal_inquiry_api.router) for r in router.routes}  # type: ignore[attr-defined]
     assert marked and all(getattr(e, "allows_client", False) for e in marked)
     assert getattr(auth_api.me, "allows_client", False) and getattr(auth_api.logout, "allows_client", False)
     others: list[str] = []

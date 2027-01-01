@@ -42,7 +42,7 @@ async def list_requests(
 ) -> dict[str, Any]:
     engagement = await _visible(db, engagement_id, user)
     stored = await workpaper_item_service.list_items(db, engagement["id"], requests_api.KIND)
-    rows = [(r["item_key"], r["payload"]) for r in stored if isinstance(r["payload"], dict)]
+    rows = [(r["item_key"], r["payload"]) for r in stored if isinstance(r["payload"], dict) and not rs.removed_draft(r["payload"])]
     settings = engagement.get("settings")
     context = (await _context(db, engagement, user)
                if lists.needs_documents([ask for _key, ask in rows], settings) else None)

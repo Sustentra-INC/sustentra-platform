@@ -118,6 +118,25 @@ async def unmark(db: AsyncSession, engagement_id: Any, line_id: str, user_id: An
     return dict(found.mappings().one())
 
 
+async def ties(db: AsyncSession, engagement_id: Any) -> dict[str, frozenset[str]]:
+    """``{document_id: line ids}``: the files the client uploaded for a line."""
+
+    found = await db.execute(text("SELECT document_id, line_id::text AS line_id FROM inquiry_uploads "
+                                  "WHERE engagement_id = :e"), {"e": engagement_id})
+    out: dict[str, set[str]] = {}
+    for row in found.mappings():
+        out.setdefault(row["document_id"], set()).add(row["line_id"])
+    return {document: frozenset(lines) for document, lines in out.items()}
+
+
+async def tie(db: AsyncSession, org_id: Any, engagement_id: Any, line_id: str, document_id: str, file_name: str,
+              user_id: Any) -> None:
+    await db.execute(text(
+        "INSERT INTO inquiry_uploads (org_id, engagement_id, line_id, document_id, file_name, client_user_id) "
+        "VALUES (:org, :e, CAST(:line AS uuid), :doc, :name, :user) ON CONFLICT (line_id, document_id) DO NOTHING"),
+        {"org": org_id, "e": engagement_id, "line": line_id, "doc": document_id, "name": file_name, "user": user_id})
+
+
 # --- what a person sends --------------------------------------------------------------------------
 def _clean(value: Any, field: str, limit: int) -> str:
     if value is None:
