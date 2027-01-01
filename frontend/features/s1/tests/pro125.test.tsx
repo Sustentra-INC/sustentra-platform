@@ -65,7 +65,6 @@ describe("built-in help", () => {
     ["Verification", "components/S1Chrome.tsx", 'label: "Verification"'],
     ["Findings and conclusions", "components/S1Chrome.tsx", 'label: "Findings and conclusions"'],
     ["Excluded documents", "components/EvidenceTree.tsx", 'title="Excluded documents"'],
-    ["Blocking intake", "components/DashboardScreen.tsx", '<Section title="Blocking intake">'],
     ["press Send", "components/EvidenceRequests.tsx", ': "Send"}'],
     ["Excel", "components/OutputScreen.tsx", "Download workpaper (Excel)"],
   ])("says %s as the screen does", (name, file, drawn) => {
