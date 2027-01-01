@@ -71,6 +71,13 @@ describe("was, under an edited value", () => {
     expect(was(unitWord("MMBtu"))).toEqual(["was therms"]);
   });
 
+  it("says both when the number is another one and the unit is the stored one", () => {
+    const accepted = { ...unitWord("MMBtu"), accepted: true };
+    expect(was(quantity("999", "MMBtu"), accepted)).toEqual(["was 2,468", "was therms"]);
+    // The quantity kept its printed unit: the accepted unit has nothing to say.
+    expect(was(quantity("999", "therms"), accepted)).toEqual(["was 2,468"]);
+  });
+
   it("says the unit of a heat content when only that was changed, and the number when no unit is printed", () => {
     expect(was(heat("1.0370", "MMBtu/CCF"))).toEqual(["was therms/CCF"]);
     expect(was(heat("1.037", "MMBtu/scf", ""))).toEqual(["was 1.0370"]);
