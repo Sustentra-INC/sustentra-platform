@@ -1,8 +1,5 @@
 "use client";
 
-import { useState } from "react";
-
-import { UnsavedDialog } from "../document-panel/leave";
 import type { ConcludeBody } from "./api";
 import type { Draft } from "./pageState";
 import { T } from "./text";
@@ -66,20 +63,16 @@ const YES_NO = [
 export function ConclusionCard({
   askId,
   draft,
-  unsent,
   onDraft,
   onClose,
 }: {
   askId: string;
-  /** A message to the client is typed and not sent. */
-  unsent: boolean;
   draft: Draft;
   onDraft: (patch: Draft) => void;
   onClose: (answers: ConcludeBody) => void;
 }) {
   const answers = answersOf(draft);
   const result = resultOf(draft);
-  const [leaving, setLeaving] = useState(false);
   const asks = draft.outcome === "misstatement" || draft.outcome === "nonconformity";
   return (
     <section className="s1-rq-card" aria-label={T.conclusionTitle}>
@@ -108,19 +101,10 @@ export function ConclusionCard({
         </p>
       ) : null}
       <div className="s1-rq-box-end">
-        <button className="s1-button s1-button--pri" type="button" disabled={!answers || Boolean(draft.busy)} onClick={() => answers && (unsent ? setLeaving(true) : onClose(answers))}>
+        <button className="s1-button s1-button--pri" type="button" disabled={!answers || Boolean(draft.busy)} onClick={() => answers && onClose(answers)}>
           {T.closeRequest}
         </button>
       </div>
-      {leaving ? (
-        <UnsavedDialog
-          why={T.unsavedWhy}
-          onAnswer={(leave) => {
-            setLeaving(false);
-            if (leave && answers) onClose(answers);
-          }}
-        />
-      ) : null}
     </section>
   );
 }

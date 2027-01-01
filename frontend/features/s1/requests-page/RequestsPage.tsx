@@ -151,6 +151,7 @@ export function RequestsPage(props: RequestsPageProps) {
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState<{ draft?: DraftRequest } | null>(null);
   const [panel, setPanel] = useState<{ ids: string[]; pending: boolean; problem: string | null } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
 
   // Search also finds a request by a file's name, as today: the document it was raised on (the Supporting documents
   // tree has those), and the files of the conversations read.
@@ -248,6 +249,7 @@ export function RequestsPage(props: RequestsPageProps) {
 
   /** Saves any edited text first, so the window writes the words on screen. A person still presses Send there. */
   async function openSend(ids: string[]) {
+    opener.current = document.activeElement as HTMLElement | null; // before saving disables it
     for (const id of ids) if (!(await saveText(id))) return;
     setPanel({ ids, pending: false, problem: null });
   }
@@ -444,7 +446,7 @@ export function RequestsPage(props: RequestsPageProps) {
       <Elsewhere
         page={{ ...page, drafts: Object.fromEntries(Object.entries(drafts).map(([id, d]) => [id, { ...d, tab: list?.items.find((i) => i.id === id)?.tab ?? d.tab }])) }}
         update={update}
-        asks={asks} openId={which === "requests" ? openId : undefined} />
+        asks={asks} lines={which === "requests"} openId={which === "requests" ? openId : undefined} />
       {fileProblem ? (
         <div className="s1-system-banner" role="alert">
           <strong>{T.changeNotSaved}</strong>
@@ -590,6 +592,7 @@ export function RequestsPage(props: RequestsPageProps) {
           onKeep={keepSendText}
           onClose={() => setPanel(null)}
           onSend={(ids, lineNumbers, message) => void send(ids, lineNumbers, message)}
+          opener={opener}
           onCopied={() => flash(T.copied)}
         />
       ) : null}

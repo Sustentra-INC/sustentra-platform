@@ -64,6 +64,7 @@ let failCode: string;
 let lost: Record<string, () => void>;
 /** How many contacts the follow-up route says it told. */
 let notified: number;
+let contacts: NonNullable<typeof engagementConfig.clientContacts> | undefined;
 /** The replies of each request's thread. */
 let replies: Record<string, unknown[]>;
 /** Each request's raised-on document, as the Supporting documents tree names it. */
@@ -93,6 +94,7 @@ beforeEach(() => {
   replies = {};
   lost = {};
   notified = 1;
+  contacts = undefined;
   raisedOn = {};
   vi.clearAllMocks();
   zones = [];
@@ -169,7 +171,7 @@ function Host() {
   const asks = items.map(ask);
   return (
     <RequestsPage
-      engagement={engagementConfig}
+      engagement={contacts ? { ...engagementConfig, clientContacts: contacts } : engagementConfig}
       asks={asks}
       store={store}
       onChanged={() => {}}
@@ -565,24 +567,42 @@ describe("Requests page: nothing typed or sent goes wrong unnoticed", () => {
     expect(chaser()).toHaveValue("any news?");
   });
 
-  it("does not close a request silently while a reply is unsent, and keeps the words", async () => {
+  it("closes with no question while a reply is unsent, and shows the words that were not sent", async () => {
     items = [item("A")];
     await openAwaiting("A");
     fireEvent.change(chaser(), { target: { value: "half written" } });
     fireEvent.click(screen.getByRole("radio", { name: "No issue" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Why?" }), { target: { value: "Checked." } });
     await press("Close request");
-    const ask1 = screen.getByRole("dialog", { name: "Your changes aren't saved" });
-    expect(posted("/conclude")).toHaveLength(0);
-    fireEvent.click(within(ask1).getByRole("button", { name: "Go back" }));
-    expect(chaser()).toHaveValue("half written");
-    await press("Close request");
-    await press("Close without saving");
+    expect(screen.queryByRole("dialog")).toBeNull(); // nothing would be lost, so nothing is asked
     expect(posted("/conclude")).toHaveLength(1);
     items = [item("A", { status: "closed", tab: "closed", state: "resolved" })];
     fireEvent.click(tab(/Closed/));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Chase the client" })).toBeNull());
-    expect(await screen.findByText(/half written/)).toBeInTheDocument();
+    expect(screen.getByText(/half written/)).toBeInTheDocument();
+  });
+
+  it("gives the keyboard back to Send when the send window is cancelled", async () => {
+    contacts = [{ id: "c1", name: "Morgan Osei", email: "morgan@example.test", company: "Alder", title: "Finance" }];
+    items = [item("D", { status: "draft", tab: "review", state: "not_yet_sent", number: null })];
+    await show();
+    await open("D");
+    const send = screen.getByRole("button", { name: "Send" });
+    send.focus();
+    await press("Send");
+    const panel = await screen.findByRole("dialog", { name: "Send requests" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(send);
+  });
+
+  it("draws no empty heading for a request without a title", async () => {
+    items = [item("A", { title: null })];
+    await show();
+    fireEvent.click(tab(/Awaiting/));
+    fireEvent.click(row("A"));
+    await screen.findByText("Text A");
+    expect(screen.queryAllByRole("heading", { level: 2 }).filter((h) => !h.textContent)).toEqual([]);
   });
 
   it("keeps an edit of a draft that someone else sent meanwhile", async () => {

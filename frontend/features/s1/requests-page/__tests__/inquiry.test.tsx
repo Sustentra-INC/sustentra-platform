@@ -201,6 +201,20 @@ describe("Inquiry list", () => {
     });
   }
 
+  it("says a failed Send on the Requests list too, and leads back to the line", async () => {
+    lines = [line("a", { message: "Please send." })];
+    refuse["POST /send"] = { status: 500, detail: "boom" };
+    let answer = () => {};
+    held["POST /send"] = new Promise((resolve) => (answer = resolve));
+    await show();
+    fireEvent.click(within(open("a")).getByRole("button", { name: "Send" }));
+    fireEvent.click(step(/^Requests/));
+    answer();
+    fireEvent.click(await screen.findByRole("button", { name: /^Inquiry: / }));
+    expect(step(/^Inquiry/)).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("region", { name: "Document: Gas bills a" })).toBeInTheDocument();
+  });
+
   it("keeps what was typed when someone else saved first, and does not send", async () => {
     lines = [line("a", { message: "Please send." })];
     refuse["PATCH /lines/a"] = { status: 409, detail: "line_changed" };

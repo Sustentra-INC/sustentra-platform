@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import type { SendMessage } from "../api/requests";
 import { NOT_SAVED_TITLE } from "../requests/maybePromise";
@@ -21,7 +21,10 @@ export function SendPanel({
   onClose,
   onSend,
   onCopied,
+  opener,
 }: {
+  /** What opened the window: the keyboard goes back there. */
+  opener: RefObject<HTMLElement | null>;
   engagement: EngagementConfig;
   drafts: Ask[];
   problem: string | null;
@@ -68,8 +71,8 @@ export function SendPanel({
   // The keyboard stays in the window while it is open, and goes back to what opened it.
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    if (!box.current?.contains(opener)) box.current?.focus();
+    const from = opener.current;
+    if (!box.current?.contains(document.activeElement)) box.current?.focus();
     const hold = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || !box.current) return;
       const all = [...box.current.querySelectorAll<HTMLElement>("input, textarea, a[href], button:not([disabled])")];
@@ -81,9 +84,9 @@ export function SendPanel({
     window.addEventListener("keydown", hold);
     return () => {
       window.removeEventListener("keydown", hold);
-      if (opener?.isConnected) opener.focus();
+      if (from?.isConnected) from.focus();
     };
-  }, []);
+  }, [opener]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && untouched && !pending) onClose();
