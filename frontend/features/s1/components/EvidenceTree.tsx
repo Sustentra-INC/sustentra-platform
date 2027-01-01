@@ -312,16 +312,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const lineMap = useMemo(() => new Map((tree?.lines ?? []).map((l) => [l.key, l])), [tree]);
   const filtered = facilityId !== null;
   // The labels the server already sends, for the full "Also in" path.
-  const pathLabels = useMemo(() => {
-    const scopes = new Map<string, string>();
-    const categories = new Map<string, string>();
-    for (const s of tree?.blocks.supporting.scopes ?? []) {
-      scopes.set(s.scope, s.label);
-      for (const c of s.categories) categories.set(c.category, c.label);
-    }
-    return { scopes, categories };
-  }, [tree]);
-
   if (problem) {
     return (
         <div className="s1-system-banner" role="alert">
@@ -383,14 +373,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     if (key === tree?.blocks.supporting.client_uploads?.key) return tree.blocks.supporting.client_uploads.label;
     const line = lineMap.get(key);
     return line ? treeLineTitle(line) : UNKNOWN_LINE_LABEL;
-  }
-
-  /** "Scope 2 › Purchased energy › Electricity › Kent Cannery"; today's short title when a label is missing. */
-  function alsoInPath(line: CalculationLine): string {
-    const scope = pathLabels.scopes.get(line.scope);
-    const category = pathLabels.categories.get(line.category);
-    if (!scope || !category || !line.level2_label || !line.label) return treeLineTitle(line);
-    return [scope, category, line.level2_label, ...(line.category === "contractual" && line.anchor_kind === "company" ? [] : [line.label])].join(" › ");
   }
 
   /** The folders of Block 1; empty on an older server. */
@@ -470,7 +452,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const kept = doc.reread;
     const rereadStatus: RereadState | null =
       local ?? (kept ? { typeId: kept.canonical_type_id, typeName: kept.type_name, status: kept.status === "failed" ? "failed" : "reading", message: kept.error ?? undefined } : null);
-    const also = doc.also_in.map((key) => lineMap.get(key)).filter((l): l is CalculationLine => Boolean(l));
     const menu = docMenu(id, doc.document_id, doc.file_name, [
       { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
     ]);
@@ -494,7 +475,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           {doc.facility_name && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
             <span className="s1-chip">{doc.facility_name}</span>
           ) : null}
-          {doc.facility_note ? <span>{doc.facility_note}</span> : null}
           {doc.facility_suggestion ? (
             <AiFacilityNote
               facilityName={doc.facility_suggestion.facility_name}
@@ -543,11 +523,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             )
           ) : null}
           {doc.flags.includes("unknown_line") ? <span>Its line was deleted</span> : null}
-          {also.map((l) => (
-            <span key={l.key} className="s1-et-also">
-              Also in {alsoInPath(l)}
-            </span>
-          ))}
           {signable && period ? <span>{period}</span> : null}
           {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false })}
         </span>

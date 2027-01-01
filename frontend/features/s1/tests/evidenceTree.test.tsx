@@ -1,8 +1,6 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignOffContext } from "../components/SignOff";
@@ -202,7 +200,7 @@ describe("the Evidence tree", () => {
     expect(within(head).getByText("33% accepted")).toBeInTheDocument();
     expect(screen.getAllByText("1 document").length).toBeGreaterThan(0);
     expect(screen.getByText("Added by J. Park \u00b7 Nov 4")).toBeInTheDocument();
-    expect(screen.getByText("Also in Scope 2 › Purchased energy › Electricity › Kent")).toBeInTheDocument();
+    expect(screen.queryByText(/Also in /)).toBeNull();
     expect(screen.getByText("Excluded documents")).toBeInTheDocument();
   });
 
@@ -832,52 +830,35 @@ describe("the blocks match the design", () => {
     expect(head("Unassigned supporting evidence").querySelector(".s1-et-bar-track")).not.toBeNull();
   });
 
-  it("shows the full path in Also in, for every line a document is on", async () => {
-    const lines = ["Müller Käserei – Zürich", "東京工場", "Plant 3", "Plant 4", "Plant 5"].map((label, i) =>
-      line(`s2:purchased_energy:electricity:fac-${i}`, label, { scope: "s2", category: "purchased_energy", level2: "electricity", level2_label: "Electricity" })
-    );
+  it("PRO-178: a document on several lines, or with rows on different facilities, has no explanatory text under it", async () => {
+    const note = "The rows of this document are on different facilities (Harbor Works, Mill Road). Each row is placed by its own facility name.";
     const tree: TreeData = {
       ...TREE,
-      lines: [KENT, PLANT, ELEC, ...lines],
       blocks: {
         ...TREE.blocks,
         supporting: {
           ...TREE.blocks.supporting,
-          scopes: TREE.blocks.supporting.scopes.map((sc) =>
-            sc.scope !== "s1"
-              ? sc
-              : {
-                  ...sc,
-                  categories: sc.categories.map((c) => ({
-                    ...c,
-                    level2s: c.level2s.map((l2) => ({
-                      ...l2,
-                      lines: l2.lines.map((l) => (l.line.key === KENT.key ? { ...l, documents: [doc("jan", { also_in: lines.map((x) => x.key) })] } : l)),
-                    })),
-                  })),
-                }
-          ),
+          scopes: TREE.blocks.supporting.scopes.map((sc) => ({
+            ...sc,
+            categories: sc.categories.map((c) => ({
+              ...c,
+              level2s: c.level2s.map((l2) => ({
+                ...l2,
+                lines: l2.lines.map((l) =>
+                  l.line.key === KENT.key ? { ...l, documents: [doc("jan", { also_in: [PLANT.key], facility_id: null, facility_name: "Harbor Works, Mill Road", facility_note: note })] } : l
+                ),
+              })),
+            })),
+          })),
         },
       },
     };
     mocks.byPath = { [TREE_PATH]: tree };
     render(<Harness />);
     await expandAll();
-    for (const label of ["Müller Käserei – Zürich", "東京工場", "Plant 3", "Plant 4", "Plant 5"]) {
-      const el = screen.getByText(`Also in Scope 2 › Purchased energy › Electricity › ${label}`);
-      expect(el).toHaveClass("s1-et-also");
-    }
-    const css = readFileSync(join(__dirname, "../styles/s1-workpaper.css"), "utf8");
-    expect(css).toMatch(/\.s1-et-also\s*{[^}]*overflow-wrap:\s*anywhere/);
-  });
-
-  it("falls back to the short title when a label is missing", async () => {
-    const bare = line("s2:purchased_energy:electricity:fac-kc01", "Kent", { scope: "s2", category: "purchased_energy", level2: "electricity", level2_label: "" });
-    const tree: TreeData = { ...TREE, lines: [KENT, PLANT, bare] };
-    mocks.byPath = { [TREE_PATH]: tree };
-    render(<Harness />);
-    await expandAll();
-    expect(screen.getByText("Also in Kent")).toBeInTheDocument();
+    expect(screen.getByText("Harbor Works, Mill Road")).toHaveClass("s1-chip");
+    expect(screen.queryByText(note)).toBeNull();
+    expect(screen.queryByText(/Also in /)).toBeNull();
   });
 
   it("shows empty states and no bars for an empty engagement", async () => {
