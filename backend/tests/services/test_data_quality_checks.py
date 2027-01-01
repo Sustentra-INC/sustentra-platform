@@ -466,3 +466,20 @@ def test_one_supplys_gap_links_its_bills_and_gives_no_percentage() -> None:
     (finding,) = [f for f in run_checks(records, YEAR) if f["trigger"] == "missing_month"]
     assert [d["document_id"] for d in finding["document_refs"]] == ["NORTH"]
     assert "%" not in finding["message"] and "coverage_percent" not in finding["detail"]
+
+
+@pytest.mark.parametrize("name", ["GHG Inventory.xlsx", "inventory.XLSM", "fuel.csv"])
+def test_a_workbooks_own_rows_are_not_overlapping_bills(name: str) -> None:
+    """Open flag 225: rows of one workbook (one per boiler, say) cover the same dates and are not one bill twice."""
+
+    rows = [bill("W1", "2025-01-01", "2025-12-31", quantity, record=n, file_name=name, account=account)
+            for n, (quantity, account) in enumerate([(100.0, None), (200.0, None), (300.0, "A"), (400.0, "B")], 1)]
+    assert [f for f in run_checks(rows, YEAR) if f["check"] == "Q-004"] == []
+
+
+def test_a_workbooks_rows_are_still_compared_with_a_bill() -> None:
+    rows = [bill("W1", "2025-01-01", "2025-12-31", 100.0 * n, record=n, file_name="GHG.xlsx") for n in (1, 2)]
+    found = [f for f in run_checks([*rows, bill("D1", "2025-03-01", "2025-03-31")], YEAR) if f["check"] == "Q-004"]
+    assert [f["trigger"] for f in found] == ["overlap_same_source_different_document_id"] * 2
+    two = [bill("D2", "2025-01-01", "2025-01-31", q, record=n) for n, q in ((1, 5.0), (2, 6.0))]  # a PDF: still asked
+    assert [f["check"] for f in run_checks(two, (None, None))] == ["Q-004"]
