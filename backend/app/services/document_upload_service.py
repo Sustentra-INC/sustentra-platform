@@ -124,31 +124,23 @@ class DocumentUploadService:
         find = getattr(self._document_repository, "find_original_by_content", None)
         if find is None:
             return self._document_repository.save(record)
-        # An earlier upload of these bytes that failed before it was ever read or used is not the original. A file
-        # whose reading failed can hold a person's figures, so it stays the original like any other.
-        unused = getattr(self._document_repository, "never_read_or_used", None)
-        failed: list[str] = []
-        saved: dict | None = None
-        for _ in range(8):
+        take_over = getattr(self._document_repository, "take_over_unused_failed", None)
+        for _ in range(3):
             original = find(record["engagement_id"], record.get("org_id"), digest)
-            if (original is not None and unused is not None and original.get("processing_status") == "failed"
-                    and unused(str(original["document_id"]))):
-                failed.append(str(original["document_id"]))
-                self._document_repository.patch(failed[-1], {"content_sha256": None})  # free the original's place
-                continue
+            if original is not None and take_over is not None and original.get("processing_status") == "failed":
+                revived = {**record, "document_id": original["document_id"], "exact_duplicate_of": None}
+                if take_over(revived):  # an upload that never got anywhere: this one takes its place
+                    return revived
             record["exact_duplicate_of"] = original["document_id"] if original else None
             try:
                 saved = self._document_repository.save(record)
-                break
             except OriginalTaken:
                 continue  # another upload of the same bytes was stored first: look again, now it is the original
-        if saved is not None:
-            # the failed ones become the copies, so reading one again can never count the file twice
-            for document_id in failed:
-                self._document_repository.patch(document_id, {
-                    "content_sha256": digest,
-                    "exact_duplicate_of": saved.get("exact_duplicate_of") or saved["document_id"]})
-            return saved
+            if original is None:
+                return saved
+            # the upload it repeats may have been discarded while this one was being stored: then this one counts
+            self._document_repository.hand_over_if_discarded(str(original["document_id"]))
+            return self._document_repository.get_by_id(str(saved["document_id"])) or saved
         delete = getattr(self._storage_service, "delete_upload", None)
         if delete is not None:  # nothing keeps this file: do not leave its bytes behind
             delete(record["storage_uri"])
@@ -198,11 +190,11 @@ class DocumentUploadService:
         return guard(f"upload:{org_id}:{engagement_id}:{client_upload_id}") if guard else nullcontext()
 
     def discard_upload(self, document_id: str) -> None:
-        """A failed upload's record: marked failed, no longer the answer to its upload id, and no longer the
-        original of its bytes (so the same file sent again is a document of its own, not a copy of this one)."""
+        """A failed upload's record: marked failed and no longer the answer to its upload id. It keeps its content hash,
+        so the same file sent again takes its place. When another file is already its copy, that one becomes the
+        document that counts and this one its copy."""
 
-        self._document_repository.patch(
-            document_id, {"processing_status": "failed", "upload_discarded": True, "content_sha256": None})
+        self._document_repository.discard(document_id)
 
     def find_by_client_upload_id(self, *, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
         """The document already stored for this upload id in this organization's engagement."""

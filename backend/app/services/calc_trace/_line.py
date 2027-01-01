@@ -133,7 +133,11 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
            result: dict[str, Any], choices: list[Choice], context: dict[str, Any]) -> LineTrace:
     step1, step2 = line["step1"], line["step2"]
     company = line.get("company")
-    company_rows = company["step3"]["gases"] if company else None
+    # Stationary: the line's company working is the company's activity on OUR factors and GWPs, which is not what the
+    # company did. Only its activity is the company's: the other boxes are filled from its workbook
+    # (``company_column.panel``), and stay empty where the workbook has nothing.
+    worked = company if family != "stationary" else None
+    company_rows = worked["step3"]["gases"] if worked else None
     runs = _groups(rows)
     company_runs = _groups(company_rows) if company_rows else None
     inputs: dict[str, TraceInput] = {}
@@ -225,8 +229,8 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         "unit_conversion", "Unit conversion", "constant",
         recomputed=Side(float(step2["factor"]), factor_unit, "reference", reference_source(step2.get("source"))))
     company_conversion = None
-    if company and given:
-        cs2 = company["step2"]
+    if worked and given:
+        cs2 = worked["step2"]
         c_from, c_to = normalise_unit(cs2["from_unit"]), normalise_unit(cs2["to_unit"])
         company_conversion = ops.make_operation([
             Term(None, _operand("activity", float(given["quantity"]), c_from, input_id="activity.total",
@@ -332,10 +336,10 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     ops.verify(mine_sum, float(result["sum_co2e_t"]))
     ops.verify(mine_total, float(result["total_co2e_t"]))
     their_sum = their_total = None
-    if company and co2e_company_terms:
+    if worked and co2e_company_terms:
         their_sum, their_total = totals(co2e_company_terms, share)
-        ops.verify(their_sum, float(company["results"]["sum_co2e_t"]))
-        ops.verify(their_total, float(company["results"]["total_co2e_t"]))
+        ops.verify(their_sum, float(worked["results"]["sum_co2e_t"]))
+        ops.verify(their_total, float(worked["results"]["total_co2e_t"]))
         _annotate(mine_sum, their_sum)
         _annotate(mine_total, their_total)
     results_step = TraceStep("results", None, "Results", [
@@ -353,7 +357,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         TraceStep("gwp", 4, "Step 4 · CO₂e", gwp_blocks, note="Mass × global warming potential"),
         results_step]
     recomputed_total: float | None = float(result["total_co2e_t"])
-    company_total = float(company["results"]["total_co2e_t"]) if company else None
+    company_total = float(worked["results"]["total_co2e_t"]) if worked else None
     if not parts or "no_evidence" in flags:  # nothing accepted: the recomputed sum and total are empty, never 0
         for block in results_step.blocks:
             block.recomputed = None

@@ -29,7 +29,7 @@ describe("Claude's type suggestion", () => {
     expect(html).not.toMatch(/CT-/);
   });
 
-  it("says in words that Claude disagreed, and leaves the type as the rules set it", () => {
+  it("PRO-179: marks a disagreement as a type to check, with no paragraph, and leaves the type as the rules set it", () => {
     const item = mapBackendDocumentToEvidenceItem(document, {
       canonical_type_id: "CT-S2-ELEC",
       canonical_type_source: "classifier",
@@ -39,10 +39,8 @@ describe("Claude's type suggestion", () => {
     expect(item.typeReviewReason).toBe("Type to check");
     const html = renderToStaticMarkup(<AiTypeNote item={item} />);
     expect(html).toContain("Type to check");
-    expect(html).toContain("The rules chose Purchased electricity record");
-    expect(html).toContain("The type was not changed");
-    expect(html).toContain("page 1");
-    expect(html).toContain("Refrigerant service record");
+    expect(html).not.toContain("The rules chose");
+    expect(html).not.toContain("page 1");
     expect(html).not.toMatch(/CT-/);
   });
 
@@ -72,17 +70,16 @@ describe("Claude's type suggestion", () => {
     expect(renderToStaticMarkup(<AiTypeNote item={old} />)).toBe("");
   });
 
-  it("names an unknown type id in words and never shows the id", () => {
+  it("never shows an unknown type id", () => {
     const html = renderToStaticMarkup(<AiTypeNote item={disagreeing({ canonical_type_id: "CT-NOT-A-TYPE" })} />);
-    expect(html).toContain("Unmapped document type");
+    expect(html).toContain("Type to check");
     expect(html).not.toMatch(/CT-/);
   });
 
-  it("renders a markup quote as text and cuts a very long one", () => {
+  it("shows nothing of the quote behind a disagreement", () => {
     const html = renderToStaticMarkup(<AiTypeNote item={disagreeing({ quote: `<img src=x onerror=alert(1)>${"x".repeat(5000)}` })} />);
-    expect(html).not.toContain("<img");
-    expect(html).toContain("&lt;img");
-    expect(html.length).toBeLessThan(1500);
+    expect(html).not.toContain("img");
+    expect(html.length).toBeLessThan(500);
   });
 
   it("keeps a missing quote or page from breaking the note", () => {

@@ -23,13 +23,18 @@ def said(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.getMessage() == "printed_total"]
 
 
+# What Python itself puts on every record. Its clock, thread and task number ("Task-4010") hold a short figure by chance.
+PYTHONS_OWN = (set(logging.makeLogRecord({}).__dict__) | {"taskName"}) - {"msg", "args", "exc_info", "exc_text", "stack_info"}
+
+
 def reasons(caplog: pytest.LogCaptureFixture, page: MemoryDriver) -> list[str]:  # noqa: F811
     caplog.clear()
     page.show()
     lines = said(caplog)
     for line in lines:
         assert line.document_id == DOC
-        assert not any(word in repr(line.__dict__) for word in SECRETS), line.__dict__
+        written = {key: value for key, value in line.__dict__.items() if key not in PYTHONS_OWN}
+        assert not any(word in repr(written) for word in SECRETS), written
     return [part for line in lines for part in line.reason.split(",")]
 
 

@@ -99,7 +99,8 @@ export function OperandValue({
           ? differenceText(operand.difference, operand.value, column?.display)
           : null
       : null;
-  const noted = input ? <TraceSourceNote label={text} source={input[side]?.source} side={side} onOpenDocument={onOpenDocument} /> : text;
+  const source = side === "company" && operand.source ? operand.source : input?.[side]?.source;
+  const noted = input || source ? <TraceSourceNote label={text} source={source} side={side} onOpenDocument={onOpenDocument} /> : text;
   // A recomputed value that follows a Methodology decision (`depends_on`) is drawn in the Methodology purple.
   // A company number converted to the recomputed unit says how the company wrote it, on hover ("33,599.33 therm").
   const wrote = side === "company" ? input?.company?.comparison?.converted_from : undefined;

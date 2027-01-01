@@ -813,7 +813,8 @@ def test_a_retry_after_filing_failed_stores_and_files_the_file(stored: Any, monk
     monkeypatch.setattr(portal, "file_in_client_inbox", real)
     _assert_filed_once(engagement, stored, _upload_once(engagement, token, upload_id))
     assert _upload_once(engagement, token, upload_id).status_code == 201  # and now it is a plain repeat
-    assert audit_count("client_upload") == 1 and len(stored[0](engagement)) == 2  # the set-aside one
+    assert audit_count("client_upload") == 1
+    assert len([d for d in stored[0](engagement) if not d.get("exact_duplicate_of")]) == 1  # one file counts
 
 
 def test_a_retry_files_what_was_stored_when_the_server_stopped_before_filing(stored: Any, monkeypatch: Any) -> None:

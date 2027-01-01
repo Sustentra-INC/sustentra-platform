@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import uuid
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.domain.document import Document
-from backend.app.repositories.s1_postgres import S1Table, upload_lock
+from backend.app.repositories.s1_postgres import S1Table, _column_value, upload_lock
 
 DEFAULT_JSONL_PATH = "local-data/documents/documents.jsonl"
 ORIGINAL_INDEX = "uq_s1_documents_one_original_per_content"  # migration 0059
@@ -121,6 +122,30 @@ class _BaseDocumentRepository:
                 return record
         return None
 
+    def discard(self, document_id: str) -> None:
+        """Mark a failed upload's record, and hand its place as the original to a copy of it, if there is one."""
+
+        self.patch(document_id, {"processing_status": "failed", "upload_discarded": True})
+        self.hand_over_if_discarded(document_id)
+
+    def hand_over_if_discarded(self, document_id: str) -> None:
+        """When a discarded upload is the original of other files, the first of them that was not discarded becomes the
+        original, and the discarded one and the other copies point at it."""
+
+        document = self.get_by_id(document_id)
+        if document is None or not document.get("upload_discarded") or document.get("exact_duplicate_of"):
+            return
+        records = self.list_by_engagement(str(document["engagement_id"]))
+        copies = [r for r in records if r.get("exact_duplicate_of") == document_id]
+        heir = next((str(r["document_id"]) for r in copies if not r.get("upload_discarded")), None)
+        if heir is None:
+            return
+        self.patch(document_id, {"exact_duplicate_of": heir})  # first: only one of the two may be an original
+        self.patch(heir, {"exact_duplicate_of": None})
+        for record in copies:
+            if record["document_id"] != heir:
+                self.patch(str(record["document_id"]), {"exact_duplicate_of": heir})
+
     def exact_copies(self, engagement_id: str) -> dict[str, str]:
         """document id -> the document it is a byte-identical copy of, for the engagement's documents (B6)."""
 
@@ -185,12 +210,29 @@ class JsonlDocumentRepository(_BaseDocumentRepository):
         return record
 
 
-# Where a read, a value, a decision, a note, a sign-off or a request link of a document is kept.
-_TABLES_NAMING_A_DOCUMENT = (
-    "s1_processing_runs", "s1_pipeline_runs", "s1_extraction_results", "s1_review_decisions", "s1_approved_evidence",
-    "s1_document_type_confirmations", "workpaper_items", "tasks", "engagement_signoffs", "request_replies",
-    "inquiry_uploads",
+# Where a read, a value, a decision, a note, a comment, a sign-off or a request link of a document is kept, looked up by
+# an index: the tables with a ``document_id``, then those of the engagement that name it inside a row.
+_BY_DOCUMENT = ("s1_pipeline_runs", "s1_extraction_results", "s1_review_decisions", "s1_document_type_confirmations")
+_BY_ENGAGEMENT_AND_DOCUMENT = ("s1_processing_runs", "s1_approved_evidence")
+_NAMING_IN_ENGAGEMENT = (
+    "workpaper_items", "tasks", "engagement_signoffs", "request_replies", "engagement_comments",
 )
+
+
+def _used(conn: Any, engagement_id: str, document_id: str) -> bool:
+    checks = [f"EXISTS (SELECT 1 FROM {table} WHERE document_id = :d)" for table in _BY_DOCUMENT]
+    checks += [f"EXISTS (SELECT 1 FROM {table} WHERE engagement_id = :e AND document_id = :d)"
+               for table in _BY_ENGAGEMENT_AND_DOCUMENT]
+    try:  # the other tables keep the engagement as a uuid: an id that is not one has no rows there
+        params = {"d": document_id, "e": engagement_id, "u": str(uuid.UUID(engagement_id))}
+    except ValueError:
+        params = {"d": document_id, "e": engagement_id}
+    else:
+        checks.append("EXISTS (SELECT 1 FROM inquiry_uploads WHERE engagement_id = CAST(:u AS uuid) "
+                      "AND document_id = :d)")
+        checks += [f"EXISTS (SELECT 1 FROM {table} t WHERE t.engagement_id = CAST(:u AS uuid) "
+                   "AND strpos(to_jsonb(t)::text, :d) > 0)" for table in _NAMING_IN_ENGAGEMENT]
+    return bool(conn.execute(text("SELECT " + " OR ".join(checks)), params).scalar_one())
 
 
 class PostgresDocumentRepository(_BaseDocumentRepository):
@@ -253,14 +295,60 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
                 return record
         return None
 
-    def never_read_or_used(self, document_id: str) -> bool:
-        """True only when nothing anywhere names this document: no read was started, and it holds no value, decision,
-        note, sign-off or link to a request."""
-
-        named = " OR ".join(f"EXISTS (SELECT 1 FROM {table} t WHERE strpos(to_jsonb(t)::text, :id) > 0)"
-                            for table in _TABLES_NAMING_A_DOCUMENT)
+    def discard(self, document_id: str) -> None:
         with self._table._transaction() as conn:
-            return not conn.execute(text(f"SELECT {named}"), {"id": document_id}).scalar_one()
+            conn.execute(text(
+                "UPDATE s1_documents SET processing_status = 'failed', record = record || "
+                "jsonb_build_object('processing_status', 'failed', 'upload_discarded', true), updated_at = now() "
+                "WHERE document_id = :d"), {"d": document_id})
+            self._hand_over(conn, document_id)
+
+    def hand_over_if_discarded(self, document_id: str) -> None:
+        with self._table._transaction() as conn:
+            self._hand_over(conn, document_id)
+
+    def _hand_over(self, conn: Any, document_id: str) -> None:
+        # the lock waits for a discard of this document that is still being written
+        original = conn.execute(text(
+            "SELECT engagement_id, record->>'upload_discarded' AS discarded FROM s1_documents "
+            "WHERE document_id = :d AND exact_duplicate_of IS NULL FOR UPDATE"), {"d": document_id}).first()
+        if original is None or original.discarded != "true" or _used(conn, original.engagement_id, document_id):
+            return  # a figure, note or link stays where it was put: that file goes on counting
+        heir = conn.execute(text(
+            "SELECT document_id FROM s1_documents WHERE engagement_id = :e AND exact_duplicate_of = :d "
+            "AND record->>'upload_discarded' IS DISTINCT FROM 'true' ORDER BY seq LIMIT 1 FOR UPDATE"),
+            {"e": original.engagement_id, "d": document_id}).scalar()
+        if heir is None:
+            return
+        point = text("UPDATE s1_documents SET exact_duplicate_of = :to, record = record || "
+                     "jsonb_build_object('exact_duplicate_of', CAST(:to AS text)), updated_at = now() "
+                     "WHERE document_id = :d")
+        conn.execute(point, {"to": heir, "d": document_id})  # first: only one of the two may be an original
+        conn.execute(point, {"to": None, "d": heir})
+        conn.execute(text(
+            "UPDATE s1_documents SET exact_duplicate_of = :to, record = record || "
+            "jsonb_build_object('exact_duplicate_of', CAST(:to AS text)), updated_at = now() "
+            "WHERE engagement_id = :e AND exact_duplicate_of = :d"),
+            {"to": heir, "d": document_id, "e": original.engagement_id})
+
+    def take_over_unused_failed(self, record: dict) -> bool:
+        """Put ``record`` in the place of the document with its id, when that one failed and was never read or used:
+        one document stays, now whole, so the same bytes are never two. One transaction. ``False`` when it did not fail
+        or holds something."""
+
+        names = [name for name in self._table._columns if name != "document_id"]
+        sets = ", ".join(f"{name} = :{name}" for name in names)
+        params = {name: _column_value(record.get(name)) for name in names}
+        params.update(d=record["document_id"], record=json.dumps(record, ensure_ascii=False))
+        with self._table._transaction() as conn:
+            locked = conn.execute(text(
+                "SELECT engagement_id FROM s1_documents WHERE document_id = :d AND processing_status = 'failed' "
+                "AND exact_duplicate_of IS NULL FOR UPDATE"), {"d": record["document_id"]}).first()
+            if locked is None or _used(conn, str(locked[0]), record["document_id"]):
+                return False
+            conn.execute(text(f"UPDATE s1_documents SET {sets}, record = CAST(:record AS jsonb), updated_at = now() "
+                              "WHERE document_id = :d"), params)
+        return True
 
     def get_by_client_upload_id(self, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
         found = self._table.find_in_record(
