@@ -203,7 +203,7 @@ def test_a_not_stated_horizon_is_never_assumed_so_nothing_is_calculated_with_it(
     assert _kc_gas_co2e(result) == {gas: None for gas in _kc_gas_co2e(result)}
     assert all(v is None for v in result["categories"].values()) and result["scope_totals"]["scope1"] is None
     assert result["methodology_gate"]["gwp_set_accepted"] is False
-    assert result["methodology_gate"]["messages"][0] == MESSAGES[GWP]
+    assert result["methodology_gate"]["messages"][0] == "Choose the GWP time horizon on Methodology review."
     assert choice_from_record(_row("AR5", horizon="20-year"))["supported"] is False
 
 
