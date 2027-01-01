@@ -12,9 +12,11 @@ ids, ``excel_cell`` source references and tables.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 import zipfile
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -577,6 +579,22 @@ def _check_workbook_budget(data: bytes) -> frozenset[str]:
             raise WorkbookTooLarge(str(exc)) from exc
 
 
+# The parts openpyxl may open, by the SHA-256 of a file that passed the check: the check takes seconds on a large
+# workbook, and the viewer opens the same file again for each sheet. A refused file is never kept.
+_CHECKED: OrderedDict[bytes, frozenset[str]] = OrderedDict()
+_CHECKED_KEPT = 32
+
+
+def _allowed_parts(data: bytes) -> frozenset[str]:
+    key = hashlib.sha256(data).digest()
+    allowed = _CHECKED.get(key)
+    if allowed is None:
+        allowed = _CHECKED[key] = _check_workbook_budget(data)
+        while len(_CHECKED) > _CHECKED_KEPT:
+            _CHECKED.popitem(last=False)
+    return allowed
+
+
 def read_only_workbook(path: Path) -> Any:
     """openpyxl's read-only, values-only workbook, opened from the file's bytes once they pass
     ``_check_workbook``. The caller closes it.
@@ -589,7 +607,7 @@ def read_only_workbook(path: Path) -> Any:
     from openpyxl.reader.excel import ExcelReader
 
     data = path.read_bytes()
-    allowed = _check_workbook_budget(data)
+    allowed = _allowed_parts(data)
     # load_workbook(BytesIO(data), read_only=True, data_only=True, keep_links=False), reading through an archive
     # that opens only the entries checked above. External links' cached values are never used, and keeping them
     # would make openpyxl parse and hold the link once per reference.

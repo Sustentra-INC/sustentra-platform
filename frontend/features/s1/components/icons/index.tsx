@@ -551,7 +551,7 @@ export function IconExpandAll(props: IconProps) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M8 4l4 4 4-4M8 20l4-4 4 4" />
+      <path d="M8 8l4-4 4 4M8 16l4 4 4-4" />
     </Root>
   );
 }
@@ -565,7 +565,7 @@ export function IconCollapseAll(props: IconProps) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M8 8l4-4 4 4M8 16l4 4 4-4" />
+      <path d="M8 4l4 4 4-4M8 20l4-4 4 4" />
     </Root>
   );
 }

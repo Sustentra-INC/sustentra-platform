@@ -3622,6 +3622,15 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-et-lead > .s1-signoff, .s1-et-doc__accept > .s1-signoff { min-width: 0; max-width: 100%; white-space: normal; }
 .s1-et-lead > .s1-signoff .s1-signoff__row, .s1-et-doc__accept > .s1-signoff .s1-signoff__row { flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .s1-et-lead > .s1-signoff .s1-state, .s1-et-doc__accept > .s1-signoff .s1-state { min-width: 0; white-space: normal; }
+/* The pill is never squeezed into an oval: it is as wide as its words, and only a long name wraps, past 20rem. */
+.s1-et-lead > .s1-signoff .s1-state, .s1-et-doc__accept > .s1-signoff .s1-state { flex: none; width: max-content; max-width: 20rem; }
+.s1-et-lead > .s1-signoff .s1-state { max-width: min(20rem, 100%); }
+.s1-et-doc__accept > .s1-signoff { flex-wrap: wrap; justify-content: flex-end; }
+/* Under 80rem a signed line's pill needs the room the progress bar has: every row of that tree alike, so the
+   columns still line up. */
+@media (max-width: 80rem) {
+  .s1-et:has(.s1-et-lead .s1-signoff--signed) .s1-et-head:not(.s1-et-head--count) { grid-template-columns: minmax(27rem, 1fr) 7rem minmax(2rem, 10rem) var(--et-col-pct) var(--et-col-act); }
+}
 .s1-et-toggle:hover { background: var(--accent-softer); }
 .s1-et-toggle:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
 .s1-et-node--d0 { --et-depth: 0; }
@@ -3664,7 +3673,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* Block 1 rows: the status ("Not read yet · Read") stays on one line, so the column fits its text. */
 .s1-et-doc--aside { grid-template-columns: minmax(0, 1fr) var(--et-col-act); }
 /* A summary document's Accept and sign-off (PRO-62) sit before its status, ending where the other rows' columns start. */
-.s1-et-doc--checked { grid-template-columns: minmax(12rem, 1fr) minmax(0, auto) var(--et-col-pct) var(--et-col-act); }
+.s1-et-doc--checked { grid-template-columns: minmax(12rem, 1fr) auto var(--et-col-pct) var(--et-col-act); }
 .s1-et-doc__accept > .s1-signoff.s1-signoff--many { align-items: flex-end; }
 .s1-et-doc__accept { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-1); }
 /* The name and what is known about the file: one line while it fits. A long name ends in "…" (the full one on hover). */

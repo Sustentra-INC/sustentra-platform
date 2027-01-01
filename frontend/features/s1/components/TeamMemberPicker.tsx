@@ -15,6 +15,8 @@ export interface TeamDirectory {
   error?: string | null;
   /** Asks the server again with `q` (name or email). */
   search?: (query: string) => void;
+  /** Reads the list again: an account may have been renamed since. */
+  reload?: () => void;
   /** Only org admins can invite. Others are told to ask one. */
   canInvite: boolean;
   /** Sends the invitation email (the same one as Org admin › People). Rejects with a readable message. */
