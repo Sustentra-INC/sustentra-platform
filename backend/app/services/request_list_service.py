@@ -18,8 +18,9 @@ A state this version does not know counts as closed, as in the tree.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 from backend.app.services import calculation_lines as cl
 from backend.app.services import request_conclusion
@@ -53,14 +54,26 @@ def reminder_days(ask: Mapping[str, Any]) -> int | None:
     return days if isinstance(days, int) and not isinstance(days, bool) and days in REMINDER_DAYS else None
 
 
-def _day(stamp: Any) -> date | None:
-    """The UTC day of a ``stamp`` string."""
+def zone_of(name: str | None) -> tzinfo:
+    """The viewer's IANA time zone (``America/Chicago``). UTC when it is missing or not one this server knows."""
+
+    if not name or len(name) > 64:
+        return UTC
+    try:
+        return ZoneInfo(name)
+    except (KeyError, ValueError, OSError):  # unknown, not a zone name, or a folder of zones
+        return UTC
+
+
+def _day(stamp: Any, zone: tzinfo) -> date | None:
+    """The day a ``stamp`` string falls on in ``zone``."""
 
     if not isinstance(stamp, str):
         return None
     try:
-        return date.fromisoformat(stamp[:10])
-    except ValueError:
+        at = datetime.fromisoformat(stamp)
+        return (at if at.tzinfo is not None else at.replace(tzinfo=UTC)).astimezone(zone).date()
+    except (ValueError, OverflowError):
         return None
 
 
@@ -71,10 +84,11 @@ def _last_event(ask: Mapping[str, Any], *kinds: str) -> str | None:
     return max((t for t in found if isinstance(t, str)), default=None)
 
 
-def follow_up_on(ask: Mapping[str, Any], activity: rs.Activity | None) -> date | None:
+def follow_up_on(ask: Mapping[str, Any], activity: rs.Activity | None, zone: tzinfo = UTC) -> date | None:
     """The day the auditor is reminded: the later of our last message and the day the reminder was set, plus its days.
     Our messages are the send, a team reply (a chaser too) and a reopen. None when there is no reminder, the request
-    is not with the client, or the client wrote last."""
+    is not with the client, or the client wrote last. Days are calendar days in ``zone``, so a clock change does not
+    move them."""
 
     days = reminder_days(ask)
     if days is None or rs.status_of(ask, activity) != rs.AWAITING_CLIENT:
@@ -82,19 +96,20 @@ def follow_up_on(ask: Mapping[str, Any], activity: rs.Activity | None) -> date |
     act = activity or rs.NO_ACTIVITY
     times = [ask["reminder"].get("setAt"), _last_event(ask, "sent", "reopened"),
              act.last_reply_at if act.last_reply_kind == rs.TEAM else None]
-    base = max((d for d in map(_day, times) if d is not None), default=None)
+    base = max((d for d in (_day(t, zone) for t in times) if d is not None), default=None)
     return base + timedelta(days=days) if base is not None else None
 
 
 # --- status and tab -----------------------------------------------------------------------------
-def status_and_tab(ask: Mapping[str, Any], activity: rs.Activity | None, today: date) -> tuple[str, str]:
+def status_and_tab(ask: Mapping[str, Any], activity: rs.Activity | None, today: date,
+                   zone: tzinfo = UTC) -> tuple[str, str]:
     status = rs.status_of(ask, activity)
     if status == rs.DRAFT:
         return "draft", TAB_REVIEW
     if status == rs.AWAITING_REVIEW:
         return "pending", TAB_REVIEW
     if status == rs.AWAITING_CLIENT:
-        due = follow_up_on(ask, activity)
+        due = follow_up_on(ask, activity, zone)
         return ("pending", TAB_REVIEW) if due is not None and today >= due else ("sent", TAB_AWAITING)
     return ("withdrawn" if ask.get("state") == rs.WITHDRAWN else "closed"), TAB_CLOSED
 
@@ -145,11 +160,11 @@ def _int(value: Any) -> int | None:
 
 
 def item(ask_id: str, ask: Mapping[str, Any], activity: rs.Activity | None, category: dict[str, str],
-         today: date) -> dict[str, Any]:
+         today: date, zone: tzinfo) -> dict[str, Any]:
     source = rts.source_of(ask)
     act = activity or rs.NO_ACTIVITY
-    status, tab = status_and_tab(ask, act, today)
-    follow_up = follow_up_on(ask, act)
+    status, tab = status_and_tab(ask, act, today, zone)
+    follow_up = follow_up_on(ask, act, zone)
     return {
         "id": ask_id,
         "number": rs.request_number(ask),
@@ -179,11 +194,11 @@ def item(ask_id: str, ask: Mapping[str, Any], activity: rs.Activity | None, cate
 
 
 def build_list(rows: Iterable[tuple[str, Mapping[str, Any]]], activity: Mapping[str, rs.Activity],
-               categories: Categories, today: date) -> dict[str, Any]:
+               categories: Categories, today: date, zone: tzinfo = UTC) -> dict[str, Any]:
     """``{items, counts}``. Due follow-ups come first (the longest overdue at the top), then by when they were
-    raised."""
+    raised. ``today`` is the viewer's day, ``zone`` their time zone."""
 
-    items = [(str(ask.get("raisedAt") or ""), item(ask_id, ask, activity.get(ask_id), categories.of(ask), today))
+    items = [(str(ask.get("raisedAt") or ""), item(ask_id, ask, activity.get(ask_id), categories.of(ask), today, zone))
              for ask_id, ask in rows]
     items.sort(key=lambda pair: (not pair[1]["followUpDue"],
                                  pair[1]["followUpOn"] if pair[1]["followUpDue"] else "",

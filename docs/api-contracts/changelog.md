@@ -9,6 +9,8 @@ No migration. No figure moves. No email. Old requests are not rewritten and the 
 - New `POST .../requests/{id}/conclude`: the server works out one of the seven results; a reason is required; a draft cannot be closed.
 - `reopen` moves a conclusion onto its history event.
 - `source.origin: "inquiry"` is accepted; request ids starting `ASK-INQ-` are refused from a browser.
+- `GET .../requests/list` takes `tz` (the viewer's IANA zone, UTC when missing or unknown): follow-up dates are that person's days.
+- `reminder` days must be whole numbers. A conclusion reason with nothing visible is empty. Text that cannot be stored (half an emoji, a NUL) on `/conclude` and `/resolve` is `422`, no longer `500`.
 
 ## Inquiry: the documents asked for once and tracked, server only (31 Dec 2026)
 
