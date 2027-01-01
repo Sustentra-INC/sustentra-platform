@@ -151,7 +151,8 @@ def test_a_cell_the_viewer_does_not_draw_is_not_located(tmp_path: Path) -> None:
     source = lines_of(path)
     assert sa.locate(source, "Drawn cell", ref("Wide", "A2")) == [cell("Wide", "A2")]
     assert sa.locate(source, "Past the last column", ref("Wide", "BI1")) == []
-    assert sa.locate(source, "Tab number 30 only", ref("S30", "A1")) == []
+    # A sheet past the ones sent with the file is drawn when its tab or source is opened.
+    assert sa.locate(source, "Tab number 30 only", ref("S30", "A1")) == [cell("S30", "A1")]
 
 
 def test_a_search_does_not_read_every_line_for_every_quote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.services.ai_locator import DocumentLine, document_lines, norm
-from backend.app.services.document_content_service import document_content
+from backend.app.services.document_content_service import MAX_COLUMNS, document_content
 from backend.app.services.methodology_prefill import _ELLIPSIS, _find, _words
 from backend.app.services.parser_service import ParserService
 
@@ -59,6 +59,9 @@ class SourceFile:
         self._words: dict[int, list[str]] = {}
         content = content or {}
         self.drawn_lines = len(content.get("lines") or [])
+        # Sheets the viewer reads later, or past the rows it was sent: it opens them at the cell, so any row counts.
+        self.later = {sheet.get("name") for sheet in content.get("sheets") or []
+                      if sheet.get("loaded") is False or sheet.get("truncated")}
         drawn = [(sheet.get("name"), row) for sheet in content.get("sheets") or [] for row in sheet["rows"]]
         self.drawn_cells = {(name, row["number"]): len(row["cells"]) for name, row in drawn}
         self.drawn_rows = {row["number"] for _, row in drawn}
@@ -105,7 +108,10 @@ class SourceFile:
         column = 0
         for letter in address.group(1):
             column = column * 26 + ord(letter) - 64
-        return column <= self.drawn_cells.get((anchor["sheet"], int(address.group(2))), 0)
+        width = self.drawn_cells.get((anchor["sheet"], int(address.group(2))))
+        if width is None and anchor["sheet"] in self.later:
+            width = MAX_COLUMNS
+        return column <= (width or 0)
 
 
 _LOCK = threading.Lock()  # one file read at a time: a large workbook's lines and cells are large
@@ -126,7 +132,7 @@ def read_source(path: Path, document_id: str, mime_type: str | None) -> SourceFi
                 return _LAST[1]
             _LAST = None  # let the old one go before the next is read
             output = ParserService().parse_document(path, document_id, "source-locations", mime_type=mime_type)
-            source = SourceFile(output, document_content(path, mime_type))
+            source = SourceFile(output, document_content(path, mime_type, all_sheets=True))
             _LAST = (key, source)
             return source
     except Exception as exc:  # noqa: BLE001 - the page must open without highlights; log the type only
