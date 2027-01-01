@@ -2645,7 +2645,8 @@ class EngagementRecalculationService:
             no_row = scope2_source.no_region_message(factor_source, region) if region else None
             if (not region or no_row) and entry["mwh"] == 0 and self._beside_others(
                     entry.get("ledger", []), [e.get("ledger", []) for e in facilities.values() if e["mwh"] > 0]) \
-                    and self._zero_as_decided(entry.get("ledger", [])):
+                    and self._zero_as_decided(
+                        entry.get("ledger", []), [c for e in facilities.values() for c in e.get("ledger", [])]):
                 # 0 MWh emits 0 in any region: it asks nothing and holds nothing back from the sites beside it
                 self._ledger.contributions.extend(_set_aside(entry))
                 self._ledger.boundary_only.add(key)
@@ -2730,30 +2731,59 @@ class EngagementRecalculationService:
         held = {line.key for contribs in others for line in lines_of(contribs) if line is not None}
         return all(line is not None and cl.spans_facilities(line) and line.key in held for line in lines_of(mine))
 
-    def _zero_as_decided(self, bills: list[Contribution]) -> bool:
-        """These electricity bills, which net to 0 MWh, still do with the reviewer's decisions on their lines. With a
-        decided line total, or a saved edit of one of them, the site is never taken to be 0: which edits still apply is
-        worked out only with a grid region. A bill accepted at the figure it gives changes nothing."""
+    def _zero_as_decided(self, bills: list[Contribution], every: list[Contribution]) -> bool:
+        """These electricity bills, which net to 0 MWh, still do with the reviewer's decisions on their lines: every
+        saved figure of one of them, or of their line's total, is the figure there already, whatever unit it is written
+        in. Anything else never leaves the site taken to be 0, since which edits still apply is worked out only with a
+        grid region. ``every`` is every site's bills, which a line's total adds up."""
 
         filing = self._filing
         if filing is None:
             return False
-        for c in bills:
+
+        def line_key(c: Contribution) -> str | None:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
-            saved = self._line_decisions.get(line.key, {}) if line is not None else {}
+            return line.key if line is not None else None
 
-            def decided(input_id: str) -> Mapping[str, Any] | None:
-                decision = (saved.get(f"input|{input_id}|recomputed") or {}).get("decision") or {}
-                return decision if decision.get("status") in ("accepted", "edited") else None
+        def decided(key: str, input_id: str) -> Mapping[str, Any] | None:
+            record = self._line_decisions.get(key, {}).get(f"input|{input_id}|recomputed") or {}
+            decision = record.get("decision") or {}
+            return decision if decision.get("status") in ("accepted", "edited") else None
 
-            if decided("activity.total") is not None:
-                return False
-            own = decided(f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
-            if own is None:
+        def of_bill(key: str, c: Contribution) -> Mapping[str, Any] | None:
+            return decided(key, f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
+
+        def said(decision: Mapping[str, Any], unit: str) -> float | None:
+            value = _number(decision.get("value"))
+            written = fuel_units.canonical_unit(str(decision.get("unit") or unit))
+            if value is None or written is None:
+                return None
+            try:
+                return fuel_units.convert_exact(value, written, unit)
+            except fuel_units.UnitError:
+                return None
+
+        def same(value: float | None, there: float) -> bool:
+            return value is not None and math.isclose(value, there, rel_tol=1e-9, abs_tol=1e-9)
+
+        for c in bills:
+            key = line_key(c)
+            if key is None:
                 continue
-            value = _number(own.get("value"))
-            if own.get("status") == "edited" or value is None or value != c.counted \
-                    or str(own.get("unit") or "MWh").lower() != c.unit.lower():
+            own = of_bill(key, c)
+            if own is not None and not same(said(own, c.unit), c.counted):
+                return False
+            total = decided(key, "activity.total")
+            if total is None:
+                continue
+            there = 0.0
+            for other in every:
+                if line_key(other) != key:
+                    continue
+                changed = of_bill(key, other)
+                value = other.counted if changed is None else said(changed, other.unit)
+                there += other.counted if value is None else value
+            if not same(said(total, c.unit), there):
                 return False
         return True
 

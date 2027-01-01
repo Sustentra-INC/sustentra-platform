@@ -222,6 +222,25 @@ def test_an_accepted_bill_figure_that_changes_nothing_asks_nothing() -> None:
     assert scope2(without) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
 
 
+def typed(bill: str, value: float, unit: str) -> dict[str, Any]:
+    return event(POWER, f"input|activity.total/{bill}/{bill}:1:activity_quantity|recomputed", "edited", value, unit)
+
+
+@pytest.mark.parametrize(("records", "decision"), [
+    ([power("KC", 100), power("STL", 50), power("STL", -50)], typed("D1", 50, "MWh")),
+    ([power("KC", 100), power("STL", 0)], typed("D1", 0, "MWh")),
+    ([power("KC", 100), power("STL", 50), power("STL", -50)], typed("D1", 50000, "kWh")),
+    ([power("KC", 100), power("STL", 50), power("STL", -50)], typed("D1", 50, "mwh")),
+    ([power("KC", 100), power("STL", 50000, "kWh"), power("STL", -50)], typed("D1", 50, "MWh")),
+    ([power("KC", 100), power("STL", 0)], event(POWER, "input|activity.total|recomputed", "edited", 100, "MWh")),
+    ([power("KC", 100), power("STL", 0)], event(POWER, "input|activity.total|recomputed", "edited", 100000, "kWh")),
+], ids=["50_over_50", "0_over_0", "in_kwh", "unit_spelling", "bill_in_kwh", "total_as_it_was", "total_in_kwh"])
+def test_an_edit_that_changes_nothing_takes_no_figure_away(records: list[Record], decision: dict[str, Any]) -> None:
+    _, without = after_region_is_lost(records, [decision], "not_set")
+    assert [i for i in without["needs_input"] if i["kind"] == "grid_region"] == []
+    assert scope2(without) == pytest.approx((KC_100_MWH, KC_100_MWH), rel=1e-12)
+
+
 def vehicle(site: str, quantity: float, fuel: str = "gasoline") -> Record:
     return "CT-S1-MOBFUEL", {
         "fuel_type": (fuel, None), "activity_quantity": (quantity, "gal"), "activity_unit": ("gal", None),
