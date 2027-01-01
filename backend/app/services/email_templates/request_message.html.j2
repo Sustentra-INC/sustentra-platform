@@ -15,6 +15,9 @@
                 <div style="margin:0 0 16px 0;white-space:pre-wrap;">{{ message }}</div>
                 {% if link %}
                 <p style="margin:0 0 12px 0;"><a href="{{ link }}" style="color:#0f4c81;word-break:break-all;overflow-wrap:anywhere;">{{ link_label }}</a></p>
+                {% elif reply_to is defined and reply_to %}
+                {# NEEDS OK (31 Dec): shown only with REQUEST_EMAIL_FALLBACK_ENABLED. #}
+                <p style="margin:0 0 12px 0;">To answer, reply to this email. You can attach files to your reply.</p>
                 {% else %}
                 <p style="margin:0 0 12px 0;">{{ reply_note }}</p>
                 {% endif %}

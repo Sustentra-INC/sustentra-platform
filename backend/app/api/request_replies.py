@@ -18,6 +18,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 
 import logging
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -185,12 +186,15 @@ async def add_reply(
     body: str = Form(""),
     files: list[UploadFile] | None = File(None),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    received_by_email_from: str | None = Form(None, alias="receivedByEmailFrom", max_length=200),
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
     send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
-    reply = await create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
+    outbox = Outbox()
+    reply = await create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db,
+                               received_by_email_from=received_by_email_from or None, outbox=outbox)
     if response.status_code != 200 and reply.get("authorKind") == rs.TEAM:  # 200: a double submit, told once already
         # BE-10: the tagged clients with portal access are told (in-app now, email after the commit).
         try:
@@ -200,7 +204,33 @@ async def add_reply(
         except ReplyError as exc:
             raise _fail(exc) from exc
         notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+        if notifications.email_fallback_on():
+            # the contacts without portal access get the text by email; the answer says who was and was not emailed
+            notifications.schedule_message_emails(
+                background, sessions, send_email, engagement["org_id"], engagement["id"], user,
+                rs.request_number(ask), outbox.fallback.emails, _meta(request))
+            reply = {**reply, "emails": list(outbox.fallback.report)}
     return reply
+
+
+@dataclass
+class Outbox:
+    """Filled by ``create_reply`` for the team's route: what this reply sends by email (empty for a double submit)."""
+
+    fallback: notifications.Fallback = field(default_factory=notifications.Fallback)
+
+
+def _recorded(engagement: dict[str, Any], ask: dict[str, Any], user: CurrentUser, contact_id: str) -> replies.Author:
+    """The author of an answer a team member records from a Setup contact's email, or the refusal."""
+
+    if not notifications.email_fallback_on():
+        raise ReplyError(409, "email_fallback_off")  # never saved as a team reply by mistake
+    if ask.get("state") == rs.WITHDRAWN:
+        raise ReplyError(409, "request_withdrawn")
+    names = notifications.contact_names(engagement)
+    if contact_id not in names:
+        raise ReplyError(422, "unknown_contact")
+    return replies.recorded_from_email(user, names[contact_id])
 
 
 async def create_reply(
@@ -213,6 +243,9 @@ async def create_reply(
     idempotency_key: str | None,
     user: CurrentUser,
     db: AsyncSession,
+    *,
+    received_by_email_from: str | None = None,
+    outbox: Outbox | None = None,
 ) -> dict[str, Any]:
     """The reply flow itself, shared by the team's route and the client portal's (BE-8): same limits, same
     validation, same idempotency, same cleanup. Who the reply is written as is ``replies.author_for``."""
@@ -224,6 +257,9 @@ async def create_reply(
         ask = await replies.load_ask(db, engagement, ask_id)
         if ask.get("state") == rs.NOT_YET_SENT:
             raise ReplyError(409, "request_not_sent")  # the thread starts when the request is sent
+        recorded = received_by_email_from is not None
+        if received_by_email_from is not None:
+            author = _recorded(engagement, ask, user, received_by_email_from)
         key = replies.clean_idempotency_key(idempotency_key)
         text_body = replies.clean_body(body)
         # A browser sends an empty file part for an empty file input: that is no file.
@@ -239,12 +275,26 @@ async def create_reply(
             return again
         max_bytes = int(request.app.state.max_upload_bytes)
         checked = [await _checked(upload, max_bytes) for upload in uploads]  # all of them, before any is stored
+        extra: dict[str, Any] = {}
+        if recorded:  # the audit trail says a team member recorded it, and for which contact (ids only)
+            extra = {"recorded_by_team": True, "via": replies.EMAIL, "contact_id": received_by_email_from}
+        elif outbox is not None and author.kind == rs.TEAM:
+            outbox.fallback = await notifications.plan_fallback(db, engagement, ask, text_body, follow_up=False)
+            if outbox.fallback.emails:
+                try:  # refused before anything is stored or saved
+                    await notifications.check_message_budget(db, engagement["org_id"], user.id,
+                                                             len(outbox.fallback.emails))
+                except notifications.NotificationError as exc:
+                    raise HTTPException(status_code=exc.status, detail=exc.code, headers=exc.headers) from exc
+                extra = {"message_emails_queued": len(outbox.fallback.emails)}
+        via = replies.EMAIL if recorded else replies.PORTAL if author.kind == rs.CLIENT else None
         storage = _storage()
         try:
             for content, info in checked:
                 stored.append(await run_in_threadpool(_store, storage, engagement, replies.new_file_id(), content, info))
             return await replies.add_reply(db, engagement, user, author, ask_id, body=text_body, files=stored, key=key,
-                                           meta=_meta(request))
+                                           meta=_meta(request), via=via,
+                                           recorded_by=user.id if recorded else None, audit_extra=extra)
         except BaseException:
             # Nothing was written for this reply (the transaction rolls back): do not leave its bytes behind.
             await run_in_threadpool(_discard, storage, [item.storage_key for item in stored])

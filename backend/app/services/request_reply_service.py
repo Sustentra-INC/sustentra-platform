@@ -42,10 +42,12 @@ MAX_RAW_BODY = 64 * 1024  # abuse bound on the untrimmed text; the real limit is
 MAX_FILES = 10
 IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._:\-]{1,128}")
 STORE_FOLDER = "request-replies"  # the "evidence" folder of the byte store's path
+PORTAL = "portal"  # request_replies.via (migration 0065): how a client's message arrived
+EMAIL = "email"
 
 _REPLY_COLUMNS = (
     "id, engagement_id, ask_id, author_user_id, author_name, author_kind, body, created_at, edited_at, deleted_at, "
-    "deleted_by, idempotency_key, opening"
+    "deleted_by, idempotency_key, opening, via, recorded_by"
 )
 
 
@@ -72,6 +74,17 @@ def author_for(user: CurrentUser, engagement: Mapping[str, Any]) -> Author:
         raise ReplyError(403, "forbidden")  # a provider admin reads; support never speaks for a team
     kind = rs.CLIENT if user.role == "client" else rs.TEAM
     return Author(kind=kind, user_id=user.id, name=actor_of(user).name[:200])
+
+
+def recorded_from_email(user: CurrentUser, contact_name: str) -> Author:
+    """The author of an answer that came by email and a team member records. It is the client's side of the thread
+    (the request moves to review), ``author_user_id`` is the team member who recorded it, and the name says both,
+    so no screen can show it as typed by the client."""
+
+    who = " ".join(contact_name.split())[:200] or "Client contact"
+    # NEEDS OK (31 Dec): the words a thread shows as the author of a recorded answer.
+    return Author(kind=rs.CLIENT, user_id=user.id,
+                  name=f"{who} (by email, recorded by {actor_of(user).name[:200]})")
 
 
 # --- validation ----------------------------------------------------------------------
@@ -134,7 +147,10 @@ def _file_shape(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _reply_shape(row: Mapping[str, Any], files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     deleted = row["deleted_at"] is not None
+    recorded = {"via": EMAIL, "recordedByUserId": str(row["recorded_by"]) if row["recorded_by"] else None} \
+        if row.get("via") == EMAIL else {}  # only an answer a team member recorded from email carries these
     return {
+        **recorded,
         "id": str(row["id"]),
         "askId": row["ask_id"],
         "authorUserId": str(row["author_user_id"]) if row["author_user_id"] else None,
@@ -282,16 +298,19 @@ def digest(content: bytes) -> str:
 async def add_reply(
     db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, author: Author, ask_id: str, *,
     body: str, files: Sequence[StoredFile], key: str | None, meta: Mapping[str, Any], opening: bool = False,
+    via: str | None = None, recorded_by: uuid.UUID | None = None, audit_extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A reply with its files. ``opening`` (DA-2) writes the request's opening message instead: the files a request was
     created with. It is not a reply: no ``request_reply_added`` event (the create's own audit event carries the count)."""
 
     reply = (await db.execute(
         text("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, "
-             "body, idempotency_key, opening) "
-             f"VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key, :opening) RETURNING {_REPLY_COLUMNS}"),
+             "body, idempotency_key, opening, via, recorded_by) "
+             "VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key, :opening, :via, :recorded_by) "
+             f"RETURNING {_REPLY_COLUMNS}"),
         {"org": engagement["org_id"], "eid": engagement["id"], "ask": ask_id, "uid": author.user_id,
-         "name": author.name, "kind": author.kind, "body": body, "key": key, "opening": opening},
+         "name": author.name, "kind": author.kind, "body": body, "key": key, "opening": opening, "via": via,
+         "recorded_by": recorded_by},
     )).mappings().one()
     stored: list[dict[str, Any]] = []
     for position, item in enumerate(files, start=1):
@@ -307,7 +326,8 @@ async def add_reply(
         stored.append(dict(row))
     if not opening:
         await _audit(db, "request_reply_added", engagement, user, meta, {
-            "ask_id": ask_id, "reply_id": str(reply["id"]), "author_kind": author.kind, "file_count": len(files)})
+            "ask_id": ask_id, "reply_id": str(reply["id"]), "author_kind": author.kind, "file_count": len(files),
+            **(audit_extra or {})})
     return _reply_shape(dict(reply), stored)
 
 

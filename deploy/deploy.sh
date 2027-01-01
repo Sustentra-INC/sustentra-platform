@@ -116,7 +116,8 @@ EOF
       AI_PROVIDER=ai_provider AI_MODEL=ai_model AI_BEDROCK_MODEL_ID=ai_bedrock_model_id \
       AI_MONTHLY_CAP_USD=ai_monthly_cap_usd S1_AI_ROUTING_SHADOW=s1_ai_routing_shadow \
       S1_SPLIT_MIXED_PDFS=s1_split_mixed_pdfs AI_FIRST_TYPES=ai_first_types \
-      AI_MAX_USD_PER_DOCUMENT=ai_max_usd_per_document AI_MAX_PARTS_PER_DOCUMENT=ai_max_parts_per_document; do
+      AI_MAX_USD_PER_DOCUMENT=ai_max_usd_per_document AI_MAX_PARTS_PER_DOCUMENT=ai_max_parts_per_document \
+      REQUEST_EMAIL_FALLBACK_ENABLED=request_email_fallback_enabled; do
     value=$(get_optional_param "${pair#*=}")
     if [ -n "$value" ]; then
       printf '%s=%s\n' "${pair%%=*}" "$value" >> "$APP_DIR/app.env"
