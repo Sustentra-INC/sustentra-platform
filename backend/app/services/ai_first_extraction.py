@@ -906,41 +906,52 @@ def fuels_agree(a: Any, b: Any) -> bool:
 
 # A charge line prints the usage again beside a price. The usage table's own figure is the one to highlight (PRO-184).
 _CHARGE_LINE = re.compile(r"[$\u20ac\u00a3@]|\bcharges?\b|\brate\b|\b0\.\d{3,}\b", re.IGNORECASE)
-_USAGE_HEADER = re.compile(r"\b(?:usage|used|consumption|consumed|therms?|ccf|mcf|mmbtu|kwh|mwh|gallons)\b", re.IGNORECASE)
-_NOT_THIS_PERIOD = re.compile(r"\b(?:history|previous|prior|last year|average)\b", re.IGNORECASE)
+_OTHER_FIGURES = re.compile(r"\b(?:history|average|avg|daily|last year|comparison)\b", re.IGNORECASE)
+_EARLIER = re.compile(r"\b(?:previous|prior)\b", re.IGNORECASE)
+TABLE_GAP = 0.02  # of the page's height: lines no further apart than this are one table
 
 
-def usage_column_line(cited: DocumentLine, number: float, all_lines: Sequence[DocumentLine],
+def usage_column_line(cited: DocumentLine, number: float, unit: str, all_lines: Sequence[DocumentLine],
                       decimal_comma: bool | None) -> DocumentLine | None:
-    """The one cell of a usage table that prints ``number``, when the cited line is a charge line; else None. A cell:
-    it names no price, prints this figure, and stands on the same page under a column heading that names usage."""
-
-    if not _CHARGE_LINE.search(cited.text):
-        return None
+    """The one cell that prints ``number`` in the usage column of the cited charge line's own table, else None: same
+    page, same table, under a heading that names the same unit, and no history, average or daily figure."""
 
     def box(line: DocumentLine) -> Mapping[str, Any] | None:
         found = line.source_reference.get("bounding_box")
         return found if isinstance(found, Mapping) else None
 
-    def heading(cell: DocumentLine) -> str:
-        """The nearest line above the cell, in its column, that has no figure."""
+    if not _CHARGE_LINE.search(cited.text) or box(cited) is None:
+        return None
+    table: list[DocumentLine] = []
+    bottom = 0.0
+    for line, b in sorted(((x, b) for x in all_lines if x.page_number == cited.page_number and (b := box(x)) is not None),
+                          key=lambda pair: pair[1]["y"]):
+        if table and b["y"] - bottom > TABLE_GAP:
+            if any(x is cited for x in table):
+                break
+            table = []
+        table.append(line)
+        bottom = max(bottom, b["y"] + b["height"]) if len(table) > 1 else b["y"] + b["height"]
+    if not any(x is cited for x in table) or any(_OTHER_FIGURES.search(x.text) for x in table):
+        return None
 
-        own = box(cell)
-        above = [(b["y"], line.text) for line in all_lines
-                 if line.page_number == cell.page_number and (b := box(line)) is not None and own is not None
-                 and b["y"] + b["height"] <= own["y"] + own["height"] / 2 and b["x"] < own["x"] + own["width"]
-                 and own["x"] < b["x"] + b["width"] and not re.search(r"\d", line.text)]
-        return max(above)[1] if above else ""
+    def same_unit(heading: str) -> bool:
+        wanted = fuel_units.unit_named(unit, thermal=True)
+        return wanted is not None and any(fuel_units.unit_named(word, thermal=True) == wanted
+                                          for word in re.findall(r"[A-Za-z][A-Za-z0-9]*", heading))
 
     found = []
-    for line in all_lines:
-        if line is cited or box(line) is None or _CHARGE_LINE.search(line.text):
+    for line in table:
+        own = box(line)
+        if line is cited or own is None or _CHARGE_LINE.search(line.text) or not any(
+                (read := pn.read_number(token, decimal_comma)) is not None and float(read) == number
+                for token in pn.tokens(line.text)):
             continue
-        if not any((read := pn.read_number(token, decimal_comma)) is not None and float(read) == number
-                   for token in pn.tokens(line.text)):
-            continue
-        title = heading(line)
-        if _USAGE_HEADER.search(title) and not _CHARGE_LINE.search(title) and not _NOT_THIS_PERIOD.search(title):
+        above = [(b["y"], x.text) for x in table if x is not line and (b := box(x)) is not None and b["y"] < own["y"]
+                 and b["x"] < own["x"] + own["width"] and own["x"] < b["x"] + b["width"]
+                 and re.search(r"[A-Za-z]", x.text)]
+        title = max(above)[1] if above else ""
+        if not re.search(r"\d", title) and same_unit(title) and not _CHARGE_LINE.search(title) and not _EARLIER.search(title):
             found.append(line)
     return found[0] if len(found) == 1 else None
 
@@ -984,7 +995,7 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             if isinstance(printed, str):
                 return printed
             raw, number = printed
-            if (usage := usage_column_line(line, number, all_lines, decimal_comma)) is not None:
+            if (usage := usage_column_line(line, number, unit, all_lines, decimal_comma)) is not None:
                 reference = copy.deepcopy(usage.source_reference)
         else:
             parsed = parse_number(raw, decimal_comma)

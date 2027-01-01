@@ -24,19 +24,24 @@ def _line(alias: str, text: str, x: float, y: float) -> DocumentLine:
                         {"page_number": 1, "bounding_box": {"x": x, "y": y, "width": 0.1, "height": 0.01}})
 
 
-CHARGE = _line("L3", "Distribution 31 416 therms @ 0.2150 $6,754.44", 0.1, 0.6)
-HEADING = _line("L1", "Therms used", 0.5, 0.3)
+CHARGE = _line("L3", "Distribution 31 416 therms @ 0.2150 $6,754.44", 0.1, 0.34)
+HEADING = _line("L1", "Therms used", 0.5, 0.30)
 CELL = _line("L2", "31 416", 0.51, 0.32)
 
 
+def _chosen(*lines: DocumentLine) -> DocumentLine | None:
+    return ai.usage_column_line(CHARGE, 31416.0, "therm", [*lines, CHARGE], False)
+
+
 def test_the_usage_column_is_chosen_over_the_charge_line() -> None:
-    assert ai.usage_column_line(CHARGE, 31416.0, [HEADING, CELL, CHARGE], False) is CELL
+    assert _chosen(HEADING, CELL) is CELL
 
 
-def test_the_cited_line_stays_without_one_plain_usage_cell() -> None:
-    twice = _line("L4", "31 416", 0.52, 0.34)
-    history = _line("L1", "Usage history therms", 0.5, 0.3)
-    assert ai.usage_column_line(CHARGE, 31416.0, [HEADING, CELL, twice, CHARGE], False) is None
-    assert ai.usage_column_line(CHARGE, 31416.0, [history, CELL, CHARGE], False) is None
-    assert ai.usage_column_line(CHARGE, 31416.0, [CELL, CHARGE], False) is None
-    assert ai.usage_column_line(CELL, 31416.0, [HEADING, CELL, CHARGE], False) is None
+def test_the_cited_line_stays_when_in_doubt() -> None:
+    assert _chosen(HEADING, CELL, _line("L4", "31 416", 0.52, 0.33)) is None  # two cells
+    assert _chosen(_line("T", "Usage history", 0.5, 0.29), HEADING, CELL) is None
+    assert _chosen(_line("H", "CCF used", 0.5, 0.30), CELL) is None  # another unit
+    assert _chosen(_line("H", "Daily therms", 0.5, 0.30), CELL) is None
+    assert _chosen(_line("H", "Used", 0.5, 0.30), CELL) is None
+    assert _chosen(_line("H", "Therms used", 0.5, 0.10), _line("C", "31 416", 0.51, 0.12)) is None  # another table
+    assert _chosen(CELL) is None

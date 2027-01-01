@@ -47,6 +47,7 @@ from backend.app.services.facility_identifiers import normalise, same_number
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from functools import cache
 from typing import Any
 
 # Bills are read on meter-read days, so consecutive bills share a day or leave a short gap.
@@ -213,7 +214,10 @@ _BILLED_BY_ACCOUNT = ("stationary_combustion", "purchased_electricity", "purchas
                       "purchased_cooling")
 _COMPANY_WORDS = frozenset({"co", "company", "corp", "corporation", "inc", "incorporated", "llc", "llp", "lp", "ltd",
                             "limited", "the"})
-PARALLEL_BILLS = 2  # one pair of overlapping bills is a change of supplier; two are two supplies side by side
+PARALLEL_BILLS = 2  # each of two supplies needs this many bills beside the other's
+ORDINARY_BILL_DAYS = 45  # a longer one is a quarter's or a year's statement: it covers, and proves no second supply
+LONGEST_HIDDEN_GAP = 2  # months in a row; a longer silence is a season, or a supply that stopped
+MAX_SUPPLIES = 50  # more numbers than this at one site are not supplies to check one by one
 
 
 def _supplier_name(record: EvidenceRecord) -> str:
@@ -221,35 +225,45 @@ def _supplier_name(record: EvidenceRecord) -> str:
     return " ".join(w for w in words if w not in _COMPANY_WORDS)
 
 
-def _supplies(records: list[EvidenceRecord]) -> list[list[EvidenceRecord]]:
-    """The records of one facility and source by account, or by supplier where no bill of that supplier gives one.
-    A record that names neither belongs to none."""
+def _supplies(records: list[EvidenceRecord]) -> tuple[list[list[EvidenceRecord]], list[EvidenceRecord]]:
+    """(the records of one facility and source by account, or by supplier where no bill of that supplier gives one;
+    the records that belong to none)."""
 
     accounts: dict[str, list[EvidenceRecord]] = defaultdict(list)
+    accounts_of: dict[str, set[str]] = defaultdict(set)
     for record in records:
         if record.account:
-            accounts[normalise(record.account)].append(record)
+            number = normalise(record.account)
+            accounts[number].append(record)
+            accounts_of[_supplier_name(record)].add(number)
     names: dict[str, list[EvidenceRecord]] = defaultdict(list)
-    with_account = {_supplier_name(r): found for found in accounts.values() for r in found}
+    loose: list[EvidenceRecord] = []
     for record in records:
         name = _supplier_name(record)
-        if record.account or not name:
+        if record.account:
             continue
-        # its supplier has one account here: a bill of it whose account was not read
-        own = [found for found in accounts.values() if any(_supplier_name(r) == name for r in found)]
-        if len(own) == 1:
-            own[0].append(record)
-        elif name not in with_account:
+        own = accounts_of.get(name, set()) if name else set()
+        if len(own) == 1:  # its supplier has one account here: a bill of it whose account was not read
+            accounts[next(iter(own))].append(record)
+        elif name and not own:
             names[name].append(record)
-    return [*accounts.values(), *names.values()]
+        else:
+            loose.append(record)
+    return [*accounts.values(), *names.values()], loose
 
 
-def _covering(records: list[EvidenceRecord], period: tuple[date, date]) -> list[tuple[date, date]]:
-    """The days the records with a quantity that counts cover, short gaps between bills included."""
+def _counted_spans(records: list[EvidenceRecord]) -> list[tuple[tuple[date, date], EvidenceRecord]]:
+    """(span, record) of the records with a quantity that counts."""
 
-    counted = [_span(_as_corrected(r)) for r in records if not r.rejected and any(a is not None for a in r.amounts)]
+    return [(s, r) for r in records if not r.rejected and any(a is not None for a in r.amounts)
+            and (s := _span(_as_corrected(r))) is not None]
+
+
+def _merged_days(spans: list[tuple[date, date]], period: tuple[date, date]) -> list[tuple[date, date]]:
+    """The days of the period these spans cover, short gaps between them included."""
+
     merged: list[tuple[date, date]] = []
-    for a, b in sorted(s for s in counted if s is not None):
+    for a, b in sorted(spans):
         if b < period[0] or a > period[1]:
             continue
         a, b = max(a, period[0]), min(b, period[1])
@@ -260,55 +274,104 @@ def _covering(records: list[EvidenceRecord], period: tuple[date, date]) -> list[
     return merged
 
 
-def _side_by_side(one: list[EvidenceRecord], other: list[EvidenceRecord]) -> bool:
-    theirs = [s for r in other if (s := _span(_as_corrected(r))) is not None]
-    return sum(1 for r in one if (s := _span(_as_corrected(r))) is not None
-               and any(_overlap_days(s, t) >= OVERLAP_MIN_DAYS for t in theirs)) >= PARALLEL_BILLS
+Bill = tuple[tuple[date, date], str, tuple[float | None, ...]]  # span, supplier name, amounts
+
+
+def _mostly_beside(own: dict[Bill, int], other: list[Bill], starts: list[date]) -> bool:
+    """Whether at least ``PARALLEL_BILLS`` of ``own``, and more than half of them, each share half their days or more
+    with a bill of ``other`` (in order of start). The same bill again under the same supplier is no second supply."""
+
+    beside, total = 0, sum(own.values())
+    enough = max(PARALLEL_BILLS, total // 2 + 1)
+    for (span, name, amounts), count in own.items():
+        first = bisect_left(starts, span[0] - timedelta(days=ORDINARY_BILL_DAYS))
+        for theirs, their_name, their_amounts in other[first:bisect_right(starts, span[1])]:
+            shorter = min((span[1] - span[0]).days, (theirs[1] - theirs[0]).days) + 1
+            if (_overlap_days(span, theirs) >= max(OVERLAP_MIN_DAYS, (shorter + 1) // 2)
+                    and not (name and (span, name, amounts) == (theirs, their_name, their_amounts))):
+                beside += count
+                break
+        if beside >= enough:
+            return True
+    return False
 
 
 def _hidden_gaps(records: list[EvidenceRecord], period: tuple[date, date],
                  reported: list[str]) -> list[dict[str, Any]]:
     """Q-001 for one supply of several at a facility: a month between its first and last bill that it has no bill
-    for, while another supply billing beside it does. Bills of a supply that never runs beside it (the supplier
-    before or after, the same one spelled another way) and bills that name none cover the month."""
+    for, while another supply billing beside it does. Bills of a supply that does not run beside it (the supplier
+    before or after, the same one spelled another way) and bills that name none cover the month. Where it is not
+    plain that a bill is missing, nothing is said."""
 
-    supplies = _supplies(records)
-    if len(supplies) < 2 or records[0].category not in _BILLED_BY_ACCOUNT or records[0].facility == "Facility not known":
+    if records[0].category not in _BILLED_BY_ACCOUNT or records[0].facility == "Facility not known":
         return []
+    supplies, loose = _supplies(records)
+    if not 2 <= len(supplies) <= MAX_SUPPLIES:
+        return []
+    counted = [_counted_spans(found) for found in supplies]
+    days = [_merged_days([s for s, _ in found], period) for found in counted]
+    loose_days = [s for s, _ in _counted_spans(loose)]
+    ordinary: list[dict[Bill, int]] = []
+    for found in counted:
+        bills: dict[Bill, int] = defaultdict(int)
+        for span, record in found:
+            if (span[1] - span[0]).days < ORDINARY_BILL_DAYS:
+                bills[(span, _supplier_name(record), record.amounts)] += 1
+        ordinary.append(bills)
+    ordered = [sorted(bills, key=lambda bill: bill[0]) for bills in ordinary]
+    starts = [[bill[0][0] for bill in bills] for bills in ordered]
+    @cache
+    def leans_on(n: int, m: int) -> bool:
+        return _mostly_beside(ordinary[n], ordered[m], starts[m])
+
     out: list[dict[str, Any]] = []
-    total_days = (period[1] - period[0]).days + 1
-    for own in supplies:
-        beside = {id(r) for other in supplies if other is not own and _side_by_side(own, other) for r in other}
-        spans = _covering(own, period)
-        if not beside or not spans:
+    for n, own in enumerate(supplies):
+        if not days[n]:
             continue
-        covered = _covering([r for r in records if id(r) not in beside], period)
-        missing: list[tuple[date, date]] = []
-        month_start = date(spans[0][0].year, spans[0][0].month, 1)
-        while month_start <= spans[-1][1]:
+        first, last = days[n][0][0], days[n][-1][1]
+        candidates: list[date] = []
+        month_start = date(first.year, first.month, 1)
+        while month_start <= last:
             next_month = date(month_start.year + month_start.month // 12, month_start.month % 12 + 1, 1)
             span = (month_start, next_month - timedelta(days=1))
-            if (spans[0][0] < span[0] and span[1] < spans[-1][1] and _month(month_start) not in reported
-                    and not any(_overlap_days(span, c) for c in covered)):
-                missing.append(span)
+            if first < span[0] and span[1] < last and not any(_overlap_days(span, c) for c in days[n]):
+                candidates.append(month_start)
             month_start = next_month
-        if not missing:
+        if not candidates:
             continue
-        months = [_month(a) for a, _ in missing]
-        coverage = round(100 * (total_days - sum((b - a).days + 1 for a, b in missing)) / total_days, 1)
-        out.append(_missing_months(own, months, coverage))
+        beside = {m for m in range(len(supplies)) if m != n
+                  and leans_on(n, m) and leans_on(m, n)}
+        if not beside:
+            continue
+        covered = _merged_days(loose_days + [s for m in range(len(supplies)) if m not in beside for s in days[m]], period)
+        runs: list[list[date]] = []
+        for month_start in candidates:
+            if runs and (month_start - runs[-1][-1]).days <= 31:
+                runs[-1].append(month_start)
+            else:
+                runs.append([month_start])
+        missing = [_month(m) for run in runs if len(run) <= LONGEST_HIDDEN_GAP for m in run
+                   if _month(m) not in reported
+                   and not any(_overlap_days((m, m + timedelta(days=27)), c) for c in covered)]
+        if missing:
+            out.append(_missing_months(own, missing))
     return out
 
 
-def _missing_months(records: list[EvidenceRecord], missing: list[str], coverage: float) -> dict[str, Any]:
-    message = (f"{_source_name(records[0])}: no bill covers {', '.join(missing)} "
-               f"({coverage}% of the reporting period is covered). Request the missing bills, "
-               "or record why there was no use.")
+def _missing_months(records: list[EvidenceRecord], missing: list[str], coverage: float | None = None) -> dict[str, Any]:
+    """``coverage``: the share of the reporting period the site's bills cover. One supply's own gap gives none, and
+    links that supply's bills."""
+
+    share = "" if coverage is None else f" ({coverage}% of the reporting period is covered)"
+    message = (f"{_source_name(records[0])}: no bill covers {', '.join(missing)}{share}. "
+               "Request the missing bills, or record why there was no use.")
     years = {m[-4:] for m in missing}
     shown = [m[:-5] for m in missing] if len(years) == 1 else missing
-    return _finding("Q-001", "missing_month", "warning", records, message, name_documents=False,
-                    summary=", ".join(shown[:4]) + (f" +{len(shown) - 4}" if len(shown) > 4 else ""),
-                    missing_months=missing, coverage_percent=coverage)
+    detail: dict[str, Any] = {"missing_months": missing}
+    if coverage is not None:
+        detail["coverage_percent"] = coverage
+    return _finding("Q-001", "missing_month", "warning", records, message, name_documents=coverage is None,
+                    summary=", ".join(shown[:4]) + (f" +{len(shown) - 4}" if len(shown) > 4 else ""), **detail)
 
 
 def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],

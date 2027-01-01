@@ -449,6 +449,7 @@ def _fuel_value(loaded: Loaded, record: dict[str, Any]) -> Any:
 
 RECORD_INDEX = "record_index"
 ORDER = "second_in_main"  # in the saved record: which quantity the page had in its main box
+ONE_DATE = "one_date"  # in the saved record: the read it was made on printed one date for the period (PRO-176)
 
 
 def _state(payload: dict[str, Any] | None, loaded: Loaded) -> dict[str, Any]:
@@ -549,7 +550,7 @@ def _new_draft(loaded: Loaded, record: dict[str, Any]) -> dict[str, Any]:
     """What the document's saved decision keeps for its record: the record as the reviewer has it, and what it rests on."""
 
     return {"draft": record, "basis": _tokens(loaded), "shape": loaded.shape, "records": _records(loaded),
-            "level2": loaded.level2, ORDER: loaded.second_in_main,
+            "level2": loaded.level2, ORDER: loaded.second_in_main, **({ONE_DATE: True} if _one_date(loaded) else {}),
             # not the document's first record: which one it is about
             **({} if loaded.shape == dt.TOTAL or loaded.index == rec.record_index_of(loaded.items) else {RECORD_INDEX: loaded.index})}
 
@@ -608,7 +609,8 @@ def _current(state: dict[str, Any], loaded: Loaded) -> tuple[dict[str, Any], lis
         changed |= {"activity_quantity", ALTERNATE_FIELD}
     if not changed:
         return draft, []
-    return rec.overlay(loaded.canonical, draft, loaded.shown_items, loaded.decisions, changed, loaded.level2)
+    return rec.overlay(loaded.canonical, draft, loaded.shown_items, loaded.decisions, changed, loaded.level2,
+                       bool(state.get(ONE_DATE)))
 
 
 def _other_records(loaded: Loaded) -> list[int]:

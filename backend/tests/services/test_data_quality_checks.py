@@ -439,8 +439,18 @@ def test_a_second_supply_beside_it_does_not_hide_a_missing_month() -> None:
     # a bill that names no supplier or account covers its month
     _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", ALL, "99-88", "Bay Light")[:2]
     + _months("C", [3], None, None),
-    # a second supplier that billed only part of the year
+    # a second supplier that billed only part of the year, or by season
     _months("A", ALL, "11-22", "Northwind") + _months("B", [4, 5, 6], "99-88", "Bay Light"),
+    _months("A", ALL, "11-22", "Northwind") + _months("B", [1, 2, 3, 4, 9, 10, 11, 12], "99-88", "Bay Light"),
+    # a changed supplier with a short overlap and a late final bill
+    _months("OLD", [1, 2, 3, 4, 5, 6, 7, 12], "11-22", "Northwind") + _months("NEW", ALL[5:], "99-88", "Bay Light"),
+    # a year's statement beside the monthly bills
+    _months("A", NO_MARCH, "11-22", "Northwind")
+    + [replace(bill("Y", "2025-01-01", "2025-12-31", account="C-7", record=1), supplier="Northwind")],
+    # rejected bills, or the same bills again, under a misread account number
+    _months("A", NO_MARCH, "11-22", "Northwind")
+    + [replace(r, rejected=True) for r in _months("B", [1, 2], "17", "Northwind")] + _months("C", [3], "17", "Northwind"),
+    _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", [1, 2, 3], "17", "Northwind"),
 ])
 def test_no_false_missing_month_for_a_supplier(records: list[EvidenceRecord]) -> None:
     assert _missing(records) == []
@@ -449,3 +459,10 @@ def test_no_false_missing_month_for_a_supplier(records: list[EvidenceRecord]) ->
 def test_a_month_nobody_covers_is_said_once() -> None:
     records = _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", NO_MARCH, "99-88", "Bay Light")
     assert [m for _, m in _missing(records)] == [["Mar 2025"]]
+
+
+def test_one_supplys_gap_links_its_bills_and_gives_no_percentage() -> None:
+    records = _months("NORTH", NO_MARCH, "11-22", "Northwind Power") + _months("BAY", ALL, "99-88", "Bay Light")
+    (finding,) = [f for f in run_checks(records, YEAR) if f["trigger"] == "missing_month"]
+    assert [d["document_id"] for d in finding["document_refs"]] == ["NORTH"]
+    assert "%" not in finding["message"] and "coverage_percent" not in finding["detail"]

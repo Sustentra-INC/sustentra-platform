@@ -40,6 +40,14 @@ def test_a_printed_one_day_range_stays_a_period() -> None:
         assert (record["date_kind"], record["period_start"], record["period_end"]) == ("period", "2025-03-07", "2025-03-07")
 
 
+def test_a_page_alone_or_a_delivery_range_is_not_one_printed_date() -> None:
+    page_only = _dated("Delivery date 03/07/2025")
+    for one in page_only:
+        one["source_reference"] = {"page_number": 1}
+    for items in (page_only, _dated("Delivery date 03/07/2025 - 03/07/2025")):
+        assert _record(items)["date_kind"] == "period"
+
+
 def test_the_date_is_kept_on_both_ends_of_a_one_date_read_only() -> None:
     record = _record(_dated("Delivery date 03/07/2025"))
     names = [n for n, *_ in rec.decision_values(rec.STATIONARY, record, one_date=True)]

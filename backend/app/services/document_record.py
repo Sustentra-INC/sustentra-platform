@@ -546,7 +546,7 @@ def _printed_day(items: list[dict[str, Any]], names: tuple[str, str]) -> tuple[d
     """(the day, where it is printed) when the read's start and end of one record are one printed date (PRO-176: a
     delivery ticket), else None. Two places, or one place that prints a range, are a period of one day."""
 
-    from backend.app.services.stationary_combustion_extractor import DELIVERY_DATE_LABELS, parse_dates  # it imports a lot
+    from backend.app.services.stationary_combustion_extractor import parse_dates  # it imports a lot
 
     pair = [i for n in names if (i := next((one for one in items if one.get("field_name") == n
                                             and not _blank(one.get("normalized_value"))), None)) is not None]
@@ -557,13 +557,12 @@ def _printed_day(items: list[dict[str, Any]], names: tuple[str, str]) -> tuple[d
         return None
     refs = [i.get("source_reference") or {} for i in pair]
     places = [tuple(r.get(k) for k in ("page_number", "sheet_name", "cell_or_range", "bounding_box")) for r in refs]
-    if places[0] != places[1] or all(v is None for v in places[0]):
+    if places[0] != places[1] or all(v is None for v in places[0][2:]):  # a page alone does not say it is one place
         return None
     if any(len(parse_dates(str(i.get("raw_value") or ""))) > 1 for i in pair):
         return None
     line = str(refs[0].get("text_snippet") or "")
-    if parse_dates(line).count(day.isoformat()) > 1 and not any(
-            label in line.casefold() for group in DELIVERY_DATE_LABELS for label in group):
+    if parse_dates(line).count(day.isoformat()) > 1:
         return None
     return day, refs[0]
 
@@ -1114,7 +1113,7 @@ def standing_fuel(canonical_type_id: str, items: list[dict[str, Any]], decisions
 
 
 def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str, Any]], decisions: list[dict[str, Any]],
-            fields: set[str], level2: str | None = None) -> tuple[dict[str, Any], list[str]]:
+            fields: set[str], level2: str | None = None, one_date: bool = False) -> tuple[dict[str, Any], list[str]]:
     """The draft with the value of each field in ``fields`` (decided one by one since the draft was saved) taken from the
     decisions as they stand, and the names of the record's values that changed: ``fuel``, ``period_start``,
     ``period_end``, ``date``, ``quantity.number``, ``quantity.unit``, ``quantity_second``, ``other-heat_content``,
@@ -1141,7 +1140,9 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
                 out["fuel"] = current["fuel"]
                 out["fuel_location"] = place(name)
                 changed.append("fuel")
-        elif several and (name in config["dates"] or name == config["date"]):
+        # PRO-176: ``one_date``, the draft was made on a read of one printed date. Its Date box holds both ends of the
+        # period, so a change to either is shown as the values now are, never dropped or written over the other.
+        elif (several or (one_date and kind == DATE)) and (name in config["dates"] or name == config["date"]):
             for key in ("date_kind", "period_start", "period_end", "date", "period_location", "date_location"):
                 if out.get(key) != current[key] and key in ("period_start", "period_end", "date"):
                     changed.append(key)
