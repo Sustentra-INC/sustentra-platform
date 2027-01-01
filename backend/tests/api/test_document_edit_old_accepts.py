@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from backend.tests.api.test_document_total_lines import _driver, _lines
+from backend.tests.api.test_document_total_lines import _driver
 from backend.tests.api.test_document_total_sequences import MemoryDriver
 from backend.tests.document_total_model import Meter, items_of
 
