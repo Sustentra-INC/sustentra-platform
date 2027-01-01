@@ -84,6 +84,8 @@ from backend.app.services.refrigerant_extractor import (
 from backend.app.services.statement_segments import _accounts
 from backend.app.services.stationary_combustion_extractor import (
     StationaryCombustionExtractor,
+    _WHOSE_LABEL_RE,
+    _counts_cylinders,
     _norm as _plain,
     is_sum_label,
     names_purchased_thermal,
@@ -907,6 +909,55 @@ def fuels_agree(a: Any, b: Any) -> bool:
     return text_agrees("fuel_type", str(a), str(b)) or fuel_family(a) == fuel_family(b)
 
 
+_WHOSE_BEFORE_RE = re.compile(
+    r"\b(?:driver|operator|truck|tanker|trailer|tank|vehicle|pump)(?:\s*(?:no\.?|number|id))?\s*[#:.\-]?\s*$", re.I)
+_UNIT_AFTER_RE = re.compile(r"\s*(?:therms?|ccf|mcf|mmbtu|dth|gal\w*|lit(?:er|re)s?|l|k?wh|mwh|tons?|tonnes?|lbs?|kg)\b", re.I)
+_CYLINDERS_AFTER_RE = re.compile(
+    r"\s*(?:x\s*)?(?:\d+(?:\.\d+)?\s*)?(?:(?:lb|lbs|kg|pound)\.?\s*)?(?:(?:forklift|propane|lpg)\s+)?(?:cylinders?|bottles?)\b",
+    re.I)
+_CYLINDERS_BEFORE_RE = re.compile(r"\b(?:cylinders?|bottles?)(?: delivered| exchanged| count| qty)?\s*[:=#]?\s*$", re.I)
+_GROSS_OR_DRY_BEFORE_RE = re.compile(
+    r"\b(?:gross|dry)(?: basis| weight| wt\.?| tons| lbs)?\s*(?:\([a-z]+\))?\s*[:=]?\s*$", re.I)
+_GROSS_OR_DRY_AFTER_RE = re.compile(r"\s*(?:tons?|tonnes?|lbs?|kg)?\s*\(?(?:gross|dry)\b", re.I)
+_FIRST_GROUP_BEFORE_RE = re.compile(
+    r"(?:^|[:$(|]|\b(?:billed|used|usage|consumption|delivered|quantity|total|volume)\b)\s*\d{1,3}[ \u00a0\u202f]$", re.I)
+_MASS_UNITS = frozenset({"short_ton", "metric_ton", "lb", "kg"})
+
+
+def _is_never_a_quantity(raw: str, unit: str, line: DocumentLine, all_lines: Sequence[DocumentLine]) -> bool:
+    """The rules' refusals, on the AI's reading: a driver or tank number, a count of cylinders, a gross or dry weight,
+    the last group of a figure written with spaces ("27 905"). True when every place the figure stands on the line is
+    one of these."""
+
+    mass = (fuel_units.canonical_unit(unit) or unit) in _MASS_UNITS
+    cells = line.text.split(" | ")
+    header: list[str] = []
+    if len(cells) > 1:
+        for earlier in all_lines:
+            if earlier.block_id == line.block_id:
+                break
+            names = earlier.text.split(" | ")
+            if len(names) == len(cells) and not re.search(r"\d", earlier.text):
+                header = [norm(n) for n in names]
+    places: list[bool] = []
+    for index, cell in enumerate(cells):
+        for found in re.finditer(rf"(?<![\d.,]){re.escape(raw)}(?![\d]|[.,]\d)", cell):
+            before, after = cell[:found.start()], cell[found.end():]
+            name = header[index].strip(" :#") if header else ""
+            with_unit = _UNIT_AFTER_RE.match(after) is not None
+            places.append(
+                (not with_unit and _WHOSE_BEFORE_RE.search(before) is not None)
+                or _CYLINDERS_AFTER_RE.match(after) is not None
+                or (not with_unit and _CYLINDERS_BEFORE_RE.search(before) is not None)
+                or (mass and (_GROSS_OR_DRY_BEFORE_RE.search(before) is not None
+                              or _GROSS_OR_DRY_AFTER_RE.match(after) is not None))
+                or (re.fullmatch(r"\d{3}", raw) is not None and _FIRST_GROUP_BEFORE_RE.search(before) is not None)
+                or (bool(name) and (_WHOSE_LABEL_RE.fullmatch(name) is not None or _counts_cylinders(name)
+                                    or (mass and re.search(r"\b(?:gross|tare|dry)\b", name) is not None
+                                        and re.search(r"\bnet\b", name) is None))))
+    return bool(places) and all(places)
+
+
 def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
                 all_lines: Sequence[DocumentLine], confidence_of: Callable[[DocumentLine], float],
                 decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
@@ -946,6 +997,8 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
             if isinstance(printed, str):
                 return printed
             raw, number = printed
+            if _is_never_a_quantity(raw, unit, line, all_lines):
+                return "invalid_value"  # never offered as agreed: the field stays with the rules' reading, or empty
         else:
             parsed = parse_number(raw, decimal_comma)
             if parsed is None:
