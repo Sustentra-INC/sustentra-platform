@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "../../../lib/api";
 import { bulkInvite, listMembers, type OrgMember } from "../../admin/orgApi";
@@ -26,7 +26,9 @@ export function useTeamDirectory(
   const [state, setState] = useState<{ orgName: string; members: OrgMember[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [reads, setReads] = useState(0);
   const latest = useRef(0);
+  const reload = useCallback(() => setReads((n) => n + 1), []);
 
   useEffect(() => {
     if (!orgId) return;
@@ -48,7 +50,7 @@ export function useTeamDirectory(
       query ? SEARCH_DELAY_MS : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [orgId, query]);
+  }, [orgId, query, reads]);
 
   const canInvite = role === "org_admin";
   return useMemo(() => {
@@ -58,6 +60,7 @@ export function useTeamDirectory(
       members: state?.members ?? [],
       error: state ? null : error,
       search: setQuery,
+      reload,
       canInvite,
       invite: async (email: string) => {
         try {
@@ -73,5 +76,5 @@ export function useTeamDirectory(
         );
       },
     };
-  }, [orgId, state, error, canInvite]);
+  }, [orgId, state, error, canInvite, reload]);
 }
