@@ -180,3 +180,15 @@ def test_a_quoted_percentage_finds_the_fraction_the_workbook_stores(tmp_path: Pa
     assert sa.locate(source, "7%", ref("Rates", "B6")) == [cell("Rates", "B6")]
     assert sa.locate(source, "5.31%", ref("Rates", "B1")) == []  # the named cell holds another figure
     assert sa.locate(source, "53%", None) == []
+
+
+@pytest.mark.parametrize("separator", ["---------- Forwarded message ---------", "-----Original Message-----", "----------"])
+def test_a_quote_running_across_an_emails_forwarding_line_is_located(tmp_path: Path, separator: str) -> None:
+    path = tmp_path / "forward.eml"
+    path.write_bytes(("From: marcus@quillfern.example\r\nSubject: Fwd: June\r\nContent-Type: text/plain\r\n\r\n"
+                      f"Can you send this to Priya?\r\n\r\n{separator}\r\nFrom: Lakeshore Billing\r\n"
+                      "Your June statement is ready\r\n").encode())
+    source = lines_of(path)
+    quote = f"Can you send this to Priya? {separator} From: Lakeshore Billing"
+    first = next(i for i, line in enumerate(source.lines, start=1) if line.text == "Can you send this to Priya?")
+    assert [a["line"] for a in sa.locate(source, quote, None)] == [first, first + 1, first + 2]  # whole lines

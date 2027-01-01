@@ -181,7 +181,8 @@ def _covered(source: SourceFile, at: int, wanted: list[str]) -> int:
         if _sheet(lines[index]) != _sheet(lines[at]):
             break
         tokens = source.words(index)
-        if hay and tokens and hay[-1].endswith("-") and len(hay[-1]) > 1 and tokens[0][:1].isalpha():
+        # A word split by its hyphen; not a line of dashes ("---------- Forwarded message ---------").
+        if hay and tokens and hay[-1].endswith("-") and hay[-1][-2:-1].isalnum() and tokens[0][:1].isalpha():
             hay[-1] = hay[-1][:-1] + tokens[0]
             hay.extend(tokens[1:])
         else:
