@@ -1440,6 +1440,11 @@ def _is_over(heading: Cell, cell: Cell) -> bool:
     return False
 
 
+_RENEWABLE_GAS_RE = re.compile(r"\b(?:renewable natural gas|rng|biogas|landfill gas|digester gas)\b")
+_THE_GAS_ITSELF_RE = re.compile(
+    r"\b(?:natural gas|nat gas|gas commodity|commodity gas|gas supply|system (?:gas|supply)|conventional gas|fossil gas)\b")
+
+
 def slash_dates_are_day_first(texts: Sequence[str]) -> bool:
     """True when some dd/mm date has dd > 12 and no mm/dd date has dd > 12."""
 
@@ -2996,6 +3001,7 @@ class StationaryCombustionExtractor:
 
         record_list = with_blank_rows(record_list)
         self._resolve_empty_fuel(rows, [r for r in record_list if r is not None])
+        self._keep_each_lines_fuel(rows, [r for r in record_list if r is not None], doc_fuel)
         document_values: dict[str, Located | None] = {
             "facility_name": None,
             "service_address": None,
@@ -4258,6 +4264,29 @@ class StationaryCombustionExtractor:
         row, cell, _ = titles[0]
         return Located(cell.text, [cell], row, CONF_DOCUMENT_SCAN)
 
+    def _keep_each_lines_fuel(self, rows: Sequence[Row], records: Sequence[UsageRecord], doc_fuel: Located) -> None:
+        """A renewable gas line does not name the fuel of the other lines. A line that names it itself is it; where one
+        does, a line with no fuel of its own is natural gas when it says "gas", or the document names natural gas too."""
+
+        own = [(r, next((c for c in r.quantity.row.cells if _RENEWABLE_GAS_RE.search(_norm(c.text))), None))
+               for r in records if r.quantity.row is not None]
+        if self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID or not any(cell for _, cell in own):
+            return
+        named = self._fuel(doc_fuel.raw)
+        plain = next(((row, cell) for row in rows if not row.hidden for cell in row.cells
+                      if _THE_GAS_ITSELF_RE.search(_RENEWABLE_GAS_RE.sub(" ", _norm(cell.text)))), None)
+        for record, cell in own:
+            if record.fuel is not None or record.fuel_empty or record.quantity.row is None:
+                continue
+            if cell is not None:
+                record.fuel = Located(cell.text, [cell], record.quantity.row, CONF_TABLE)
+            elif named is not None and named[0] == "biogas":
+                gas = next((c for c in record.quantity.row.cells if re.search(r"\bgas\b", _norm(c.text))), None)
+                if gas is not None:
+                    record.fuel = Located("natural gas", [gas], record.quantity.row, CONF_TABLE)
+                elif plain is not None:
+                    record.fuel = Located("natural gas", [plain[1]], plain[0], CONF_TABLE)
+
     def _document_fuel(self, rows: Sequence[Row]) -> Located | None:
         labeled = self._find_labeled(rows, self.FUEL_LABEL_GROUPS, accept=lambda v: self._fuel(v) is not None,
                                      accept_bare=lambda v: self._fuel(v) is not None)
@@ -5009,14 +5038,21 @@ class StationaryCombustionExtractor:
                 from_note = True
             product_cell = assigned.get(columns["product"]) if "product" in columns else None
             fuel = None
+            unnamed_gas = False
             if product_cell is not None:
                 if self._fuel(product_cell.text) is None:
                     if (self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID  # fleet statements and thermal bills drop non-fuel lines
                             or _norm(header_cells[columns["product"]].text).strip(" :#") not in _FUEL_PRODUCT_HEADERS):
-                        continue  # non-fuel line item
+                        if not (_THE_GAS_ITSELF_RE.search(_norm(product_cell.text))
+                                and any(_RENEWABLE_GAS_RE.search(_norm(c.text)) for r in rows[header_row.index + 1:]
+                                        for c in r.cells)):
+                            continue  # non-fuel line item
+                        # "Gas commodity" beside a renewable gas line is that much gas too: kept, with no fuel of its own
+                        unnamed_gas = True
                     # A fuel column whose cell names no fuel this reader knows: the row is kept with no fuel
                     # (flagged below), never read as the document's first fuel.
-                fuel = Located(product_cell.text, [product_cell], row, CONF_TABLE)
+                if not unnamed_gas:
+                    fuel = Located(product_cell.text, [product_cell], row, CONF_TABLE)
             hint_cell = assigned.get(columns["id"]) if "id" in columns else None
             record = UsageRecord(
                 table_header=first_header,
