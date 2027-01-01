@@ -28,6 +28,7 @@ from .api import (
     evidence,
     evidence_actions,
     evidence_tree,
+    inquiry,
     line_suggest,
     methodology,
     methodology_assistant,
@@ -88,6 +89,7 @@ S1_ROUTERS = (
     evidence_tree.router,
     evidence_actions.router,
     line_suggest.router,
+    inquiry.router,  # the documents asked for once and tracked; never a client's
     workpaper_items.router,
     requests.files_router,  # DA-2: multipart create (matches only multipart; the JSON route follows)
     requests.router,
