@@ -128,7 +128,7 @@ export function MessageBox({
           aria-describedby={grey ? hintId : undefined}
           onChange={(e) => {
             const cleared = e.target.value ? {} : { ai: undefined };
-            onDraft(isDraft ? { need: e.target.value, problem: null, ...cleared } : { text: e.target.value, key: null, problem: null, notice: null, ...cleared });
+            onDraft(isDraft ? { need: e.target.value === savedText ? undefined : e.target.value, problem: null, ...cleared } : { text: e.target.value, key: null, problem: null, notice: null, ...cleared });
           }}
           onKeyDown={(e) => {
             // Tab turns the grey text into typed text; the next Tab moves on as usual.

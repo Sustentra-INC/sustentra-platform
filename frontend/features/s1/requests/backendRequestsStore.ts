@@ -20,6 +20,7 @@ import {
   type RequestAction,
 } from "../api/requests";
 import type { Ask, ClientRequest } from "../types/requests";
+import { tracked } from "../document-panel/afterLeaving";
 import type { SendOutcome } from "./sendOutcome";
 import { requestsFrom, withoutOpening, type AskDraft, type AttachedFiles } from "./requestsStore";
 
@@ -121,7 +122,7 @@ export function useBackendRequestsStore({
 
       let result: T;
       try {
-        result = await bounded((signal) => call(captured, signal));
+        result = await tracked(`store:${action}`, bounded((signal) => call(captured, signal)));
       } catch (error) {
         const status = error instanceof ApiError ? error.status : null;
         const ended = sessionEnded.current?.(error) === true;

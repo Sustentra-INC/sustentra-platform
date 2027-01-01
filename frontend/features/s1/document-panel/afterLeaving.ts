@@ -49,3 +49,24 @@ export const noAnswerCame = (error: unknown) => error instanceof Object && unans
 export const refusedSignedOut = (error: unknown) => error instanceof Object && signedOut.has(error);
 /** A write was sent and its answer has not come yet. */
 export const awaitingAnswer = () => waiting > 0;
+
+/** Sends whose result is not known: no answer came, or stored but not yet shown again. */
+const doubtful = new Set<string>();
+export const resultUnknown = () => doubtful.size > 0;
+export const resultSeen = (key: string) => void doubtful.delete(key);
+export const resultNotSeen = (key: string) => void doubtful.add(key);
+export const forgetResults = () => doubtful.clear();
+
+/** `answered`, and remembers under `key` a send that may have been stored, until the same one is answered. */
+export async function tracked<T>(key: string, call: Promise<T>): Promise<T> {
+  try {
+    const answer = await answered(call);
+    doubtful.delete(key);
+    return answer;
+  } catch (error) {
+    const status = (error as { status?: number | null } | null)?.status;
+    if (!status || status === 408 || status >= 502) doubtful.add(key);
+    else if (status !== 401) doubtful.delete(key);
+    throw error;
+  }
+}

@@ -72,7 +72,20 @@ import { AddToRequestsModal } from "../components/AddToRequestsModal";
 import { useToast } from "../components/Toast";
 import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
-import { AFTER_LEAVING, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
+import {
+  AFTER_LEAVING,
+  SESSION_ENDED,
+  answered,
+  awaitingAnswer,
+  noAnswerCame,
+  refusedSignedOut,
+  type AfterLeaving,
+  forgetResults,
+  resultNotSeen,
+  resultSeen,
+  resultUnknown,
+  tracked,
+} from "../document-panel/afterLeaving";
 import { TypedGuard } from "../document-panel/leave";
 import { neighbourOf, type ListedDocument } from "../document-panel/order";
 import { recordMessage } from "../document-panel/recordClient";
@@ -526,6 +539,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   });
   // Sign out asks first while something typed on Requests is not sent.
   const [askSignOut, setAskSignOut] = useState(false);
+  // A save that was running went through: there is nothing left to ask about.
+  if (askSignOut && !requestsUnsent) setAskSignOut(false);
+  // The boxes the person typed in: a window that opens filled in holds nothing of theirs until they change it.
+  const typedIn = useRef(new WeakSet<EventTarget>());
+  useEffect(() => {
+    const mark = (e: Event) => void (e.target && typedIn.current.add(e.target));
+    document.addEventListener("input", mark, true);
+    document.addEventListener("change", mark, true);
+    return () => {
+      document.removeEventListener("input", mark, true);
+      document.removeEventListener("change", mark, true);
+      forgetResults();
+    };
+  }, []);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
   // again after any note change.
   const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
@@ -562,6 +589,17 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           }
         : {
             ...apiRequestThreads(engagement.engagementId),
+            // A reply's words stay in its box until the thread has been read again: until then it may be stored.
+            reply: async (askId: string, body: string, files: File[], key: string) => {
+              const stored = await tracked(`reply:${askId}`, apiRequestThreads(engagement.engagementId).reply(askId, body, files, key));
+              resultNotSeen(`shown:${askId}`);
+              return stored;
+            },
+            load: async (askId: string) => {
+              const thread = await apiRequestThreads(engagement.engagementId).load(askId);
+              resultSeen(`shown:${askId}`);
+              return thread;
+            },
             // The read asked for after a save is followed like an upload's, so the banner learns when it is done.
             startRead: (documentId: string) =>
               requestRead(documentId).then((run) => {
@@ -806,12 +844,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const path = signInAgainPath(window.location.pathname + window.location.search);
     // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
     // Something sent has no answer yet: it may have been saved.
-    const sent = awaitingAnswer();
+    const sent = awaitingAnswer() || resultUnknown();
     // A reply or a new request typed on today's Requests screen, which keeps its words to itself.
-    const typedThere = [...document.querySelectorAll<HTMLTextAreaElement>(".s1-reqthread__composer textarea, textarea.s1-req-add__need")].some((t) => t.value.trim());
+    const typedThere = [...document.querySelectorAll<HTMLTextAreaElement>(".s1-reqthread__composer textarea, textarea.s1-req-add__need")].some((t) => typedIn.current.has(t) && t.value.trim());
     const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false) || requestsUnsentRef.current || typedThere;
     clearKeptEdits();
     forgetRequestsPage();
+    forgetResults();
     if (sent || unsaved) setEndedUnsaved({ signIn: path, what: sent ? "unsure" : "notSaved" });
     setSessionEnded(true);
     if (path && !sent && !unsaved) window.location.assign(path);

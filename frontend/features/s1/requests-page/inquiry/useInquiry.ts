@@ -7,6 +7,7 @@ import { ApiError } from "../../../../lib/api";
 import { requestActionMessage, tooManyEmails } from "../../api/requests";
 import type { InquiryState, LineEdits, UpdatePage } from "../pageState";
 import { T } from "../text";
+import { tracked } from "../../document-panel/afterLeaving";
 import * as server from "./api";
 import type { Change, InquiryData, Line } from "./api";
 
@@ -188,7 +189,7 @@ export function useInquiry(
     setBusy((b) => ({ ...b, [id]: what }));
     problem(id, null);
     try {
-      await run();
+      await tracked(`inquiry:${what}:${id}`, run());
       return true;
     } catch (error) {
       problem(id, inquiryMessage(error));

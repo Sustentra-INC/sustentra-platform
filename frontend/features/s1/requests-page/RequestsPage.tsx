@@ -8,6 +8,7 @@ import type { DraftRequest } from "../api/assistantAsk";
 import { getRequestTree, requestTreeMessage, requestTreeView } from "../api/requestTree";
 import { requestActionMessage } from "../api/requests";
 import { deleteReply, getThread, newIdempotencyKey, postReply, type ThreadResponse } from "../api/requestThreads";
+import { tracked } from "../document-panel/afterLeaving";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import { CountBadge } from "../components/CountBadge";
 import { Dropdown } from "../components/Dropdown";
@@ -236,7 +237,7 @@ export function RequestsPage(props: RequestsPageProps) {
     if (draftOf(askId).busy) return false;
     patch(askId, { busy, [field]: null, notice: null, tab: list?.items.find((i) => i.id === askId)?.tab });
     try {
-      await run();
+      await tracked(`${busy}:${askId}`, run());
     } catch (error) {
       patch(askId, { busy: null, [field]: message(error) });
       changed();
@@ -298,7 +299,7 @@ export function RequestsPage(props: RequestsPageProps) {
     const days = ids.length === 1 ? reminderOf(ids[0]) : 3;
     let sent;
     try {
-      sent = await server.send(engagementId, ids, days, lineNumbers, message);
+      sent = await tracked(`send:${ids.join(",")}`, server.send(engagementId, ids, days, lineNumbers, message));
     } catch (error) {
       // No answer can still mean it was sent: the requests are read again, and say.
       setPanel({ ids: panel.ids, pending: false, problem: requestActionMessage(error, "send") });
