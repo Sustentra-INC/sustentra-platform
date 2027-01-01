@@ -243,12 +243,15 @@ export function applyDocumentView(
   facts: Map<string, DocumentFacts>,
   decisions: Record<string, DocumentDecision>,
   facilities: FacilityOption[],
-  company?: string | null
+  company?: string | null,
+  /** The facilities Methodology review shows: a reviewer's choice may be one still waiting for its Accept. Nothing is
+   *  matched against them. */
+  offered: FacilityOption[] = []
 ): EvidenceItem[] {
   return items.map((item) => {
     const fact = facts.get(item.documentId);
     const decision = decisions[item.documentId];
-    const chosen = decision?.facilityId ? facilities.find((f) => f.facilityId === decision.facilityId) : undefined;
+    const chosen = decision?.facilityId ? [...facilities, ...offered].find((f) => f.facilityId === decision.facilityId) : undefined;
     const matched = chosen ? [] : matchedFacilities(fact, facilities, company);
     const next: EvidenceItem = { ...item };
     // Claude's facility suggestion stays only while it awaits a decision: the bill is unplaced, nothing in it asks for

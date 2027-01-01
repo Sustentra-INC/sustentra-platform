@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import { openerOf } from "../components/Dialog";
-import { IconClose } from "../components/icons";
+import { IconChevronLeft, IconChevronRight, IconClose } from "../components/icons";
 import type { ReviewValue } from "../types/review";
 import type { SourceFile } from "./DocumentSource";
 import { recordNumbers, recordsByLine, recordsLabel, type DocumentLine } from "./lines";
@@ -21,7 +21,15 @@ export type { LeaveGuard } from "./leave";
  * The document view: a panel from the right over about two thirds of the screen, with the tree still in view and in use
  * on the left (Claire's "document review" sheet, rows 3 to 8). It is not modal. Another document opens in this same panel.
  */
-export function DocumentPanel({ title, documentId, onClose, children }: { title: string; documentId: string; onClose: () => void; children: ReactNode }) {
+export function DocumentPanel({ title, documentId, onClose, walk, children }: {
+  title: string;
+  documentId: string;
+  onClose: () => void;
+  /** PRO-181: the documents before and after this one in the list it was opened from; null: this is that end. Without
+   *  it (opened from no list) there are no buttons. */
+  walk?: { previous: (() => void) | null; next: (() => void) | null };
+  children: ReactNode;
+}) {
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -35,7 +43,8 @@ export function DocumentPanel({ title, documentId, onClose, children }: { title:
   useEffect(() => {
     const { element, menuTrigger, row } = openerOf();
     if (element && element !== document.body && !panel.current?.contains(element)) opener.current = menuTrigger ?? element ?? row;
-    heading.current?.focus({ preventScroll: true });
+    // Stepping through documents keeps focus on the button used, unless it has just reached its end.
+    if (!document.activeElement?.matches(".s1-dp-walk button:enabled")) heading.current?.focus({ preventScroll: true });
   }, [documentId]);
   useEffect(
     () => () => {
@@ -62,6 +71,16 @@ export function DocumentPanel({ title, documentId, onClose, children }: { title:
   return (
     <section ref={panel} className="s1-dp" role="dialog" aria-modal="false" aria-labelledby={titleId}>
       <header className="s1-dp-head">
+        {walk ? (
+          <div className="s1-dp-walk" role="group" aria-label="Documents">
+            <button className="s1-button s1-button--icon" type="button" aria-label="Previous document" disabled={!walk.previous} onClick={() => walk.previous?.()}>
+              <IconChevronLeft size={16} aria-hidden />
+            </button>
+            <button className="s1-button s1-button--icon" type="button" aria-label="Next document" disabled={!walk.next} onClick={() => walk.next?.()}>
+              <IconChevronRight size={16} aria-hidden />
+            </button>
+          </div>
+        ) : null}
         <h2 id={titleId} ref={heading} tabIndex={-1} title={title}>
           {title}
         </h2>

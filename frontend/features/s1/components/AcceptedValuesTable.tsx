@@ -1,7 +1,7 @@
 "use client";
 
 import { Clock, FileText } from "lucide-react";
-import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, useEffect } from "react";
 
 import type { AcceptedValuesRow, LineSchedule, ScheduleRow } from "../api/evidenceTree";
 import { formatStampTime, stampInitials } from "../document-panel/stamp";
@@ -151,7 +151,16 @@ function periodText(d: ScheduleRow["date"]): string {
   return d.start && d.end && d.end !== d.start ? `${day(d.start)} – ${day(d.end)}` : day(from);
 }
 
-export function AcceptedValuesTable({ rows, onOpenDocument }: { rows: AcceptedRow[]; onOpenDocument: (documentId: string, valueId?: string) => void }) {
+export function AcceptedValuesTable({ rows, onOpenDocument, onDocumentOrder }: {
+  rows: AcceptedRow[];
+  onOpenDocument: (documentId: string, valueId?: string) => void;
+  /** PRO-181: told of the documents in the order of the rows. */
+  onDocumentOrder?: (documents: { documentId: string }[]) => void;
+}) {
+  const order = JSON.stringify([...new Set(rows.map((r) => r.documentId))]);
+  useEffect(() => {
+    onDocumentOrder?.((JSON.parse(order) as string[]).map((documentId) => ({ documentId })));
+  }, [order, onDocumentOrder]);
   const others = rows.some((r) => r.others.length);
   const description = rows.some((r) => r.description);
   const values = (r: AcceptedRow, column: string, list: AcceptedValue[]) =>

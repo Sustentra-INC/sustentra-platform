@@ -87,7 +87,8 @@ from backend.app.services.ai_locator import (
 from backend.app.services.ai_routing import UNAVAILABLE, DbLedger, Ledger, new_client
 from backend.app.services.extraction_candidate_service import ExtractionCandidateService
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
-from backend.app.services.reviewed_evidence import record_key_of
+from backend.app.services.reviewed_evidence import MOBILE_AUTO, STATIONARY_AUTO, record_key_of
+from backend.app.services.stationary_combustion_extractor import FUEL_KEYWORDS
 
 logger = logging.getLogger(__name__)
 
@@ -648,9 +649,28 @@ def _fuel_words(text: str) -> str:
     return _FUEL_SYNONYMS.get(spaced, spaced)
 
 
+def same_fuel_words(a: str, b: str) -> bool:
+    """The same words for a fuel, with case, spaces, ``_`` and ``-`` alike."""
+
+    return _fuel_words(a) == _fuel_words(b)
+
+
+_FUEL_CODES = dict(FUEL_KEYWORDS)
+_EPA_FUELS = {_fuel_words(name): name for name in (*STATIONARY_AUTO.values(), *MOBILE_AUTO.values())}
+
+
+def _epa_fuels(words: str) -> set[str]:
+    """The EPA fuels a printed fuel name stands for, by the calculation's own mapping (the whole name only:
+    "renewable diesel" stands for none)."""
+
+    code = _FUEL_CODES.get(words, words.replace(" ", "_"))
+    return {name for name in (_EPA_FUELS.get(words), STATIONARY_AUTO.get(code), MOBILE_AUTO.get(code)) if name}
+
+
 def text_agrees(field_name: str | None, a: Any, b: Any) -> bool:
     """Two readings of a text value. Names: ``name_agrees``. A fuel: the same words with case, spaces, ``_`` and ``-``
-    alike ("NATURAL GAS", "natural_gas", "nat gas"); a longer phrase is another fuel ("renewable diesel" is not
+    alike ("NATURAL GAS", "natural_gas", "nat gas"), or two names the calculation reads as one EPA fuel
+    ("Ultra Low Sulfur Diesel" and "Distillate Fuel Oil No. 2"); a longer phrase is another fuel ("renewable diesel" is not
     "diesel"). An identifier: the same characters, never the same number. Any other text: the same with case, spaces,
     ``_`` and ``-`` ignored."""
 
@@ -659,7 +679,8 @@ def text_agrees(field_name: str | None, a: Any, b: Any) -> bool:
     if field_name in NAME_FIELDS:
         return name_agrees(a, b, company=field_name in COMPANY_FIELDS)
     if field_name in FUEL_FIELDS:
-        return _fuel_words(a) == _fuel_words(b)
+        one, other = _fuel_words(a), _fuel_words(b)
+        return one == other or bool(_epa_fuels(one) & _epa_fuels(other))
     if is_identifier(field_name):
         return _code_key(a) == _code_key(b)
     return same_value(a, b) or _code_key(a) == _code_key(b)
@@ -720,6 +741,17 @@ def alternative_agrees(item: Mapping[str, Any], items: Sequence[Mapping[str, Any
 
 
 # --- merging -----------------------------------------------------------------------------------
+
+def without_same_fuel_disagreements(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The items as a page shows them: a fuel the two readers gave by two names for one fuel is no disagreement, also
+    on a document read before that was known."""
+
+    return [{**{k: v for k, v in item.items() if k != "ai_alternative"},
+             "validation_flags": [f for f in item.get("validation_flags") or [] if f != AI_DISAGREES]}
+            if item.get("field_name") in FUEL_FIELDS and AI_DISAGREES in (item.get("validation_flags") or ())
+            and alternative_agrees(item, items) else item
+            for item in items]
+
 
 def _candidate_id(base: str, extra: int) -> str:
     return base if extra == 0 else f"{base}::ai{extra + 1}"

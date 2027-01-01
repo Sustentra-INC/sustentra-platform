@@ -48,6 +48,12 @@ describe("data quality checks", () => {
     expect(qualityIssueLines(CHECKS, "ANNUAL", name)).toEqual(["Overlaps q1.docx (90 days)"]);
     expect(qualityIssueLines(undefined, "Q1", name)).toEqual([]);
   });
+
+  it("PRO-180: says a bill crosses the period only when it does, never for a record wholly outside it", () => {
+    const line = (trigger: string) => qualityIssueLines([check({ check: "Q-005", trigger, documents: ["D"] })], "D", (id) => id);
+    expect(line("cross_year_counted_in_full")).toEqual(["Crosses the reporting period"]);
+    for (const trigger of ["outside_period", "outside_period_counted", "outside_reporting_period"]) expect(line(trigger)).toEqual([]);
+  });
 });
 
 describe("resolving a possible duplicate or overlap on screen", () => {
