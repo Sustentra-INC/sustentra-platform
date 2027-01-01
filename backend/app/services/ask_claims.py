@@ -395,7 +395,8 @@ LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
                  ("reported", _OWNED),
                  ("recalculated", r"\bre-?calculat\w+|\bre-?comput\w+|\bours\b|\bour\s+(?:figure|total|number|calculation)\b|"
                                   r"\bwe\s+(?:get|got|calculated?|computed?|work(?:ed)?\s+(?:it\s+)?out|make\s+it)\b|"
-                                  r"\bsustentra(?:'s)?\s+(?:figure|total|number|is|scope[\s-]*[12])\b")),
+                                  r"\bsustentra(?:'s)?\s+(?:figure|total|number|is|works|scope[\s-]*[12])\b|"
+                              r"\bfrom\s+the\s+bills\b|\bthe\s+bills\s+(?:give|gives|show|shows|add)\b")),
         "scope": (("1", r"\bscope[\s-]*1\b"), ("2", r"\bscope[\s-]*2\b"), ("3", r"\bscope[\s-]*3\b")),
         "flow": (("recovered", r"\brecover(?:ed|y|ies)?\b"), ("added", r"\badded\b|\btopped[\s-]up\b|\brecharged\b")),
         "category": (("stationary", r"\bstationary\b"), ("mobile", r"\bmobile\b"),

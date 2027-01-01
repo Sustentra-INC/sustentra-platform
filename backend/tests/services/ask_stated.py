@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from backend.app.services import ask_sustentra as ask
+
+
+async def agrees(system: str, content: str) -> ask.Judgement:
+    """A second reading that finds every sentence in the records (the checks before it are what these tests try)."""
+
+    return ask.Judgement.model_validate({"verdicts": [
+        {"sentence": s["sentence"], "follows": True} for s in json.loads(content)["sentences"]]})
 
 
 def stated(words: str, *subjects: tuple[str, ...], kind: str = "figure", **fields: str) -> dict[str, Any]:

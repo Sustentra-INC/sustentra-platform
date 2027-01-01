@@ -15,6 +15,7 @@ from backend.app.services import ask_tools
 from backend.app.services.ask_sustentra import Evidence, ToolCall
 from backend.tests.services.test_ask_faults import ENGAGEMENT, Offline, answers, methodology
 from backend.tests.services.test_ask_sustentra import call, step
+from backend.tests.services.ask_stated import agrees
 
 SITES = {**ENGAGEMENT, "settings": {"facilities": [{"facilityId": "F1", "name": "Kent Cannery"}]}}
 RENO = {"exclusion:boundary": {"field_id": "exclusion:boundary", "suggestion": None, "decision": {
@@ -271,7 +272,7 @@ def general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str = "A pla
         return NAMES
 
     out = asyncio.run(ask.run(question, [{"role": "user", "text": "Kent used 310"}], ask=model, look=look_,
-                              check_limit=limit, contacts=ask.Contacts({}), category_ok=lambda k: False,
+                              judge=agrees, check_limit=limit, contacts=ask.Contacts({}), category_ok=lambda k: False,
                               standing=ask_tools.STANDING, own_names=names, ask_isolated=isolated))
     return out, sent
 
@@ -500,7 +501,7 @@ def _run(monkeypatch: pytest.MonkeyPatch, question: str, *replies: ask.Step, rec
     async def limit() -> None:
         return None
 
-    return asyncio.run(ask.run(question, [], ask=model, look=look_, check_limit=limit, contacts=ask.Contacts({}),
+    return asyncio.run(ask.run(question, [], ask=model, look=look_, judge=agrees, check_limit=limit, contacts=ask.Contacts({}),
                                category_ok=lambda k: False, standing=ask_tools.STANDING))
 
 

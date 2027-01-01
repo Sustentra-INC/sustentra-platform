@@ -21,7 +21,7 @@ from backend.app.services import ask_sustentra as ask
 from backend.app.services import ask_tools, workpaper_item_service
 from backend.app.services.ask_sustentra import Evidence, ToolCall
 from backend.tests.services.test_ask_sustentra import Script, call, go, step
-from backend.tests.services.ask_stated import stated
+from backend.tests.services.ask_stated import agrees, stated
 
 ENGAGEMENT = {"id": "b339bc32-b18d-4c98-90c4-8aa645f80358", "org_id": "o1", "client_name": "Northwind Foods",
               "settings": {}, "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31"}
@@ -81,7 +81,7 @@ def _with_exclusions(script: Script, question: str) -> ask.Outcome:
     async def records() -> ask_facts.Records:
         return ask_facts.Records(exclusions={"meth:exclusion:boundary": "accepted"})
 
-    return asyncio.run(ask.run(question, [], ask=script, look=fake, check_limit=limit, contacts=ask.Contacts({}),
+    return asyncio.run(ask.run(question, [], ask=script, look=fake, judge=agrees, check_limit=limit, contacts=ask.Contacts({}),
                                category_ok=lambda k: False, standing=ask_tools.STANDING, records=records))
 
 
@@ -197,7 +197,7 @@ def test_dates_are_shown_as_month_day_year(monkeypatch: pytest.MonkeyPatch) -> N
 def test_words_a_reviewer_cannot_use_are_sent_back_once() -> None:
     bad = step(answer="The lookup is truncated, see the evidence tree [doc:D1#p1].")
     script = Script(step(tool_calls=[call("list_documents")]), bad,
-                    step(answer="Only part of the list was read [doc:D1#p1].", facts=[]))
+                    step(answer="Kent used 310 [doc:D1#p1]."))
     out = go(script)
     assert out.status == "answered" and "plain words" in script.contents[2] and "truncated" not in out.answer
 

@@ -584,6 +584,13 @@ async def records(ctx: Context) -> ask_facts.Records:
             out.requests[f"req:{safe(s['id'])}"] = (int(digits[0]) if digits else None,
                                                     frozenset({str(s.get("state")), str(s.get("status"))}),
                                                     str(s.get("title") or ""))
+    gwp: Any = next((row["payload"] for row in decided if row["item_key"] == "gwp"), {})
+    chosen = (gwp.get("decision") or {}) if isinstance(gwp, dict) else {}
+    value = chosen.get("value") if chosen.get("status") == "accepted" else None
+    settings = engagement_setup.present_settings(ctx.engagement.get("settings"), ctx.engagement["id"])
+    known = [approach, value.get("set") if isinstance(value, dict) else value, ctx.engagement.get("client_name"),
+             *(c.get("name") for c in settings.get("clientContacts") or [] if isinstance(c, dict))]
+    out.setup = frozenset(" ".join(str(x).casefold().replace("-", " ").split()) for x in known if x)
     for entry in _exclusions({row["item_key"]: row["payload"] for row in decided}, Collector()):
         out.exclusions[entry["ref"]] = "accepted" if entry["review_status"] == "accepted" else "waiting"
     gaps = []
@@ -1694,8 +1701,7 @@ def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
         return {"error": "These two units cannot be converted into one another without a heating value or a density."}
     was, now = _UNIT_SHOWN.get(source, source) + of, _UNIT_SHOWN.get(goal, goal) + of
     ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"
-    source_name = "" if held is None else f", {held.label}"  # the file the quantity came from
-    evidence.add_ref(Ref(ref, "calculation", clip(f"Conversion: {was} to {now}{source_name}", 120)))
+    evidence.add_ref(Ref(ref, "calculation", f"Conversion: {was} to {now}"))
     shown = quantity(out)
     identity: dict[str, Any] = {} if held is None else {"about": held.about, "pending": held.pending}
     evidence.figures[f"{ref}|result"] = Figure(Decimal(str(out)), now, "Conversion", **identity)

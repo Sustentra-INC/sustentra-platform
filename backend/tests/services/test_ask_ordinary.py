@@ -94,8 +94,7 @@ BOTH = ("Scope 1 is 61 t CO2e", [one("Scope 1 is 61 t CO2e", "calc:scope1", "61"
     ("The electricity bills cover 34.4% of the period at Kent [calc:check:power]",
      [one("The electricity bills cover 34.4% of the period at Kent", "calc:check:power", "34.4", "%")]),
     (f"Natural gas (56 t CO2e) and fuel oil (5 t CO2e) are both in Scope 1 {GAS}{OIL}",
-     [stated("Natural gas (56 t CO2e) and fuel oil (5 t CO2e) are both in Scope 1", (G, "56", "t CO2e"),
-             (OL, "5", "t CO2e"))]),
+     [stated("Natural gas (56 t CO2e)", (G, "56", "t CO2e")), stated("fuel oil (5 t CO2e)", (OL, "5", "t CO2e"))]),
 ])
 def test_a_right_answer_goes_out(monkeypatch: pytest.MonkeyPatch, answer: str, facts: list[dict[str, Any]]) -> None:
     assert refused(looked(monkeypatch), answer + ".", facts) == []

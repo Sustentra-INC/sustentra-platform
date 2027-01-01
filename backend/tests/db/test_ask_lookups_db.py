@@ -178,9 +178,9 @@ def test_a_conversion_of_the_questions_own_quantity_goes_out(wired: FakeStore,
                                                             monkeypatch: pytest.MonkeyPatch) -> None:
     lookups = [("calculate", {"operation": "convert", "values": "43067 therm;MMBtu"})]
     assert answered(wired, monkeypatch, lookups, "43,067 therms is 4,306.7 MMBtu [calc:worked:1].",
-                    "What is 43,067 therms in MMBtu?", [stated(
-                        "43,067 therms is 4,306.7 MMBtu", ("calc:worked:1", "43067", "therm"),
-                        ("calc:worked:1", "4306.7", "MMBtu"))]) == "answered"
+                    "What is 43,067 therms in MMBtu?", [
+                        stated("43,067 therms", ("calc:worked:1", "43067", "therm")),
+                        stated("4,306.7 MMBtu", ("calc:worked:1", "4306.7", "MMBtu"))]) == "answered"
 
 
 # --- an answer names its file; what the documents do not hold is "not found" (invented data) ------------------------
@@ -210,7 +210,7 @@ def test_an_answer_names_the_file_it_came_from(wired: FakeStore, monkeypatch: py
     assert "harbor-mill-gas-march.pdf" in body["citations"][0]["label"]
 
 
-def test_a_converted_document_figure_names_its_file(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_converted_document_figure_is_labelled_as_a_conversion(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     given = figure("HM", "activity_quantity", "Tacoma Works", "natural_gas")
     use(monkeypatch, FakeModel(calls(DOCS), calls(("calculate", {"operation": "convert", "values": given + ";therm"})),
                                {"answer": "742 MMBtu is 7,420 therms [calc:worked:1].", "facts": [
@@ -218,8 +218,7 @@ def test_a_converted_document_figure_names_its_file(wired: FakeStore, monkeypatc
                                    stated("742 MMBtu", ("doc:HM", "742", "MMBtu"))]}))
     body = ask_it(invented(wired), "What is it in therms?").json()
     assert body["status"] == "answered", body
-    assert "harbor-mill-gas-march.pdf" in body["citations"][0]["label"]
-    assert "natural_gas" not in body["citations"][0]["label"]
+    assert body["citations"][0]["label"] == "Conversion: MMBtu to therm"
 
 
 def test_what_the_documents_do_not_answer_is_plainly_not_found(wired: FakeStore,

@@ -14,7 +14,7 @@ import pytest
 
 from backend.app.services import ask_claims, ask_facts
 from backend.app.services import ask_sustentra as ask
-from backend.tests.services.ask_stated import stated
+from backend.tests.services.ask_stated import agrees, stated
 
 
 def value(number: str, month: str, accepted: bool = True) -> ask_facts.Value:
@@ -132,7 +132,7 @@ def test_one_more_try_is_told_why_and_an_invented_number_is_still_refused_after_
     async def limit() -> None:
         return None
 
-    out = asyncio.run(ask.run("How much?", [], ask=model, look=look, check_limit=limit, contacts=ask.Contacts({}),
+    out = asyncio.run(ask.run("How much?", [], ask=model, look=look, judge=agrees, check_limit=limit, contacts=ask.Contacts({}),
                               category_ok=lambda key: False, records=records))
     assert (out.status, out.answer, out.model_calls) == ("unverified", ask.UNVERIFIED, 3)
     assert "311" in asked[2] and "No lookup gives" in asked[2]

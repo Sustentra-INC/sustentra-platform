@@ -16,6 +16,7 @@ from backend.app.services.ask_sustentra import Contacts, Evidence
 from backend.tests.services.test_ask_faults import ENGAGEMENT, answers
 from backend.tests.services.test_ask_review import BILL, LINE, documents, point, read, value, work
 from backend.tests.services.test_ask_sustentra import LOOKUP, Script, go, never_limited, step
+from backend.tests.services.ask_stated import agrees
 
 SITES = {**ENGAGEMENT, "settings": {"facilities": [{"facilityId": "F1", "name": "Kent Cannery"},
                                                    {"facilityId": "F2", "name": "Tacoma Works"}]}}
@@ -118,7 +119,7 @@ def test_a_no_data_reply_shows_no_refusal_until_its_wording_is_approved() -> Non
         return json.dumps({"error": said}, separators=(",", ":"))
 
     out = asyncio.run(ask.run("q", [], ask=Script(LOOKUP, step(answerable=False, answer=f"{said} Kent is fine.")),
-                              look=look, check_limit=never_limited, contacts=Contacts({}), category_ok=lambda k: False,
+                              look=look, judge=agrees, check_limit=never_limited, contacts=Contacts({}), category_ok=lambda k: False,
                               own_sentences=ask_tools.OWN_SENTENCES))
     assert out.answer == ask.NO_DATA_NOTE
 

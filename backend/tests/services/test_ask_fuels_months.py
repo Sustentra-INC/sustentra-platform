@@ -24,7 +24,7 @@ from backend.tests.services.test_ask_faults import answers
 from backend.tests.services.test_ask_review import point, read, work
 from backend.tests.services.test_ask_subjects import SITES
 from backend.tests.services.test_ask_sustentra import LOOKUP, Script, never_limited, step
-from backend.tests.services.ask_stated import stated
+from backend.tests.services.ask_stated import agrees, stated
 
 
 def _product_fuels() -> list[str]:
@@ -150,7 +150,7 @@ def _run(*replies: str, answerable: bool = True, error: str = "") -> ask.Outcome
     async def records() -> ask_facts.Records:
         return ask_facts.Records(documents={"doc:D1": ask_facts.DocState("gas.pdf")})
 
-    return asyncio.run(ask.run("q", [], ask=script, look=look, check_limit=never_limited, contacts=Contacts({}),
+    return asyncio.run(ask.run("q", [], ask=script, look=look, judge=agrees, check_limit=never_limited, contacts=Contacts({}),
                                category_ok=lambda k: False, own_sentences=ask_tools.OWN_SENTENCES,
                                records=records))
 
@@ -168,7 +168,7 @@ def test_a_refusal_sentence_is_sent_back_however_it_is_dressed(said: str) -> Non
     for reply in _changed(said):
         text = reply if "[doc:D1]" in reply else f"{FINE} {reply}"
         out = _run(text, FINE)  # whatever the lookups returned
-        assert (out.status, out.answer, out.model_calls) == ("answered", FINE, 3), reply
+        assert (out.status, out.answer, out.model_calls) == ("answered", FINE, 4), reply
 
 
 @pytest.mark.parametrize("said", REFUSALS)

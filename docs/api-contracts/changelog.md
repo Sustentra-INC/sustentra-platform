@@ -6,6 +6,10 @@ No migration, no new route or response field, no new wording on screen. **No num
 
 - The model lists the facts its answer states; the server checks each against the records, and an answer with a file, number, month, facility or state word outside every checked fact is not given. This replaces the checks that read the sentence.
 - A failed answer gets one more try (it was two).
+- Every sentence needs a fact; the set a claim covers, and any narrowing, come from the words; a draft must ask for a facility there is, a month of the period and a bill that is not here.
+- A second model call reads each answer that passes those checks against the looked-up records and can only refuse it: one more call per answered question (two when the answer is retried).
+- The limit per model call is 8,000 tokens (it was 4,000).
+- A conversion's source is labelled by its two units only.
 - File names and document text are never evidence for a figure.
 - A source's label for a document figure is the file name, without internal names or field lists.
 

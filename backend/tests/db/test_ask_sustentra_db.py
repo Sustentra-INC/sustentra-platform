@@ -53,14 +53,22 @@ class FakeModel:
     model = "claude-sonnet-5-5"
 
     def __init__(self, *replies: Any, cost: int = COST, fail: bool = False, outcomes: list[str] | None = None,
-                 delay: float = 0.0) -> None:
+                 delay: float = 0.0, judge: Any = None) -> None:
         self.replies, self.cost, self.fail, self.contents = list(replies), cost, fail, []
         self.outcomes, self.delay = list(outcomes or []), delay
+        self.judge, self.judged = judge, []  # the second reading: agrees unless a test says otherwise
         self.error: BaseException | None = None
         self.systems: list[str] = []
 
     def structured(self, *, system: str, content: str, output_type: Any, max_tokens: int) -> StructuredReply[Any]:
-        assert output_type in (ask.Step, ask.GeneralReply) and max_tokens == ask.MAX_STEP_TOKENS
+        assert output_type in (ask.Step, ask.GeneralReply, ask.Judgement) and max_tokens == ask.MAX_STEP_TOKENS
+        if output_type is ask.Judgement:
+            self.judged.append(content)
+            said = self.judge(content) if self.judge else {"verdicts": [
+                {"sentence": s["sentence"], "follows": True} for s in json.loads(content)["sentences"]]}
+            return StructuredReply(outcome="ok", output=output_type.model_validate(said), model="claude-sonnet-5-5",
+                                   usage=TokenUsage(input_tokens=2_000, output_tokens=300), cost_microusd=self.cost,
+                                   request_id="req-judge", stop_reason="end_turn")
         self.contents.append(content)
         self.systems.append(system)
         if self.delay:
@@ -207,7 +215,7 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
     assert "gas-bill-0.pdf" in seen and "Kent Cannery" in seen and '"total_co2e_t":16,' in seen
     # every call is in the ledger, as Sustentra's AI feature, and nothing in the response names a model or a price
     assert [(u["feature"], u["provider"], u["outcome"], u["cost_microusd"]) for u in usage(eid)] == [
-        ("ask_sustentra", "anthropic", "ok", COST)] * 3
+        ("ask_sustentra", "anthropic", "ok", COST)] * 4  # the last one reads the answer a second time
     for hidden in ("claude", "sonnet", "anthropic", "cost", "usd", "price"):
         assert hidden not in response.text.lower()
 
@@ -486,7 +494,8 @@ def test_the_methodology_lookup_cites_what_sustentras_ai_suggested(
         return ("It suggested Operational Control, quoting page 4 [doc:doc-1#p4], for the consolidation approach "
                 "[meth:consolidation_approach].", ["doc:doc-1#p4", "meth:consolidation_approach"])
 
-    model = FakeModel(tools(("get_methodology", {"query": "consolidation approach"})), final(pick))
+    facts = [stated("It suggested Operational Control, quoting page 4", ("meth:consolidation_approach",), ("doc:doc-1",))]
+    model = FakeModel(tools(("get_methodology", {"query": "consolidation approach"})), final(pick, facts=facts))
     use(monkeypatch, model)
     response = ask_it(eid, "Why was operational control suggested?")
     assert response.status_code == 200 and response.json()["status"] == "answered", response.text
@@ -513,8 +522,8 @@ def test_asking_changes_nothing_but_the_ledger_and_one_audit_event_per_question(
     meta = event["metadata"]
     assert event["actor_role"] == "org_member" and meta["outcome"] == "answered"
     assert meta["question_chars"] == len(f"{SECRET} what did Kent use?") and meta["history_turns"] == 2
-    assert meta["tools_used"] == ["get_document_values", "get_recalculation"] and meta["model_calls"] == 2
-    assert meta["input_tokens"] == 4_000 and meta["output_tokens"] == 600 and meta["citations"] == 1
+    assert meta["tools_used"] == ["get_document_values", "get_recalculation"] and meta["model_calls"] == 3
+    assert meta["input_tokens"] == 6_000 and meta["output_tokens"] == 900 and meta["citations"] == 1
     assert SECRET not in json.dumps(meta) and "310" not in json.dumps(meta)  # no question or answer words
     assert not any(SECRET in str(v) for v in rows("SELECT metadata::text AS m FROM audit_logs WHERE "
                                                   "event_type = 'assistant_question'"))
@@ -606,10 +615,10 @@ def test_a_timed_out_question_still_records_its_call_and_holds_the_slot_until_it
 
 def test_slow_calls_fit_the_budget_two_lookup_rounds_and_a_retry(wired: FakeStore,
                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    """The real budget is 150 s with 16 s calls; here it is scaled by 1/100 (1.5 s, 0.16 s calls, 0.3 s needed)."""
+    """The real budget is 150 s with 16 s calls; here it is scaled down (2.5 s, five 0.16 s calls, 0.3 s needed)."""
 
     eid = engagement(wired, docs=1)
-    monkeypatch.setattr(ask, "MAX_SECONDS", 1.5)
+    monkeypatch.setattr(ask, "MAX_SECONDS", 2.5)
     monkeypatch.setattr(ask, "CALL_SECONDS", 0.3)
     bad = {"answer": "Kent used 777 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"]}
 
@@ -622,7 +631,7 @@ def test_slow_calls_fit_the_budget_two_lookup_rounds_and_a_retry(wired: FakeStor
     use(monkeypatch, model)
     response = ask_it(eid)
     assert response.status_code == 200 and response.json()["status"] == "answered", response.text
-    assert len(model.contents) == 4 and len(usage(eid)) == 4
+    assert len(model.contents) == 4 and len(model.judged) == 1 and len(usage(eid)) == 5
 
 
 def test_each_call_is_given_the_time_left_as_its_timeout(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -658,7 +667,7 @@ def test_the_old_single_client_contact_can_be_a_draft_recipient(wired: FakeStore
              "recipients": [me]}
 
     def pick(refs: list[str]) -> tuple[str, list[str]]:
-        return "Setup is as read [eng:setup].", ["eng:setup"]
+        return "A draft is attached [eng:setup].", ["eng:setup"]
 
     use(monkeypatch, FakeModel(tools(("get_engagement", {})), final(pick, draft_request=[draft])))
     out = ask_it(eid).json()["draft_request"]
@@ -676,7 +685,7 @@ def test_private_use_markers_in_a_draft_give_a_normal_answer_not_a_500(wired: Fa
              "recipients": []}
 
     def pick(refs: list[str]) -> tuple[str, list[str]]:
-        return "Setup is as read [eng:setup].", ["eng:setup"]
+        return "A draft is attached [eng:setup].", ["eng:setup"]
 
     use(monkeypatch, FakeModel(tools(("get_engagement", {})), *[final(pick, draft_request=[draft])] * 3))
     response = ask_it(eid)

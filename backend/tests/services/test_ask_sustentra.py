@@ -17,7 +17,7 @@ import pytest
 from backend.app.services import ask_facts
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_sustentra import Contacts, Evidence, Ref, Step, ToolCall
-from backend.tests.services.ask_stated import stated
+from backend.tests.services.ask_stated import agrees, stated
 
 CONTACTS = Contacts.of({"clientContacts": [
     {"id": "c1", "name": "Dana Ortiz", "email": "dana@example.test"},
@@ -76,8 +76,9 @@ async def never_limited() -> None:
 
 def go(script: Script, *, question: str = "How much gas did Kent use?", look: Any = fake_look, limit: Any = never_limited, history: list[dict[str, str]] | None = None, isolated: Any = None,
        category_ok: Callable[[str], bool] = lambda key: key == "root:documents") -> ask.Outcome:
-    return asyncio.run(ask.run(question, history or [], ask=script, look=look, check_limit=limit,
-                               contacts=CONTACTS, category_ok=category_ok, ask_isolated=isolated, records=records))
+    return asyncio.run(ask.run(question, history or [], ask=script, look=look, judge=agrees, check_limit=limit,
+                               contacts=CONTACTS, category_ok=category_ok, ask_isolated=isolated, records=records,
+                               ))
 
 
 LOOKUP = step(tool_calls=[call("list_documents")])
@@ -89,7 +90,7 @@ def test_a_cited_answer_with_numbers_from_the_lookups_goes_out_with_its_sources(
     script = Script(LOOKUP, step(answer="Kent used 310 MMBtu in the bill ending 2025-02-15 [doc:D1#p1].",
                                  cited=["doc:D1#p1"]))
     out = go(script)
-    assert out.status == "answered" and out.model_calls == 2 and out.tools_used == ["list_documents"]
+    assert out.status == "answered" and out.model_calls == 3 and out.tools_used == ["list_documents"]  # with the second reading
     assert out.answer == "Kent used 310 MMBtu in the bill ending 2025-02-15 [doc:D1#p1]."
     assert out.citations == [{"ref": "doc:D1#p1", "kind": "document", "label": "gas-jan.pdf, p. 1", "document_id": "D1",
                               "page": 1}]
@@ -131,7 +132,7 @@ def test_an_invented_number_is_sent_back_and_the_corrected_answer_is_used() -> N
                     step(answer="Kent used 320 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"]),
                     step(answer="Kent used 310 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"]))
     out = go(script)
-    assert out.status == "answered" and "310" in out.answer and out.model_calls == 3
+    assert out.status == "answered" and "310" in out.answer and out.model_calls == 4
     assert "failed the check" in script.contents[2] and "320" in script.contents[2]
 
 
@@ -155,8 +156,9 @@ def test_a_claim_with_no_source_at_all_is_refused() -> None:
 
 
 def test_digits_inside_refs_list_numbers_and_scope_names_are_not_claims() -> None:
-    answer = "1. Scope 1 uses CO2e figures [doc:D1#p1].\n2. Scope 2 is empty."
-    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"])))
+    answer = "1. Kent used 310 MMBtu [doc:D1#p1].\n2. It is 310 MMBtu of CO2e-bearing fuel [doc:D1#p1]."
+    facts = [stated(w, ("doc:D1", "310", "MMBtu")) for w in ("Kent used 310 MMBtu", "It is 310 MMBtu")]
+    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"], facts=facts)))
     assert out.status == "answered"
 
 
@@ -214,7 +216,7 @@ def test_a_failed_model_call_is_not_swallowed() -> None:
         raise ask.ModelFailed("unavailable")
 
     with pytest.raises(ask.ModelFailed):
-        asyncio.run(ask.run("q", [], ask=broken, look=fake_look, check_limit=never_limited, contacts=CONTACTS,
+        asyncio.run(ask.run("q", [], ask=broken, look=fake_look, judge=agrees, check_limit=never_limited, contacts=CONTACTS,
                             category_ok=lambda key: True))
 
 
@@ -378,7 +380,7 @@ def test_a_cut_off_or_invalid_reply_is_asked_again_inside_the_loop() -> None:
             return LOOKUP
         return step(answer="Kent used 310 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"])
 
-    out = asyncio.run(ask.run("q", [], ask=flaky, look=fake_look, check_limit=never_limited, contacts=CONTACTS,
+    out = asyncio.run(ask.run("q", [], ask=flaky, look=fake_look, judge=agrees, check_limit=never_limited, contacts=CONTACTS,
                               category_ok=lambda key: True, records=records))
     assert out.status == "answered" and len(calls) == 4
     assert "cut off" in calls[1] and "not valid JSON" in calls[2]
@@ -388,7 +390,7 @@ def test_a_reply_that_stays_unusable_ends_as_unverified() -> None:
     async def always(system: str, content: str) -> Step:
         raise ask.BadReply("incomplete")
 
-    out = asyncio.run(ask.run("q", [], ask=always, look=fake_look, check_limit=never_limited, contacts=CONTACTS,
+    out = asyncio.run(ask.run("q", [], ask=always, look=fake_look, judge=agrees, check_limit=never_limited, contacts=CONTACTS,
                               category_ok=lambda key: True))
     assert out.status == "unverified" and out.model_calls == ask.MAX_CHECK_FAILURES + 1
 
