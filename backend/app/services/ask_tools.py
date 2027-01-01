@@ -17,7 +17,7 @@ import logging
 import math
 import re
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -36,7 +36,7 @@ from backend.app.domain import fuel_units
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_general import GLOSSARY
 from backend.app.services import calculation_lines as cl
-from backend.app.services import ask_claims, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
+from backend.app.services import ask_claims, ask_status, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
@@ -353,11 +353,17 @@ def _half_up(value: Any, places: int) -> float:
 
 
 def tonnes(value: Any) -> Any:
-    return _rounded(value, math.floor(value + 0.5)) if _number(value) else value
+    if not _number(value):
+        return value
+    out = math.floor(value + 0.5)
+    return gas_tonnes(value) if value and not out else _rounded(value, out)  # never 0 for what is not nothing
 
 
 def percent(value: Any) -> Any:
-    return _rounded(value, _half_up(value, 1)) if _number(value) else value
+    if not _number(value):
+        return value
+    out = _half_up(value, 1)
+    return gas_tonnes(value) if value and not out else _rounded(value, out)
 
 
 def gas_tonnes(value: Any) -> Any:
@@ -507,6 +513,40 @@ def _review_of(doc: Any) -> str:
         return "no values read"
     done = sum(state in REVIEWED for state in states)
     return "accepted" if done == len(states) else "not accepted" if not done else "partly accepted"
+
+
+async def document_states(ctx: Context) -> dict[str, ask_status.DocState]:
+    """Every document's real state, for checking what an answer says of it. Raises when it cannot be read."""
+
+    from backend.app.api import documents as documents_api
+    from backend.app.services.engagement_recalculation_service import record_key_of
+    from backend.app.services.reviewed_evidence import REVIEWED
+
+    async with ctx.db() as db:
+        listed = await documents_api.list_documents(ctx.engagement_id, user=ctx.user, db=db)
+        loaded = await _loaded(ctx, db)
+        totals = await _totals(ctx, db)
+    if totals is None:
+        raise LookupError("totals not read")
+    read = {d.document_id: d for d in [*loaded.docs, *loaded.aside]}
+    out = {}
+    for item in listed["items"]:
+        doc = read.get(str(item.get("document_id")))
+        values: list[tuple[Decimal | None, bool]] = []
+        flagged = False
+        for record in doc.records if doc else []:
+            held = _held_back(doc, record, totals)
+            flagged = flagged or any(totals.duplicates.get(record_key_of(x)) for x in (record.parts or [record]))
+            for key, item_field in record.fields.items():
+                if item_field.status == "rejected":
+                    continue
+                reviewed = item_field.status in REVIEWED
+                values.append((_number_of(item_field.value if reviewed else item_field.extracted),
+                               reviewed and not (held and key in _QUANTITIES)))
+        out[str(item["document_id"])] = ask_status.DocState(
+            clip(item.get("file_name"), 120) or "Document", tuple(values), bool(item.get("withdrawn")),
+            bool(item.get("set_aside") or item.get("withdrawn")), flagged)
+    return out
 
 
 def _quantities(ctx: Context, doc: Any, loaded: Any, totals: _Totals | None, refs: Collector) -> list[dict[str, Any]]:
@@ -956,7 +996,7 @@ def _line_source(line: dict[str, Any]) -> str:
 
 
 def _recalculation_rows(r: dict[str, Any], refs: Collector,
-                        sites: Callable[[str], str] = lambda anchor: "") -> dict[str, list[dict[str, Any]]]:
+                        sites: Callable[[str], str] = lambda anchor: "") -> dict[str, Any]:
     """Every list of the recalculation, whole, as the model reads it."""
 
     comparisons = []
@@ -1042,13 +1082,16 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector,
                "flags": ln.get("flags")}
         always = ("total_co2e_t", "company_source", "co2e_t_computed_by_sustentra_from_company_activity")
         lines.append({k: v for k, v in row.items() if k in always or v not in (None, "", [], {})})
-    open_items = []
-    for i, n in enumerate(r.get("needs_input") or []):
-        if isinstance(n, dict):
-            ref = _labelled(refs, f"calc:input:{safe(n.get('key') or i)}",
-                            _named("Needs input", n.get("message"), n.get("kind")))
-            open_items.append({"ref": ref, **_pick(n, ("kind", "category", "document_id")),
-                               "message": said(n.get("message"))})
+
+    def open_row(at: tuple[int, dict[str, Any]]) -> dict[str, Any]:
+        i, n = at
+        ref = _labelled(refs, f"calc:input:{safe(n.get('key') or i)}",
+                        _named("Needs input", n.get("message"), n.get("kind")))
+        return {"ref": ref, **_pick(n, ("kind", "category", "document_id")), "message": said(n.get("message"))}
+
+    # one per pair of overlapping bills as well: worded only when read, as the checks are
+    open_items = _Worded([(i, n) for i, n in enumerate(r.get("needs_input") or []) if isinstance(n, dict)], open_row,
+                         kind=lambda at: str(at[1].get("kind") or "other"))
     awaiting = []
     for a in r.get("awaiting_review") or []:
         if isinstance(a, dict) and a.get("document_id"):
@@ -1063,22 +1106,51 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector,
                             _named("Left out of the totals", x.get("file_name"), x.get("record"), x.get("category")))
             excluded.append({"ref": ref, **_pick(x, ("document_id", "record", "category", "file_name")),
                              "reason": said(x.get("reason"))})
-    checks = []
-    for q in r.get("quality_checks") or []:
-        if isinstance(q, dict) and q.get("id"):
-            ref = _labelled(refs, f"calc:check:{safe(q['id'])}",
-                            _named("Quality check", q.get("message"), q.get("trigger")))
-            detail = q.get("detail") if isinstance(q.get("detail"), dict) else {}
-            checks.append({"ref": ref, **_pick(q, ("trigger", "severity", "category", "facility", "documents")),
-                           "message": said(q.get("message")),
-                           **_pick(detail, ("missing_months", "coverage_percent"))})
+
+    def check_row(q: dict[str, Any]) -> dict[str, Any]:
+        ref = _labelled(refs, f"calc:check:{safe(q['id'])}",
+                        _named("Quality check", q.get("message"), q.get("trigger")))
+        detail = q.get("detail") if isinstance(q.get("detail"), dict) else {}
+        return {"ref": ref, **_pick(q, ("trigger", "severity", "category", "facility", "documents")),
+                "message": said(q.get("message")), **_pick(detail, ("missing_months", "coverage_percent"))}
+
+    # bills of one month make a check per pair, tens of thousands: a row is worded only when it is read
+    checks = _Worded([q for q in r.get("quality_checks") or [] if isinstance(q, dict) and q.get("id")], check_row)
     partly = [_pick(p, ("document_id", "file_name", "reason")) for p in r.get("partly_read_documents") or []
               if isinstance(p, dict)]
     return {"lines": lines, "comparisons": comparisons, "needs_input": open_items, "awaiting_review": awaiting,
             "excluded": excluded, "quality_checks": checks, "partly_read_documents": partly}
 
 
-def _fitting(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+class _Worded(Sequence[dict[str, Any]]):
+    """Rows built as they are read, each once."""
+
+    def __init__(self, items: Sequence[Any], build: Callable[[Any], dict[str, Any]],
+                 kind: Callable[[Any], str] = lambda item: "other") -> None:
+        self.items, self.build, self.kind = items, build, kind
+        self.built = dict[int, dict[str, Any]]()
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, at: Any) -> Any:
+        if isinstance(at, slice):
+            return _Worded(self.items[at], self.build, self.kind)
+        if at not in self.built:
+            self.built[at] = self.build(self.items[at])
+        return self.built[at]
+
+    def of_kind(self, wanted: str) -> _Worded:
+        return _Worded([x for x in self.items if self.kind(x).lower() == wanted], self.build, self.kind)
+
+    def kinds(self) -> dict[str, _Worded]:
+        found: dict[str, list[Any]] = {}
+        for item in self.items:
+            found.setdefault(self.kind(item), []).append(item)
+        return {kind: _Worded(items, self.build, self.kind) for kind, items in found.items()}
+
+
+def _fitting(rows: Sequence[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
     """The first rows that fit in ``budget`` characters (at least one)."""
 
     size, n = 0, 0
@@ -1087,10 +1159,10 @@ def _fitting(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
         if size > budget and n:
             break
         n += 1
-    return rows[:n]
+    return list(rows[:n])
 
 
-def _page(name: str, rows: list[dict[str, Any]], start: str) -> dict[str, Any]:
+def _page(name: str, rows: Sequence[dict[str, Any]], start: str) -> dict[str, Any]:
     first = int(start) if start.isdigit() else 0
     shown = _fitting(rows[first:], ask.MAX_RECALCULATION_CHARS - 2_000)
     after = first + len(shown)
@@ -1098,19 +1170,16 @@ def _page(name: str, rows: list[dict[str, Any]], start: str) -> dict[str, Any]:
             **({"next_start": after} if after < len(rows) else {})}
 
 
-def _side(name: str, rows: list[dict[str, Any]], examples: int) -> dict[str, Any]:
+def _side(name: str, rows: Sequence[dict[str, Any]], examples: int) -> dict[str, Any]:
     more = len(rows) > examples
-    return {"total": len(rows), "rows": rows[:examples],
+    return {"total": len(rows), "rows": list(rows[:examples]),
             **({"rest": f'get_recalculation query="{name}" start="{examples}"'} if more else {})}
 
 
-def _by_kind(rows: list[dict[str, Any]], examples: int) -> list[dict[str, Any]]:
-    kinds: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        kinds.setdefault(str(row.get("kind") or "other"), []).append(row)
-    return [{"kind": kind, "count": len(found), "items": found[:examples],
+def _by_kind(rows: _Worded, examples: int) -> list[dict[str, Any]]:
+    return [{"kind": kind, "count": len(found), "items": list(found[:examples]),
              **({"rest": f'get_recalculation query="{kind}"'} if len(found) > examples else {})}
-            for kind, found in kinds.items()]
+            for kind, found in rows.kinds().items()]
 
 
 async def get_recalculation(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
@@ -1151,7 +1220,7 @@ def _recalculation(r: dict[str, Any], args: ToolArgs, refs: Collector,
     wanted = args.query.strip().lower()
     if wanted in SECTIONS:
         return _page(wanted, rows[wanted], args.start.strip())
-    of_kind = [n for n in rows["needs_input"] if str(n.get("kind") or "other").lower() == wanted]
+    of_kind = rows["needs_input"].of_kind(wanted)
     if of_kind:
         return _page(wanted, of_kind, args.start.strip())
     totals = {}
@@ -1361,7 +1430,7 @@ def _examinable(r: dict[str, Any]) -> list[str]:
 
 
 async def get_attention(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
-    """The Dashboard's "needs attention" list, from the same reads and in the same order (``DashboardScreen``)."""
+    """What needs someone's attention, worked out from the reads of the screens. No screen shows it as a list."""
 
     from backend.app.api import documents as documents_api
     from backend.app.api import evidence_tree as tree_api

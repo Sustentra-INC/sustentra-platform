@@ -9,6 +9,8 @@ No migration, no new route or response field. **No number changes** on any scree
 - A difference never mixes both the basis and reported against recalculated.
 - Recovered is not said of refrigerant that was added, one site's bills are not called all sites', and a share of one scope is not a share of the total.
 - An answer's sources are always shown in its text, and a conversion's citation names the file.
+- A false "accepted", "waiting", "withdrawn" or "duplicate" statement is not given, and nothing is rounded to 0.
+- Ask no longer calls its attention list the Dashboard's. The recalculation lookup is faster with very many checks.
 
 ## Ask Sustentra: fuels, months and company figures in the answer check (30 Dec 2026)
 

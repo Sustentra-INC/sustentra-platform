@@ -34,7 +34,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from backend.app.services import ask_claims, ask_general
+from backend.app.services import ask_claims, ask_general, ask_status
 from backend.app.services.ask_general import INSTRUCTIONS as GENERAL_INSTRUCTIONS
 
 FEATURE = "ask_sustentra"
@@ -108,8 +108,9 @@ TOOL_HELP: dict[str, tuple[str, str]] = {
                         "document (words in a file name; optional)"),
     "list_request_categories": ("The folders a request can be filed under (keys and labels), for a draft request.",
                                 "none"),
-    "get_attention": ("What needs someone's attention now: the Dashboard's own list, in its order (documents that cannot "
-                      "be read, documents that need a type or facility, values to review, requests and so on).", "none"),
+    "get_attention": ("What needs someone's attention now, in order (documents that cannot be read, documents that need "
+                      "a type or facility, values to review, requests and so on). No screen shows this as a list: never "
+                      "say the Dashboard or any page shows it.", "none"),
     "get_glossary": ("The app's Glossary: its terms and what each means.", "none"),
     "calculate": ("A sum, difference, share or unit conversion worked out from figures already returned by lookups of this question. "
                   "Never do arithmetic yourself. A figure is named by its ref and its key, joined with |: "
@@ -387,7 +388,11 @@ def grounded(token: str, known: set[Decimal], shown: Collection[tuple[Decimal, i
     shows. A rounded figure is never rounded again, and never gains decimals."""
 
     value = _decimal(token)
-    if value is None or value in known or (value, _places(token)) in shown:
+    if value is None or value in known:
+        return True
+    if value == 0:  # only a lookup's own 0: what is not nothing is never rounded to it
+        return False
+    if (value, _places(token)) in shown:
         return True
     if not _figure_sized(value):  # 1e999999999 is not a figure any lookup returned
         return False
@@ -677,6 +682,10 @@ def _not_complete(answer: str, cited: Sequence[str], evidence: Evidence) -> str:
     return f"{answer}\n\nNot complete: {'; '.join(gaps)}." if gaps else answer
 
 
+# the Dashboard has no list of what needs attention (the lookup that makes one is Ask's own)
+_ATTENTION = re.compile(r"\b(?:attention|urgent|to[\s-]do)\b", re.IGNORECASE)
+
+
 def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[list[str], list[str]]:
     """(the refs the answer cites that are valid, the problems). No problems: the answer may go out."""
 
@@ -699,6 +708,9 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
             problems.append("The answer cites no source. Cite each claim with a ref from a lookup, or set answerable "
                             "to false if the lookups do not answer the question.")
     said = answer if step.answerable else ""  # a no-data reply's own words are not shown
+    if "dashboard" in said.casefold() and (_ATTENTION.search(said) or any(":attention:" in r for r in valid)):
+        problems.append("The Dashboard shows no list of what needs attention: say what needs doing and leave the "
+                        "Dashboard out.")
     if ask_claims.repeats_refusal(" . ".join([said, *(_draft_text(d) for d in step.draft_request)]), MARKER):
         problems.append("Do not repeat a lookup's refusal sentence. Say what could not be done in your own words, "
                         "and cite the source.")
@@ -845,10 +857,27 @@ Limiter = Callable[[], Awaitable[None]]  # raises LimitReached
 Isolated = Callable[[str, str], Awaitable[GeneralReply]]  # (instructions, the question): the general answer
 
 
+async def _state_problems(step: Step, cited: Sequence[str],
+                          doc_states: Callable[[], Awaitable[Mapping[str, ask_status.DocState]]] | None) -> list[str]:
+    """A document or value said to be accepted, waiting, withdrawn or a duplicate is what its record says."""
+
+    texts = [(clean_answer(step.answer), cited)] if step.answerable else []
+    texts += [(_draft_text(d), ()) for d in step.draft_request]
+    texts = [(t, refs) for t, refs in texts if ask_status.says_a_state(t)]
+    if not texts or doc_states is None:
+        return []
+    try:
+        states = await doc_states()
+    except Exception:  # noqa: BLE001 - what cannot be checked does not go out
+        return ["Whether a document is accepted, waiting, withdrawn or a duplicate cannot be checked now: leave it out."]
+    return [p for t, refs in texts for p in await asyncio.to_thread(ask_status.problems, t, refs, states, MARKER)]
+
+
 async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker, look: Looker, check_limit: Limiter,
               contacts: Contacts, category_ok: Callable[[str], bool], standing: Sequence[ToolCall] = (),
               own_names: Callable[[], Awaitable[set[str]]] | None = None,
-              ask_isolated: Isolated | None = None, own_sentences: Collection[str] = ()) -> Outcome:
+              ask_isolated: Isolated | None = None, own_sentences: Collection[str] = (),
+              doc_states: Callable[[], Awaitable[Mapping[str, ask_status.DocState]]] | None = None) -> Outcome:
     """The loop. Raises ``LimitReached`` before a call the limit forbids and ``ModelFailed`` when the model cannot be
     used; neither loses the calls already made (the route records each as it returns)."""
 
@@ -904,6 +933,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
             # off the event loop: a long answer over a large engagement takes a while to check
             valid, problems = await asyncio.to_thread(check_answer, step, evidence, looked_up=looked_up)
             problems += _denial_problems(step, clean_answer(step.answer), evidence, question)
+            problems += await _state_problems(step, valid, doc_states)
         if not rejected and step.answerable:
             problems += _wording_problems(clean_answer(step.answer))
         if not problems:

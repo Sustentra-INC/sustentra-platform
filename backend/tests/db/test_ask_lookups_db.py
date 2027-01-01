@@ -256,3 +256,24 @@ def test_a_typed_quantity_is_not_the_companys(wired: FakeStore, monkeypatch: pyt
     use(monkeypatch, FakeModel(calls(calc), reply, reply, reply))
     body = ask_it(engagement(wired, docs=0), "Kent used 999 therms, what is that in MMBtu?").json()
     assert body["status"] == "unverified"
+
+
+@pytest.mark.parametrize(("answer", "status"), [
+    ("harbor-mill-gas-march.pdf is accepted and holds 742 MMBtu [doc:HM#p1].", "answered"),
+    ("slate-depot.pdf is accepted and holds 311 MMBtu [doc:SD#p1].", "unverified"),
+    ("slate-depot.pdf holds 311 MMBtu and is waiting for review [doc:SD#p1].", "answered"),
+    ("All bills are accepted [doc:HM#p1].", "unverified"),
+    ("harbor-mill-gas-march.pdf has been withdrawn [doc:HM#p1].", "unverified"),
+    ("slate-depot.pdf is a possible duplicate [doc:SD#p1].", "unverified"),
+    ("The Dashboard shows that slate-depot.pdf needs attention [doc:SD#p1].", "unverified"),
+])
+def test_a_state_is_held_to_the_record_over_the_route(wired: FakeStore, monkeypatch: pytest.MonkeyPatch,
+                                                      answer: str, status: str) -> None:
+    eid = invented(wired)
+    waiting = _gas(311, "2025-03-01", "2025-03-31", plant="Kent Cannery")
+    wired.add_document("SD", "CT-S1-FUELQTY", [waiting], engagement_id=eid, org_id=str(ORG_A), decision=None)
+    wired.documents[-1]["file_name"] = "slate-depot.pdf"
+    looks = calls(VALUES, ("get_document_values", {"document_id": "SD"}))
+    use(monkeypatch, FakeModel(looks, {"answer": answer}, {"answer": answer}, {"answer": answer}))
+    body = ask_it(eid, "What is the state of these bills?").json()
+    assert body["status"] == status, body

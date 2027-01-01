@@ -852,6 +852,8 @@ class _Index:
 
     def _same(self, token: str, fact: Fact) -> bool:
         value = abs(fact.value)
+        if _decimal(token) == 0 and (value or fact.raw):  # what is not nothing is never stated as 0
+            return False
         if fact.raw is None:
             return self.grounded(token, {value})
         places = len(format(value, "f").partition(".")[2])
@@ -1039,6 +1041,9 @@ def problems(answer: str, cited: Collection[str], facts: Collection[Fact], *, ma
                 if not same:
                     out.append(f"No lookup returned {token} in that unit; state the unit the lookup gave.")
                     continue
+            elif not same and sources and _decimal(token) == 0 and not _COUNTED.match(plain, found.end()):
+                out.append(f"No lookup returned {token} for that; give the figure the lookup gave.")
+                continue
             elif not any(f.unit for f in same) or _COUNTED.match(plain, found.end()):
                 continue  # a count, or a number that is no measured figure
             if re.search(r"(?:\bminus|\bnegative|(?<![\w])-)\s*$", plain[:found.start()], re.IGNORECASE) \
