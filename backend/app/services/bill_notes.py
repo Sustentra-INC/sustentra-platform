@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Sequence
 
 ESTIMATED_FLAG = "estimated_read"
@@ -159,6 +160,30 @@ _BASE = (r"(?:ccf|mcf|cf|scf|cubic\s+f(?:ee|oo)t|hundred\s+cubic\s+f(?:ee|oo)t|m
 _FACTOR = re.compile(rf"\d(?:[.,]\d+)?\s*{_ENERGY}\s*(?:per|/)\s*(?:1\s*|one\s+)?{_BASE}\b", re.I)
 # "1,000 CCF x 1.05 = 1,050 therms", "(500 x 1.05 = 525.0)": the conversion worked out on the bill.
 _DERIVATION = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:[a-z³]+\s*)?[x×*]\s*\d+\.\d+\s*=\s*\d", re.I)
+
+
+# "9,432 CCF x 1.0370 therms per CCF = 9,781 therms": a working that names what it starts from, the factor with both
+# its units, and what it comes to.
+_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+_STATED_WORKING = re.compile(
+    rf"(?<![\d.,])({_NUMBER})\s*({_BASE})\s*[x×*]\s*(\d+(?:\.\d+)?)\s*({_ENERGY})\s*(?:per|/)\s*(?:1\s*|one\s+)?({_BASE})"
+    rf"\s*=\s*({_NUMBER})\s*({_ENERGY})\b", re.I)
+
+
+def worked_out(rows: Sequence[Any]) -> set[tuple[Decimal, str]]:
+    """The energy figures the bill works out itself, each with its unit as written: both units printed, the factor
+    stated between them, and the arithmetic right to the places printed. Anything less is not here."""
+
+    found: set[tuple[Decimal, str]] = set()
+    for row in rows:
+        text = " ".join(" ".join(cell.text for cell in row.cells).split())
+        for start, base, factor, energy, per, result, unit in _STATED_WORKING.findall(text):
+            comes_to = Decimal(result.replace(",", ""))
+            half_a_place = Decimal(5).scaleb(int(comes_to.as_tuple().exponent) - 1)
+            if (base.casefold() == per.casefold() and energy.casefold().rstrip("s") == unit.casefold().rstrip("s")
+                    and abs(Decimal(start.replace(",", "")) * Decimal(factor) - comes_to) <= half_a_place):
+                found.add((comes_to, unit))
+    return found
 
 
 def prints_conversion(rows: Sequence[Any]) -> bool:

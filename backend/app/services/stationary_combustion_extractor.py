@@ -1815,13 +1815,19 @@ class StationaryCombustionExtractor:
     def _note_two_units(rows: Sequence[Row], outcome: ExtractionOutcome) -> None:
         """A bill that prints a conversion factor prints the usage twice (a metered volume or mass and the energy
         billed). The reader takes one number and one unit; the quantity and its unit carry ``unit_ambiguous`` so the
-        reviewer checks it is the one the engagement counts. Never changes the value."""
+        reviewer checks it is the one the engagement counts. Not where the figure read is what the bill's own working
+        comes to, in that unit (``bill_notes.worked_out``). Never changes the value."""
 
         if not bill_notes.prints_conversion(rows):
             return
+        worked = {(number, fuel_units.unit_named(unit, thermal=True)) for number, unit in bill_notes.worked_out(rows)}
+        units = {c.get("record_index"): fuel_units.unit_named(str(c.get("raw_value") or ""), thermal=True)
+                 for c in outcome.candidates if c.get("field_name") == "activity_unit"}
+        stated = {c.get("record_index") for c in outcome.candidates if c.get("field_name") == "activity_quantity"
+                  and (printed_values.number_of(c.get("raw_value")), units.get(c.get("record_index"))) in worked}
         for candidate in outcome.candidates:
             if (candidate.get("field_name") in ("activity_quantity", "activity_unit")
-                    and candidate.get("normalized_value") is not None):
+                    and candidate.get("normalized_value") is not None and candidate.get("record_index") not in stated):
                 flags = candidate.setdefault("validation_flags", [])
                 if bill_notes.UNIT_AMBIGUOUS_FLAG not in flags:
                     flags.append(bill_notes.UNIT_AMBIGUOUS_FLAG)
