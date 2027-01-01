@@ -1483,9 +1483,7 @@ function ValueCard({
         {done ? <span className={`s1-xr-badge s1-xr-badge--${v.reviewState}`}>{stateLabel}</span> : null}
       </div>
       <div className="s1-xr-card__value">
-        {v.missing && v.reviewState === "to_review" ? (
-          <span className="s1-xr-missing">Not found on the document</span>
-        ) : (
+        {v.missing && v.reviewState === "to_review" ? null : (
           <>
             <span className="s1-xr-val">{shown(v).value}</span>
             {shown(v).unit ? <span className="s1-xr-unit">{shown(v).unit}</span> : null}

@@ -958,7 +958,7 @@ describe("what the read says about a value, under its field", () => {
     expect(within(field("quantity")).getByText("unexpected format")).toBeInTheDocument();
   });
 
-  it("says a value was not found only while its box is empty, and what a re-read changed", async () => {
+  it("says nothing of a value that was not found, and what a re-read changed", async () => {
     server.record = { ...RECORD, period_end: null };
     await openPanel({
       readings: [
@@ -967,11 +967,9 @@ describe("what the read says about a value, under its field", () => {
       ],
     });
     await ready();
-    expect(within(field("period")).getByText("Not found on the document")).toBeInTheDocument();
-    expect(within(field("period")).getByText("Service period end")).toBeInTheDocument();
-    expect(within(field("period")).getByText("The document was re-read and this value changed. Review it again.")).toBeInTheDocument();
-    type("End date", "02/01/24");
     expect(screen.queryByText("Not found on the document")).toBeNull();
+    expect(screen.queryByText("Service period end")).toBeNull();
+    expect(within(field("period")).getByText("The document was re-read and this value changed. Review it again.")).toBeInTheDocument();
   });
 
   it("puts a warning with no field at the top of the Record box, named, and nothing for a value taken out of the record", async () => {
