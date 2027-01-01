@@ -8,7 +8,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const eng = (id: string, name: string) => ({
   id, name, clientName: name, periodStart: "2031-01-01", periodEnd: "2031-12-31", status: "active", auditorName: "Audit", lastDoneAt: null,
 });
-const LINE = { id: "L1", title: "Electricity bills, Alder Mill", period: "Jan to Dec 2031", due: "2031-01-15", missing: "Jan to Dec 2031", files: [] };
+const LINE = { id: "L1", title: "Electricity bills, Alder Mill", period: "Jan to Dec 2031", due: "2031-01-15", missing: "Jan to Dec 2031", message: "Please send <b>all</b> bills.", files: [] };
 const pdf = (name: string) => new File(["%PDF"], name, { lastModified: 1 });
 
 let calls: { url: string; init?: RequestInit }[] = [];
@@ -57,11 +57,13 @@ describe("documents asked for", () => {
     expect(await row()).toHaveTextContent("Due 15 Jan 2031");
     fireEvent.click(await row());
     await screen.findByRole("heading", { name: LINE.title });
+    expect(screen.getByText("Please send <b>all</b> bills.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Missing/);
     pick([pdf("power.pdf")]);
     expect(await screen.findByText("Uploaded")).toBeInTheDocument();
     expect(field(0, "inquiry_line_id")).toBe("L1");
     expect(await screen.findByRole("heading", { name: "Your files" })).toBeInTheDocument();
-    expect(screen.queryByText("Missing: Jan to Dec 2031.")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Missing|complete/i);
     expect(window.location.search).toContain("ask=doc%3AL1");
   });
 

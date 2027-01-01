@@ -59,7 +59,8 @@ export interface PortalDocument {
   title: string;
   period: string | null;
   due: string | null;
-  missing: string | null;
+  /** What the audit team wrote, as sent. The answer's `missing` is not for the client to read (open question). */
+  message?: string | null;
   /** The files this client uploaded for it. */
   files: { name: string; uploadedAt: string }[];
 }

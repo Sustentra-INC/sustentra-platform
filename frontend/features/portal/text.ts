@@ -26,7 +26,6 @@ export const PORTAL_TEXT = {
   documentsFailed: "Couldn't load your documents.", // NEEDS OK
   documentGone: "That document is no longer asked for.", // NEEDS OK
   due: (date: string) => `Due ${date}`, // SHEET
-  missing: (period: string) => `Missing: ${period}.`, // SHEET
   yourFiles: "Your files", // NEEDS OK
   requestNumber: (n: number) => `Request ${n}`, // SHEET ("Request #")
   lastYours: "Last message: yours", // NEEDS OK
