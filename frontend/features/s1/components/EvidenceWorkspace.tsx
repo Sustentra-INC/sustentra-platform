@@ -2,7 +2,7 @@
 
 import { ChevronRight, Send, StickyNote, Upload, UserPlus } from "lucide-react";
 import { IconActivity, IconBuilding, IconCheckCircle, IconCopy, IconDocument, IconLayoutSplit, IconNote, IconSend, IconTag, IconTrash } from "./icons";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 
 import { createAuditIntent, type AuditIntentAction, type SessionAuditEntry } from "../utils/auditIntent";
 import type {
@@ -10,6 +10,7 @@ import type {
   ContainerState,
   EngagementConfig,
   EvidenceItem,
+  FacilityOption,
   NoteEntry,
   RequestType,
 } from "../types";
@@ -136,7 +137,7 @@ interface EvidenceWorkspaceProps {
   /** The calculation-line tree. The app always gives it; without it a plain table lists the documents. */
   tree?: Pick<
     EvidenceTreeProps,
-    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onSetDocumentFolder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
+    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onSetDocumentFolder" | "onFacilityList" | "onDocumentOrder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
   >;
 }
 
@@ -213,6 +214,17 @@ export function EvidenceWorkspace({
   const [relateFor, setRelateFor] = useState<{ documentId: string; kind: "duplicate" | "supersedes" } | null>(null);
   const [relateTarget, setRelateTarget] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
+  // The facilities Methodology review shows, once the tree has read them: its accepted list, or the one waiting.
+  const [offered, setOffered] = useState<FacilityOption[] | null>(null);
+  const facilityChoices = (offered ?? engagement.facilities).filter((f) => f.name.trim());
+  const tellOffered = tree?.onFacilityList;
+  const onFacilityList = useCallback(
+    (list: FacilityOption[]) => {
+      setOffered(list);
+      tellOffered?.(list);
+    },
+    [tellOffered]
+  );
   const [modalDoc, setModalDoc] = useState<EvidenceItem | null>(null);
   // The document whose Withdraw is waiting for the reviewer's yes (the app's own window, not the browser's).
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
@@ -295,6 +307,12 @@ export function EvidenceWorkspace({
   }, [items, facilityFilter, headerFilter, replaced]);
 
   const groups = useMemo(() => groupByType(filtered), [filtered]);
+  // The table view's own order, for the panel's previous and next document (the tree reports its own).
+  const onDocumentOrder = tree?.onDocumentOrder;
+  const tableOrder = showTree ? null : JSON.stringify(groups.flatMap((g) => g.items.map((i) => ({ documentId: i.documentId }))));
+  useEffect(() => {
+    if (tableOrder !== null) onDocumentOrder?.(JSON.parse(tableOrder));
+  }, [tableOrder, onDocumentOrder]);
   // The documents the page's counts and the facility states pick out: the tree then shows only those.
   const only = useMemo(() => {
     if (!headerFilter && !stateFilter) return null;
@@ -333,7 +351,7 @@ export function EvidenceWorkspace({
   }
 
   function setFacility(documentId: string, facilityId: string) {
-    const facility = engagement.facilities.find((f) => f.facilityId === facilityId);
+    const facility = facilityChoices.find((f) => f.facilityId === facilityId);
     if (!facility) return;
     onEvidenceChange((cur) =>
       cur.map((i) =>
@@ -486,7 +504,11 @@ export function EvidenceWorkspace({
 
   /** What the removed By document type view had on a document's row, for the tree's row. */
   const docDetails: TreeDocDetails = {
-    meta: (documentId, rowId, { arrived, excluded }) => {
+    chosenFacility: (documentId) => {
+      const item = items.find((i) => i.documentId === documentId);
+      return item?.facilitySource === "reviewer" ? (item.facilityName ?? null) : null;
+    },
+    meta: (documentId, rowId, { arrived, excluded, placed }) => {
       const item = items.find((i) => i.documentId === documentId);
       if (!item) return null;
       return (
@@ -501,6 +523,8 @@ export function EvidenceWorkspace({
           editing={editing?.id === documentId ? editing.field : null}
           arrived={arrived}
           excluded={excluded}
+          placed={placed}
+          facilityChoices={facilityChoices}
           onSetType={setType}
           onSetFacility={setFacility}
           onToggleHistory={() => (historyRows[documentId] === rowId ? toggleHistory(documentId) : openHistory(documentId, rowId))}
@@ -644,6 +668,8 @@ export function EvidenceWorkspace({
           {tree && showTree ? (
             <EvidenceTree
               docDetails={docDetails}
+              onFacilityList={onFacilityList}
+              onDocumentOrder={tree.onDocumentOrder}
               only={only}
               onlyLabel={only ? describeFilter(stateFilter ? facilityFilter : null, headerFilter, engagement) : undefined}
               onShownDocuments={setTreeIds}
@@ -782,6 +808,7 @@ export function EvidenceWorkspace({
                                   items={items}
                                   asks={asks}
                                   engagement={engagement}
+                                  facilityChoices={facilityChoices}
                                   writesEnabled={writesEnabled}
                                   typeOptions={typeOptions}
                                   qualityChecks={qualityChecks}
@@ -989,6 +1016,7 @@ function WorkspaceRow(props: {
   items: EvidenceItem[];
   asks: Ask[];
   engagement: EngagementConfig;
+  facilityChoices: FacilityOption[];
   writesEnabled: boolean;
   typeOptions: string[];
   qualityChecks?: QualityCheck[];
@@ -1056,13 +1084,13 @@ function WorkspaceRow(props: {
 
       {/* Facility: the picker sits inline while it is not known */}
       <td>
-        {props.writesEnabled && (props.editing === "facility" || item.facilityState === "unresolved") ? (
+        {props.writesEnabled && (props.editing === "facility" || (item.facilityState === "unresolved" && props.facilityChoices.length)) ? (
           <Dropdown
             ariaLabel="Set facility"
             value={item.facilityId ?? ""}
             placeholder="Choose facility"
             onChange={(next) => props.onSetFacility(item.documentId, next)}
-            options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
+            options={props.facilityChoices.map((f) => ({ value: f.facilityId, label: f.name }))}
           />
         ) : (
           <FacilityCell item={item} />
@@ -1376,6 +1404,8 @@ function DocumentMeta({
   editing,
   arrived,
   excluded,
+  placed,
+  facilityChoices,
   onSetType,
   onSetFacility,
   onToggleHistory,
@@ -1393,6 +1423,9 @@ function DocumentMeta({
   arrived: boolean;
   /** Under Excluded documents: the row says why, so no status or issues. */
   excluded: boolean;
+  /** The tree's row is already on a facility. */
+  placed?: boolean;
+  facilityChoices: FacilityOption[];
   onSetType: (id: string, type: string) => void;
   onSetFacility: (id: string, facilityId: string) => void;
   onToggleHistory: () => void;
@@ -1407,7 +1440,11 @@ function DocumentMeta({
   ];
   const ask = latestAsk(asks, item.documentId);
   const notes = item.notes ?? [];
-  const pickFacility = writesEnabled && (editing === "facility" || (!excluded && item.facilityState === "unresolved"));
+  // A choice that is only the reviewer's stays changeable until the server places the document.
+  const pickFacility =
+    writesEnabled &&
+    (editing === "facility" ||
+      (!excluded && !placed && (item.facilityState === "unresolved" || item.facilitySource === "reviewer") && facilityChoices.length > 0));
   const pickType =
     writesEnabled &&
     (editing === "type" ||
@@ -1441,9 +1478,9 @@ function DocumentMeta({
           value={item.facilityId ?? ""}
           placeholder="Choose facility"
           onChange={(next) => onSetFacility(item.documentId, next)}
-          options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
+          options={facilityChoices.map((f) => ({ value: f.facilityId, label: f.name }))}
         />
-      ) : excluded || item.facilityState !== "resolved" ? (
+      ) : excluded || (!placed && item.facilityState !== "resolved") ? (
         <FacilityCell item={item} />
       ) : null}
       {excluded || arrived ? null : (

@@ -124,7 +124,7 @@ from backend.app.services.ai_extraction import (
     parse_number,
     printed_number,
     render_window,
-    text_agrees,
+    same_fuel_words,
     values_agree,
 )
 from backend.app.services.ai_locator import (
@@ -904,7 +904,7 @@ def fuels_agree(a: Any, b: Any) -> bool:
     """The same fuel, or the same family when one reader names the grade and the other does not (the rules type "heating
     oil" as No. 2 oil; the AI gives "fuel_oil"). A different fuel is never the same."""
 
-    return text_agrees("fuel_type", str(a), str(b)) or fuel_family(a) == fuel_family(b)
+    return same_fuel_words(str(a), str(b)) or fuel_family(a) == fuel_family(b)
 
 
 def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
