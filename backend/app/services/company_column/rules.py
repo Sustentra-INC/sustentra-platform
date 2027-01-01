@@ -35,7 +35,7 @@ from backend.app.domain import fuel_units
 from backend.app.services.company_column import about, periods
 from backend.app.services.company_column.about import norm
 from backend.app.services.company_column.grid import (
-    Cell, Grid, parse_a1, says_higher_basis, says_lower_basis,
+    Cell, Grid, number_of, parse_a1, says_higher_basis, says_lower_basis,
 )
 from backend.app.services.company_column.values import GASES, Found, LineLocated, Located, adds_up
 
@@ -2040,6 +2040,7 @@ class _Amount:
     site: str | None  # the site its row, table or tab names
     total: bool  # a total's or a subtotal's row
     company: bool  # its row or its block is labelled as the whole company
+    headed: bool  # a title is the company's name
     placed: bool  # a title or the tab may name a place
     summary: bool
 
@@ -2084,6 +2085,8 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
 
     out: list[_Amount] = []
     known = set(tokens(client))
+    own_name = norm(client).strip(" .")
+    namesakes: list[int] = []  # figures whose site cell is the company's own name
     for view in reader.grid.sheets:
         sheet = reader.name(view)
         if sheet in reader.skipped:
@@ -2108,9 +2111,12 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
                 site = carried[2]
             if site is not None:
                 carried = (row, header, site)
-            company = any(_WHOLE_COMPANY.search(t) or (client and t.strip(" .") == norm(client).strip(" ."))
-                          for t in [*texts, *(norm(t) for t in titles)])
-            if site is not None and (_EVERY_SITE.search(norm(site)) or company):
+            company = any(_WHOLE_COMPANY.search(t) or (own_name and t.strip(" .") == own_name) for t in texts) \
+                or any(_WHOLE_COMPANY.search(norm(t)) for t in titles)
+            headed = bool(own_name) and any(norm(t).strip(" .") == own_name for t in titles)
+            namesake = site is not None and norm(site).strip(" .") == own_name and not total \
+                and not any(_WHOLE_COMPANY.search(t) for t in [*texts, *(norm(t) for t in titles)])
+            if site is not None and (_EVERY_SITE.search(norm(site)) or _SUBTOTAL.search(norm(site)) or company):
                 site = None
             if site is None and facility and not company and any(_names_site(t, facility) for t in [*titles, sheet]):
                 site = facility  # a tab or a title that names the one facility
@@ -2168,9 +2174,14 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
                     measure = "converted" if kind is not None and kind.name == "converted" else "activity"
                 if any(_SCALED.search(norm(t)) for t in (head, written_unit, *titles)):
                     unit = None  # "thousand gal": not read
+                if namesake:
+                    namesakes.append(len(out))
                 out.append(_Amount(
                     sheet, (view, header), (sheet, row), cell, measure, unit, value, site and norm(site), total, company,
-                    any(_could_be_place(t, known) for t in [*titles, sheet]), any(_SUMMARY.search(t) for t in above)))
+                    headed, any(_could_be_place(t, known) for t in [*titles, sheet]), any(_SUMMARY.search(t) for t in above)))
+    if any(a.site for a in out):  # beside other sites, the company's own name is one more of them
+        for n in namesakes:
+            out[n] = replace(out[n], site=own_name, company=False)
     # a total under the rows of one site is that site's
     for n, a in enumerate(out):
         if a.total and a.site is None and not a.company:
@@ -2188,6 +2199,38 @@ def _sum_of(whole: _Amount, parts: list[_Amount]) -> bool:
 
     off = abs(whole.value - math.fsum(p.value for p in parts))
     return bool(parts) and off <= half(whole) + sum(half(p) for p in parts) + 1e-9 * abs(whole.value)
+
+
+def _site_parts(amounts: list[_Amount]) -> list[_Amount] | None:
+    """The figures that name a site, each counted once: a summary that repeats a site's own is left out. None: a summary
+    says something else for a site."""
+
+    records = [a for a in amounts if a.site and not a.total]
+    parts = [a for a in records if not a.summary]
+    repeats: dict[tuple[tuple[str, int | None], str, str], list[_Amount]] = defaultdict(list)
+    for a in records:
+        if a.summary and a.site:
+            repeats[(a.table, a.site, a.measure)].append(a)
+    detail = {(a.site, a.measure) for a in parts}
+    for (_table, site, measure), again in repeats.items():
+        if (site, measure) not in detail:
+            parts += again
+            continue
+        have = [a for a in records if not a.summary and a.site == site and a.measure == measure]
+        if not _sum_of(replace(again[0], value=math.fsum(a.value for a in again)), have):
+            return None
+    return parts
+
+
+def _hidden_fuel(grid: Grid, family: str | None) -> bool:
+    """A sheet that is not shown has the line's fuel and a number: it may be another site."""
+
+    sheets: dict[str, list[str]] = defaultdict(list)
+    for name, text in zip(grid.unseen[::2], grid.unseen[1::2], strict=False):
+        sheets[name].append(text)
+    return any(any(number_of(t) is not None or _WRITTEN.match(t) for t in texts)
+               and any((fuel_family(t) or _fuel_in(norm(t))) == family for t in [name, *texts])
+               for name, texts in sheets.items())
 
 
 @dataclass(frozen=True)
@@ -2210,6 +2253,8 @@ def _company_line(reader: _Reader, line: LineRef, client: str, facilities: Seque
         return None
     every = {a.place for a in amounts}
     nothing = _Ruling(None, [], every, {})
+    if _hidden_fuel(reader.grid, line.family):
+        return nothing
     own = [a for a in amounts if a.site]
     rest = [a for a in amounts if not a.site]
     records = {m: [a for a in own if a.measure == m and not a.total] for m in ("activity", "converted", "co2e")}
@@ -2220,24 +2265,37 @@ def _company_line(reader: _Reader, line: LineRef, client: str, facilities: Seque
         return a.unit is not None and (a.measure != "activity" or not line.unit or a.unit == line.unit)
 
     def companys(a: _Amount) -> bool:
-        """The row is labelled as the company's, or it is the total of one table of two or more sites."""
+        """The row is labelled as the company's (a title with its name says so only over two or more sites), or it is the
+        total of one table of two or more sites."""
 
         if not readable(a) or a.placed:
             return False
-        if a.company:
+        if a.company or (a.headed and len(sites) > 1):
             return True
         parts = [b for b in own if b.table == a.table and b.measure == a.measure and not b.total
                  and b.cell.column == a.cell.column and b.unit == a.unit]
         return a.total and len({b.site for b in parts}) > 1 and _sum_of(a, parts)
 
     printed = [a for a in rest if a.measure in unit_of and companys(a)]
+    main = [a for a in printed if not a.summary]  # a summary's repeat of the same figure is not a second row
+    printed = main + [a for a in printed if a.summary and not any(b.measure == a.measure and _sum_of(a, [b]) for b in main)]
     if printed:
         if len({a.place for a in printed}) > 1 or len({a.measure for a in printed}) != len(printed):
             return nothing  # two company rows: which is it?
-        both = len(printed) == 2
-        adds_up = all(_sum_of(a, [b for b in amounts if b.measure == a.measure and not b.total and not b.company])
-                      for a in printed)
-        return _Ruling(None, printed, every, {}) if both or adds_up else nothing
+        parts_of = _site_parts(amounts)
+        if parts_of is None or not all(readable(a) for a in parts_of):
+            return nothing
+        by_measure = {m: [a for a in parts_of if a.measure == m] for m in records}
+        # it has to be the sum of every site's rows, and nothing else of the fuel may be unexplained
+        if not all({b.site for b in by_measure[a.measure]} == sites and _sum_of(a, by_measure[a.measure])
+                   for a in printed):
+            return nothing
+        places = {a.place for a in printed}
+        for a in rest:
+            if a.place not in places and not ((a.total or a.summary) and not a.placed
+                                              and _sum_of(a, by_measure[a.measure])):
+                return nothing
+        return _Ruling(None, printed, every, {})
     if len(sites) != 1 or not all(readable(a) for a in amounts):
         return nothing
     site = next(iter(sites))

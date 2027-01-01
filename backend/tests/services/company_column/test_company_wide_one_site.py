@@ -290,3 +290,66 @@ def answers(*cells: tuple[str, str, str]) -> AiLocator:
 def test_the_ai_takes_no_row_of_a_site_that_is_not_the_company() -> None:
     located = read(one(), None, ai=answers(("activity.total", "D14", "1200"), ("sum_co2e", "F14", "6.84")))
     assert located.line(KEY).found == {}
+
+
+# --- the company's total has to cover every site in the workbook ------------------------------------------------------
+HH: list[object] = ["Facility", "Fuel", "Quantity", "Unit", "CO2e (t)"]
+OWN = ["Example Co"]
+AA: list[object] = [A, "Propane", 1200, "gal", 6.84]
+BB: list[object] = [B, "Propane", 600, "gal", 3.42]
+CC: list[object] = ["Cedar Mill", "Propane", 300, "gal", 1.71]
+AB_TOTAL: list[object] = ["Total", "Propane", 1800, "gal", 10.26]
+NOT_EVERY_SITE: dict[str, Sheets] = {
+    "a third site on another tab": {"T1": [HH, AA, BB, AB_TOTAL], "T2": [HH, CC]},
+    "a site tab with no facility column": {"T1": [HH, AA, BB, AB_TOTAL],
+                                           "Cedar Mill": [["Fuel", "Quantity", "Unit"], ["Propane", 300, "gal"]]},
+    "a site with the company's name": {"S": [HH, ["Example Co", "Propane", 1200, "gal", 6.84], BB]},
+    "a tab headed with the company name": {"Stationary": [HH, AA], "S2": [OWN, [], *Q]},
+    "the same with an equal figure": {"Stationary": [HH, AA], "S2": [OWN, [], ["Fuel", "Quantity", "Unit", "t CO2e"],
+                                                                     ["Propane", 1200, "gal", 6.84]]},
+    "a summary that says more for a site": {"S": [HH, AA, BB, AB_TOTAL],
+                                            "Summary": [HH, [A, "Propane", 1300, "gal", 7.41]]},
+}
+
+
+@pytest.mark.parametrize("book", NOT_EVERY_SITE.values(), ids=NOT_EVERY_SITE)
+@pytest.mark.parametrize("facilities", [[A], None], ids=["a list of one", "no list"])
+def test_a_total_that_does_not_cover_every_site_is_not_the_companys(book: Sheets,
+                                                                    facilities: list[str] | None) -> None:
+    assert read(book, facilities).line(KEY).found == {}
+
+
+@pytest.mark.parametrize("book", [
+    {"S": [HH, AA, ["Subtotal Alder", "Propane", 1200, "gal", 6.84], BB, ["Subtotal Birch", "Propane", 600, "gal", 3.42],
+           ["Grand total", "Propane", 1800, "gal", 10.26]]},
+    {"S": [HH, AA, BB, AB_TOTAL], "Summary": [GI, HH, AA, BB, AB_TOTAL]},
+], ids=["subtotals and a grand total", "two sites and a summary repeating them"])
+@pytest.mark.parametrize("facilities", [[A, B], None], ids=["two listed", "no list"])
+def test_a_total_over_every_site_is_read(book: Sheets, facilities: list[str] | None) -> None:
+    assert found(book, facilities) == {"activity.total": (1800, "gal"), "sum_co2e": (10.26, "t CO2e")}
+
+
+def test_the_companys_name_above_one_listed_sites_table_says_nothing_about_the_site() -> None:
+    book: Sheets = {"Stationary": [OWN, [], *ONE]}
+    assert found(book, [A]) == {"activity.total": (1200, "gal"), "sum_co2e": (6.84, "t CO2e")}
+    assert found(book) == {}
+    assert found(book, [A, B]) == {}
+
+
+@pytest.mark.parametrize("hidden", [[HH, BB], [[B], [], *Q]], ids=["rows", "a titled tab"])
+@pytest.mark.parametrize("facilities", [[A], None], ids=["a list of one", "no list"])
+def test_a_hidden_sheet_with_the_fuel_is_another_site(hidden: list[list[Any]], facilities: list[str] | None) -> None:
+    for shown in ([HH, AA], [HH, AA, BB, AB_TOTAL]):
+        grid = grid_of({"S": shown})
+        grid.unseen += [x for row in hidden for value in row for x in ("Extra", str(value))]
+        located = locate.locate(grid, [LINE], year=2024, document_id="WB", facilities=facilities, client="Example Co",
+                                org_id="11111111-1111-1111-1111-111111111111")
+        assert located.line(KEY).found == {}
+
+
+def test_a_hidden_list_of_fuels_is_no_site() -> None:
+    grid = grid_of({"S": ONE})
+    grid.unseen += [x for value in ("Fuel", "Propane", "Diesel") for x in ("Lists", value)]
+    located = locate.locate(grid, [LINE], year=2024, document_id="WB", facilities=[A], client="Example Co",
+                            org_id="11111111-1111-1111-1111-111111111111")
+    assert "activity.total" in located.line(KEY).found

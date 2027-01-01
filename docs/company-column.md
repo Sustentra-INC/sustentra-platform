@@ -147,8 +147,10 @@ wrong read stop counting (Block 1 is reference only); they and the decisions on 
 workbook names sites, the line is empty unless one of these holds:
 
 - one row the company plainly prints for itself: labelled company-wide, whole company, all sites, all facilities,
-  corporate total or the company's name, or the Total row of one table whose rows name two or more sites and equal it;
-  under no title or tab that may name a place. It is shown alone, both figures from that one row;
+  corporate total or the company's name (a title with the company's name counts only where two or more sites are named), or
+  the Total row of one table whose rows name two or more sites and equal it; under no title or tab that may name a place.
+  It must equal the sum of the rows that name a site, across all tabs (a summary repeating them counted once), cover every
+  site, and leave nothing else of the fuel unexplained. It is shown alone, both figures from that one row;
 - the engagement's facility list (the stored one, and one found in documents and waiting for Accept) is the one site the
   workbook names, by the same name (case and punctuation aside, or with only "Plant", "Site" or "Facility" left over);
 - a stationary combustion or Scope 1 total equals the emissions the one site prints for the fuel.
@@ -156,7 +158,8 @@ workbook names sites, the line is empty unless one of these holds:
 In the last two, every figure of the fuel must be the site's own or a plain repeat of it, in a unit that can be read
 (CO2e by its real unit: t, kg or lb; "thousand gal" is not read). Scope 2, Scope 3 and upstream rows are never used. A
 summary, inventory or total in a title or tab proves nothing. A figure whose fuel nothing names (row, column, title or
-tab) is not seen by this check.
+tab) is not seen by this check. A hidden sheet with the fuel and a number counts as another site, so the line is empty.
+A site cell holding the company's own name is one more site where other sites are named.
 
 ## 3. Verification at confirm time
 
