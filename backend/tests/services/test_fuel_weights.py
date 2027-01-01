@@ -82,3 +82,14 @@ def test_a_bare_ton_on_a_metric_document_is_never_stored_as_short_tons(tmp_path:
 ])
 def test_the_net_weight_on_a_text_line(tmp_path: Path, line: str, expected: tuple) -> None:
     assert _page(tmp_path, line) == [expected]
+
+
+def test_of_as_received_and_dry_the_as_received_weight_is_read(tmp_path: Path) -> None:
+    document = pymupdf.open()
+    page = document.new_page()
+    for i, text in enumerate(["Made Up Coal Co", "Coal analysis", "Date: 2024-01-05",
+                              "Net weight (dry basis): 22.5 short tons", "Net weight (as received): 25.0 short tons"]):
+        page.insert_text((50, 50 + 16 * i), text, fontsize=9)
+    path = tmp_path / "lab.pdf"
+    document.save(path)
+    assert _quantities(ParserService().parse_document(str(path), "D", "R")) == [(25, "short_ton")]

@@ -6416,6 +6416,8 @@ class StationaryCombustionExtractor:
         def accept(value: str) -> bool:
             return parse_number(value) is not None and not value.strip().startswith("$")
 
+        if any(re.search(r"\bas[- ]received\b", r.text, re.I) for r in rows):
+            rows = [r for r in rows if not re.search(r"\bdry\b", r.text, re.I)]  # a laboratory's dry figure is not what was burned
         located = self._find_labeled(rows, label_groups or self.QUANTITY_LABEL_GROUPS, accept=accept,
                                      accept_bare=lambda v: bool(re.match(r"\(?-?\d", v)))
         if located is None:
