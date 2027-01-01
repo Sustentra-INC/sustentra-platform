@@ -1210,7 +1210,11 @@ class _Builder:
         if not new:
             # nothing decided since: what is said of the line's decisions stays; only its figures follow the parts
             # A heat content saved before parts were named stays used for whatever joins the line: nothing saved moves.
-            if any(parts.is_heat_stream(k) for k in before) or not self._differs(out, worked):
+            # Not one undone since, nor where the company's own method moves the line: there Step 3 shows the parts.
+            theirs = method_source.company_method_of_line(out.get("key"), self.inputs.company_methods)
+            saved = any(parts.is_heat_stream(k) and (r.get("decision") or {}).get("status") in ("accepted", "edited")
+                        for k, r in before.items()) and all(theirs.equation(g) == "eq_1" for g in ("CO2", "CH4", "N2O"))
+            if saved or not self._differs(out, worked):
                 return
             self._add_parts(family, out, bucket, subs, worked, [dict(e) for e in said["applied"]])
             return

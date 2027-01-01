@@ -507,3 +507,24 @@ def test_what_the_ai_had_as_a_higher_value_is_kept_as_the_lower_one_it_is() -> N
     assert "lhv.1" not in again["not_found"]
     assert "hhv.1" in column.with_ai_answers(record(cells(hhv=None)), before)["found"]
 
+
+@pytest.mark.parametrize("stream, value, unit", [("input|hhv|recomputed", 0.093, "MMBtu/gal"),
+                                                 ("choice|hhv_source|", "bill", None)])
+@pytest.mark.parametrize("theirs", [None, 0.095])
+def test_a_heat_content_undone_on_a_mixed_line_leaves_the_total_it_had(stream: str, value: Any, unit: Any,
+                                                                      theirs: float | None) -> None:
+    store = mixed_store("propane", (385, "gal"), (50, "MMBtu"))
+    store.add_document("M3", "CT-S1-FUELQTY", [{**_gas(100, fuel="propane"), "activity_quantity": (100, "gal"),
+                                               "activity_unit": ("gal", None), "heat_content": (0.0905, "MMBtu/gal")}])
+    column = ok(cells(hhv=theirs)) if theirs else None
+    plain = adds_up(run(store, column), PROPANE)
+    undone = event(PROPANE, stream, "pending", None, unit)
+    assert adds_up(run(store, column, line_decisions=[undone]), PROPANE) == pytest.approx(plain, rel=1e-12)
+
+
+def test_a_heat_content_typed_before_parts_were_named_counts_in_the_total_too() -> None:
+    typed = event(PROPANE, "input|hhv|recomputed", "edited", 0.093, "MMBtu/gal")
+    store = mixed_store("propane", (385, "gal"), (50, "MMBtu"))
+    response = run(store, ok(cells(hhv=0.095)), line_decisions=[typed])
+    assert adds_up(response, PROPANE) == pytest.approx(
+        (385 * 0.093 + 50) * (62.87 + 0.003 * 28 + 0.0006 * 265) / 1e3, rel=1e-9)
