@@ -120,26 +120,33 @@ def _cell(value: Any) -> str | None:
 PaneSheet = tuple[str, Iterator[tuple[int | None, dict[int, Any]]]]
 
 
+def _sheet_rows(scanned_rows: Iterator[tuple[int | None, dict[int, Any]]], budget: _Budget
+                ) -> tuple[list[dict[str, Any]], int, bool, bool]:
+    """One sheet's drawn rows and width; whether it was cut, and whether the response's budget is what cut it."""
+
+    rows: list[dict[str, Any]] = []
+    width = 0
+    for scanned, (number, values) in enumerate(scanned_rows, start=1):
+        if scanned > MAX_SCANNED_ROWS:
+            return rows, width, True, False
+        # Placed by the cell's own column, as its "D2" reference says.
+        placed = {column: text for column, value in values.items() if (text := _cell(value)) is not None}
+        if not placed:
+            continue
+        cells = [placed.get(i) for i in range(max(placed) + 1)]
+        if not budget.take(cells):
+            return rows, width, True, True
+        width = max(width, len(cells))
+        rows.append({"number": number, "cells": cells})
+    return rows, width, False, False
+
+
 def _sheets(sheets: Iterable[PaneSheet], sheet_count: int, budget: _Budget) -> dict[str, Any]:
     drawn: list[dict[str, Any]] = []
     truncated = sheet_count > MAX_SHEETS
     for name, scanned_rows in islice(sheets, MAX_SHEETS):
-        rows: list[dict[str, Any]] = []
-        width = 0
-        for scanned, (number, values) in enumerate(scanned_rows, start=1):
-            if scanned > MAX_SCANNED_ROWS:
-                truncated = True
-                break
-            # Placed by the cell's own column, as its "D2" reference says.
-            placed = {column: text for column, value in values.items() if (text := _cell(value)) is not None}
-            if not placed:
-                continue
-            cells = [placed.get(i) for i in range(max(placed) + 1)]
-            if not budget.take(cells):
-                truncated = True
-                break
-            width = max(width, len(cells))
-            rows.append({"number": number, "cells": cells})
+        rows, width, cut, _ = _sheet_rows(scanned_rows, budget)
+        truncated = truncated or cut
         if rows:
             drawn.append({"name": name, "columns": width, "rows": rows})
         if truncated and budget.cells <= 0:
@@ -147,7 +154,37 @@ def _sheets(sheets: Iterable[PaneSheet], sheet_count: int, budget: _Budget) -> d
     return {"kind": "sheets", "sheets": drawn, "truncated": truncated}
 
 
-def _workbook(path: Path, budget: _Budget) -> dict[str, Any]:
+def _every_sheet(sheets: Iterable[PaneSheet], budget: _Budget) -> dict[str, Any]:
+    """Every sheet in the file's order, empty ones too. Cells are read from the first sheet on while the response's
+    budget and ``MAX_SHEETS`` last; each sheet after that is its name alone (``loaded: false``), never opened, to be
+    asked for on its own. ``truncated`` is on a sheet whose sent rows are not all of it."""
+
+    drawn: list[dict[str, Any]] = []
+    full = False
+    for index, (name, scanned_rows) in enumerate(sheets):
+        if not full and index < MAX_SHEETS:
+            untouched = budget.cells == MAX_CELLS
+            rows, width, cut, spent = _sheet_rows(scanned_rows, budget)
+            full = spent
+            # A sheet the earlier ones left too little for is sent whole later, not in part now.
+            if not spent or untouched:
+                drawn.append({"name": name, "columns": width, "rows": rows, **({"truncated": True} if cut else {})})
+                continue
+        drawn.append({"name": name, "columns": 0, "rows": [], "loaded": False})
+    return {"kind": "sheets", "sheets": drawn, "truncated": any(s.get("truncated") for s in drawn)}
+
+
+def _chosen(sheets: Iterable[PaneSheet], count: int, budget: _Budget, all_sheets: bool,
+            only: str | None) -> dict[str, Any]:
+    if only is not None:
+        one = next((sheet for sheet in sheets if sheet[0] == only), None)
+        if one is None:
+            raise FocusError(404, "sheet_not_found")
+        return _every_sheet([one], budget)
+    return _every_sheet(sheets, budget) if all_sheets else _sheets(sheets, count, budget)
+
+
+def _workbook(path: Path, budget: _Budget, all_sheets: bool = False, only: str | None = None) -> dict[str, Any]:
     try:
         workbook = read_only_workbook(path)
     except WorkbookUnsafe as exc:
@@ -158,7 +195,7 @@ def _workbook(path: Path, budget: _Budget) -> dict[str, Any]:
         raise UnreadableContent("The workbook could not be opened.") from exc
     try:
         sheets = ((worksheet.title, _openpyxl_rows(worksheet)) for worksheet in workbook.worksheets)
-        return _sheets(sheets, len(workbook.worksheets), budget)
+        return _chosen(sheets, len(workbook.worksheets), budget, all_sheets, only)
     finally:
         workbook.close()
 
@@ -179,12 +216,12 @@ def _openpyxl_rows(worksheet: Any) -> Iterator[tuple[int | None, dict[int, Any]]
         yield number, values
 
 
-def _xls_workbook(path: Path, budget: _Budget) -> dict[str, Any]:
+def _xls_workbook(path: Path, budget: _Budget, all_sheets: bool = False, only: str | None = None) -> dict[str, Any]:
     """An Excel 97-2003 workbook, through the parser's own reader. An .xlsx saved with an
     .xls name is read as an .xlsx, as the parser does."""
 
     if is_zip(path):
-        return _workbook(path, budget)
+        return _workbook(path, budget, all_sheets, only)
     try:
         book, _notes = open_xls(path)
     except XlsError as exc:
@@ -193,7 +230,9 @@ def _xls_workbook(path: Path, budget: _Budget) -> dict[str, Any]:
     try:
         # Only the columns the pane draws are looked at, and only filled cells converted.
         sheets = ((name, _xls_rows(rows)) for name, rows in xls_worksheets(book, loading, max_columns=MAX_COLUMNS))
-        content = _sheets(sheets, book.nsheets, budget)
+        content = _chosen(sheets, book.nsheets, budget, all_sheets, only)
+    except FocusError:
+        raise
     except XlsError as exc:
         raise UnreadableContent(exc.message) from exc
     except Exception as exc:  # noqa: BLE001 - a damaged sheet stream
@@ -264,16 +303,27 @@ def _docx_text_size(path: Path) -> int:
         raise UnreadableContent("The file is not a valid .docx (it could not be opened).") from exc
 
 
-def document_content(path: Path, mime_type: str | None = None, *, email: EmailPackage | None = None) -> dict[str, Any]:
+def document_content(path: Path, mime_type: str | None = None, *, email: EmailPackage | None = None,
+                     all_sheets: bool = False, only_sheet: str | None = None) -> dict[str, Any]:
     """The file's content as sheets (Excel, CSV) or lines (Word, text, email). ``email`` is the
-    already-read package of an email file, so a caller that also needs it reads (and converts) it once."""
+    already-read package of an email file, so a caller that also needs it reads (and converts) it once.
+
+    ``all_sheets``: a workbook lists every sheet, those past the budget without cells (``_every_sheet``).
+    ``only_sheet``: a workbook's one sheet of that name, read whole within the same limits."""
 
     kind = ParserService.parser_kind(path, mime_type)
     budget = _Budget()
+    if only_sheet is not None:
+        if kind not in ("excel", "xls"):
+            if kind in ("csv", "docx", "doc", "text", "email"):
+                raise FocusError(422, "focus_not_supported")
+            raise UnsupportedContent("This file is shown as pages, not as content.")
+        if len(only_sheet) > MAX_SHEET_NAME_CHARS:
+            raise FocusError(404, "sheet_not_found")
     if kind == "excel":
-        return _workbook(path, budget)
+        return _workbook(path, budget, all_sheets, only_sheet)
     if kind == "xls":
-        return _xls_workbook(path, budget)
+        return _xls_workbook(path, budget, all_sheets, only_sheet)
     if kind == "csv":
         return _csv(path, budget)
     if kind == "docx":

@@ -126,7 +126,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         methodologyFieldId: fieldNameOf(field) ?? undefined,
         reviewState: accepted ? "accepted" : corrected ? "corrected" : rejected ? "rejected" : "to_review",
         originalValue: corrected ? field.value : undefined,
-        originalAs: corrected && field.value !== null ? asPrinted(field, candidate, printedUnits) ?? { value: field.value, unit: field.unit ?? "" } : undefined,
+        originalAs: corrected && field.value !== null ? asPrinted(field, candidate, printedUnits, true) ?? { value: field.value, unit: field.unit ?? "" } : undefined,
         record: [
           {
             kind: "machine",
