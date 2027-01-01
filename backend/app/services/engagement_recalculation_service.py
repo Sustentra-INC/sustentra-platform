@@ -3226,6 +3226,7 @@ class EngagementRecalculationService:
                               bill_ids=tuple(_source_value(record, "activity_quantity", "bill_ids") or ()),
                               meter=meter, page=page, meter_kind=meter_kind,
                               total_check=str(record.best("statement_total_check") or "") or None,
+                              supplier=str(record.best("supplier_name") or "") or None,
                               record_key=record_key_of(record),
                               count_state=("rejected" if counted_field in record.fields
                                            and record.fields[counted_field].status == "rejected"

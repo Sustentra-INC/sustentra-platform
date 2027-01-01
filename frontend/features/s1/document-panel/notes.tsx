@@ -39,9 +39,9 @@ const textOf = (v: ReviewValue) => {
 function boxText(v: ReviewValue, field: string | null, form: RecordForm): string | null {
   switch (v.methodologyFieldId) {
     case "service_period_start":
-      return form.dateKind === "period" ? form.start : null;
+      return form.dateKind === "period" ? form.start : form.date;
     case "service_period_end":
-      return form.dateKind === "period" ? form.end : null;
+      return form.dateKind === "period" ? form.end : form.date;
     case "transaction_date":
       return form.dateKind === "date" ? form.date : null;
     case "activity_unit":

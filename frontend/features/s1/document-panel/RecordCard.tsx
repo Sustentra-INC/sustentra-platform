@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 
 import { Dropdown } from "../components/Dropdown";
 import { formatStampTime, stampInitials } from "./stamp";
-import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm } from "./recordForm";
+import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm, withDateKind } from "./recordForm";
 import type { AddValueOption, RecordAnswer, RecordFields } from "./recordClient";
 import { addable } from "./selection";
 import { standardUnit, suggestedUnit, type UnitKind } from "./unitWords";
@@ -521,7 +521,7 @@ function PeriodField({ state, form, selected, readOnly, onSelect }: { state: Doc
       tools={readOnly ? null : (
         <span className="s1-dp-seg" role="group" aria-label="Period or date">
           {(["period", "date"] as const).map((kind) => (
-            <button key={kind} className="s1-dp-seg__opt" type="button" aria-pressed={form.dateKind === kind} onClick={() => form.dateKind !== kind && state.change((f) => ({ ...f, dateKind: kind }))}>
+            <button key={kind} className="s1-dp-seg__opt" type="button" aria-pressed={form.dateKind === kind} onClick={() => form.dateKind !== kind && state.change((f) => withDateKind(f, kind))}>
               {kind === "period" ? "Period" : "Date"}
             </button>
           ))}
