@@ -358,3 +358,64 @@ def test_one_contact_never_gets_anothers_message_file_name_or_file() -> None:
         refused = req("GET", at + tail, jo_token)
         assert (refused.status_code, refused.json()) == (404, {"detail": "file_not_found"}), tail
     assert req("GET", at + "/download", marta_token).status_code == 200
+
+
+def two_contacts() -> tuple[str, str, str, str, str]:
+    made = create("a_member", settings={"facilities": [KC, STL], "clientContacts": [
+        CONTACT, {"name": "Jo Hale", "email": "jo@client.test", "title": "Ops"}]},
+                  reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")
+    engagement, people = made["id"], {c["name"]: c["id"] for c in made["settings"]["clientContacts"]}
+    return engagement, people["Marta Ibarra"], people["Jo Hale"], "Marta Ibarra", "Jo Hale"
+
+
+def raised(engagement: str, contacts: list[str]) -> str:
+    made = req("POST", f"{BASE}/{engagement}/requests", body={
+        "id": "ASK-1", "type": "clarify", "whatIsNeeded": "Please send the August figures.",
+        "source": {"origin": "requests_tab", "itemLabel": "August gap"}, "client_contacts": contacts})
+    assert made.status_code == 201, made.text
+    assert req("POST", f"{BASE}/{engagement}/requests/send", body={"askIds": ["ASK-1"]}).status_code == 200
+    return f"{PORTAL}/engagements/{engagement}/requests/ASK-1"
+
+
+def counts(engagement: str, token: str) -> tuple[int, int]:
+    got = req("GET", f"{PORTAL}/engagements/{engagement}/requests", token)
+    assert got.status_code == 200, got.text
+    view = got.json()["groups"][0]["requests"][0]
+    one = req("GET", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/thread", token).json()["request"]
+    assert (one["replyCount"], one["fileCount"]) == (view["replyCount"], view["fileCount"])
+    return view["replyCount"], view["fileCount"]
+
+
+def test_a_clients_counts_hold_only_what_they_can_see() -> None:
+    engagement, marta, jo, *_ = two_contacts()
+    marta_token = invited_client(engagement, marta, MARTA)
+    jo_token = invited_client(engagement, jo, "jo@client.test")
+    base = raised(engagement, [marta, jo])
+    for body in ("See attached", ""):
+        sent = req("POST", f"{base}/replies", marta_token, data={"body": body}, files=[pdf_file("marta.pdf")],
+                   multipart=True)
+        assert sent.status_code == 201, sent.text
+    assert counts(engagement, marta_token) == (2, 2)
+    assert counts(engagement, jo_token) == (1, 0)
+
+
+def test_a_file_recorded_from_a_contacts_own_email_is_theirs_to_see(email_on: None) -> None:
+    engagement, marta, jo, *_ = two_contacts()
+    base = raised(engagement, [marta, jo])
+    saved = req("POST", f"{BASE}/{engagement}/requests/ASK-1/replies",
+                data={"body": "", "receivedByEmailFrom": marta}, files=[pdf_file("by-mail.pdf")], multipart=True)
+    assert saved.status_code == 201, saved.text
+    marta_token = invited_client(engagement, marta, MARTA)  # invited after the answer was recorded
+    jo_token = invited_client(engagement, jo, "jo@client.test")
+
+    def thread(token: str) -> list[dict[str, Any]]:
+        return req("GET", f"{base}/thread", token).json()["replies"]
+
+    [own] = thread(marta_token)
+    assert [f["name"] for f in own["files"]] == ["by-mail.pdf"] and thread(jo_token) == []
+    assert (counts(engagement, marta_token), counts(engagement, jo_token)) == ((1, 1), (0, 0))
+    at = f"{base}/replies/{own['id']}/files/{own['files'][0]['id']}/download"
+    assert req("GET", at, marta_token).status_code == 200 and req("GET", at, jo_token).status_code == 404
+    # no record of the sender's address (an answer recorded before this was kept): it stays hidden
+    rows("UPDATE audit_logs SET metadata = metadata - 'contact_email_sha256' WHERE event_type = 'request_reply_added'")
+    assert thread(marta_token) == [] and req("GET", at, marta_token).status_code == 404

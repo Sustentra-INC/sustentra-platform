@@ -22,6 +22,7 @@ Audit events carry ids and counts only: ``client_invited``, ``client_access_revo
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections.abc import Mapping, Sequence
@@ -283,7 +284,7 @@ async def revoke(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
     return True
 
 
-def _emails_by_contact(settings: Mapping[str, Any] | None, engagement_id: Any) -> dict[str, str]:
+def contact_emails(settings: Mapping[str, Any] | None, engagement_id: Any) -> dict[str, str]:
     shown = present_settings(dict(settings) if isinstance(settings, Mapping) else None, engagement_id) or {}
     return {c["id"]: str(c.get("email") or "").strip().lower() for c in shown.get("clientContacts") or []
             if isinstance(c, dict) and isinstance(c.get("id"), str)}
@@ -295,8 +296,8 @@ async def revoke_changed_contacts(db: AsyncSession, engagement: Mapping[str, Any
     """The Setup save hook: a contact that was removed, or whose email changed, loses its client access at once
     (and the client's sessions end if it was their last engagement). Returns the contact ids revoked."""
 
-    old = _emails_by_contact(before, engagement["id"])
-    new = _emails_by_contact(after, engagement["id"])
+    old = contact_emails(before, engagement["id"])
+    new = contact_emails(after, engagement["id"])
     revoked: list[str] = []
     for contact_id, email in old.items():
         if contact_id not in new:
@@ -427,7 +428,8 @@ def _sent_at(ask: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None) -> dict[str, Any]:
+def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None,
+                  counts: tuple[int, int]) -> dict[str, Any]:
     source = rts.source_of(ask)
     act = activity or rs.NO_ACTIVITY
     number = ask.get("requestNumber")
@@ -441,12 +443,13 @@ def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None) -> dict[
         "createdAt": ask.get("raisedAt"),
         "sentAt": _sent_at(ask),
         "lastActivityAt": rs.last_activity_at(ask, act),
-        "replyCount": act.reply_count,
-        "fileCount": act.file_count,
+        "replyCount": counts[0],
+        "fileCount": counts[1],
     }
 
 
-async def requests_of(db: AsyncSession, engagement: Mapping[str, Any]) -> list[dict[str, Any]]:
+async def requests_of(db: AsyncSession, engagement: Mapping[str, Any],
+                      user: CurrentUser) -> list[dict[str, Any]]:
     """The requests that were sent (a ``not_yet_sent`` draft, and anything in a state this version does not know,
     is not here), grouped by category: ``[{key, label, requests: [...]}]``, groups by name, requests by when
     they were raised."""
@@ -456,11 +459,13 @@ async def requests_of(db: AsyncSession, engagement: Mapping[str, Any]) -> list[d
             and isinstance(i["payload"].get("id"), str)]
     activity = await replies.activity(db, engagement["id"], [str(a["id"]) for a in sent])
     labels = _category_labels(engagement.get("settings"))
+    counts = await visible_counts(db, engagement, user, await recorded_from(db, engagement, user.email))
     groups: dict[str, dict[str, Any]] = {}
     for ask in sent:
         key, label = _category_of(ask, labels)
         group = groups.setdefault(key, {"key": key, "label": label, "requests": []})
-        group["requests"].append(_request_view(ask, activity.get(str(ask["id"]))))
+        group["requests"].append(
+            _request_view(ask, activity.get(str(ask["id"])), counts.get(str(ask["id"]), (0, 0))))
     for group in groups.values():
         group["requests"].sort(key=lambda r: (str(r["createdAt"] or ""), str(r["id"])))
     return sorted(groups.values(), key=lambda g: (g["key"] == "other", g["label"].casefold(), g["key"]))
@@ -469,7 +474,70 @@ async def requests_of(db: AsyncSession, engagement: Mapping[str, Any]) -> list[d
 UPLOAD_LINE = "Uploaded by client: "  # the thread line of an upload on an Inquiry line: it is the file names
 
 
-def portal_reply(reply: Mapping[str, Any], me: uuid.UUID) -> dict[str, Any] | None:
+def _theirs_alone(body: Any, files: Any) -> bool:
+    """Another contact's line that is nothing but their files: an upload line, or a reply with no words."""
+
+    return str(body).startswith(UPLOAD_LINE) or bool(files and not body)
+
+
+def email_mark(email: str) -> str:
+    """What is kept of the address an emailed answer was recorded from: enough to know it again, not to read it."""
+
+    return hashlib.sha256(email.strip().lower().encode()).hexdigest()
+
+
+async def recorded_from(db: AsyncSession, engagement: Mapping[str, Any], email: str) -> frozenset[str]:
+    """The replies a team member recorded as emailed from this address. One recorded before the address was kept is
+    not here: nobody can say for sure whose it is."""
+
+    if not email:
+        return frozenset()
+    found = await db.execute(text(
+        "SELECT metadata->>'reply_id' FROM audit_logs WHERE org_id = :o AND target_type = 'engagement' "
+        "AND target_id = :e AND event_type = 'request_reply_added' AND metadata->>'contact_email_sha256' = :m"),
+        {"o": engagement["org_id"], "e": str(engagement["id"]), "m": email_mark(email)})
+    return frozenset(found.scalars())
+
+
+async def for_the_contact(db: AsyncSession, engagement: Mapping[str, Any], found: Sequence[dict[str, Any]],
+                          contact_ids: Sequence[str]) -> list[dict[str, Any]]:
+    """A thread as a message to these contacts may be written from it: of the client's replies only those of the one
+    contact it goes to, and none where it goes to more than one or to nobody named."""
+
+    authors: set[str] = set()
+    by_email: frozenset[str] = frozenset()
+    if len(contact_ids) == 1:
+        rows = await db.execute(text(
+            "SELECT user_id FROM engagement_members WHERE engagement_id = :e AND contact_id = :c "
+            "AND access = 'client' AND removed_at IS NULL"), {"e": engagement["id"], "c": contact_ids[0]})
+        authors = {str(u) for u in rows.scalars()}
+        by_email = await recorded_from(
+            db, engagement, contact_emails(engagement.get("settings"), engagement["id"]).get(contact_ids[0], ""))
+    return [r for r in found
+            if r["authorKind"] != rs.CLIENT or str(r["authorUserId"]) in authors or r["id"] in by_email]
+
+
+async def visible_counts(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                         by_email: frozenset[str]) -> dict[str, tuple[int, int]]:
+    """(replies, files) of each request as this client sees its thread."""
+
+    rows = await db.execute(text(
+        "SELECT r.id::text AS id, r.ask_id, r.author_kind, r.author_user_id, r.body, "
+        "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id) AS files "
+        "FROM request_replies r WHERE r.engagement_id = :e AND r.deleted_at IS NULL AND r.author_kind <> :system "
+        "AND NOT r.opening"), {"e": engagement["id"], "system": replies.SYSTEM})
+    counts: dict[str, tuple[int, int]] = {}
+    for row in rows.mappings():
+        theirs = row["author_kind"] == rs.CLIENT and row["author_user_id"] != user.id and row["id"] not in by_email
+        if theirs and _theirs_alone(row["body"], row["files"]):
+            continue
+        said, files = counts.get(row["ask_id"], (0, 0))
+        counts[row["ask_id"]] = (said + 1, files + (0 if theirs else int(row["files"])))
+    return counts
+
+
+def portal_reply(reply: Mapping[str, Any], me: uuid.UUID,
+                 by_email: frozenset[str] = frozenset()) -> dict[str, Any] | None:
     """One reply as a client sees it, or None when they do not (a deleted reply). Team and client replies show who
     wrote them by name; any other kind of line (a system line) shows only that the audit team saved something."""
 
@@ -481,8 +549,9 @@ def portal_reply(reply: Mapping[str, Any], me: uuid.UUID) -> dict[str, Any] | No
                 "createdAt": reply["createdAt"], "files": []}
     mine = str(reply.get("authorUserId")) == str(me)
     files = reply["files"]
-    if kind == rs.CLIENT and not mine:  # another contact's file names and files are theirs (open question)
-        if str(reply["body"]).startswith(UPLOAD_LINE) or (files and not reply["body"]):
+    # another contact's file names and files are theirs (open question)
+    if kind == rs.CLIENT and not mine and reply["id"] not in by_email:
+        if _theirs_alone(reply["body"], files):
             return None
         files = []
     return {"id": reply["id"], "kind": kind, "authorName": reply["authorName"], "mine": mine, "body": reply["body"],
@@ -497,6 +566,8 @@ async def own_or_team_file(db: AsyncSession, engagement: Mapping[str, Any], repl
     try:
         rid = uuid.UUID(reply_id)
     except ValueError:
+        return
+    if str(rid) in await recorded_from(db, engagement, user.email):
         return
     row = (await db.execute(
         text("SELECT author_kind, author_user_id FROM request_replies WHERE id = :r AND engagement_id = :e"),
@@ -516,8 +587,10 @@ async def thread_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str
     if not client_visible(ask):
         raise PortalError(404, "request_not_found")
     activity = (await replies.activity(db, engagement["id"], [ask_id])).get(ask_id)
-    view = _request_view(ask, activity)
-    visible = [r for r in (portal_reply(x, user.id) for x in found) if r is not None]
+    by_email = await recorded_from(db, engagement, user.email)
+    counts = await visible_counts(db, engagement, user, by_email)
+    view = _request_view(ask, activity, counts.get(ask_id, (0, 0)))
+    visible = [r for r in (portal_reply(x, user.id, by_email) for x in found) if r is not None]
     return {"request": view, "replies": visible}
 
 

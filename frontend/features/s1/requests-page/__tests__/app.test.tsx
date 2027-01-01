@@ -134,6 +134,23 @@ describe("the Requests page inside the app", () => {
     expect(screen.getByRole("tab", { name: /^Track/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("says an Inquiry line's save still on its way may not have been saved", async () => {
+    let answer = () => {};
+    server.hold = new Promise((resolve) => (answer = resolve));
+    start();
+    fireEvent.click(await screen.findByRole("tab", { name: /^Track/ }, SOON));
+    await waitFor(() => expect(document.querySelector('[data-line="a"]')).not.toBeNull(), SOON);
+    fireEvent.click(document.querySelector('[data-line="a"]')!);
+    const due = screen.getByLabelText("Due");
+    fireEvent.change(due, { target: { value: "2031-02-01" } });
+    fireEvent.blur(due);
+    server.ended = true;
+    nav(/^Dashboard/);
+    expect(await screen.findByText("Your last change may not have been saved.", {}, SOON)).toBeInTheDocument();
+    answer(); // the count of writes on their way outlives this test
+    await new Promise((r) => setTimeout(r, 50));
+  });
+
   it("says text was not saved when the session ends over an unsent reply", async () => {
     await typeReply();
     server.ended = true;

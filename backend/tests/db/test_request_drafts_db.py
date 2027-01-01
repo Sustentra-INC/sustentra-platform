@@ -34,11 +34,14 @@ from backend.tests.db.test_inquiry_db import add, make, url
 from backend.tests.db.test_inquiry_portal_db import (  # noqa: F401 - `stores` is an autouse fixture
     MARTA,
     due_now,
+    raised,
     sent_line,
     stores,
     sync,
+    two_contacts,
     upload,
 )
+from backend.tests.db.test_request_replies import pdf_file
 
 
 class StandIn:
@@ -181,3 +184,25 @@ def test_the_activity_words_of_inquiry_and_requests_once_each_and_the_workbook()
     header, row = [[c.value for c in r] for r in list(book["Requests"].iter_rows())[:2]]
     assert dict(zip(header, row, strict=True))["Conclusion"] == "Evidence not obtained"
     assert dict(zip(header, row, strict=True))["Reason"] == "SECRET-REASON"
+
+
+@pytest.mark.parametrize("tagged", [["Marta Ibarra"], ["Marta Ibarra", "Jo Hale"]])
+def test_a_message_is_drafted_only_from_what_its_own_contact_may_see(ai: StandIn, tagged: list[str]) -> None:
+    engagement, marta, jo, *_ = two_contacts()
+    tokens = {"Marta Ibarra": invited_client(engagement, marta, MARTA),
+              "Jo Hale": invited_client(engagement, jo, "jo@client.test")}
+    people = {"Marta Ibarra": marta, "Jo Hale": jo}
+    base = raised(engagement, [people[n] for n in tagged])
+    for name, word in (("Marta Ibarra", "marta"), ("Jo Hale", "jo")):
+        sent = req("POST", f"{base}/replies", tokens[name], data={"body": f"words of {word}"},
+                   files=[pdf_file(f"file-of-{word}.pdf")], multipart=True)
+        assert sent.status_code == 201, sent.text
+    ai.text = "Please send the August figures."
+    for kind, body in (("chaser", {}), ("improve", {"text": "send august figures"})):
+        assert draft(engagement, kind=kind, **body).status_code == 200
+        given = json.dumps(ai.calls[-1]["content"])
+        assert "words of jo" not in given and "file-of-jo" not in given, kind
+        alone = len(tagged) == 1
+        assert ("words of marta" in given, "file-of-marta.pdf" in given) == (alone, alone), kind
+    assert draft(engagement, kind="reason").status_code == 200  # stays in the audit file: the whole thread
+    assert "words of jo" in json.dumps(ai.calls[-1]["content"])

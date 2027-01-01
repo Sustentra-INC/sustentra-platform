@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { listAuditLog, type AuditEvent } from "./orgApi";
 import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
+import { SHOW_NEW_REQUESTS } from "../s1/constants/features";
 
 /** Event names as the backend writes them (audit_logs.event_type). */
 const EVENT_LABELS: Record<string, string> = {
@@ -131,9 +132,14 @@ const EVENT_LABELS: Record<string, string> = {
   ai_read_resumed_completed: "AI read resumed and finished",
 };
 
-const EVENT_TYPES = [
+/** Events only the new Requests page makes: not offered to filter by while that page is off. */
+const NEW_REQUESTS_EVENT = /^inquiry_(list|document|draft)_|^request_(message|conclusion)_drafted$/;
+
+const eventTypes = () => [
   { value: "", label: "All events" },
-  ...Object.entries(EVENT_LABELS).map(([value, label]) => ({ value, label })),
+  ...Object.entries(EVENT_LABELS)
+    .filter(([value]) => SHOW_NEW_REQUESTS || !NEW_REQUESTS_EVENT.test(value))
+    .map(([value, label]) => ({ value, label })),
 ];
 
 /** The event's name; one this list does not know yet shows as words, never as an empty cell. */
@@ -219,7 +225,7 @@ export function AuditLog({ orgId }: { orgId: string }) {
       </div>
 
       <div className={styles.toolbar}>
-        <Dropdown value={type} onChange={setType} ariaLabel="Filter by event type" options={EVENT_TYPES} />
+        <Dropdown value={type} onChange={setType} ariaLabel="Filter by event type" options={eventTypes()} />
       </div>
 
       {error ? (

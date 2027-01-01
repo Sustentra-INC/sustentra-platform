@@ -86,7 +86,7 @@ async def list_requests(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     engagement = await _engagement(db, engagement_id, user)
-    return {"engagementId": str(engagement["id"]), "groups": await portal.requests_of(db, engagement)}
+    return {"engagementId": str(engagement["id"]), "groups": await portal.requests_of(db, engagement, user)}
 
 
 @router.get("/engagements/{engagement_id}/requests/{ask_id}/thread", response_model=dict[str, Any])

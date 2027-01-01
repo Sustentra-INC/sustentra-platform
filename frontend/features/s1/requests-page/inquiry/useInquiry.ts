@@ -157,7 +157,7 @@ export function useInquiry(
       }
       if (!allowed.length) return false;
       const body = Object.fromEntries(allowed) as Change;
-      const task = server.editLine(engagementId, id, { ...body, version: line.version }).then(
+      const task = tracked(`inquiry:edit:${id}`, server.editLine(engagementId, id, { ...body, version: line.version })).then(
         (answer) => {
           forget(id, body);
           problem(id, null);

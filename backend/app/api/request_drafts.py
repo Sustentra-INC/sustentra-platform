@@ -28,6 +28,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.config import get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.services import ai_usage
+from backend.app.services import client_portal_service as portal
 from backend.app.services import request_drafts as drafts
 from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_reply_service as replies
@@ -85,7 +86,10 @@ async def draft_text(
     if body.kind == drafts.IMPROVE and not text:
         raise HTTPException(status_code=422, detail="text_required")
     names = notifications.contact_names(engagement)
-    found = drafts.conversation(ask, thread, [names[c] for c in notifications.contacts_of(ask) if c in names])
+    tagged = [c for c in notifications.contacts_of(ask) if c in names]
+    if body.kind != drafts.REASON:  # words for the client: nothing of another contact's may end up in them
+        thread = await portal.for_the_contact(db, engagement, thread, tagged)
+    found = drafts.conversation(ask, thread, [names[c] for c in tagged])
     settings = get_settings()
     if not settings.ai_suggestions_enabled:
         raise HTTPException(status_code=503, detail="ai_off")

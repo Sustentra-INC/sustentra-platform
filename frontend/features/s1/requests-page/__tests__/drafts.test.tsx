@@ -1,9 +1,10 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { engagementConfig } from "../../fixtures/engagementConfig";
+import type { Ask } from "../../types/requests";
 import type { ListItem } from "../api";
 import { useRequestsPageState } from "../pageState";
 import { RequestsPage } from "../RequestsPage";
@@ -22,12 +23,14 @@ const CHASER = "Just following up on August.";
 const REASON = "The client sent nothing for August.";
 
 let available: boolean;
+let item: ListItem;
 let drafted: (body: { kind: string; text?: string }) => Response | Promise<Response>;
 let calls: { method: string; path: string; body: Record<string, unknown> }[];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 beforeEach(() => {
   available = true;
+  item = ITEM;
   calls = [];
   drafted = (body) => json({ text: body.kind === "chaser" ? CHASER : body.kind === "reason" ? REASON : "Please send the August bill." });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -36,7 +39,8 @@ beforeEach(() => {
     calls.push({ method: init.method ?? "GET", path, body });
     if (path.endsWith("/request-drafts")) return json({ available });
     if (path.endsWith("/draft")) return drafted(body as { kind: string });
-    if (path.endsWith("/requests/list")) return json({ items: [ITEM], counts: { review: 1, awaiting: 0, closed: 0 } });
+    if (path.endsWith("/requests/send")) return json({ requestNumber: 1, emails_queued: 0, email_results: [], warning: null });
+    if (path.endsWith("/requests/list")) return json({ items: [item], counts: { review: 1, awaiting: 0, closed: 0 } });
     if (path.endsWith("/thread")) return json({ ask: {}, replies: [] });
     if (path.endsWith("/inquiry")) return json({ notDone: 0, build: { documents: 0, contacts: 0, lines: [] }, track: { groups: [], toCome: 0, inRequests: 0, toCheck: 0 } });
     return json({});
@@ -52,7 +56,11 @@ function Host({ canEdit }: { canEdit: boolean }) {
   return (
     <RequestsPage
       engagement={engagementConfig}
-      asks={[]}
+      asks={[{
+        id: "ASK-1", type: "missing_document", whatIsNeeded: ITEM.text!, state: "not_yet_sent", history: [], lineNumber: 1, requestNumber: 1,
+        source: { origin: "requests_tab", itemLabel: "August gap", facilityName: null, period: null },
+        raisedByName: "Dana", raisedByLogin: "dana@example.test", raisedAt: "2031-01-01T09:00:00.000Z",
+      } as Ask]}
       store={{ saveAsk: vi.fn(), editAsk: vi.fn(), withdrawAsk: vi.fn(), reopenAsk: vi.fn() }}
       onChanged={() => {}}
       page={page}
@@ -133,6 +141,28 @@ describe("drafts by Sustentra's AI", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Improve draft" }));
     expect(await screen.findByText("Sustentra's AI couldn't answer just now. Try again.")).toBeInTheDocument();
     expect(box()).toHaveValue("send aug");
+  });
+
+  it("drops an answer that comes after the unsent draft was sent", async () => {
+    item = { ...ITEM, status: "draft", state: "not_yet_sent", followUpDue: false, sentAt: null };
+    let answer: (r: Response) => void = () => {};
+    drafted = () => new Promise((done) => (answer = done));
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: "Improve draft" }));
+    await waitFor(() => expect(drafts()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const window_ = await screen.findByRole("dialog");
+    item = { ...ITEM, lastActivityAt: "2031-01-09T10:00:00.000Z", followUpDue: false };
+    fireEvent.click(window_.querySelector<HTMLButtonElement>(".s1-button--pri")!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(box()).toBeInTheDocument());
+    answer(json({ text: "A late answer." }));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(box()).toHaveValue("");
+    expect(screen.queryByRole("textbox", { name: "What is needed" })).toBeNull();
+    // Nothing of it was kept: words typed now are not said to be improved.
+    fireEvent.change(box(), { target: { value: "Any news?" } });
+    expect(screen.queryByText("Improved by Sustentra's AI. Check it, then send.")).toBeNull();
   });
 
   it("drafts Why? once a result is picked, and says so when closing with it", async () => {

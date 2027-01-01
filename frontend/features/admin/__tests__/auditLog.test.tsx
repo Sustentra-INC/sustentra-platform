@@ -1,10 +1,18 @@
 /* @vitest-environment jsdom */
-import { choose } from "../../s1/tests/dropdown";
+import { choose, optionsOf } from "../../s1/tests/dropdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { AuditLog } from "../AuditLog";
+
+const flags = { newRequests: false };
+vi.mock("../../s1/constants/features", async (actual) => ({
+  ...(await actual<object>()),
+  get SHOW_NEW_REQUESTS() {
+    return flags.newRequests;
+  },
+}));
 
 const fetchMock = vi.fn();
 
@@ -34,6 +42,20 @@ describe("AuditLog (COMP-002 contract)", () => {
     fetchMock.mockResolvedValue(page([EVENT], null));
     render(<AuditLog orgId="o1" />);
     expect(screen.getByRole("heading", { name: "Audit log" }).parentElement?.textContent).toBe("Audit log");
+  });
+
+  it("offers the new Requests page's events in the filter only once that page is on", () => {
+    fetchMock.mockImplementation(async () => page([EVENT], null));
+    const offered = () => {
+      const view = render(<AuditLog orgId="o1" />);
+      const names = optionsOf(screen.getByRole("button", { name: /Filter by event type/ })).map((o) => o.label);
+      view.unmount();
+      return names.filter((n) => /^Inquiry:|^List suggested$|drafted$/.test(n));
+    };
+    expect(offered()).toEqual([]);
+    flags.newRequests = true;
+    expect(offered()).toHaveLength(10);
+    flags.newRequests = false;
   });
 
   it("shows labelled events and loads the next page with the cursor", async () => {

@@ -9,7 +9,9 @@ Two parts:
 
 All errors are `{"detail": "<code>"}`. All writes need the same-origin rule and cookie described in the [README](README.md#base-url-and-authentication).
 
-An answer a contact sent by email and a team member recorded ([requests.md](requests.md#email-as-the-fallback-for-a-contact-without-portal-access)) shows in the thread with `kind: "client"`, `mine: false` and an `authorName` that says who recorded it.
+An answer a contact sent by email and a team member recorded ([requests.md](requests.md#email-as-the-fallback-for-a-contact-without-portal-access)) shows in the thread with `kind: "client"`, `mine: false` and an `authorName` that says who recorded it. Its files are shown only to the client whose address it was recorded from (kept as a hash on the audit event); answers recorded before that was kept show no files to any client.
+
+`replyCount` and `fileCount` count only what the caller sees in the thread: another contact's upload lines, files-only replies and files are not counted.
 
 ## The client role
 

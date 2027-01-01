@@ -61,7 +61,8 @@ def day_words(value: Any) -> str | None:
 def conversation(ask: Mapping[str, Any], replies: Sequence[Mapping[str, Any]], names: Iterable[str]) -> dict[str, Any]:
     """The request and its thread as the AI is given them. ``names``: the client contacts it is addressed to."""
 
-    source = ask.get("source") if isinstance(ask.get("source"), Mapping) else {}
+    source: Mapping[str, Any] = ask.get("source") or {}
+    source = source if isinstance(source, Mapping) else {}
     messages = [{
         "from": "client" if r.get("authorKind") == "client" else "audit team",
         "name": r.get("authorName"),

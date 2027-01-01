@@ -612,6 +612,7 @@ address or result that is not in the conversation: show no draft); 409 `request_
 
 Each call is in the usage ledger (feature `request_draft`) against the monthly limit. An answered draft writes one
 activity row by Sustentra's AI (`request_message_drafted`, `request_conclusion_drafted`), with the request's id only.
+- **What the AI is given.** For `improve` and `chaser`, the client's replies and their file names are only those of the one contact the request is tagged to; with none or several tagged, no client reply is given. `reason` stays in the audit file and gets the whole thread.
 
 ## Workbook
 

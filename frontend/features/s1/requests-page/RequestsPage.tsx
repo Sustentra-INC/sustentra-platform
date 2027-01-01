@@ -257,16 +257,24 @@ export function RequestsPage(props: RequestsPageProps) {
       ? act(askId, "save", "problem", () => store.editAsk(askId, draftOf(askId).need!), { need: undefined, ai: undefined }, problemText)
       : Promise.resolve(true);
 
+  const itemsRef = useRef(list?.items ?? []);
+  useEffect(() => {
+    itemsRef.current = list?.items ?? [];
+  });
+
   /** "Improve draft": the answer takes the place of the words it was asked about, and only while they are unchanged. */
   function improve(askId: string, sent: string) {
     const isDraft = list?.items.find((i) => i.id === askId)?.status === "draft";
-    const saved = list?.items.find((i) => i.id === askId)?.text ?? "";
     patch(askId, { improving: true, problem: null });
     const land = (next: (d: Draft) => Draft) =>
       update((p) => ({ ...p, drafts: { ...p.drafts, [askId]: { ...p.drafts[askId], ...next(p.drafts[askId] ?? {}), improving: false } } }));
     aiDrafts.improve(askId, sent).then(
       (text) =>
         land((d) => {
+          const item = itemsRef.current.find((i) => i.id === askId);
+          // Sent while it was being improved (here, or by someone else): these words are for a request that is gone.
+          if (isDraft && (!d.improving || item?.status !== "draft")) return {};
+          const saved = item?.text ?? "";
           const now = isDraft ? (d.need ?? saved) : (d.text ?? "");
           if (now !== sent) return {};
           if (isDraft && text.length > 2000) return { problem: T.aiFailed };
@@ -317,7 +325,7 @@ export function RequestsPage(props: RequestsPageProps) {
     setWarning(sendWarning(outcome));
     for (const id of ids) {
       const own = reminderOf(id);
-      patch(id, { need: undefined, reminder: undefined, ai: undefined });
+      patch(id, { need: undefined, reminder: undefined, ai: undefined, improving: false });
       if (own !== days) await server.setReminder(engagementId, id, own).catch((error: unknown) => patch(id, { problem: said(error) }));
     }
     changed();

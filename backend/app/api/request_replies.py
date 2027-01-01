@@ -40,6 +40,7 @@ from backend.app.services.document_content_service import (
     document_content,
     document_content_at,
 )
+from backend.app.services import client_portal_service as portal
 from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service as rs
@@ -282,6 +283,9 @@ async def create_reply(
         extra: dict[str, Any] = {}
         if recorded:  # the audit trail says a team member recorded it, and for which contact (ids only)
             extra = {"recorded_by_team": True, "via": replies.EMAIL, "contact_id": received_by_email_from}
+            address = portal.contact_emails(engagement.get("settings"), engagement["id"]).get(received_by_email_from or "")
+            if address:
+                extra["contact_email_sha256"] = portal.email_mark(address)
         elif outbox is not None and author.kind == rs.TEAM:
             outbox.fallback = await notifications.plan_fallback(db, engagement, ask, text_body, follow_up=False)
             if outbox.fallback.emails:
