@@ -96,3 +96,9 @@ def test_a_second_table_of_the_same_fuel_that_adds_up_to_more_holds_what_was_rea
 def test_a_second_table_that_is_no_further_use_is_left_alone(tmp_path: Path, second: list[list[Any]]) -> None:
     outcome = _read(tmp_path, LOG + second, stationary)
     assert outcome.halt_reason is None and _gallons(outcome) == [100, 100]
+
+
+def test_a_heating_oil_table_under_a_diesel_one_is_said(tmp_path: Path) -> None:
+    outcome = _read(tmp_path, [["Diesel fuel"], ["Vehicle", "Gallons"], ["TRK-1", 100], ["TRK-2", 100], [],
+                               ["Heating oil"], ["Unit", "Gallons"], ["B-1", 40]])
+    _is_held(outcome)

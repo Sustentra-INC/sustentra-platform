@@ -2778,7 +2778,10 @@ class StationaryCombustionExtractor:
                 # never for the read table's own header repeated
                 if self._not_usage(around) or [_norm(c.text) for c in header.cells] in read_headers:
                     continue
-                if not self._adds_up_to_something_else(header, column, under, records):
+                # heating oil beside diesel is further use whatever it adds up to: said, never a silently low total
+                read_text = [r.quantity_header or "" for r in records] + [r.fuel.raw for r in records if r.fuel]
+                beside = ("heating oil" in around) != any("heating oil" in _norm(text) for text in read_text)
+                if not beside and not self._adds_up_to_something_else(header, column, under, records):
                     continue
             found: list[str] = []
             for row in under:
