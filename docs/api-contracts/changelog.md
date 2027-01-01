@@ -10,6 +10,10 @@ No migration. No figure moves. No email. Old requests are not rewritten and the 
 - `reopen` moves a conclusion onto its history event.
 - `source.origin: "inquiry"` is accepted; request ids starting `ASK-INQ-` are refused from a browser.
 
+## Inquiry: the documents asked for once and tracked, server only (31 Dec 2026)
+
+Migration `0066_inquiry_lines` (adds one table). New routes under `/engagements/{id}/inquiry`: see [inquiry.md](inquiry.md). No screen uses them yet, the client portal returns none of it, **no email leaves**, and no figure moves.
+
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 
 No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.
