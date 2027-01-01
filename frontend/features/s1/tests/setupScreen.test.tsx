@@ -306,3 +306,18 @@ describe("Engagement team columns (PRO-125: Name, Initial, Title)", () => {
     expect(within(card(/^Engagement team/)).getByRole("textbox", { name: "Login" })).toHaveValue("ada@acme.test");
   });
 });
+
+describe("Engagement setup: a teammate picked from the list (22b)", () => {
+  it("has locked initials, and one typed in by hand does not", () => {
+    setup({
+      ...engagementConfig,
+      engagementTeam: [
+        { name: "Dana Reyes", login: "dana@verifier.test", userId: "u-1", initials: "DR" },
+        { name: "Sam Cole", login: "scole", initials: "SC" },
+      ],
+    });
+    const [picked, typed] = within(card(/^Engagement team/)).getAllByRole("textbox", { name: "Initial" });
+    expect(picked).toHaveAttribute("readonly");
+    expect(typed).not.toHaveAttribute("readonly");
+  });
+});

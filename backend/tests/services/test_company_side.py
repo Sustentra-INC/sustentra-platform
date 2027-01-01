@@ -185,7 +185,7 @@ def test_the_workpaper_lists_each_lines_company_figure_and_where_it_came_from() 
     rows = workpaper_export_service._company_rows(result)  # noqa: SLF001
     by_source = {r[-2]: r for r in rows}
     assert by_source["Company workbook (confirmed)"][2] == pytest.approx(1234.5)
-    assert by_source["Typed in Setup"][2] == 5.0
+    assert by_source["Typed on Verification"][2] == 5.0
     assert workpaper_export_service._company_rows(_run([])) == []  # noqa: SLF001 - no sheet for none
 
 
