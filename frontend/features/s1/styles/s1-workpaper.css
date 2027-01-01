@@ -1,3 +1,54 @@
+/* Status marks (constants/statusWords.ts): one shape per colour. The box keeps every shape centred on one width. */
+.s1-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--sp-3-5); height: var(--sp-3-5); }
+.s1-mark__shape { width: var(--sp-2-5); height: var(--sp-2-5); box-sizing: border-box; print-color-adjust: exact; forced-color-adjust: none; }
+.s1-mark__shape--blocked { background: var(--dot-danger); }
+.s1-mark__shape--pending { width: var(--sp-2); height: var(--sp-2); background: var(--dot-warning); transform: rotate(45deg); }
+.s1-mark__shape--active { width: var(--sp-3); height: var(--sp-3); border: var(--sp-half) solid var(--accent); border-radius: 50%; }
+.s1-mark__shape--done { border-radius: 50%; background: var(--dot-success); }
+.s1-mark__shape--idle { height: var(--sp-half); background: var(--dot-neutral); }
+/* Who did it: initials on indigo (team) or blue (client). */
+.s1-whomark--team { background: var(--accent-solid); color: var(--sf-card); }
+.s1-whomark--client { background: var(--who-client-bg); color: var(--sf-card); }
+.s1-whomark__logo { width: var(--sp-5); height: var(--sp-5); object-fit: contain; }
+
+/* The Glossary of the design sheet: title and search, then one card per section. */
+.s1-gl { position: relative; display: flex; flex-direction: column; gap: var(--sp-4); }
+.s1-gl__head.s1-ws-header { margin: 0; padding: 0 var(--sp-1); align-items: flex-end; }
+.s1-gl__titles { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.s1-gl__standard { margin: 0; font-size: var(--text-base); color: var(--ink-3); }
+.s1-search.s1-gl__search { width: var(--glossary-card-min); max-width: 100%; box-sizing: border-box; background: var(--sf-card); box-shadow: inset 0 0 0 var(--hairline-width) var(--line-strong); }
+.s1-gl__empty { margin: 0; padding: 0 var(--sp-1); font-size: var(--text-md); color: var(--ink-2); }
+.s1-gl__empty:empty { position: absolute; }
+.s1-gl__card { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4-5); border-radius: var(--r-lg); background: var(--sf-card); box-shadow: var(--shadow-card-soft); }
+.s1-gl__card h2 { margin: 0; font-size: var(--text-title); font-weight: var(--weight-bold); letter-spacing: var(--tracking-tight); color: var(--ink); }
+.s1-gl__card h3 { margin: 0; padding-bottom: var(--sp-2); border-bottom: var(--hairline-width) solid var(--line); font-size: var(--text-md); font-weight: var(--weight-bold); color: var(--ink); }
+.s1-gl__lead { margin: calc(-1 * var(--sp-2)) 0 0; font-size: var(--text-base); color: var(--ink-3); }
+.s1-gl__list { display: flex; flex-direction: column; gap: var(--sp-3); margin: 0; padding: 0; list-style: none; }
+.s1-gl__list--key { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-4); }
+.s1-gl__list--columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--glossary-card-min)), 1fr)); gap: var(--sp-4) var(--sp-5); }
+.s1-gl__groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--glossary-card-min)), 1fr)); gap: var(--sp-5); }
+.s1-gl__group { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.s1-gl__entry { display: flex; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
+/* The mark sits on the word's line: one line high. */
+.s1-gl__slot { display: flex; flex: none; align-items: center; justify-content: center; width: var(--sp-3-5); height: calc(var(--text-md) * var(--leading-tight)); }
+.s1-gl__list--who .s1-gl__slot { width: var(--avatar-sm); height: var(--avatar-sm); }
+.s1-gl__text { display: flex; flex-direction: column; gap: var(--sp-half); min-width: 0; }
+.s1-gl__word { font-size: var(--text-md); font-weight: var(--weight-strong); line-height: var(--leading-tight); color: var(--ink); }
+.s1-gl__means { font-size: var(--text-base); line-height: var(--leading-prose); color: var(--ink-2); text-wrap: pretty; }
+.s1-gl__prints { font-size: var(--text-sm); line-height: var(--leading-prose); color: var(--ink-3); }
+.s1-gl__list--who .s1-gl__word { line-height: var(--avatar-sm); }
+/* The grid outranks the app's table rules: a status word is never broken. */
+.s1-table.s1-gl__grid { width: 100%; min-width: 0; table-layout: fixed; }
+.s1-table.s1-gl__grid th, .s1-table.s1-gl__grid td { height: auto; padding: var(--sp-2-5) var(--sp-1-5); vertical-align: top; font-size: var(--text-base); line-height: var(--leading-prose); overflow-wrap: normal; word-break: normal; }
+.s1-table.s1-gl__grid thead th, .s1-table.s1-gl__grid thead td { position: static; padding-block: var(--sp-2); vertical-align: middle; font-size: var(--text-xs); background: var(--sf-sunken); border-bottom: var(--hairline-width) solid var(--line); }
+.s1-table.s1-gl__grid tbody th { position: static; background: none; text-transform: none; letter-spacing: normal; font-weight: var(--weight-strong); color: var(--ink); }
+.s1-gl__thingcol { width: 12%; }
+.s1-gl__showscol { width: 19%; }
+.s1-gl__grid td.s1-gl__shows { color: var(--ink-2); }
+.s1-gl__status { display: flex; align-items: center; gap: var(--sp-1-5); color: var(--ink); }
+.s1-gl__rules { display: flex; flex-direction: column; gap: var(--sp-1-5); margin: 0; padding: 0; list-style: none; font-size: var(--text-base); line-height: var(--leading-prose); color: var(--ink-2); }
+.s1-gl__rules strong { font-weight: var(--weight-strong); color: var(--ink); }
+
 .s1-app {
   /* Alias layer only: all values resolve to sustentra-tokens.css. */
   --surface-primary: var(--sf-card);
