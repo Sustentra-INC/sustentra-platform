@@ -3,6 +3,8 @@ Made-up figures."""
 
 from __future__ import annotations
 
+import pytest
+
 from backend.app.services import ai_first_extraction as ai
 from backend.app.services import document_record as rec
 from backend.app.services.ai_locator import DocumentLine
@@ -45,3 +47,24 @@ def test_the_cited_line_stays_when_in_doubt() -> None:
     assert _chosen(_line("H", "Used", 0.5, 0.30), CELL) is None
     assert _chosen(_line("H", "Therms used", 0.5, 0.10), _line("C", "31 416", 0.51, 0.12)) is None  # another table
     assert _chosen(CELL) is None
+
+
+@pytest.mark.parametrize("title", ["Therms", "Total therms", "Usage (therms)", "Billed Therms", "Therms consumption"])
+def test_a_unit_heading_with_a_word_for_use_is_taken(title: str) -> None:
+    assert _chosen(_line("H", title, 0.5, 0.30), CELL) is CELL
+
+
+@pytest.mark.parametrize("title", ["Therms YTD", "Year to date therms", "Therms per day", "Last month therms",
+                                   "Baseline therms", "Contract therms", "Estimated therms", "Therm factor"])
+def test_any_other_heading_keeps_the_cited_line(title: str) -> None:
+    assert _chosen(_line("H", title, 0.5, 0.30), CELL) is None
+
+
+def test_a_month_by_month_table_keeps_the_cited_line() -> None:
+    title = _line("T", "Usage history", 0.5, 0.10)
+    for gap in (0.015, 0.04):
+        months = [_line("M1", "Jan 2025", 0.1, 0.32), _line("M2", "Feb 2025", 0.1, 0.32 + gap)]
+        assert _chosen(title, HEADING, CELL, *months) is None
+    dates = [_line("D1", "01/31/2025", 0.1, 0.32), _line("D2", "02/28/2025", 0.1, 0.333)]
+    assert _chosen(HEADING, CELL, *dates) is None
+    assert _chosen(HEADING, CELL, _line("D", "03/01/2025 - 03/31/2025", 0.1, 0.32)) is CELL
