@@ -72,6 +72,7 @@ from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
+    type_of,
     ADDED_ROW,
     LEFT_OUT,
     REVIEWED,
@@ -173,6 +174,7 @@ class Loaded:
         self.canonical = str(self.latest.get("canonical_type_id") or "")
         self.reference = reference  # the records (``record_index``) that sit in Block 1 of a document split between places
         self.index = _first_outside(items, reference)
+        self.canonical = type_of(items, self.index, self.canonical)  # PRO-185: the shown record's own type
         self.all_items = items_with_added(items, decisions)  # the read's and the reviewers', every record
         self.record_items = [i for i in self.all_items if self.holds(i)]  # those of the document's first record
         self.shape = dt.ONE

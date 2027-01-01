@@ -40,6 +40,7 @@ from backend.app.services.review_decision_service import (
     with_hand_added_markers,
 )
 from backend.app.services.reviewed_evidence import (
+    type_of,
     DOCUMENT_TOTAL,
     added_candidates,
     added_record_numbers,
@@ -284,7 +285,8 @@ def review_field(
         latest = results[-1]
         item = next((i for i in latest.get("items") or [] if i.get("candidate_id") == candidate_id), candidate)
         value = reviewed_value if reviewed_value is not None else item.get("normalized_value")
-        if unreadable_value(str(latest.get("canonical_type_id") or ""), field_name, value,
+        of = type_of(latest.get("items") or [], item.get("record_index"), latest.get("canonical_type_id"))
+        if unreadable_value(of, field_name, value,
                             reviewed_unit or item.get("unit")):
             raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
 
