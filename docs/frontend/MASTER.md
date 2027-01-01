@@ -44,7 +44,7 @@ git-ignored) and its sources. Code references are to staging `fc5f4915`, except 
 
 | Screen (sidebar name, view) | Main files |
 |---|---|
-| Dashboard (`dashboard`) | `components/BackendDashboard.tsx`, `components/DashboardScreen.tsx`, `api/dashboard.ts` |
+| Dashboard (`dashboard`) | `components/BackendDashboard.tsx`, `components/DashboardScreen.tsx`, `utils/dashboardCounts.ts`, `api/dashboard.ts` |
 | Engagement setup (`setup`) | `components/SetupScreen.tsx`, `SetupVehicleGroups.tsx`, `TeamMemberPicker.tsx`, `DateRangePicker.tsx` |
 | Upload (dialog) | `components/UploadDialog.tsx`, `components/BatchProgress.tsx` |
 | Supporting documents (`evidence`) | `components/EvidenceWorkspace.tsx`, `components/EvidenceTree.tsx`, `adapters/evidenceAdapter.ts` |
@@ -68,7 +68,7 @@ git-ignored) and its sources. Code references are to staging `fc5f4915`, except 
 
 | Screen | What it does | Key features |
 |---|---|---|
-| Dashboard | Where the engagement stands, and what needs attention first | KEY_FEATURES, Dashboard |
+| Dashboard | The key figures of each step of the work | KEY_FEATURES, Dashboard |
 | Engagement setup | Reporting period, client, team, vehicle groups, in-scope data points | KEY_FEATURES, Engagement setup |
 | Upload | Adds documents; they are read automatically on staging | KEY_FEATURES, Supporting documents and Upload |
 | Supporting documents | The evidence tree by block, scope, category and line; the documents list; move, withdraw, set aside | KEY_FEATURES, Supporting documents and Upload |

@@ -171,9 +171,10 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Dashboard
 
-- "Values waiting for review" opens the first waiting value — `frontend/features/s1/tests/dashboardReviewLink.test.tsx` › "opens the review, not Evidence"
-- Counts: documents, blocked documents, requests, period — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts documents, blocked ones (failed status or failed run), requests across the three tabs, and the period"
-- "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts a halted document as blocked, whatever its status says, and not as readable"
+- Each section opens the page its figures come from — `frontend/features/s1/tests/dashboardReads.test.tsx` › "draws the sheet's sections from their reads, and each opens its page"
+- A figure that is loading or failed is never shown as 0 — `frontend/features/s1/tests/dashboardReads.test.tsx` › "says a section couldn't load, never 0, and recovers with Try again"
+- Requests by section and status, as the Requests page counts them — `frontend/features/s1/tests/dashboardAgreement.test.tsx` › "Requests: each row is the Requests page's own count, wherever a request is filed"
+- "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "draws the sheet's sections from their reads, and each opens its page"
 
 ## Activity log
 
