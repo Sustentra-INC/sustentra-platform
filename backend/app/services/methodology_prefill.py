@@ -755,6 +755,13 @@ _EXCLUDING = _NEGATIONS | {"exclude", "excludes", "excluded", "excluding", "omit
 _INCLUDING = frozenset({"include", "includes", "included", "including", "cover", "covers", "covered", "covering"})
 
 
+# Words for a bill that need not be a utility's ("each bill of lading", "monthly bills from the waste hauler"): they name
+# an option only in a quote that also names the energy billed for.
+_ANY_BILL = frozenset({"each bill", "monthly bills", "supplier bills"})
+_ENERGY_WORDS = re.compile(r"\b(?:utilit(?:y|ies)|electric(?:ity)?|power|[km]wh|therms?|mmbtu|[cm]cf|gas|steam|heat(?:ing)?|"
+                           r"cooling|chilled water)\b")
+
+
 def names_option(quote: str, terms: Sequence[str], negations: frozenset[str] | set[str] = _NEGATIONS,
                  resets: frozenset[str] = frozenset()) -> str:
     """How a quote names an option: ``yes`` (a term as a whole word or phrase, not negated), ``negated``
@@ -764,7 +771,9 @@ def names_option(quote: str, terms: Sequence[str], negations: frozenset[str] | s
     text = match_text(quote)
     negated = False
     for term in terms:
-        pattern = r"(?<![0-9a-z.])(?<!\d,)" + re.escape(norm(term)) + r"(?![0-9a-z])(?![.,]\d)"
+        if term in _ANY_BILL and not _ENERGY_WORDS.search(text):
+            continue
+        pattern = r"(?<![0-9a-z.])(?<!\d,)" + re.escape(norm(term)) + r"(?![0-9a-z])(?![.,]\d)(?! of lading)"
         for match in re.finditer(pattern, text):
             before = re.findall(r"[a-z0-9'-]+", text[:match.start()])[-5:]
             last = max((i for i, word in enumerate(before) if word in negations or word.endswith("n't")), default=-1)

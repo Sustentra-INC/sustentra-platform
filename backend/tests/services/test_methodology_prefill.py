@@ -695,6 +695,15 @@ def test_a_record_told_by_where_a_figure_is_taken_from_is_kept_with_its_own_quot
         assert mp.names_option(quote, mp._OPTION_TERMS["Fuel receipts or logs"]) == "no"
 
 
+def test_a_bill_that_is_not_a_utilitys_is_not_a_utility_invoice() -> None:
+    terms = mp._OPTION_TERMS["Utility invoices"]
+    for quote in ("the weight on each bill of lading", "the gallons of gas on each bill of lading",
+                  "the monthly bills from the waste hauler", "Supplier bills are kept by purchasing."):
+        assert mp.names_option(quote, terms) == "no", quote
+    for quote in ("the kWh on each bill", "monthly bills for natural gas", "the therms on the supplier bills"):
+        assert mp.names_option(quote, terms) == "yes", quote
+
+
 def test_a_category_never_adds_the_scope_2_method_the_reply_left_out() -> None:
     lines = [(1, "Scope 1 and Scope 2 are reported. Scope 2 is location-based."),
              (1, "Purchased electricity is billed monthly."),
