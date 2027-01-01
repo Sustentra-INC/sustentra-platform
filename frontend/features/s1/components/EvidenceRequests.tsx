@@ -168,7 +168,7 @@ export interface RequestThreadApi {
   preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
   /** A CSV, Excel, Word, text or email file's content (B-5); 415 for a PDF or an image. */
   content?: (askId: string, replyId: string, fileId: string) => Promise<DocumentContent>;
-  suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
+  suggestions: (askId: string, replyId: string, fileId: string, background?: boolean) => Promise<PlacementSuggestions>;
   save: (askId: string, replyId: string, fileId: string, folderKey: string, newFolderLabel: string | null) => Promise<FiledAnswer>;
   replace: (askId: string, replyId: string, fileId: string, documentId: string) => Promise<FiledAnswer>;
   /** Ask for the new document's first read when the server didn't queue it (POST /documents/{id}/processing-runs). */
@@ -184,7 +184,8 @@ export function apiRequestThreads(engagementId: string): RequestThreadApi {
     fileUrl: (askId, replyId, fileId) => replyFileDownloadPath(engagementId, askId, replyId, fileId),
     preview: (askId, replyId, fileId) => getReplyFilePreview(engagementId, askId, replyId, fileId),
     content: (askId, replyId, fileId) => getReplyFileContent(engagementId, askId, replyId, fileId),
-    suggestions: (askId, replyId, fileId) => getPlacementSuggestions(engagementId, askId, replyId, fileId),
+    suggestions: (askId, replyId, fileId, background) =>
+      background ? getPlacementSuggestions(engagementId, askId, replyId, fileId, { background }) : getPlacementSuggestions(engagementId, askId, replyId, fileId),
     save: (askId, replyId, fileId, folderKey, label) => saveReplyFile(engagementId, askId, replyId, fileId, folderKey, label),
     replace: (askId, replyId, fileId, documentId) => replaceWithReplyFile(engagementId, askId, replyId, fileId, documentId),
     startRead: (documentId) => requestRead(documentId),
@@ -340,7 +341,7 @@ export function EvidenceRequests({
             ? {
                 preview: (askId, replyId, fileId) => threadRef.current!.preview(askId, replyId, fileId),
                 content: threadApi.content ? (askId, replyId, fileId) => threadRef.current!.content!(askId, replyId, fileId) : undefined,
-                suggestions: (askId, replyId, fileId) => threadRef.current!.suggestions(askId, replyId, fileId),
+                suggestions: (askId, replyId, fileId, background) => threadRef.current!.suggestions(askId, replyId, fileId, background),
                 // Save or replace; then the first read if the server didn't queue it; then the thread (the server's
                 // system line) and the tree are read again.
                 file: (askId, replyId, fileId, choice) =>
@@ -440,7 +441,7 @@ function RequestsView({
   fileApi: {
     preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
     content?: (askId: string, replyId: string, fileId: string) => Promise<DocumentContent>;
-    suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
+    suggestions: (askId: string, replyId: string, fileId: string, background?: boolean) => Promise<PlacementSuggestions>;
     file: (
       askId: string,
       replyId: string,
@@ -1575,7 +1576,7 @@ function RequestsView({
           label={filePop.kind === "save" ? "Save to Supporting documents" : "Replace an existing document"}
           onClose={() => setFilePop(null)}
         >
-          <Suggestions load={fileApi && popFile.file.replyId ? () => fileApi.suggestions(popFile.ask.id, popFile.file.replyId!, popFile.file.id) : null}>
+          <Suggestions load={fileApi && popFile.file.replyId ? (background) => fileApi.suggestions(popFile.ask.id, popFile.file.replyId!, popFile.file.id, background) : null}>
             {(data, state) =>
               filePop.kind === "save" ? (
                 <SaveChoices
@@ -2756,7 +2757,8 @@ function Suggestions({
   load,
   children,
 }: {
-  load: (() => Promise<PlacementSuggestions>) | null;
+  /** `background`: a timed re-ask while the AI works, which does not keep the sign-in alive. */
+  load: ((background: boolean) => Promise<PlacementSuggestions>) | null;
   children: (data: PlacementSuggestions | null, state: SuggestState) => ReactNode;
 }) {
   const [data, setData] = useState<PlacementSuggestions | null>(null);
@@ -2768,7 +2770,7 @@ function Suggestions({
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const ask = (tries: number) => {
-      read()
+      read(tries > 1)
         .then((answer) => {
           if (!live) return;
           setData(answer);

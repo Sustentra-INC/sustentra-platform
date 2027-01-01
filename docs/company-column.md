@@ -212,8 +212,9 @@ factor on that basis, and another value than the heat content that only Sustentr
   `chosen_by: "company"` and
   `inputs.hhv.recomputed.source` is the workbook cell. Never the source's typical heat content in its place: one that
   fails the usual check (0.5x to 2x of EPA's) leaves the line on Eq. 1.
-* Bills with accepted heat contents that differ from the company's leave the line as it was: which one counts is not
-  specified. Eq. 3 still needs a carbon content a reviewer accepted. A line whose accepted source has no factor for it
+* An accepted company heat content is the one Eq. 2 uses, whatever the bills print (panel spec, stationary row 16).
+  A heat content entered on the line, or a reviewer's own pick of the heat content source, still wins. A bill's own
+  conversion of its volume to energy (Step 2) is a different figure and is not changed. Eq. 3 still needs a carbon content a reviewer accepted. A line whose accepted source has no factor for it
   still waits for a heat content entered on the line.
 * Step 2's conversion is the one from the evidence's unit to the unit the company's equation uses. Each unit has one
   conversion, so this names where the default comes from and moves nothing.

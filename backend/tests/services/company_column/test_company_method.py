@@ -156,13 +156,31 @@ def test_never_the_companys_equation_on_somebody_elses_heat_content() -> None:
     for hhv in (91.0, 0.0091):  # Btu for MMBtu, a slip: outside the check every heat content passes
         slipped = line_of(run(propane_store(), ok(cells(hhv=hhv))), PROPANE)
         assert slipped["results"] == plain and equations(slipped)["CO2"] == ("eq_1", "default", "eq_2")
-    # bills with an accepted heat content that is not the company's: which one is not specified, so nothing changes
+
+
+# Panel spec, stationary row 16: on Eq. 2 the recomputed heat content is the company's; the bills have no role in it.
+@pytest.mark.parametrize("bill", [(0.0905, "MMBtu/gal"), (0.091, "MMBtu/gal")])
+def test_an_accepted_company_heat_content_is_used_whatever_the_bills_print(bill: tuple[float, str]) -> None:
+    line = line_of(run(propane_store(bill), ok(cells(hhv=0.095))), PROPANE)
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.095 * 62.87 / 1e3, rel=1e-12)  # 2.29947 t
+    assert equations(line) == dict.fromkeys(cv.GASES, ("eq_2", "company", "eq_2"))
+    used = line["trace"]["inputs"]["hhv"]["recomputed"]
+    assert used["value"] == pytest.approx(0.095) and used["source"]["kind"] == "workbook_cell"
+    jsonschema.validate(line["trace"], SCHEMA)
+    # until it is accepted it moves nothing, and is still there to accept
+    waiting = line_of(run(propane_store(bill), seen(cells(hhv=0.095))), PROPANE)
+    assert waiting["results"] == line_of(run(propane_store(bill)), PROPANE)["results"]
+    assert awaits(waiting) == {"hhv.1"}
+
+
+def test_a_heat_content_or_a_pick_the_reviewer_made_on_the_line_still_wins() -> None:
     bill = (0.0905, "MMBtu/gal")
-    differs = line_of(run(propane_store(bill), ok(cells())), PROPANE)
-    assert differs["results"] == line_of(run(propane_store(bill)), PROPANE)["results"]
-    same = line_of(run(propane_store((0.091, "MMBtu/gal")), ok(cells())), PROPANE)
-    assert equations(same)["CO2"] == ("eq_2", "company", "eq_2")
-    assert same["trace"]["inputs"]["hhv"]["recomputed"]["source"]["kind"] == "document"  # the bill's, which says the same
+    picked = event(PROPANE, "choice|hhv_source|", "edited", "bill")
+    line = line_of(run(propane_store(bill), ok(cells(hhv=0.095)), line_decisions=[picked]), PROPANE)
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.0905 * 62.87 / 1e3, rel=1e-12)
+    typed = event(PROPANE, "input|hhv|recomputed", "edited", 0.093)
+    line = line_of(run(propane_store(bill), ok(cells(hhv=0.095)), line_decisions=[typed]), PROPANE)
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(385 * 0.093 * 62.87 / 1e3, rel=1e-12)
 
 
 def test_nothing_is_calculated_before_the_source_and_the_gwp_are_accepted() -> None:
@@ -222,10 +240,9 @@ def test_a_btu_workbook_reaches_the_same_figure() -> None:
 
 def test_nothing_waits_where_accepting_would_change_nothing() -> None:
     gone = method.replace(seen(cells()), offers=False)
-    for found, store in ((seen(cells(hhv=91.0)), propane_store()), (seen(cells()), propane_store((0.0905, "MMBtu/gal"))),
-                         (gone, propane_store())):
+    for found, store in ((seen(cells(hhv=91.0)), propane_store()), (gone, propane_store())):
         assert awaits(line_of(run(store, found), PROPANE)) == {None}
-    # with bills that say the same, accepting the company's names its method; the figure is the bills' either way
+    # with bills that say the same, accepting the company's names its method
     assert awaits(line_of(run(propane_store((0.091, "MMBtu/gal")), seen(cells())), PROPANE)) == {"hhv.1"}
 
 

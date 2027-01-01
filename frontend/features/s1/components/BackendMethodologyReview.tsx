@@ -1288,9 +1288,10 @@ export function BackendMethodologyReview({
   // Sustentra's AI reading the summary documents by itself after an upload (the backend's marker, polled while it lasts).
   const autoActive = autoReadActive(data?.autoRead);
 
-  const load = useCallback(async () => {
+  /** `background`: a timed re-read, not something the reviewer did, so it does not keep the sign-in alive. */
+  const load = useCallback(async (background?: boolean) => {
     try {
-      const next = await getMethodologyReview(engagementId);
+      const next = await (background ? getMethodologyReview(engagementId, { background }) : getMethodologyReview(engagementId));
       setData(next);
       setLoadError(null);
       onActivity?.(methodologyActivityFrom(next));
@@ -1420,7 +1421,7 @@ export function BackendMethodologyReview({
 
   useEffect(() => {
     if (!autoActive) return;
-    const timer = setInterval(() => void load(), AUTO_READ_POLL_MS);
+    const timer = setInterval(() => void load(true), AUTO_READ_POLL_MS);
     return () => clearInterval(timer);
   }, [autoActive, load]);
 
