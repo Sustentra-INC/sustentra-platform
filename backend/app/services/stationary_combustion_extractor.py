@@ -1458,6 +1458,27 @@ _WORDS_BEFORE_A_FIGURE = frozenset(
     "est estimate estimated approx approximately about actual metered measured billed net total qty quantity vol volume "
     "adj adjusted adjustment cr credit of no short metric us".split())
 
+# a weight column that names no unit, and the ways a title or the line above states it
+_BARE_WEIGHT_HEADERS = ("weight", "net weight", "net wt", "net")
+_STATED_WEIGHT_UNIT_RE = re.compile(
+    r"\((short tons?|metric tons?|tonnes?|tons?|lbs?|pounds|kg|mt)\)"
+    r"|\b(?:weights?|quantities) (?:are |shown |recorded )?in (short tons|metric tons|tonnes|tons|pounds|lbs|kg)\b"
+    r"|^\(?(short tons|metric tons|tonnes|tons|pounds|lbs|kg)\)?$")
+_AS_RECEIVED_RE = re.compile(r"\bas[- ]?(?:received|rec'?d)\b")
+
+
+def _as_received_unit(header: str) -> str | None:
+    """The weight unit of an "as received" column: "As received tons", "Tonnes (as received)"."""
+
+    low = _norm(header)
+    if _AS_RECEIVED_RE.search(low) is None:
+        return None
+    for word in re.findall(r"[a-z]+", low):
+        unit = fuel_units.canonical_unit(word)
+        if unit is not None and fuel_units.dimension_of(unit) == fuel_units.MASS:
+            return word
+    return None
+
 _LABELLED_SPACED_FIGURE_RE = re.compile(
     r"[A-Za-z)]\s*:\s*(?P<figure>[1-9]\d{0,2}(?: \d{3})+)\s*(?P<unit>therms?|ccf|mcf|mmbtu|dth)\b", re.I)
 
@@ -2486,6 +2507,28 @@ class StationaryCombustionExtractor:
         candidates = self._statement_candidates(rows, parser_output, targets, evidence_id, document_id, doc_fuel,
                                                 list(records) if records else [None], unit_hint)
         return ExtractionOutcome(candidates=candidates, records=len(with_blank_rows(records)), notes=notes)
+
+    def _weight_unit_above(self, rows: Sequence[Row], header_row: Row) -> tuple[str, Cell, Row] | None:
+        """The one unit of weight stated in the three lines over a header with a "Weight" column that names none."""
+
+        bare = [c for c in header_row.cells if _norm(c.text).strip(" :#") in _BARE_WEIGHT_HEADERS]
+        if len(bare) != 1:
+            return None
+        found: dict[str, tuple[str, Cell, Row]] = {}
+        for row in rows[max(0, header_row.index - 3):header_row.index]:
+            if row.hidden or row.sheet != header_row.sheet or row.page != header_row.page:
+                continue
+            cells = [c for c in row.cells if c.text.strip()]
+            for cell in cells:
+                text = _norm(cell.text).strip(" .:")
+                if (len(cells) > 1 and not _is_over(cell, bare[0])) or re.search(r"co2|emission", text):
+                    continue
+                for match in _STATED_WEIGHT_UNIT_RE.finditer(text):
+                    stated = next(g for g in match.groups() if g)
+                    unit = self._canonical_unit(stated) or self._find_unit(stated)
+                    if unit is not None:
+                        found[unit] = (stated, cell, row)
+        return next(iter(found.values())) if len(found) == 1 else None
 
     def _is_a_number_inside_words(self, text: str) -> bool:
         """Whether ``text`` starts with words that are no unit and say nothing about a figure: "PO 4411"."""
@@ -4449,6 +4492,11 @@ class StationaryCombustionExtractor:
         first: list[UsageRecord] = []
         for row in rows:
             header = self._usage_header(row, two_columns=two, csv_two_columns=csv_two_columns)
+            if header is None and (stated := self._weight_unit_above(rows, row)) is not None:
+                # "Date | Weight" under "Coal deliveries (tons)": the column is a quantity, in the unit stated there
+                named = [replace(c, text=f"{c.text} ({stated[0]})")
+                         if _norm(c.text).strip(" :#") in _BARE_WEIGHT_HEADERS else c for c in row.cells]
+                header = self._usage_header(replace(row, cells=named), two_columns=two, csv_two_columns=csv_two_columns)
             if header is None or (csv_two_columns and "label_period" in header):
                 continue  # a CSV table of months or quarters stays with the period-row read (and its history rule)
             texts = [_norm(c.text) for c in row.cells]
@@ -4491,6 +4539,10 @@ class StationaryCombustionExtractor:
             if score > 0:
                 scores.append((score, index))
         sum_tou = False
+        # "As received tons | Dry tons": what was burned is the as-received weight, never the dry one
+        received = [i for i, t in enumerate(texts) if _as_received_unit(t) and not self._not_usage(t)]
+        if len(received) == 1 and any(re.search(r"\bdry\b", t) for t in texts):
+            scores = [(10, received[0])]
         counts = {i for i, t in enumerate(texts) if _counts_cylinders(t)}
         if not scores and counts and len(row.cells) >= 3 and any(t.strip(" :#") in self.DATE_HEADERS for t in texts):
             scores.append((1, min(counts)))  # a dated table of cylinder counts: its rows, with no quantity
@@ -4936,9 +4988,14 @@ class StationaryCombustionExtractor:
         # "Volume (L)": a unit in parentheses may be a single letter
         header_unit_text = paren.group(1) if paren and self._canonical_unit(paren.group(1)) else header_text
         header_unit = self._canonical_unit(header_unit_text) or self._find_unit(header_text)
+        if header_unit is None and (received := _as_received_unit(header_text)) is not None:
+            header_unit_text, header_unit = received, self._canonical_unit(received)
         columns = self._product_column(rows, header_row, columns)
         sheet_unit = (self._sheet_stated_unit(rows, header_row)
                       if header_unit is None and len(header_cells) == 2 and "unit" not in columns else None)
+        if (header_unit is None and sheet_unit is None and "unit" not in columns
+                and _norm(header_text).strip(" :#") in _BARE_WEIGHT_HEADERS):
+            sheet_unit = self._weight_unit_above(rows, header_row)
         super_unit = (self._super_header_unit(rows, header_row, columns)
                       if header_unit is None and sheet_unit is None and "unit" not in columns else None)
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(

@@ -55,3 +55,32 @@ def test_a_number_inside_words_is_not_the_lines_figure(tmp_path: Path) -> None:
     rows = [["Date", "Diesel gallons"], ["2025-01-05", 100], ["2025-02-05", "see ticket 88"], ["2025-03-05", 100]]
     records = _read(tmp_path, rows)
     assert _quantities(records) == [100, 100] and len(records) == 3
+
+
+def _units(records: list[dict[str, Any]]) -> list[str | None]:
+    return [r.get("activity_unit") for r in records]
+
+
+@pytest.mark.parametrize(("title", "unit"), [
+    ("Coal deliveries (tons)", "short_ton"), ("Coal deliveries, weights in metric tons", "metric_ton"), ("Coal: tonnes", None),
+])
+def test_a_weight_column_takes_the_unit_the_title_states(tmp_path: Path, title: str, unit: str | None) -> None:
+    rows = [[title], ["Date", "Weight"], ["2025-01-05", 12], ["2025-01-09", 13]]
+    records = _read(tmp_path, rows)
+    assert _quantities(records) == ([12, 13] if unit else [])  # a unit that is not stated plainly is not guessed
+    if unit:
+        assert _units(records) == [unit, unit]
+
+
+def test_a_weight_column_with_no_unit_anywhere_stays_without_one(tmp_path: Path) -> None:
+    records = _read(tmp_path, [["Coal deliveries"], ["Date", "Weight"], ["2025-01-05", 12], ["2025-01-09", 13]])
+    assert _units(records) == [None]
+
+
+@pytest.mark.parametrize("header", [["Date", "As received tons", "Dry tons"], ["Date", "Dry tons", "As received tons"]])
+def test_the_as_received_weight_is_read_never_the_dry_one(tmp_path: Path, header: list[str]) -> None:
+    at = header.index("As received tons")
+    rows: list[list[Any]] = [["Coal lab"], header]
+    for day, received, dry in (("2025-01-05", 12, 11), ("2025-01-09", 13, 12)):
+        rows.append([day, received, dry] if at == 1 else [day, dry, received])
+    assert _quantities(_read(tmp_path, rows)) == [12, 13]
