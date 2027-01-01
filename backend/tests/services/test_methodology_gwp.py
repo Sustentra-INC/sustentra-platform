@@ -7,7 +7,6 @@ from typing import Any
 import pytest
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
-from backend.app.services.methodology_gate import GWP, MESSAGES
 from backend.app.services.methodology_gwp import NOT_SET_LABEL, accepted, choice_from_record, no_choice
 from backend.tests.services.test_recalculation_lines import GAS_KC, _by_key, _engagement, _gas_store, _service
 from backend.tests.services.test_engagement_recalculation_service import _own
