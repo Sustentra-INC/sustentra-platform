@@ -11,6 +11,8 @@
  * standard History API is used, with a state object of our own.
  */
 
+import type { ResultBoxKey } from "../types/verificationResults";
+import { RESULT_BOXES } from "./verificationTable";
 import type { OpenedPlace } from "./sourceAnchor";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -21,7 +23,7 @@ export type WorkpaperView =
   | { name: "requests" }
   | { name: "coverage" }
   | { name: "methodology" }
-  | { name: "results"; lineKey?: string }
+  | { name: "results"; lineKey?: string; box?: ResultBoxKey }
   | { name: "output" }
   | { name: "schedule"; lineKey: string }
   | {
@@ -64,6 +66,7 @@ export function viewToSearch(view: WorkpaperView, engagementId = ""): string {
   if (engagementId) p.set("e", engagementId);
   if (view.name === "schedule") p.set("line", view.lineKey);
   if (view.name === "results" && view.lineKey) p.set("line", view.lineKey);
+  if (view.name === "results" && view.box) p.set("box", view.box);
   if (view.name === "extraction") {
     p.set("doc", view.documentId);
     if (view.valueId) p.set("value", view.valueId);
@@ -107,7 +110,8 @@ export function parseViewFromSearch(search: string): WorkpaperView | null {
     }
     // The screen is called Verification; its view is named "results". Both open it.
     case "results": case "verification":
-      return p.get("line") ? { name: "results", lineKey: p.get("line") as string } : { name: "results" };
+      if (p.get("line")) return { name: "results", lineKey: p.get("line") as string };
+      return RESULT_BOXES.some((b) => b.key === p.get("box")) ? { name: "results", box: p.get("box") as ResultBoxKey } : { name: "results" };
     case "glossary":
       return { name: "glossary", previous: { name: "dashboard" } };
     case "dashboard": case "evidence": case "setup": case "requests":
@@ -163,6 +167,9 @@ function viewFromState(state: unknown): Stored | null {
   };
 }
 
+/** The screen a view draws. */
+const screenOf = (view: WorkpaperView) => (view.name === "schedule" ? `schedule:${view.lineKey}` : view.name);
+
 type Updater = WorkpaperView | ((current: WorkpaperView) => WorkpaperView);
 
 export interface ViewHistory {
@@ -207,6 +214,11 @@ export function useViewHistory(engagementId: string): ViewHistory {
   const indexRef = useRef(0);
   const engagementRef = useRef("");
   const settled = useRef(false);
+  // The screen under an open document panel: closing the panel onto it is not a new screen.
+  const underRef = useRef<WorkpaperView | null>(null);
+  useEffect(() => {
+    if (view.name !== "extraction") underRef.current = view;
+  }, [view]);
 
   const commit = useCallback((mode: "push" | "replace", target: WorkpaperView, prev: WorkpaperView | null) => {
     const e = engagementRef.current || (initial.requested ?? "");
@@ -272,6 +284,10 @@ export function useViewHistory(engagementId: string): ViewHistory {
       const from = viewRef.current;
       indexRef.current += 1;
       commit("push", target, from);
+      // A new screen starts at its top (a document panel opens over the one there is). After the push, so the entry
+      // being left keeps its place for Back; before the new screen draws, so its own scroll to a linked place stands.
+      const left = from.name === "extraction" ? underRef.current ?? { name: "evidence" as const } : from;
+      if (target.name !== "extraction" && screenOf(target) !== screenOf(left)) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     },
     [commit]
   );

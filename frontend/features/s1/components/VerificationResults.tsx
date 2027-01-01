@@ -32,6 +32,7 @@ export function VerificationResults({
   lineHead,
   opens,
   focus,
+  focusBox,
   readOnly,
   rowExtras,
 }: {
@@ -66,6 +67,7 @@ export function VerificationResults({
   lineHead?: ComponentProps<typeof VerificationWorkspace>["detailHead"];
   opens?: ReadonlySet<string>;
   focus?: { row: string; key: string };
+  focusBox?: ResultBoxKey;
   /** Live results: what a row's drawer shows in place of its facility table, or null to keep the table. */
   lineDetail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
 }) {
@@ -98,6 +100,7 @@ export function VerificationResults({
         detailHead={lineHead}
         opens={opens}
         focus={focus}
+        focusBox={focusBox}
         readOnly={readOnly}
         rowExtras={rowExtras}
       />

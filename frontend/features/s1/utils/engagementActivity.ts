@@ -187,8 +187,6 @@ export interface DashboardFigures {
   documents: number;
   documentsReadable: number;
   blockedDocuments: number;
-  /** The file name of the blocked document when there is exactly one (the dashboard names it). */
-  blockedDocumentName?: string;
   documentsNeedingYou: number;
   valuesReviewed: number;
   valuesToReview: number;
@@ -217,16 +215,6 @@ export interface DashboardFigures {
     notApplicable: number;
     outOfScope: number;
   } | null;
-  /**
-   * The engagement's reporting period is missing a date. Set by the live dashboard from the
-   * engagement itself, so fixing the period in Setup clears it at once (absent: it is not).
-   */
-  reportingPeriodIncomplete?: boolean;
-  /**
-   * How many headline totals have a recalculated value but no reported total to compare it
-   * with. Set by the live dashboard from the recalculation (absent: none).
-   */
-  reportedTotalsMissing?: number;
   dataPointsCalculated: number;
   dataPointsExamined: number;
   findings: number;
@@ -285,7 +273,6 @@ export function dashboardFigures(input: {
     documents: documents.length,
     documentsReadable: documents.filter((e) => e.processingState === "extracted").length,
     blockedDocuments: blocked.length,
-    ...(blocked.length === 1 ? { blockedDocumentName: blocked[0].filename } : {}),
     documentsNeedingYou: documents.filter(
       (e) => e.detectedType == null || (!e.typeConfirmed && e.typeReviewBand === "cannot_determine") || e.facilityState === "unresolved"
     ).length,

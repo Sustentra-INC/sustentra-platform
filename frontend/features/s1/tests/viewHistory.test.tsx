@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { VerificationWorkspace } from "../components/VerificationWorkspace";
+import { verificationLines } from "../fixtures/verification/resultsDataset";
+import { useVerificationStore } from "../verification/verificationStore";
 import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
 import { parseViewFromSearch, useViewHistory, viewLabel, viewToSearch } from "../utils/viewHistory";
 
@@ -154,6 +157,87 @@ describe("workpaper browser history", () => {
     expect(parseViewFromSearch("?view=verification&e=E1")).toEqual({ name: "results" });
     expect(parseViewFromSearch("?view=verification&line=L1")).toEqual({ name: "results", lineKey: "L1" });
     expect(parseViewFromSearch("?view=results")).toEqual({ name: "results" });
+  });
+});
+
+describe("a new screen starts at its top", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+  const spy = () => vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+
+  it("scrolls to the top on a push that changes the screen, after the entry being left is stored", () => {
+    const h = installHistory();
+    const scroll = spy();
+    const { result } = renderHook(() => useViewHistory("E1"));
+    expect(scroll).not.toHaveBeenCalled();
+    const push = vi.spyOn(window.history, "pushState");
+    act(() => result.current.navigate({ name: "setup" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll).toHaveBeenCalledWith({ top: 0, left: 0, behavior: "instant" });
+    // Scrolling first would store the top as the place to come Back to.
+    expect(push.mock.invocationCallOrder[0]).toBeLessThan(scroll.mock.invocationCallOrder[0]);
+    expect(h.stack).toHaveLength(2);
+    scroll.mockRestore();
+  });
+
+  it("leaves Back and Forward to the browser", () => {
+    const h = installHistory();
+    const scroll = spy();
+    const { result } = renderHook(() => useViewHistory("E1"));
+    act(() => result.current.navigate({ name: "setup" }));
+    scroll.mockClear();
+    act(() => result.current.back({ name: "dashboard" }));
+    expect(result.current.view.name).toBe("dashboard");
+    act(() => h.popTo(1));
+    expect(result.current.view.name).toBe("setup");
+    expect(scroll).not.toHaveBeenCalled();
+    scroll.mockRestore();
+  });
+
+  it("stays put inside a screen: a document panel opening and closing, a line or a box on Verification", () => {
+    installHistory();
+    const scroll = spy();
+    const { result } = renderHook(() => useViewHistory("E1"));
+    act(() => result.current.navigate({ name: "results" }));
+    scroll.mockClear();
+    act(() => result.current.navigate({ name: "results", lineKey: "L" }));
+    act(() => result.current.navigate({ name: "extraction", documentId: "D" }));
+    act(() => result.current.navigate({ name: "extraction", documentId: "D2" }));
+    act(() => result.current.navigate({ name: "results", lineKey: "L" }));
+    expect(scroll).not.toHaveBeenCalled();
+    // From the panel on to another screen is a new screen.
+    act(() => result.current.navigate({ name: "extraction", documentId: "D" }));
+    act(() => result.current.navigate({ name: "methodology" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    scroll.mockRestore();
+  });
+
+  it("a box link goes to the top first, then the box scrolls into view", () => {
+    installHistory();
+    const order: string[] = [];
+    const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => void order.push("top"));
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      order.push(this.className.includes("s1-vw-tone--biogenic") ? "box" : "other");
+    };
+    function Page() {
+      const history = useViewHistory("E1");
+      const store = useVerificationStore();
+      const view = history.view;
+      return view.name === "results" ? (
+        <VerificationWorkspace lines={verificationLines} materiality={0.05} store={store} focusBox={view.box} />
+      ) : (
+        <button type="button" onClick={() => history.navigate({ name: "results", box: "biogenic" })}>
+          Biogenic
+        </button>
+      );
+    }
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Biogenic" }));
+    expect(order).toEqual(["top", "box"]);
+    Element.prototype.scrollIntoView = before;
+    scroll.mockRestore();
   });
 });
 

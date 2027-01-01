@@ -93,13 +93,6 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
 
 /** Live data: what each page does, without figures (the page itself shows them). */
 export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> = {
-  dashboard: {
-    title: "The dashboard shows this engagement as it stands.",
-    points: [
-      "Evidence intake, Review and Assessment show how far this engagement has got, from its own records; Opinion says Not issued.",
-      "Below them is what needs you and the requests waiting on the client, each with a link to its page.",
-    ],
-  },
   setup: {
     title: "Engagement setup defines what the engagement covers.",
     points: [
