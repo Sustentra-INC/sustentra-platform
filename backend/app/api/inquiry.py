@@ -31,6 +31,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import engagement_service, inquiry_coverage, inquiry_suggest
 from backend.app.services import inquiry_service as inquiry
+from backend.app.services.engagement_recalculation_service import setup_facilities
 from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.inquiry_sender import NOT_SENT, InquiryMail, InquirySender, get_inquiry_sender
 
@@ -74,14 +75,19 @@ async def _arrivals(db: AsyncSession, engagement: dict[str, Any], user: CurrentU
     return inquiry_coverage.arrivals(await _loaded(db, engagement, user))
 
 
+def _sites(engagement: dict[str, Any]) -> int:
+    return len(setup_facilities(engagement.get("settings")))
+
+
 async def _view(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, row: dict[str, Any]) -> dict[str, Any]:
-    return inquiry.view(row, inquiry.contacts(engagement), await _arrivals(db, engagement, user, [row]))
+    found = await _arrivals(db, engagement, user, [row])
+    return inquiry.view(row, inquiry.contacts(engagement), found, _sites(engagement))
 
 
 async def _page(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> dict[str, Any]:
     rows = await inquiry.rows(db, engagement["id"])
     people, found = inquiry.contacts(engagement), await _arrivals(db, engagement, user, rows)
-    return inquiry.page([inquiry.view(r, people, found) for r in rows])
+    return inquiry.page([inquiry.view(r, people, found, _sites(engagement)) for r in rows])
 
 
 async def _room(db: AsyncSession, engagement: dict[str, Any], adding: int) -> None:
@@ -259,8 +265,7 @@ async def _mark(db: AsyncSession, engagement_id: str, line_id: str, user: Curren
         row = await inquiry.update(db, engagement["id"], line_id, {
             "completed_by": user.id, "completed_by_initials": _initials(engagement, user)}, ("completed_at",))
     else:
-        row = await inquiry.update(db, engagement["id"], line_id, {
-            "completed_at": None, "completed_by": None, "completed_by_initials": None})
+        row = await inquiry.unmark(db, engagement["id"], line_id, user.id, _initials(engagement, user))
     return {"line": await _view(db, engagement, user, row)}
 
 

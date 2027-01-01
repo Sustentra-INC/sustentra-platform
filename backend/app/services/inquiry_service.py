@@ -104,6 +104,20 @@ async def update(db: AsyncSession, engagement_id: Any, line_id: str, values: Map
     return dict(found.mappings().one())
 
 
+async def unmark(db: AsyncSession, engagement_id: Any, line_id: str, user_id: Any, initials: str) -> dict[str, Any]:
+    """Takes Mark complete off a line the caller holds the lock of. Who had marked it, and who took it off, is added to
+    ``completion_history``, so neither is lost."""
+
+    found = await db.execute(text(
+        f"UPDATE {TABLE} SET completion_history = completion_history || jsonb_build_object("
+        "'completedBy', completed_by, 'completedByInitials', completed_by_initials, 'completedAt', completed_at, "
+        "'unmarkedBy', CAST(:user AS uuid), 'unmarkedByInitials', CAST(:initials AS text), 'unmarkedAt', now()), "
+        "completed_at = NULL, completed_by = NULL, completed_by_initials = NULL, updated_at = now(), "
+        f"version = version + 1 WHERE engagement_id = :e AND id::text = :id RETURNING {_COLUMNS}"),
+        {"user": user_id, "initials": initials, "e": engagement_id, "id": line_id})
+    return dict(found.mappings().one())
+
+
 # --- what a person sends --------------------------------------------------------------------------
 def _clean(value: Any, field: str, limit: int) -> str:
     if value is None:
@@ -218,12 +232,13 @@ def draft_message(row: Mapping[str, Any]) -> str:
 
 
 def view(row: Mapping[str, Any], people: Mapping[str, Mapping[str, Any]],
-         found: Sequence[coverage.Arrival]) -> dict[str, Any]:
+         found: Sequence[coverage.Arrival], sites: int) -> dict[str, Any]:
     """One line as the API answers it. A draft has no coverage: it is not being tracked yet."""
 
     sent = row["state"] == SENT
-    seen = coverage.coverage(row, found) if sent else {
-        "received": [], "coversPeriod": False, "missing": None, "missingMonths": [], "noDates": False}
+    seen = coverage.coverage(row, found, sites) if sent else {
+        "received": [], "coversPeriod": False, "missing": None, "missingMonths": [], "missingByFacility": [],
+        "noDates": False}
     completed = row["completed_at"] is not None
     if not sent:
         status = DRAFT
@@ -232,7 +247,7 @@ def view(row: Mapping[str, Any], people: Mapping[str, Mapping[str, Any]],
     else:
         status = PENDING if seen["noDates"] else SENT
     if status == DONE:
-        seen = {**seen, "missing": None, "missingMonths": []}
+        seen = {**seen, "missing": None, "missingMonths": [], "missingByFacility": []}
     contact = people.get(row["contact_id"] or "")
     name = str((contact or {}).get("name") or "")
     return {

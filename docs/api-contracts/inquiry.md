@@ -69,6 +69,7 @@ Editable fields: `document`, `category`, `categoryKey`, `facility`, `period`, `c
   "coversPeriod": false,
   "missing": "Sep to Dec 2025",
   "missingMonths": ["2025-09", "2025-10", "2025-11", "2025-12"],
+  "missingByFacility": [],
   "noDates": false
 }
 ```
@@ -87,7 +88,11 @@ Editable fields: `document`, `category`, `categoryKey`, `facility`, `period`, `c
 
 ## What counts as received
 
-Same category (`categoryKey`: one fuel, or a whole category) and facility (`Company-wide` takes any). Withdrawn, duplicate and replaced documents do not count. A month covered only in part is still missing. A file in "Uploaded by client" counts where the system would file it.
+Same category (`categoryKey`: one fuel, or a whole category) and facility (`Company-wide` takes any; see below). Withdrawn, duplicate and replaced documents do not count. A month covered only in part is still missing. A file in "Uploaded by client" counts where the system would file it.
+
+**A Company-wide line, when the engagement has more than one facility (or no facility list), is never Done by itself.** Months are worked out for each facility that has sent something for the category, in `missingByFacility` (`[{facility, missing, missingMonths}]`, only those with a gap); `missing` and `missingMonths` are those months together (the whole period while no facility has sent anything). When every facility that has sent is complete, `missing` is null and the line stays `sent`: only Mark complete finishes it. With exactly one facility it works like any other line.
+
+Unmark complete keeps who had marked the line and who took the mark off (`completion_history`, not returned).
 
 Nothing is matched automatically for the `Boundary` category, for a line with no facility or no category, or for a document that is on no line and in no category's Unassigned folder. Mark complete needs at least one received document, so such a line cannot be finished yet.
 

@@ -100,10 +100,42 @@ def test_a_file_for_another_line_does_not_count(line: dict) -> None:
     assert seen["received"] == [] and not seen["coversPeriod"]
 
 
-def test_a_category_wide_and_a_company_wide_line_take_the_bill() -> None:
+def test_a_category_wide_line_takes_the_bill() -> None:
     found = _found(_bills(("Y", "2025-01-01", "2025-12-31")))
-    for line in (_line(category="stationary"), _line(facility="Company-wide"), _line(facility="  kansas city plant ")):
-        assert coverage.coverage(line, found)["coversPeriod"]
+    for line in (_line(category="stationary"), _line(facility="  kansas city plant ")):
+        assert coverage.coverage(line, found, 2)["coversPeriod"]
+
+
+def test_a_company_wide_line_of_an_engagement_with_one_facility_is_covered_by_its_bills() -> None:
+    seen = coverage.coverage(_line(facility="Company-wide"), _found(_bills(("Y", "2025-01-01", "2025-12-31"))), 1)
+    assert seen["coversPeriod"] and seen["missing"] is None and seen["missingByFacility"] == []
+
+
+@pytest.mark.parametrize("sites", [2, 7, 0])  # 0: the facility list is not known
+def test_one_sites_bills_never_finish_a_company_wide_line_of_several(sites: int) -> None:
+    seen = coverage.coverage(_line(facility="Company-wide"), _found(_bills(("Y", "2025-01-01", "2025-12-31"))), sites)
+    assert not seen["coversPeriod"] and seen["received"] and seen["missing"] is None
+
+
+def test_a_company_wide_line_lists_the_missing_months_of_each_facility_that_has_sent() -> None:
+    store = _bills(("KC", "2025-01-01", "2025-07-31"))
+    store.add_document("STL", "CT-S1-FUELQTY", [_gas(50, "2025-01-01", "2025-10-31", plant="St Louis Plant")],
+                       decision=None)
+    seen = coverage.coverage(_line(facility="Company-wide"), _found(store), 3)  # the third has sent nothing
+    assert seen["missingByFacility"] == [
+        {"facility": "Kansas City Plant", "missing": "Aug to Dec 2025",
+         "missingMonths": ["2025-08", "2025-09", "2025-10", "2025-11", "2025-12"]},
+        {"facility": "St Louis Plant", "missing": "Nov to Dec 2025", "missingMonths": ["2025-11", "2025-12"]}]
+    assert seen["missing"] == "Aug to Dec 2025" and not seen["coversPeriod"]
+    nothing = coverage.coverage(_line(facility="Company-wide"), [], 3)
+    assert nothing["missing"] == "Jan to Dec 2025" and nothing["missingByFacility"] == []
+
+
+def test_a_company_wide_line_with_no_period_is_not_finished_by_one_sites_list() -> None:
+    listed = coverage.Arrival("L", "list.xlsx", None, "mobile", None, frozenset({"kansas city plant"}), None, None,
+                              False, "Kansas City Plant")
+    line = _line(period="", category="mobile", facility="Company-wide")
+    assert coverage.coverage(line, [listed], 1)["coversPeriod"] and not coverage.coverage(line, [listed], 2)["coversPeriod"]
 
 
 @pytest.mark.parametrize("decision", [
@@ -128,7 +160,7 @@ def test_a_bill_whose_dates_could_not_be_read_is_flagged() -> None:
 
 def test_a_client_upload_still_waiting_to_be_filed_counts() -> None:
     inbox = {"Y": {"placements": [{"from": cl.ALL_PLACES, "to": cl.CLIENT_UPLOADS}]}}
-    seen = coverage.coverage(_line(), _found(_bills(("Y", "2025-01-01", "2025-12-31")), inbox))
+    seen = coverage.coverage(_line(), _found(_bills(("Y", "2025-01-01", "2025-12-31")), inbox), 2)
     assert seen["coversPeriod"]
 
 

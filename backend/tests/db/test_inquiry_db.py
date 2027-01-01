@@ -29,6 +29,7 @@ from backend.app.services.pipeline_orchestration_service import PipelineOrchestr
 from backend.app.services.review_decision_service import ReviewDecisionService
 from backend.tests.db._evidence_scale import _insert
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
+    A_ADMIN,
     A_MEMBER,
     ADMIN_URL,
     APP_URL,
@@ -175,6 +176,15 @@ def test_add_edit_send_once_and_track() -> None:
     assert marked["status"] == "done" and marked["completed"]["by"] and marked["missing"] is None
     back = act(engagement, line, "uncomplete").json()["line"]
     assert back["status"] == "sent" and back["missing"] == "Apr to Dec 2025"
+    again = act(engagement, line, "complete", "a_admin").json()["line"]
+    assert again["status"] == "done"
+    assert act(engagement, line, "uncomplete").status_code == 200
+    [kept] = asyncio.run(_admin("SELECT completion_history FROM inquiry_lines WHERE id = $1::uuid", line["id"]))
+    history = json.loads(kept["completion_history"])
+    assert [(h["completedBy"], h["unmarkedBy"]) for h in history] == [
+        (str(A_MEMBER), str(A_MEMBER)), (str(A_ADMIN), str(A_MEMBER))]
+    assert history[0]["completedByInitials"] == marked["completed"]["by"] and history[0]["completedAt"]
+    assert history[0]["unmarkedAt"]
     add_bill(engagement, "2025-04-01", "2025-12-31", accepted=False)
     [tracked] = page(engagement)["track"]["groups"][0]["lines"]
     assert tracked["status"] == "done" and tracked["coversPeriod"] and page(engagement)["track"]["toCome"] == 0
@@ -217,6 +227,16 @@ def test_suggest_adds_once_and_never_touches_a_persons_line() -> None:
     assert third["added"] == 0 and gas["id"] not in [line["id"] for line in third["build"]["lines"]]
     kept = asyncio.run(_admin("SELECT removed_by FROM inquiry_lines WHERE id = $1::uuid", gas["id"]))
     assert kept[0]["removed_by"] == A_MEMBER  # marked, not deleted
+
+
+def test_one_sites_bills_do_not_finish_a_company_wide_line() -> None:
+    engagement, people = make()  # two facilities
+    line = add(engagement, people["Marta Ibarra"], facility="Company-wide")
+    assert act(engagement, line, "send").status_code == 200
+    add_bill(engagement, "2025-01-01", "2025-12-31", accepted=False)
+    [tracked] = page(engagement)["track"]["groups"][0]["lines"]
+    assert tracked["status"] == "sent" and not tracked["coversPeriod"] and tracked["missing"] is None
+    assert act(engagement, line, "complete").json()["line"]["status"] == "done"
 
 
 def totals(engagement_id: str) -> str:

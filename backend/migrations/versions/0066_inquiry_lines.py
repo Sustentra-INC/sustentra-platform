@@ -72,6 +72,8 @@ def upgrade() -> None:
         sa.Column("completed_at", sa.DateTime(timezone=True)),
         _uuid("completed_by", "users.id", "SET NULL"),
         sa.Column("completed_by_initials", sa.Text()),
+        # one entry each time Mark complete is taken off: who had marked it, who took it off, and when
+        sa.Column("completion_history", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
         sa.Column("removed_at", sa.DateTime(timezone=True)),
         _uuid("removed_by", "users.id", "SET NULL"),
         sa.Column("request_id", sa.Text()),  # the draft request made for a gap (a later piece)

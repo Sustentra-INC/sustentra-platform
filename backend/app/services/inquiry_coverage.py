@@ -127,6 +127,7 @@ class Arrival:
     start: date | None
     end: date | None
     dated_type: bool  # the document type carries dates, so a missing date means they could not be read
+    facility: str | None = None  # the facility's name as written, None when none could be told
 
 
 def arrivals(loaded: Any) -> list[Arrival]:
@@ -135,7 +136,8 @@ def arrivals(loaded: Any) -> list[Arrival]:
     count for that line."""
 
     lines = {line.key: line for line in loaded.lines}
-    setup = {cl.facility_anchor_id(f): _name(f.get("name")) for f in loaded.facilities}
+    written = {cl.facility_anchor_id(f): str(f.get("name")) for f in loaded.facilities}
+    setup = {key: _name(name) for key, name in written.items()}
     out: list[Arrival] = []
     for doc in loaded.docs:
         dated_type = doc.canonical_type_id in DATED_TYPES
@@ -165,7 +167,8 @@ def arrivals(loaded: Any) -> list[Arrival]:
                 names.add(setup[facility_id])
             start, end = (None, None) if record is None else cl.record_period(record)
             out.append(Arrival(doc.document_id, file_name, str(arrived_at) if arrived_at else None, category, level2,
-                               frozenset(names), start, end, dated_type))
+                               frozenset(names), start, end, dated_type,
+                               written.get(str(facility_id)) or (line.label if line is not None and names else None)))
     return out
 
 
@@ -209,10 +212,19 @@ def _runs(months: Sequence[str]) -> str:
     return ", ".join(words)
 
 
-def coverage(line: Mapping[str, Any], found: Sequence[Arrival]) -> dict[str, Any]:
+def _missing_months(start: date, end: date, mine: Sequence[Arrival]) -> list[str]:
+    dated = [cl.Covered(a.start, a.end, None, None, True, a.document_id) for a in mine]  # True: "it is here"
+    return [m["month"] for m in cl.month_coverage((start, end), dated) if m["status"] != "counted"]
+
+
+def coverage(line: Mapping[str, Any], found: Sequence[Arrival], sites: int = 0) -> dict[str, Any]:
     """``line`` (``category_key``, ``facility``, ``measure``, ``period_text``, ``period_start``, ``period_end``) against
     the arrivals: the documents received, whether they cover the period, what is missing and whether a date could not be
-    read. Month by month: a month covered only in part is still missing."""
+    read. Month by month: a month covered only in part is still missing.
+
+    ``sites``: how many facilities the engagement has (0: not known). Unless it is exactly one, a Company-wide line is
+    never covered by itself: one site's bills say nothing of the others'. Its months are worked out for each facility
+    that has sent something, and only Mark complete finishes it."""
 
     mine = [a for a in found if matches(str(line.get("category_key") or ""), str(line.get("facility") or ""), a)]
     measure = line.get("measure")
@@ -233,18 +245,35 @@ def coverage(line: Mapping[str, Any], found: Sequence[Arrival]) -> dict[str, Any
         entry["noDates"] = measure != NONE and entry["start"] is None and any(
             a.dated_type for a in mine if a.document_id == entry["documentId"])
 
-    covers, missing, months = False, None, []
+    covers, missing = False, None
+    months: list[str] = []
+    by_facility: list[dict[str, Any]] = []
+    shared = sites != 1 and _name(line.get("facility")) == _name(COMPANY_WIDE)
     if measure == NONE:
         covers = bool(received)
     elif measure == PERIOD and start is not None and end is not None:
-        dated = [cl.Covered(a.start, a.end, None, None, True, a.document_id) for a in mine]  # True: "it is here"
-        months = [m["month"] for m in cl.month_coverage((start, end), dated) if m["status"] != "counted"]
+        if shared:
+            sent: dict[str, list[Arrival]] = {}
+            for a in mine:
+                if a.facility:
+                    sent.setdefault(a.facility, []).append(a)
+            for name in sorted(sent, key=str.casefold):
+                gaps = _missing_months(start, end, sent[name])
+                if gaps:
+                    by_facility.append({"facility": name, "missing": _runs(gaps), "missingMonths": gaps})
+            # no facility has sent anything: every month is missing
+            months = (sorted({m for entry in by_facility for m in entry["missingMonths"]}) if sent
+                      else _missing_months(start, end, []))
+        else:
+            months = _missing_months(start, end, mine)
         covers = not months
         if months:
             every = (end.year - start.year) * 12 + end.month - start.month + 1
             missing = period_text if len(months) == every else _runs(months)
     elif not received:
         missing = period_text or None
-    return {"received": sorted(received.values(), key=lambda e: (e["arrivedAt"] or "", e["fileName"])),
+    if shared:
+        covers = False
+    return {"missingByFacility": by_facility, "received": sorted(received.values(), key=lambda e: (e["arrivedAt"] or "", e["fileName"])),
             "coversPeriod": covers, "missing": missing, "missingMonths": months,
             "noDates": any(e["noDates"] for e in received.values())}
