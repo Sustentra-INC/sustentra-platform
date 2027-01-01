@@ -2561,7 +2561,7 @@ function Message({
   }
   return (
     <li className="s1-reqthread__msg">
-      <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${avatarTone(author.name)}`} aria-hidden="true">
+      <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${avatarTone(author.name)}`} aria-hidden="true" title={author.name}>
         {author.initials}
       </span>
       <div className="s1-reqthread__body">

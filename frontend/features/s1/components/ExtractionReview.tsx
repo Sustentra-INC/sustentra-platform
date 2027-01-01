@@ -30,6 +30,7 @@ import type { MethodologyFacts } from "./SummaryDocumentReview";
 import { useToast } from "./Toast";
 import { useTyped } from "../document-panel/leave";
 import { useUnitBox } from "../hooks/useUnitBox";
+import { fullName, Initials } from "./Initials";
 
 /**
  * A document's values reviewed one by one: its source with the values highlighted, and the values as cards. It is what
@@ -271,6 +272,7 @@ export function ExtractionReview({
   // matched by their login or email, as the server matches them after a reload.
   const signedBy: SignedBy = (actor, given, own) =>
     signerInitials(own && actor === reviewerName ? (engagement.signedInLogin ?? actor) : actor, given, engagement.engagementTeam);
+  const nameOf = (actor: string) => fullName(actor === reviewerName ? (engagement.signedInLogin ?? actor) : actor, engagement.engagementTeam);
   const filtered = items.filter(
     (v) => typing.has(v.id) || ((!filter || (v.reviewState === filter && !v.outsideRecord)) && (pageFilter === null || v.page === pageFilter))
   );
@@ -1092,6 +1094,7 @@ export function ExtractionReview({
                       key={vs[0].id}
                       vs={vs}
                       signedBy={signedBy}
+                      nameOf={nameOf}
                       request={linkedAsk(vs, asks)}
                       askById={askById}
                       selected={vs.some((x) => x.id === selectedId)}
@@ -1398,9 +1401,12 @@ function ValueCard({
   onTyped,
   onAddToRequests,
   signedBy,
+  nameOf,
 }: {
   /** A person's initials for a record entry. */
   signedBy: SignedBy;
+  /** Their full name, shown on hover of the initials. */
+  nameOf: (actor: string) => string | undefined;
   /** One reading: the values it feeds (two when location- and market-based share it). */
   vs: ReviewValue[];
   /** The ask the reading was added to, if any (the latest one). */
@@ -1522,7 +1528,7 @@ function ValueCard({
       ) : null}
       {/* An open card's record says who read the value, so it isn't said above it too (PRO-51). */}
       {(selected || editing || rejecting) && v.reviewState === "to_review" && !v.addedByHand && v.record.some((r) => r.kind === "machine") ? null : (
-        <div className="s1-xr-prov">{cardProvenance(v, request, signedBy)}</div>
+        <div className="s1-xr-prov">{cardProvenance(v, request, signedBy, nameOf)}</div>
       )}
       {v.reviewState === "rejected" ? <div className="s1-muted s1-xr-reread">{REJECT.notUsed}</div> : null}
       <EstimatedReadNote value={v} />
@@ -1547,13 +1553,13 @@ function ValueCard({
                 {r.kind === "machine" ? (
                   <span className="s1-xr-rec__mk" aria-hidden />
                 ) : (
-                  <span className="s1-xr-rec__who" title={r.actor.includes("@") ? who : r.actor}>
+                  <span className="s1-xr-rec__who" title={nameOf(r.actor) ?? who}>
                     {who === r.actor ? initials(r.actor) : who === "a reviewer" ? "RE" : who}
                   </span>
                 )}
                 <span className="s1-xr-rec__act">
                   {r.kind !== "machine"
-                    ? `${who} · ${recordAction(r, askById)}`
+                    ? <><Initials name={nameOf(r.actor)}>{who}</Initials> · {recordAction(r, askById)}</>
                     : v.addedByHand
                       ? // Nothing read it: a page only where the reviewer placed it.
                         `Entered by the reviewer · ${v.documentType}${v.span || v.anchor ? `, page ${v.page}` : ""}`
@@ -2101,7 +2107,12 @@ function wasSent(ask: Ask): boolean {
 type SignedBy = (actor: string, initials?: string, own?: boolean) => string;
 
 /** The one provenance label of a value card: who read it until a person decides, then who and when. */
-export function cardProvenance(v: ReviewValue, ask: Ask | null, signedBy: SignedBy = (actor, given) => signerInitials(actor, given)) {
+export function cardProvenance(
+  v: ReviewValue,
+  ask: Ask | null,
+  signedBy: SignedBy = (actor, given) => signerInitials(actor, given),
+  nameOf: (actor: string) => string | undefined = (actor) => fullName(actor),
+) {
   const human = [...v.record].reverse().find((r) => r.kind === "human");
   if (v.reviewState === "to_review") {
     if (v.missing) return null;
@@ -2109,17 +2120,18 @@ export function cardProvenance(v: ReviewValue, ask: Ask | null, signedBy: Signed
     return v.ai?.suggested ? <ProvenanceLabel source="ai" /> : <ProvenanceLabel source="system" read />;
   }
   const by = human ? signedBy(human.actor, human.initials, !human.askId && !human.outcomeOf) : undefined;
+  const byName = human ? nameOf(human.actor) : undefined;
   const at = human?.at;
   if (v.reviewState === "corrected") {
     return v.originalValue ? (
-      <ProvenanceLabel source="human" action="corrected" by={by} at={at} detail={wasText(v)} />
+      <ProvenanceLabel source="human" action="corrected" by={by} byName={byName} at={at} detail={wasText(v)} />
     ) : (
-      <ProvenanceLabel source="human" action="keyed" by={by} at={at} detail={v.span || v.anchor || v.docAnchor ? `highlighted on page ${v.page}` : undefined} />
+      <ProvenanceLabel source="human" action="keyed" by={by} byName={byName} at={at} detail={v.span || v.anchor || v.docAnchor ? `highlighted on page ${v.page}` : undefined} />
     );
   }
-  if (v.reviewState === "rejected") return <ProvenanceLabel source="human" action="rejected" by={by} at={at} />;
-  if (v.reviewState === "requested") return <ProvenanceLabel source="human" action={ask && !wasSent(ask) ? "queued" : "requested"} by={ask ? signedBy(ask.raisedByName) : by} at={ask?.raisedAt ?? at} />;
-  return <ProvenanceLabel source="human" action="accepted" by={by} at={at} />;
+  if (v.reviewState === "rejected") return <ProvenanceLabel source="human" action="rejected" by={by} byName={byName} at={at} />;
+  if (v.reviewState === "requested") return <ProvenanceLabel source="human" action={ask && !wasSent(ask) ? "queued" : "requested"} by={ask ? signedBy(ask.raisedByName) : by} byName={ask ? nameOf(ask.raisedByName) : byName} at={ask?.raisedAt ?? at} />;
+  return <ProvenanceLabel source="human" action="accepted" by={by} byName={byName} at={at} />;
 }
 
 /** A card's state chip. A value added to requests says where its request stands: the

@@ -16,6 +16,7 @@ import { useToast } from "./Toast";
 import { AcceptedValuesTable, acceptedRows, onlyDistances } from "./AcceptedValuesTable";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { IconArrowRight, IconChevronDown, IconAiSparkle } from "./icons";
+import { fullName } from "./Initials";
 
 /**
  * One calculation line's data point review: the accepted values (read only) and the line's history. Everything is
@@ -400,7 +401,7 @@ function LineHistory({ history, total }: { history: LineSchedule["history"]; tot
                         <IconAiSparkle size={14} />
                       </span>
                     ) : (
-                      <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${h.actor_name ? avatarTone(h.actor_name) : 3}`} aria-hidden>
+                      <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${h.actor_name ? avatarTone(h.actor_name) : 3}`} aria-hidden title={fullName(h.actor_name)}>
                         {h.actor_name ? h.actor_initials || initials(h.actor_name) : null}
                       </span>
                     )}

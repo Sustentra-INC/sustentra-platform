@@ -61,6 +61,7 @@ import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
 import type { OpenedPlace } from "../utils/sourceAnchor";
+import { fullName, Initials } from "./Initials";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -760,7 +761,7 @@ export function FieldRow({
       setReason("");
     }
   };
-  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? signedBy(decision.by) : "a reviewer"} · ${when(decision.at)}` : undefined;
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? (fullName(decision.by.name) ?? signedBy(decision.by)) : "a reviewer"} · ${when(decision.at)}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
@@ -887,6 +888,7 @@ export function FieldRow({
           source="human"
           action={status === "edited" ? "corrected" : status === "rejected" ? "rejected" : "accepted"}
           by={decision.by ? signedBy(decision.by) : undefined}
+          byName={decision.by?.name}
           at={decision.at}
         />
       )
@@ -1231,7 +1233,7 @@ function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; b
             <tr key={index}>
               <td>{entry.label}</td>
               <td>{entry.scope === "field" ? `${entry.fromText ?? ""} → ${entry.toText ?? ""}` : entry.text}</td>
-              <td title={entry.by?.name}>{entry.by ? signedBy(entry.by) : ""}</td>
+              <td>{entry.by ? <Initials name={entry.by.name}>{signedBy(entry.by)}</Initials> : ""}</td>
               <td>{when(entry.at)}</td>
             </tr>
           ))}

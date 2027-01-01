@@ -11,6 +11,7 @@ import { addable } from "./selection";
 import { standardUnit, suggestedUnit, type UnitKind } from "./unitWords";
 import { FieldNotes, ReferenceNotes, TopNotes } from "./notes";
 import type { DocumentRecordState, RecordNotice } from "./useDocumentRecord";
+import { Initials } from "../components/Initials";
 
 /**
  * The right side of the panel: the Record and Reference information boxes with one Accept (Claire's "document review"
@@ -110,7 +111,7 @@ export function RecordCard({
         <div aria-live="polite">
           {accepted ? (
             <p className="s1-dp-stamp">
-              Accepted by {accepted.initials || stampInitials(accepted.by)} · {formatStampTime(accepted.at)}
+              Accepted by <Initials name={accepted.by}>{accepted.initials || stampInitials(accepted.by)}</Initials> · {formatStampTime(accepted.at)}
             </p>
           ) : null}
         </div>
@@ -242,11 +243,17 @@ const ADD_A_VALUE = "[data-add='value'] button";
 
 /* ------------------------------------- what went wrong, or changed ------------------------------------- */
 
-function noticeText(notice: RecordNotice): string {
+function noticeText(notice: RecordNotice): ReactNode {
   const now = notice.changes.map((c) => (c.now ? `${c.label} is now ${c.now}` : `${c.label} was removed`)).join("; ");
   if (notice.kind === "changed") return now ? `The document changed: ${now}.` : "The document changed. Check the record, then accept it again.";
-  const by = notice.acceptedBy ? `accepted by ${notice.acceptedBy.initials || stampInitials(notice.acceptedBy.by)} · ${formatStampTime(notice.acceptedBy.at)}` : "";
-  return `The record changed before your changes were saved: ${[by, now].filter(Boolean).join("; ")}.`;
+  const by = notice.acceptedBy;
+  if (!by) return `The record changed before your changes were saved: ${now}.`;
+  return (
+    <>
+      The record changed before your changes were saved: accepted by <Initials name={by.by}>{by.initials || stampInitials(by.by)}</Initials> · {formatStampTime(by.at)}
+      {now ? `; ${now}` : ""}.
+    </>
+  );
 }
 
 function Notice({ state }: { state: DocumentRecordState }) {

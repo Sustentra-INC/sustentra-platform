@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FieldRow, SignerTeamContext } from "../components/BackendMethodologyReview";
 import type { CatalogField, MethodologyRecord } from "../api/methodologyReview";
+import { said } from "./said";
 
 afterEach(cleanup);
 
@@ -35,11 +36,11 @@ describe("who accepted a Methodology fact", () => {
     ["a removed member with a blank name", { name: "", login: "gone.person@acme.test" }, "a reviewer"],
   ])("shows initials for %s", (_case, by, initials) => {
     show(by);
-    expect(screen.getByText(new RegExp(`Accepted by ${initials}\\b`))).toBeInTheDocument();
+    expect(screen.getByText(said(new RegExp(`^Accepted by ${initials}\\b`)))).toBeInTheDocument();
     if (by.name) expect(screen.queryByText(new RegExp(by.name))).toBeNull();
     cleanup();
     show(by, "table", "edited"); // the Methodology review page: who is in the "Edited" mark's tooltip
-    expect(screen.getByText("Edited")).toHaveAttribute("title", expect.stringContaining(`Edited by ${initials} ·`));
+    expect(screen.getByText("Edited")).toHaveAttribute("title", expect.stringContaining(`Edited by ${by.name || initials} ·`)); // hover text: the name in full
   });
 });
 

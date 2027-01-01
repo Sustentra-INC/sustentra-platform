@@ -675,6 +675,7 @@ function PersonAvatar({ name, initial }: { name: string; initial?: string }) {
     <span
       className={`s1-team-avatar s1-team-avatar--lg s1-people__avatar s1-team-avatar--${name.trim() ? avatarTone(name) : 3}`}
       aria-hidden="true"
+      title={name.trim() || undefined}
     >
       {shown}
     </span>

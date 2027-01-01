@@ -10,6 +10,7 @@ import { useWindowedRows } from "../hooks/useWindowedRows";
 import type { ReviewValue } from "../types/review";
 import { resolveFieldKey } from "../utils/resolveFieldKey";
 import { DateMissingDot, RecordQualityFlags } from "./QualityChecksPanel";
+import { fullName } from "./Initials";
 
 /**
  * The accepted values of a calculation line: one row per accepted record, in the columns of Claire's "Data Point Review"
@@ -226,7 +227,9 @@ function ValueLink({ row, column, value, onOpenDocument }: { row: AcceptedRow; c
 function AcceptedBy({ name, initials, at }: { name: string; initials?: string; at: string | null }) {
   const [place, setPlace] = useState<{ right: number; top: number } | null>(null);
   const time = at ? formatStampTime(at) : "";
-  const text = `Accepted by ${initials || stampInitials(name)}${time ? ` · ${time}` : ""}`;
+  const stamp = (who: string) => `Accepted by ${who}${time ? ` · ${time}` : ""}`;
+  const text = stamp(initials || stampInitials(name));
+  const full = fullName(name);
   const show = (el: HTMLElement) => {
     const box = el.getBoundingClientRect();
     setPlace({ right: document.documentElement.clientWidth - box.right, top: box.bottom });
@@ -235,7 +238,8 @@ function AcceptedBy({ name, initials, at }: { name: string; initials?: string; a
     <span
       className="s1-sch-values__btn"
       role="img"
-      aria-label={text}
+      aria-label={full ? stamp(full) : text}
+      title={full}
       tabIndex={0}
       onMouseEnter={(e) => show(e.currentTarget)}
       onMouseLeave={() => setPlace(null)}

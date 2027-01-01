@@ -15,6 +15,7 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { ApiError } from "../../../lib/api";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import type { ReviewValue } from "../types/review";
+import { said } from "./said";
 
 /**
  * The document panel over a server that keeps one record per document as the real one does: it un-accepts on an edit,
@@ -231,7 +232,7 @@ describe("the record card (PRO-101, PRO-103)", () => {
     await openPanel({ onChanged });
     await ready();
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ · 12\/27\/26, 2:41\sPM$/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ · 12\/27\/26, 2:41\sPM$/))).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledWith("accepted");
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
     expect(server.puts).toHaveLength(0);
@@ -243,13 +244,13 @@ describe("the record card (PRO-101, PRO-103)", () => {
   it("PRO-76: the stamp shows the initials the server sends from Setup", async () => {
     server.accepted = { by: "Jordan Dale", initials: "JAD", at: "2026-12-27T15:00:00" };
     await openPanel();
-    expect(await screen.findByText(/^Accepted by JAD · /)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by JAD · /))).toBeInTheDocument();
   });
 
   it("shows a record accepted through its values alone as accepted, and Undo accept takes those back", async () => {
     server.byValues = { by: "Casey Quinn", at: "2026-12-10T14:41:00" };
     await openPanel();
-    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
     press("Undo accept");
     expect(await screen.findByRole("button", { name: "Accept" })).toBeInTheDocument();
@@ -261,12 +262,12 @@ describe("the record card (PRO-101, PRO-103)", () => {
     await openPanel();
     await ready();
     press("Accept");
-    await screen.findByText(/^Accepted by CQ/);
+    await screen.findByText(said(/^Accepted by CQ/));
     server.version = "2"; // a colleague changed the record and accepted it again
     server.accepted = { by: "Jordan Dale", at: "2026-12-27T15:00:00" };
     press("Undo accept");
     expect(await screen.findByText("The document changed. Check the record, then accept it again.")).toBeInTheDocument();
-    expect(screen.getByText(/^Accepted by JD/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Accepted by JD/))).toBeInTheDocument();
     press("Undo accept");
     expect(await screen.findByRole("button", { name: "Accept" })).toBeEnabled();
   });
@@ -292,7 +293,7 @@ describe("the record card (PRO-101, PRO-103)", () => {
     server.accepted = { by: "jordan.dale@example.com", at: "2026-12-27T14:41:00" };
     await openPanel();
     await ready();
-    expect(screen.getByText(/^Accepted by JD · /)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Accepted by JD · /))).toBeInTheDocument();
     expect(screen.queryByText(/example\.com/)).toBeNull();
   });
 
@@ -495,7 +496,7 @@ describe("nothing typed is lost", () => {
     await ready();
     server.accepted = { by: "Jordan Dale", at: "2026-12-27T09:00:00" };
     press("Accept");
-    expect(await screen.findByText(/^Accepted by JD · /)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by JD · /))).toBeInTheDocument();
     expect(server.calls).not.toContain("accept");
   });
 
@@ -513,7 +514,7 @@ describe("nothing typed is lost", () => {
     expect(box("Fuel quantity")).toHaveValue("900");
     expect(server.accepted).toBeNull();
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
   });
 
   it("a refused Accept says why in words", async () => {
@@ -533,7 +534,7 @@ describe("two people, one record", () => {
     await ready();
     type("Fuel quantity", "1,300");
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
     expect(server.calls.filter((c) => c !== "GET")).toEqual(["PUT", "accept"]);
     expect(server.puts[0].quantity.number).toBe("1,300");
     expect(server.most).toBe(1);
@@ -550,7 +551,7 @@ describe("two people, one record", () => {
     expect(server.puts).toHaveLength(1);
     expect(server.calls).not.toContain("accept");
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
     expect(server.record.fuel).toBe("Propane");
   });
 
@@ -646,7 +647,7 @@ describe("two people, one record", () => {
     arrive();
     server.hold = null;
     expect(await screen.findByRole("button", { name: "Keep my changes" }, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getByText(/^The record changed before your changes were saved: accepted by/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^The record changed before your changes were saved: accepted by/))).toBeInTheDocument();
     expect(box("Fuel quantity")).toHaveValue("1,300");
     expect(server.puts).toHaveLength(0);
     expect(server.accepted).not.toBeNull();
@@ -671,7 +672,7 @@ describe("two people, one record", () => {
     await ready();
     server.accepted = { by: "Jordan Dale", at: "2026-12-27T09:00:00" };
     fireEvent(document, new Event("visibilitychange"));
-    expect(await screen.findByText(/^Accepted by JD · /)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by JD · /))).toBeInTheDocument();
   });
 
   it("Close without saving drops the edits: the record opens as it is saved", async () => {
