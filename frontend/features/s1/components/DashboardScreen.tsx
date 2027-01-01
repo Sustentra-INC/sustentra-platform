@@ -223,8 +223,8 @@ function VerificationBox({ box, onClick }: { box: VerificationBoxFigures; onClic
     <button type="button" className="s1-dash__card" aria-labelledby={`${id}-title`} aria-describedby={`${id}-figures`} onClick={onClick}>
       <span id={`${id}-title`} className="s1-dash__card-title">{box.title}</span>
       <span id={`${id}-figures`} className="s1-dash__body">
-        <Line label="Reported" value={box.reported === null ? "Not entered" : formatTonnes(box.reported)} />
-        <Line label="Recomputed" value={box.recomputed === null ? "Not available" : formatTonnes(box.recomputed)} />
+        <Line label="Reported" unit="tCO₂e" value={box.reported === null ? "Not entered" : formatTonnes(box.reported)} />
+        <Line label="Recomputed" unit="tCO₂e" value={box.recomputed === null ? "Not available" : formatTonnes(box.recomputed)} />
         <Line label="Calculation lines" value={box.lines === null ? "—" : count(box.lines)} />
         <Line label="% Accepted" value={box.lines === null ? "—" : shareLabel(box.accepted, box.lines)} />
         <Line label="Review status" value={box.reviewed ? "Reviewed" : "Pending"} />
@@ -286,10 +286,13 @@ function Figure({ label, value, large = false }: { label: string; value: string;
 }
 
 /** A label and its value on one line. */
-function Line({ label, value }: { label: string; value: string }) {
+function Line({ label, unit, value }: { label: string; unit?: string; value: string }) {
   return (
     <span className="s1-dash__line">
-      <span className="s1-dash__label">{label}</span>
+      <span className="s1-dash__label">
+        {label}
+        {unit ? <span className="s1-vw-unit"> ({unit})</span> : null}
+      </span>
       <span className="s1-dash__value">{value}</span>
     </span>
   );
