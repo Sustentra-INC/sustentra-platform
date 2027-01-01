@@ -850,3 +850,21 @@ def test_a_msg_uploads_reads_as_lines_and_an_encrypted_one_halts(env: dict) -> N
     env["act_as"]("org_member", ORG_A)
     response = env["client"].post(url(doc, "pipeline/process"), json={})
     assert (response.status_code, response.json()["detail"]) == (422, ENCRYPTED_EMAIL)
+
+
+def test_the_content_route_sends_every_tab_and_one_whole_sheet_when_asked(env: dict) -> None:
+    import io
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.title = "Log"
+    book.active["A1"] = "x"
+    book.create_sheet("Blank")
+    out = io.BytesIO()
+    book.save(out)
+    doc = env["upload"]("two.xlsx", out.getvalue(), XLSX_MIME)
+    assert [s["name"] for s in env["client"].get(url(doc, "content")).json()["sheets"]] == ["Log", "Blank"]
+    one = env["client"].get(url(doc, "content"), params={"sheet": "Log", "whole": "true"}).json()
+    assert one == {"kind": "sheets", "sheets": [{"name": "Log", "columns": 1,
+                                                 "rows": [{"number": 1, "cells": ["x"]}]}], "truncated": False}

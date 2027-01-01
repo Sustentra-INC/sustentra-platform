@@ -14,6 +14,7 @@ sheets, rows, columns and cells) counts as located. Reads the stored file only.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import unicodedata
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.services.ai_locator import DocumentLine, document_lines, norm
-from backend.app.services.document_content_service import document_content
+from backend.app.services.document_content_service import MAX_COLUMNS, document_content
 from backend.app.services.methodology_prefill import _ELLIPSIS, _find, _words
 from backend.app.services.parser_service import ParserService
 
@@ -35,9 +36,33 @@ _BLOCK = re.compile(r"-b(\d+)$")
 _A1 = re.compile(r"([A-Z]{1,3})([1-9]\d*)$")
 _ANCHORED_KINDS = ("excel", "xls", "csv", "docx", "doc", "text", "email")  # read from the file itself: no AI, no OCR
 _CSV_ROW = re.compile(r"-r(\d+)-b\d+$")
+_PERCENT = re.compile(r"(\d+(?:,\d{3})*(?:\.\d+)?)%[.,;:)]?$")
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:e-?\d+)?$")
+_SPACED_PERCENT = re.compile(r"(?<=\d)\s+%")
 _QUOTE_CHARS = str.maketrans({c: "'" for c in "\u2018\u2019\u201a\u201b\u2032"}
                              | {c: '"' for c in "\u201c\u201d\u201e\u201f\u00ab\u00bb"}
                              | {c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"})
+
+
+def _percent(word: str) -> float | None:
+    match = _PERCENT.match(word)
+    return float(match.group(1).replace(",", "")) if match else None
+
+
+def _same_word(held: str, wanted: str) -> bool:
+    """The same word, or a quoted percentage and the fraction a workbook stores for it ("5.3%" and 0.053)."""
+
+    rate = _percent(wanted)
+    if rate is None or held == wanted:
+        return held == wanted
+    return bool(_NUMBER.match(held)) and math.isclose(float(held) * 100, rate, rel_tol=1e-9)
+
+
+def _within_number(held: str, wanted: str) -> bool:
+    """Whether a quoted percentage is only the tail of a longer one ("5.3%" in "15.3%")."""
+
+    before = held[:-len(wanted)] if held.endswith(wanted) else ""
+    return _percent(wanted) is not None and before[-1:] in tuple("0123456789.,")
 
 
 def _sheet(line: DocumentLine) -> str | None:
@@ -57,16 +82,24 @@ class SourceFile:
         self.rows: list[list[Any]] = tables[0].get("rows") or [] if is_csv and tables else []
         self.sheets = {name for line in self.lines if (name := _sheet(line))}  # visible ones only
         self._words: dict[int, list[str]] = {}
+        self._joined: dict[int, list[str]] = {}
         content = content or {}
         self.drawn_lines = len(content.get("lines") or [])
+        # Sheets the viewer reads later, or past the rows it was sent: it opens them at the cell, so any row counts.
+        self.later = {sheet.get("name") for sheet in content.get("sheets") or []
+                      if sheet.get("loaded") is False or sheet.get("truncated")}
         drawn = [(sheet.get("name"), row) for sheet in content.get("sheets") or [] for row in sheet["rows"]]
         self.drawn_cells = {(name, row["number"]): len(row["cells"]) for name, row in drawn}
         self.drawn_rows = {row["number"] for _, row in drawn}
 
-    def words(self, index: int) -> list[str]:
-        found = self._words.get(index)
+    def words(self, index: int, joined: bool = False) -> list[str]:
+        """The line's words; ``joined``: a "%" printed apart from its number belongs to it."""
+
+        kept = self._joined if joined else self._words
+        found = kept.get(index)
         if found is None:
-            found = self._words[index] = _words(self.lines[index].text)
+            text = self.lines[index].text
+            found = kept[index] = _words(_SPACED_PERCENT.sub("%", text) if joined else text)
         return found
 
     @cached_property
@@ -105,7 +138,10 @@ class SourceFile:
         column = 0
         for letter in address.group(1):
             column = column * 26 + ord(letter) - 64
-        return column <= self.drawn_cells.get((anchor["sheet"], int(address.group(2))), 0)
+        width = self.drawn_cells.get((anchor["sheet"], int(address.group(2))))
+        if width is None and anchor["sheet"] in self.later:
+            width = MAX_COLUMNS
+        return column <= (width or 0)
 
 
 _LOCK = threading.Lock()  # one file read at a time: a large workbook's lines and cells are large
@@ -126,7 +162,7 @@ def read_source(path: Path, document_id: str, mime_type: str | None) -> SourceFi
                 return _LAST[1]
             _LAST = None  # let the old one go before the next is read
             output = ParserService().parse_document(path, document_id, "source-locations", mime_type=mime_type)
-            source = SourceFile(output, document_content(path, mime_type))
+            source = SourceFile(output, document_content(path, mime_type, all_sheets=True))
             _LAST = (key, source)
             return source
     except Exception as exc:  # noqa: BLE001 - the page must open without highlights; log the type only
@@ -135,27 +171,48 @@ def read_source(path: Path, document_id: str, mime_type: str | None) -> SourceFi
         return None
 
 
-def _covered(source: SourceFile, at: int, wanted: list[str]) -> int:
+def _covered(source: SourceFile, at: int, wanted: list[str], joined: bool = False) -> int:
     """How many cells or lines from ``at`` the quote takes when it starts in that one; 0 when it does not. A word
     split by a hyphen at a line's end, or words the file runs together or spaces apart, still match."""
 
     lines = source.lines
     hay: list[str] = []
     squashed = "".join(wanted)
+    rated = any(_percent(word) is not None for word in wanted)
     for count, index in enumerate(range(at, min(at + MAX_SPAN, len(lines))), start=1):
         if _sheet(lines[index]) != _sheet(lines[at]):
             break
-        tokens = source.words(index)
-        if hay and tokens and hay[-1].endswith("-") and len(hay[-1]) > 1 and tokens[0][:1].isalpha():
+        tokens = source.words(index, joined)
+        # A word split by its hyphen; not a line of dashes ("---------- Forwarded message ---------").
+        if hay and tokens and hay[-1].endswith("-") and hay[-1][-2:-1].isalnum() and tokens[0][:1].isalpha():
             hay[-1] = hay[-1][:-1] + tokens[0]
             hay.extend(tokens[1:])
         else:
             hay.extend(tokens)
-        if any(found < len(source.words(at)) for found in _find(hay, wanted)):
+        if any(found < len(source.words(at, joined)) and not (rated and _within_number(hay[found], wanted[0]))
+               for found in _find(hay, wanted)):
             return count
-        if len(squashed) >= SQUASH_CHARS and 0 <= "".join(hay).find(squashed) < len("".join(source.words(at))):
+        if len(squashed) >= SQUASH_CHARS and 0 <= "".join(hay).find(squashed) < len("".join(source.words(at, joined))):
             return count
     return 0
+
+
+def _stored_rate(source: SourceFile, stored: int, wanted: list[str], first: bool) -> int | None:
+    """The cell that stores a quoted percentage as its fraction: the named one, or for a later piece of a quote the one
+    cell of the named cell's row that does. Never another row or sheet."""
+
+    def holds(index: int) -> bool:
+        held = source.words(index, True)
+        return len(held) == len(wanted) and all(map(_same_word, held, wanted))
+
+    if first:
+        return stored if holds(stored) else None
+    sheet = _sheet(source.lines[stored])
+    row = str(source.lines[stored].source_reference.get("cell_or_range") or "").lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    found = [i for i, line in enumerate(source.lines) if _sheet(line) == sheet
+             and str(line.source_reference.get("cell_or_range") or "").lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == row
+             and holds(i)]
+    return found[0] if len(found) == 1 else None
 
 
 def _named(reference: Mapping[str, Any]) -> tuple[str, str]:
@@ -211,7 +268,8 @@ def _anchor(source: SourceFile, line: DocumentLine, part: str) -> dict[str, Any]
         block = _BLOCK.search(line.block_id)
         position = int(block.group(1)) - 1 if block else -1
         cells = source.rows[position] if 0 <= position < len(source.rows) else []
-        holding = [i for i, cell in enumerate(cells) if _exact(str(cell), part) is not None]
+        holding = [i for i, cell in enumerate(cells) if _exact(str(cell), part) is not None
+                   or ("%" in part and _exact(_SPACED_PERCENT.sub("%", str(cell)), _SPACED_PERCENT.sub("%", part)) is not None)]
         # The viewer splits on commas, so a column of any other file is not the one it draws.
         column = holding[0] if len(holding) == 1 and source.delimiter is None else None
         return {"kind": "row", "row": int(row.group(1)), "column": column}
@@ -227,31 +285,48 @@ def locate(source: SourceFile, quote: str, reference: Mapping[str, Any] | None) 
 
     parts = [p.strip() for p in _ELLIPSIS.split(quote) if p.strip()]
     stored = _stored(source.lines, reference or {})
-    named = bool(_named(reference or {})[1])
+    sheet, named_cell = _named(reference or {})
+    named = bool(named_cell)
     out: list[dict[str, Any]] = []
     for number, part in enumerate(parts):
-        wanted = _words(part)
-        if not wanted:
+        quoted = _words(part)
+        if not quoted:
             continue
-        at = stored if number == 0 else None
-        count = _covered(source, at, wanted) if at is not None else 0
-        if not count and at is not None and len(wanted) > CUT_WORDS:  # a long quote is stored cut, mid-word perhaps
-            count = _covered(source, at, wanted[:-1])
-        if not count:
+        # As printed first; then with a "%" printed apart from its number joined to it, in the quote and the file.
+        forms = [(quoted, False)]
+        if "%" in part:
+            forms.append((_words(_SPACED_PERCENT.sub("%", part)), True))
+        at, count, printed = None, 0, False
+        for wanted, joined in forms:
+            if number == 0 and stored is not None:
+                count = _covered(source, stored, wanted, joined)
+                if not count and len(wanted) > CUT_WORDS:  # a long quote is stored cut, mid-word perhaps
+                    count = _covered(source, stored, wanted[:-1], joined)
+                if count:
+                    at = stored
+                    break
+            if printed:
+                continue
             starts: list[tuple[int, int]] = []
             for index in source.may_start(wanted):
-                if found := _covered(source, index, wanted):
+                if found := _covered(source, index, wanted, joined):
                     starts.append((index, found))
                 if len(starts) > 1:
                     break
+            printed = bool(starts)
             # The link names a cell or row: what is highlighted must include it.
             holds_named = len(starts) == 1 and stored is not None and starts[0][0] <= stored < sum(starts[0])
-            if number == 0 and named and not holds_named:
+            if len(starts) == 1 and (holds_named or number or not named):
+                at, count = starts[0]
+                break
+        # Printed nowhere: a workbook may store the fraction, looked for only where the reference points.
+        if not count and not printed and "%" in part and sheet and named and stored is not None:
+            at = _stored_rate(source, stored, forms[-1][0], number == 0)
+            count = int(at is not None)
+        if at is None or not count:
+            if number == 0 and named:
                 return []
-            if len(starts) != 1:
-                continue
-            at, count = starts[0]
-        assert at is not None
+            continue
         for line in source.lines[at:at + count]:
             anchor = _anchor(source, line, part)
             if anchor is not None and anchor not in out and source.shows(anchor):
