@@ -89,7 +89,7 @@ import { GlossaryPage } from "../components/GlossaryPage";
 import { uploadProblemTitle } from "../constants/uploads";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { inScopeFieldPlaceholders } from "../fixtures/scope/inScopeFields";
-import type { EngagementConfig, InScopeField, RecalculationSettings } from "../types";
+import type { EngagementConfig, FacilityOption, InScopeField, RecalculationSettings } from "../types";
 import type { Ask } from "../types/requests";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
@@ -2081,17 +2081,19 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  // The facilities Methodology review shows, as the Supporting documents tree last read them.
+  const [offeredFacilities, setOfferedFacilities] = useState<FacilityOption[]>();
   // Backend mode: the evidence as the screens show it (Setup facility, period, decisions).
   const facts = useMemo(() => documentFacts(workspaceFields), [workspaceFields]);
   const evidenceView = useMemo(
     () =>
       dataMode === "backend"
         ? withAutoRead(
-            withReadingState(applyDocumentView(evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName), reads.runs),
+            withReadingState(applyDocumentView(evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, offeredFacilities), reads.runs),
             autoRead
           )
         : evidenceItems,
-    [dataMode, evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, reads.runs, autoRead]
+    [dataMode, evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, reads.runs, autoRead, offeredFacilities]
   );
   // The data quality checks behind the Evidence screen's Issue column (backend mode), fetched
   // again when the documents or the reviewer's decisions change.
@@ -3026,6 +3028,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     onOpenSchedule: (lineKey) => setActiveView({ name: "schedule", lineKey }),
                     onMovePlacement: moveDocumentPlacement,
                     onPlaceOnFacility: placeDocumentOnFacility,
+                    onFacilityList: setOfferedFacilities,
                     onCreateLine: createLine,
                     onRenameLine: renameLine,
                     onDeleteLine: deleteLine,

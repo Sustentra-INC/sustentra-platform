@@ -3626,6 +3626,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 /* a long group draws its rows in wrappers (windowed): the first row still has no top border */
 .s1-et-body > .s1-et-docs > [data-win-index="0"] > .s1-et-doc { border-top: 0; }
 .s1-et-doc__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); font-size: var(--text-sm); color: var(--ink-3); min-width: 0; }
+.s1-et-doc__meta .s1-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .s1-ai-facility { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .s1-et-doc__vals { font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .s1-et-none {

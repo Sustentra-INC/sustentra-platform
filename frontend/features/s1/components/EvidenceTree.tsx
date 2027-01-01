@@ -36,13 +36,14 @@ import {
   waitingFromRequest,
 } from "../api/evidenceTree";
 import { ApiError } from "../../../lib/api";
-import { getMethodologyReview } from "../api/methodologyReview";
+import { getMethodologyReview, type FacilityList } from "../api/methodologyReview";
 import { factsReadByDocument } from "../utils/methodologyFacts";
 import { userFacingApiError } from "../api/s1Backend";
-import type { EngagementConfig } from "../types";
+import type { EngagementConfig, FacilityOption } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
 import { rowClick } from "../utils/rowClick";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
+import { shownFacilities } from "./FacilitiesEditor";
 import { SummaryAccept } from "./SummaryAccept";
 import { SignOffControl } from "./SignOff";
 import { AiFacilityNote } from "./AiFacilityNote";
@@ -68,7 +69,9 @@ export interface RereadState {
 /** What the page knows about a document beyond the tree: shown and acted on from its row. */
 export interface TreeDocDetails {
   /** `rowId` names the row: a document can be on several. */
-  meta: (documentId: string, rowId: string, row: { arrived: boolean; excluded: boolean }) => ReactNode;
+  meta: (documentId: string, rowId: string, row: { arrived: boolean; excluded: boolean; placed?: boolean }) => ReactNode;
+  /** The facility the reviewer chose for a document, by name; null when they chose none. */
+  chosenFacility: (documentId: string) => string | null;
   /** The "…" entries for the document's type, facility, notes, relationships, history and withdrawal. */
   menu: (documentId: string, rowId: string) => ActionMenuEntry[];
   /** What the row opened: the note field, the relationship question or the history. */
@@ -79,6 +82,8 @@ export interface TreeDocDetails {
 
 export interface EvidenceTreeProps {
   engagement: EngagementConfig;
+  /** The facilities Methodology review shows, accepted or still waiting for its Accept; told when they are read. */
+  onFacilityList?: (facilities: FacilityOption[]) => void;
   /** Changes when the evidence changes (a read finished, a file arrived): the tree loads again. */
   reloadKey: string;
   /** The facility the tree is filtered to, or null for all. Kept by the app. */
@@ -223,16 +228,30 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const openAllOnLoad = useRef(false);
   // Facts Methodology review has read, by document. null: not known (loading, or the server did not answer).
   const [facts, setFacts] = useState<Map<string, number> | null>(null);
+  const [read, setRead] = useState<{ engagementId: string; list?: FacilityList }>();
 
   useEffect(() => {
     let live = true;
     getMethodologyReview(engagementId)
-      .then((data) => live && setFacts(factsReadByDocument(data)))
+      .then((data) => {
+        if (!live) return;
+        setFacts(factsReadByDocument(data));
+        setRead({ engagementId, list: data.facilityList });
+      })
       .catch(() => live && setFacts(null));
     return () => {
       live = false;
     };
   }, [engagementId, reloadKey, reload]);
+
+  const { engagement: setup, onFacilityList } = props;
+  const offered = shownFacilities(setup, read?.engagementId === engagementId ? read.list : undefined);
+  // Told by what it holds: the engagement is a new object on most renders.
+  const offeredKey = JSON.stringify(offered);
+  useEffect(() => {
+    onFacilityList?.(offered);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offeredKey, onFacilityList]);
 
   // The whole tree (Block 1 and the "All facilities" view) and the tree of the one facility filtered to are each
   // kept until the evidence changes, so switching tabs with a filter set asks the server for nothing it already has
@@ -447,6 +466,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // The document opens for the calculation line its row sits on.
     const open = () => props.onOpenExtraction(doc.document_id, lineMap.has(from) ? from : undefined);
     const period = doc.period_start && doc.period_end ? formatPeriod(doc.period_start, doc.period_end) : null;
+    // Where the server has not placed the document, the reviewer's own choice replaces the names its rows print.
+    const facility = doc.facility_id ? doc.facility_name : (props.docDetails?.chosenFacility(doc.document_id) ?? doc.facility_name);
     // This session's own state wins; else what the server kept (so a reload still shows it, and the way to try again).
     const local = props.rereads?.[doc.document_id];
     const kept = doc.reread;
@@ -472,8 +493,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         <span className="s1-et-doc__meta">
           {arrival ? <ArrivalMeta from={arrival.fromRequest} /> : null}
           {/* Under a facility's own line the facility is already named by the line. */}
-          {doc.facility_name && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
-            <span className="s1-chip">{doc.facility_name}</span>
+          {facility && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
+            <span className="s1-chip">{facility}</span>
           ) : null}
           {doc.facility_suggestion ? (
             <AiFacilityNote
@@ -524,7 +545,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           ) : null}
           {doc.flags.includes("unknown_line") ? <span>Its line was deleted</span> : null}
           {signable && period ? <span>{period}</span> : null}
-          {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false })}
+          {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false, placed: Boolean(doc.facility_id) })}
         </span>
         </span>
         {signable ? (

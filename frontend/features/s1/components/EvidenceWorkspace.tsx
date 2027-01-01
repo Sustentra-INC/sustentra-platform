@@ -2,7 +2,7 @@
 
 import { ChevronRight, Send, StickyNote, Upload } from "lucide-react";
 import { IconActivity, IconDocument, IconNote, IconSend, IconTrash } from "./icons";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 
 import { createAuditIntent, type AuditIntentAction, type SessionAuditEntry } from "../utils/auditIntent";
 import type {
@@ -10,6 +10,7 @@ import type {
   ContainerState,
   EngagementConfig,
   EvidenceItem,
+  FacilityOption,
   NoteEntry,
   RequestType,
 } from "../types";
@@ -134,7 +135,7 @@ interface EvidenceWorkspaceProps {
   /** The calculation-line tree. The app always gives it; without it a plain table lists the documents. */
   tree?: Pick<
     EvidenceTreeProps,
-    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
+    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onFacilityList" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
   >;
 }
 
@@ -205,6 +206,17 @@ export function EvidenceWorkspace({
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
+  // The facilities Methodology review shows, once the tree has read them: its accepted list, or the one waiting.
+  const [offered, setOffered] = useState<FacilityOption[] | null>(null);
+  const facilityChoices = (offered ?? engagement.facilities).filter((f) => f.name.trim());
+  const tellOffered = tree?.onFacilityList;
+  const onFacilityList = useCallback(
+    (list: FacilityOption[]) => {
+      setOffered(list);
+      tellOffered?.(list);
+    },
+    [tellOffered]
+  );
   const [modalDoc, setModalDoc] = useState<EvidenceItem | null>(null);
   // The document whose Withdraw is waiting for the reviewer's yes (the app's own window, not the browser's).
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
@@ -322,7 +334,7 @@ export function EvidenceWorkspace({
   }
 
   function setFacility(documentId: string, facilityId: string) {
-    const facility = engagement.facilities.find((f) => f.facilityId === facilityId);
+    const facility = facilityChoices.find((f) => f.facilityId === facilityId);
     if (!facility) return;
     onEvidenceChange((cur) =>
       cur.map((i) =>
@@ -411,7 +423,11 @@ export function EvidenceWorkspace({
 
   /** What the removed By document type view had on a document's row, for the tree's row. */
   const docDetails: TreeDocDetails = {
-    meta: (documentId, rowId, { arrived, excluded }) => {
+    chosenFacility: (documentId) => {
+      const item = items.find((i) => i.documentId === documentId);
+      return item?.facilitySource === "reviewer" ? (item.facilityName ?? null) : null;
+    },
+    meta: (documentId, rowId, { arrived, excluded, placed }) => {
       const item = items.find((i) => i.documentId === documentId);
       if (!item) return null;
       return (
@@ -425,6 +441,8 @@ export function EvidenceWorkspace({
           qualityChecks={qualityChecks}
           arrived={arrived}
           excluded={excluded}
+          placed={placed}
+          facilityChoices={facilityChoices}
           onSetType={setType}
           onSetFacility={setFacility}
           onToggleHistory={() => (historyRows[documentId] === rowId ? toggleHistory(documentId) : openHistory(documentId, rowId))}
@@ -554,6 +572,7 @@ export function EvidenceWorkspace({
           {tree && showTree ? (
             <EvidenceTree
               docDetails={docDetails}
+              onFacilityList={onFacilityList}
               only={only}
               onlyLabel={only ? describeFilter(stateFilter ? facilityFilter : null, headerFilter, engagement) : undefined}
               onShownDocuments={setTreeIds}
@@ -689,6 +708,7 @@ export function EvidenceWorkspace({
                                   items={items}
                                   asks={asks}
                                   engagement={engagement}
+                                  facilityChoices={facilityChoices}
                                   writesEnabled={writesEnabled}
                                   typeOptions={typeOptions}
                                   qualityChecks={qualityChecks}
@@ -885,6 +905,7 @@ function WorkspaceRow(props: {
   items: EvidenceItem[];
   asks: Ask[];
   engagement: EngagementConfig;
+  facilityChoices: FacilityOption[];
   writesEnabled: boolean;
   typeOptions: string[];
   qualityChecks?: QualityCheck[];
@@ -946,13 +967,13 @@ function WorkspaceRow(props: {
 
       {/* Facility: the picker sits inline while it is not known */}
       <td>
-        {props.writesEnabled && item.facilityState === "unresolved" ? (
+        {props.writesEnabled && item.facilityState === "unresolved" && props.facilityChoices.length ? (
           <Dropdown
             ariaLabel="Set facility"
             value={item.facilityId ?? ""}
             placeholder="Choose facility"
             onChange={(next) => props.onSetFacility(item.documentId, next)}
-            options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
+            options={props.facilityChoices.map((f) => ({ value: f.facilityId, label: f.name }))}
           />
         ) : (
           <FacilityCell item={item} />
@@ -1199,6 +1220,8 @@ function DocumentMeta({
   qualityChecks,
   arrived,
   excluded,
+  placed,
+  facilityChoices,
   onSetType,
   onSetFacility,
   onToggleHistory,
@@ -1215,6 +1238,9 @@ function DocumentMeta({
   arrived: boolean;
   /** Under Excluded documents: the row says why, so no status or issues. */
   excluded: boolean;
+  /** The tree's row is already on a facility. */
+  placed?: boolean;
+  facilityChoices: FacilityOption[];
   onSetType: (id: string, type: string) => void;
   onSetFacility: (id: string, facilityId: string) => void;
   onToggleHistory: () => void;
@@ -1229,7 +1255,7 @@ function DocumentMeta({
   ];
   const ask = latestAsk(asks, item.documentId);
   const notes = item.notes ?? [];
-  const pickFacility = writesEnabled && !excluded && item.facilityState === "unresolved";
+  const pickFacility = writesEnabled && !excluded && !placed && item.facilityState === "unresolved" && facilityChoices.length > 0;
   const pickType =
     writesEnabled &&
     !excluded &&
@@ -1262,9 +1288,9 @@ function DocumentMeta({
           value={item.facilityId ?? ""}
           placeholder="Choose facility"
           onChange={(next) => onSetFacility(item.documentId, next)}
-          options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
+          options={facilityChoices.map((f) => ({ value: f.facilityId, label: f.name }))}
         />
-      ) : excluded || item.facilityState !== "resolved" ? (
+      ) : excluded || (!placed && item.facilityState !== "resolved") ? (
         <FacilityCell item={item} />
       ) : null}
       {excluded || arrived ? null : (
