@@ -37,11 +37,12 @@ Returned by every action. Fields the client writes: `id`, `type`, `whatIsNeeded`
 |---|---|
 | `type` | `missing_document`, `replace_document`, `missing_data`, `clarify`, `confirm_or_restate` |
 | `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved` -> (reopen) `requested`; or `withdrawn` from `not_yet_sent` / `requested` |
-| `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]`; `calculation_line` (PRO-109) |
+| `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]`; `calculation_line` (PRO-109); `inquiry` |
 | `source.lineKey`, `source.inputId` | PRO-109: only for `origin: "calculation_line"` (`lineKey` required, the key of the calculation line as in `/calculation-lines/{line_key}/...`; `inputId` optional, the line's input id). Absent on every other request. Returned unchanged in the request and in the Requests tree/thread summaries |
 | `requestNumber`, `lineNumber` | `null` until sent. The number is shared by the requests sent together; the line number is their position in that request |
 | `resolution` | `null` or `{at, by, link, note}` |
 | `assignees`, `client_contacts` | BE-10: present once set (lists of ids; absent until the request was created with them or `PATCH .../people` ran). Never shown to a client |
+| `reminder`, `conclusion` | see "The Requests page" below. Absent until set. Never shown to a client |
 | `history[].kind` | `raised`, `edited`, `sent` (`detail: "request 3"`), `resolved`, `reopened`, `withdrawn` (`detail`: the reason) |
 
 `category` is the Requests-tree node the request is filed under (see below); it is absent when none was given (it then shows under its default node, worked out when read). Times are `YYYY-MM-DDTHH:MM:SS.mmmZ`.
@@ -175,6 +176,100 @@ Move a request to another tree node, in any state.
 - Who: writers. Body: `{ "category": "methodology:boundary" }`. Response `200`: the request with the new `category`. Same node: no change, nothing recorded.
 - Errors: `404 Engagement not found.` and `409 Engagement is archived.` (sentences), `404 Request not found.` (sentence), then codes: `422 invalid_category`, `422 invalid_body`, `422 unknown_field`, `422 request_too_large`.
 - Side effects: audit `request_moved` (`from`, `to`).
+
+---
+
+## The Requests page: list, reminder, conclusion
+
+The server half of the Requests sheet of 29 Dec. The four statuses, `/resolve`, the tree and every route below are unchanged, so the old screen goes on working. No database change, no timer, and **nothing here sends anything**.
+
+### GET /api/v1/engagements/{engagement_id}/requests/list
+
+Every request of the engagement, flat, with its tab. Who: readers (an archived engagement too). Errors: `404`.
+
+```json
+{
+  "items": [
+    {
+      "id": "ASK-7", "number": 7, "lineNumber": 1,
+      "title": "Gas bill, Aug 2025", "text": "Please send the August 2025 gas bill.", "type": "missing_document",
+      "category": { "key": "stationary:natural-gas", "label": "Natural Gas" },
+      "facility": "Kent Cannery", "period": "Aug 2025",
+      "from": "supporting_documents",
+      "source": { "documentId": null, "fieldKey": null, "lineKey": null, "inputId": null },
+      "state": "resolved", "status": "closed", "tab": "closed",
+      "reminderDays": 3, "followUpOn": null, "followUpDue": false,
+      "sentAt": "2027-01-05T09:00:00.000Z", "lastActivityAt": "2027-01-09T09:49:00.000Z",
+      "lastReplyKind": "client", "hasNewClientFile": true,
+      "conclusion": {
+        "outcome": "misstatement", "corrected": true, "material": null,
+        "result": "corrected_misstatement", "label": "Corrected misstatement", "printsAs": "Misstatement, corrected", "toFindings": false,
+        "reason": "The client sent the corrected bill.", "reasonDraftedByAi": false,
+        "by": "Jane Doe", "byUserId": "5d1c…", "at": "2027-01-09T10:02:00.000Z"
+      },
+      "resolution": { "at": "2027-01-09T10:02:00.000Z", "by": "Jane Doe", "link": null, "note": null },
+      "withdrawReason": null
+    }
+  ],
+  "counts": { "review": 0, "awaiting": 0, "closed": 1 }
+}
+```
+
+| `status` | when | `tab` (screen name) |
+|---|---|---|
+| `draft` | not sent | `review` (Review) |
+| `pending` | sent, and the client wrote last or a follow-up is due | `review` |
+| `sent` | sent, waiting on the client | `awaiting` (Awaiting) |
+| `closed` | resolved (or a state this version does not know) | `closed` (Closed) |
+| `withdrawn` | withdrawn | `closed` |
+
+- `from`: `inquiry` (Inquiry), `supporting_documents` (Supporting documents), `methodology_review` (Methodology review), `verification` (Verification), `requests` (Requests). `source` holds the ids for the link back.
+- `type`: the five request types. `category` is the node the Requests tree puts the request on; a category's Unassigned folder shows as the category; `Uncategorised` when on none.
+- `conclusion` is `null` while open and on a request closed without one (old records, `/resolve`, withdrawn): no result is made up. Such a request shows `resolution.note` / `withdrawReason`.
+- Order: due follow-ups first (longest overdue at the top), then oldest raised first. The screen applies its own search and Type filter.
+
+### The reminder
+
+The auditor's own reminder, stored on the request as `reminder: {days, setAt, setBy}`. Choices: `1` (1 day), `3` (3 days, default), `7` (1 week), `null` (Off).
+
+- `followUpOn` = the later of our last message (the send, a team reply or chaser, a reopen) and the day the reminder was set, plus `days` calendar days. Dates are UTC.
+- `followUpDue` is true on that day and after. It is worked out on each read; nobody is emailed or notified.
+- `null` when off, when the client wrote last, when the request is not open, and on requests sent before reminders existed.
+- `POST .../requests/send` takes `reminderDays` (`1`, `3`, `7` or `null`; **3 when left out**) for every request of the send.
+
+### PUT /api/v1/engagements/{engagement_id}/requests/{ask_id}/reminder
+
+- Who: writers. Body: `{ "days": 1 | 3 | 7 | null }` (required). Response `200`: the request. Setting it counts from today again.
+- Errors: `404`, `409 request_not_open` (a draft, closed or withdrawn), `409` sentence (archived), `422` validation array, `422` sentence (request too large).
+- No audit event and no history entry: `reminder.setBy` and `setAt` say who and when.
+
+### POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/conclude
+
+Closes a sent request with its conclusion. The server works out the result.
+
+- Who: writers. Body (unknown fields `422`): `{ "outcome", "corrected"?, "material"?, "reason", "reasonDraftedByAi"? }`. `reason` is required, 1-2000 characters after trimming. The booleans must be real booleans.
+
+| How did it end? (`outcome`) | Did the client correct it? (`corrected`) | Is it above materiality? (`material`) | `result` | `label` | `printsAs` (export) | Findings |
+|---|---|---|---|---|---|---|
+| `no_issue` | not sent | not sent | `no_issue` | No issue | Clarification resolved | |
+| `misstatement` | `true` | not sent | `corrected_misstatement` | Corrected misstatement | Misstatement, corrected | |
+| `misstatement` | `false` | `false` | `immaterial_misstatement` | Immaterial misstatement | Misstatement, not corrected, not material | |
+| `misstatement` | `false` | `true` | `material_misstatement` | Material misstatement | Material misstatement, not corrected | goes |
+| `nonconformity` | `true` | not sent | `corrected_nonconformity` | Corrected nonconformity | Nonconformity, corrected | |
+| `nonconformity` | `false` | not sent | `open_nonconformity` | Open nonconformity | Nonconformity, not corrected | goes |
+| `no_evidence` | not sent | not sent | `no_evidence` | No evidence | Evidence not obtained | goes |
+
+"Goes to Findings" is only the `toFindings` flag: nothing is sent to Findings yet.
+
+- Response `200`: the request, `state: "resolved"`, with `resolution` (no link or note) and `conclusion` (the stored keys, without `label`, `printsAs`, `toFindings`: read those from the list).
+- Errors: `404`; `409` sentence, as `/resolve` (a draft, already closed, withdrawn; of two people closing at once one gets this); `409` archived; `422 {"detail": "invalid_conclusion"}` (any other mix of answers); `422` validation array (no reason, unknown field); `422` sentence (request too large).
+- Side effects: audit `request_resolved` (`ask_id`, `request_number`, `result`, `reason_drafted_by_ai`; never the reason).
+- `reopen` takes the conclusion off the request and keeps it on the `reopened` history event. `/resolve` never carries one.
+- **The client portal shows none of this**: no conclusion, result, reason, reminder or assignee.
+
+### Also
+
+- `source.origin` may be `inquiry`. A request id starting `ASK-INQ-` is the server's: a browser sending one gets `422 reserved_request_id`.
 
 ---
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## Requests: flat list, reminder and conclusion (Requests sheet 29 Dec, piece 2)
+
+No migration. No figure moves. No email. Old requests are not rewritten and the old screen works as before. See `requests.md`.
+
+- New `GET .../requests/list`: every request with its status (`draft`, `sent`, `pending`, `closed`, `withdrawn`), its tab (`review`, `awaiting`, `closed`), category, From, follow-up date and conclusion, and the three tab counts.
+- New `PUT .../requests/{id}/reminder` (`days`: 1, 3, 7 or null). `POST .../requests/send` takes `reminderDays`, **3 when left out**, so requests sent from the old screen get a 3-day reminder too.
+- New `POST .../requests/{id}/conclude`: the server works out one of the seven results; a reason is required; a draft cannot be closed.
+- `reopen` moves a conclusion onto its history event.
+- `source.origin: "inquiry"` is accepted; request ids starting `ASK-INQ-` are refused from a browser.
+
 ## A stationary line can take its own emission factor source and GWP set (PRO-162, 29 Dec 2026)
 
 No migration, no new route. **No figure moves on a line with no pick of its own.** The source and set accepted on Methodology review stay every line's default, and nothing is calculated before they are accepted.
