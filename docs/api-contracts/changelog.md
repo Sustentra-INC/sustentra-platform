@@ -2,7 +2,7 @@
 
 ## Review fixes: Inquiry coverage, emailed answers, identical files (31 Dec 2026)
 
-Inquiry: a Company-wide line is Done by itself only on bills placed at the one facility; rejected or waiting records and bills of sites not in Setup cover nothing; a facility name two facilities share never finishes a line. `POST .../replies` with `receivedByEmailFrom` answers `409 idempotency_key_reused` for a key used by another kind of reply. A failed upload is no longer the original of an identical file sent again: it becomes the copy.
+Inquiry: a Company-wide line is Done by itself only on bills placed at the one facility; rejected or waiting records and bills of sites not in Setup cover nothing; a facility name two facilities share never finishes a line. `POST .../replies` with `receivedByEmailFrom` answers `409 idempotency_key_reused` for a key used by another kind of reply. An upload that failed before it was ever read or used (no read, value, decision, note, sign-off or request link) is no longer the original of an identical file sent again: it becomes the copy. A file whose reading failed stays the original, and its figures keep counting once.
 
 ## Inquiry: client uploads on a line and the due-date hand-over, server only (31 Dec 2026)
 
