@@ -44,6 +44,8 @@ export interface RequestsPageProps {
   page: PageState;
   update: UpdatePage;
   myUserId?: string | null;
+  /** False for a read-only member or an archived engagement: they only read. */
+  canEdit?: boolean;
   threads: RequestThreads;
   onThreadsChange: (next: RequestThreads) => void;
   onReplyFileFiled?: (filed: ReplyFileFiled) => void | Promise<void>;
@@ -183,7 +185,14 @@ export function RequestsPage(props: RequestsPageProps) {
   });
 
   // Read on both lists: the switch shows both counts.
-  const inquiry = useInquiry(engagementId, page.inquiry, update, `${which}:${asks.length}`, changed);
+  const inquiry = useInquiry(
+    engagementId,
+    page.inquiry,
+    update,
+    `${which}:${asks.length}`,
+    changed,
+    which === "inquiry" && Boolean(props.canEdit)
+  );
   const count = { inquiry: inquiry.data?.notDone, requests: list ? list.counts.review + list.counts.awaiting : undefined };
   const openList = (next: (typeof LISTS)[number]) => update((p) => ({ ...p, list: next }));
 

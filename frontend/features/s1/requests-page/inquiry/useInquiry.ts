@@ -40,7 +40,15 @@ const saving = new Map<string, Promise<boolean>>();
  * The Inquiry list: its reads and every change. What is typed lives in the page's state and is saved when a field is
  * left; it stays there until the server has it, so a refusal, a lost connection or another screen loses nothing.
  */
-export function useInquiry(engagementId: string, state: InquiryState, updatePage: UpdatePage, readAgainWhen: unknown, onChanged: () => void) {
+export function useInquiry(
+  engagementId: string,
+  state: InquiryState,
+  updatePage: UpdatePage,
+  readAgainWhen: unknown,
+  onChanged: () => void,
+  /** True while the list is on screen for a person who can change it: opening it runs the due-date hand-over. */
+  handOver = false
+) {
   const [version, setVersion] = useState(0);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   // The list as last read and why the last read failed. Nothing read is never an empty list.
@@ -55,13 +63,31 @@ export function useInquiry(engagementId: string, state: InquiryState, updatePage
     },
     [engagementId]
   );
+  const changedRef = useRef(onChanged);
+  useEffect(() => {
+    changedRef.current = onChanged;
+  });
+  const handedOver = useRef(false);
   useEffect(() => {
     const mine = ++call.current;
-    server.getInquiry(engagementId).then(
+    const opening = handOver && !handedOver.current;
+    handedOver.current = handOver;
+    // A hand-over that fails is not the person's problem: the list is simply read.
+    const read = opening
+      ? server.syncInquiry(engagementId).then(
+          (data) => {
+            if (data.draftsMade || data.draftsRemoved) changedRef.current();
+            if (mine !== call.current) reload(); // a read that overtook it may be from before
+            return data;
+          },
+          () => server.getInquiry(engagementId)
+        )
+      : server.getInquiry(engagementId);
+    read.then(
       (data) => mine === call.current && take(data),
       (error: unknown) => mine === call.current && setRead((cur) => ({ ...cur, problem: inquiryMessage(error) }))
     );
-  }, [engagementId, version, readAgainWhen, take]);
+  }, [engagementId, version, readAgainWhen, handOver, take, reload]);
 
   /** One line as a change answered it, shown at once; the list is then read again for its counts. */
   const put = useCallback(

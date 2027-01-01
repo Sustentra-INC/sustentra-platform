@@ -10,7 +10,7 @@ import { lastRealm } from "../auth/lastRealm";
 import { Dropdown } from "../s1/components/Dropdown";
 import { codeOf, listEngagements, type PortalEngagement } from "./api";
 import { Notifications } from "./Notifications";
-import { EngagementView } from "./EngagementView";
+import { documentKey, EngagementView } from "./EngagementView";
 import { periodText } from "./format";
 import { createStore, draftKey } from "./store";
 import { Dialog } from "../s1/components/Dialog";
@@ -145,13 +145,14 @@ export function PortalApp({
           })),
         ...store
           .failedUploads()
-          .filter((u) => u.engagementId !== engagement?.id)
+          // Shown where it happened while that is on screen: the general upload, or the open document.
+          .filter((u) => u.engagementId !== engagement?.id || (u.lineId !== null && chosen.ask !== documentKey(u.lineId)))
           .map((u) => ({
             key: u.item.id,
             e: u.engagementId,
-            ask: null,
-            text: `${u.engagementName} · ${u.item.name}: ${PORTAL_TEXT.notUploaded}. ${u.item.problem}`,
-            dismiss: mine(u.engagementId) ? null : () => store.dismissUpload(u.engagementId, u.item.id),
+            ask: u.lineId ? documentKey(u.lineId) : null,
+            text: `${u.engagementId === engagement?.id ? "" : `${u.engagementName} · `}${u.lineTitle ? `${u.lineTitle} · ` : ""}${u.item.name}: ${PORTAL_TEXT.notUploaded}. ${u.item.problem}`,
+            dismiss: mine(u.engagementId) && !u.item.refused ? null : () => store.dismissUpload(u.engagementId, u.lineId, u.item.id),
           })),
       ]
     : [];

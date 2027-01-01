@@ -64,6 +64,10 @@ const one = (engagementId: string, lineId: string) => `${base(engagementId)}/lin
 
 export const getInquiry = (e: string) => bounded((signal) => api<InquiryData>(base(e), { signal }));
 
+/** The same page, after gaps that are due have become draft requests (and covered ones were taken back). */
+export const syncInquiry = (e: string) =>
+  bounded((signal) => api<InquiryData & { draftsMade: number; draftsRemoved: number }>(`${base(e)}/sync`, { method: "POST", signal }));
+
 export const suggest = (e: string) =>
   bounded((signal) => api<InquiryData & { added: number }>(`${base(e)}/suggest`, { method: "POST", signal }));
 

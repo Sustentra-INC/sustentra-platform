@@ -1,52 +1,47 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { UPLOAD_ACCEPT } from "../s1/constants/uploads";
 import type { PortalEngagement } from "./api";
-import type { PortalStore } from "./store";
+import type { Line, PortalStore } from "./store";
 import { dayOf, periodText } from "./format";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
-/** Documents not tied to a request, and the Done button. The uploads themselves run in the store. */
-export function UploadArea({
+/** One place to drop files, and what became of them: the general upload, or one document's (`line`). */
+export function Uploader({
   engagement,
   store,
+  line,
   onRefused,
+  children,
 }: {
   engagement: PortalEngagement;
   store: PortalStore;
+  line?: Line;
   onRefused: (error: unknown) => void;
+  children?: ReactNode;
 }) {
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const archived = engagement.status === "archived";
-  const uploads = store.uploadsOf(engagement.id);
-  const { items, progress, done } = uploads;
-  const doneAt = uploads.doneAt ?? engagement.lastDoneAt;
+  const { items, progress } = store.uploadsOf(engagement.id, line?.id);
 
   const add = (picked: File[]) => {
-    if (!archived && picked.length) store.addUploads(engagement.id, engagement.name, picked, onRefused);
+    if (!archived && picked.length) store.addUploads(engagement.id, engagement.name, picked, onRefused, line);
   };
 
   const retry = items.filter((i) => i.state === "failed" && !i.refused && i.file);
-  // "All files received" is only true while nothing is still to go or was refused.
-  const allIn =
-    items.every((i) => i.state === "sent") &&
-    !store.failedDrafts().some((d) => d.engagementId === engagement.id && d.files.length > 0);
 
   return (
-    <section className={styles.upload}>
-      <p className={styles.intro}>
-        {PORTAL_TEXT.intro(engagement.auditorName, engagement.clientName ?? engagement.name, periodText(engagement.periodStart, engagement.periodEnd))}
-      </p>
+    <>
       {archived ? (
         <p className={styles.note}>{PORTAL_TEXT.archived}</p>
       ) : (
         <div
           className={`${styles.drop}${over ? ` ${styles.dropOver}` : ""}`}
-          data-testid="drop-area"
+          data-testid={line ? "document-drop" : "drop-area"}
           onDragOver={(e) => {
             e.preventDefault();
             setOver(true);
@@ -64,7 +59,7 @@ export function UploadArea({
             multiple
             hidden
             accept={UPLOAD_ACCEPT}
-            data-testid="upload-files"
+            data-testid={line ? "document-files" : "upload-files"}
             onChange={(e) => {
               add(Array.from(e.target.files ?? []));
               e.target.value = "";
@@ -97,10 +92,41 @@ export function UploadArea({
       ) : null}
       <div className={styles.doneRow}>
         {retry.length && !progress && !archived ? (
-          <button type="button" className="s1-button" onClick={() => store.retryUploads(engagement.id, onRefused)}>
+          <button type="button" className="s1-button" onClick={() => store.retryUploads(engagement.id, line?.id ?? null, onRefused)}>
             {PORTAL_TEXT.tryAgain}
           </button>
         ) : null}
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** Documents not tied to a request, and the Done button. The uploads themselves run in the store. */
+export function UploadArea({
+  engagement,
+  store,
+  onRefused,
+}: {
+  engagement: PortalEngagement;
+  store: PortalStore;
+  onRefused: (error: unknown) => void;
+}) {
+  const archived = engagement.status === "archived";
+  const uploads = store.uploadsOf(engagement.id);
+  const { progress, done } = uploads;
+  const doneAt = uploads.doneAt ?? engagement.lastDoneAt;
+  // "All files received" is only true while nothing is still to go or was refused, for any document.
+  const allIn =
+    store.itemsOf(engagement.id).every((i) => i.state === "sent") &&
+    !store.failedDrafts().some((d) => d.engagementId === engagement.id && d.files.length > 0);
+
+  return (
+    <section className={styles.upload}>
+      <p className={styles.intro}>
+        {PORTAL_TEXT.intro(engagement.auditorName, engagement.clientName ?? engagement.name, periodText(engagement.periodStart, engagement.periodEnd))}
+      </p>
+      <Uploader engagement={engagement} store={store} onRefused={onRefused}>
         {!archived ? (
           <button
             type="button"
@@ -121,7 +147,7 @@ export function UploadArea({
             {PORTAL_TEXT.doneFailed}
           </span>
         ) : null}
-      </div>
+      </Uploader>
     </section>
   );
 }

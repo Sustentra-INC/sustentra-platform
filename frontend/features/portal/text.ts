@@ -22,6 +22,12 @@ export const PORTAL_TEXT = {
   chooseRequest: "Choose a request to read it.", // NEEDS OK
   requestGone: "That request is no longer there.", // REUSED
   back: "Back to requests", // NEEDS OK
+  documents: "Documents", // NEEDS OK
+  documentsFailed: "Couldn't load your documents.", // NEEDS OK
+  documentGone: "That document is no longer asked for.", // NEEDS OK
+  due: (date: string) => `Due ${date}`, // SHEET
+  missing: (period: string) => `Missing: ${period}.`, // SHEET
+  yourFiles: "Your files", // NEEDS OK
   requestNumber: (n: number) => `Request ${n}`, // SHEET ("Request #")
   lastYours: "Last message: yours", // NEEDS OK
   lastTheirs: (auditor: string) => `Last message: ${auditor}`, // NEEDS OK
@@ -75,4 +81,5 @@ export const CODE_TEXT: Record<string, string> = {
   engagement_archived: PORTAL_TEXT.archived,
   request_withdrawn: PORTAL_TEXT.withdrawn,
   request_not_found: PORTAL_TEXT.requestGone,
+  line_not_found: PORTAL_TEXT.documentGone,
 };

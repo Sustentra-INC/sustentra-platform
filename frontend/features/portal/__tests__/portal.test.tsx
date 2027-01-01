@@ -34,6 +34,7 @@ const base: Handler = (url, init) => {
   if (url.endsWith("/portal/engagements")) return json({ items: [engagement()] });
   if (url.endsWith("/requests")) return json({ engagementId: "E1", groups: [{ key: "gas", label: "Natural gas", requests }] });
   if (url.endsWith("/thread")) return json(thread);
+  if (url.endsWith("/inquiry")) return json({ items: [] });
   if (url.includes("/portal/notifications") && !init?.method) return json({ items: [], unreadCount: 0 });
   return undefined;
 };

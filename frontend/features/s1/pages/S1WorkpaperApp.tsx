@@ -2979,6 +2979,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             page={requestsPage}
             update={updateRequestsPage}
             myUserId={user?.id ?? null}
+            canEdit={Boolean(user && user.role !== "provider_admin" && engagements && !engagementArchived)}
             threads={threadsHere}
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             onReplyFileFiled={replyFileFiled}

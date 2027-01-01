@@ -15,6 +15,7 @@ beforeEach(() => { calls = []; over = () => undefined; engs = [eng("E1", "Kent")
     if (url.endsWith("/portal/engagements")) return json({ items: engs });
     const e = url.includes("/E1/") ? "E1" : "E2";
     if (url.endsWith("/requests")) return json({ groups: [{ key: "g", label: "Gas", requests: [req("ASK-1", e + " one"), req("ASK-2", e + " two")] }] });
+    if (url.endsWith("/inquiry")) return json({ items: [] });
     if (url.endsWith("/thread")) return json({ request: req(url.includes("ASK-1") ? "ASK-1" : "ASK-2", e), replies: [] });
     if (url.includes("notifications")) return json({ items: [], unreadCount: 0 }); throw new TypeError("net"); })); });
 afterEach(() => {

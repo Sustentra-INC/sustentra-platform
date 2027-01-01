@@ -63,11 +63,16 @@ const page = () => {
   };
 };
 
+let handOver = { draftsMade: 0 };
+
 beforeEach(() => {
   lines = [];
   calls = [];
   refuse = {};
   requests = [];
+  canEdit = false;
+  handOver = { draftsMade: 0 };
+  onChanged.mockClear();
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const path = url.split("?")[0].replace("/api/v1/engagements/" + encodeURIComponent(engagement.engagementId), "");
     const method = init.method ?? "GET";
@@ -77,6 +82,7 @@ beforeEach(() => {
     if (refused) return json({ detail: refused[1].detail }, refused[1].status);
     if (path === "/requests/list") return json({ items: requests, counts: { review: requests.length, awaiting: 0, closed: 0 } });
     if (path === "/inquiry") return json(page());
+    if (path === "/inquiry/sync") return json({ ...page(), ...handOver, draftsRemoved: 0 });
     const m = path.match(/^\/inquiry\/lines\/([^/]+)(?:\/(\w+))?$/);
     const at = m ? lines.findIndex((l) => l.id === m[1]) : -1;
     if (method === "DELETE" && at >= 0) {
@@ -100,6 +106,8 @@ afterEach(() => {
 });
 
 const store = { saveAsk: vi.fn(), editAsk: vi.fn(), withdrawAsk: vi.fn(), reopenAsk: vi.fn() };
+const onChanged = vi.fn();
+let canEdit = false;
 function Host() {
   const [state, update] = useRequestsPageState(engagement.engagementId);
   return (
@@ -107,7 +115,8 @@ function Host() {
       engagement={engagement}
       asks={[]}
       store={store}
-      onChanged={() => {}}
+      onChanged={onChanged}
+      canEdit={canEdit}
       page={state}
       update={update}
       threads={{}}
@@ -279,5 +288,37 @@ describe("the message a send of requests carries", () => {
       history: [],
     };
     expect(buildLines([ask])[0].text).toBe("Is this the whole year?");
+  });
+});
+
+describe("opening Inquiry runs the due-date hand-over", () => {
+  const reads = () => calls.filter((c) => c.path.startsWith("/inquiry")).map((c) => `${c.method} ${c.path}`);
+
+  it("calls sync in place of the first read for a person who can edit, and again on opening it again", async () => {
+    canEdit = true;
+    lines = [line("a")];
+    await show();
+    expect(reads()).toEqual(["POST /inquiry/sync"]);
+    fireEvent.click(step(/^Requests/));
+    await waitFor(() => expect(reads()).toEqual(["POST /inquiry/sync", "GET /inquiry"]));
+    fireEvent.click(step(/^Inquiry/));
+    await waitFor(() => expect(reads()).toEqual(["POST /inquiry/sync", "GET /inquiry", "POST /inquiry/sync"]));
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("reads the requests again when it made a draft", async () => {
+    canEdit = true;
+    handOver = { draftsMade: 1 };
+    await show();
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it("falls back to the plain read, saying nothing, when sync fails", async () => {
+    canEdit = true;
+    lines = [line("a")];
+    refuse["POST /sync"] = { status: 409, detail: "engagement_archived" };
+    await show();
+    expect(reads()).toEqual(["POST /inquiry/sync", "GET /inquiry"]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

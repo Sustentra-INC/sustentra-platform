@@ -41,8 +41,16 @@ export interface UploadItem {
   refused: boolean;
 }
 
+/** Uploads are kept apart by engagement, and by the document they are for: a file never moves between them. */
+export interface Line {
+  id: string;
+  title: string;
+}
+
 export interface Uploads {
   engagementName: string;
+  /** The document's title; null for the general upload. */
+  lineTitle: string | null;
   items: UploadItem[];
   progress: { at: number; of: number } | null;
   done: "idle" | "sending" | "sent" | "failed";
@@ -53,19 +61,25 @@ const STORAGE = "sustentra.portal.unsent";
 /** A reply refused with one of these can never be sent. */
 const FINAL = ["request_withdrawn", "request_not_found", "engagement_not_found", "engagement_archived"];
 /** After these the rest of a queue would be refused the same way. */
-const STOP = ["too_many_uploads", "engagement_not_found", "engagement_archived", "Not authenticated"];
+const STOP = ["too_many_uploads", "engagement_not_found", "engagement_archived", "line_not_found", "Not authenticated"];
+
+const scopeOf = (engagementId: string, lineId: string | null) => (lineId ? `${engagementId}#${lineId}` : engagementId);
+const partsOf = (scope: string): [string, string | null] => {
+  const [engagementId, lineId] = scope.split("#");
+  return [engagementId, lineId ?? null];
+};
 
 export const draftKey = (engagementId: string, askId: string) => `${engagementId}/${askId}`;
 
 const signature = (text: string, files: File[]) =>
   JSON.stringify([text.trim(), files.map((f) => [f.name, f.size, f.lastModified])]);
 
-const emptyUploads: Uploads = { engagementName: "", items: [], progress: null, done: "idle", doneAt: null };
+const emptyUploads: Uploads = { engagementName: "", lineTitle: null, items: [], progress: null, done: "idle", doneAt: null };
 
 interface Kept {
   email: string;
   drafts: (Pick<Draft, "engagementId" | "askId" | "engagementName" | "title" | "text" | "keys"> & { hadFiles: boolean; failed: boolean })[];
-  uploads: [string, string, Pick<UploadItem, "id" | "name" | "size" | "modified" | "problem">[]][];
+  uploads: [string, string, Pick<UploadItem, "id" | "name" | "size" | "modified" | "problem">[], string | null][];
 }
 
 export function forgetUnsent(): void {
@@ -114,10 +128,11 @@ export function createStore(email: string, otherPerson: () => void) {
           problems: [...(d.failed ? [PORTAL_TEXT.failed] : []), ...(d.hadFiles ? [PORTAL_TEXT.attachAgain] : [])],
         });
       }
-      for (const [id, engagementName, items] of kept.uploads) {
-        uploads.set(id, {
+      for (const [scope, engagementName, items, lineTitle] of kept.uploads) {
+        uploads.set(scope, {
           ...emptyUploads,
           engagementName,
+          lineTitle,
           items: items.map((i) => ({ ...i, state: "failed", refused: false, problem: i.problem ?? PORTAL_TEXT.failed })),
         });
       }
@@ -137,10 +152,11 @@ export function createStore(email: string, otherPerson: () => void) {
           keys: d.keys, hadFiles: d.files.length > 0, failed: d.failed || d.sending,
         })),
       uploads: [...uploads]
-        .map(([id, u]): Kept["uploads"][number] => [
-          id,
+        .map(([scope, u]): Kept["uploads"][number] => [
+          scope,
           u.engagementName,
           u.items.filter((i) => i.state !== "sent" && !i.refused).map(({ id: item, name, size, modified, problem }) => ({ id: item, name, size, modified, problem })),
+          u.lineTitle,
         ])
         .filter(([, , items]) => items.length),
     };
@@ -171,42 +187,46 @@ export function createStore(email: string, otherPerson: () => void) {
     emit();
   }
 
-  const uploadsOf = (engagementId: string) => uploads.get(engagementId) ?? emptyUploads;
+  const inScope = (scope: string) => uploads.get(scope) ?? emptyUploads;
 
-  function patchUploads(engagementId: string, change: Partial<Uploads>) {
-    uploads.set(engagementId, { ...uploadsOf(engagementId), ...change });
+  function patchUploads(scope: string, change: Partial<Uploads>) {
+    uploads.set(scope, { ...inScope(scope), ...change });
     emit();
   }
 
-  function patchItem(engagementId: string, id: string, change: Partial<UploadItem>) {
-    patchUploads(engagementId, { items: uploadsOf(engagementId).items.map((i) => (i.id === id ? { ...i, ...change } : i)) });
+  function patchItem(scope: string, id: string, change: Partial<UploadItem>) {
+    patchUploads(scope, { items: inScope(scope).items.map((i) => (i.id === id ? { ...i, ...change } : i)) });
   }
 
-  async function run(engagementId: string, refused: (error: unknown) => void) {
-    if (uploadsOf(engagementId).progress) return; // the run on its way takes the new ones too
+  async function run(scope: string, refused: (error: unknown) => void) {
+    if (inScope(scope).progress) return; // the run on its way takes the new ones too
+    const [engagementId, lineId] = partsOf(scope);
     let at = 0;
     for (;;) {
-      const waiting = uploadsOf(engagementId).items.filter((i) => i.state === "waiting");
+      const waiting = inScope(scope).items.filter((i) => i.state === "waiting");
       const item = waiting[0];
       if (!item?.file) break;
       at += 1;
-      patchUploads(engagementId, { progress: { at, of: at - 1 + waiting.length } });
+      patchUploads(scope, { progress: { at, of: at - 1 + waiting.length } });
       try {
         if (!(await sameWriter())) return;
-        await uploadFile(engagementId, item.file, item.id);
-        patchItem(engagementId, item.id, { state: "sent", problem: null });
+        await uploadFile(engagementId, item.file, item.id, lineId);
+        patchItem(scope, item.id, { state: "sent", problem: null });
       } catch (error) {
         const problem = problemText(error);
-        const stop = STOP.includes(codeOf(error) ?? "");
-        patchUploads(engagementId, {
-          items: uploadsOf(engagementId).items.map((i) =>
-            i.id === item.id || (stop && i.state === "waiting") ? { ...i, state: "failed", problem } : i
+        const code = codeOf(error) ?? "";
+        const gone = code === "line_not_found"; // trying again cannot help
+        patchUploads(scope, {
+          items: inScope(scope).items.map((i) =>
+            i.id === item.id || (STOP.includes(code) && i.state === "waiting")
+              ? { ...i, state: "failed", problem, refused: gone }
+              : i
           ),
         });
         refused(error);
       }
     }
-    patchUploads(engagementId, { progress: null });
+    patchUploads(scope, { progress: null });
   }
 
   return {
@@ -220,14 +240,20 @@ export function createStore(email: string, otherPerson: () => void) {
       return () => void sentListeners.delete(listener);
     },
     draftOf,
-    uploadsOf,
+    uploadsOf: (engagementId: string, lineId: string | null = null) => inScope(scopeOf(engagementId, lineId)),
+    /** Every file picked for an engagement, for the general upload or for one of its documents. */
+    itemsOf: (engagementId: string) =>
+      [...uploads].flatMap(([scope, u]) => (partsOf(scope)[0] === engagementId ? u.items : [])),
     /** Replies with something in them: typed, attached or failed. */
     unsentDrafts: () => [...drafts.values()].filter((d) => d.failed || d.text.trim() !== "" || d.files.length > 0),
     failedDrafts: () => [...drafts.values()].filter((d) => d.failed),
     failedUploads: () =>
-      [...uploads].flatMap(([engagementId, u]) =>
-        u.items.filter((i) => i.state === "failed").map((item) => ({ engagementId, engagementName: u.engagementName, item }))
-      ),
+      [...uploads].flatMap(([scope, u]) => {
+        const [engagementId, lineId] = partsOf(scope);
+        return u.items
+          .filter((i) => i.state === "failed")
+          .map((item) => ({ engagementId, lineId, engagementName: u.engagementName, lineTitle: u.lineTitle, item }));
+      }),
     /** Something would be lost by leaving the page now. */
     unsaved: () =>
       !closed &&
@@ -245,8 +271,9 @@ export function createStore(email: string, otherPerson: () => void) {
       drafts.delete(draftKey(engagementId, askId));
       emit();
     },
-    dismissUpload(engagementId: string, id: string) {
-      patchUploads(engagementId, { items: uploadsOf(engagementId).items.filter((i) => i.id !== id) });
+    dismissUpload(engagementId: string, lineId: string | null, id: string) {
+      const scope = scopeOf(engagementId, lineId);
+      patchUploads(scope, { items: inScope(scope).items.filter((i) => i.id !== id) });
     },
 
     type(engagementId: string, askId: string, text: string, about?: { engagementName: string; title: string }) {
@@ -283,8 +310,9 @@ export function createStore(email: string, otherPerson: () => void) {
       }
     },
 
-    addUploads(engagementId: string, engagementName: string, picked: File[], refused: (error: unknown) => void) {
-      let items = uploadsOf(engagementId).items;
+    addUploads(engagementId: string, engagementName: string, picked: File[], refused: (error: unknown) => void, line?: Line) {
+      const scope = scopeOf(engagementId, line?.id ?? null);
+      let items = inScope(scope).items;
       for (const file of picked) {
         const problem = fileProblem(file);
         // The same file again after a failure keeps its id, so it cannot be stored twice.
@@ -297,18 +325,21 @@ export function createStore(email: string, otherPerson: () => void) {
         };
         items = before ? items.map((i) => (i === before ? item : i)) : [...items, item];
       }
-      patchUploads(engagementId, { engagementName, items, done: "idle" });
-      void run(engagementId, refused);
+      patchUploads(scope, { engagementName, lineTitle: line?.title ?? null, items });
+      patchUploads(engagementId, { done: "idle" });
+      void run(scope, refused);
     },
-    retryUploads(engagementId: string, refused: (error: unknown) => void) {
-      const items = uploadsOf(engagementId).items.map((i): UploadItem =>
+    retryUploads(engagementId: string, lineId: string | null, refused: (error: unknown) => void) {
+      const scope = scopeOf(engagementId, lineId);
+      const items = inScope(scope).items.map((i): UploadItem =>
         i.state === "failed" && !i.refused && i.file ? { ...i, state: "waiting", problem: null } : i
       );
-      patchUploads(engagementId, { items, done: "idle" });
-      void run(engagementId, refused);
+      patchUploads(scope, { items });
+      patchUploads(engagementId, { done: "idle" });
+      void run(scope, refused);
     },
     async finish(engagementId: string, refused: (error: unknown) => void) {
-      if (uploadsOf(engagementId).done === "sending") return;
+      if (inScope(engagementId).done === "sending") return;
       patchUploads(engagementId, { done: "sending" });
       try {
         if (!(await sameWriter())) return;

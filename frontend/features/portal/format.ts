@@ -13,6 +13,14 @@ export function dayOf(iso: string): string {
   return Number.isNaN(date.getTime()) ? "" : day.format(date);
 }
 
+const calendar = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** A due date is a calendar day: shown as written, in no time zone. */
+export function dueDay(date: string): string {
+  const at = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) ? "" : calendar.format(at);
+}
+
 /** "2025" for a calendar year, else "Jul 2024 to Jun 2025". */
 export function periodText(start: string | null, end: string | null): string {
   if (!start || !end) return "";

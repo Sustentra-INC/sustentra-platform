@@ -53,6 +53,17 @@ export interface PortalThread {
   replies: PortalReply[];
 }
 
+/** One document the audit team asked this client for (an Inquiry line that was sent to them). */
+export interface PortalDocument {
+  id: string;
+  title: string;
+  period: string | null;
+  due: string | null;
+  missing: string | null;
+  /** The files this client uploaded for it. */
+  files: { name: string; uploadedAt: string }[];
+}
+
 export interface PortalNotification {
   id: string;
   title: string;
@@ -81,11 +92,14 @@ export function postReply(e: string, ask: string, body: string, files: File[], i
   return api<PortalReply>(`${requestPath(e, ask)}/replies`, { method: "POST", body: form, headers: { "Idempotency-Key": idempotencyKey } });
 }
 
+export const listDocuments = (e: string) => api<{ items: PortalDocument[] }>(`${engagementPath(e)}/inquiry`).then((r) => r.items);
+
 /** One file per call, so progress can be counted; the same id again stores no second copy. */
-export function uploadFile(e: string, file: File, uploadId: string): Promise<unknown> {
+export function uploadFile(e: string, file: File, uploadId: string, lineId: string | null): Promise<unknown> {
   const form = new FormData();
   form.append("files", file, file.name);
   form.append("client_upload_id", uploadId);
+  if (lineId) form.append("inquiry_line_id", lineId);
   return api(`${engagementPath(e)}/uploads`, { method: "POST", body: form });
 }
 

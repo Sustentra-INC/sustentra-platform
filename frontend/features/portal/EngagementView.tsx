@@ -6,8 +6,9 @@ import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
 import { RequestList, requestTitle, typeLabel, type LastBy } from "./RequestList";
 import { UploadArea } from "./UploadArea";
+import { DocumentRows, OpenDocument } from "./Documents";
 import type { PortalStore } from "./store";
-import { codeOf, getThread, listRequests, type PortalEngagement, type PortalGroup, type PortalThread } from "./api";
+import { codeOf, getThread, listDocuments, listRequests, type PortalDocument, type PortalEngagement, type PortalGroup, type PortalThread } from "./api";
 import { PORTAL_TEXT } from "./text";
 import styles from "./portal.module.css";
 
@@ -85,6 +86,28 @@ export function EngagementView({
     };
   }, [engagement.id, round, refresh, onRefused, note]);
 
+  // The documents asked for. Read again after a file arrives or is refused (the document may be gone).
+  const [documents, setDocuments] = useState<PortalDocument[] | "failed" | null>(null);
+  const settled = store.itemsOf(engagement.id).filter((i) => i.state !== "waiting").length;
+  useEffect(() => {
+    let on = true;
+    listDocuments(engagement.id)
+      .then((found) => on && setDocuments(found))
+      .catch((error) => {
+        if (!on) return;
+        // A list already on the page stays; one never read is never shown as empty.
+        setDocuments((now) => (Array.isArray(now) ? now : "failed"));
+        onRefused(error);
+      });
+    return () => {
+      on = false;
+    };
+  }, [engagement.id, round, refresh, settled, onRefused]);
+
+  const lineId = lineOf(selected);
+  const asked = Array.isArray(documents) ? documents : [];
+  const notIn = new Set(store.failedUploads().flatMap((u) => (u.engagementId === engagement.id && u.lineId ? [u.lineId] : [])));
+
   const request = Array.isArray(groups) ? (groups.flatMap((g) => g.requests).find((r) => r.id === selected) ?? null) : null;
 
   return (
@@ -92,6 +115,23 @@ export function EngagementView({
       <UploadArea engagement={engagement} store={store} onRefused={onRefused} />
       <div className={`${styles.columns}${selected ? ` ${styles.hasOpen}` : ""}`}>
         <nav className={styles.list} aria-label={PORTAL_TEXT.title}>
+          {documents === "failed" ? (
+            <p className={styles.note} role="alert">
+              {PORTAL_TEXT.documentsFailed}{" "}
+              <button
+                type="button"
+                className="s1-linklike"
+                onClick={() => {
+                  setDocuments(null);
+                  setRound((n) => n + 1);
+                }}
+              >
+                {PORTAL_TEXT.tryAgain}
+              </button>
+            </p>
+          ) : asked.length ? (
+            <DocumentRows documents={asked} failed={notIn} selected={lineId} onSelect={(id) => onSelect(documentKey(id))} />
+          ) : null}
           {groups === null ? (
             <p className={styles.note}>{PORTAL_TEXT.loading}</p>
           ) : groups === "failed" ? (
@@ -126,6 +166,7 @@ export function EngagementView({
                   <h2 className={styles.wrap}>{requestTitle(request)}</h2>
                 </header>
               ) : null}
+              {lineId ? null : (
               <OpenRequest
                 key={selected}
                 engagement={engagement}
@@ -136,6 +177,21 @@ export function EngagementView({
                 onRead={note}
                 onRefused={onRefused}
               />
+              )}
+              {!lineId ? null : documents === null ? (
+                <p className={styles.note}>{PORTAL_TEXT.loading}</p>
+              ) : documents === "failed" ? (
+                <p className={styles.note}>{PORTAL_TEXT.documentsFailed}</p>
+              ) : (
+                <OpenDocument
+                  key={lineId}
+                  engagement={engagement}
+                  store={store}
+                  lineId={lineId}
+                  document={documents.find((d) => d.id === lineId) ?? null}
+                  onRefused={onRefused}
+                />
+              )}
             </>
           ) : (
             <p className={styles.note}>{PORTAL_TEXT.chooseRequest}</p>
@@ -145,6 +201,10 @@ export function EngagementView({
     </>
   );
 }
+
+/** What is open is a request's id, or a document's behind this prefix (the address's `ask`). */
+export const documentKey = (lineId: string) => `doc:${lineId}`;
+export const lineOf = (selected: string | null) => (selected?.startsWith("doc:") ? selected.slice(4) : null);
 
 function OpenRequest({
   engagement,
