@@ -43,7 +43,9 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
   const elsewhere = [...new Set([...Object.keys(state.edits), ...Object.keys(state.problems)])].flatMap((id) => {
     if (id === line?.id) return [];
     const target = lines.find((l) => l.id === id);
-    const why = state.problems[id] ?? (data && !target ? T.inquiry.refusals.line_not_found : null);
+    // A line someone else removed is said only when words typed for it would be lost with it.
+    const lost = data && !target && Object.keys(state.edits[id] ?? {}).length > 0;
+    const why = state.problems[id] ?? (lost ? T.inquiry.refusals.line_not_found : null);
     if (!why) return [];
     const typed = Object.values(state.edits[id] ?? {}).filter(Boolean).join(" · ");
     return [{ id, target, why, typed }];
@@ -201,7 +203,7 @@ export function InquirySlot({ engagement, inquiry, state, search, requestOf, onO
               lines={shown}
               track={track}
               selected={selected}
-              onSelect={(id) => inquiry.update((s) => ({ ...s, selected: s.selected === id ? null : id }))}
+              onSelect={(id) => inquiry.update((s) => ({ ...s, notice: null, selected: s.selected === id ? null : id }))}
             />
           ) : inStep.length ? (
             <p className={styles.note}>{T.inquiry.noMatch}</p>

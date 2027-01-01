@@ -49,6 +49,7 @@ const file = { documentId: "DOC-1", fileName: "alder_jan_aug.pdf", arrivedAt: "2
 let lines: Line[];
 let calls: { method: string; path: string; body: Record<string, unknown> | undefined }[];
 /** "METHOD /path-suffix" to the answer it gets instead. */
+let requests: Record<string, unknown>[];
 let refuse: Record<string, { status: number; detail: string }>;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -66,6 +67,7 @@ beforeEach(() => {
   lines = [];
   calls = [];
   refuse = {};
+  requests = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const path = url.split("?")[0].replace("/api/v1/engagements/" + encodeURIComponent(engagement.engagementId), "");
     const method = init.method ?? "GET";
@@ -73,10 +75,14 @@ beforeEach(() => {
     calls.push({ method, path, body });
     const refused = Object.entries(refuse).find(([key]) => key.startsWith(`${method} `) && path.endsWith(key.split(" ")[1]));
     if (refused) return json({ detail: refused[1].detail }, refused[1].status);
-    if (path === "/requests/list") return json({ items: [], counts: { review: 0, awaiting: 0, closed: 0 } });
+    if (path === "/requests/list") return json({ items: requests, counts: { review: requests.length, awaiting: 0, closed: 0 } });
     if (path === "/inquiry") return json(page());
     const m = path.match(/^\/inquiry\/lines\/([^/]+)(?:\/(\w+))?$/);
     const at = m ? lines.findIndex((l) => l.id === m[1]) : -1;
+    if (method === "DELETE" && at >= 0) {
+      lines.splice(at, 1);
+      return new Response(null, { status: 204 });
+    }
     if (m && at >= 0) {
       if (method === "PATCH") lines[at] = { ...lines[at], ...body, version: lines[at].version + 1 };
       if (m[2] === "send") {
@@ -223,6 +229,26 @@ describe("Inquiry list", () => {
     expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(card).queryByText(/^Covers/)).not.toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Mark complete" })).toBeEnabled();
+  });
+
+  it("removes a document without calling it a failure", async () => {
+    lines = [line("a")];
+    await show();
+    fireEvent.click(within(open("a")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(row("a")).toBeNull());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("links a line to the request drafted for its gap", async () => {
+    requests = [{ id: "ASK-INQ-a", number: 3, status: "draft", tab: "review", type: "missing_document", category: { key: "k", label: "Natural gas" }, from: "inquiry", source: {}, state: "not_yet_sent" }];
+    lines = [sentLine("a", { due: "2020-01-15", requestId: "ASK-INQ-a" })];
+    await show();
+    fireEvent.click(step(/^Track/));
+    const card = open("a");
+    expect(within(card).getByText("Sep to Dec 2025 was still missing on 15 Jan. Sustentra’s AI drafted a request for it.")).toBeInTheDocument();
+    expect(within(card).queryByLabelText("Due")).not.toBeInTheDocument();
+    fireEvent.click(await within(card).findByRole("button", { name: "Request 3" }));
+    expect(screen.getByRole("tab", { name: /^Requests/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("folds the received files and opens one", async () => {

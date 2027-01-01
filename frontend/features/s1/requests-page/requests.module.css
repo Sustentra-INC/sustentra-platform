@@ -34,6 +34,11 @@
 .circle { background: var(--dot-success); border-radius: 50%; }
 
 .card { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
+/* Half a screen wide, the card has no room for the thread's own side padding: without it the four file buttons sit
+   two by two instead of one under another. */
+.card :global(.s1-reqthread__messages), .card :global(.s1-reqthread__msg) { padding-inline: 0; }
+.card :global(.s1-reqthread__msg) { gap: var(--sp-2-5); }
+.card :global(.s1-reqthread__messages .s1-reqthread__file-actions) { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); margin-left: 0; }
 .stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .cardHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .cardHead .spacer { flex: 1; }

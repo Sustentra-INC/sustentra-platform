@@ -67,6 +67,7 @@ export function useInquiry(engagementId: string, state: InquiryState, updatePage
   const put = useCallback(
     (line: Line) => {
       const has = linesRef.current.some((l) => l.id === line.id);
+      call.current++; // a read still on its way is older than this answer
       linesRef.current = has ? linesRef.current.map((l) => (l.id === line.id ? line : l)) : [...linesRef.current, line];
       setRead((cur) => ({ ...cur, lines: linesRef.current }));
       reload();
@@ -194,6 +195,7 @@ export function useInquiry(engagementId: string, state: InquiryState, updatePage
       await saving.get(id);
       await server.removeLine(engagementId, id);
       forget(id);
+      call.current++;
       linesRef.current = linesRef.current.filter((l) => l.id !== id);
       setRead((cur) => ({ ...cur, lines: linesRef.current }));
       update((s) => ({ ...s, selected: null }));
