@@ -163,11 +163,21 @@ class NormalizedQuantity:
     converted: bool
 
 
+# A UK (imperial) gallon is 1.2 US gallons. It is no unit we hold: never read as "gal", so no figure is calculated.
+_IMPERIAL_GALLON_RE = re.compile(
+    r"(?<![A-Za-z])(?:(?:imperial|imp\.?|u\.?k\.?|british)[\s-]*gal(?:lon)?s?(?![A-Za-z])"
+    r"|gal(?:lon)?s?\.?\s*(?:[\(\[,]\s*)?(?:imperial|imp\.?|u\.?k\.?|british)(?![A-Za-z]))", re.IGNORECASE)
+
+
+def is_imperial_gallon(text: str | None) -> bool:
+    return text is not None and _IMPERIAL_GALLON_RE.search(str(text).replace("_", " ")) is not None
+
+
 def canonical_unit(text: str | None, thermal: bool = False) -> str | None:
     """Canonical unit for a whole label ("Therms" -> "therm"), or None if unknown.
     ``thermal`` also knows the district energy units (kBtu, ton-hours, Mlb of steam)."""
 
-    if text is None:
+    if text is None or is_imperial_gallon(text):
         return None
     key = " ".join(str(text).strip().rstrip(".").replace("(", " ").replace(")", " ").split()).lower()
     return _ALIASES.get(key) or (_THERMAL_ALIASES.get(key) if thermal else None)
@@ -176,7 +186,7 @@ def canonical_unit(text: str | None, thermal: bool = False) -> str | None:
 def find_unit(text: str | None, thermal: bool = False) -> str | None:
     """First recognizable unit mentioned inside free text ("32,400 MMBtu" -> "MMBtu")."""
 
-    if not text:
+    if not text or is_imperial_gallon(text):
         return None
     whole = canonical_unit(text, thermal)
     if whole is not None:

@@ -5026,7 +5026,7 @@ class StationaryCombustionExtractor:
             unit_located = None
             from_note = False
             if unit_cell is not None:
-                if self._canonical_unit(unit_cell.text) is None:
+                if self._canonical_unit(unit_cell.text) is None and not fuel_units.is_imperial_gallon(unit_cell.text):
                     continue  # e.g. "EA" for a tank rental line: not a fuel quantity
                 unit_raw = unit_cell.text
                 unit_located = Located(unit_cell.text, [unit_cell], row, CONF_TABLE)
@@ -6424,7 +6424,7 @@ class StationaryCombustionExtractor:
             return []
         number = parse_number(located.raw, quantity=True)  # a labelled quantity ("Gallons delivered: 1 186")
         assert number is not None
-        unit_raw = located.raw if self._find_unit(located.raw) else None
+        unit_raw = located.raw if self._find_unit(located.raw) or fuel_units.is_imperial_gallon(located.raw) else None
         if unit_raw is None:
             # "182.40 L": a whole-word unit right after the number (single letters included)
             after = located.raw.split(number[1], 1)[-1].strip().split()
