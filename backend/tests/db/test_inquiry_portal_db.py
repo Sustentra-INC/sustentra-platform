@@ -9,12 +9,13 @@ Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from backend.app.api import documents as documents_api
 from backend.app.api import reviews as reviews_api
@@ -43,7 +44,7 @@ from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` a
     rows,
     seeded,
 )
-from backend.tests.db.test_inquiry_db import add, add_bill, make, totals, url
+from backend.tests.db.test_inquiry_db import ADMIN_URL, add, add_bill, make, totals, url
 from backend.tests.db.test_request_replies import pdf_file
 
 MARTA = "marta@client.test"
@@ -278,3 +279,33 @@ def test_the_readers_tick_makes_the_draft() -> None:
     assert covered["id"] != line["id"]
     assert [a["id"] for a in asks(engagement)] == [f"ASK-INQ-{line['id']}"]
     assert MAILS == []
+
+
+def test_a_failed_read_keeps_a_persons_figure_when_the_file_is_sent_again() -> None:
+    engagement, people = make()
+    token = invited_client(engagement, people["Marta Ibarra"], MARTA)
+    content = pdf_file("bill.pdf")[1]
+    original = add_bill(engagement, "2025-01-01", "2025-01-31", accepted=True)
+    engine = create_engine(to_sync_url(ADMIN_URL or ""))
+    with engine.begin() as c:  # typed and accepted by hand, then reading the stored file failed
+        c.execute(text("""UPDATE s1_review_decisions SET record = jsonb_set(record, '{decision}', '"edited"')
+                          WHERE document_id = :d"""), {"d": original})
+        c.execute(text("UPDATE s1_documents SET processing_status = 'failed', content_sha256 = :h, record = record || "
+                       "jsonb_build_object('processing_status', 'failed', 'content_sha256', CAST(:h AS text)) "
+                       "WHERE document_id = :d"), {"d": original, "h": hashlib.sha256(content).hexdigest()})
+    engine.dispose()
+    evidence_cache.LOADED.clear()
+    evidence_cache.RECALCULATION.clear()
+    before = totals(engagement)
+
+    teammate = req("POST", f"{BASE}/{engagement}/documents/upload", files=[pdf_file("bill.pdf")], file_field="file")
+    assert teammate.status_code == 200, teammate.text
+    assert teammate.json()["exact_duplicate_of"] == original
+    assert upload(engagement, token, None, "bill.pdf").status_code == 201
+
+    copies = rows("SELECT record->>'exact_duplicate_of' AS of FROM s1_documents WHERE engagement_id = $1 "
+                  "AND document_id <> $2", engagement, original)
+    assert [row["of"] for row in copies] == [original] * 2
+    evidence_cache.LOADED.clear()
+    evidence_cache.RECALCULATION.clear()
+    assert totals(engagement) == before

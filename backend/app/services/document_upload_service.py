@@ -124,11 +124,15 @@ class DocumentUploadService:
         find = getattr(self._document_repository, "find_original_by_content", None)
         if find is None:
             return self._document_repository.save(record)
-        failed: list[str] = []  # earlier files of these bytes that failed: never the original
+        # An earlier upload of these bytes that failed before it was ever read or used is not the original. A file
+        # whose reading failed can hold a person's figures, so it stays the original like any other.
+        unused = getattr(self._document_repository, "never_read_or_used", None)
+        failed: list[str] = []
         saved: dict | None = None
         for _ in range(8):
             original = find(record["engagement_id"], record.get("org_id"), digest)
-            if original is not None and original.get("processing_status") == "failed":
+            if (original is not None and unused is not None and original.get("processing_status") == "failed"
+                    and unused(str(original["document_id"]))):
                 failed.append(str(original["document_id"]))
                 self._document_repository.patch(failed[-1], {"content_sha256": None})  # free the original's place
                 continue

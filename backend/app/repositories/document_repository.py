@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy.engine import Engine
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.domain.document import Document
@@ -184,6 +185,14 @@ class JsonlDocumentRepository(_BaseDocumentRepository):
         return record
 
 
+# Where a read, a value, a decision, a note, a sign-off or a request link of a document is kept.
+_TABLES_NAMING_A_DOCUMENT = (
+    "s1_processing_runs", "s1_pipeline_runs", "s1_extraction_results", "s1_review_decisions", "s1_approved_evidence",
+    "s1_document_type_confirmations", "workpaper_items", "tasks", "engagement_signoffs", "request_replies",
+    "inquiry_uploads",
+)
+
+
 class PostgresDocumentRepository(_BaseDocumentRepository):
     """s1_documents: one row per document, replaced by each save (a status change), so it
     keeps its place in upload order. ``list_all`` gives each document once."""
@@ -243,6 +252,15 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
             if not record.get("exact_duplicate_of") and _same_owner(record.get("org_id"), org_id):
                 return record
         return None
+
+    def never_read_or_used(self, document_id: str) -> bool:
+        """True only when nothing anywhere names this document: no read was started, and it holds no value, decision,
+        note, sign-off or link to a request."""
+
+        named = " OR ".join(f"EXISTS (SELECT 1 FROM {table} t WHERE strpos(to_jsonb(t)::text, :id) > 0)"
+                            for table in _TABLES_NAMING_A_DOCUMENT)
+        with self._table._transaction() as conn:
+            return not conn.execute(text(f"SELECT {named}"), {"id": document_id}).scalar_one()
 
     def get_by_client_upload_id(self, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
         found = self._table.find_in_record(
