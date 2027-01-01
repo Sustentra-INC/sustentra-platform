@@ -2,26 +2,20 @@
 
 There is **no dedicated dashboard route** on the backend. The engagement dashboard is built in the browser from reads that other screens already use. This page says which call feeds which figure, so you do not invent a route or call something heavier than needed. All the routes named here are `[live on staging]` and documented on their own pages. Reads work for org_admin, org_member (if assigned to the engagement) and provider_admin.
 
-Load these in parallel when the dashboard opens, then refresh the ones named after the user acts elsewhere.
+The screen shows the figures Claire's sheet lists ("Dashboard", written by Sky). Each figure comes from the read its target page makes and is worked out with that page's rules (`frontend/features/s1/utils/dashboardCounts.ts`). Load the reads in parallel; each section says for itself that it is loading or could not load, and never shows 0 for a figure it does not know.
 
-| Figure | Call | Field |
+| Section | Call | What is counted |
 |---|---|---|
-| Engagement name, client, reporting period, status, Setup completeness | `GET /api/v1/engagements/{engagement_id}` ([engagement-setup.md](engagement-setup.md)) | `name`, `client_name`, `reporting_period_*`, `status`, `settings` (facilities, `clientContacts`, `engagementTeam`, `materialityThreshold`) |
-| Documents uploaded / readable / blocked / needing attention | `GET /api/v1/engagements/{engagement_id}/documents` and `GET /api/v1/engagements/{engagement_id}/processing-runs` ([supporting-documents.md](supporting-documents.md)) | document `processing_status`; run `status` (`queued`, `in_progress`, `waiting_on_chunks`, `completed`, `failed`) and `error` |
-| Values reviewed / waiting / issues, percent accepted, per scope and category | `GET /api/v1/engagements/{engagement_id}/evidence-tree` | `counts` objects: `{documents, values, accepted, to_review, issues, pct_accepted}` on `blocks.*` and on every scope, category, level2 and line; empty fields nobody can decide are not counted (B-6) |
-| Documents with no facility chosen | `GET /api/v1/engagements/{engagement_id}/evidence-tree` | rows with `facility_id: null` and a `facility_suggestion` or `facility_note` |
-| Methodology review progress | `GET /api/v1/engagements/{engagement_id}/methodology-review` ([methodology-review.md](methodology-review.md)) | each field's `decision.status` (`pending` or null = to review) and `display_state` |
-| Results: reported vs recalculated, what still needs input | `GET /api/v1/engagements/{engagement_id}/recalculation` ([verification.md](verification.md)) | `comparisons[].status`, `needs_input`, `awaiting_review`, `quality_checks`, `gwp_blocked` |
-| Sign-off state (Methodology, Verification), stale | `GET /api/v1/engagements/{engagement_id}/signoffs` ([comments-and-signoff.md](comments-and-signoff.md)) | `signed`, `stale`, `stale_reason` |
-| Requests: not sent, awaiting the client, awaiting your review, closed | `GET /api/v1/engagements/{engagement_id}/requests/tree?tab=documents` (and `methodology`, `verification`) ([requests.md](requests.md)) | `openCount`, `closedCount`; `[live on staging]` `statusCounts` and `tabCounts` for all three tabs in one call |
-| Findings | `GET /api/v1/engagements/{engagement_id}/workpaper-items?kind=finding` ([workpaper-and-output.md](workpaper-and-output.md)) | one item per finding (payload is the frontend's own object) |
-| Recent activity | `GET /api/v1/engagements/{engagement_id}/evidence-activity`; `[live on staging]` `GET /api/v1/engagements/{engagement_id}/activity?limit=10` ([activity-log.md](activity-log.md)) | newest first |
-| Team | `GET /api/v1/engagements/{engagement_id}/members` ([members-and-invites.md](members-and-invites.md)) | `items[]` |
-| My tasks, bell | `GET /api/v1/orgs/{org_id}/tasks/mine`, `GET /api/v1/orgs/{org_id}/notifications/unread-count` ([tasks-and-notifications.md](tasks-and-notifications.md)) | |
+| Engagement information | the engagement the app already holds ([engagement-setup.md](engagement-setup.md)) | name, reporting period, regulation, data scope, assurance level; client name as the heading |
+| Requests | one `GET /api/v1/engagements/{engagement_id}/requests/tree?tab=documents` ([requests.md](requests.md)) | `tabCounts[tab].statusCounts` for documents, methodology and verification: awaiting_client, awaiting_review, closed (withdrawn counts as closed; drafts in none). A row is the sub-tab the request is filed on, as on the Requests page; Total is the three added up |
+| Summary documents and workbook | `GET .../evidence-tree`, `GET .../signoffs` | `blocks.summary` (`summary_counts.documents`); Accepted = `accepted_by_preparer`; Reviewed = a current `summary_document` sign-off; `blocks.unassigned`; `set_aside` |
+| Supporting evidence | `GET .../evidence-tree` | per scope `counts.documents`; a document is accepted when every value of all its rows is accepted (and it has one); `blocks.supporting.unassigned`; `set_aside` |
+| Methodology review | `GET .../methodology-review`, `GET .../signoffs` | per section: Reviewed = current `page` / `methodology_review` sign-off; else Accepted when every box is accepted; else Pending |
+| Verification | `GET .../recalculation`, `GET .../signoffs` ([verification.md](verification.md)) | per box: reported and recomputed totals as Verification shows them; `calculation_lines` (locked left out); accepted = current `calc_line` sign-off; Reviewed = current `verification_block` sign-off |
+| Blocking intake | `GET .../evidence-tree` and the documents the app already holds | listed documents that are blocked, as Supporting documents' "Blocked" filter counts them |
 
 Notes:
 
 - `recalculation` and `evidence-tree` are heavier than the rest; the server keeps their results until something changes, so calling them again is cheap, but do not poll them. Re-fetch after the user's own actions (review, placement, Setup change, upload).
 - While reads are in flight (uploads), poll only `GET .../processing-runs` (or the batch) every 2-3 seconds, then refresh the tree once when it is done.
-- Empty is normal: a new engagement returns empty arrays and zero counts, `recalculation` with `needs_input` entries, and `signoffs` with `items: []`. Draw an empty state, never an error.
-- Counts add up per level, not across the page: a document on two lines is counted once per line, and `blocks.summary` documents carry no values.
+- Empty is normal: a new engagement returns empty arrays and zero counts, and `signoffs` with `items: []`. Draw zeros with no percentage ("—"), never an error.

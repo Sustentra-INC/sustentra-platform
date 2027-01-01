@@ -3,11 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
-import { DashboardScreen } from "../components/DashboardScreen";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
-import { dashboardFigures, engagementActivity, type DashboardFigures } from "../utils/engagementActivity";
+import { dashboardFigures, engagementActivity } from "../utils/engagementActivity";
 import { demoTreeApi } from "./demoRequestTree";
 
 // These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
@@ -16,75 +15,6 @@ vi.mock("../constants/features", async (importOriginal) => ({
   SHOW_COVERAGE: true,
 }));
 
-const FIGURES: DashboardFigures = {
-  documents: 152,
-  documentsReadable: 141,
-  blockedDocuments: 1,
-  documentsNeedingYou: 2,
-  valuesReviewed: 41,
-  valuesToReview: 67,
-  requestsNotSent: 1,
-  requestsAwaitingClient: 1,
-  requestsResolved: 0,
-  requestsRaised: 2,
-  coverage: { present: 9, awaitingReview: 0, needsChoice: 0, missing: 3, obtained: 9, inScope: 12, notApplicable: 1, outOfScope: 1 },
-  dataPointsCalculated: 0,
-  dataPointsExamined: 0,
-  findings: 0,
-};
-
-describe("dashboard: progress only", () => {
-  it("shows stage cards and what needs attention, most urgent first", () => {
-    const onNavigate = vi.fn();
-    render(<DashboardScreen engagement={engagementConfig} figures={FIGURES} onNavigate={onNavigate} />);
-
-    const progress = screen.getByRole("region", { name: "Engagement progress" });
-    const cards = within(progress).getAllByRole("button");
-    expect(cards.map((b) => b.textContent)).toEqual([
-      expect.stringContaining("Evidence intake"),
-      expect.stringContaining("Review"),
-      expect.stringContaining("Assessment"),
-      expect.stringContaining("Opinion"),
-    ]);
-    // Evidence intake: 9 present, 3 missing → 9/12 = 75%
-    expect(cards[0]).toHaveTextContent("75%");
-    expect(cards[0]).toHaveTextContent(/9 of 12 data points/);
-    // Review: 41 reviewed of 108 total = 38%
-    expect(cards[1]).toHaveTextContent("38%");
-    expect(cards[1]).toHaveTextContent(/41/);
-    // Assessment: not started
-    expect(cards[2]).toHaveTextContent(/not started/);
-    // Opinion: not issued
-    expect(cards[3]).toHaveTextContent("Not issued");
-
-    // blocked item is in focus card; queue shows the remaining open/waiting items
-    const queueRows = screen.getAllByRole("button").filter((b) => b.className.includes("s1-queue__row"));
-    expect(queueRows[0]).toHaveTextContent("documents need a type or facility");
-    expect(queueRows.some((b) => b.textContent?.includes("values waiting for review"))).toBe(true);
-    fireEvent.click(screen.getByText("data points missing evidence"));
-    expect(onNavigate).toHaveBeenCalledWith("requests");
-  });
-
-  it("only the first unfinished stage shows In progress", () => {
-    // FIGURES has intake/review/assessment all with open work — only intake should be active
-    render(<DashboardScreen engagement={engagementConfig} figures={FIGURES} onNavigate={vi.fn()} />);
-    const progress = screen.getByRole("region", { name: "Engagement progress" });
-    const cards = within(progress).getAllByRole("button");
-    expect(cards[0]).toHaveTextContent("In progress");
-    expect(cards[1]).not.toHaveTextContent("In progress");
-    expect(cards[2]).not.toHaveTextContent("In progress");
-  });
-
-  it("says so when nothing needs anyone", () => {
-    render(
-      <DashboardScreen
-        engagement={engagementConfig}
-        figures={{ ...FIGURES, blockedDocuments: 0, documentsNeedingYou: 0, valuesToReview: 0, requestsNotSent: 0, requestsAwaitingClient: 0, coverage: null }}
-      />
-    );
-    expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
-  });
-});
 
 describe("evidence: bird's-eye first", () => {
   function renderEvidence() {

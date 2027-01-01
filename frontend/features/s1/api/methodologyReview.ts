@@ -209,6 +209,45 @@ export function boxAccepted(records: (MethodologyRecord | undefined)[]): boolean
   return drawn.some((r) => r?.decision?.status === "accepted") && !drawn.some(waits);
 }
 
+/** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box
+ *  of each section on Methodology review, and the three lines of the Dashboard's Methodology review section. */
+export const SECTION_OF: Record<string, string> = {
+  boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
+  scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
+  factors_scope1: "Methods", factors_scope2: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
+};
+
+/** The boxes Methodology review draws, each with its fields, in the server's order (the Dashboard reads the same). */
+export function methodologyBoxViews(data: MethodologyReviewData | null, showBiogenic: boolean): { box: MethodologyBox; defs: CatalogField[] }[] {
+  const records = new Map((data?.fields ?? []).map((r) => [r.fieldId, r]));
+  // A server that sends no boxes gets one box per group, so the page still shows.
+  const boxList: MethodologyBox[] = data?.boxes.length
+    ? data.boxes
+    : (data?.groups ?? []).map((g) => ({ box: g.group, label: g.label, fieldIds: [], rowGroups: [], shown: true, notesKey: g.group, requestKey: `box:${g.group}` }));
+  return (
+    boxList
+      .filter((box) => box.shown !== false && (showBiogenic || box.box !== "biogenic"))
+      .map((box) => {
+        const all = (data?.catalog ?? []).filter((d) => (d.box ?? d.group) === box.box && records.has(d.fieldId) && records.get(d.fieldId)?.shown !== false);
+        // The box's fixed fields come in the server's order; rows added or found (entities, factor sources, GWP sets) follow in catalog order.
+        const rank = (d: CatalogField) => (box.fieldIds.includes(d.fieldId) ? box.fieldIds.indexOf(d.fieldId) : box.fieldIds.length);
+        return { box, defs: box.fieldIds.length ? [...all].sort((x, y) => rank(x) - rank(y)) : all };
+      })
+      // "Must appear" boxes always draw: the two emission factors boxes hold only rows, so they have none until one is read or added.
+      .filter((v) => v.defs.length > 0 || v.box.box === "factors_scope1" || v.box.box === "factors_scope2")
+  );
+}
+
+/** The Organizational boundary box holds the facility list: true while the saved list waits for the box's Accept. */
+export function boundaryListWaits(data: MethodologyReviewData | null, listed: { name?: string }[]): boolean {
+  // every facility of an accepted list was removed
+  if (listed.length === 0) return Boolean(data?.facilityShares?.emptied);
+  return (
+    !!data?.facilityShares &&
+    (data.facilityList?.state === "pending" || data.facilityShares.state !== "accepted" || listed.some((f) => !String(f?.name ?? "").trim()))
+  );
+}
+
 export type AiReasonCode = "off" | "not_configured" | "cap_reached" | "no_documents";
 
 export interface AiStatus {

@@ -2,7 +2,7 @@
 
 import { ChevronRight, Send, StickyNote, Upload, UserPlus } from "lucide-react";
 import { IconActivity, IconBuilding, IconCheckCircle, IconCopy, IconDocument, IconLayoutSplit, IconNote, IconSend, IconTag, IconTrash } from "./icons";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 
 import { createAuditIntent, type AuditIntentAction, type SessionAuditEntry } from "../utils/auditIntent";
 import type {
@@ -94,6 +94,9 @@ export interface WorkspaceProblem {
 }
 
 interface EvidenceWorkspaceProps {
+  /** The page opens with this count's filter on (the Dashboard's Blocking intake). */
+  initialHeaderFilter?: "blocked" | null;
+  onInitialFilterUsed?: () => void;
   engagement: EngagementConfig;
   evidence: EvidenceItem[];
   asks: Ask[];
@@ -166,12 +169,19 @@ export function EvidenceWorkspace({
   onDismissArrivals,
   refreshKey = "",
   tree,
+  initialHeaderFilter = null,
+  onInitialFilterUsed,
 }: EvidenceWorkspaceProps) {
   // Evidence data lives in app state (via onEvidenceChange); filters/menus below
   // are local, ephemeral UI. So manual edits survive navigation.
   const items = evidence;
   const [facilityFilter, setFacilityFilter] = useState<FacilityFilter>(null);
-  const [headerFilter, setHeaderFilter] = useState<HeaderFilter>(null);
+  const [headerFilter, setHeaderFilter] = useState<HeaderFilter>(initialHeaderFilter);
+  // The Dashboard's filter applies once: coming back later shows the page unfiltered.
+  useEffect(() => {
+    if (initialHeaderFilter) onInitialFilterUsed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [ownTab, setOwnTab] = useState<EvidenceTab>("supporting");
   const blockTab = tree?.tab ?? ownTab;
   const setBlockTab = tree?.onTabChange ?? setOwnTab;
@@ -1596,7 +1606,7 @@ function fileExt(name: string): string {
 
 /** Blocked, and not being read again: a row that is being read says so, and its earlier failure
  *  is not shown or counted until the read ends. */
-function isBlocked(item: EvidenceItem): boolean {
+export function isBlocked(item: EvidenceItem): boolean {
   return item.processingState === "blocked" && !item.reading;
 }
 
