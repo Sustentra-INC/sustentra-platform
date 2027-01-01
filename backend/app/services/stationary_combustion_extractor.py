@@ -1451,6 +1451,13 @@ _PLAIN_COMMODITY_RE = re.compile(r"commodity(?: charge| usage| use| volume| supp
 _NOT_A_SECOND_USE_RE = re.compile(
     r"\b(?:stock|on hand|levels?|capacity|remaining|balances?|budget|forecast|prior|previous|last year|comparison)\b")
 
+# the first cell of a line that is a remark about the table, not a line of it
+_NOTE_LABEL_RE = re.compile(r"(?:please )?(?:notes?|remarks?|comments?|memo|nb|instructions?|account|acct)\b.{0,20}")
+# words that may stand before a figure in a quantity cell; a unit may too
+_WORDS_BEFORE_A_FIGURE = frozenset(
+    "est estimate estimated approx approximately about actual metered measured billed net total qty quantity vol volume "
+    "adj adjusted adjustment cr credit of no short metric us".split())
+
 _LABELLED_SPACED_FIGURE_RE = re.compile(
     r"[A-Za-z)]\s*:\s*(?P<figure>[1-9]\d{0,2}(?: \d{3})+)\s*(?P<unit>therms?|ccf|mcf|mmbtu|dth)\b", re.I)
 
@@ -2479,6 +2486,13 @@ class StationaryCombustionExtractor:
         candidates = self._statement_candidates(rows, parser_output, targets, evidence_id, document_id, doc_fuel,
                                                 list(records) if records else [None], unit_hint)
         return ExtractionOutcome(candidates=candidates, records=len(with_blank_rows(records)), notes=notes)
+
+    def _is_a_number_inside_words(self, text: str) -> bool:
+        """Whether ``text`` starts with words that are no unit and say nothing about a figure: "PO 4411"."""
+
+        before = re.split(r"\d", text, maxsplit=1)[0]
+        return any(word not in _WORDS_BEFORE_A_FIGURE and self._find_unit(word) is None
+                   and self._canonical_unit(word) is None for word in re.findall(r"[a-z]{2,}", _norm(before)))
 
     def _is_the_only_commodity_line(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int],
                                     text: str) -> bool:
@@ -5060,6 +5074,11 @@ class StationaryCombustionExtractor:
                                and _SPACE_GROUPED_RE.fullmatch(qty_cell.text) is None)))
             no_quantity = False
             passed_further = False
+            if "tou_sum" not in columns and number is not None and qty_cell is not None:
+                if not dated and _NOTE_LABEL_RE.fullmatch(first.strip(" .:-#")):
+                    continue  # "Note | Gate code 1234" under the table is a remark, not a line of it
+                if self._is_a_number_inside_words(qty_cell.text):
+                    number = None  # "Gate code 1234", "see ticket 88": no figure for this line, never that number
             if "count_only" in columns and number is not None:
                 number, qty_cells, no_quantity = (0.0, ""), [], True
             elif not self.SKIP_QUANTITYLESS_DATED_ROWS and (qty_cell is None or number is None or broken):
