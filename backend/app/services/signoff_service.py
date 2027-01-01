@@ -238,9 +238,29 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
     plan = settings.get("calculationLines") if isinstance(settings, dict) else None
     if isinstance(plan, dict) and plan.get("levels"):
         counted["calculationLines"] = {"levels": plan["levels"]}
-    return {"methodology": row["methodology"], "values": row["values"], "lines": row["lines"],
+    lines = row["lines"]
+    methods = await _moving_methods(db, engagement)
+    if methods:  # the workbook has a line on another equation than Eq. 1: a figure rests on it, so a sign-off does too
+        lines = f"{lines}:{evidence_cache.digest(methods)}"
+    return {"methodology": row["methodology"], "values": row["values"], "lines": lines,
             "documents": row["documents"], "settings": evidence_cache.digest(counted),
             "rules": CALCULATION_RULES_VERSION}
+
+
+async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, Any]:
+    """The company's methods that move a line's default (``company_column.method``), as the recalculation has them."""
+
+    from backend.app.api.company_column import set_aside  # lazy: the api package imports services
+    from backend.app.services import calc_line_review  # lazy: it reads the same table
+    from backend.app.services.company_column import method
+
+    stored = await calc_line_review.current(db, engagement["id"], company=True)
+    if not stored:
+        return {}
+    found = method.moving(await method.methods_of(
+        db, engagement["id"], stored, None, await set_aside(db, dict(engagement))))
+    return {key: [dict(m.equations), m.heat.value if m.heat else None, m.heat.unit if m.heat else None]
+            for key, m in sorted(found.items())}
 
 
 async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:

@@ -344,6 +344,8 @@ class RecalculationInputs:
     # BE-11b / PRO-20: the Methodology review's accepted consolidation approach and each facility's entered share
     # (consolidation_basis), or None when no approach is accepted: then every share is 100.
     consolidation_basis: dict[str, Any] | None = None
+    # line key -> the company's method its workbook shows (``company_column.method``, attached to the engagement)
+    company_methods: dict[str, Any] = field(default_factory=dict)
 
 
 def _gwp_entry(raw: Any) -> tuple[float, str | None] | None:
@@ -932,6 +934,7 @@ class EngagementRecalculationService:
 
         engagement_id = str(engagement.get("id") or engagement.get("engagement_id"))
         inputs = parse_inputs(engagement.get("settings"))
+        inputs.company_methods = dict(engagement.get("company_methods") or {})
         gwp_choice = self._gwp_choice(engagement)
         inputs.gwp_set = gwp_choice["set"]
         inputs.refrigerant_gwp_set = gwp_choice["set"]  # Q5: one GWP set per engagement, refrigerants included
@@ -2136,7 +2139,7 @@ class EngagementRecalculationService:
                     line_hhv[group] = None if ef_source.hhv_is_anothers(
                         (fuel, base), mine) else stationary_trace.matching_hhv(
                         mine, source, fuel, base, on_line[group],
-                        method_source.company_method_of_line(group[0]))
+                        method_source.company_method_of_line(group[0], inputs.company_methods))
                 hhv = line_hhv[group]
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)

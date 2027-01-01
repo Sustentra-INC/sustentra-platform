@@ -172,15 +172,16 @@ export function WorkbookReadResult() {
 
 const shown = (value: number | string | null | undefined, unit: string | null | undefined) => (value === null || value === undefined ? "" : `${value}${unit ? ` ${unit}` : ""}`);
 
-/** A company value's status, and the moves from it: Accept a suggestion, Edit, Revert. One rejected before Reject was taken off the panel still says so. */
-export function CompanyValueControls({ value }: { value: CompanyValue }) {
+/** A company value's status, and the moves from it: Accept a suggestion, Edit, Revert. One rejected before Reject was taken off the panel still says so.
+ * `inCell`: the cell already shows the suggested number, so the status does not repeat it. */
+export function CompanyValueControls({ value, inCell = false }: { value: CompanyValue; inCell?: boolean }) {
   const { actions, error, run } = useCompanyRequest();
   const [mode, setMode] = useState<"edit" | null>(null);
   const [text, setText] = useState("");
   const [unit, setUnit] = useState("");
 
   const decided = value.status === "accepted" || value.status === "edited" || value.status === "rejected";
-  const suggested = value.status === "suggested" && value.suggestion ? shown(value.suggestion.value, value.suggestion.unit) : "";
+  const suggested = !inCell && value.status === "suggested" && value.suggestion ? shown(value.suggestion.value, value.suggestion.unit) : "";
   const busy = actions?.busy ?? false;
   const lineKey = actions?.lineKey;
 

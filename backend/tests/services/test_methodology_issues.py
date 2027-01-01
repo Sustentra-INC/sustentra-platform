@@ -399,3 +399,15 @@ def test_rounding_match_needs_at_least_two_significant_digits():
     assert _rounds_to(0.00103, 0.001)  # 0.0010 written as 0.001 after the store drops the zero
     assert _rounds_to(50.4, 50.0)
     assert not _rounds_to(53.06, 50.0)  # a round 50 is not a match for 53.06
+
+
+def test_a_withdrawn_workbooks_values_are_not_compared_even_when_accepted() -> None:
+    from backend.app.services.company_column import column
+
+    def event(target_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        return {"target": "company", "line_key": "company-workbook", "target_id": target_id, "record": record}
+
+    events = [event("located", {"document_id": "WB", "found": {"gwp.CH4": {"value": 28}, "gwp.N2O": {"value": 265}}}),
+              event("gwp.CH4", {"decision": {"status": "accepted", "value": 28, "document_id": "WB"}})]
+    assert issues.workbook_facts(column.by_line(events))["gwp"] == {"CH4": 28, "N2O": 265}
+    assert issues.workbook_facts(column.by_line(column.counted(events, {"WB": "withdrawn"})))["gwp"] == {}

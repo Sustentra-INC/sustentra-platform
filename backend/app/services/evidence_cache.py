@@ -119,13 +119,17 @@ def digest(value: Any) -> str:
 # running Methodology read (``claim``) is not a change to what they say, so it is left out of the digest. Requests
 # (kind ``ask``) are left out too: nothing the tree, a schedule or the recalculation is built from reads them, so
 # raising, sending, resolving or moving a request leaves the cached Evidence data valid.
+# The company column's rows (``calc_line`` with ``target: "company"``) are in it like any other: an accepted heat content
+# moves the line (``company_column.method``), and accepted figures are the line's company side. So are, where an engagement
+# has such rows, the signatures on its calculation lines: a signature holds a line on the method it was signed with.
 _ITEMS_STAMP = text(
     "SELECT count(*) AS n, coalesce(max(updated_at)::text, '') AS top, "
     "md5(coalesce(string_agg(kind || ':' || item_key || ':' || md5((payload - 'claim')::text), '|' "
-    "ORDER BY kind, item_key), '')) AS digest FROM workpaper_items "
-    "WHERE engagement_id = :engagement_id AND kind <> 'ask' "
-    # BE-11c: the company column's rows never feed the Evidence data or the recalculation
-    "AND NOT (kind = 'calc_line' AND coalesce(payload ->> 'target', '') = 'company')"
+    "ORDER BY kind, item_key), '')) || CASE WHEN bool_or(kind = 'calc_line' AND payload ->> 'target' = 'company') "
+    # add-only, so the last number says it all
+    "THEN (SELECT ':' || coalesce(max(seq_no), 0) FROM engagement_signoffs "
+    "WHERE engagement_id = :engagement_id AND target_type = 'calc_line') ELSE '' END AS digest FROM workpaper_items "
+    "WHERE engagement_id = :engagement_id AND kind <> 'ask'"
 )
 # Settings the Evidence data does not read: the Requests tree's categories (``request_tree_service.SETTINGS_KEY``).
 _UNREAD_SETTINGS = ("requestCategories",)
