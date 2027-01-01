@@ -224,6 +224,14 @@ def test_each_figure_counts_once_or_waits_whatever_is_done_to_the_document(
     assert covered["accept:total"] and covered["accept:own"] and covered["accept:409"] and covered["accept/after"], covered
 
 
+@pytest.mark.parametrize("dated", [False, True])
+def test_a_record_that_counts_nothing_has_no_accepted_values_row(dated: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PRO-148: sequence 582 ends with the counting quantity turned down; its line listed 410 it does not count."""
+
+    monkeypatch.setattr(MemoryDriver, "dated", dated)
+    run_sequence(MemoryDriver(monkeypatch), 582, 19)
+
+
 def test_a_total_is_stored_apart_from_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
     from backend.tests.document_total_model import SETUPS, Meter, items_of
 
