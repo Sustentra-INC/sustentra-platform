@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import logging
 import os
+import re
 import smtplib
 from collections.abc import Callable
 from email.message import EmailMessage
@@ -115,6 +116,7 @@ class RenderedEmail:
     subject: str
     text_body: str
     html_body: str
+    reply_to: str | None = None
 
 
 @lru_cache(maxsize=1)
@@ -157,7 +159,17 @@ def render_email(template: str, variables: dict[str, Any]) -> RenderedEmail:
     environment = _template_environment()
     text_body = environment.get_template(spec.text_template).render(**variables)
     html_body = environment.get_template(spec.html_template).render(**variables)
-    return RenderedEmail(subject=_subject(spec, variables), text_body=text_body, html_body=html_body)
+    reply_to = str(variables.get("reply_to") or "") if template == "request_message" else ""
+    return RenderedEmail(subject=_subject(spec, variables), text_body=text_body, html_body=html_body,
+                         reply_to=reply_to if usable_reply_to(reply_to) else None)
+
+
+# One bare address and nothing else: no display name, no list, no space or control character (no header injection).
+_ADDRESS = re.compile(r"[^@\s,;:<>()\[\]\"\\\x00-\x1f\x7f]+@[^@\s,;:<>()\[\]\"'\\\x00-\x1f\x7f]+\.[A-Za-z0-9\-]{2,}")
+
+
+def usable_reply_to(address: str) -> bool:
+    return len(address) <= 320 and address.isascii() and _ADDRESS.fullmatch(address) is not None
 
 
 def _subject(spec: _TemplateSpec, variables: dict[str, Any]) -> str:
@@ -181,6 +193,8 @@ def _send_smtp(settings: Settings, to: str, email: RenderedEmail) -> None:
     message["From"] = _from_header(settings)
     message["To"] = to
     message["Subject"] = email.subject
+    if email.reply_to:
+        message["Reply-To"] = email.reply_to
     message.set_content(email.text_body, subtype="plain", charset="utf-8")
     message.add_alternative(email.html_body, subtype="html", charset="utf-8")
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
@@ -208,6 +222,7 @@ def _send_ses(settings: Settings, to: str, email: RenderedEmail) -> None:
     boto3.client("sesv2", **({"region_name": region} if region else {})).send_email(
         FromEmailAddress=settings.ses_from_address,
         Destination={"ToAddresses": [to]},
+        **({"ReplyToAddresses": [email.reply_to]} if email.reply_to else {}),
         Content={
             "Simple": {
                 "Subject": {"Data": email.subject, "Charset": "UTF-8"},

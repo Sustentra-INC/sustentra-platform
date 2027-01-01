@@ -817,6 +817,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "request_moved":
             return f"{a} moved {ask()} to another category"
         case "request_reply_added":
+            if meta.get("recorded_by_team"):  # NEEDS OK (31 Dec)
+                return f"{a} recorded a client contact's emailed answer on {ask()}"
             return f"{a} replied to {ask()}"
         case "request_reply_deleted":
             return f"{a} deleted a reply on {ask()}"
