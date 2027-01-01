@@ -1445,6 +1445,10 @@ _THE_GAS_ITSELF_RE = re.compile(
     r"\b(?:natural gas|nat gas|gas commodity|commodity gas|gas supply|system (?:gas|supply)|conventional gas|fossil gas)\b")
 
 
+_LABELLED_SPACED_FIGURE_RE = re.compile(
+    r"[A-Za-z)]\s*:\s*(?P<figure>[1-9]\d{0,2}(?: \d{3})+)\s*(?P<unit>therms?|ccf|mcf|mmbtu|dth)\b", re.I)
+
+
 def slash_dates_are_day_first(texts: Sequence[str]) -> bool:
     """True when some dd/mm date has dd > 12 and no mm/dd date has dd > 12."""
 
@@ -5442,11 +5446,30 @@ class StationaryCombustionExtractor:
                 and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
             records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
         laid_out = self._layout_records(rows) if self.USES_LAYOUT else []
+        if not records and not laid_out:
+            records = self._spaced_figure_printed_again(rows)
         if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
                          or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
                              and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
             return self._finish_records(laid_out, rows)
         return self._finish_records(records, rows)
+
+    def _spaced_figure_printed_again(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """A figure written with spaces for thousands ("27 905") that nothing else read: taken when a line prints it
+        with its unit after a colon ("billed: 27 905 therms") and another line prints it again, and every such line
+        agrees. Never a part of it."""
+
+        seen = [(row, cell) for row in rows if not row.hidden for cell in row.cells]
+        printed = [(row, cell, m) for row, cell in seen if (m := _LABELLED_SPACED_FIGURE_RE.search(cell.text))]
+        if len({(m.group("figure"), m.group("unit").lower().rstrip("s")) for _, _, m in printed}) != 1:
+            return []
+        row, cell, match = printed[0]
+        figure = match.group("figure")
+        again = re.compile(rf"(?<![\d.,]){re.escape(figure)}(?![\d.,]| \d{{3}})")
+        if sum(len(again.findall(c.text)) for _, c in seen) < 2:
+            return []
+        return [UsageRecord(quantity=Located(figure, [cell], row, CONF_DOCUMENT_SCAN, context=row.text),
+                            unit_raw=match.group("unit"), unit_located=None, hint=None, quantity_cell=True)]
 
     def _finish_records(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
         records = self._without_gas_lines(records)
