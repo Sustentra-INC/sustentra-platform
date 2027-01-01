@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FieldRow, SignerTeamContext } from "../components/BackendMethodologyReview";
 import type { CatalogField, MethodologyRecord } from "../api/methodologyReview";
+import { said } from "./said";
 
 afterEach(cleanup);
 
@@ -35,10 +36,30 @@ describe("who accepted a Methodology fact", () => {
     ["a removed member with a blank name", { name: "", login: "gone.person@acme.test" }, "a reviewer"],
   ])("shows initials for %s", (_case, by, initials) => {
     show(by);
-    expect(screen.getByText(new RegExp(`Accepted by ${initials}\\b`))).toBeInTheDocument();
+    expect(screen.getByText(said(new RegExp(`^Accepted by ${initials}\\b`)))).toBeInTheDocument();
     if (by.name) expect(screen.queryByText(new RegExp(by.name))).toBeNull();
     cleanup();
     show(by, "table", "edited"); // the Methodology review page: who is in the "Edited" mark's tooltip
-    expect(screen.getByText("Edited")).toHaveAttribute("title", expect.stringContaining(`Edited by ${initials} ·`));
+    expect(screen.getByText("Edited")).toHaveAttribute("title", expect.stringContaining(`Edited by ${by.name || initials} ·`)); // hover text: the name in full
+  });
+});
+
+// Item 39: a text fact whose quote is the value itself is said once, and keeps its page link.
+describe("a fact and its quote", () => {
+  const text = { fieldId: "exclusion:boundary", group: "boundary", label: "Boundary exclusions", kind: "text" } as unknown as CatalogField;
+  const draw = (quote: string) => {
+    const record = { fieldId: text.fieldId, decision: null, history: [], suggestion: { value: "Leased offices are excluded.", quote, document_id: "d1", file_name: "Plan.pdf", source_reference: { page_number: 3 }, origin: "rules" } } as unknown as MethodologyRecord;
+    render(<ul><FieldRow layout="list" engagementId="e1" def={text} record={record} busy={false} entitiesNamed={false} onAct={vi.fn()} onOpenDocument={vi.fn()} /></ul>);
+  };
+
+  it("shows the sentence once with its page link when the quote is the value", () => {
+    draw("Leased offices  are excluded.");
+    expect(screen.getAllByText("Leased offices are excluded.")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Plan\.pdf/ })).toBeInTheDocument();
+  });
+
+  it("keeps a quote that says more than the value", () => {
+    draw("Leased offices are excluded. Vehicles are included.");
+    expect(screen.getByText("Leased offices are excluded. Vehicles are included.")).toBeInTheDocument();
   });
 });

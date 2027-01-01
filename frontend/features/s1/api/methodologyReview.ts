@@ -497,7 +497,7 @@ export async function acceptFacilityShares(
 }
 
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */
-export async function getMethodologyReview(engagementId: string): Promise<MethodologyReviewData> {
+export async function getMethodologyReview(engagementId: string, options?: { background: boolean }): Promise<MethodologyReviewData> {
   const wire = await api<{
     fields: WireRecord[];
     catalog: WireDef[];
@@ -509,7 +509,7 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     unplaced_notes?: WireUnplaced[];
     facility_shares?: WireFacilityShares;
     facility_list?: WireFacilityList;
-  }>(base(engagementId));
+  }>(base(engagementId), options);
   return {
     ...(wire.facility_shares ? { facilityShares: readFacilityShares(wire.facility_shares) } : {}),
     ...(wire.facility_list ? { facilityList: readFacilityList(wire.facility_list) } : {}),
@@ -520,7 +520,7 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
 
 /** The small status the Evidence page polls: is Sustentra's AI reading summary documents by itself? */
 export async function getAutoRead(engagementId: string): Promise<AutoRead | null> {
-  const wire = await api<{ auto_read?: AutoRead | null }>(`${base(engagementId)}/auto-read`, { share: true });
+  const wire = await api<{ auto_read?: AutoRead | null }>(`${base(engagementId)}/auto-read`, { share: true, background: true });
   return wire.auto_read ?? null;
 }
 

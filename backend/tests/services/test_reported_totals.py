@@ -211,13 +211,48 @@ def figures(*items: tuple[str, float, str]) -> list[rt.DocumentFigure]:
     return [f for name, value, unit in items if (f := rt.figure_of(item(name, value, unit), accepted(), DOC))]
 
 
-def test_a_manual_entry_wins_and_a_difference_is_flagged() -> None:
-    reported, units, sources, only = rt.overlay({"scope1_total": 40000.0}, {}, figures(("scope1_total", 38922, "tCO2e")), YEARS)
-    assert reported["scope1_total"] == 40000.0
-    assert sources["scope1_total"]["used"] == "manual" and sources["scope1_total"]["differs"] is True
-    assert sources["scope1_total"]["document"]["page"] == 3 and only == []
-    same = rt.overlay({"scope1_total": 38922.0}, {}, figures(("scope1_total", 38922, "tCO2e")), YEARS)[2]
-    assert same["scope1_total"]["differs"] is False
+def test_a_total_typed_on_its_verification_row_wins_and_a_difference_is_flagged() -> None:
+    reported, units, sources, only = rt.overlay(
+        {"stationary_combustion_total": 40000.0}, {}, figures(("stationary_combustion_total", 38922, "tCO2e")), YEARS)
+    assert reported["stationary_combustion_total"] == 40000.0
+    assert sources["stationary_combustion_total"]["used"] == "manual"
+    assert sources["stationary_combustion_total"]["differs"] is True
+    assert sources["stationary_combustion_total"]["document"]["page"] == 3 and only == []
+    same = rt.overlay({"stationary_combustion_total": 38922.0}, {},
+                      figures(("stationary_combustion_total", 38922, "tCO2e")), YEARS)[2]
+    assert same["stationary_combustion_total"]["differs"] is False
+
+
+@pytest.mark.parametrize("key", ["scope1_total", "scope2_location_total", "scope2_market_total", "biogenic_co2"])
+def test_an_accepted_total_wins_over_an_old_value_no_screen_shows(key: str) -> None:
+    reported, _, sources, _ = rt.overlay({key: 40000.0}, {}, figures((key, 38922, "tCO2e")), YEARS)
+    assert reported[key] == 38922
+    assert sources[key]["used"] == "document" and sources[key]["manual"] == 40000.0 and sources[key]["differs"] is True
+
+
+def test_an_accepted_gas_figure_brings_its_own_unit_over_an_old_value_and_unit() -> None:
+    reported, units, sources, _ = rt.overlay(
+        {"scope1_ch4": 500.0}, {"scope1_ch4": "t CO2e"}, figures(("scope1_ch4", 19, "t")), YEARS)
+    assert reported["scope1_ch4"] == 19 and units["scope1_ch4"] == "t" and sources["scope1_ch4"]["used"] == "document"
+    # an old unit with no old value gives way too
+    assert rt.overlay({}, {"scope1_ch4": "t CO2e"}, figures(("scope1_ch4", 19, "t")), YEARS)[1] == {"scope1_ch4": "t"}
+
+
+def test_an_old_value_and_unit_are_used_while_nothing_newer_exists() -> None:
+    old, unit = {"scope1_total": 40000.0, "scope1_ch4": 500.0}, {"scope1_ch4": "t CO2e"}
+    reported, units, sources, _ = rt.overlay(old, unit, [], YEARS)
+    assert reported == old and units == unit and sources == {}
+    # a figure of another year is not one for this period, so it is not newer
+    reported, _, sources, _ = rt.overlay(old, unit, figures(("scope1_total", 38922, "tCO2e")), {2019})
+    assert reported == old and sources["scope1_total"]["used"] == "manual"
+
+
+def test_accepted_figures_that_disagree_leave_no_old_value_behind() -> None:
+    other = rt.figure_of(item("scope1_ch4", 99, "t"), accepted(), {"document_id": "d2", "file_name": "b.pdf"})
+    assert other is not None
+    reported, units, sources, _ = rt.overlay(
+        {"scope1_ch4": 500.0}, {"scope1_ch4": "t CO2e"}, [*figures(("scope1_ch4", 19, "t")), other], YEARS)
+    assert reported == {} and units == {} and sources["scope1_ch4"]["used"] is None
 
 
 def test_a_document_figure_fills_what_nobody_typed_and_sets_its_unit() -> None:
@@ -281,17 +316,20 @@ def test_a_rejected_or_undecided_figure_feeds_nothing() -> None:
         assert comparison(result, "scope1_total")["reported"] is None and result["reported_sources"] == {}
 
 
-def test_a_manual_entry_is_never_overwritten_by_the_document() -> None:
+@pytest.mark.parametrize("key, used", [("scope1_total", "document"), ("stationary_combustion_total", "manual")])
+def test_only_a_total_the_verification_row_takes_outranks_the_accepted_document(key: str, used: str) -> None:
     store = summary_store("accepted")
+    for extra in (store.results["sum"][0]["items"], store.reviews["sum"]):
+        extra.append({**extra[0], "candidate_id": "sum:stationary_combustion_total",
+                      **({"field_name": "stationary_combustion_total"} if "field_name" in extra[0] else {})})
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
-                  "settings": {"facilities": [], "recalculation": {"reported": {"scope1_total": 50000}}}}
+                  "settings": {"facilities": [], "recalculation": {"reported": {key: 50000}}}}
     from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 
     result = EngagementRecalculationService(store, store, store).recalculate(engagement, lambda r: r.get("org_id") == "org-a")
-    assert comparison(result, "scope1_total")["reported"] == 50000
-    assert result["reported_sources"]["scope1_total"] | {"used": "manual"} == result["reported_sources"]["scope1_total"]
-    assert result["reported_sources"]["scope1_total"]["differs"] is True
-    assert engagement["settings"]["recalculation"]["reported"] == {"scope1_total": 50000}
+    assert comparison(result, key)["reported"] == (38922 if used == "document" else 50000)
+    assert result["reported_sources"][key]["used"] == used and result["reported_sources"][key]["differs"] is True
+    assert engagement["settings"]["recalculation"]["reported"] == {key: 50000}  # nothing stored is changed
 
 
 # --- the template ----------------------------------------------------------------------------------------------

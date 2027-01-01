@@ -100,7 +100,7 @@ export function listNotifications(
 }
 
 export function getUnreadCount(orgId: string): Promise<{ unread_count: number }> {
-  return api(`${base(orgId)}/notifications/unread-count`, { share: true });
+  return api(`${base(orgId)}/notifications/unread-count`, { share: true, background: true });
 }
 
 export function markNotificationRead(orgId: string, notificationId: string): Promise<AppNotification> {

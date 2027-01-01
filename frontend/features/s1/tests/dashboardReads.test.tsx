@@ -185,7 +185,7 @@ describe("the dashboard on its reads", () => {
     expect(button("Supporting evidence")).toHaveTextContent("Scope 14 documents1 document25%");
     expect(button("Supporting evidence")).toHaveTextContent("Biogenic CO₂0 documents0 documents—");
     const reported = liveResultsFromRecalculation(RECALC).boxTotals.scope1!.reported;
-    await waitFor(() => expect(button("Scope 1")).toHaveTextContent(`Reported${reported === null ? "Not entered" : formatTonnes(reported)}`), SOON);
+    await waitFor(() => expect(button("Scope 1")).toHaveTextContent(`Reported (tCO₂e)${reported === null ? "Not entered" : formatTonnes(reported)}`), SOON);
     expect(button("Scope 1")).toHaveTextContent("Calculation lines2% Accepted0%Review statusPending");
     expect(button("Scope 2, market-based")).toHaveTextContent("Calculation lines—% Accepted—");
     expect(section("Methodology review")).toHaveTextContent("Inventory BoundaryPendingMethodPendingBase year and recalculationPending");

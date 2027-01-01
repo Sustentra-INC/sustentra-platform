@@ -10,6 +10,7 @@ import type { TreeDocRow } from "../api/evidenceTree";
 import type { SignoffState } from "../api/signoffs";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { SummaryAccept } from "../components/SummaryAccept";
+import { said } from "./said";
 
 afterEach(cleanup);
 
@@ -46,7 +47,7 @@ describe("PRO-62: Accept and sign-off on a summary document", () => {
 
   it("shows the stamp, Undo accept and the reviewer's Review once accepted", async () => {
     const { ctx } = draw(STAMP);
-    expect(screen.getByText(/^Accepted by TH · /)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Accepted by TH · /))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review GHG workbook.xlsx: sign off as reviewer" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Undo accept on GHG workbook.xlsx" }));
     expect(ctx.post).toHaveBeenCalledWith({ type: "summary_document", key: "d1" }, "cancel", "preparer");

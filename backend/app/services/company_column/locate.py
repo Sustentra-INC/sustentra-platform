@@ -11,10 +11,16 @@ from typing import Any
 from backend.app.domain import fuel_units
 from backend.app.services.company_column import grid as grids
 from backend.app.services.company_column import rules
+from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.ai import AiLocator
+from backend.app.services.company_column.periods import Span
 from backend.app.services.company_column.values import Located
 
 STATIONARY = "stationary"  # the recalculation line's ``counts_toward``
+
+
+class UnreadableWorkbook(Exception):
+    """The file cannot be read as a workbook (damaged, protected, or not one)."""
 
 
 def line_refs(calculation_lines: Iterable[Mapping[str, Any]], facilities: Sequence[Mapping[str, Any]]
@@ -50,23 +56,33 @@ def _slug(text: Any) -> str:
 
 
 def parse_workbook(path: Path, document_id: str, mime_type: str | None) -> grids.Grid:
-    """The workbook's cells, read by the same parser the pipeline uses (nothing is kept)."""
+    """The workbook's cells, read by the same parser the pipeline uses (nothing is kept). ``UnreadableWorkbook`` when it
+    cannot be opened: the parser answers that as a failed read with no cells, which is not a workbook without values."""
 
     from backend.app.services.parser_service import ParserService
 
     output = ParserService().parse_document(path, document_id, "company-column", mime_type=mime_type)
+    if output.get("status") == "failed":
+        raise UnreadableWorkbook("The workbook could not be opened.")
     return grids.from_parser_output(output)
 
 
 def locate(grid: grids.Grid, lines: Sequence[rules.LineRef], *, ai: AiLocator | None = None,
            org_id: str | None = None, engagement_id: str | None = None, document_id: str | None = None,
-           year: int | None = None) -> Located:
+           year: int | None = None, reporting: Span | None = None, client: str = "",
+           facilities: Sequence[str] | None = None) -> Located:
     """The rules, then (when ``ai`` is given and allowed) Sustentra's AI for what they left empty. ``year``: the
-    reporting year (sheets of other years are not read for lines)."""
+    reporting year (sheets of other years are not read for lines). ``reporting``: the reporting period.
+    ``client``: the company's name."""
 
-    located = rules.locate(grid, lines, year)
+    located = rules.locate(grid, lines, year, reporting, client, facilities)
     if ai is None:
         located.ai = "off"
-        return located
-    ai.fill(grid, lines, located, org_id=org_id, engagement_id=engagement_id, document_id=document_id)
+    else:
+        ai.fill(grid, lines, located, org_id=org_id, engagement_id=engagement_id, document_id=document_id)
+        for line in located.lines.values():  # the AI's records hold the rules' total to their tab, and the reverse
+            for value_id in cv.totals_off_the_records_tab({k: (v.sheet, v.value) for k, v in line.found.items()}):
+                del line.found[value_id]
+    for line in located.lines.values():  # last, so a dropped value is not asked of the AI again
+        cv.drop_uncertain_units(line.found)
     return located

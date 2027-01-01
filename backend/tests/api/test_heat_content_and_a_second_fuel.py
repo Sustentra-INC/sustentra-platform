@@ -16,12 +16,14 @@ from fastapi.testclient import TestClient
 
 from backend.app.api import evidence_tree
 from backend.app.main import app
+from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.api.test_bill_hhv_choice import add_bills
 from backend.tests.api.test_calculation_line_review import BASE, Rows, rows  # noqa: F401 - the fixtures
 from backend.tests.api.test_ef_source_choice import LINES, add_fuel, stationary
 from backend.tests.api.test_heat_content_box import OIL, _box, _enter, _id, _served, subpart_c  # noqa: F401
 from backend.tests.api.test_heat_content_keeps_changes import _as_saved_before, _change_ef
 from backend.tests.api.test_recalculation import wired  # noqa: F401 - the fixture
+from backend.tests.services.company_column import test_company_method as company
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
 OTHER = 3e-6 * 28 + 0.6e-6 * 265  # CH4 and N2O, t CO2e per MMBtu
@@ -231,3 +233,32 @@ def test_the_bills_heat_content_is_not_a_choice_of_a_mixed_line(subpart_c: FakeS
         before, saved = _served(client, "natural-gas"), copy.deepcopy(rows.events)
         assert _bills(client, key).status_code == 404
         assert rows.events == saved and _served(client, "natural-gas") == before
+
+
+@pytest.mark.parametrize("theirs", [None, "found", "accepted", "out of band"])
+def test_a_fuel_on_the_line_never_drops_out_of_the_total(line: FakeStore, rows: Rows,  # noqa: F811
+                                                         monkeypatch: pytest.MonkeyPatch, theirs: str | None) -> None:
+    """A heat content saved before parts were named, a second fuel, and the company's own heat content: the kerosene
+    counts, whatever the company's workbook gives."""
+
+    line.documents.clear()
+    add_fuel(line, OIL, 1000, "gallon", "OIL")
+    add_fuel(line, OIL, 300, "MMBtu", "OIL-E")
+    with TestClient(app) as client:
+        key = stationary(client, "distillate")["key"]
+        assert _enter(client, key, 0.138).status_code == 200
+        _as_saved_before(rows)
+        add_fuel(line, "Kerosene", 700, "gallon", "K")
+        found = {"found": company.seen(company.cells(hhv=0.139)), "accepted": company.ok(company.cells(hhv=0.139)),
+                 "out of band": company.ok(company.cells(hhv=0.9))}.get(theirs or "")
+        worked = EngagementRecalculationService.recalculate
+
+        def with_theirs(self: Any, engagement: Any, *args: Any, **kwargs: Any) -> Any:
+            return worked(self, {**engagement, company.method.ATTACHED: {key: found}} if found else engagement,
+                          *args, **kwargs)
+
+        monkeypatch.setattr(EngagementRecalculationService, "recalculate", with_theirs)
+        body = client.get(LINES).json()
+    shown = next(ln for ln in body["calculation_lines"] if ln["key"] == key)
+    assert shown["results"]["total_co2e_t"] == pytest.approx(39.7887078, rel=1e-9)
+    assert body["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(39.7887078, rel=1e-9)

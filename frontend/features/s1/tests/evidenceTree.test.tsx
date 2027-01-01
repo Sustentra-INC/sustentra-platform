@@ -1363,8 +1363,9 @@ describe("the data point review", () => {
     expect(within(jan).getAllByRole("cell")[0]).toHaveTextContent("01/01/25 – 01/31/25");
     expect(within(jan).getAllByRole("cell")[1]).toHaveTextContent("120 therm");
     expect(jan).not.toHaveTextContent("days");
-    // Who accepted it is behind the clock: initials, never a name or an email in the table.
-    expect(within(jan).getByRole("img", { name: /^Accepted by MO · 03\/02\/25, / })).toBeInTheDocument();
+    // Who accepted it is behind the clock, never a name or an email written in the table. To screen readers and on
+    // hover the person is named in full.
+    expect(within(jan).getByRole("img", { name: /^Accepted by M\. Osei · 03\/02\/25, / })).toBeInTheDocument();
     // The unreviewed (Feb) and rejected (Mar) values are not on the page at all.
     expect(within(table).queryByText(/99 therm/)).toBeNull();
     expect(within(table).queryByText(/1\.03 MMBtu/)).toBeNull();
@@ -1578,7 +1579,7 @@ describe("the data point review", () => {
     renderSchedule();
     const d = new Date(at);
     const day = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}/25`;
-    expect(await screen.findByRole("img", { name: new RegExp(`^Accepted by ZÅ · ${day}, `) })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: new RegExp(`^Accepted by Zoë Ångström · ${day}, `) })).toBeInTheDocument();
     fireEvent.click(screen.getByText(/Line history/));
     expect(screen.getByText(new RegExp(`^${day}, \\d{2}:\\d{2}$`))).toBeInTheDocument();
   });

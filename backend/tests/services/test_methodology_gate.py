@@ -388,3 +388,23 @@ def test_an_accepted_row_that_names_nothing_still_waits() -> None:
     rows = {f"{ef_source.ROW_PREFIX['s1']}:x": {"decision": {"status": "accepted", "value": {"database": "  "}}}}
     found = ef_source.scope_choice(rows, "s1")
     assert found["origin"] == "none" and found["tables"]["stationary"].get("message") is None
+
+
+def test_a_gwp_set_accepted_with_no_horizon_says_to_choose_the_horizon() -> None:
+    engagement = _engagement(recalculation={})
+    engagement["methodology_gwp"] = choice_from_records(
+        {"gwp": {"decision": {"status": "accepted", "value": {"set": "AR5", "horizon": "Not stated"}}}})
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records(_ef_rows("s1", "s2"))
+    result = _service(_gas_store()).recalculate(engagement, _own, with_traces=True)
+    said = "Choose the GWP time horizon on Methodology review."
+    assert result["methodology_gate"]["awaiting"] == ["gwp_set"]
+    assert result["methodology_gate"]["messages"] == [said]
+    kc = _by_key(result)[GAS_KC]
+    assert kc["recomputed_awaiting"]["message"] == said and kc["results"]["total_co2e_t"] is None
+    served = json.dumps(result, default=str)
+    assert said in served and "accept the GWP set there" not in served
+
+
+def test_a_gwp_set_not_accepted_still_asks_for_the_accept() -> None:
+    gate = methodology_gate.gate_of(no_choice(), ef_source.choice_from_records(_ef_rows("s1", "s2")))
+    assert gate.why(methodology_gate.GWP) == methodology_gate.MESSAGES[methodology_gate.GWP]
