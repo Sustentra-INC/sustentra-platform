@@ -8,6 +8,7 @@ import { REQUEST_TYPES } from "../types/requests";
 import { Dialog } from "./Dialog";
 import { Dropdown } from "./Dropdown";
 import { IconSend } from "./icons";
+import { SHOW_NEW_REQUESTS } from "../constants/features";
 import { problemText, settle, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
 import { readablePeriod } from "../utils/formatPeriod";
@@ -73,7 +74,8 @@ export function AddToRequestsModal({
 
   const about: [string, string][] = [
     ["Item", target.itemLabel],
-    ...(target.scope ? ([["Scope", target.scope]] as [string, string][]) : []),
+    // The new Requests page has no Scope field (31 Dec, answer 32).
+    ...(target.scope && !SHOW_NEW_REQUESTS ? ([["Scope", target.scope]] as [string, string][]) : []),
     ["Facility", target.facilityName ?? "Not yet known"],
     ["Period", target.period ? readablePeriod(target.period) : "Not stated"],
     ...(target.sourcePage ? ([["Page", String(target.sourcePage)]] as [string, string][]) : []),

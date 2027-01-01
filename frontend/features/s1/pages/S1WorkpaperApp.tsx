@@ -122,7 +122,7 @@ import {
 } from "../api/engagements";
 import { useBackendRequestsStore } from "../requests/backendRequestsStore";
 import { useRequestsStore, type AskDraft, type AttachedFiles } from "../requests/requestsStore";
-import { createRequestWithFiles, requestActionMessage, requestBodyFromDraft, RequestActionError } from "../api/requests";
+import { createRequestWithFiles, loadAsks, requestActionMessage, requestBodyFromDraft, RequestActionError } from "../api/requests";
 import type {
   ContainerState,
   DocumentDecision,
@@ -190,7 +190,10 @@ import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHist
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import type { RequestTab } from "../requests/requestTree";
-import { SHOW_COVERAGE } from "../constants/features";
+import { SHOW_COVERAGE, SHOW_NEW_REQUESTS } from "../constants/features";
+import { RequestsPage } from "../requests-page/RequestsPage";
+import { useRequestsPageState } from "../requests-page/pageState";
+import type { ListItem } from "../requests-page/api";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
@@ -512,6 +515,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // saves it with its state.
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
+  // The new Requests page (SHOW_NEW_REQUESTS): its open tab and request, and what is typed and not sent.
+  const [requestsPage, updateRequestsPage] = useRequestsPageState(engagement.engagementId);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
   // again after any note change.
   const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
@@ -1779,6 +1784,28 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const answer = await api<Ask>(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/reopen`, { method: "POST" });
     fixtureRequests.reopenAsk(askId, answer);
   }
+  /** After a change on the new Requests page: the app's requests as the server now has them, and the sidebar badge. */
+  function readRequestsAgain() {
+    const id = engagement.engagementId;
+    setRequestsChanged((n) => n + 1);
+    // A failed read keeps what is held; the page says so when its own list cannot be read.
+    loadAsks(id).then(
+      (asks) => {
+        if (stillOpen(id)) backendRequests.replaceAsks(asks);
+      },
+      () => undefined
+    );
+  }
+
+  /** "From" on the new Requests page: what the request was raised on, when there is somewhere to go. */
+  function openRequestSource(item: ListItem): (() => void) | null {
+    const { documentId, lineKey } = item.source;
+    if (item.from === "supporting_documents" && documentId) return () => openExtraction(documentId);
+    if (item.from === "methodology_review") return () => setActiveView({ name: "methodology" });
+    if (item.from === "verification") return () => setActiveView({ name: "results", ...(lineKey ? { lineKey } : {}) });
+    return null;
+  }
+
   const sessionUploadItems = sessionUploads
     .map((id) => evidenceItems.find((i) => i.documentId === id))
     .filter((i): i is EvidenceItem => Boolean(i));
@@ -2931,6 +2958,23 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     })
                 : setInScopeFields
             }
+          />
+        ) : SHOW_NEW_REQUESTS && dataMode === "backend" && shownView.name === "requests" ? (
+          <RequestsPage
+            key={engagement.engagementId}
+            engagement={engagementForUser}
+            asks={requests.asks}
+            store={backendRequests}
+            onChanged={readRequestsAgain}
+            page={requestsPage}
+            update={updateRequestsPage}
+            myUserId={user?.id ?? null}
+            threads={threadsHere}
+            onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            onReplyFileFiled={replyFileFiled}
+            requestDraft={requestDraft}
+            onRequestDraftOpened={() => setRequestDraft(null)}
+            openFrom={openRequestSource}
           />
         ) : shownView.name === "requests" || shownView.name === "coverage" ? (
           <EvidenceRequests
