@@ -100,6 +100,17 @@ function wasOf(v: ReviewValue, units: RecordFields["units"], readings: ReviewVal
   return printed.unit && sameNumber(toNumber(v.value), toNumber(printed.value)) ? printed.unit : printed.value;
 }
 
+/** The printed unit of an accepted unit whose quantity was retyped in the stored one: Accept saves a unit that equals
+ *  the stored one as accepted, so its quantity tells it changed. null: nothing to say. */
+function unitWas(v: ReviewValue, units: RecordFields["units"], readings: ReviewValue[]): string | null {
+  if (v.methodologyFieldId !== "activity_unit" || v.reviewState !== "accepted") return null;
+  const q = readings.find((x) => x.methodologyFieldId === "activity_quantity" && x.recordIndex === v.recordIndex &&
+    x.documentId === v.documentId && x.reviewState === "corrected" && Boolean(x.originalValue));
+  const printed = q?.originalAs?.unit;
+  if (!q || !printed || sameNumber(toNumber(q.value), toNumber(q.originalValue ?? ""))) return null;
+  return sameUnit(q.unit, v.value, units, "quantity") && !sameUnit(q.unit, printed, units, "quantity") ? printed : null;
+}
+
 const onSeveral = (v: ReviewValue, readings: ReviewValue[]) => (indexOf(readings).records.get(v.methodologyFieldId ?? "") ?? 0) > 1;
 
 /** Whether a reading can have a note at all: most of a long list has none. */
@@ -147,7 +158,7 @@ function noteOf(v: ReviewValue, field: string | null, form: RecordForm, readings
   const parts: [string, () => ReactNode][] = [];
   {
     const words = waiting && held ? warningWords((v.warnings ?? []).filter((f) => !HAS_A_NOTE.has(f) && f !== "type_unconfirmed")).filter(unsaid) : [];
-    const was = v.reviewState === "corrected" ? wasOf(v, units, readings) : null;
+    const was = v.reviewState === "corrected" ? wasOf(v, units, readings) : unitWas(v, units, readings);
     if (was !== null)
       parts.push([`was ${was ?? ""}`, () => <div key="was" className={`s1-xr-was${was ? "" : " s1-xr-was--keyed"}`}>{was ? `was ${was}` : "entered by the reviewer"}</div>]);
     if (v.reviewState === "rejected") parts.push(["rejected", () => <div key="rejected">{REJECT.notUsed}</div>]);
@@ -236,7 +247,7 @@ export function RecordNotes({
     // A quantity's unit last: it says only what the quantity has not.
     const unitLast = [...readings].sort((a, b) => Number(a.methodologyFieldId === "activity_unit") - Number(b.methodologyFieldId === "activity_unit"));
     for (const v of unitLast) {
-      if (v.withdrawn || v.methodologyFieldId === "quantity_basis" || !hasNote(v)) continue;
+      if (v.withdrawn || v.methodologyFieldId === "quantity_basis" || !(hasNote(v) || unitWas(v, fields.units, readings))) continue;
       const field = fieldOfReading(v, form, fields, readings);
       const under = field ?? (v.outsideRecord && UNDER_REFERENCE.has(v.methodologyFieldId ?? "") ? REFERENCE : TOP);
       const heard = said.get(under) ?? new Set<string>();

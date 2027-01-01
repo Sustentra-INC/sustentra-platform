@@ -314,7 +314,7 @@ function Delete({ label, onClick }: { label: string; onClick: () => void }) {
 }
 
 /** One text box. Empty and required shows red once Accept was refused; what cannot be saved says what it takes. */
-function Box({
+export function Box({
   id,
   label,
   value,
@@ -345,6 +345,8 @@ function Box({
   const invalid = state.invalid.get(id);
   // Leaving the window blurs a box that stays the active one; its focus on the way back is not the reviewer asking.
   const windowLeft = useRef(false);
+  // The press that gives the box the cursor asks once, not again as a click.
+  const asked = useRef(false);
   return (
     <span className={`s1-dp-boxwrap ${className}`}>
       <input
@@ -357,13 +359,23 @@ function Box({
         readOnly={readOnly}
         placeholder={placeholder}
         maxLength={maxLength}
+        onMouseDown={() => {
+          asked.current = false;
+        }}
         onFocus={() => {
-          if (!windowLeft.current) onFocus?.();
+          if (!windowLeft.current) {
+            onFocus?.();
+            asked.current = true;
+          }
           windowLeft.current = false;
         }}
-        onClick={onFocus}
+        onClick={() => {
+          if (!asked.current) onFocus?.();
+          asked.current = false;
+        }}
         onBlur={(e) => {
           windowLeft.current = document.activeElement === e.currentTarget;
+          asked.current = false;
           onBlur?.();
         }}
         onChange={(e) => onChange(e.target.value)}
