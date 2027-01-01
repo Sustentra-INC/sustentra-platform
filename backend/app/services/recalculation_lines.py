@@ -984,7 +984,7 @@ class _Builder:
             self._decide(family, out, bucket, primary, sub, {**unnamed, **shared})
             if new:  # what was saved before counts, or does not, as it did before these
                 out["decisions"] = self._as_before(bucket, float(out["consolidated_share_pct"]), unnamed, new)
-            if self.with_traces or new:
+            if not self._as_stored:  # with or without traces: the totals are the parts' wherever the panel shows parts
                 self._by_part(family, out, bucket, subs, unnamed, new)
             elif said := out.get("decisions"):
                 out["decisions"] = {**said, "not_applied": parts.enter_again(said["not_applied"])}
@@ -1170,7 +1170,8 @@ class _Builder:
                  before: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]]) -> None:
         """PRO-128: the line's parts each worked as a line of its own unit with its own decisions, and added up.
         ``before``: decisions saved before parts were named, which stay on the part they count on now (``_decide``
-        has just said which). Figures move only when the line holds a decision that names its part."""
+        has just said which). The line's figures are the parts' added wherever they differ from the line worked whole
+        (a decision that names its part, or a company method on a part)."""
 
         assert bucket.line is not None
         said = out.get("decisions") or {"applied": [], "not_applied": []}
@@ -1207,6 +1208,11 @@ class _Builder:
         if self.with_traces and out.get("trace"):
             out["trace"] = parts.merge(out["trace"], self._pieces(out, shown))
         if not new:
+            # nothing decided since: what is said of the line's decisions stays; only its figures follow the parts
+            # A heat content saved before parts were named stays used for whatever joins the line: nothing saved moves.
+            if any(parts.is_heat_stream(k) for k in before) or not self._differs(out, worked):
+                return
+            self._add_parts(family, out, bucket, subs, worked, [dict(e) for e in said["applied"]])
             return
         applied, not_applied = parts.outcomes([((s[0], s[1]), d.applied, d.not_applied) for s, _, d in worked])
         missed = parts.left({k: r for k, r in new.items() if id(r) not in read and k != parts.SHARE})
@@ -1218,6 +1224,28 @@ class _Builder:
             *not_applied, *missed, *(e for e in earlier if (e["target"], str(e["id"])) not in redone)]}
         self._add_parts(family, out, bucket, subs, worked, applied)
 
+    def _differs(self, out: dict[str, Any], worked: list[tuple[tuple[str, ...], dict[str, Any], Decided]]) -> bool:
+        """Whether the parts, each as the panel shows it, add up to something else than the line worked whole."""
+
+        whole = next((d.figures for d in self.decided if d.line is out), None)
+        results = out.get("results")
+        if results is None or results.get("total_co2e_t") is None:
+            return False
+        shown: list[tuple[Mapping[str, float], float]] = []
+        for _, line, decided in worked:
+            found = line.get("results") or {}
+            if decided.figures is not None:
+                shown.append((decided.figures.mass_t, decided.figures.total_co2e_t))
+            elif found.get("total_co2e_t") is not None:
+                shown.append((found["mass_t"], found["total_co2e_t"]))
+            else:
+                return False
+        mass = whole.mass_t if whole is not None else results["mass_t"]
+        total = whole.total_co2e_t if whole is not None else results["total_co2e_t"]
+        return not (math.isclose(sum(t for _, t in shown), float(total), rel_tol=1e-9) and all(
+            math.isclose(sum(float(m.get(g, 0.0)) for m, _ in shown), float(mass.get(g, 0.0)), rel_tol=1e-9,
+                         abs_tol=1e-12) for g in calc.GASES))
+
     def _total_up(self, out: dict[str, Any]) -> None:
         if self.with_traces and out.get("trace") and (out.get("results") or {}).get("total_co2e_t") is not None:
             parts.total_up(out["trace"], out["results"], float(out["consolidated_share_pct"]))
@@ -1227,6 +1255,7 @@ class _Builder:
         """The line's figures as its parts' added, for the totals to count (``line_totals``). Nothing where a part
         has no figure: the line stays as calculated."""
 
+        left: list[dict[str, Any]] = (out.get("decisions") or {}).get("not_applied", [])
         held = {s: (mass, bio) for s, mass, bio in self.parts.get(id(out), [])}
         runs = out["step1"].get("runs") or []
         calculated = [(r["fuel"], r["base_unit"]) for r in runs if r.get("calculated")]
@@ -1237,7 +1266,7 @@ class _Builder:
                 self.decided[:] = [d for d in self.decided if d.line is not out]
                 self.decided.append(DecidedLine(
                     out, family, calculated[0], float(line["step2"]["result"]["quantity"]),
-                    Decided(out.get("trace"), applied, out["decisions"]["not_applied"], decided.figures,
+                    Decided(out.get("trace"), applied, left, decided.figures,
                             decided.default), decided.figures, source=self.line_source(bucket)[0]))
             return
         if out.get("results") is None or [tuple(s) for s in subs] != calculated or any(s not in held for s in subs):
@@ -1311,7 +1340,7 @@ class _Builder:
             self._total_up(whole)
 
         self.decided[:] = [d for d in self.decided if d.line is not out]
-        outcome = Decided(out.get("trace"), applied, out["decisions"]["not_applied"], figures, worked[0][2].default)
+        outcome = Decided(out.get("trace"), applied, left, figures, worked[0][2].default)
         self.decided.append(DecidedLine(out, family, subs[0], before[0][2], outcome, figures,
                                         source=self.line_source(bucket)[0], runs=before, finish=finish))
 
