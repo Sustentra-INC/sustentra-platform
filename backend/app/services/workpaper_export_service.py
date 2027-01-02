@@ -646,9 +646,9 @@ def _method_row(item: Mapping[str, Any]) -> tuple[int, list[Any]] | None:
     else:
         answer = "No answer yet"
     quote, document, page = _where_read(suggestion) if suggestion is not None else (None, None, None)
-    by: Any = (decision or {}).get("by") if status != methodology_review.PENDING else None
+    by, decided_at = methodology_review.decided_on(record) if status != methodology_review.PENDING else (None, None)
     name = (by.get("name") or by.get("login")) if isinstance(by, Mapping) else by
-    at = _when((decision or {}).get("at")) if status != methodology_review.PENDING else None
+    at = _when(decided_at)
     order = {f["field_id"]: i for i, f in enumerate(methodology_review.CATALOG)}
     group_order = {key: i for i, (key, _label) in enumerate(methodology_review.GROUPS)}
     rank = group_order.get(field["group"], len(group_order)) * 100_000 + order.get(field_id, 50_000)
