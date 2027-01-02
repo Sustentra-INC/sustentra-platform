@@ -195,3 +195,22 @@ def test_the_switch_off_a_foreign_document_and_a_failed_read_write_no_plan(ai: F
     assert automatic(eid) == "failed" and "calculationLines" not in stored(eid)
     asyncio.run(_admin("UPDATE organizations SET auto_read_summaries = false WHERE id = $1", ORG_A))
     assert automatic(eid) is None and len(ai.calls) == 1
+
+
+# --- PRO-199: who asked, and what Sustentra's AI did ------------------------------------------------------------------
+def test_the_activity_log_says_a_person_asked_and_finds_the_ai_under_who(ai: FakeClient) -> None:
+    from backend.tests.db.test_activity_log_page import page
+
+    engagement_id = new_engagement()
+    put_document(engagement_id, "DOC-1")
+    assert automatic(engagement_id) == "ok"
+    put_document(engagement_id, "DOC-3")
+    assert call("POST", f"{BASE}/{engagement_id}/evidence-lines/suggest").status_code == 200
+    got = [r for r in page(engagement_id, "?who=ai")["items"] if "calculation line" in r["action"]]
+    assert [(r["who"]["kind"], r["action"][:5]) for r in got] == [("team", "Asked"), ("system", "Sugge")], got
+    assert got[0]["action"] == "Asked Sustentra's AI to suggest calculation lines"
+    asyncio.run(_admin("UPDATE audit_logs SET metadata = metadata || '{\"outcome\": \"failed\"}' "
+                       "WHERE event_type = 'line_suggestion' AND actor_user_id IS NOT NULL"))
+    top = page(engagement_id, "?who=ai")["items"][0]
+    assert top["action"] == "Asked Sustentra's AI to suggest calculation lines"
+    assert top["detail"].startswith("Could not finish calculation line suggestions")

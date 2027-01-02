@@ -83,10 +83,10 @@ Rows are folded when read; stored events are not changed. One record Accept or i
 | Param | Notes |
 |---|---|
 | `cursor`, `limit` | as on `/activity`; send the same filters with every page |
-| `who` | `client`, `ai`, or a team member's user id (`422 invalid_who`) |
+| `who` | `client`, `ai`, or a team member's user id (`422 invalid_who`). `ai` also finds what a person asked Sustentra's AI to do |
 | `step` | `setup`, `documents`, `methodology`, `verification`, `findings`, `requests` (`422 invalid_step`) |
 | `from`, `to` | ISO times with an offset; `from` inclusive, `to` exclusive. The page sends the reader's own day boundaries (`422 invalid_date`, `invalid_date_range`) |
-| `since_signoff` | `true`: only what came after the latest signature (a document's Accept is not one). With no signature, nothing |
+| `since_signoff` | `true`: only what came after the latest signature that still stands (a cancelled one does not; a document's Accept is not one). With none, nothing |
 
 ```json
 {
@@ -112,12 +112,14 @@ Rows are folded when read; stored events are not changed. One record Accept or i
 - `shown`, `total`, `summary` and `people` come with the first page only (no `cursor`). `shown` and `total` count rows over the whole log.
 - `who.kind` is `team`, `client` (with `company`) or `system` (name "Sustentra's AI").
 - `count` is the number of stored events in the row. `detail` may be `""`.
-- `summary`: values and answers that stand accepted now, each once; `after_edit` is how many of them were edited.
-- An edit shows old and new values in `detail` where stored review decisions, calculation line decisions or methodology history hold both. The audit log holds no values.
+- `summary`: values and answers that stand accepted now, each once; `after_edit` is how many of them are edited now. Values on documents are counted as the Evidence tree's `value_totals.accepted` counts them.
+- An edit shows old and new values in `detail` where stored review decisions, calculation line decisions or methodology history hold both. The audit log holds no values. A Methodology edit keeps its old value on the history event (`from`) from now on; for an older one it is shown only where the move before it certainly left it standing.
+- A save of a document's record that changes a value writes `document_values_edited` (document id and field names, no values). Only this route shows it: `/activity`, its CSV and the organization's audit log leave it out.
+- Events of one moment: a cancelled signature sorts below the others.
 
 ## GET /api/v1/engagements/{engagement_id}/activity-log/export.csv
 
-Same filters. Columns `time_utc,who,action,detail,step`. Every stored event that matches, not the folded rows. `who` is `AI` or `Automated check` for the system.
+Same filters. Columns `time_utc,who,action,detail,step`. Every stored event that matches, not the folded rows, except the values an Accept or its Undo took back (that action's line says it). A value an Accept wrote reads "Accepted 1 value", never as edited or typed by the accepter. `who` is `AI` or `Automated check` for the system.
 
 ---
 

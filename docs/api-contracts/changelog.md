@@ -2,7 +2,7 @@
 
 ## 2027-01-01: Activity log page (PRO-199)
 
-No migration. Two new routes, `GET .../activity-log` and `GET .../activity-log/export.csv` (`activity-log.md`). The `/activity` routes are unchanged, and no stored event is changed or deleted. The page is behind `SHOW_NEW_ACTIVITY_LOG`, off.
+No migration. Two new routes, `GET .../activity-log` and `GET .../activity-log/export.csv` (`activity-log.md`). The `/activity` routes are unchanged, and no stored event is changed or deleted. The page is behind `SHOW_NEW_ACTIVITY_LOG`, off. Two things are stored from now on whatever the flag: a `document_values_edited` audit event when a record save changes a value (left out of `/activity` and the organization's audit log), and `from` on a Methodology edit's history event (left out of `methodology-review`).
 
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 

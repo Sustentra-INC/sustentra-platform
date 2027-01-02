@@ -98,7 +98,8 @@ def test_one_accept_and_its_undo_are_one_row_each_and_nothing_stored_changes(sto
     assert every_row(engagement_id, limit=1) == answer["items"]  # the same rows, paged one at a time
     rows = exported(engagement_id)
     assert rows[0] == ["time_utc", "who", "action", "detail", "step"]
-    assert len(rows) - 1 == stored(engagement_id)  # the export keeps every event, as today's does
+    # every event but the values the Undo took back: its own line says that
+    assert len(rows) - 1 == stored(engagement_id) - (written - 1)
     assert not any(r[2] == "Removed 1 added value" for r in rows)
 
 
