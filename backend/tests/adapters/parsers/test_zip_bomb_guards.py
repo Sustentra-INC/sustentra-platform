@@ -409,6 +409,8 @@ def test_openpyxl_is_held_to_the_checked_parts(tmp_path: Path, monkeypatch: pyte
         return roles
 
     monkeypatch.setattr(excel_parser, "_openpyxl_parts", missing_styles)
+    # Its own memory of checked files: the next test can make the same bytes, and must not get this broken answer.
+    monkeypatch.setattr(excel_parser, "_CHECKED", type(excel_parser._CHECKED)())
     output = ExcelParser().parse(path, "DOC-1", "RUN-1")
     assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_unsafe"
 
