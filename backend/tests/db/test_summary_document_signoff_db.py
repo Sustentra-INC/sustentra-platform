@@ -391,3 +391,19 @@ def test_the_activity_log_says_accept_and_sign_off_and_names_the_file(store: Fak
     # an audit event outlives the document: it carries ids, never the file name
     written = asyncio.run(_admin("SELECT metadata::text AS m FROM audit_logs WHERE target_type = 'engagement_signoff'"))
     assert len(written) == 4 and not any("bill.pdf" in r["m"] for r in written)
+
+
+def test_the_review_trail_lists_the_summary_documents_accept_and_review(store: FakeStore) -> None:
+    engagement_id = engagement(store)
+    accept(engagement_id)
+    post(engagement_id)
+
+    def page() -> dict[str, Any]:
+        items = call("GET", f"{BASE}/{engagement_id}/review-trail", "a_member").json()["items"]
+        return next(p for p in items if p["page"] == "supporting_documents")
+
+    assert [p["name"] for p in page()["accepted"]] == ["member@acme.test"]
+    assert [p["stale"] for p in page()["reviewed"]] == [False]
+    read_again(store, 500)  # the Accept lapses and the review needs doing again
+    assert page()["accepted"] == []
+    assert [p["stale"] for p in page()["reviewed"]] == [True]

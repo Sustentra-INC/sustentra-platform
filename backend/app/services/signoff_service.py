@@ -54,7 +54,8 @@ EVIDENCE_LINE = "evidence_line"
 SUMMARY_DOCUMENT = "summary_document"
 TARGET_TYPES = ("page", "verification_block", "calc_line", EVIDENCE_LINE, SUMMARY_DOCUMENT)
 ACCEPT_ROLE = "preparer"
-PAGE_KEYS = ("methodology_review", "verification")
+FINDINGS_PAGE = "findings_and_conclusions"  # PRO-198: it has an Accept (role ``preparer``) and a Review
+PAGE_KEYS = ("methodology_review", "verification", FINDINGS_PAGE)
 DEFAULT_ROLE = "reviewer"
 ACTIONS = ("sign", "cancel")
 MAX_NOTE = 500
@@ -140,6 +141,8 @@ PART_NAMES = {
     "rules": "calculation rules",
     "reading": "the document",
     "accept": "its Accept",
+    "findings": "findings",
+    "conclusions": "findings and conclusions",
 }
 
 # The version of the rules the numbers are worked by. Bump it in any change that moves a total without moving an
@@ -182,6 +185,8 @@ CALCULATION_RULES_VERSION = "2026-12-30-decided-figures"
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
 VERIFICATION_PARTS = ("values", "lines", "methodology", "settings", "documents", "rules")
+# Findings and conclusions (PRO-198) draws on all of that, and on the findings and typed fields it shows.
+FINDINGS_PARTS = (*VERIFICATION_PARTS, "findings", "conclusions")
 
 # Fail safe: the WHOLE settings object counts (the recalculation reads facilities, materialityThreshold,
 # outOfScopeDataPoints, recalculation, evidenceLines, evidenceLevel2Names and may read more tomorrow), except
@@ -461,7 +466,38 @@ def parts_of(target_type: str, target_key: str) -> tuple[str, ...]:
         return ("values",)
     if target_type == SUMMARY_DOCUMENT:
         return ("reading", "accept")
+    if (target_type, target_key) == ("page", FINDINGS_PAGE):
+        return FINDINGS_PARTS
     return METHODOLOGY_PARTS if (target_type, target_key) == ("page", "methodology_review") else VERIFICATION_PARTS
+
+
+async def _findings_page_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, str]:
+    """What the Findings and conclusions page shows beside the figures: the registered findings and the typed fields.
+    Only what they say counts (not who saved them again, or when)."""
+
+    rows = (await db.execute(
+        text("SELECT kind, item_key, payload FROM workpaper_items WHERE engagement_id = :eid "
+             "AND kind IN ('finding', 'findings_field') ORDER BY kind, item_key"), {"eid": engagement["id"]}
+    )).mappings().all()
+    payloads = [(r["kind"], r["item_key"],
+                 r["payload"] if isinstance(r["payload"], Mapping) else json.loads(r["payload"])) for r in rows]
+    stamps = ("recordedBy", "recordedAt")
+    return {
+        "findings": evidence_cache.digest(
+            [[key, {k: v for k, v in p.items() if k not in stamps}] for kind, key, p in payloads if kind == "finding"]),
+        "conclusions": evidence_cache.digest(
+            [[key, p.get("value")] for kind, key, p in payloads if kind == "findings_field" and p.get("value")]),
+    }
+
+
+async def target_basis(db: AsyncSession, engagement: Mapping[str, Any], target_type: str, target_key: str,
+                       basis: Mapping[str, str] | None = None) -> dict[str, str]:
+    """``compute_basis`` with what one page adds of its own."""
+
+    found = dict(basis if basis is not None else await compute_basis(db, engagement))
+    if (target_type, target_key) == ("page", FINDINGS_PAGE):
+        found |= await _findings_page_basis(db, engagement)
+    return found
 
 
 # --- reads ---------------------------------------------------------------------------
@@ -575,17 +611,76 @@ async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: 
     lines = (await evidence_lines(db, engagement, user)
              if any(kind == EVIDENCE_LINE and held[(kind, key)] for kind, key in signoffs) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
+    findings_page = (await target_basis(db, engagement, "page", FINDINGS_PAGE, now_basis)
+                     if ("page", FINDINGS_PAGE) in signoffs else now_basis)
     def basis_of(kind: str, key: str) -> Mapping[str, str]:
         if kind == EVIDENCE_LINE:
             return lines.get(key, {}).get("basis", gone)
         if kind == SUMMARY_DOCUMENT:
             return _document_basis(documents.get(key), accepts.get(key))
-        return now_basis
+        return findings_page if (kind, key) == ("page", FINDINGS_PAGE) else now_basis
 
     # a summary document's state carries its file name, for the workbook's Sign-offs sheet
     return [{**_state(events, basis_of(kind, key), user),
              **({"label": documents.get(key, {}).get("file_name")} if kind == SUMMARY_DOCUMENT else {})}
             for (kind, key), events in signoffs.items()]
+
+
+TRAIL_PAGES = ("supporting_documents", "methodology_review", "verification", FINDINGS_PAGE)
+
+
+def _people(signed: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One row per person from their standing signatures on one page: the latest date, outdated when any of them is."""
+
+    found: dict[str, dict[str, Any]] = {}
+    for one in sorted(signed, key=lambda s: s["at"]):
+        person = _person(one)
+        before = found.get(person)
+        parts = sorted({*(before["stale_parts"] if before else []), *one["stale_parts"]})
+        found[person] = {"name": one["name"], "initials": one["initials"], "user_id": one["user_id"], "at": one["at"],
+                         "mine": one["mine"], "stale": bool(parts),
+                         "stale_reason": ", ".join(PART_NAMES[p] for p in parts) or None, "stale_parts": parts}
+    return sorted(found.values(), key=lambda p: p["at"])
+
+
+async def review_trail(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[dict[str, Any]]:
+    """PRO-198: who accepted and who reviewed each workflow page, from the standing sign-offs. Methodology review has
+    no Accept among its sign-offs: its ``accepted`` is None, which is not the same as nobody."""
+
+    reviewed: dict[str, list[Mapping[str, Any]]] = {page: [] for page in TRAIL_PAGES}
+    accepted: dict[str, list[Mapping[str, Any]] | None] = {page: [] for page in TRAIL_PAGES}
+    accepted["methodology_review"] = None
+
+    def add(into: dict[str, Any], page: str, signatures: list[Mapping[str, Any]]) -> None:
+        into[page].extend(signatures)
+
+    for state in await current_states(db, engagement, user):
+        kind, key, signatures = state["target_type"], state["target_key"], state["signatures"]
+        if kind == "calc_line":  # a calculation line is accepted, not reviewed
+            add(accepted, "verification", signatures)
+        elif kind == "verification_block" or (kind, key) == ("page", "verification"):
+            add(reviewed, "verification", signatures)
+        elif kind == "page":
+            add(reviewed, key, signatures)
+        else:
+            add(reviewed, "supporting_documents", signatures)
+
+    latest = [e for e in await _latest_events(db, engagement["id"])
+              if e["role"] == ACCEPT_ROLE and e["action"] == "signed"]
+    documents = (await summary_documents(db, engagement, user)
+                 if any(e["target_type"] == SUMMARY_DOCUMENT for e in latest) else {})
+    for event in latest:
+        signature = {**event, "mine": _person(event) == str(user.id)}
+        if event["target_type"] == SUMMARY_DOCUMENT:
+            if _holding(event, documents.get(event["target_key"])):
+                add(accepted, "supporting_documents", [{**signature, "stale_parts": []}])
+        elif (event["target_type"], event["target_key"]) == ("page", FINDINGS_PAGE):
+            now = await target_basis(db, engagement, "page", FINDINGS_PAGE)
+            add(accepted, FINDINGS_PAGE, [{**signature, **_stale(event, now)}])
+
+    return [{"page": page, "reviewed": _people(reviewed[page]),
+             "accepted": None if accepted[page] is None else _people(accepted[page] or [])}
+            for page in TRAIL_PAGES]
 
 
 async def history(db: AsyncSession, engagement: Mapping[str, Any], *, target_type: str | None,
@@ -632,7 +727,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     kind, key = check_target(target_type, target_key)
     verb = check_action(action)
     text_note = clean_note(note)
-    if role != DEFAULT_ROLE and (role != ACCEPT_ROLE or kind != SUMMARY_DOCUMENT):
+    page_accept = role == ACCEPT_ROLE and (kind, key) == ("page", FINDINGS_PAGE)
+    if role != DEFAULT_ROLE and not (role == ACCEPT_ROLE and (kind == SUMMARY_DOCUMENT or page_accept)):
         raise SignoffError(422, "invalid_role")
 
     locked = await engagement_service.lock_engagement(db, str(engagement["id"]))
@@ -670,7 +766,7 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                         else {"reading": "", "edits": ""})
             return _document_basis(document, accept)
         if kind != EVIDENCE_LINE:
-            return await compute_basis(db, locked)
+            return await target_basis(db, locked, kind, key)
         found = (await evidence_lines(db, locked, user)).get(key)
         return found["basis"] if found else {"values": evidence_cache.digest([])}
 
@@ -679,8 +775,11 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         return found.get((kind, key, role), [])
 
     def held(events: list[dict[str, Any]]) -> dict[str, Any] | None:
-        """The signature this request is about: the person's own; an Accept is the document's, whoever gave it."""
+        """The signature this request is about: the person's own; an Accept is the document's or the page's, whoever
+        gave it."""
 
+        if page_accept:
+            return events[-1] if events and events[-1]["action"] == "signed" else None
         if role == ACCEPT_ROLE:
             # an Accept of an earlier reading has lapsed: the document can be accepted again
             return events[-1] if events and (events[-1]["action"] == "signed") and _holding(events[-1], document) else None
@@ -692,6 +791,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     before = await stream()
     mine = held(before)
     taken = mine is not None
+    if mine is not None and page_accept and verb == "sign":
+        taken = not _stale(mine, await basis_now())["stale"]  # a page changed since its Accept can be accepted again
     if mine is not None and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and verb == "sign":
         # a person's own review that needs doing again is replaced in one step, never cancelled first
         taken = not _stale(mine, await basis_now())["stale"]
@@ -711,7 +812,7 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     basis = None
     if verb == "sign":
         basis = (line["basis"] if line is not None
-                 else await basis_now() if kind == SUMMARY_DOCUMENT else await compute_basis(db, locked))
+                 else await basis_now())
     seq_no = (await db.execute(
         text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
              "AND target_type = :tt AND target_key = :tk AND role = :role"),

@@ -122,6 +122,7 @@ def digest(value: Any) -> str:
 # The company column's rows (``calc_line`` with ``target: "company"``) are in it like any other: an accepted heat content
 # moves the line (``company_column.method``), and accepted figures are the line's company side. So are, where an engagement
 # has such rows, the signatures on its calculation lines: a signature holds a line on the method it was signed with.
+# ``findings_field`` (PRO-198) is left out for the same reason as the asks: no figure is built from it.
 _ITEMS_STAMP = text(
     "SELECT count(*) AS n, coalesce(max(updated_at)::text, '') AS top, "
     "md5(coalesce(string_agg(kind || ':' || item_key || ':' || md5((payload - 'claim')::text), '|' "
@@ -129,7 +130,7 @@ _ITEMS_STAMP = text(
     # add-only, so the last number says it all
     "THEN (SELECT ':' || coalesce(max(seq_no), 0) FROM engagement_signoffs "
     "WHERE engagement_id = :engagement_id AND target_type = 'calc_line') ELSE '' END AS digest FROM workpaper_items "
-    "WHERE engagement_id = :engagement_id AND kind <> 'ask'"
+    "WHERE engagement_id = :engagement_id AND kind NOT IN ('ask', 'findings_field')"
 )
 # Settings the Evidence data does not read: the Requests tree's categories (``request_tree_service.SETTINGS_KEY``).
 _UNREAD_SETTINGS = ("requestCategories",)

@@ -612,14 +612,16 @@ def _legacy_box_label(key: Any) -> str | None:
     return methodology_rules.LEGACY_BOX_LABEL if key == methodology_rules.LEGACY_BOX else None
 
 
-_PAGES = {"methodology_review": "Methodology review", "verification": "Data point review"}
+_PAGES = {"methodology_review": "Methodology review", "verification": "Data point review",
+          "findings_and_conclusions": "Findings and conclusions"}
 _ACCEPT_LABELS = {"signoff_signed": "Document accepted", "signoff_cancelled": "Document Accept undone"}
 
 
 def _is_accept(meta: Mapping[str, Any]) -> bool:
-    """A summary document's Accept is stored as a sign-off event of the preparer (PRO-62)."""
+    """An Accept (a summary document's, PRO-62; Findings and conclusions', PRO-198) is stored as a sign-off event of
+    the preparer."""
 
-    return meta.get("target_type") == "summary_document" and meta.get("role") == "preparer"
+    return meta.get("role") == "preparer" and meta.get("target_type") in ("summary_document", "page")
 
 
 def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
@@ -852,6 +854,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                 return f"{a} saved {_request(ctx, meta.get('item_key'))}"
             if kind == "document":
                 return f"{a} saved changes to {_document(ctx, {'document_id': meta.get('item_key')})}"
+            if kind == "findings_field":
+                return f"{a} saved changes to Findings and conclusions"
             return f"{a} saved {humanize(kind) or 'workpaper'} changes"
         case "document_decision_saved":
             name_ = _document(ctx, {"document_id": meta.get("document_id") or meta.get("item_key")})
@@ -965,7 +969,7 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
             "at": r["created_at"].isoformat(),
             "actor": actor,
             "event_type": event,
-            "label": (_ACCEPT_LABELS.get(event) if _is_accept(meta) else None) or label_for(event),
+            "label": (_ACCEPT_LABELS.get(event) if _is_accept(meta) and meta.get("target_type") == "summary_document" else None) or label_for(event),
             "target": _target(event, meta, ctx, engagement_id),
             "summary": _summary(event, who, meta, ctx, automatic=automatic),
         }

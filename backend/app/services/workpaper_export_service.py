@@ -1226,7 +1226,8 @@ _SIGNOFFS_NOTE = ("The sign-offs on the pages, blocks, lines and summary documen
                   "other sheet comes from here.")
 _SIGNOFF_KIND = {"page": "Page", "verification_block": "Data point review block", "calc_line": "Calculation line",
                  "evidence_line": "Supporting evidence line", "summary_document": "Summary document"}
-_SIGNOFF_PAGE = {"methodology_review": "Methodology review", "verification": "Data point review (verification)"}
+_SIGNOFF_PAGE = {"methodology_review": "Methodology review", "verification": "Data point review (verification)",
+                 "findings_and_conclusions": "Findings and conclusions"}
 
 
 def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[str, Any],
