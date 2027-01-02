@@ -105,7 +105,8 @@ def new_client(settings: Settings, timeout_s: float | None = None) -> LlmClient 
 
 def _meta(base: dict[str, Any], outcome: str, used: list[str], calls: int, tokens: dict[str, int],
           **more: Any) -> dict[str, Any]:
-    """An audit event's metadata: lengths, lookup names, counts and token totals only."""
+    """An audit event's metadata: lengths, lookup names, counts, token totals and, for each refused answer, the fixed
+    names of the rules it broke with their counts."""
 
     return {**base, "outcome": outcome, "tools_used": used, "model_calls": calls,
             "input_tokens": tokens["input"], "output_tokens": tokens["output"], **more}
@@ -252,27 +253,32 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
         return await ask_tools.look(context, call, evidence)
 
     history = [{"role": t.role, "text": t.text} for t in body.history]
+    trail: list[dict[str, int]] = []  # why answers were refused: also kept when the question then failed
     contacts = ask.Contacts.of(engagement_setup.present_settings(engagement.get("settings"), engagement["id"]))
     try:
         outcome = await asyncio.wait_for(ask.run(
             body.question, history, ask=ask_model, look=look, check_limit=check_limit, contacts=contacts,
             category_ok=ask_tools.category_checker(engagement), standing=ask_tools.STANDING,
             own_names=lambda: ask_tools.own_names(context), records=lambda: ask_tools.records(context),
-            ask_isolated=ask_isolated, judge=ask_judge, own_sentences=ask_tools.OWN_SENTENCES), timeout=ask.MAX_SECONDS)
+            ask_isolated=ask_isolated, judge=ask_judge, own_sentences=ask_tools.OWN_SENTENCES,
+            trail=trail), timeout=ask.MAX_SECONDS)
     except TimeoutError:
-        await _audit(sessions, request, user, engagement, _meta(meta, "ask_timeout", [], totals["calls"], totals))
+        await _audit(sessions, request, user, engagement, _meta(meta, "ask_timeout", [], totals["calls"], totals,
+                                                            refused_for=trail))
         return _refuse(504, "ask_timeout", ask.TIMEOUT)
     except ask.LimitReached:
-        await _audit(sessions, request, user, engagement, _meta(meta, LIMIT_CODE, [], totals["calls"], totals))
+        await _audit(sessions, request, user, engagement, _meta(meta, LIMIT_CODE, [], totals["calls"], totals,
+                                                            refused_for=trail))
         return _refuse(409, LIMIT_CODE, ask.LIMIT_REACHED)
     except ask.ModelFailed as exc:
         await _audit(sessions, request, user, engagement,
-                     _meta(meta, f"ai_{exc.code}", [], totals["calls"], totals))
+                     _meta(meta, f"ai_{exc.code}", [], totals["calls"], totals, refused_for=trail))
         if exc.code == "misconfigured":
             return _refuse(502, "ai_misconfigured", ask.MISCONFIGURED)
         return _refuse(502, "ai_unavailable", ask.UNAVAILABLE)
     await _audit(sessions, request, user, engagement, _meta(
         meta, outcome.status, outcome.tools_used, outcome.model_calls, totals, tool_calls=outcome.tool_calls,
-        citations=len(outcome.citations), draft_request=outcome.draft_request is not None))
+        citations=len(outcome.citations), draft_request=outcome.draft_request is not None,
+        refused_for=trail))
     return {"status": outcome.status, "answer": outcome.answer, "citations": outcome.citations,
             "draft_request": outcome.draft_request, "tools_used": outcome.tools_used}

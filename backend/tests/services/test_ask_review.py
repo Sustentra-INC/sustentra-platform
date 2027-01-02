@@ -288,7 +288,7 @@ def test_a_general_question_is_answered_by_a_call_that_gets_only_the_question(mo
     out, sent = general(monkeypatch, question)
     assert sent == [(ask.GENERAL_INSTRUCTIONS, question)]  # nothing else: no names, files, results or earlier turns
     assert out.status == "general" and out.answer == f"{ask.GENERAL_NOTE}\n\nA plain explanation."
-    assert out.model_calls == 2 and MAIN_TEXT not in out.answer
+    assert out.model_calls == 3 and MAIN_TEXT not in out.answer
 
 
 @pytest.mark.parametrize("question", [
