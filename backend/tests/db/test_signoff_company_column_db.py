@@ -271,3 +271,17 @@ def test_a_workbook_that_touches_only_another_line() -> None:
         assert await s.stale() == {GAS}
 
     in_the_app(work)
+
+
+def test_a_line_cannot_be_signed_with_no_gwp_set_and_no_total() -> None:
+    async def work(s: Screens) -> None:
+        await world._admin("UPDATE workpaper_items SET payload = jsonb_set(payload, '{decision}', 'null'), "
+                           "updated_at = now() WHERE engagement_id = $1::uuid AND item_key = 'gwp'", s.id)
+        result = await s.get("recalculation")
+        assert (result["gwp_set"], result["gwp_blocked"]) == (None, None)
+        line = next(ln for ln in result["calculation_lines"] if ln["key"] == s.keys[PROPANE])
+        assert line["results"]["total_co2e_t"] is None
+        refused = await s.sign(PROPANE)
+        assert (refused.status_code, refused.json()) == (503, {"detail": "figure_unavailable"})
+
+    in_the_app(work)

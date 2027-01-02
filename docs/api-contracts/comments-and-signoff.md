@@ -127,7 +127,7 @@ State object:
 | Status | `detail` | When |
 |---|---|---|
 | 404 | `line_not_found` | signing a `calc_line` or `evidence_line` the engagement does not have |
-| 503 | `figure_unavailable` | signing a `calc_line` while the recalculation fails or shows no figures |
+| 503 | `figure_unavailable` | signing a `calc_line` while the recalculation fails or shows no figures, while no GWP set is chosen and the line shows no total, or while the line's own inputs cannot be compared |
 | 409 | `line_not_reviewed` | signing an `evidence_line` with no values, or values left to review |
 | 409 | `already_signed` | this person has already signed. The body also carries the current state: `{"detail": "already_signed", "current": <state>}` |
 | 409 | `not_signed` | cancelling with no sign-off of one's own standing |

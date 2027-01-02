@@ -825,7 +825,9 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                 logger.exception("line not signed: its figure was not worked out (engagement %s)", locked["id"])
                 raise SignoffError(503, "figure_unavailable") from None
             figures = line_figures(run)
-            if figures is None:  # the run shows no figures: a signature now would hold none to compare later
+            # the run shows no figures, or no GWP set is chosen and this line shows no total: a signature now would
+            # hold none to compare later
+            if figures is None or (not run.get("gwp_set") and not figures.get(key)):
                 raise SignoffError(503, "figure_unavailable")
             return _for_line(now, inputs, figures, key)
         if kind != EVIDENCE_LINE:
