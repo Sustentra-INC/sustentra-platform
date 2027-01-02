@@ -776,7 +776,8 @@ async def _accept_list(db: AsyncSession, request: Request, user: CurrentUser, en
     elif (accepted := facility_list.accepted_of(settings)) and accepted.get("signature") == suggestion["signature"]:
         # the same list accepted again: a facility added since is no longer left out, and a list accepted before the
         # sites left out were kept gets them now
-        settings[facility_list.ACCEPTED_KEY] = facility_list.with_excluded(accepted, suggestion, current)
+        settings[facility_list.ACCEPTED_KEY] = facility_list.with_excluded(accepted, suggestion, current,
+                                                                           facility_undo.taken_out(settings))
     basis = await consolidation_basis.load_basis(db, engagement["id"], settings)
     approach = (basis or {}).get("approach")
     chosen = consolidation_basis.control_choices(approach, settings)

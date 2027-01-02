@@ -430,8 +430,12 @@ def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     shares = ((settings or {}).get(SHARES_KEY) or {}).get("shares") or {}
     agreed = [f for f in current if accepted_of(settings) or facility_anchor_id(f) in shares]
     draft = (settings or {}).get(DRAFT_KEY)
+    # a site left out lends only its id, so one that is listed again is the facility it was
+    were = [{k: s[k] for k in ("facilityId", "name", "address") if s.get(k)}
+            for s in (accepted_of(settings) or {}).get("excluded") or [] if s.get("facilityId")]
+    were = [s for s in were if s["facilityId"] not in {facility_anchor_id(f) for f in current}]
     if not isinstance(draft, Mapping):
-        return {"existing": current, "earlier": [], "accepted": agreed,
+        return {"existing": current, "earlier": were, "accepted": agreed,
                 "removed": (accepted_of(settings) or {}).get("removed") or []}
     edited = [f for f in draft.get("facilities") or [] if isinstance(f, dict)]
     held = {facility_anchor_id(e) for e in edited}
@@ -439,7 +443,8 @@ def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     taken_out = [r for r in draft.get("removed") or [] if key_of(r) not in before]  # from the waiting list
     kept = {facility_anchor_id(f) for f in agreed} & held  # accepted, and in the edits: they stay when the documents change
     return {"existing": edited, "removed": draft.get("removed") or [],
-            "earlier": [f for f in current if facility_anchor_id(f) not in held],
+            "earlier": [*(f for f in current if facility_anchor_id(f) not in held),
+                        *(s for s in were if s["facilityId"] not in held)],
             "accepted": [*(e for e in edited if facility_anchor_id(e) in kept),
                          *_left([f for f in agreed if facility_anchor_id(f) not in held], taken_out)]}
 

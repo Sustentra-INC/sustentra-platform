@@ -10,6 +10,10 @@ No migration, no new route, field on screen or wording. **A figure can drop, but
 - A list accepted before this, whose company list leaves a site out, reads `facility_shares.state: "pending"` while `facility_list.state` stays `accepted`, so the page shows Accept again. Until someone accepts, no figure moves. The Dashboard shows the box as not accepted.
 - `facility_list.excluded` entries gain `address`, `accounts` and `meters`.
 - A list title for the reporting year ("FY25 facility list"), a reporting-year, base-year or boundary-approach line no longer stops exclusions being read. Any other sentence or tab still keeps every site in. A workbook blocked by one offers a changed list to accept.
+- A left-out bill is in no "adds up to 0 or less" test, positive or negative, and one under a counted bill's name at another address is added up apart (shown with its own address), so it takes no certificates.
+- The workpaper says 0 under "Quantity counted" for a left-out bill; the Monthly sheet and the schedule's `coverage` have none of it; a line of left-out bills only has no Monthly rows. `documents_considered` and `documents_reviewed` do not count their documents. Nothing is asked about a left-out site's refrigerant or steam.
+- A site left out, listed again and left out again keeps its first `facilityId`, as does one a list accepted before kept no id for, when the Accept's record of the change still has it.
+- A file name that shows doubt ("Draft", "old", a sentence) keeps every site in, as a note that does.
 - The calculation rules version is not raised: nothing changes without an Accept, which already marks sign-offs as changed.
 
 ## 2026-12-29: No GWP time horizon is assumed

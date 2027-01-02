@@ -17,6 +17,7 @@ from backend.tests.db.test_facility_list_db import chosen_of, listed, listing, s
 from backend.tests.db.test_facility_shares_db import approach
 from backend.tests.db.test_methodology_review import review
 from backend.tests.db.test_methodology_box_undo_db import accept_boundary_box, undo
+from backend.tests.services.test_excluded_sites import drawn, same_figures
 
 RENO = facility_tables.row_of("Reno Depot", {"document_id": "d1", "file_name": "Facility list.xlsx", "quote": "Reno Depot"},
                               excluded=True, reason="sold 2024")
@@ -141,3 +142,53 @@ def test_a_client_writes_nothing(rows: list[Any]) -> None:
     assert req("POST", f"{BASE}/{eid}/methodology-review/facility-shares/accept", token,
                body={}).status_code in (403, 404)
     assert settings_of(eid).get("facilityList") == before
+
+
+KENT = {"facilityId": "F1", "name": "Kent Cannery", "address": "12 Dock Rd, Albany, NY 12207", "gridRegion": "NYUP"}
+TYPED_RENO = {"facilityId": "F2", "name": "Reno Depot", "address": "9 Port Way, Albany, NY 12207", "gridRegion": "NYUP"}
+RENO_IN_FULL = facility_tables.row_of(
+    "Reno Depot", {"document_id": "d1", "file_name": "Facility list.xlsx", "quote": "Reno Depot"}, excluded=True,
+    reason="sold 2024", address=TYPED_RENO["address"], accounts=["AC-900100"], meters=["M-778899"])
+
+
+def test_excluded_listed_and_excluded_again_keeps_the_first_id(rows: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    doc = SimpleNamespace(document_id="d1", document={"file_name": "Facility list.pdf"},
+                          canonical_type_id="CT-GHG-FACSRCLIST", slots=[],
+                          records=[listed("Kent Cannery"), listed("Reno Depot")])
+
+    async def loaded(db: Any, engagement: Any, user: Any) -> Any:
+        return SimpleNamespace(docs=[doc])
+
+    monkeypatch.setattr(api, "_loaded", loaded)
+    eid = create(settings={"facilities": [KENT, TYPED_RENO]})["id"]
+    approach(eid, "Operational Control")
+
+    def accept(found: list[Any]) -> tuple[list[str], list[str | None]]:
+        rows[:] = found
+        if listing(eid)["state"] == "pending":
+            accept_list(eid)
+        else:
+            accept_boundary_box(eid)
+        settings = settings_of(eid)
+        return ([f["facilityId"] for f in settings["facilities"]],
+                [s.get("facilityId") for s in (settings.get("facilityList") or {}).get("excluded") or []])
+
+    assert accept([]) == (["F1", "F2"], [])
+    assert accept([RENO_IN_FULL]) == (["F1"], ["F2"])
+    assert accept([]) == (["F1", "F2"], [])
+    assert accept([RENO_IN_FULL]) == (["F1"], ["F2"])
+    asyncio.run(_admin("UPDATE engagements SET settings = settings #- '{facilityList,excluded}' "
+                       f"WHERE id = '{eid}'::uuid"))  # as accepted before the sites left out were kept
+    assert accept([RENO_IN_FULL]) == (["F1"], ["F2"])
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_what_the_accept_route_stores_shows_the_figures_of_the_counted_bills_alone(rows: list[Any], seed: int) -> None:
+    eid = create(settings={"facilities": [KENT]})["id"]
+    approach(eid, "Operational Control")
+    rows[:] = [RENO_IN_FULL]
+    accept_list(eid)
+    kept, left, held = drawn(seed)
+    stored = settings_of(eid)["facilityList"]
+    assert [s["name"] for s in stored["excluded"]] == ["Reno Depot"]
+    same_figures(kept, left, held={**held, "settings": {**held["settings"], "facilityList": stored}})

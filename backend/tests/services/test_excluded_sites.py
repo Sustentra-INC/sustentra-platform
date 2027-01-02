@@ -3,6 +3,9 @@ on their line, marked, and are in no total. The list's Accept keeps the sites (`
 
 from __future__ import annotations
 
+import os
+import random
+from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,7 +13,8 @@ import pytest
 
 from backend.app.services import ask_tools, consolidation_basis, facility_list, facility_tables, facility_undo
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
-from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _fill, _gas, _own, _service
+from backend.tests.services.test_engagement_recalculation_service import (FakeStore, _elec, _engagement, _fill, _gas, _own,
+                                                                          _refrigerant, _service)
 from backend.tests.services.test_facility_tables import grid
 
 OPERATIONAL, FINANCIAL, EQUITY = "Operational Control", "Financial Control", "Equity Share"
@@ -416,3 +420,218 @@ def test_ask_sustentra_says_a_left_out_bill_is_not_counted(row: dict[str, Any], 
     record = SimpleNamespace(label="D.pdf", fields={"activity_quantity": quantity})
     totals = ask_tools._Totals(set(), set(), {}, {"D": {"c": row}})
     assert ask_tools._record_standing(doc, 0, record, False, totals) == standing
+
+
+# --- a left-out bill beside counted ones: every figure is the one of the counted bills alone -----------------------------
+def steam(quantity: float, site: str, unit: str = "MMBtu", address: str = "") -> tuple[str, dict[str, Any]]:
+    return "CT-S2-THERMAL", {
+        "energy_type": ("steam", None), "activity_quantity": (quantity, unit), "activity_unit": (unit, None),
+        "facility_name": (site, None), "service_period_start": ("2025-01-01", None),
+        "service_period_end": ("2025-01-31", None), **({"service_address": (address, None)} if address else {})}
+
+
+_COUNTS_OF_WHAT_WAS_UPLOADED = ("Documents uploaded", "Documents with values extracted", "Values ")
+
+
+def _rounded(value: Any) -> Any:
+    """To 4 places, without the float noise of a sum made in another order; a gas listed at 0 says nothing."""
+
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items() if v != 0}
+    return round(value + 1e-9, 4) if isinstance(value, float) else value
+
+
+def figures_of(docs: list[tuple[str, dict[str, Any]]], *, left: int = 0, recalculation: dict[str, Any] | None = None,
+               held: dict[str, Any] | None = None, **given: Any) -> dict[str, Any]:
+    """Every figure the engagement shows: its totals, open items, lines and workpaper. The last ``left`` documents are the
+    left-out site's: where one is listed as itself (a row naming it) it is not compared."""
+
+    import io
+
+    from openpyxl import load_workbook
+
+    from backend.app.services import workpaper_export_service as wx
+    from backend.app.services.evidence_tree_service import EvidenceTreeService
+
+    store = FakeStore()
+    for i, (kind, record) in enumerate(docs):
+        store.add_document(f"{'LEFT' if i >= len(docs) - left else 'KEPT'}-{i}", kind, [record])
+    if held is None:
+        held = engagement(excluded=given.pop("excluded", [RENO]), **given)
+    held = {**held, "settings": {**held["settings"], "recalculation": {
+        **held["settings"].get("recalculation", {}), **(recalculation or {})}}}
+    service = _service(store)
+    result = service.recalculate(held, _own)
+    tree = EvidenceTreeService(store, store, store)
+    monthly = {}
+    for line in result["calculation_lines"]:
+        key = str(line["key"])
+        schedule = tree.schedule(held, _own, key, recalculation=result, exact_months=True) or {}
+        monthly[key] = [*(schedule.get("coverage") or []),
+                        *wx.reconciliation_entries(schedule.get("coverage_totals"))]
+    book = load_workbook(io.BytesIO(wx.build_workbook(
+        engagement=held, recalculation=result, register=service.evidence_register("ENG-1", _own), items=[],
+        exported_by="t@example.com", monthly=monthly)))
+    sheets = {}
+    for sheet in book:
+        # "Working" sets out each bill at 100% before its share, as it does a facility at 0%: its results are compared below
+        if sheet.title == "Working":
+            continue
+        rows = [tuple(c.value for c in row) for row in sheet.iter_rows()]
+        sheets[sheet.title] = sorted(
+            (repr(tuple(_rounded(v) for v in row)) for row in rows
+             if not any("LEFT-" in str(v) for v in row)
+             and not str(row[0]).startswith((*_COUNTS_OF_WHAT_WAS_UPLOADED, "Exported"))))
+    return {
+        "scopes": {k: round(v["total_co2e"], 6) for k, v in result["scope_totals"].items() if v},
+        "asks": sorted((n["kind"], str(n.get("message"))) for n in result["needs_input"] if n["kind"] != "reported_total"),
+        "awaiting": len(result["awaiting_review"]),
+        "counted_documents": (result["documents_considered"], result["documents_reviewed"]),
+        "categories": {name: {k: _rounded(part.get(k)) for k in ("total_co2e", "total_co2e_t", "total_mass_t",
+                                                                 "biogenic_co2_t")}
+                       for name, part in result["categories"].items() if part},
+        "sheets": sheets,
+    }
+
+
+def differences(alone: dict[str, Any], both: dict[str, Any]) -> list[str]:
+    out = [f"{k}: {alone[k]} != {both[k]}" for k in alone if k != "sheets" and alone[k] != both[k]]
+    for name in sorted({*alone["sheets"], *both["sheets"]}):
+        one, two = Counter(alone["sheets"].get(name, [])), Counter(both["sheets"].get(name, []))
+        out += [f"{name} alone only: {row}" for row in (one - two).elements()]
+        out += [f"{name} with the left-out bill only: {row}" for row in (two - one).elements()]
+    return out
+
+
+def same_figures(kept: list[tuple[str, dict[str, Any]]], left: list[tuple[str, dict[str, Any]]],
+                 **given: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    alone, both = figures_of(kept, **given), figures_of([*kept, *left], left=len(left), **given)
+    assert differences(alone, both) == []
+    return alone, both
+
+
+@pytest.mark.parametrize("credit", [-600, -500])
+@pytest.mark.parametrize("kind", ["CT-S1-FUELQTY", "CT-S1-MOBFUEL"])
+def test_a_left_out_bill_never_hides_a_line_that_adds_up_to_0_or_less(kind: str, credit: int) -> None:
+    def one(q: float, name: str) -> tuple[str, dict[str, Any]]:
+        if kind == "CT-S1-FUELQTY":
+            return gas(q, name)
+        return kind, {**_fill(q, "2025-05-01"), "facility_name": (name, None)}
+
+    alone, _ = same_figures([one(500, "Kent Cannery"), one(credit, "Kent Cannery")], [one(500, "Reno Depot")])
+    assert "negative_activity_total" in [n for n, _ in alone["asks"]]
+    assert alone["scopes"].get("scope1") is None
+
+
+def test_a_left_out_credit_stays_listed_on_a_line_with_no_figure() -> None:
+    rows = the_line(recalculated([gas(-100, "Kent Cannery"), gas(-500, "Reno Depot")]))["step1"]["rows"]
+    assert {r["file_name"]: r.get("outside_boundary", False) for r in rows} == {"BILL-0.pdf": False, "BILL-1.pdf": True}
+
+
+def elec_doc(mwh: float, name: str, address: str = "") -> tuple[str, dict[str, Any]]:
+    return "CT-S2-ELEC", bill(mwh, name, address)
+
+
+def test_certificates_never_reach_a_left_out_bill_under_a_counted_bills_name() -> None:
+    other = elec_doc(500, "Reno Depot", "5 Oak St, Reno, NV 89501")
+    alone, _ = same_figures([elec_doc(500, "Kent Cannery"), other], [elec_doc(500, "Reno Depot")],
+                            recalculation={"certificates": [{"label": "REC", "mwh": 400}],
+                                           "grid_regions": {"Reno Depot": "NYUP", "Kent Cannery": "NYUP"}})
+    assert alone["scopes"]["scope2_market"] < alone["scopes"]["scope2_location"]
+
+
+def test_the_export_says_a_left_out_bill_counted_nothing() -> None:
+    from backend.app.services import workpaper_export_service as wx
+
+    rows = wx._source_rows(elec(*BOTH), {})
+    assert {row[2]: row[6] for row in rows} == {"BILL-0.pdf": 500, "BILL-1.pdf": 0}
+
+
+def test_a_left_out_sites_unknown_refrigerant_and_steam_credit_ask_nothing() -> None:
+    fridge = ("CT-S1-REFRSVC", {**_refrigerant("R-999Z", "2025-05-01", added=10), "facility_name": ("Reno Depot", None)})
+    same_figures([gas(500, "Kent Cannery")], [fridge])
+    same_figures([steam(500, "Kent Cannery")], [steam(-100, "Reno Depot")])
+
+
+def test_a_file_name_that_shows_doubt_leaves_no_site_out() -> None:
+    for name in ("Draft.xlsx", "The sale was cancelled.xlsx", "Sites_old.xlsx"):
+        assert facility_tables._doubtful_name(name), name
+    for name in ("", "Facility list.xlsx", "Acme facilities FY2025.xlsx", "Sites in and out of scope.xlsx",
+                 "GHG inventory 2025.xlsx", "Facility list.csv"):
+        assert not facility_tables._doubtful_name(name), name
+
+
+def test_a_site_listed_again_and_left_out_again_keeps_its_first_id() -> None:
+    were = {"signature": "s", "documents": ["d1"], "removed": [], "excluded": [{**RENO, "facilityId": "F2"}]}
+    given = facility_list.reviewer_of({"facilities": [KENT], "facilityList": were})
+    assert [f["facilityId"] for f in given["earlier"]] == ["F2"]
+    record = {"changed": {"facilities": {"F2": {"before": {**F2, "facilityId": "F2"}, "after": None}}}}
+    older = {"facilityShares": {"changed": {}, "previous": record}}
+    kept = facility_list.with_excluded(
+        {"signature": "s"}, {"excluded": [{**RENO, "address": F2.get("address", RENO["address"])}]}, [KENT],
+        facility_undo.taken_out(older))
+    assert [s.get("facilityId") for s in kept["excluded"]] == ["F2"]
+
+
+# Many engagements drawn at random, each compared with itself without the left-out site's bills. A fixed seed, so a
+# failure says which one; EXCLUDED_SITE_CASES=2000 runs more.
+def drawn(seed: int) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[str, dict[str, Any]]], dict[str, Any]]:
+    """The counted bills, the left-out site's bills and the engagement of one case."""
+
+    rng = random.Random(seed)
+    quantities = (500, 500, 300, 100, -100, -500, -600)
+    elsewhere = "5 Oak St, Reno, NV 89501"  # a counted bill under the left-out site's name, at another address
+
+    def one(kind: str, left: bool) -> tuple[str, dict[str, Any]]:
+        q = rng.choice(quantities)
+        twin = not left and rng.random() < 0.3
+        name = "Reno Depot" if left or twin else "Kent Cannery"
+        address = elsewhere if twin else ""
+        if kind == "electricity":
+            if left and rng.random() < 0.4:
+                return "CT-S2-ELEC", rng.choice([bill(q, account_number="AC-900100"), bill(q, meter_number="M-778899"),
+                                                 bill(q, address=str(RENO["address"]))])
+            return elec_doc(q, name, address)
+        if kind == "steam":
+            return steam(q, name, address=address)
+        if kind == "gas":
+            return gas(q, "Kent Cannery" if not left else name)
+        if kind == "mobile":
+            return "CT-S1-MOBFUEL", {**_fill(q, "2025-05-01"), "facility_name": ("Kent Cannery" if not left else name, None)}
+        refrigerant = rng.choice(("R-410A", "HFC-134a", "R-999Z", "R-22") if left else ("R-410A", "HFC-134a"))
+        return "CT-S1-REFRSVC", {**_refrigerant(refrigerant, "2025-05-01", added=abs(q) / 10),
+                                 "facility_name": ("Kent Cannery" if not left else name, None)}
+
+    kinds = rng.sample(("gas", "mobile", "electricity", "steam", "refrigerant"), rng.choice((1, 1, 1, 2, 3)))
+    kept = [one(kind, False) for kind in kinds for _ in range(rng.choice((1, 2, 2, 3)))]
+    left = [one(kind, True) for kind in kinds for _ in range(rng.choice((1, 1, 2)))]
+    approach = rng.choice((OPERATIONAL, FINANCIAL, EQUITY, None))
+    held = engagement(approach=approach)
+    if approach == EQUITY:
+        held["settings"]["recalculation"]["grid_regions"]["Kent Cannery"] = "NYUP"
+        held[consolidation_basis.ATTACHED]["facility_shares"]["F1"] = rng.choice((100.0, 60.0))
+    certificates = rng.choice((0, 0, 100, 400, 5000))
+    if certificates:
+        held["settings"]["recalculation"]["certificates"] = [{"label": "REC", "mwh": certificates}]
+    return kept, left, held
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("EXCLUDED_SITE_CASES", "40"))))
+def test_any_mix_shows_the_figures_of_the_counted_bills_alone(seed: int) -> None:
+    kept, left, held = drawn(seed)
+    left_out = {**held, "settings": {**held["settings"], "facilityList": {
+        **held["settings"]["facilityList"], "excluded": [RENO]}}}
+    same_figures(kept, left, held=left_out)
+
+
+def test_decided_1_jan_a_document_put_by_hand_on_a_counted_site_leaves_the_left_out_sites_part_out() -> None:
+    """The user's decision (1 January 2027): one document covers a counted site and a site left out, and someone assigns
+    it to the counted one. The left-out site's part stays out of the total."""
+
+    def result(excluded: list[dict[str, Any]]) -> dict[str, Any]:
+        store = FakeStore()
+        store.add_document("TWO", "CT-S2-ELEC", [KENT_BILL, bill(500, "Reno Depot")])
+        return _service(store).recalculate(engagement(excluded=excluded), _own, {"TWO": {"facilityId": "F1"}})
+
+    assert scope2(result([RENO])) == pytest.approx(scope2(elec(KENT_BILL)))
+    assert [r.get("outside_boundary", False) for r in the_line(result([RENO]))["step1"]["rows"]] == [False, True]

@@ -331,6 +331,16 @@ def _note_line(text: str, inventory: Inventory | None) -> bool:
         and bool(re.search(r"\b(?:list|register|inventory)\b", key_of(text)))
 
 
+# A file name that says the file may not be the list that counts.
+_DOUBTFUL_NAME = re.compile(r"\b(?:not|old|scenario|previous|prior|cancel\w*|propos\w*|supersed\w*)\b")
+
+
+def _doubtful_name(file_name: str) -> bool:
+    label = _label(file_name)
+    return bool(_NOT_FINAL.search(label) or _DOUBTFUL_NAME.search(label) or _SENTENCE.search(label)
+                or _LIMITS.search(label))
+
+
 def _known_file(file_name: str, inventory: Inventory | None) -> bool:
     """Whether a file is not named after something else or another year, whatever its sheets are called."""
 
@@ -625,6 +635,8 @@ def _site_words(grid: Grid, file_name: str, inventory: Inventory) -> set[str]:
 def _limited(grid: Grid, inventory: Inventory, ghg_workbook: bool = False, file_name: str = "") -> bool:
     """Whether another sheet or a line anywhere says what the statuses mean or what the file is limited to."""
 
+    if _doubtful_name(file_name):
+        return True
     sites = _site_words(grid, file_name, inventory) if ghg_workbook else set()
 
     def limits(line: str) -> bool:

@@ -794,6 +794,7 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
             file_name, record = _split_record(next(iter(labels)) if len(labels) == 1 else None)
             rows.append(([category, name or None, row.get("file_name") or file_name or _NO_FILE, record,
                           row.get("quantity"), row.get("unit"),
+                          0 if row.get("outside_boundary") else
                           no_figure or waiting or (steam_waiting if row.get("kind") == "mass" else None) or counted,
                           pages.get((str(row.get("document_id")), str(row.get("candidate_id"))))],
                          counts_toward, str(row["document_id"]) if row.get("document_id") else None))
@@ -1080,6 +1081,9 @@ def _monthly_rows(recalculation: Mapping[str, Any], monthly: Mapping[str, list[d
              if isinstance(ln, Mapping) and ln.get("key") is not None}
     rows: list[list[Any]] = []
     for key in [*[k for k in lines if k in monthly], *[k for k in monthly if k not in lines]]:
+        on_line = ((lines.get(key) or {}).get("step1") or {}).get("rows") or []
+        if on_line and all(r.get("outside_boundary") for r in on_line):
+            continue  # a line of left-out bills only: it has no month that counts or is missing
         category, name = _line_names(lines[key]) if key in lines else (_NOT_ON_A_LINE, key)
         line = lines.get(key) or {}
         not_counted = _NOT_COUNTED.get("locked" if line.get("locked") else str(line.get("status")))

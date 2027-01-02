@@ -1204,7 +1204,8 @@ class EngagementRecalculationService:
             categories[f"{source}_location_based"] = location
             categories[f"{source}_market_based"] = market
         certificates: list[calc.Certificate] = []
-        if electricity and sum(f.consumption.value for f in electricity) + self._ledger.boundary_mwh <= 0:
+        counted = [f.consumption.value for f in electricity if not f.uncertified]  # a site left out adds nothing
+        if counted and sum(counted) + self._ledger.boundary_mwh <= 0:
             # every facility counted nets to 0 or below (a decision brought a line back with a negative net): no
             # figure, never an error
             needs_input.append({"kind": "negative_activity_total", "key": "electricity", "category": "purchased_electricity",
@@ -1460,12 +1461,14 @@ class EngagementRecalculationService:
             "not_recalculated": ["Scope 1 fugitive sources other than refrigerants and fire suppression",
                                  "Scope 1 process sources", "Scope 2 cooling"],
             # Documents counted in the totals: every document whose records fed the recalculation, reviewed or not.
-            "documents_considered": len({r.document_id for r in records} | {c.record.document_id for c in held_back}),
+            "documents_considered": len({r.document_id for r in [*records, *(c.record for c in held_back)]
+                                         if not self._nowhere(r)}),
             # Accepted values whose documents are not on a calculation line: counted nowhere (see above).
             "uncounted_values": left_out,
             # Of those, the fully reviewed documents: nothing open on any record (see _documents_reviewed).
             # A partly reviewed document is not counted here, although its reviewed records feed the totals.
-            "documents_reviewed": self._documents_reviewed(records, needs_input, awaiting + self._from_line_open()),
+            "documents_reviewed": self._documents_reviewed([r for r in records if not self._nowhere(r)], needs_input,
+                                                           awaiting + self._from_line_open()),
             # Missing months, duplicates, overlapping and cross-year bills (formula library Q-001..Q-005).
             # Over every document that exists, placed or not: a bill not on a line yet is not a missing month.
             "quality_checks": findings,
@@ -1889,9 +1892,12 @@ class EngagementRecalculationService:
             keys: dict[int, str] = {}
             for c in contributions:
                 line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
-                if line is None or not c.in_total:  # G1: a record that could not be calculated nets nothing
+                # G1: a record that could not be calculated nets nothing. A left-out credit stays on its line, listed.
+                if line is None or not (c.in_total or c.aside):
                     continue
                 keys[id(c)] = line.key
+                if self._nowhere(c.record):  # of a site left out: in no sum, so it neither hides nor makes a figure
+                    continue
                 if c.family == "electricity":
                     amount = c.counted / 1000 if c.unit == "kWh" else c.counted
                 else:
@@ -1909,8 +1915,10 @@ class EngagementRecalculationService:
                 for event in events:
                     by_line.setdefault(str(event["line_key"]), {})[str(event.get("stream"))] = event.get("record") or {}
                 try:
+                    self._ledger.contributions = [c for c in contributions if not self._nowhere(c.record)]
                     probe = recalculation_lines.build(
-                        self.reference, self._ledger, placed, inputs, settings, decisions, materiality_tolerance(settings),
+                        self.reference, self._ledger, [r for r in placed if not self._nowhere(r)], inputs, settings,
+                        decisions, materiality_tolerance(settings),
                         {}, self._facilities, self._company, filing, False, by_line, None)
                     figures = {str(item.line["key"]): item.figures.activity_total for item in probe.decided
                                if item.family in ("stationary", "mobile", "electricity") and item.line.get("key")
@@ -2622,6 +2630,8 @@ class EngagementRecalculationService:
                      awaiting: list[dict[str, Any]], bills: dict[str, list[dict[str, Any]]] | None = None,
                      region_sources: dict[str, str] | None = None) -> list[calc.FacilityElectricity]:
         facilities: dict[str, dict[str, Any]] = {}
+        counted = {self._added_under(r) for r in records
+                   if r.canonical_type_id == ELECTRICITY and not self._nowhere(r)}
         for record in (r for r in records if r.canonical_type_id == ELECTRICITY):
             if not self._require_reviewed(record, ("activity_quantity",), awaiting):
                 continue
@@ -2634,8 +2644,8 @@ class EngagementRecalculationService:
             quantity, unit = amount
             mwh = quantity / 1000 if unit == "kWh" else quantity
             setup = self._setup_facility(record)
-            key = self._label_of(setup) if setup else " ".join(
-                str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
+            name = self._added_under(record)
+            key = self._apart(name, record, counted)
             if self._aside(record, quantity):
                 self._ledger.contributions.append(Contribution(
                     "electricity", record, (key,), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
@@ -2645,7 +2655,8 @@ class EngagementRecalculationService:
                         record.date_missing)))
                 continue
             picked = self._source_for(record, "electricity", "purchased_electricity", inputs)
-            entry = facilities.setdefault(key, {"mwh": 0.0, "documents": [], "address": record.best("service_address"),
+            entry = facilities.setdefault(key, {"name": name, "mwh": 0.0, "documents": [],
+                                                "address": record.best("service_address"),
                                                 "sources": set(),
                                                 "setup_region": (setup or {}).get("gridRegion"),
                                                 "setup_address": (setup or {}).get("address")})
@@ -2679,7 +2690,8 @@ class EngagementRecalculationService:
             # PRO-121: the facility's own region wins, then a choice saved earlier under Recalculation inputs, then its
             # ZIP code when EPA maps that ZIP code to a single subregion.
             region, source = electricity_trace.facility_region(
-                entry.get("setup_region"), inputs.grid_regions.get(key), self.reference) or (None, "")
+                entry.get("setup_region"), inputs.grid_regions.get(key) or inputs.grid_regions.get(entry["name"]),
+                self.reference) or (None, "")
             zip_code = egrid_zip.zip_from_address(entry.get("setup_address")) or egrid_zip.zip_from_address(
                 entry.get("address"))
             candidates = egrid_zip.subregions_for_zip(zip_code)
@@ -2853,6 +2865,7 @@ class EngagementRecalculationService:
         totals: dict[tuple[str, str], dict[str, Any]] = {}
         lacking: dict[str, str] = {}  # thermal category -> its source that has no steam and heat table (R-4)
         lacking_parts: dict[str, list[Contribution]] = {}  # and the bills on it
+        counted = {self._added_under(r) for r in records if r.canonical_type_id == THERMAL and not self._nowhere(r)}
         for record in (r for r in records if r.canonical_type_id == THERMAL):
             source = rollup_category(THERMAL, record.best("energy_type")) or "purchased_steam"
             before = len(awaiting)
@@ -2880,9 +2893,8 @@ class EngagementRecalculationService:
             factor_source = self._source_for(record, "steam", source, inputs)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
                 lacking[source] = factor_source
-            setup = self._setup_facility(record)
-            facility = self._label_of(setup) if setup else " ".join(
-                str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
+            name = self._added_under(record)
+            facility = self._apart(name, record, counted)
             amount = self._quantity(record, thermal=True)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
@@ -2897,9 +2909,9 @@ class EngagementRecalculationService:
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
                 lacking_parts.setdefault(source, []).append(part)
             if fuel_units.dimension_of(unit) == fuel_units.MASS:
-                btu_per_lb = inputs.steam_heat_content.get(facility)
+                btu_per_lb = inputs.steam_heat_content.get(facility) or inputs.steam_heat_content.get(name)
                 if btu_per_lb is None:
-                    if not any(i.get("kind") == "steam_heat_content" and i.get("facility") == facility for i in needs_input):
+                    if not self._nowhere(record) and not any(i.get("kind") == "steam_heat_content" and i.get("facility") == facility for i in needs_input):
                         needs_input.append({
                             "kind": "steam_heat_content", "key": self._saved_as(facility), "facility": facility, "category": source,
                             "message": f"{facility}: steam is billed by weight ({unit}). Enter its heat content "
@@ -2916,6 +2928,11 @@ class EngagementRecalculationService:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "category": source,
                                     "message": f"{record.label}: {unit} is not a thermal energy unit."})
+                continue
+            if self._aside(record, quantity):  # a left-out site's credit: in no sum
+                if kind == "steam":
+                    part.terms, part.in_total, part.aside = {"mmbtu": mmbtu}, False, True
+                    self._ledger.contributions.append(part)
                 continue
             entry = totals.setdefault((source, facility), {"mmbtu": 0.0, "gross": 0.0, "documents": [], "sources": set()})
             entry["sources"].add(factor_source)
@@ -2938,7 +2955,15 @@ class EngagementRecalculationService:
                 self._no_factor[(category, "")] = scope2_source.missing_message(found, scope2_source.THERMAL)
         for entry in totals.values():
             entry["mmbtu"] = recalculation_lines.netted(entry["mmbtu"], entry["gross"])
-        for (source, facility), entry in totals.items():
+        def left_only(entry: dict[str, Any]) -> bool:
+            return all(self._nowhere(part.record) for part in entry.get("records", []))
+
+        short: set[str] = set()  # sources where a counted site's bills give no figure
+        for (source, facility), entry in sorted(totals.items(), key=lambda item: left_only(item[1])):
+            if source in short and left_only(entry):  # a site left out never makes a 0 figure where there is none
+                for part in entry.get("parts", []):
+                    part.aside, part.in_total = True, False
+                continue
             factor_source = self._one_source(entry["sources"], source, facility)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
                 if not self._share_of_nothing(entry.get("records", []), inputs):
@@ -2949,6 +2974,7 @@ class EngagementRecalculationService:
                 continue
             if self._no_net_activity(entry["mmbtu"], f"{facility} ({source.replace('_', ' ')}, MMBtu)",
                                      f"{source}:{facility}", source, needs_input):
+                short.add(source)
                 if source == "purchased_steam":  # its line stays, with its Step 1 rows, and shows no figure
                     self._ledger.steam_no_figure.add(facility)
                 continue
@@ -3063,7 +3089,8 @@ class EngagementRecalculationService:
                     continue
                 accepted = amounts
                 entry = totals.setdefault(gas, {"unit": unit, "terms": dict.fromkeys(
-                    ("P_N", "C_N", "P_S", "C_D", "R_D"), 0.0), "documents": []})
+                    ("P_N", "C_N", "P_S", "C_D", "R_D"), 0.0), "documents": [], "asks": False})
+                entry["asks"] = entry["asks"] or not self._nowhere(record)
                 if entry["unit"] != unit:
                     amounts = {k: fuel_units.convert_exact(v, str(unit), entry["unit"]) for k, v in amounts.items()}
                     accepted = {k: fuel_units.convert_exact(v, str(unit), entry["unit"]) for k, v in accepted.items()}
@@ -3092,13 +3119,14 @@ class EngagementRecalculationService:
         fridge_set = inputs.refrigerant_gwp_set
         uses: list[calc.RefrigerantUse] = []
         for gas, entry in totals.items():
+            ask = needs_input if entry["asks"] else []  # only a site left out has it: nothing to ask
             entered = next((e for k, e in inputs.refrigerant_gwps.items() if k.strip().lower() == gas.lower()), None)
             override: float | None = None
             # A written mixture holding a gas outside Scope 1 beside an HFC or PFC: one GWP for the whole would count it.
             found = read_refrigerant(gas)
             if found is not None and found.barred:
                 named = f"{gas} names {' and '.join(found.barred)}, outside Scope 1, beside gases that count"
-                needs_input.append(
+                ask.append(
                     {"kind": "refrigerant_record", "key": gas,
                      "message": f"{named}, so one GWP for the whole cannot be counted. In Supporting documents, give the "
                                 "refrigerant each record is for."} if entered is None else
@@ -3109,13 +3137,13 @@ class EngagementRecalculationService:
             # One value for a whole blend cannot be split: where the blend holds an HCFC or a hydrocarbon it would count
             # them, so the components' own values count and the reviewer is told theirs is not used.
             outside = self.reference.hcfc_or_hydrocarbon_parts(gas)
-            if entered is not None and outside:
+            if entered is not None and outside and entry["asks"]:
                 self._ledger.refrigerant_unused[gas] = (entered[0], outside)
             if entered is not None and not outside and (fridge_set is not None or entered[1] is None):
                 # An entered GWP belongs to the set it was entered under and applies only under it. A plain number
                 # (saved before sets were recorded) says no set, and none is assumed.
                 if entered[1] is None:  # saved without a set: which one it is cannot be assumed
-                    needs_input.append({
+                    ask.append({
                         "kind": "refrigerant_gwp", "key": gas,
                         "message": f"Confirm which GWP set this refrigerant value uses: the {gas} GWP saved for this "
                                    f"engagement has no set, and the refrigerants use {fridge_set}. Enter the "
@@ -3124,21 +3152,23 @@ class EngagementRecalculationService:
                 if entered[1] == fridge_set:
                     override = entered[0]
                 elif (ours := self._reference_gwp(gas, str(fridge_set))) is not None:
-                    needs_input.append({
+                    ask.append({
                         "kind": "refrigerant_gwp_not_used", "key": gas,
                         "message": f"The {gas} GWP you entered ({entered[0]:,g}, {entered[1]}) no longer applies: "
                                    f"Methodology review chose {fridge_set}. {gas} counts {ours:,.6g}."})
                 else:
-                    needs_input.append({
+                    ask.append({
                         "kind": "refrigerant_gwp", "key": gas,
                         "message": f"The {gas} GWP you entered is an {entered[1]} value, and Methodology review "
                                    f"chose {fridge_set} for refrigerants. Enter the {fridge_set} 100-year GWP for {gas}."})
                     continue
+            if fridge_set is None and not entry["asks"]:  # a site left out's gas alone: nothing to work or wait for
+                continue
             if override is None:
                 try:
                     self.reference.gwp(gas, fridge_set, source="fugitive_refrigerants")
                 except EmissionFactorNotFoundError as exc:
-                    needs_input.append({
+                    ask.append({
                         "kind": "refrigerant_gwp", "key": gas, "not_in_reference": True,
                         "message": (str(exc) + f" Enter it on the {gas} calculation line." if outside else
                                     f"No {fridge_set} GWP for {gas} in Sustentra's reference data. Enter the "
@@ -3330,6 +3360,22 @@ class EngagementRecalculationService:
                 one = replace(one, corrected=cl.dates_within((one.start, one.end), corrected))
             out.append(replace(one, **changed))
         return out
+
+    def _added_under(self, record: ReviewedRecord) -> str:
+        """The facility an electricity or steam bill is added up under: its facility's label, else what the bill says."""
+
+        setup = self._setup_facility(record)
+        return self._label_of(setup) if setup else " ".join(
+            str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
+
+    def _apart(self, label: str, record: ReviewedRecord, counted: set[str]) -> str:
+        """A left-out bill under a label a counted bill also has (the same name at another address) gets its own, as two
+        facilities of one name do: else the two add up as one, and take certificates as one."""
+
+        if label not in counted or not self._nowhere(record):
+            return label
+        address = (self._setup_facility(record) or {}).get("address")
+        return with_address(label, address) if address else f"{label} (2)"
 
     def _left_out(self, record: ReviewedRecord) -> bool:
         """Whether the bill is at a site the accepted facility list left out."""

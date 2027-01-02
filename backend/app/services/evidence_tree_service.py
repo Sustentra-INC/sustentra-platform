@@ -869,6 +869,10 @@ class EvidenceTreeService:
                              for a in recalculation["awaiting_review"]}
         fuel_notes = {(str(n["document_id"]), str(n["record"])): n for n in recalculation.get("fuel_type_notes") or []}
         calculated = key in {str(ln["key"]) for ln in recalculation["calculation_lines"]}
+        # the bills of a site the facility list leaves out: listed below, in no month's quantity
+        outside = {(str(row.get("document_id")), row.get("candidate_id"))
+                   for ln in recalculation["calculation_lines"] for row in (ln.get("step1") or {}).get("rows") or []
+                   if row.get("outside_boundary")}
         on_line = [(doc, [doc.records[i] for i in sorted(slot.records)])
                    for doc in loaded.docs for slot in doc.slots if slot.target == key
                    and cl.reread_pending((decisions or {}).get(doc.document_id), doc.canonical_type_id) is None]
@@ -904,7 +908,9 @@ class EvidenceTreeService:
                 held = bool(waiting or rejected)  # the recalculation does not count this record yet
                 rows.append(self._row_of(doc, record, item, shown, unit, (start, end), shown_name, waiting, rejected, line))
                 rows[-1].update(fuel_note)
-                if record.parts and name == "activity_quantity":
+                if (str(doc.document_id), item.candidate_id) in outside:
+                    pass
+                elif record.parts and name == "activity_quantity":
                     covered += cl.covered_by(record, to_number(shown), unit, tuple(waiting), reviewed and not held)
                 else:
                     counted_start, counted_end = cl.counting_period(record)

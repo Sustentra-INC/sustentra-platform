@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from backend.app.services import facility_choices, facility_list
+from backend.app.services import consolidation_basis, facility_choices, facility_list
 from backend.app.services.calculation_lines import facility_anchor_id
 
 LIST_KEYS = (facility_list.DRAFT_KEY, facility_list.ACCEPTED_KEY)
@@ -65,6 +65,18 @@ def changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
             out.setdefault("inputs", {}).setdefault(field, {})[key] = {
                 "before": _cell(had, key), "after": _cell(has, key), **({"to": to} if to else {})}
     return out
+
+
+def taken_out(settings: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The facilities the Accept kept on record (the latest one and the one before it) as taken out of the list."""
+
+    record = settings.get(consolidation_basis.ACCEPTED_KEY) or {}
+    out: dict[str, dict[str, Any]] = {}
+    for accept in (record, record.get("previous") or {}):
+        for facility_id, entry in ((accept.get("changed") or {}).get("facilities") or {}).items():
+            if entry.get("after") is None and entry.get("before"):
+                out.setdefault(facility_id, dict(entry["before"]))
+    return list(out.values())
 
 
 def _restore_facilities(settings: dict[str, Any], changed: Mapping[str, Any]) -> None:
