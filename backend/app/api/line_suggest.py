@@ -155,7 +155,8 @@ async def _protected(db: AsyncSession, engagement: Mapping[str, Any],
 
     eid = engagement["id"]
     items = (await db.execute(text(
-        "SELECT kind, item_key, payload FROM workpaper_items WHERE engagement_id = :eid AND kind <> 'line_plan'"),
+        "SELECT kind, item_key, payload FROM workpaper_items WHERE engagement_id = :eid "
+        "AND kind NOT IN ('line_plan', 'findings_field')"),
         {"eid": eid})).all()
     work: list[Any] = [[key, payload] for kind, key, payload in items if work_rules.counts_as_work(kind, payload)]
     for table in ("engagement_comments", "engagement_signoffs"):

@@ -372,15 +372,29 @@ async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: F
 
 
 # --- repeated Setup saves shown once (B-7) ------------------------------------------------------------
+def _save_group(row: Mapping[str, Any]) -> str | None:
+    """What a save can be shown together with: a person's Setup saves, and their saves of one typed field of Findings
+    and conclusions (PRO-198), which saves itself after each pause in typing."""
+
+    if row["actor_user_id"] is None:
+        return None
+    meta = _meta(row["metadata"])
+    if row["event_type"] == SAVE_GROUP_EVENT:
+        return None if meta.get("automatic") else "setup"
+    if row["event_type"] == "workpaper_item_saved" and meta.get("kind") == "findings_field":
+        return f"findings|{meta.get('item_key')}"
+    return None
+
+
 def _is_person_save(row: Mapping[str, Any]) -> bool:
-    return (row["event_type"] == SAVE_GROUP_EVENT and row["actor_user_id"] is not None
-            and not _meta(row["metadata"]).get("automatic"))
+    return _save_group(row) is not None
 
 
 def _joins(newer: Mapping[str, Any], older: Mapping[str, Any]) -> bool:
     """``older`` (the next row down the newest-first list) belongs to the same run of saves as ``newer``."""
 
-    return (_is_person_save(newer) and _is_person_save(older) and newer["actor_user_id"] == older["actor_user_id"]
+    return (_is_person_save(newer) and _save_group(newer) == _save_group(older)
+            and newer["actor_user_id"] == older["actor_user_id"]
             and timedelta(0) <= newer["created_at"] - older["created_at"] <= SAVE_GROUP_GAP)
 
 
@@ -612,14 +626,16 @@ def _legacy_box_label(key: Any) -> str | None:
     return methodology_rules.LEGACY_BOX_LABEL if key == methodology_rules.LEGACY_BOX else None
 
 
-_PAGES = {"methodology_review": "Methodology review", "verification": "Data point review"}
+_PAGES = {"methodology_review": "Methodology review", "verification": "Data point review",
+          "findings_and_conclusions": "Findings and conclusions"}
 _ACCEPT_LABELS = {"signoff_signed": "Document accepted", "signoff_cancelled": "Document Accept undone"}
 
 
 def _is_accept(meta: Mapping[str, Any]) -> bool:
-    """A summary document's Accept is stored as a sign-off event of the preparer (PRO-62)."""
+    """An Accept (a summary document's, PRO-62; Findings and conclusions', PRO-198) is stored as a sign-off event of
+    the preparer."""
 
-    return meta.get("target_type") == "summary_document" and meta.get("role") == "preparer"
+    return meta.get("role") == "preparer" and meta.get("target_type") in ("summary_document", "page")
 
 
 def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
@@ -852,6 +868,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                 return f"{a} saved {_request(ctx, meta.get('item_key'))}"
             if kind == "document":
                 return f"{a} saved changes to {_document(ctx, {'document_id': meta.get('item_key')})}"
+            if kind == "findings_field":
+                return f"{a} saved changes to Findings and conclusions"
             return f"{a} saved {humanize(kind) or 'workpaper'} changes"
         case "document_decision_saved":
             name_ = _document(ctx, {"document_id": meta.get("document_id") or meta.get("item_key")})
@@ -965,7 +983,7 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
             "at": r["created_at"].isoformat(),
             "actor": actor,
             "event_type": event,
-            "label": (_ACCEPT_LABELS.get(event) if _is_accept(meta) else None) or label_for(event),
+            "label": (_ACCEPT_LABELS.get(event) if _is_accept(meta) and meta.get("target_type") == "summary_document" else None) or label_for(event),
             "target": _target(event, meta, ctx, engagement_id),
             "summary": _summary(event, who, meta, ctx, automatic=automatic),
         }

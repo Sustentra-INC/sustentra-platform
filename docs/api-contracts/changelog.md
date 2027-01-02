@@ -1,5 +1,14 @@
 # Changelog
 
+## 2027-01-01: Findings and conclusions (PRO-198)
+
+**Migration 0067**: `workpaper_items` takes the kind `findings_field` (no new table). Its downgrade is refused while such rows exist. The page is behind `SHOW_NEW_FINDINGS`, off. See `findings-page.md`.
+
+- New: `GET` and `PUT /v1/engagements/{id}/findings-fields`, `GET /v1/engagements/{id}/review-trail`.
+- New: `GET /v1/engagements/{id}/review-basis`. A `sign` of the page sends `shown` (`422 shown_required` without it, `422 invalid_shown` for an unknown field name); `409 page_changed` when the page showed something else. Other targets are unchanged.
+- Sign-offs take the page `findings_and_conclusions`, which also has an Accept (`role: "preparer"`) and the stale parts `findings` and `conclusions`.
+- The Sign-offs sheet of the export and the activity log name the page.
+
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 
 No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. The export's Method sheet ("Decided by", "Decided at") gives an accepted answer its accepter, as the page does, and leaves both empty where none was kept and a Revert came last. See [methodology-review.md](methodology-review.md).

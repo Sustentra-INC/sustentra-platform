@@ -17,7 +17,7 @@ export interface SignoffTarget {
   key: string;
 }
 
-export type StalePart = "methodology" | "values" | "lines" | "settings" | "documents" | "reading" | "accept";
+export type StalePart = "methodology" | "values" | "lines" | "settings" | "documents" | "reading" | "accept" | "findings" | "conclusions";
 
 /** One person's standing sign-off (PRO-79). */
 export interface Signature {
@@ -74,11 +74,20 @@ export function getSignoffs(engagementId: string): Promise<{ items: SignoffState
   return api<{ items: SignoffState[] }>(base(engagementId));
 }
 
+/** What the Findings and conclusions page showed when Accept or Review was pressed (findings-page.md). */
+export interface ShownPage {
+  basis: string;
+  fields: Record<string, number>;
+  overview: Record<string, string>;
+  findings: { data_point_id: string; label: string; sentence: string; status: string }[];
+  accepted: string[];
+}
+
 /** 201: the target's new state. 409 already_signed carries `current`; 409 not_signed on a cancel. */
-export function postSignoff(engagementId: string, target: SignoffTarget, action: "sign" | "cancel", note?: string | null, role?: "preparer"): Promise<SignoffState> {
+export function postSignoff(engagementId: string, target: SignoffTarget, action: "sign" | "cancel", note?: string | null, role?: "preparer", shown?: ShownPage): Promise<SignoffState> {
   return api<SignoffState>(base(engagementId), {
     method: "POST",
-    body: { target_type: target.type, target_key: target.key, action, ...(note ? { note } : {}), ...(role ? { role } : {}) },
+    body: { target_type: target.type, target_key: target.key, action, ...(note ? { note } : {}), ...(role ? { role } : {}), ...(shown ? { shown } : {}) },
   });
 }
 
@@ -97,6 +106,9 @@ export function signoffCode(error: unknown): string | null {
   const body = error.body as { detail?: unknown } | null;
   return typeof body?.detail === "string" ? body.detail : error.detail || null;
 }
+
+/** No connection, or a server that failed: whether the sign-off was saved is not known. A refusal is an answer. */
+export const noAnswer = (error: unknown) => !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
 
 /** 409 already_signed: the state someone else just signed. */
 export function currentOf(error: unknown): SignoffState | null {

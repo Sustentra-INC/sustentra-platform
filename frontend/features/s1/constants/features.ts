@@ -46,3 +46,9 @@ export const SHOW_METHODOLOGY_BIOGENIC: boolean = false;
  * at the same address and menu place.
  */
 export const SHOW_NEW_GLOSSARY: boolean = false;
+
+/**
+ * SHOW_NEW_FINDINGS: the Findings and conclusions page of the design sheet (PRO-198). Off: today's page stays exactly
+ * as it is. true replaces it at the same address and menu place.
+ */
+export const SHOW_NEW_FINDINGS: boolean = false;

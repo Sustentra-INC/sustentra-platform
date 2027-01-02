@@ -43,7 +43,7 @@ const REGULATION_OPTIONS = [
   },
 ];
 
-const METHODOLOGY_OPTIONS = ["GHG Protocol Corporate Standard"];
+export const METHODOLOGY_OPTIONS = ["GHG Protocol Corporate Standard"];
 // Scope 3 is not calculated, so it is not offered (realness audit, M8). An engagement saved with another scope keeps
 // showing its saved choice until it is changed.
 export const ASSURANCE_STANDARD_OPTIONS = ["ISO 14064-3"];
@@ -51,7 +51,7 @@ const ASSURANCE_LEVEL_SEG = [
   { value: "Limited assurance", label: "Limited" },
   { value: "Reasonable assurance", label: "Reasonable" },
 ];
-const DEFAULT_MATERIALITY = "5%";
+export const DEFAULT_MATERIALITY = "5%";
 const MATERIALITY_ERROR = "Enter a number above 0 and up to 100, with at most 4 decimals.";
 /** Longest initials a team member can have (the API takes 1-4 letters). */
 const INITIAL_MAX = 4;

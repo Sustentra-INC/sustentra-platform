@@ -13,7 +13,8 @@ from sqlalchemy import Text, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-KINDS = ("ask", "finding", "examination", "document", "methodology", "calc_line", "consolidation_map", "quality_resolution")
+KINDS = ("ask", "finding", "examination", "document", "methodology", "calc_line", "consolidation_map", "quality_resolution",
+         "findings_field")
 # An item's key (a request's id, a finding's id ...): it appears in URLs.
 ITEM_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._\-]{0,199}$")
 MAX_PAYLOAD_BYTES = 32 * 1024
@@ -33,8 +34,9 @@ async def list_items(db: AsyncSession, engagement_id: uuid.UUID, kind: str | Non
     # through ``calc_line_review``, never by the screens' generic list or the workpaper export.
     # ``quality_resolution`` (BE-15c) is written by the resolve action and read by the recalculation, the same way.
     # ``line_plan`` (PRO-97) holds what the line suggestion read and checked: never in a response.
+    # ``findings_field`` (PRO-198) is the Findings and conclusions page's typed text, read only through its own route.
     where = "engagement_id = :engagement_id" + (
-        " AND kind = :kind" if kind else " AND kind NOT IN ('calc_line', 'quality_resolution', 'line_plan')")
+        " AND kind = :kind" if kind else " AND kind NOT IN ('calc_line', 'quality_resolution', 'line_plan', 'findings_field')")
     params: dict[str, Any] = {"engagement_id": engagement_id}
     if kind:
         params["kind"] = kind

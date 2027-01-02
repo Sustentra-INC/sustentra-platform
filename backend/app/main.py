@@ -24,6 +24,7 @@ from .api import (
     engagement_comments,
     engagement_members,
     engagement_signoffs,
+    findings_page,
     engagements,
     evidence,
     evidence_actions,
@@ -86,6 +87,7 @@ S1_ROUTERS = (
     quality_findings.router,  # BE-15c: resolve a possible duplicate or overlap
     engagement_comments.router,
     engagement_signoffs.router,
+    findings_page.router,
     engagement_activity.router,
     evidence_tree.router,
     evidence_actions.router,

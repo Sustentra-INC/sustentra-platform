@@ -23,6 +23,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [supporting-documents.md](supporting-documents.md) | Evidence tree, documents, upload, reading, value review, accept all, placements, Unassigned folders, Block 1 folders |
 | [methodology-review.md](methodology-review.md) | Methodology review fields, suggestions, decisions, rows |
 | [verification.md](verification.md) | Recalculation (Results), calculation line schedule and trace, line decisions |
+| [findings-page.md](findings-page.md) | Findings and conclusions: typed fields, review trail, the page's Accept and Review |
 | [requests.md](requests.md) | Request lifecycle, Requests tree and categories, threads, replies and files, save or replace |
 | [comments-and-signoff.md](comments-and-signoff.md) | Team comments on boxes; reviewer sign-off and stale |
 | [activity-log.md](activity-log.md) | Engagement activity log, Evidence activity, organization audit log |

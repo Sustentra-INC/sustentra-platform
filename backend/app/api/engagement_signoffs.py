@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.engagement_access import register_coded_errors
@@ -33,6 +33,27 @@ register_coded_errors(__name__)  # BE-9: the engagement guard answers with this 
 router = APIRouter(prefix="/v1", tags=["engagement-signoffs"])
 
 
+class ShownFinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data_point_id: str = ""
+    label: str = ""
+    sentence: str = ""
+    status: str = ""
+
+
+class Shown(BaseModel):
+    """What the Findings and conclusions page showed when Accept or Review was pressed (findings-page.md)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    basis: str  # GET .../review-basis, read before the page's figures
+    fields: dict[str, int] = Field(default_factory=dict)  # each typed field's version; no other name
+    overview: dict[str, str]
+    findings: list[ShownFinding]
+    accepted: list[str]  # the calculation lines shown as accepted
+
+
 class SignoffRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -42,6 +63,7 @@ class SignoffRequest(BaseModel):
     action: str
     note: str | None = None
     role: str = "reviewer"  # "preparer": a summary document's Accept (PRO-62)
+    shown: Shown | None = None  # a sign of Findings and conclusions needs it (422 ``shown_required``); ignored elsewhere
 
 
 class Signer(BaseModel):
@@ -122,6 +144,8 @@ def _fail(exc: SignoffError) -> JSONResponse:
     body: dict[str, Any] = {"detail": exc.code}
     if "current" in exc.extra:
         body["current"] = SignoffState(**exc.extra["current"]).model_dump(mode="json")
+    if "fields" in exc.extra:
+        body["fields"] = exc.extra["fields"]
     return JSONResponse(status_code=exc.status, content=body)
 
 
@@ -152,7 +176,8 @@ async def post_signoff(
     try:
         state = await signoffs.apply(
             db, engagement, user, target_type=payload.target_type, target_key=payload.target_key,
-            action=payload.action, note=payload.note, role=payload.role, meta=_meta(request))
+            action=payload.action, note=payload.note, role=payload.role, meta=_meta(request),
+            shown=payload.shown.model_dump() if payload.shown else None)
     except SignoffError as exc:
         return _fail(exc)
     return SignoffState(**state)
