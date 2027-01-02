@@ -179,7 +179,7 @@ def untrue(seen: Seen, text: str) -> list[str]:
         count = len(real) + (0 if kind or site or m[4] else 1)  # the company's own statement
         is_so((0 if m[1] == "no" else int(m[1])) == count, m[0])
     waits = [x for x in w.bills if not x.accepted]
-    predicates = {"values that are not accepted yet": len(waits), "accepted": len(w.bills) + 1 - len(waits), "a quantity that counts toward the totals": len(w.bills) - len(waits),
+    predicates = {"values that are not accepted yet": len(waits), "accepted": len(w.bills) + 1 - len(waits), "a quantity that counts toward the totals": len(w.bills) - len(waits), "read in full": len(w.bills) + 1,
                   "outside the reporting period": 1}
     for m in re.finditer(r"(None|All|The one|\d+)(?: of the)? (\d+ )?(?:(natural gas|electricity|diesel|steam) )?documents?(?: for ([^,.:\n]+?))? ((?:is|are|has|have) [^.:\n]+)", text):
         if m[1] == "The one" or m[2] is None:
@@ -198,7 +198,7 @@ def untrue(seen: Seen, text: str) -> list[str]:
     states = {"open": ("sent", "replied", "draft"), "closed": ("closed",), "waiting on the client": ("sent",), "no reply from the client": ("sent", "draft"),
               "a reply from the client": ("replied", "closed"), "a response to review": ("replied",), "a draft": ("draft",)}
     for m in re.finditer(r"(None|All|\d+) of the (\d+) requests? (?:is|are|has|have) ([^.:\n]+)", text):
-        real = next(s for key, s in states.items() if key in m[3])
+        real = next((s for key, s in states.items() if key in m[3]), ())
         is_so(m[2] == "4" and (0 if m[1] == "None" else int(m[1])) == len(real), m[0])
     words = {"draft": "Draft, not sent yet", "sent": "Sent, waiting on the client", "replied": "Response received", "closed": "Closed"}
     for m in re.finditer(r"Request(?: \d+)?, “([^”]+)”: ([A-Z][^.\n]*)", text):
@@ -210,23 +210,24 @@ def untrue(seen: Seen, text: str) -> list[str]:
         lack = [i for i in range(1, 13) if i not in have]
         is_so(int(m[4]) == len(lack) and _named(m[2]) == set(lack) and _named(m[5] or "") == have, m[0])
     # sums, the highest and the lowest
-    for m in re.finditer(r"The (?:one )?([a-z ]+?) documents?(?: for ([^,\n]+?))?(?:, ([A-Z][^,\n]+?),)? (?:add up to|gives?) ([^\n]+?)\.(?= |$)", text, re.MULTILINE):
+    for m in re.finditer(r"The (?:one )?([a-z ]+?) documents?(?: for ([^,\n]+?))?(?:, ([A-Z][^,\n]+?),)?(?: that (?:has|have) values that are (not accepted yet),?)? (?:add up to|gives?) ([^\n]+?)\.(?= |$)", text, re.MULTILINE):
         real = w.of(m[1], m[2] or "")
         if m[3]:
             months = _named(m[3])
             real = [x for x in real if x.year == 2025 and set(x.months) <= months]
         for state, accepted in (("accepted", True), ("not accepted yet", False)):
-            total = sum(x.quantity for x in real if x.accepted is accepted)
-            said_ = next((_num(p[1]) for p in re.finditer(r"([\d,.]+) \S+ (accepted|not accepted yet)", m[4] + ".") if p[2] == state), 0.0)
+            total = sum(x.quantity for x in real if x.accepted is accepted and not (accepted and m[4]))
+            said_ = next((_num(p[1]) for p in re.finditer(r"([\d,.]+) \S+ (accepted|not accepted yet)", m[5] + ".") if p[2] == state), 0.0)
             is_so(abs(total - said_) < 0.006, f"{m[0]} ({state}: {total})")
     for m in re.finditer(r"Of the (\d+) figures dated within one month, in the ([a-z ]+) documents(?: for ([^,\n]+?))?(?:, ([^,\n]+))?, the (highest|lowest) is ([\d,.]+)", text):
         real = [x for x in w.of(m[2], m[3] or "") if x.first == x.last and (not m[4] or set(x.months) & _named(m[4]))]
         best = (max if m[5] == "highest" else min)(x.quantity for x in real)
         is_so(int(m[1]) == len(real) and abs(_num(m[6]) - best) < 0.006, m[0])
     # comparisons
-    for m in re.finditer(r"([^.\n]*?): ([\d,.]+) ([^.\n]+?)\. ([^\n]*?): ([\d,.]+) ([^.\n]+?)\. (The first is (higher|lower) by ([\d,.]+)|The two are the same)", text):
-        x, y = _num(m[2]), _num(m[5])
-        is_so((m[8] == "higher") == (x > y) and bool(m[9]) == (x != y) and abs(abs(x - y) - _num(m[9] or "0")) < 0.6, m[0])
+    for m in re.finditer(r"The first is (higher|lower) by ([\d,.]+)|The two are the same", text):
+        both = re.findall(r": ([\d,.]+) [^.\n]+?\.(?= )", text[:m.start()])[-2:]  # the two figures right before it
+        x, y = (_num(both[0]), _num(both[1])) if len(both) == 2 else (0.0, -1.0)
+        is_so((m[1] == "higher") == (x > y) and bool(m[2]) == (x != y) and abs(abs(x - y) - _num(m[2] or "0")) < 0.6, f"{both} {m[0]}")
     for m in re.finditer(r"([\d,.]+) t CO2e for (Scope [12])", text):
         is_so(m[1] == n(w.stated["scope1" if m[2] == "Scope 1" else "scope2"]), m[0])
     for m in re.finditer(r"Scope 1[^:\n]*, as stated by the company: ([\d,.]+) t CO2e", text):

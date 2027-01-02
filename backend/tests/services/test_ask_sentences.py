@@ -155,6 +155,12 @@ def test_none_of_a_no_is_said_as_all_of_its_opposite() -> None:
     assert told("calc:list:1", "count", evidence=evidence) == "All 5 requests have a reply from the client."
 
 
+def test_values_of_an_earlier_read_are_said_to_be_of_it() -> None:
+    for read, said in (("again", "The latest read has not finished."), ("stopped", "The latest read stopped.")):
+        text = ask_sentences.write("record", ["doc:one"], "", held(), Records(documents={"doc:one": doc("a.pdf", gas(5, 3), read=read)}))[0].text
+        assert text.endswith(f"{said} The values shown are from an earlier read.")
+
+
 def test_a_rejected_value_is_said_to_be_rejected() -> None:
     records = Records(documents={"doc:one": DocState("a.pdf", rejected=2)})
     assert ask_sentences.write("record", ["doc:one"], "", held(), records)[0].text == "a.pdf has no quantity in use. 2 of its values were rejected."
@@ -184,12 +190,13 @@ def test_a_long_list_gives_its_count_alone(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_months_without_a_bill() -> None:
     kent = ("No natural gas bill covers February, November or December 2025 at Kent: 3 of the 12 months of the reporting period. "
-            "Months with a bill: January and March to October 2025.")
+            "Months with a bill: January and March to October 2025. Not counted here: 3 documents whose facility, fuel or month is not known.")
     one = held({"what": "missing_months", "facility": "Kent", "fuel": "natural gas"})
     assert told("calc:list:1", "list", evidence=one) == told("calc:list:1", "count", evidence=one) == told("calc:check:1") == kent
     assert told("calc:check:3") == "Quality check: No bill covers Apr 2025 for account 77."  # of one account: never said of the facility
     most = told("calc:list:1", "highest", evidence=held({"what": "missing_months", "fuel": "natural gas"}))
-    assert most.startswith("The most months without a bill:\n\n- No natural gas bill covers January to December 2025 at Reno: 12 of the 12 months of the reporting period. [calc:check:2]")
+    assert most.startswith("The most months without a bill:\n\n- No natural gas bill covers January to December 2025 at Reno: 12 of the 12 months of the reporting period. "
+                           "Not counted here: 3 documents whose facility, fuel or month is not known. [calc:check:2]")
     none = told("calc:list:1", "list", evidence=held({"what": "missing_months", "facility": "Reno", "fuel": "diesel"}))
     assert none == "The quality checks name no missing months of diesel at Reno. There are no diesel documents for Reno. " \
                    "Not counted here: 2 documents whose facility, fuel or month is not known."
@@ -203,9 +210,9 @@ def test_what_a_list_adds_up_to_and_what_is_left_out_of_it() -> None:
     june = told("calc:list:1", "sum", evidence=held({"what": "documents", "facility": "Kent", "fuel": "natural gas", "month": "2025-06..2025-08"}))
     assert june.startswith("The natural gas documents for Kent, June to August 2025, add up to 21 MMBtu accepted.")
     wide = told("calc:list:1", "sum", evidence=held({"what": "documents", "facility": "Kent", "fuel": "natural gas", "month": "2025-07..2025-11"}))
-    assert "Not added, as they also cover other months: two.pdf." in wide and "No document covers November 2025." in wide
+    assert "Not added, as they also cover other months: two.pdf." in wide and "None of them gives a quantity for November 2025." in wide
     only = told("calc:list:1", "sum", evidence=held({"what": "documents", "fuel": "natural gas", "state": "accepted"}))
-    assert "Only documents that are accepted are in this." in only
+    assert only.startswith("The natural gas documents that are accepted add up to ")
     with pytest.raises(Unfit):
         told("calc:list:1", "sum", evidence=held({"what": "documents"}))
 

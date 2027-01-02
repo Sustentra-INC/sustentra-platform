@@ -671,6 +671,8 @@ async def records(ctx: Context) -> ask_records.Records:
         status = str(item.get("processing_status") or "").lower()
         halted = ("split" if item.get("halt_code") == "split_into_documents" else "halted" if item.get("halted") or status == "failed" else
                   "partly_read" if item.get("partly_read") else "" if status in {"completed", "complete", "read"} else "not_read")
+        if state.fields and halted in ("halted", "not_read"):  # its values are from a read before this one
+            halted = "stopped" if halted == "halted" else "again" if status else ""
         aside = bool(item.get("set_aside") or item.get("withdrawn"))
         out.documents[f"doc:{item['document_id']}"] = replace(
             state, values=tuple(replace(v, counted=v.counted and not aside) for v in state.values), name=clip(item.get("file_name"), 120) or "Document", read=halted,

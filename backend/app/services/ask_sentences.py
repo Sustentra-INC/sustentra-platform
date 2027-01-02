@@ -41,7 +41,7 @@ _STATES: dict[str, dict[str, tuple[str, str, str]]] = {
         "not_in_totals": ("has no quantity that counts toward the totals", "have no quantity that counts toward the totals",
                           "has a quantity that counts toward the totals"),
         "set_aside": ("is set aside", "are set aside", "is not set aside"),
-        "not_read": ("is unread or only partly read", "are unread or only partly read", "is read in full"),
+        "not_read": ("is not read in full", "are not read in full", "is read in full"),
         "possible_duplicate": ("is flagged as a possible duplicate or overlap", "are flagged as a possible duplicate or overlap",
                                "is not flagged as a possible duplicate or overlap"),
         "out_of_period": ("has dates outside the reporting period", "have dates outside the reporting period",
@@ -59,7 +59,7 @@ _STATES: dict[str, dict[str, tuple[str, str, str]]] = {
     "exclusions": {
         "accepted": ("is accepted", "are accepted", "is not accepted yet"),
         "not_accepted": ("is waiting for Accept", "are waiting for Accept", "is accepted")}}
-_ALL = {"not_in_totals": "in_totals", "not_replied": "replied"}  # none of a "no": said as all of its opposite
+_ALL = {"not_in_totals": "have a quantity that counts toward the totals", "not_replied": "have a reply from the client", "not_read": "are read in full"}  # none of a "no": said as all of its opposite
 
 
 @dataclass
@@ -194,7 +194,8 @@ def _state(doc: DocState, records: Records) -> list[str]:
         out.append(f"It has dates outside the reporting period: {stretch(outside)}.")
     if doc.read:
         out.append({"halted": "It can't be read.", "partly_read": "It was only partly read.", "not_read": "It has not been read yet.",
-                    "split": "It was split into separate documents."}[doc.read])
+                    "split": "It was split into separate documents.", "stopped": "The latest read stopped. The values shown are from an earlier read.",
+                    "again": "The latest read has not finished. The values shown are from an earlier read."}[doc.read])
     return out
 
 
@@ -278,7 +279,7 @@ def _count_text(of: Listed) -> str:
         comma = "," if of.of.get("months") else ""
         text = (f"The one {_noun(of, 1)}{comma} {one if n else denied}" if every == 1 else
                 f"All {n} {_noun(of, n)}{comma} {several}" if n == every else
-                f"All {every} {_noun(of, every)}{comma} {_STATES[of.what][_ALL[state]][1]}" if not n and state in _ALL else
+                f"All {every} {_noun(of, every)}{comma} {_ALL[state]}" if not n and state in _ALL else
                 f"{n or 'None'} of the {every} {_noun(of, every)}{comma} {several if n > 1 else one}")
     return text
 
@@ -345,10 +346,12 @@ def _gap(gap: Gap, records: Records) -> str:
     shown = {m for doc in records.documents.values() if not doc.summary for v in doc.values
              if ask_records.fits(v, doc, gap.site, fuels[0], frozenset()) for m in v.months}
     have = records.months - gap.months
+    there = ask_records.listing(records, "documents", facility=gap.site, fuel=fuels[0])
     if gap.months & shown or not have <= shown:  # a document the check does not count, or counts otherwise
         return as_worded
     return (f"No {fuels[0]} bill covers {stretch(gap.months, 'or')} at {plain(gap.site)}: {len(gap.months)} of the "
-            f"{len(records.months)} months of the reporting period." + (f" Months with a bill: {stretch(have)}." if have else ""))
+            f"{len(records.months)} months of the reporting period." + (f" Months with a bill: {stretch(have)}." if have else "")
+            + _unknown(there[1] if not isinstance(there, str) else Listed("documents", 0, 0)))
 
 
 def _gaps(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
@@ -396,11 +399,12 @@ def _names(refs: Iterable[str], records: Records) -> str:
     return joined(held) if len(held) <= MAX_MEMBERS else counted(len(held), "document")
 
 
-def _only(of: Listed) -> str:
-    """A sum or a comparison of a list narrowed to a state is of those alone."""
+def _those(of: Listed, n: int) -> str:
+    """What a sum or a comparison is of: a list narrowed to a state says so, as it is of those alone."""
 
     state = of.of.get("status")
-    return f" Only documents that {_STATES['documents'][state][1]} are in this." if state else ""
+    comma = "," if of.of.get("months") else ""
+    return f"{_noun(of, n)}{f'{comma} that {_STATES['documents'][state][0 if n == 1 else 1]}' if state else ''}{comma}"
 
 
 def _sum(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
@@ -417,9 +421,8 @@ def _sum(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
         raise Unfit("None of these documents has a quantity that can be added up for this. Show the list instead.")
     parts = [f"{Value(row['quantity'], row['unit']).shown}{' ' + row['flow'] if row.get('flow') else ''} {row['review']}{'' if row['review'] == 'accepted' else ' yet'}"
              for row in rows]
-    text = f"The {_noun(of, 2)}{',' if of.of.get('months') else ''} add up to {joined(parts)}." if len(of.members) > 1 else \
-        f"The one {_noun(of, 1)}{',' if of.of.get('months') else ''} gives {joined(parts)}."
-    text += _only(of)
+    text = f"The {_those(of, 2)} add up to {joined(parts)}." if len(of.members) > 1 else \
+        f"The one {_those(of, 1)} gives {joined(parts)}."
     if out:
         text += f" Not added, as set aside or flagged as a possible duplicate or overlap: {_names(out, records)}."
     if wide:
@@ -429,7 +432,7 @@ def _sum(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
     if records.months and (early := [r for r, v in inside if v.months - records.months]):
         text += f" This includes dates outside the reporting period: {_names(early, records)}."
     if gone := wanted - {m for _, v in of.values for m in v.months}:
-        text += f" No document covers {stretch(gone, 'or')}."
+        text += f" {'None of them' if len(of.members) > 1 else 'It'} gives {'a' if len(of.members) > 1 else 'no'} quantity for {stretch(gone, 'or')}."
     return Said(text + _unknown(of), [ref])
 
 
@@ -449,11 +452,11 @@ def _extreme(high: bool) -> Callable[[str, str, Evidence, Records], Said]:
             raise Unfit(f"{word} is shown of a list of documents of one fuel and one unit with at least two monthly figures.")
         best = (max if high else min)(v.number or 0 for _, v in fit)
         top_ = [(r, v) for r, v in fit if v.number == best]
-        text = f"Of the {len(fit)} figures dated within one month, in the {_noun(of, 2)}, the {word} is {joined(f'{_of(v)}, in {plain(records.documents[r].name)}' for r, v in top_)}."
+        text = f"Of the {len(fit)} figures dated within one month, in the {_those(of, 2).rstrip(',')}, the {word} is {joined(f'{_of(v)}, in {plain(records.documents[r].name)}' for r, v in top_)}."
         text += "".join(f" {plain(records.documents[r].name)} is not accepted yet." for r, v in top_ if not v.accepted)
         rest = [r for r, _ in of.values if r not in {x for x, _ in fit}]
         text += f" Not compared: {_names(rest, records)}." if rest else ""
-        return Said(text + _only(of) + _unknown(of), [ref, *(r for r, _ in top_)])
+        return Said(text + _unknown(of), [ref, *(r for r, _ in top_)])
     return one
 
 
@@ -698,7 +701,7 @@ def draft(ask: str, ref: str, facility: str, fuel: str, start: str, name: str, r
         raise Unfit("Name the document the request is about in ref.")
     file = plain(doc.name)
     if ask == "better_copy":
-        if doc.read not in ("halted", "partly_read"):
+        if doc.read not in ("halted", "stopped", "partly_read"):
             raise Unfit(f"{file} was read, so there is no better copy to ask for.")
         return Draft(f"A readable copy of {file}", f"We could not read {'all of ' if doc.read == 'partly_read' else ''}{file}. Please send a readable copy.", "replace_document")
     if ask == "confirm_figure":
