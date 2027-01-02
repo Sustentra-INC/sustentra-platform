@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from backend.app.services import ask_tools, consolidation_basis, facility_list, facility_tables, facility_undo
+from backend.app.services.calc_line_review import basis_of
 from backend.tests.services.calc_trace.test_calc_trace_decisions import event
 from backend.tests.services.test_engagement_recalculation_service import (FakeStore, _elec, _engagement, _fill, _gas, _own,
                                                                           _refrigerant, _service)
@@ -635,3 +636,116 @@ def test_decided_1_jan_a_document_put_by_hand_on_a_counted_site_leaves_the_left_
 
     assert scope2(result([RENO])) == pytest.approx(scope2(elec(KENT_BILL)))
     assert [r.get("outside_boundary", False) for r in the_line(result([RENO]))["step1"]["rows"]] == [False, True]
+
+
+# --- a reviewer's corrections, saved before and after the list that leaves the site out is accepted ---------------------
+def worked(docs: list[tuple[str, dict[str, Any]]], held: dict[str, Any], left: int = 0) -> dict[str, Any]:
+    store = FakeStore()
+    for i, (kind, record) in enumerate(docs):
+        store.add_document(f"{'LEFT' if i >= len(docs) - left else 'KEPT'}-{i}", kind, [record])
+    return _service(store).recalculate(held, _own, with_traces=True)
+
+
+def correctable(result: dict[str, Any]) -> dict[str, list[tuple[dict[str, Any], str, dict[str, Any]]]]:
+    """Every value a reviewer can correct on the lines, by what it is: (line, input id, the holder of the value)."""
+
+    found: dict[str, list[tuple[dict[str, Any], str, dict[str, Any]]]] = {}
+    for line in result["calculation_lines"]:
+        for input_id, item in ((line.get("trace") or {}).get("inputs") or {}).items():
+            rows = item.get("rows") or []
+            for row in rows:
+                if "KEPT" in row["id"]:
+                    found.setdefault("record", []).append((line, f"{input_id}/{row['id']}", row))
+            if item.get("decidable"):
+                kind = "total" if rows or input_id == "activity.total" else input_id.split(".")[0]
+                found.setdefault(kind, []).append((line, input_id, item))
+    return found
+
+
+def correction(result: dict[str, Any], line_key: str, input_id: str, value: float) -> list[dict[str, Any]]:
+    """The correction as it is stored from the screen ``result`` shows (with what it replaced)."""
+
+    for line, found, holder in (entry for entries in correctable(result).values() for entry in entries):
+        if line["key"] == line_key and found == input_id:
+            side = holder.get("recomputed") or {}
+            event_ = event(line_key, f"input|{input_id}|recomputed", "edited", value, side.get("unit"))
+            event_["record"]["decision"]["basis"] = basis_of(line["trace"], holder)
+            return [event_]
+    return []
+
+
+# --- the review's findings, each on its own figures ------------------------------------------------------------------
+def diesel(gallons: float, site: str) -> tuple[str, dict[str, Any]]:
+    return "CT-S1-MOBFUEL", {**_fill(gallons, "2025-05-01"), "facility_name": (site, None)}
+
+
+def corrected_to(docs: list[tuple[str, dict[str, Any]]], left: int, input_id: str, value: float, *,
+                 saved_before: bool, facilities: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The one line recalculated with ``value`` typed for ``input_id``, on the screen shown before or after the list
+    that leaves Reno out was accepted."""
+
+    held = engagement(facilities=facilities, excluded=[RENO])
+    saved_on = engagement(facilities=facilities) if saved_before else held
+    line = worked(docs, saved_on, left)["calculation_lines"][0]
+    events = correction(worked(docs, saved_on, left), line["key"], input_id, value)
+    assert events
+    store = FakeStore()
+    for i, (kind, record) in enumerate(docs):
+        store.add_document(f"{'LEFT' if i >= len(docs) - left else 'KEPT'}-{i}", kind, [record])
+    return _service(store).recalculate(held, _own, line_decisions=events, with_traces=True)
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+def test_the_accept_keeps_a_corrected_fuel_record(saved_before: bool) -> None:
+    docs = [diesel(500, "Kent Cannery"), diesel(50, "Reno Depot")]
+    result = corrected_to(docs, 1, "activity.total/KEPT-0/KEPT-0:1:activity_quantity", 100.0,
+                          saved_before=saved_before)
+    assert scope1(result) == pytest.approx(1.021)  # 100 gal x 10.21 kg; 5.105 t was the correction cancelled
+
+
+def test_a_total_typed_for_a_line_counts_in_full() -> None:
+    result = corrected_to([diesel(500, "Kent Cannery"), diesel(50, "Reno Depot")], 1, "activity.total", 200.0,
+                          saved_before=False)
+    assert scope1(result) == pytest.approx(2.042)  # not 200 x 500 / 550 of it
+
+
+def test_a_share_typed_for_a_line_is_of_the_counted_bills() -> None:
+    kept, theirs = gas(300, "Kent Cannery"), gas(50, "Reno Depot")
+    alone = corrected_to([kept], 0, "share", 50.0, saved_before=False)
+    both = corrected_to([kept, theirs], 1, "share", 50.0, saved_before=False)
+    assert 0 < scope1(alone) and scope1(both) == pytest.approx(scope1(alone))
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+def test_the_accept_keeps_a_corrected_steam_record(saved_before: bool) -> None:
+    kept, theirs = steam(500, "Kent Cannery"), steam(50, "Reno Depot")
+    input_id = next(i for _, i, _ in correctable(worked([kept], engagement(excluded=[RENO])))["record"])
+    alone = corrected_to([kept], 0, input_id, 100.0, saved_before=False)
+    both = corrected_to([kept, theirs], 1, input_id, 100.0, saved_before=saved_before)
+    assert scope2(alone) and scope2(both) == pytest.approx(scope2(alone))
+
+
+def test_the_accept_keeps_a_corrected_refrigerant_record() -> None:
+    def service(pounds: float, site: str) -> tuple[str, dict[str, Any]]:
+        return "CT-S1-REFRSVC", {**_refrigerant("R-410A", "2025-05-01", added=pounds), "facility_name": (site, None)}
+
+    kept, theirs = service(10, "Kent Cannery"), service(2, "Reno Depot")
+    input_id = next(i for _, i, _ in correctable(worked([kept], engagement(excluded=[RENO])))["record"])
+    alone = corrected_to([kept], 0, input_id, 4.0, saved_before=False)
+    both = corrected_to([kept, theirs], 1, input_id, 4.0, saved_before=False)
+    assert 0 < scope1(alone) and scope1(both) == pytest.approx(scope1(alone))
+
+
+def test_a_listed_site_at_zero_is_still_a_second_share() -> None:
+    zero = {"facilityId": "F2", "name": "Troy Mill", "address": "4 Mill St, Troy, NY 12180", "gridRegion": "NYUP"}
+    held = engagement(facilities=[KENT, zero], approach=EQUITY)
+    held[consolidation_basis.ATTACHED]["facility_shares"]["F2"] = 0.0
+    docs = [diesel(500, "Kent Cannery"), diesel(50, "Troy Mill")]
+    events = [event(worked(docs, held)["calculation_lines"][0]["key"],
+                    "input|activity.total/KEPT-0/KEPT-0:1:activity_quantity|recomputed", "edited", 100.0, "gal")]
+    store = FakeStore()
+    for i, (kind, record) in enumerate(docs):
+        store.add_document(f"KEPT-{i}", kind, [record])
+    result = _service(store).recalculate(held, _own, line_decisions=events, with_traces=True)
+    said = result["calculation_lines"][0]["decisions"]
+    assert [d["reason"] for d in said["not_applied"]] == ["line_mixes_shares"] and not said["applied"]

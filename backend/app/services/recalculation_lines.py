@@ -236,6 +236,9 @@ class DecidedLine:
         worked = figures.rows.get(gas) or {}
         results["mass_t"], results["gas_co2e_t"] = dict(figures.mass_t), dict(figures.gas_co2e_t)
         results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
+        if figures.row_share_pct is not None:  # the counted bills' share of the decided balance
+            out["company_share_pct"] = float(out.get("company_share_pct", out["consolidated_share_pct"]))
+            out["consolidated_share_pct"] = figures.row_share_pct
         out["step1"]["total"]["quantity"] = figures.activity_total
         out["step2"]["result"]["quantity"] = figures.activity
         out["smb"] = {**out["smb"], "emitted": figures.activity_total, "emitted_t": figures.activity}
@@ -1722,8 +1725,9 @@ class _Builder:
         context: dict[str, Any] = {}
         picked: dict[str, Any] = {}
         rows_of = self.row_info.get(id(out)) if out is not None else None
-        if rows_of:  # PRO-97: a shared line's records, each with its run and share
+        if rows_of and out is not None:  # PRO-97: a shared line's records, each with its run and share
             context["row_info"] = rows_of
+            context["left_rows"] = {row for row, c in self._row_ids(out, bucket) if id(c.record) in self.left_bills}
         if family in ef_source.FAMILY_TABLE and family != "stationary":
             shown = self._source_shown(bucket)
             pick = self._source_pick(bucket, shown)
