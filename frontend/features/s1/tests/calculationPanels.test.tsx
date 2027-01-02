@@ -287,8 +287,8 @@ describe("calculation panels in Verification results", () => {
     expect(within(step3).getByText("Heat content source")).toBeTruthy();
     await pick("CH4 equation", "eq_2", "Eq2 · Fuel × HHV × EF", "The company used the heat content.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("equation:CH4"), { method: "POST", body: { action: "choose", option_id: "eq_2", reason: "The company used the heat content." } }));
-    await pick("Emission factor source", "epa_2024", "EPA GHG Emission Factors Hub 2024", "Last year's edition.");
-    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024", reason: "Last year's edition." } }));
+    choose(screen.getByRole("button", { name: "Emission factor source" }), "epa_2024"); // one click: no reason asked
+    await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("ef_source"), { method: "POST", body: { action: "choose", option_id: "epa_2024" } }));
     await pick("Heat content source", "bill", "Heat content on the bills", "The bills print it.");
     await waitFor(() => expect(api).toHaveBeenCalledWith(choicePath("hhv_source"), { method: "POST", body: { action: "choose", option_id: "bill", reason: "The bills print it." } }));
   });
@@ -444,13 +444,15 @@ describe("calculation panels in Verification results", () => {
     expect(await screen.findByText("No decisions have been made on this line yet.")).toBeTruthy();
     responses.byPath[historyPath] = {
       line_key: STATIONARY,
-      history: [{ at: "2026-12-16T10:00:00.000Z", by: "Dana", target: "input", id: "activity.total", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 640000, new_unit: "therm", reason: "Invoice shows less" }],
+      history: [{ at: "2026-12-16T10:00:00.000Z", by: "Dana", target: "input", id: "activity.total", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 640000, new_unit: "therm", reason: "Invoice shows less" },
+        { at: "2026-12-16T09:00:00.000Z", by: "Dana", target: "input", id: "unit_conversion", side: "recomputed", seq: 1, action: "edit", old_status: null, old_value: null, old_unit: null, new_status: "edited", new_value: 1.0499999999999998, new_unit: "MMBtu/MMBtu", reason: "Bill" }],
     };
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     const list = await screen.findByRole("list", { name: "History" });
     expect(list.textContent).toContain("Dana");
     expect(list.textContent).toContain("none → 640000 therm");
+    expect(list.textContent).toMatch(/none → 1\.05 MMBtu\/MMBtu/i);
     expect(list.textContent).toContain("Invoice shows less");
     expect(api).toHaveBeenCalledWith(historyPath);
   });
@@ -511,7 +513,7 @@ describe("calculation panels in Verification results", () => {
 
   it.each([
     ["Undo accept on a line already cancelled is done", false, "Undo accept", ["cancel"]],
-    ["Accept again on a line already cancelled goes on to sign", true, "accept", ["cancel", "sign"]],
+    ["Accept again signs in one step, never cancelling first", true, "accept", ["sign"]],
   ])("%s", async (_name, stale, press, calls) => {
     const { post, ctx, foot } = await openFoot({ stale }, (action) =>
       action === "cancel" ? Promise.reject(new ApiError(409, "not_signed", { detail: "not_signed" }, null)) : Promise.resolve(SIGNED)
@@ -525,7 +527,7 @@ describe("calculation panels in Verification results", () => {
   });
 
   it.each([
-    ["Accept", true, /^Accept /, ["cancel", "sign"]],
+    ["Accept", true, /^Accept /, ["sign"]],
     ["Undo accept", false, "Undo accept", ["cancel"]],
   ])("a double-click on %s writes once", async (_name, stale, name, calls) => {
     const { post, foot } = await openFoot({ stale }, () => Promise.resolve(SIGNED));
@@ -559,7 +561,7 @@ describe("calculation panels in Verification results", () => {
     expect(foot.textContent).not.toMatch(/Reviewed|Sign again|examination/);
     expect(within(foot).getAllByRole("button", { name: /^Accept / })).toHaveLength(1);
     fireEvent.click(within(foot).getByRole("button", { name: /^Accept / }));
-    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["cancel", "sign"]));
+    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["sign"]));
     post.mockClear();
     fireEvent.click(within(foot).getByRole("button", { name: "Undo accept" }));
     await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["cancel"]));
@@ -601,6 +603,8 @@ describe("calculation panels in Verification results", () => {
     await panel("Scope 2 › Purchased electricity");
     expand(screen.getByRole("button", { name: "Kent Cannery · MWh" }));
     fireEvent.click(screen.getByRole("button", { name: "Record examination" }));
+    // The box is its buttons alone: no help line under them.
+    expect(screen.getByRole("group", { name: /^Record examination/ }).textContent).not.toMatch(/Saves examiner/);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(store.current.examinations["vr:calc:" + ELECTRICITY]).toMatchObject({ examinationState: "examined_no_exceptions" });
   });
@@ -781,7 +785,7 @@ describe("calculation panels in Verification results", () => {
     expect(block("Results").textContent).toContain("3,452.44");
   });
 
-  it("names the GWP set chosen in Methodology review in Step 3, with no picker of its own", async () => {
+  it("names the GWP set accepted on Methodology review in Step 3", async () => {
     responses.byPath[traceUrl(STATIONARY)] = { line_key: STATIONARY, trace: traceFixture };
     renderScreen();
     await panel("Scope 1 › Stationary combustion");
@@ -789,7 +793,7 @@ describe("calculation panels in Verification results", () => {
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step3 = block("Step 3 · Emissions by gas");
     expect(step3.textContent).toMatch(/GWP set\s*IPCC AR5/);
-    expect(within(step3).queryByRole("button", { name: /GWP set/ })).toBeNull();
+    expect(optionsOf(within(step3).getByRole("button", { name: "GWP set" })).map((o) => [o.label, o.disabled])).toEqual([["IPCC AR6", true], ["IPCC AR5", false], ["IPCC AR4", true]]);
   });
 
   it("opens a row and records the examination through Accept, with no Record examination button", async () => {
@@ -863,7 +867,7 @@ describe("company workbook column on the stationary panel (placeholder controls)
   const decidePath = (id: string) => `${base}/values/${encodeURIComponent(id)}`;
   const cell = { kind: "workbook_cell", document_id: "DOC-WB", file_name: "company.xlsx", sheet: "Fuel", cell: "C4", quote: "640000" };
   const values = [
-    { id: "activity.record.1", level: "line", step: "activity", label: "Record 1", status: "suggested", value: null, unit: null, suggestion: { value: 640000, unit: "therm", source: cell } },
+    { id: "activity.record.1", level: "line", step: "activity", label: "Record 1", status: "suggested", value: null, unit: null, row_id: traceFixture.inputs["activity.total"].rows![0].id, suggestion: { value: 640000, unit: "therm", source: cell } },
     { id: "activity.total", level: "line", step: "activity", label: "Activity total", status: "accepted", value: 640000, unit: "therm", source: cell },
   ];
 
@@ -984,11 +988,14 @@ describe("company workbook column on the stationary panel (placeholder controls)
     delete responses.byPath[decidePath("activity.record.1")];
   });
 
-  it("Accept, Edit, Reject and Revert post the right body for the line, and the trace is fetched again", async () => {
+  it("Accept, Edit and Revert post the right body for the line, and the trace is fetched again", async () => {
     const step1 = await open();
     const record = () => within(step1).getByRole("group", { name: "Company value Record 1" });
     const total = () => within(step1).getByRole("group", { name: "Company value Activity total" });
-    expect(record().textContent).toContain("Suggested: 640000 therm");
+    expect(record().textContent).toMatch(/^Suggested/);
+    // The cell itself shows what the workbook says, once.
+    expect(record().closest("td")!.textContent).toContain("640,000");
+    expect(record().closest("td")!.textContent!.match(/640,?000/g)).toHaveLength(1);
     // On a line of its own under the value, not run into it.
     for (const group of [record(), total()]) expect(group.parentElement?.tagName).toBe("DIV");
     vi.mocked(api).mockClear();
@@ -1002,12 +1009,8 @@ describe("company workbook column on the stationary panel (placeholder controls)
     fireEvent.click(within(record()).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "edit", value: 630000, unit: "therm" } }));
 
-    fireEvent.click(within(record()).getByRole("button", { name: "Reject" }));
-    const rejectButton = () => within(record()).getByRole("button", { name: "Reject value" }) as HTMLButtonElement;
-    expect(rejectButton().disabled).toBe(true);
-    fireEvent.change(within(record()).getByLabelText("Reason: Record 1"), { target: { value: "Wrong row" } });
-    fireEvent.click(rejectButton());
-    await waitFor(() => expect(api).toHaveBeenCalledWith(decidePath("activity.record.1"), { method: "POST", body: { line_key: STATIONARY, action: "reject", reason: "Wrong row" } }));
+    // Claire, 28 Dec: no Reject on this panel.
+    expect(within(step1).queryByRole("button", { name: /Reject/ })).toBeNull();
 
     // The accepted total has no Accept, and can be reverted.
     expect(within(total()).queryByRole("button", { name: "Accept" })).toBeNull();
@@ -1029,14 +1032,14 @@ describe("company workbook column on the stationary panel (placeholder controls)
   it("says where the line's company figures came from, in plain words", async () => {
     expect((await open(values, true, "workbook")).textContent).toContain("From the workbook");
     cleanup();
-    expect((await open(values, true, "typed")).textContent).toContain("Typed in Setup");
+    expect((await open(values, true, "typed")).textContent).toContain("Typed on Verification");
     cleanup();
-    expect((await open(values, true, null)).textContent).not.toMatch(/From the workbook|Typed in Setup/);
+    expect((await open(values, true, null)).textContent).not.toMatch(/From the workbook|Typed on Verification/);
   });
 
   it("a read-only user sees the status but no Accept, Edit, Reject, Revert or workbook field", async () => {
     const step1 = await open(values, false);
-    expect(within(step1).getByText(/Suggested: 640000 therm/)).toBeTruthy();
+    expect(within(step1).getAllByText(/^Suggested$/).length).toBeGreaterThan(0);
     for (const name of ["Accept", "Edit", "Reject", "Revert"]) expect(within(step1).queryByRole("button", { name })).toBeNull();
     expect(within(step1).queryByLabelText("Company workbook")).toBeNull();
     expect(within(step1).queryByRole("button", { name: "Read workbook" })).toBeNull();
@@ -1056,5 +1059,28 @@ describe("PRO-79: a calculation line someone else accepted", () => {
     const { post, foot } = await openFoot({ stale: true, signatures: [theirs(true)] } as { stale: boolean }, () => Promise.resolve(SIGNED));
     fireEvent.click(within(foot()).getByRole("button", { name: /^Accept / }));
     await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["sign"]));
+  });
+});
+
+describe("PRO-163: a click anywhere on a calculation line's row opens it", () => {
+  it("opens and closes from the fuel cell and a figure, not from the end of a text selection", async () => {
+    renderScreen();
+    await panel("Scope 1 › Stationary combustion");
+    const open = () => lineButton().getAttribute("aria-expanded");
+    const row = lineButton().closest("tr")!;
+    const before = open();
+    fireEvent.click(row.cells[0]); // the fuel
+    expect(open()).not.toBe(before);
+    fireEvent.click(row.cells[2]); // a figure
+    expect(open()).toBe(before);
+    const range = document.createRange();
+    range.selectNodeContents(row.cells[0]);
+    window.getSelection()!.removeAllRanges(); // jsdom keeps one range
+    window.getSelection()!.addRange(range);
+    fireEvent.click(row.cells[0]);
+    expect(open()).toBe(before);
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(lineButton()); // its own button still opens it once, not twice
+    expect(open()).not.toBe(before);
   });
 });

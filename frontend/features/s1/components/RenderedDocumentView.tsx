@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import type { PageMark, ValueReviewState } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
 import { scrollBehavior } from "../utils/motion";
+import { findInLine, lineParts } from "../utils/sourceAnchor";
 
 /**
  * A Word or email file in its original layout (B-9, `GET /documents/{id}/rendered`).
@@ -158,7 +159,14 @@ export function outlineMarks(
     const block = doc.querySelector(`[data-b="${entry.block}"]`);
     if (!block) continue;
     const ids = lineMarks.map((m) => m.id);
-    const made = wrapRange(block, entry.start, entry.end, () => {
+    // The exact words of the selected value (or the line's only one), found as the lines view finds them.
+    const wanted = lineMarks.find((m) => isSelected([m.id])) ?? (lineMarks.length === 1 ? lineMarks[0] : null);
+    const part = wanted?.anchor?.kind === "line" ? wanted.anchor.part : undefined;
+    const printed = (block.textContent ?? "").slice(entry.start, entry.end);
+    // A part the layout does not split off (a table row's cells run together) is the whole line.
+    const words = wanted && (part === undefined || lineParts(printed).has(part)) ? findInLine(printed, wanted.rawText, part) : null;
+    const [from, to] = words ? [entry.start + words[0], entry.start + words[1]] : [entry.start, entry.end];
+    const made = wrapRange(block, from, to, () => {
       const mark = doc.createElement("mark");
       mark.dataset.ids = ids.join(" ");
       if (isReferenceMark(lineMarks)) mark.dataset.kind = "reference";

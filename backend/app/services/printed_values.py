@@ -60,6 +60,20 @@ def number_of(raw: Any) -> Decimal | None:
         return None
 
 
+_SPACE_GROUPED = re.compile(r"-?\d{1,3}(?:[ \u00a0\u202f\u2009'\u2019]\d{3})+(?:\.\d+)?")
+
+
+def figure_of(raw: Any) -> Decimal | None:
+    """``number_of``, and a figure a document groups in threes by spaces or apostrophes ("27 905"), which the read of
+    Sustentra's AI keeps as printed."""
+
+    text = str(raw if raw is not None and not isinstance(raw, bool) else "").strip()
+    if _SPACE_GROUPED.fullmatch(text):
+        text = re.sub(r"[^\d.-]", "", text)
+        return number_of(text)
+    return number_of(raw)
+
+
 def word_of(raw: Any) -> str:
     """The unit as printed; the usual spelling where the read kept its own name for it ("therm", "ccf")."""
 
@@ -82,11 +96,11 @@ def _grouped(raw: Any, number: Decimal) -> str:
     """As printed, with the thousands commas a person types where the document has none. Its decimals are kept."""
 
     text = str(raw).strip()
-    return text if "," in text else f"{number:,f}"
+    return text if "," in text and number_of(text) is not None else f"{number:,f}"
 
 
 def _quantity(item: dict[str, Any], unit_text: Any) -> Printed | None:
-    stored, unit, number = item.get("normalized_value"), item.get("unit"), number_of(item.get("raw_value"))
+    stored, unit, number = item.get("normalized_value"), item.get("unit"), figure_of(item.get("raw_value"))
     if CONVERTED not in (item.get("validation_flags") or []) or number is None or not isinstance(stored, (int, float)) \
             or not unit or not str(unit_text or "").strip():
         return None
@@ -231,3 +245,13 @@ def total(figures: Sequence[Figure], value: Any, unit: Any) -> Printed | None:
     if printed == unit or abs(worked - value) > 2 * ROUNDED * len(figures) + 1e-9 * abs(value):
         return None
     return Printed(float(value), str(unit), plain(number), word)
+
+
+def shown_as(found: Iterable[Printed], value: Any, unit: Any) -> Printed | None:
+    """The one of ``found`` the document prints for this stored figure (a number, or one typed as text), else None."""
+
+    try:
+        number = float(str(value).replace(",", "")) if not isinstance(value, bool) and value is not None else None
+    except ValueError:
+        return None
+    return next((p for p in found if number is not None and p.unit == unit and same(p.value, number)), None)

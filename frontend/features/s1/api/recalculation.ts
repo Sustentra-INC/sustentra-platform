@@ -79,6 +79,9 @@ export interface RecalcCategory {
     residual_mix?: boolean;
     total_mwh?: number;
     coverage?: number;
+    /** CO₂e that a calculation line's own GWP set or typed GWP adds over the engagement's set; `category_line` is the
+     *  index in `lines`; no `gwp_set` on a typed GWP. */
+    line_gwp?: { line_key: string; gas: string; gwp: number; co2e_t: number; gwp_set?: string; category_line?: number }[];
     [key: string]: unknown;
   };
   gwp_set: string;
@@ -399,6 +402,8 @@ export interface CalculationLine {
   difference_pct_of_base: number | null;
   /** The line's category still has open needs_input or awaiting_review items. */
   inputs_incomplete: boolean;
+  /** A stationary line a reviewer moved to another GWP set than Methodology review's: absent on every other line. */
+  gwp_set?: { id: string; scope_default: string | null; chosen_by: "reviewer" };
   /** Present while a Methodology choice this line's CO2e depends on awaits Accept: the figures are empty. */
   excluded_from_boundary?: boolean;
   share_unmapped?: boolean;
@@ -497,6 +502,7 @@ export type UncountedReason =
   | "facility_not_in_setup"
   | "identifier_on_several_facilities"
   | "facility_ambiguous"
+  | "facility_lines_disagree"
   | "facility_suggested_not_confirmed"
   | "row_names_other_facility"
   | "no_calculation_line";
@@ -514,8 +520,9 @@ export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
   no_vehicle_group: "not on a calculation line yet",
   fuel_shared_by_vehicle_groups: "not on a calculation line yet",
   facility_not_in_setup: "facility not in Methodology review",
-  identifier_on_several_facilities: "the account or meter number is listed on more than one listed facility",
+  identifier_on_several_facilities: "the account or meter number is on more than one listed facility",
   facility_ambiguous: "more than one listed facility matches the name or address",
+  facility_lines_disagree: "more than one listed facility matches the name or address",
   facility_suggested_not_confirmed: "Sustentra's AI suggested a facility and nobody has confirmed it",
   row_names_other_facility: "the whole document was placed on one facility, but the row names another",
   no_calculation_line: "no calculation line for it yet",
@@ -528,12 +535,13 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
   const hints: Record<UncountedReason, string> = {
     not_on_a_line: `Place ${it} in Supporting documents.`,
     awaiting_reread: "Re-read in Supporting documents.",
-    no_calculation_line: "Answer the fuel or energy type question in Supporting documents.",
+    no_calculation_line: `Open ${it} from Supporting documents, correct ${one ? "its" : "their"} fuel, energy or refrigerant type, and accept ${it}.`,
     no_vehicle_group: `Place ${it} in Supporting documents.`,
     fuel_shared_by_vehicle_groups: `Place ${it} in Supporting documents.`,
     facility_not_in_setup: `Add ${it} in Methodology review.`,
     identifier_on_several_facilities: `Choose the facility in Supporting documents (${one ? "its" : "their"} account or meter number is on more than one facility in Methodology review).`,
     facility_ambiguous: "Choose the facility in Supporting documents.",
+    facility_lines_disagree: "Choose the facility in Supporting documents.",
     facility_suggested_not_confirmed: "Confirm the suggested facility in Supporting documents.",
     row_names_other_facility: `Remove the document's facility choice, or move ${it} to the facility ${one ? "its row names" : "their rows name"}, in Supporting documents.`,
   };
@@ -917,6 +925,15 @@ export function gwpSetName(result: Pick<Recalculation, "gwp_set">): string | nul
 
 export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): string {
   return result.gwp_label ?? result.gwp_set ?? "not set";
+}
+
+/** "Natural gas · Kent Cannery": the fuel and the facility of a line. */
+export const lineName = (line: Pick<CalculationLine, "level2" | "label">): string => `${line.level2} · ${line.label}`;
+
+/** The GWP set the totals are worked on, and each line that is worked on a set of its own. */
+export function gwpBasis(result: Pick<Recalculation, "gwp_set" | "gwp_label" | "calculation_lines">): string {
+  const own = (result.calculation_lines ?? []).filter((line) => line.gwp_set && line.results && line.gwp_set.id !== line.gwp_set.scope_default);
+  return [gwpLabel(result), ...own.map((line) => `IPCC ${line.gwp_set?.id} · ${lineName(line)}`)].join("; ");
 }
 
 export interface Rollup {
@@ -1413,7 +1430,7 @@ export function recalculationMateriality(result: Recalculation): MaterialityFigu
     uncorrected,
     note:
       `Misstatement is the difference between reported and recalculated Scope 1 and Scope 2 (location-based) ` +
-      `totals, from ${documentsBasis(result)}, GWP set ${gwpLabel(result)}. ` +
+      `totals, from ${documentsBasis(result)}, GWP set ${gwpBasis(result)}. ` +
       (open
         ? `${open} item(s) still need an input or a review, so the conclusion stays provisional.`
         : allReported

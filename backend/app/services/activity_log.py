@@ -34,7 +34,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.services import audit_query
+from backend.app.services import audit_query, ef_source, line_gwp
 from backend.app.services import methodology_review as methodology_rules
 from backend.app.services import workpaper_item_service
 
@@ -90,6 +90,7 @@ EVENT_LABELS: dict[str, str] = {
     # methodology and calculation lines
     "methodology_decision": "Methodology decision",
     "methodology_box_accepted": "Methodology box accepted",  # PR 2 of 4: every pending field of a box, one event
+    "methodology_box_accept_undone": "Methodology box Accept undone",  # PRO-159
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
     "line_suggestion": "Calculation line suggestions",  # PRO-97
@@ -170,6 +171,7 @@ NOT_ENGAGEMENT_EVENTS = frozenset({
 })
 
 BOX_ACCEPTED = "methodology_box_accepted"  # PR 2 of 4: one event for every field a whole-box Accept accepted
+BOX_UNDONE = "methodology_box_accept_undone"  # and one for its undo (PRO-159)
 
 # --- what a target is --------------------------------------------------------------------------------
 # target_type -> the metadata key that holds its id. The same table builds the target of an item and the SQL of
@@ -297,7 +299,7 @@ def _target_sql(filters: Filters, params: dict[str, Any]) -> str | None:
         if wanted is not None:
             params["tid"] = wanted
         none = " AND ".join(f"a.metadata ->> '{key}' IS NULL" for key in TARGET_KEYS.values())
-        none += f" AND a.event_type <> '{BOX_ACCEPTED}'"  # a whole-box Accept names its fields: not an engagement event
+        none += f" AND a.event_type NOT IN ('{BOX_ACCEPTED}', '{BOX_UNDONE}')"  # they name their fields: not engagement events
         return f"({none} AND NOT {comment}" + (" AND a.engagement_id::text = :tid)" if wanted is not None else ")")
     params["tt"] = kind
     about = f"({comment} AND a.metadata ->> 'target_type' = :tt"
@@ -311,9 +313,9 @@ def _target_sql(filters: Filters, params: dict[str, Any]) -> str | None:
     if kind == "methodology_field":
         # a whole-box Accept (one event naming every field it accepted in ``field_ids``) is about each of those fields
         if wanted is None:
-            return f"({own} IS NOT NULL OR a.event_type = '{BOX_ACCEPTED}' OR {about}))"
+            return f"({own} IS NOT NULL OR a.event_type IN ('{BOX_ACCEPTED}', '{BOX_UNDONE}') OR {about}))"
         params["tid"] = wanted
-        return (f"({own} = :tid OR (a.event_type = '{BOX_ACCEPTED}' AND CAST(a.metadata AS jsonb) -> 'field_ids' "
+        return (f"({own} = :tid OR (a.event_type IN ('{BOX_ACCEPTED}', '{BOX_UNDONE}') AND CAST(a.metadata AS jsonb) -> 'field_ids' "
                 f"@> to_jsonb(CAST(:tid AS text))) OR {about} AND a.metadata ->> 'target_key' = :tid))")
     if kind in _ONLY_FOR:
         own = f"(CASE WHEN a.event_type LIKE '{_ONLY_FOR[kind]}' THEN a.metadata ->> '{key}' END)"
@@ -650,14 +652,35 @@ def _count(n: Any, noun: str) -> str:
     return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
-def _keys(meta: Mapping[str, Any]) -> str:
+# The settings keys of the facility list, which is edited on Methodology review and not in Setup.
+_FACILITY_KEYS = frozenset({"facilities", "facilityDraft", "facilityList"})
+_THE_FACILITIES = "the facilities in Methodology review"
+
+
+def _changed_names(meta: Mapping[str, Any]) -> list[str]:
     # The settings keys that changed, then the other fields that changed (``settings`` itself is not a name).
     changed = meta.get("changedKeys")
     fields = meta.get("fields")
     raw = [*(changed if isinstance(changed, list) else []),
            *(f for f in (fields if isinstance(fields, list) else []) if f != "settings" or not changed)]
-    names = [humanize(k) for k in dict.fromkeys(raw) if isinstance(k, str)]
+    return [k for k in dict.fromkeys(raw) if isinstance(k, str)]
+
+
+def _keys(meta: Mapping[str, Any], *, without: frozenset[str] = frozenset()) -> str:
+    names = [humanize(k) for k in _changed_names(meta) if k not in without]
     return ", ".join(names[:8]) + (" and more" if len(names) > 8 else "")
+
+
+def _picked(meta: Mapping[str, Any]) -> str | None:
+    """The emission factor source or GWP set picked for a line, by name. None for another choice, for a line put back on
+    Methodology review's, and for an event written before the option was kept with it."""
+
+    option, choice = meta.get("option"), meta.get("id")
+    if choice == line_gwp.CHOICE_ID:
+        return line_gwp.label_of(option) if option in line_gwp.OPTIONS else None
+    if choice == ef_source.CHOICE_ID:
+        return ef_source.label_of(option) if option in ef_source.LINE_SOURCE_IDS else None
+    return None
 
 
 def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, automatic: bool) -> str:
@@ -670,10 +693,16 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "engagement_created":
             return f"{a} created the engagement {ctx.engagement_name}"
         case "engagement_updated":
-            keys = _keys(meta)
+            keys = _keys(meta, without=_FACILITY_KEYS)
+            facilities = not _FACILITY_KEYS.isdisjoint(_changed_names(meta))
             saves = meta.get("_saves")
-            if isinstance(saves, int) and saves > 1:
-                return f"{a} changed Setup ({saves} saves)" + (f": {keys}" if keys else "")
+            count = f" ({saves} saves)" if isinstance(saves, int) and saves > 1 else ""
+            if facilities and not keys:
+                return f"{a} changed {_THE_FACILITIES}{count}"
+            if facilities:
+                return f"{a} changed Setup{count}: {keys}, and {_THE_FACILITIES}"
+            if count:
+                return f"{a} changed Setup{count}" + (f": {keys}" if keys else "")
             return f"{a} changed Setup: {keys}" if keys else f"{a} updated the engagement"
         case "engagement_archived":
             return f"{a} archived the engagement"
@@ -722,9 +751,10 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} accepted {_count(meta.get('count'), 'value')} on {doc()}"
         case "methodology_decision":
             return f"{a} {_VERBS.get(str(meta.get('action')), 'changed')} {_field(meta)} in Methodology"
-        case "methodology_box_accepted":
+        case "methodology_box_accepted" | "methodology_box_accept_undone":
             box = methodology_rules.BOX_LABELS.get(str(meta.get("box"))) or _legacy_box_label(meta.get("box")) or sentence_case(humanize(meta.get("box"))) or "a section"
-            return f"{a} accepted {_count(meta.get('count'), 'item')} in {box} in Methodology"
+            did = "accepted" if event == "methodology_box_accepted" else "undid the Accept of"
+            return f"{a} {did} {_count(meta.get('count'), 'item')} in {box} in Methodology"
         case "methodology_prefill":
             outcome = meta.get("outcome")
             if outcome not in (None, "ok"):
@@ -742,7 +772,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} accepted the facility shares"
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
-            return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"
+            line = _line(ctx, meta.get("line_key"))
+            picked = _picked(meta) if meta.get("action") == "choose" else None
+            return f"{a} {verb} {line}" + (f": {picked}" if picked else "")
         case "company_workbook_located":
             return f"{a} asked {AI} to find the company's values in its workbook"
         case "company_value_decision":

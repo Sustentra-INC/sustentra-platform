@@ -49,7 +49,7 @@ Keep `challenge_id` in memory for step 2. `expires_in` is seconds.
 Step 2: exchange the code for a session.
 
 - Who: anyone holding a `challenge_id`.
-- Body: `{ "challenge_id": "<uuid>", "code": "123456" }` (`code` is 1-16 characters, trimmed).
+- Body: `{ "challenge_id": "<uuid>", "code": "123456", "keep_signed_in": true }` (`code` is 1-16 characters, trimmed). The session cookie always carries `Max-Age` of 7 days, so it outlives the browser; the server ends the session after 8 hours idle or 7 days. `keep_signed_in` is no longer an option: a value sent by an older page is accepted and ignored.
 - Response `200`, plus a `Set-Cookie: __Host-session=...` header:
 
 ```json

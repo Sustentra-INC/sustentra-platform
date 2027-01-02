@@ -124,7 +124,7 @@ export function placeRecord(rec: RecordFacts, facilities: FacilityOption[], comp
   const own = isCompany(name, company); // the company is no site's name
   const given = normText(address) ? (["address", address] as const) : !own && normText(name) ? (["facility name", name] as const) : null;
   if (!given) return { ...none, facility: byNumber.facility, how: byNumber.reason };
-  return { ...none, note: `${byNumber.what} is listed on ${byNumber.facility.name}, but this bill's ${given[0]} (${squash(given[1])}) is not in Setup. Choose the facility.` };
+  return { ...none, note: `${byNumber.what} is listed on ${byNumber.facility.name}, but this bill's ${given[0]} (${squash(given[1])}) is not in Methodology review. Choose the facility.` };
 }
 
 /** The record facts of a document's facts: its records, or the document-level fields standing for one record. */
@@ -243,12 +243,15 @@ export function applyDocumentView(
   facts: Map<string, DocumentFacts>,
   decisions: Record<string, DocumentDecision>,
   facilities: FacilityOption[],
-  company?: string | null
+  company?: string | null,
+  /** The facilities Methodology review shows: a reviewer's choice may be one still waiting for its Accept. Nothing is
+   *  matched against them. */
+  offered: FacilityOption[] = []
 ): EvidenceItem[] {
   return items.map((item) => {
     const fact = facts.get(item.documentId);
     const decision = decisions[item.documentId];
-    const chosen = decision?.facilityId ? facilities.find((f) => f.facilityId === decision.facilityId) : undefined;
+    const chosen = decision?.facilityId ? [...facilities, ...offered].find((f) => f.facilityId === decision.facilityId) : undefined;
     const matched = chosen ? [] : matchedFacilities(fact, facilities, company);
     const next: EvidenceItem = { ...item };
     // Claude's facility suggestion stays only while it awaits a decision: the bill is unplaced, nothing in it asks for

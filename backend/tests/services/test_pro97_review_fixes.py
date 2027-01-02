@@ -254,10 +254,16 @@ def test_contractual_and_setup_vehicle_group_lines_hold_one_place_only() -> None
 
 
 # --- the sign-off ----------------------------------------------------------------------------------------------------
+class _Rows(list[Any]):
+    """No stored rows (the company column has no events), and the one row of the counted parts."""
+
+    def one(self) -> dict[str, str]:
+        return {name: "0" for name in ("methodology", "values", "lines", "documents")}
+
+
 class _Db:
     async def execute(self, *_: Any) -> Any:
-        row = {name: "0" for name in ("methodology", "values", "lines", "documents")}
-        return SimpleNamespace(mappings=lambda: SimpleNamespace(one=lambda: row))
+        return SimpleNamespace(mappings=_Rows)
 
 
 def test_only_the_lines_of_the_plan_move_a_signed_figure() -> None:

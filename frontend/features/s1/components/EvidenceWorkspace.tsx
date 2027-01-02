@@ -1,8 +1,8 @@
 "use client";
 
-import { ChevronRight, Send, StickyNote, Upload, UserPlus } from "lucide-react";
-import { IconActivity, IconBuilding, IconCheckCircle, IconCopy, IconDocument, IconLayoutSplit, IconNote, IconSend, IconTag, IconTrash } from "./icons";
-import { Fragment, useMemo, useState } from "react";
+import { ChevronRight, Send, StickyNote, Upload } from "lucide-react";
+import { IconActivity, IconCopy, IconDocument, IconNote, IconSend, IconTrash } from "./icons";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 
 import { createAuditIntent, type AuditIntentAction, type SessionAuditEntry } from "../utils/auditIntent";
 import type {
@@ -10,12 +10,12 @@ import type {
   ContainerState,
   EngagementConfig,
   EvidenceItem,
+  FacilityOption,
   NoteEntry,
   RequestType,
 } from "../types";
 import type { QualityCheck } from "../api/recalculation";
 import { qualityIssueLines } from "./QualityChecksPanel";
-import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -25,7 +25,7 @@ import type { EvidenceTab } from "../api/evidenceTree";
 import { formatPeriod } from "../utils/formatPeriod";
 import { UPLOAD_PICKER_ACCEPT } from "../constants/uploads";
 import { pickFromDrop, pickFromFileList, type UploadPick } from "../utils/uploadSources";
-import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
+import { andThen, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
 import type { ArrivalsResponse } from "../api/arrivals";
 import { waitingFromRequest, type RequestRows, type TreeDocRow } from "../api/evidenceTree";
@@ -94,12 +94,14 @@ export interface WorkspaceProblem {
 }
 
 interface EvidenceWorkspaceProps {
+  /** The page opens with this count's filter on (the Dashboard's Blocking intake). */
+  initialHeaderFilter?: "blocked" | null;
+  onInitialFilterUsed?: () => void;
   engagement: EngagementConfig;
   evidence: EvidenceItem[];
   asks: Ask[];
   /** Either may answer after the server has: the window waits, and says so if the change fails. */
   onSaveAsk: (draft: AskDraft) => MaybePromise<unknown>;
-  onResolveAsk?: (askId: string) => MaybePromise<void>;
   /** The server records who raised a request: the Add to requests window does not ask. */
   serverRecordsActor?: boolean;
   /** Lifts manual edits (set type/facility, note, withdraw, mark relationship)
@@ -133,7 +135,7 @@ interface EvidenceWorkspaceProps {
   /** The calculation-line tree. The app always gives it; without it a plain table lists the documents. */
   tree?: Pick<
     EvidenceTreeProps,
-    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onSetDocumentFolder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
+    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onFacilityList" | "onDocumentOrder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
   >;
 }
 
@@ -145,7 +147,6 @@ export function EvidenceWorkspace({
   evidence,
   asks,
   onSaveAsk,
-  onResolveAsk,
   serverRecordsActor = false,
   onEvidenceChange,
   onOpenExtraction,
@@ -166,12 +167,19 @@ export function EvidenceWorkspace({
   onDismissArrivals,
   refreshKey = "",
   tree,
+  initialHeaderFilter = null,
+  onInitialFilterUsed,
 }: EvidenceWorkspaceProps) {
   // Evidence data lives in app state (via onEvidenceChange); filters/menus below
   // are local, ephemeral UI. So manual edits survive navigation.
   const items = evidence;
   const [facilityFilter, setFacilityFilter] = useState<FacilityFilter>(null);
-  const [headerFilter, setHeaderFilter] = useState<HeaderFilter>(null);
+  const [headerFilter, setHeaderFilter] = useState<HeaderFilter>(initialHeaderFilter);
+  // The Dashboard's filter applies once: coming back later shows the page unfiltered.
+  useEffect(() => {
+    if (initialHeaderFilter) onInitialFilterUsed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [ownTab, setOwnTab] = useState<EvidenceTab>("supporting");
   const blockTab = tree?.tab ?? ownTab;
   const setBlockTab = tree?.onTabChange ?? setOwnTab;
@@ -197,17 +205,25 @@ export function EvidenceWorkspace({
   const [dragging, setDragging] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
-  const [editing, setEditing] = useState<{ id: string; field: "type" | "facility" } | null>(null);
   const [noteFor, setNoteFor] = useState<string | null>(null);
-  // "Mark duplicate of…" / "Mark supersedes…": the document being related, and to which file.
-  const [relateFor, setRelateFor] = useState<{ documentId: string; kind: "duplicate" | "supersedes" } | null>(null);
+  // "Mark duplicate of…": the document being related, and to which file.
+  const [relateFor, setRelateFor] = useState<string | null>(null);
   const [relateTarget, setRelateTarget] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
+  // The facilities Methodology review shows, once the tree has read them: its accepted list, or the one waiting.
+  const [offered, setOffered] = useState<FacilityOption[] | null>(null);
+  const facilityChoices = (offered ?? engagement.facilities).filter((f) => f.name.trim());
+  const tellOffered = tree?.onFacilityList;
+  const onFacilityList = useCallback(
+    (list: FacilityOption[]) => {
+      setOffered(list);
+      tellOffered?.(list);
+    },
+    [tellOffered]
+  );
   const [modalDoc, setModalDoc] = useState<EvidenceItem | null>(null);
   // The document whose Withdraw is waiting for the reviewer's yes (the app's own window, not the browser's).
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
-  // A change to a request that did not go through (resolving the request a file answers).
-  const [actionProblem, setActionProblem] = useState<string | null>(null);
   const modalDocOpen = useStillOpen(modalDoc);
   const { show: flash, toast } = useToast();
 
@@ -285,6 +301,12 @@ export function EvidenceWorkspace({
   }, [items, facilityFilter, headerFilter, replaced]);
 
   const groups = useMemo(() => groupByType(filtered), [filtered]);
+  // The table view's own order, for the panel's previous and next document (the tree reports its own).
+  const onDocumentOrder = tree?.onDocumentOrder;
+  const tableOrder = showTree ? null : JSON.stringify(groups.flatMap((g) => g.items.map((i) => ({ documentId: i.documentId }))));
+  useEffect(() => {
+    if (tableOrder !== null) onDocumentOrder?.(JSON.parse(tableOrder));
+  }, [tableOrder, onDocumentOrder]);
   // The documents the page's counts and the facility states pick out: the tree then shows only those.
   const only = useMemo(() => {
     if (!headerFilter && !stateFilter) return null;
@@ -317,13 +339,12 @@ export function EvidenceWorkspace({
           : i
       )
     );
-    setEditing(null);
     record("set_type", documentId, prev, nextType);
     flash(prev === nextType ? `Type confirmed: ${nextType}` : `Type set to ${nextType}`);
   }
 
   function setFacility(documentId: string, facilityId: string) {
-    const facility = engagement.facilities.find((f) => f.facilityId === facilityId);
+    const facility = facilityChoices.find((f) => f.facilityId === facilityId);
     if (!facility) return;
     onEvidenceChange((cur) =>
       cur.map((i) =>
@@ -332,7 +353,6 @@ export function EvidenceWorkspace({
           : i
       )
     );
-    setEditing(null);
     record("set_facility", documentId, null, facility.name);
     flash(`Facility set to ${facility.name}`);
   }
@@ -358,43 +378,26 @@ export function EvidenceWorkspace({
     flash("Note added");
   }
 
-  function markRelationship(documentId: string, kind: "duplicate" | "supersedes") {
-    setRelateFor({ documentId, kind });
+  function markRelationship(documentId: string) {
+    setRelateFor(documentId);
     setRelateTarget("");
   }
 
   function saveRelationship() {
     if (!relateFor) return;
-    const { documentId, kind } = relateFor;
+    const documentId = relateFor;
     const target = items.find((i) => i.documentId === relateTarget);
     if (!target) return;
     setRelateFor(null);
     onEvidenceChange((cur) =>
       cur.map((i) =>
         i.documentId === documentId
-          ? { ...i, relationships: [...i.relationships, { kind, otherDocumentId: target.documentId }] }
+          ? { ...i, relationships: [...i.relationships, { kind: "duplicate", otherDocumentId: target.documentId }] }
           : i
       )
     );
-    record(kind === "duplicate" ? "mark_duplicate" : "mark_supersedes", documentId, null, target.filename);
-    flash(`Marked ${kind === "duplicate" ? "duplicate of" : "supersedes"} ${target.filename}`);
-  }
-
-  function answersRequest(documentId: string) {
-    const ask = latestAsk(asks, documentId);
-    if (!ask || ask.state !== "requested") {
-      flash("No open request on this file to resolve");
-      return;
-    }
-    setActionProblem(null);
-    settle(
-      () => onResolveAsk?.(ask.id),
-      () => {
-        record("answers_request", documentId, `request ${ask.requestNumber}`, "resolved");
-        flash("Status changed.");
-      },
-      (error) => setActionProblem(problemText(error))
-    );
+    record("mark_duplicate", documentId, null, target.filename);
+    flash(`Marked duplicate of ${target.filename}`);
   }
 
   function withdraw(documentId: string) {
@@ -443,14 +446,12 @@ export function EvidenceWorkspace({
       onCancel={() => setNoteFor(null)}
     />
   );
-  const relateEditor = (item: EvidenceItem, kind: "duplicate" | "supersedes") => (
+  const relateEditor = (item: EvidenceItem) => (
     <div className="s1-relate" role="group" aria-label={`Relate ${item.filename}`}>
       <label>
-        <span>
-          Mark {item.filename} as {kind === "duplicate" ? "a duplicate of" : "superseding"}
-        </span>
+        <span>Mark {item.filename} as a duplicate of</span>
         <Dropdown
-          ariaLabel={`Mark ${item.filename} as ${kind === "duplicate" ? "a duplicate of" : "superseding"}`}
+          ariaLabel={`Mark ${item.filename} as a duplicate of`}
           value={relateTarget}
           onChange={setRelateTarget}
           options={[
@@ -476,7 +477,11 @@ export function EvidenceWorkspace({
 
   /** What the removed By document type view had on a document's row, for the tree's row. */
   const docDetails: TreeDocDetails = {
-    meta: (documentId, rowId, { arrived, excluded }) => {
+    chosenFacility: (documentId) => {
+      const item = items.find((i) => i.documentId === documentId);
+      return item?.facilitySource === "reviewer" ? (item.facilityName ?? null) : null;
+    },
+    meta: (documentId, rowId, { arrived, excluded, placed }) => {
       const item = items.find((i) => i.documentId === documentId);
       if (!item) return null;
       return (
@@ -488,9 +493,10 @@ export function EvidenceWorkspace({
           writesEnabled={writesEnabled}
           typeOptions={typeOptions}
           qualityChecks={qualityChecks}
-          editing={editing?.id === documentId ? editing.field : null}
           arrived={arrived}
           excluded={excluded}
+          placed={placed}
+          facilityChoices={facilityChoices}
           onSetType={setType}
           onSetFacility={setFacility}
           onToggleHistory={() => (historyRows[documentId] === rowId ? toggleHistory(documentId) : openHistory(documentId, rowId))}
@@ -507,12 +513,8 @@ export function EvidenceWorkspace({
       };
       return documentEntries(item, {
         writesEnabled,
-        onSetType: () => setEditing({ id: documentId, field: "type" }),
-        onSetFacility: () => setEditing({ id: documentId, field: "facility" }),
         onAddNote: at(setNoteRow, () => startNote(documentId)),
-        onMarkDuplicate: at(setRelateRow, () => markRelationship(documentId, "duplicate")),
-        onMarkSupersedes: at(setRelateRow, () => markRelationship(documentId, "supersedes")),
-        onAnswersRequest: () => answersRequest(documentId),
+        onMarkDuplicate: at(setRelateRow, () => markRelationship(documentId)),
         onWithdraw: () => withdraw(documentId),
         onReinstate: () => reinstate(documentId),
         onHistory: () => openHistory(documentId, rowId),
@@ -522,13 +524,13 @@ export function EvidenceWorkspace({
       const item = items.find((i) => i.documentId === documentId);
       if (!item) return null;
       const note = noteFor === documentId && noteRow === rowId;
-      const relate = relateFor?.documentId === documentId && relateRow === rowId ? relateFor.kind : null;
+      const relate = relateFor === documentId && relateRow === rowId;
       const history = expandedIds.includes(documentId) && historyRows[documentId] === rowId;
       if (!note && !relate && !history) return null;
       return (
         <div className="s1-et-docpanel">
           {note ? noteEditor(item) : null}
-          {relate ? relateEditor(item, relate) : null}
+          {relate ? relateEditor(item) : null}
           {history ? historyOf(item) : null}
         </div>
       );
@@ -606,13 +608,6 @@ export function EvidenceWorkspace({
         </div>
       ) : null}
 
-      {actionProblem ? (
-        <div className="s1-system-banner" role="alert">
-          <strong>{NOT_SAVED_TITLE}</strong>
-          <span>{actionProblem}</span>
-        </div>
-      ) : null}
-
       {tree ? <EvidenceTabs tab={blockTab} onTabChange={setBlockTab} /> : null}
 
       {showEmpty ? (
@@ -634,6 +629,8 @@ export function EvidenceWorkspace({
           {tree && showTree ? (
             <EvidenceTree
               docDetails={docDetails}
+              onFacilityList={onFacilityList}
+              onDocumentOrder={tree.onDocumentOrder}
               only={only}
               onlyLabel={only ? describeFilter(stateFilter ? facilityFilter : null, headerFilter, engagement) : undefined}
               onShownDocuments={setTreeIds}
@@ -663,7 +660,6 @@ export function EvidenceWorkspace({
               onCreateFolder={tree.onCreateFolder}
               onRenameFolder={tree.onRenameFolder}
               onDeleteFolder={tree.onDeleteFolder}
-              onSetDocumentFolder={tree.onSetDocumentFolder}
               onError={tree.onError}
               facilityId={tree.facilityId}
               onFacilityChange={tree.onFacilityChange}
@@ -677,8 +673,6 @@ export function EvidenceWorkspace({
                 if (item) setModalDoc(item);
                 else flash("That document isn't in the list yet. Reload the page and try again.");
               }}
-              hasRequest={(documentId) => latestAsk(asks, documentId) !== null}
-              onOpenRequests={openRequests}
               onOpenMethodology={onOpenMethodology}
               writesEnabled={writesEnabled}
             />
@@ -772,23 +766,20 @@ export function EvidenceWorkspace({
                                   items={items}
                                   asks={asks}
                                   engagement={engagement}
+                                  facilityChoices={facilityChoices}
                                   writesEnabled={writesEnabled}
                                   typeOptions={typeOptions}
                                   qualityChecks={qualityChecks}
-                                  editing={editing?.id === item.documentId ? editing.field : null}
                                   menuOpen={openMenuId === item.documentId}
                                   onOpenExtraction={onOpenExtraction}
                                   onOpenRequests={openRequests}
-                                  onStartEdit={(field) => setEditing({ id: item.documentId, field })}
                                   onSetType={setType}
                                   onSetFacility={setFacility}
                                   onStartNote={() => startNote(item.documentId)}
                                   onMenu={(open) => setOpenMenuId(open ? item.documentId : null)}
                                   onToggleExpand={() => toggleHistory(item.documentId)}
                                   onAddToRequests={() => setModalDoc(item)}
-                                  onMarkDuplicate={() => markRelationship(item.documentId, "duplicate")}
-                                  onMarkSupersedes={() => markRelationship(item.documentId, "supersedes")}
-                                  onAnswersRequest={() => answersRequest(item.documentId)}
+                                  onMarkDuplicate={() => markRelationship(item.documentId)}
                                   onWithdraw={() => withdraw(item.documentId)}
                                   onReinstate={() => reinstate(item.documentId)}
                                 />
@@ -806,9 +797,9 @@ export function EvidenceWorkspace({
                                     </td>
                                   </tr>
                                 ) : null}
-                                {relateFor?.documentId === item.documentId ? (
+                                {relateFor === item.documentId ? (
                                   <tr className="s1-history-row">
-                                    <td colSpan={5}>{relateEditor(item, relateFor.kind)}
+                                    <td colSpan={5}>{relateEditor(item)}
                                     </td>
                                   </tr>
                                 ) : null}
@@ -979,14 +970,13 @@ function WorkspaceRow(props: {
   items: EvidenceItem[];
   asks: Ask[];
   engagement: EngagementConfig;
+  facilityChoices: FacilityOption[];
   writesEnabled: boolean;
   typeOptions: string[];
   qualityChecks?: QualityCheck[];
-  editing: "type" | "facility" | null;
   menuOpen: boolean;
   onOpenExtraction: (id: string) => void;
   onOpenRequests: () => void;
-  onStartEdit: (field: "type" | "facility") => void;
   onSetType: (id: string, type: string) => void;
   onSetFacility: (id: string, facilityId: string) => void;
   onStartNote: () => void;
@@ -994,13 +984,10 @@ function WorkspaceRow(props: {
   onToggleExpand: () => void;
   onAddToRequests: () => void;
   onMarkDuplicate: () => void;
-  onMarkSupersedes: () => void;
-  onAnswersRequest: () => void;
   onWithdraw: () => void;
   onReinstate: () => void;
 }) {
   const { item, items, asks, engagement } = props;
-  const assign = useAssignTask();
   const withdrawn = item.disposition === "withdrawn";
   const proc = processingDisplay(item);
   const isOutsidePeriod = periodOutsideYear(item, engagement);
@@ -1046,13 +1033,13 @@ function WorkspaceRow(props: {
 
       {/* Facility: the picker sits inline while it is not known */}
       <td>
-        {props.writesEnabled && (props.editing === "facility" || item.facilityState === "unresolved") ? (
+        {props.writesEnabled && item.facilityState === "unresolved" && props.facilityChoices.length ? (
           <Dropdown
             ariaLabel="Set facility"
             value={item.facilityId ?? ""}
             placeholder="Choose facility"
             onChange={(next) => props.onSetFacility(item.documentId, next)}
-            options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
+            options={props.facilityChoices.map((f) => ({ value: f.facilityId, label: f.name }))}
           />
         ) : (
           <FacilityCell item={item} />
@@ -1062,8 +1049,7 @@ function WorkspaceRow(props: {
       {/* Type: the picker sits inline while it is not confirmed */}
       <td>
         {props.writesEnabled &&
-        (props.editing === "type" ||
-          item.detectedType == null ||
+        (item.detectedType == null ||
           (!item.typeConfirmed && (item.typeReviewBand === "needs_review" || item.typeReviewBand === "cannot_determine"))) ? (
           <div className="s1-ws-setcell">
             <Dropdown
@@ -1124,27 +1110,10 @@ function WorkspaceRow(props: {
         )}
         <RowMenu
           item={item}
-          hasAsk={Boolean(ask)}
           isOpen={props.menuOpen}
           onOpenChange={props.onMenu}
-          onAssign={
-            assign
-              ? () =>
-                  assign({
-                    kind: "Document",
-                    label: item.filename,
-                    target: { kind: "document", item_id: item.documentId },
-                    title: `Review ${item.filename}`,
-                  })
-              : undefined
-          }
-          onOpenRequests={props.onOpenRequests}
-          onSetType={() => props.onStartEdit("type")}
-          onSetFacility={() => props.onStartEdit("facility")}
           onAddNote={props.onStartNote}
           onMarkDuplicate={props.onMarkDuplicate}
-          onMarkSupersedes={props.onMarkSupersedes}
-          onAnswersRequest={props.onAnswersRequest}
           onWithdraw={props.onWithdraw}
           onReinstate={props.onReinstate}
           onHistory={props.onToggleExpand}
@@ -1263,59 +1232,24 @@ function NoteEditor({
 
 function RowMenu({
   item,
-  hasAsk,
   isOpen,
   onOpenChange,
-  onAssign,
-  onOpenRequests,
-  onSetType,
-  onSetFacility,
   onAddNote,
   onMarkDuplicate,
-  onMarkSupersedes,
-  onAnswersRequest,
   onWithdraw,
   onReinstate,
   onHistory,
 }: {
   item: EvidenceItem;
-  hasAsk: boolean;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Absent where assigning is not available (the demo site). */
-  onAssign?: () => void;
-  onOpenRequests: () => void;
-  onSetType: () => void;
-  onSetFacility: () => void;
   onAddNote: () => void;
   onMarkDuplicate: () => void;
-  onMarkSupersedes: () => void;
-  onAnswersRequest: () => void;
   onWithdraw: () => void;
   onReinstate: () => void;
   onHistory: () => void;
 }) {
-  const first: ActionMenuEntry[] =
-    item.disposition === "withdrawn"
-      ? []
-      : [
-          ...(hasAsk ? [{ label: "View in requests", action: onOpenRequests, icon: <IconSend size={16} /> }] : []),
-          ...(onAssign ? [{ label: "Assign to…", action: onAssign, icon: <UserPlus size={16} /> }] : []),
-        ];
-  const own = documentEntries(item, {
-    writesEnabled: true,
-    onSetType,
-    onSetFacility,
-    onAddNote,
-    onMarkDuplicate,
-    onMarkSupersedes,
-    onAnswersRequest,
-    onWithdraw,
-    onReinstate,
-    onHistory,
-  });
-  const entries = [...first, ...own.map((entry, at) => (at === 0 && first.length ? { ...entry, separator: true } : entry))];
-
+  const entries = documentEntries(item, { writesEnabled: true, onAddNote, onMarkDuplicate, onWithdraw, onReinstate, onHistory });
   return <ActionMenu label={`Actions for ${item.filename}`} entries={entries} isOpen={isOpen} onOpenChange={onOpenChange} />;
 }
 
@@ -1324,12 +1258,8 @@ function documentEntries(
   item: EvidenceItem,
   on: {
     writesEnabled: boolean;
-    onSetType: () => void;
-    onSetFacility: () => void;
     onAddNote: () => void;
     onMarkDuplicate: () => void;
-    onMarkSupersedes: () => void;
-    onAnswersRequest: () => void;
     onWithdraw: () => void;
     onReinstate: () => void;
     onHistory: () => void;
@@ -1342,12 +1272,8 @@ function documentEntries(
         { label: "Reinstate document", action: on.onReinstate, disabled },
       ]
     : [
-        { label: "Set type", action: on.onSetType, icon: <IconTag size={16} />, disabled },
-        { label: "Set facility", action: on.onSetFacility, icon: <IconBuilding size={16} />, disabled },
         { label: "Add note", action: on.onAddNote, icon: <IconNote size={16} />, disabled },
         { label: "Mark duplicate of…", action: on.onMarkDuplicate, icon: <IconCopy size={16} />, separator: true, disabled },
-        { label: "Mark supersedes…", action: on.onMarkSupersedes, icon: <IconLayoutSplit size={16} />, disabled },
-        { label: "Answers request", action: on.onAnswersRequest, icon: <IconCheckCircle size={16} />, disabled },
         { label: "History", action: on.onHistory, icon: <IconActivity size={16} />, separator: true },
         { label: "Withdraw", action: on.onWithdraw, icon: <IconTrash size={16} />, danger: true, separator: true, disabled },
       ];
@@ -1363,9 +1289,10 @@ function DocumentMeta({
   writesEnabled,
   typeOptions,
   qualityChecks,
-  editing,
   arrived,
   excluded,
+  placed,
+  facilityChoices,
   onSetType,
   onSetFacility,
   onToggleHistory,
@@ -1378,11 +1305,13 @@ function DocumentMeta({
   writesEnabled: boolean;
   typeOptions: string[];
   qualityChecks?: QualityCheck[];
-  editing: "type" | "facility" | null;
   /** The row already offers the values that arrived from a request: no status beside it. */
   arrived: boolean;
   /** Under Excluded documents: the row says why, so no status or issues. */
   excluded: boolean;
+  /** The tree's row is already on a facility. */
+  placed?: boolean;
+  facilityChoices: FacilityOption[];
   onSetType: (id: string, type: string) => void;
   onSetFacility: (id: string, facilityId: string) => void;
   onToggleHistory: () => void;
@@ -1397,13 +1326,14 @@ function DocumentMeta({
   ];
   const ask = latestAsk(asks, item.documentId);
   const notes = item.notes ?? [];
-  const pickFacility = writesEnabled && (editing === "facility" || (!excluded && item.facilityState === "unresolved"));
+  // A choice that is only the reviewer's stays changeable until the server places the document.
+  const pickFacility =
+    writesEnabled && !excluded && !placed && (item.facilityState === "unresolved" || item.facilitySource === "reviewer") && facilityChoices.length > 0;
   const pickType =
     writesEnabled &&
-    (editing === "type" ||
-      (!excluded &&
-        (item.detectedType == null ||
-          (!item.typeConfirmed && (item.typeReviewBand === "needs_review" || item.typeReviewBand === "cannot_determine")))));
+    !excluded &&
+    (item.detectedType == null ||
+      (!item.typeConfirmed && (item.typeReviewBand === "needs_review" || item.typeReviewBand === "cannot_determine")));
   return (
     <>
       {pickType ? (
@@ -1431,9 +1361,9 @@ function DocumentMeta({
           value={item.facilityId ?? ""}
           placeholder="Choose facility"
           onChange={(next) => onSetFacility(item.documentId, next)}
-          options={engagement.facilities.filter((f) => f.name.trim()).map((f) => ({ value: f.facilityId, label: f.name }))}
+          options={facilityChoices.map((f) => ({ value: f.facilityId, label: f.name }))}
         />
-      ) : excluded || item.facilityState !== "resolved" ? (
+      ) : excluded || (!placed && item.facilityState !== "resolved") ? (
         <FacilityCell item={item} />
       ) : null}
       {excluded || arrived ? null : (
@@ -1596,7 +1526,7 @@ function fileExt(name: string): string {
 
 /** Blocked, and not being read again: a row that is being read says so, and its earlier failure
  *  is not shown or counted until the read ends. */
-function isBlocked(item: EvidenceItem): boolean {
+export function isBlocked(item: EvidenceItem): boolean {
   return item.processingState === "blocked" && !item.reading;
 }
 

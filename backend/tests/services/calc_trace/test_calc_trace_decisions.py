@@ -239,9 +239,9 @@ def test_the_company_side_difference_follows_the_decided_value() -> None:
     edit = event(GAS_KC, "input|activity.total|recomputed", "edited", 700000, "therm")
     trace = line_of(run(gas_store(), reported_activity=company, line_decisions=[edit]), GAS_KC)["trace"]
     assert trace["inputs"]["activity.total"]["difference"] == pytest.approx(50000)
-    assert trace["result"]["difference"] == pytest.approx(5000 * NG_T_PER_MMBTU, rel=1e-9)
-    assert block(trace, "results.total")["recomputed"]["result"]["difference"] == pytest.approx(
-        5000 * NG_T_PER_MMBTU, rel=1e-9)
+    # the company's activity is its own; the emissions of it on our factors are not, so there is no difference to them
+    assert trace["result"]["company"] is None and trace["result"]["difference"] is None
+    assert "company" not in block(trace, "results.total")
 
 
 def test_a_line_that_mixes_runs_takes_no_decision_on_a_number() -> None:

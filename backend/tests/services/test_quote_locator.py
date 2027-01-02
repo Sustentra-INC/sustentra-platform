@@ -68,12 +68,14 @@ def test_an_empty_quote_or_unreadable_file_is_not_located(pdf: Path, tmp_path: P
 
 def test_sources_on_document_reads_the_suggestion_and_each_list_entry() -> None:
     single = {"suggestion": {"quote": "We use operational control.", "document_id": "D1", "source_reference": {"page_number": 4}}}
-    assert ql.sources_on_document(single, "D1") == [{"entry": None, "quote": "We use operational control.", "page": 4}]
+    assert ql.sources_on_document(single, "D1") == [{"entry": None, "quote": "We use operational control.", "page": 4,
+                                               "reference": {"page_number": 4}}]
     assert ql.sources_on_document(single, "D2") == []
     listed = {"suggestion": {"quote": "", "document_id": "D1", "evidence": [
         {"label": "a", "quote": "first quote", "document_id": "D1", "source_reference": {"page_number": 2}},
         {"label": "b", "quote": "second quote", "document_id": "D2"},
         {"label": "c", "quote": "third quote", "document_id": "D1", "source_reference": "p. 3"}]}}
     assert ql.sources_on_document(listed, "D1") == [
-        {"entry": 0, "quote": "first quote", "page": 2}, {"entry": 2, "quote": "third quote", "page": None}]
+        {"entry": 0, "quote": "first quote", "page": 2, "reference": {"page_number": 2}},
+        {"entry": 2, "quote": "third quote", "page": None, "reference": {}}]
     assert ql.sources_on_document({"suggestion": None}, "D1") == []

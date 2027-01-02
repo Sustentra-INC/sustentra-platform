@@ -6,17 +6,19 @@ import type { PageMark, ReviewSpan, ReviewValue } from "../types/review";
 import type { EvidenceFormat } from "../types/evidence";
 import { anchorOf, columnIndex } from "../utils/sourceAnchor";
 import type { PrintedTotal, RecordFields, RecordLocation } from "./recordClient";
-import { HAS_UNIT, partLabel, type FormPair, type RecordForm } from "./recordForm";
+import { HAS_UNIT, partLabel, readDate, type FormPair, type RecordForm } from "./recordForm";
 
 /** A highlight of the record: `field` is the part it belongs to ("quantity", "other:<id>", "ref:<id>"). */
 export interface RecordMark extends PageMark {
   field: string;
   kind: "record" | "reference";
+  /** The mark is the total the table prints, not a value read. */
+  total?: true;
 }
 
 const FIELD_OF_OTHER: Record<string, string> = { heat_content: "heat_content", distance: "distance", vehicle_type: "vehicle_type", model_year: "model_year" };
 
-function placeOf(location: RecordLocation, text: string): Pick<PageMark, "span" | "anchor" | "rawText"> {
+export function placeOf(location: RecordLocation, text: string): Pick<PageMark, "span" | "anchor" | "rawText"> {
   if (location.kind === "page") {
     const { x, y, width, height } = location.region;
     return { span: { page: location.page, x, y, w: width, h: height }, anchor: null, rawText: null };
@@ -96,6 +98,32 @@ function totalPlace(total: PrintedTotal, format: string): TotalPlace | null {
 type TotalPlace = Pick<PageMark, "span" | "anchor" | "rawText"> & { field: PrintedTotal["field"]; text: string };
 const placeKey = (v: Pick<ReviewValue, "span" | "anchor">) => JSON.stringify(v.span ?? v.anchor ?? null);
 
+/** The places of a period's dates other than its first start and last end: none when a date cannot be read. */
+function innerDates(starts: ReviewValue[], ends: ReviewValue[]): Set<string> | undefined {
+  const outer = (read: ReviewValue[], sign: 1 | -1): string[] | null => {
+    const dated = read.filter((v) => !v.missing && (v.span || v.anchor)).map((v) => ({ v, iso: readDate(v.value) }));
+    if (dated.some((d) => !d.iso)) return null;
+    const best = dated.reduce<string>((found, d) => (!found || d.iso!.localeCompare(found) * sign < 0 ? d.iso! : found), "");
+    return dated.filter((d) => d.iso === best).map((d) => placeKey(d.v));
+  };
+  // A table of one date per row reads them all as starts (or all as ends): the period ends at the other extreme of those.
+  const either = (read: ReviewValue[], other: ReviewValue[]) => (read.some((v) => !v.missing && (v.span || v.anchor)) ? read : other);
+  const [first, last] = [outer(either(starts, ends), 1), outer(either(ends, starts), -1)];
+  if (!first || !last) return undefined;
+  const kept = new Set([...first, ...last]);
+  return new Set([...starts, ...ends].map(placeKey).filter((key) => !kept.has(key)));
+}
+
+/** The same, worked out once for each list of readings: it is wanted at every keystroke. */
+const innerIndexes = new WeakMap<ReviewValue[], Set<string> | undefined>();
+function innerDatesOf(readings: ReviewValue[]): Set<string> | undefined {
+  if (!innerIndexes.has(readings)) {
+    const { byField } = indexOf(readings);
+    innerIndexes.set(readings, innerDates(byField.get("service_period_start") ?? [], byField.get("service_period_end") ?? []));
+  }
+  return innerIndexes.get(readings);
+}
+
 /** Draws a record's highlights. It keeps what it drew: typing in one field redraws only that field's, and the list stays
  *  the same list while nothing on the document changes, however many rows the document has. */
 export function markDrawer(): (form: RecordForm, fields: RecordFields, readings: ReviewValue[], accepted: boolean, totals?: TotalPlace[]) => RecordMark[] {
@@ -144,14 +172,21 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
       if (printed) {
         const name = partLabel(field, form, fields);
         keep(`${field}|number`, [name, printed, reviewState], () => [
-          { field, kind: "record", reviewState, label: `${name}: ${printed.text}`, id: `${field}|number`, span: printed.span, anchor: printed.anchor, rawText: printed.rawText },
+          { field, kind: "record", total: true, reviewState, label: `${name}: ${printed.text}`, id: `${field}|number`, span: printed.span, anchor: printed.anchor, rawText: printed.rawText },
         ]);
       } else add(field, "number", text, p.numberLocation, numberFrom, "record");
       add(field, "unit", text, p.unitLocation, unitFrom, "record", printed ? new Set(numberFrom.flatMap((f) => byField.get(f) ?? []).map(placeKey)) : undefined);
     };
     if (fields.level2) add("fuel", "value", form.level2, form.level2Location, ["fuel_type"], "record");
-    if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record");
-    else add("period", "value", form.date, form.dateLocation, ["transaction_date"], "record");
+    // A marked printed total stands for every row of its table, so of their dates only the ends of the period are marked.
+    const totalled = (["quantity", "quantity_second"] as const).some((field) => {
+      const box = field === "quantity" ? form.quantity : form.second;
+      return Boolean(box && !box.numberLocation && totals.some((t) => t.field === field));
+    });
+    if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record",
+      totalled ? innerDatesOf(readings) : undefined);
+    // A bill or ticket with one printed date has no transaction date: its date was read as the period's (PRO-176).
+    else add("period", "value", form.date, form.dateLocation, [byField.has("transaction_date") ? "transaction_date" : "service_period_start"], "record");
     // The read's unit field is its first quantity's, whichever box holds that one.
     if (form.secondInMain) pair("quantity", form.quantity, ["alternate_quantity"], []);
     else pair("quantity", form.quantity, ["activity_quantity"], ["activity_unit"]);

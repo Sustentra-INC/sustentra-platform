@@ -1,8 +1,6 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignOffContext } from "../components/SignOff";
@@ -185,6 +183,23 @@ const expandAll = async () => {
 };
 
 describe("the Evidence tree", () => {
+  it("closes everything and opens it again with arrows pointing the way they fold", async () => {
+    render(<Harness />);
+    await expandAll();
+    const open = () => [...document.querySelectorAll("[aria-expanded]")].map((el) => el.getAttribute("aria-expanded"));
+    // React numbers the icon masks anew on each draw.
+    const rows = () => document.querySelector('[role="tabpanel"]')!.innerHTML.replace(/m_r_\w+_/g, "mask");
+    const before = [open(), rows()];
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.queryByText("Stationary combustion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect([open(), rows()]).toEqual(before);
+    // The top arrow starts at the top edge: "M8 8" points up, away from the middle; "M8 4" points down, into it.
+    const drawn = (name: string) => screen.getByRole("button", { name }).querySelector("path")!.getAttribute("d");
+    expect(drawn("Expand all")).toBe("M8 8l4-4 4 4M8 16l4 4 4-4");
+    expect(drawn("Collapse all")).toBe("M8 4l4 4 4-4M8 20l4-4 4 4");
+  });
+
   it("shows the three blocks, the scopes, document counts and % accepted", async () => {
     render(<Harness />);
     // two tabs; Supporting evidence is selected, with Block 2 above its scopes
@@ -202,7 +217,7 @@ describe("the Evidence tree", () => {
     expect(within(head).getByText("33% accepted")).toBeInTheDocument();
     expect(screen.getAllByText("1 document").length).toBeGreaterThan(0);
     expect(screen.getByText("Added by J. Park \u00b7 Nov 4")).toBeInTheDocument();
-    expect(screen.getByText("Also in Scope 2 › Purchased energy › Electricity › Kent")).toBeInTheDocument();
+    expect(screen.queryByText(/Also in /)).toBeNull();
     expect(screen.getByText("Excluded documents")).toBeInTheDocument();
   });
 
@@ -832,52 +847,35 @@ describe("the blocks match the design", () => {
     expect(head("Unassigned supporting evidence").querySelector(".s1-et-bar-track")).not.toBeNull();
   });
 
-  it("shows the full path in Also in, for every line a document is on", async () => {
-    const lines = ["Müller Käserei – Zürich", "東京工場", "Plant 3", "Plant 4", "Plant 5"].map((label, i) =>
-      line(`s2:purchased_energy:electricity:fac-${i}`, label, { scope: "s2", category: "purchased_energy", level2: "electricity", level2_label: "Electricity" })
-    );
+  it("PRO-178: a document on several lines, or with rows on different facilities, has no explanatory text under it", async () => {
+    const note = "The rows of this document are on different facilities (Harbor Works, Mill Road). Each row is placed by its own facility name.";
     const tree: TreeData = {
       ...TREE,
-      lines: [KENT, PLANT, ELEC, ...lines],
       blocks: {
         ...TREE.blocks,
         supporting: {
           ...TREE.blocks.supporting,
-          scopes: TREE.blocks.supporting.scopes.map((sc) =>
-            sc.scope !== "s1"
-              ? sc
-              : {
-                  ...sc,
-                  categories: sc.categories.map((c) => ({
-                    ...c,
-                    level2s: c.level2s.map((l2) => ({
-                      ...l2,
-                      lines: l2.lines.map((l) => (l.line.key === KENT.key ? { ...l, documents: [doc("jan", { also_in: lines.map((x) => x.key) })] } : l)),
-                    })),
-                  })),
-                }
-          ),
+          scopes: TREE.blocks.supporting.scopes.map((sc) => ({
+            ...sc,
+            categories: sc.categories.map((c) => ({
+              ...c,
+              level2s: c.level2s.map((l2) => ({
+                ...l2,
+                lines: l2.lines.map((l) =>
+                  l.line.key === KENT.key ? { ...l, documents: [doc("jan", { also_in: [PLANT.key], facility_id: null, facility_name: "Harbor Works, Mill Road", facility_note: note })] } : l
+                ),
+              })),
+            })),
+          })),
         },
       },
     };
     mocks.byPath = { [TREE_PATH]: tree };
     render(<Harness />);
     await expandAll();
-    for (const label of ["Müller Käserei – Zürich", "東京工場", "Plant 3", "Plant 4", "Plant 5"]) {
-      const el = screen.getByText(`Also in Scope 2 › Purchased energy › Electricity › ${label}`);
-      expect(el).toHaveClass("s1-et-also");
-    }
-    const css = readFileSync(join(__dirname, "../styles/s1-workpaper.css"), "utf8");
-    expect(css).toMatch(/\.s1-et-also\s*{[^}]*overflow-wrap:\s*anywhere/);
-  });
-
-  it("falls back to the short title when a label is missing", async () => {
-    const bare = line("s2:purchased_energy:electricity:fac-kc01", "Kent", { scope: "s2", category: "purchased_energy", level2: "electricity", level2_label: "" });
-    const tree: TreeData = { ...TREE, lines: [KENT, PLANT, bare] };
-    mocks.byPath = { [TREE_PATH]: tree };
-    render(<Harness />);
-    await expandAll();
-    expect(screen.getByText("Also in Kent")).toBeInTheDocument();
+    expect(screen.getByText("Harbor Works, Mill Road")).toHaveClass("s1-chip");
+    expect(screen.queryByText(note)).toBeNull();
+    expect(screen.queryByText(/Also in /)).toBeNull();
   });
 
   it("shows empty states and no bars for an empty engagement", async () => {
@@ -1382,8 +1380,9 @@ describe("the data point review", () => {
     expect(within(jan).getAllByRole("cell")[0]).toHaveTextContent("01/01/25 – 01/31/25");
     expect(within(jan).getAllByRole("cell")[1]).toHaveTextContent("120 therm");
     expect(jan).not.toHaveTextContent("days");
-    // Who accepted it is behind the clock: initials, never a name or an email in the table.
-    expect(within(jan).getByRole("img", { name: /^Accepted by MO · 03\/02\/25, / })).toBeInTheDocument();
+    // Who accepted it is behind the clock, never a name or an email written in the table. To screen readers and on
+    // hover the person is named in full.
+    expect(within(jan).getByRole("img", { name: /^Accepted by M\. Osei · 03\/02\/25, / })).toBeInTheDocument();
     // The unreviewed (Feb) and rejected (Mar) values are not on the page at all.
     expect(within(table).queryByText(/99 therm/)).toBeNull();
     expect(within(table).queryByText(/1\.03 MMBtu/)).toBeNull();
@@ -1597,7 +1596,7 @@ describe("the data point review", () => {
     renderSchedule();
     const d = new Date(at);
     const day = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}/25`;
-    expect(await screen.findByRole("img", { name: new RegExp(`^Accepted by ZÅ · ${day}, `) })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: new RegExp(`^Accepted by Zoë Ångström · ${day}, `) })).toBeInTheDocument();
     fireEvent.click(screen.getByText(/Line history/));
     expect(screen.getByText(new RegExp(`^${day}, \\d{2}:\\d{2}$`))).toBeInTheDocument();
   });
@@ -1751,33 +1750,37 @@ describe("row actions on documents and the data point review", () => {
     </AssignTaskProvider>
   );
 
-  it("has an Add to request button on a document, and a menu with Assign to and no Open", async () => {
-    render(inAssign(<Harness />));
-    await expandAll();
-    const row = screen.getByRole("button", { name: "feb.pdf" }).closest(".s1-et-doc") as HTMLElement;
+  const menuNames = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((entry) => entry.textContent);
+
+  it("PRO-186: a document's menu is Add note, Move to, Mark duplicate of, History and Withdraw, even where tasks and requests exist", async () => {
+    render(
+      inAssign(
+        <EvidenceWorkspace
+          engagement={{ ...engagementConfig, engagementId: ENG }}
+          evidence={[{ ...manufacturerEvidence[0], documentId: "feb", filename: "feb.pdf", disposition: "active" }]}
+          asks={[]}
+          onSaveAsk={vi.fn()}
+          onEvidenceChange={vi.fn()}
+          onOpenExtraction={vi.fn()}
+          tree={{
+            openIds: ["b:supporting", "scope:s1", "cat:s1:stationary", "l2:stationary:natural-gas", `line:${KENT.key}`],
+            onOpenIdsChange: vi.fn(),
+            facilityId: null,
+            onFacilityChange: vi.fn(),
+            onOpenSchedule: vi.fn(),
+            onMovePlacement: vi.fn(),
+            onCreateLine: vi.fn(),
+            onRenameLine: vi.fn(),
+            onDeleteLine: vi.fn(),
+          }}
+        />,
+      ),
+    );
+    const row = (await screen.findByRole("button", { name: "feb.pdf" })).closest(".s1-et-doc") as HTMLElement;
     expect(within(row).getByRole("button", { name: "Add to request for feb.pdf" })).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Assign to…" }));
-    const window = await screen.findByRole("dialog", { name: "Assign to…" });
-    expect(window).toHaveTextContent("feb.pdf");
-    expect(screen.getByLabelText("Task")).toHaveValue("Review feb.pdf");
-  });
-
-  it("offers no Assign to where assigning is not available, and no View in requests for a document in none", async () => {
-    render(<Harness />);
-    await expandAll();
-    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
-    await screen.findByRole("menuitem", { name: "Move to…" });
-    expect(screen.queryByRole("menuitem", { name: /Open|Assign|View in requests/ })).toBeNull();
-  });
-
-  it("says in the tree menu that a document is already in a request", async () => {
-    const onOpenRequests = vi.fn();
-    render(<Harness hasRequest={(id) => id === "feb"} onOpenRequests={onOpenRequests} />);
-    await expandAll();
-    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "View in requests" }));
-    expect(onOpenRequests).toHaveBeenCalled();
+    await screen.findByRole("menu");
+    expect(menuNames()).toEqual(["Add note", "Move to…", "Mark duplicate of…", "History", "Withdraw"]);
   });
 
   it("disables Add to request where nothing can be written", async () => {
@@ -1812,7 +1815,7 @@ describe("row actions on documents and the data point review", () => {
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent("feb.pdf");
   });
 
-  it("has the button on a document row of the plain table, and Assign to in its menu but no Open", async () => {
+  it("has the button on a document row of the plain table, and the short menu there too", async () => {
     // a few documents: all 160 make every query by role walk 5,000 elements, several seconds on a CI runner
     const few = manufacturerEvidence.filter((item) => item.disposition !== "withdrawn").slice(0, 4);
     const view = render(
@@ -1830,8 +1833,8 @@ describe("row actions on documents and the data point review", () => {
     for (const head of view.container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(head);
     const first = few[0];
     fireEvent.click(screen.getAllByRole("button", { name: `Actions for ${first.filename}` })[0]);
-    await screen.findByRole("menuitem", { name: "Assign to…" });
-    expect(screen.queryByRole("menuitem", { name: /^Open|Add to request/ })).toBeNull();
+    await screen.findByRole("menu");
+    expect(menuNames()).toEqual(["Add note", "Mark duplicate of…", "History", "Withdraw"]);
     fireEvent.click(screen.getAllByRole("button", { name: `Add to request for ${first.filename}` })[0]);
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent(first.filename);
   });
@@ -1916,7 +1919,6 @@ describe("Block 1 folders", () => {
     onCreateFolder: vi.fn().mockResolvedValue(undefined),
     onRenameFolder: vi.fn().mockResolvedValue(undefined),
     onDeleteFolder: vi.fn().mockResolvedValue(1),
-    onSetDocumentFolder: vi.fn().mockResolvedValue(undefined),
     ...over,
   });
 
@@ -1980,28 +1982,6 @@ describe("Block 1 folders", () => {
     fireEvent.change(within(dialog).getByLabelText("Folder name"), { target: { value: "Nouveau" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
     await waitFor(() => expect(props.onRenameFolder).toHaveBeenCalledWith(expect.objectContaining({ folder_id: "fld-2" }), "Nouveau"));
-  });
-
-  it("moves a document into a folder and back out to the top of Block 1", async () => {
-    mocks.byPath = { [TREE_PATH]: FOLDER_TREE };
-    const props = withFolders();
-    render(<Harness tab="summary" {...props} />);
-    await expandAll();
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Facility list.xlsx" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
-    let dialog = screen.getByRole("dialog");
-    pickOption(within(dialog).getByLabelText("Folder"), "fld-2");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
-    await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("loose", "fld-2"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Actions for GHG workbook.xlsx" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
-    dialog = screen.getByRole("dialog");
-    // PRO-67: the block is named by its plain name.
-    expect(optionsOf(within(dialog).getByLabelText("Folder"))).toContainEqual(expect.objectContaining({ value: "", label: "Summary documents and workbook" }));
-    pickOption(within(dialog).getByLabelText("Folder"), "");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
-    await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("workbook", null));
   });
 
   it("stays flat, with no folder controls, on a server that sends no folders", async () => {
@@ -2087,5 +2067,56 @@ describe("General folder keys", () => {
     expect(isGeneralKey("general:s1:stationary")).toBe(true);
     expect(isGeneralKey("s1:stationary:natural-gas:facility:fac-kc01")).toBe(false);
     expect(isGeneralKey("block:summary")).toBe(false);
+  });
+});
+
+describe("PRO-163: a click anywhere on a row opens it", () => {
+  it("folds from anywhere on the row's line, once, and not from its actions", async () => {
+    render(<Harness />);
+    const title = await screen.findByText("Scope 1");
+    const toggle = title.closest("button")!;
+    const head = toggle.closest(".s1-et-head") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(head.querySelector(".s1-et-n")!); // "3 documents"
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(head);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(head.querySelector(".s1-et-actions")!); // the blank column is the row too
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("opens a document from anywhere on its row, not from a button in it", async () => {
+    const onOpenExtraction = vi.fn();
+    render(<Harness onOpenExtraction={onOpenExtraction} />);
+    await expandAll();
+    const row = (await screen.findByRole("button", { name: "mar.pdf" })).closest(".s1-et-doc") as HTMLElement;
+    fireEvent.click(row.querySelector(".s1-et-doc__vals")!);
+    expect(onOpenExtraction).toHaveBeenCalledWith("mar", PLANT.key);
+    onOpenExtraction.mockClear();
+    fireEvent.click(within(row).getByRole("button", { name: "Add to request for mar.pdf" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Actions for mar.pdf" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" })); // a menu drawn from the row
+    expect(onOpenExtraction).not.toHaveBeenCalled();
+  });
+
+  it("opens a document from its blank space and plain text, but not with the click that closes a menu", async () => {
+    const onOpenExtraction = vi.fn();
+    render(<Harness onOpenExtraction={onOpenExtraction} />);
+    await expandAll();
+    const row = (await screen.findByRole("button", { name: "mar.pdf" })).closest(".s1-et-doc") as HTMLElement;
+    fireEvent.click(row.querySelector(".s1-et-actions")!);
+    expect(onOpenExtraction).toHaveBeenCalledTimes(1);
+    onOpenExtraction.mockClear();
+    fireEvent.click(within(row).getByRole("button", { name: "Actions for mar.pdf" }));
+    const text = row.querySelector(".s1-et-doc__vals")!;
+    fireEvent.pointerDown(text);
+    fireEvent.click(text);
+    expect(onOpenExtraction).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull(); // that click only closed it
+    fireEvent.pointerDown(text);
+    fireEvent.click(text);
+    expect(onOpenExtraction).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 import type { FacilityOption } from "../types";
 import type { AcceptedFacilityList, RecalculationSettings } from "../types/engagement";
 import { api } from "../../../lib/api";
+import type { StoredPlace } from "../utils/sourceAnchor";
 import { NO_REASON, type AiExplanation } from "./aiExplanation";
 
 /**
@@ -172,6 +173,8 @@ export interface MethodologyRecord {
   issue?: MethodologyIssue | null;
   /** Emission factor rows only: the listed source's full name, when the row's value names one. */
   databaseName?: string | null;
+  /** The sources the calculation reads the row's value as: the editor shows them as selected when the row stores none. */
+  databaseSources?: { id: string; name: string }[];
   /** Only rows the reviewer added can be removed. */
   userAdded: boolean;
   /** What an empty row reads: not checked yet (no Claude run), not detected (a run found nothing), or it has a value. */
@@ -204,6 +207,45 @@ export function boxAccepted(records: (MethodologyRecord | undefined)[]): boolean
   };
   const drawn = records.filter((r) => !r || !isEntityRow(r.fieldId));
   return drawn.some((r) => r?.decision?.status === "accepted") && !drawn.some(waits);
+}
+
+/** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box
+ *  of each section on Methodology review, and the three lines of the Dashboard's Methodology review section. */
+export const SECTION_OF: Record<string, string> = {
+  boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
+  scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
+  factors_scope1: "Methods", factors_scope2: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
+};
+
+/** The boxes Methodology review draws, each with its fields, in the server's order (the Dashboard reads the same). */
+export function methodologyBoxViews(data: MethodologyReviewData | null, showBiogenic: boolean): { box: MethodologyBox; defs: CatalogField[] }[] {
+  const records = new Map((data?.fields ?? []).map((r) => [r.fieldId, r]));
+  // A server that sends no boxes gets one box per group, so the page still shows.
+  const boxList: MethodologyBox[] = data?.boxes.length
+    ? data.boxes
+    : (data?.groups ?? []).map((g) => ({ box: g.group, label: g.label, fieldIds: [], rowGroups: [], shown: true, notesKey: g.group, requestKey: `box:${g.group}` }));
+  return (
+    boxList
+      .filter((box) => box.shown !== false && (showBiogenic || box.box !== "biogenic"))
+      .map((box) => {
+        const all = (data?.catalog ?? []).filter((d) => (d.box ?? d.group) === box.box && records.has(d.fieldId) && records.get(d.fieldId)?.shown !== false);
+        // The box's fixed fields come in the server's order; rows added or found (entities, factor sources, GWP sets) follow in catalog order.
+        const rank = (d: CatalogField) => (box.fieldIds.includes(d.fieldId) ? box.fieldIds.indexOf(d.fieldId) : box.fieldIds.length);
+        return { box, defs: box.fieldIds.length ? [...all].sort((x, y) => rank(x) - rank(y)) : all };
+      })
+      // "Must appear" boxes always draw: the two emission factors boxes hold only rows, so they have none until one is read or added.
+      .filter((v) => v.defs.length > 0 || v.box.box === "factors_scope1" || v.box.box === "factors_scope2")
+  );
+}
+
+/** The Organizational boundary box holds the facility list: true while the saved list waits for the box's Accept. */
+export function boundaryListWaits(data: MethodologyReviewData | null, listed: { name?: string }[]): boolean {
+  // every facility of an accepted list was removed
+  if (listed.length === 0) return Boolean(data?.facilityShares?.emptied);
+  return (
+    !!data?.facilityShares &&
+    (data.facilityList?.state === "pending" || data.facilityShares.state !== "accepted" || listed.some((f) => !String(f?.name ?? "").trim()))
+  );
 }
 
 export type AiReasonCode = "off" | "not_configured" | "cap_reached" | "no_documents";
@@ -258,6 +300,8 @@ export interface MethodologyBox {
   notesKey: string;
   /** The `source.fieldKey` of a client request on the whole box (`box:<id>`). */
   requestKey: string;
+  /** The box's decisions as this page read them: Undo accept is refused when they have moved since. */
+  version?: string;
 }
 
 /** Notes filed under a section that is no longer a box (the old combined Scope 2): counts only. */
@@ -288,11 +332,13 @@ export interface FacilityShares {
   rows: FacilityShareRow[];
   /** By facility id: the % a facility of the shown list counts at while none is entered (PRO-4; Equity Share only). */
   carried?: Record<string, number>;
+  /** Every facility of an accepted list has been removed: the box waits for Accept again. */
+  emptied?: boolean;
 }
 
 /** One facility of the company's list, with where the documents name it. One a reviewer added or accepted, which no document
  *  names, has no `source`. */
-export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string } };
+export type SuggestedFacility = FacilityOption & { source?: { documentId: string; fileName: string; quote: string; reference?: StoredPlace } };
 
 /** The company's facility list as its documents give it (PRO-121). "pending": it waits for the box's Accept. */
 export interface FacilityList {
@@ -349,23 +395,23 @@ export interface PrefillResult {
 const base = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/methodology-review`;
 const field = (engagementId: string, fieldId: string) => `${base(engagementId)}/${encodeURIComponent(fieldId)}`;
 
-type WireRecord = { field_id: string; user_added?: boolean; display_state?: string; database_name?: string | null } & Omit<
+type WireRecord = { field_id: string; user_added?: boolean; display_state?: string; database_name?: string | null; database_sources?: { id: string; name: string }[] } & Omit<
   MethodologyRecord,
-  "fieldId" | "userAdded" | "displayState" | "databaseName"
+  "fieldId" | "userAdded" | "displayState" | "databaseName" | "databaseSources"
 >;
-type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string };
+type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string; version?: string };
 type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null; target_type?: "methodology_field"; label?: string };
 type WireDef = { field_id: string; group_label: string; allowed_labels?: CatalogField["allowedLabels"]; user_added?: boolean } & Omit<
   CatalogField,
   "fieldId" | "groupLabel" | "allowedLabels" | "userAdded"
 >;
 
-function readRecord({ field_id, user_added, display_state, database_name, ...rest }: WireRecord): MethodologyRecord {
-  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state, databaseName: database_name };
+function readRecord({ field_id, user_added, display_state, database_name, database_sources, ...rest }: WireRecord): MethodologyRecord {
+  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state, databaseName: database_name, databaseSources: database_sources };
 }
 
 function readBox(b: WireBox): MethodologyBox {
-  return { box: b.box, label: b.label, fieldIds: b.field_ids, rowGroups: b.row_groups ?? [], shown: b.shown, notesKey: b.notes_key, requestKey: b.request_key };
+  return { box: b.box, label: b.label, fieldIds: b.field_ids, rowGroups: b.row_groups ?? [], shown: b.shown, notesKey: b.notes_key, requestKey: b.request_key, version: b.version };
 }
 
 function readDef({ field_id, group_label, allowed_labels, user_added, ...rest }: WireDef): CatalogField {
@@ -377,6 +423,7 @@ type WireFacilityShares = {
   state: FacilityShares["state"];
   rows: { facility_id: string; share_pct: number | null; changed_from_pct: number | null; corrected_from_pct: number | null }[];
   carried?: Record<string, number>;
+  emptied?: boolean;
 };
 
 function readFacilityShares(wire: WireFacilityShares): FacilityShares {
@@ -385,17 +432,33 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
     state: wire.state,
     rows: wire.rows.map((r) => ({ facilityId: r.facility_id, sharePct: r.share_pct, changedFromPct: r.changed_from_pct, correctedFromPct: r.corrected_from_pct })),
     ...(wire.carried ? { carried: wire.carried } : {}),
+    ...(wire.emptied ? { emptied: true } : {}),
   };
 }
 
-type WireSource = { document_id?: string | null; file_name?: string | null; quote?: string | null };
+type WireSource = {
+  document_id?: string | null;
+  file_name?: string | null;
+  quote?: string | null;
+  source_reference?: StoredPlace | null;
+};
 type WireFacilityList = Omit<FacilityList, "facilities"> & { facilities?: (FacilityOption & { source?: WireSource | null })[] };
 
 function readFacilityList(wire: WireFacilityList): FacilityList {
   return {
     ...wire,
     facilities: (wire.facilities ?? []).map(({ source, ...f }) =>
-      source?.document_id ? { ...f, source: { documentId: source.document_id, fileName: source.file_name ?? "", quote: source.quote ?? "" } } : f
+      source?.document_id
+        ? {
+            ...f,
+            source: {
+              documentId: source.document_id,
+              fileName: source.file_name ?? "",
+              quote: source.quote ?? "",
+              ...(source.source_reference ? { reference: source.source_reference } : {}),
+            },
+          }
+        : f
     ),
   };
 }
@@ -410,14 +473,9 @@ export interface AcceptedFacilities {
   updatedAt?: string;
 }
 
-/** The one Accept for the whole facility list, as the page shows it. A suggested one takes over the facility list (the
- *  answer's `facilities`). A 409 (no approach accepted, a share missing, the server's list is another) throws an ApiError
- *  with the server's sentence. */
-export async function acceptFacilityShares(
-  engagementId: string,
-  shown: { signature: string; facilities: FacilityOption[] }
-): Promise<FacilityShares & AcceptedFacilities> {
-  const wire = await api<WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; recalculation?: RecalculationSettings; facilities_rev?: string; updated_at?: string }>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown });
+type WireAcceptedShares = WireFacilityShares & { facilities?: FacilityOption[]; accepted_list?: AcceptedFacilityList | null; recalculation?: RecalculationSettings; facilities_rev?: string; updated_at?: string };
+
+function readAcceptedShares(wire: WireAcceptedShares): FacilityShares & AcceptedFacilities {
   return {
     ...readFacilityShares(wire),
     ...(wire.facilities ? { facilities: wire.facilities } : {}),
@@ -428,8 +486,18 @@ export async function acceptFacilityShares(
   };
 }
 
+/** The one Accept for the whole facility list, as the page shows it. A suggested one takes over the facility list (the
+ *  answer's `facilities`). A 409 (no approach accepted, a share missing, the server's list is another) throws an ApiError
+ *  with the server's sentence. */
+export async function acceptFacilityShares(
+  engagementId: string,
+  shown: { signature: string; facilities: FacilityOption[] }
+): Promise<FacilityShares & AcceptedFacilities> {
+  return readAcceptedShares(await api<WireAcceptedShares>(`${base(engagementId)}/facility-shares/accept`, { method: "POST", body: shown }));
+}
+
 /** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */
-export async function getMethodologyReview(engagementId: string): Promise<MethodologyReviewData> {
+export async function getMethodologyReview(engagementId: string, options?: { background: boolean }): Promise<MethodologyReviewData> {
   const wire = await api<{
     fields: WireRecord[];
     catalog: WireDef[];
@@ -441,7 +509,7 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     unplaced_notes?: WireUnplaced[];
     facility_shares?: WireFacilityShares;
     facility_list?: WireFacilityList;
-  }>(base(engagementId));
+  }>(base(engagementId), options);
   return {
     ...(wire.facility_shares ? { facilityShares: readFacilityShares(wire.facility_shares) } : {}),
     ...(wire.facility_list ? { facilityList: readFacilityList(wire.facility_list) } : {}),
@@ -452,7 +520,7 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
 
 /** The small status the Evidence page polls: is Sustentra's AI reading summary documents by itself? */
 export async function getAutoRead(engagementId: string): Promise<AutoRead | null> {
-  const wire = await api<{ auto_read?: AutoRead | null }>(`${base(engagementId)}/auto-read`, { share: true });
+  const wire = await api<{ auto_read?: AutoRead | null }>(`${base(engagementId)}/auto-read`, { share: true, background: true });
   return wire.auto_read ?? null;
 }
 
@@ -506,7 +574,17 @@ export interface PageRect {
 }
 
 /** One quote read from a document, and where the document's own text puts it (nothing when it is not printed there). */
+/** A cell, CSV row or line of a file with no pages, as the server numbers them (GET /documents/{id}/content). */
+export type QuoteAnchor =
+  | { kind: "cell"; sheet: string; cell: string }
+  | { kind: "row"; row: number; column: number | null }
+  | { kind: "line"; line: number; text: string | null };
+
 export interface QuoteLocation {
+  /** A workbook, CSV, Word or text file: where the quote is. Empty or absent for a PDF. */
+  anchors?: QuoteAnchor[];
+  /** A quote not located in a workbook: the visible sheet and the cell its link names. */
+  place?: { sheet: string; cell: string } | null;
   fieldId: string;
   entry: number | null;
   page: number | null;
@@ -516,7 +594,7 @@ export interface QuoteLocation {
 
 /** The methodology suggestions read from one document, each located on its PDF page. */
 export async function getDocumentLocations(engagementId: string, documentId: string): Promise<QuoteLocation[]> {
-  const wire = await api<{ items: { field_id: string; entry: number | null; page: number | null; located: boolean; rects: PageRect[] }[] }>(
+  const wire = await api<{ items: { field_id: string; entry: number | null; page: number | null; located: boolean; rects: PageRect[]; anchors?: QuoteAnchor[]; place?: { sheet: string; cell: string } | null }[] }>(
     `${base(engagementId)}/documents/${encodeURIComponent(documentId)}/locations`
   );
   return wire.items.map(({ field_id, ...rest }) => ({ ...rest, fieldId: field_id }));
@@ -535,6 +613,10 @@ export interface BoxAcceptResult {
   label: string;
   accepted: string[];
   skipped: BoxSkipped[];
+  /** The facility list's Accept, when the Organizational boundary box's Accept made it too. */
+  facilities?: (FacilityShares & AcceptedFacilities) | null;
+  /** Why the list was not accepted with the box's fields. */
+  listRefused?: string | null;
 }
 
 type WireSkipped = { field_id: string; label: string; code: string; reason: string };
@@ -544,9 +626,19 @@ export const readSkipped = (items: unknown): BoxSkipped[] =>
 
 /** Accept every pending field of a box that has something to accept. A 409 (nothing to accept, the box is hidden, someone else is saving)
  *  throws an ApiError whose message is the server's sentence; its `body.detail.skipped` says what was left. */
-export async function acceptBox(engagementId: string, box: string): Promise<BoxAcceptResult> {
-  const wire = await api<{ box: string; label: string; accepted: string[]; skipped: WireSkipped[] }>(`${base(engagementId)}/boxes/${encodeURIComponent(box)}/accept`, { method: "POST", body: {} });
-  return { box: wire.box, label: wire.label, accepted: wire.accepted ?? [], skipped: readSkipped(wire.skipped) };
+export async function acceptBox(engagementId: string, box: string, shown?: { signature: string; facilities: FacilityOption[] }): Promise<BoxAcceptResult> {
+  const wire = await api<{ box: string; label: string; accepted: string[]; skipped: WireSkipped[]; facility_shares?: WireAcceptedShares | null; list_refused?: string | null }>(`${base(engagementId)}/boxes/${encodeURIComponent(box)}/accept`, { method: "POST", body: shown ?? {} });
+  return {
+    box: wire.box, label: wire.label, accepted: wire.accepted ?? [], skipped: readSkipped(wire.skipped),
+    facilities: wire.facility_shares ? readAcceptedShares(wire.facility_shares) : null,
+    listRefused: wire.list_refused ?? null,
+  };
+}
+
+/** "Undo accept" on a whole box: every field of its latest Accept goes back to what it was just before it, values kept.
+ *  A 409 (somebody changed the box since `version` was read) throws an ApiError with the server's sentence. */
+export async function undoAcceptBox(engagementId: string, box: string, version: string): Promise<void> {
+  await api(`${base(engagementId)}/boxes/${encodeURIComponent(box)}/undo-accept`, { method: "POST", body: { version } });
 }
 
 /** The skipped list a 409 carries in `detail`. */

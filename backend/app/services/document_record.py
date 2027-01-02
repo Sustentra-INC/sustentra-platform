@@ -43,6 +43,7 @@ from backend.app.services.reviewed_evidence import (
     STATIONARY,
     Resolution,
     ReviewedRecord,
+    _norm_text,
     group_reviewed_records,
     resolve_decisions,
     to_date,
@@ -477,8 +478,8 @@ def _merged(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
     return merged, places, further, True
 
 
-def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], canonical_type_id: str) -> tuple[
-        list[tuple[str, pv.Printed]], list[dict[str, Any]]]:
+def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], canonical_type_id: str,
+               why: list[str] | None = None) -> tuple[list[tuple[str, pv.Printed]], list[dict[str, Any]]]:
     """(what the document prints for the record's stored figures, the totals its table prints), PRO-161. Shown only: the
     record keeps its figures as they are stored.
 
@@ -486,7 +487,8 @@ def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], can
     months in therms is stored in MMBtu and reads "43,067" therms. The second has one for each quantity whose figures are
     one column with a total under it: ``quantity`` or ``quantity_second``, the total's ``number`` and ``place``, the
     ``sum`` of the figures as printed, their ``unit``, and whether the two are the same (``matches``). Where they are not,
-    it is there only when the figures as they were read were not that total either and none was rejected."""
+    it is there only when the figures as they were read were not that total either and none was rejected. ``why``: given
+    a list, it is told why a total the read has is not shown."""
 
     found = pv.of_items(items)
     values = [("heat_content" if i.get("field_name") == pv.HEAT else "quantity", found[id(i)]) for i in items if id(i) in found]
@@ -518,7 +520,7 @@ def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], can
             columns.add(str(read.get("field_name")) if read is not None else name if not turned else
                         ALTERNATE_FIELD if name == pv.QUANTITY else pv.QUANTITY)
             figures.append(pv.Figure(number, unit, None if read is None else found.get(id(read)),
-                                     None if read is None else pv.number_of(read.get("raw_value"))))
+                                     None if read is None else pv.figure_of(read.get("raw_value"))))
         number, unit = _total([s for _, s in usage], name, "activity_unit" if name == pv.QUANTITY else None)
         if (pair := pv.total(figures, number, unit)) is not None:
             sums.append(("quantity", pair))
@@ -533,7 +535,69 @@ def as_printed(items: list[dict[str, Any]], decisions: list[dict[str, Any]], can
             if matches or (note.get(printed_total.DIFFERS) and len(figures) == every):
                 printed.append({"field": slot, "number": pv.plain(theirs), "sum": pv.plain(added[0]), "unit": added[1], "matches": matches,
                                 "place": {k: v for k, v in note.items() if k not in ("number", printed_total.DIFFERS)}})
+            elif why is not None:
+                why.append(f"{slot}:sum_is_not_the_total")
+        elif why is not None and figures:
+            why.append(f"{slot}:" + ("no_total_for_its_figures" if note is None else "figures_cannot_be_added"))
     return [*sums, *values], printed  # a sum first: it can be the same figure as one record's
+
+
+def _printed_day(items: list[dict[str, Any]], names: tuple[str, str]) -> tuple[date, dict[str, Any]] | None:
+    """(the day, where it is printed) when the read's start and end of one record are one printed date (PRO-176: a
+    delivery ticket), else None. Two places, or one place that prints a range, are a period of one day."""
+
+    from backend.app.services.stationary_combustion_extractor import parse_dates  # it imports a lot
+
+    pair = [i for n in names if (i := next((one for one in items if one.get("field_name") == n
+                                            and not _blank(one.get("normalized_value"))), None)) is not None]
+    if len(pair) < 2:
+        return None
+    day = to_date(pair[0].get("normalized_value"))
+    if day is None or to_date(pair[1].get("normalized_value")) != day:
+        return None
+    refs = [i.get("source_reference") or {} for i in pair]
+    places = [tuple(r.get(k) for k in ("page_number", "sheet_name", "cell_or_range", "bounding_box")) for r in refs]
+    if places[0] != places[1] or all(v is None for v in places[0][2:]):  # a page alone does not say it is one place
+        return None
+    if any(len(parse_dates(str(i.get("raw_value") or ""))) > 1 for i in pair):
+        return None
+    line = str(refs[0].get("text_snippet") or "")
+    if parse_dates(line).count(day.isoformat()) > 1:
+        return None
+    return day, refs[0]
+
+
+def one_printed_date(canonical_type_id: str, items: list[dict[str, Any]],
+                     decisions: list[dict[str, Any]]) -> tuple[date, dict[str, Any] | None] | None:
+    """(the day, its highlight location) when every record the document's record is built from was read with one and
+    the same printed date, for a type whose read keeps that date as a period. The location is None where the records
+    print it in several places."""
+
+    config = TYPES[canonical_type_id]
+    if config["date"]:  # a fuel purchase has its transaction date
+        return None
+    records, loose = records_of(items)
+    if len(records) > 1:
+        turned_down = counting_quantities(canonical_type_id, items, decisions)[1]
+        records = [r for r in records if r[0].get("record_index") not in turned_down
+                   and any(i.get("field_name") in config["dates"] and not _blank(i.get("normalized_value")) for i in r)]
+    else:
+        records = records or [loose]
+    found = [_printed_day(r, config["dates"]) for r in records]
+    if not found or any(f is None for f in found) or len({f[0] for f in found if f}) != 1:
+        return None
+    locations = [_read_location(f[1]) for f in found if f]
+    return found[0][0], locations[0] if all(x == locations[0] for x in locations) else None  # type: ignore[index]
+
+
+def _read_location(reference: dict[str, Any]) -> dict[str, Any] | None:
+    """Where a value was read, in the record's form."""
+
+    if reference.get("page_number") and isinstance(reference.get("bounding_box"), dict):
+        return {"kind": "page", "page": reference["page_number"], "region": dict(reference["bounding_box"])}
+    if reference.get("cell_or_range"):
+        return {"kind": "cell", "sheet": reference.get("sheet_name"), "cell": reference["cell_or_range"]}
+    return None
 
 
 def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list[dict[str, Any]],
@@ -554,6 +618,11 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
     start, end = (value(n) for n in config["dates"])
     single = value(config["date"])
     kind = DATE if single is not None and start is None and end is None else PERIOD
+    printed = None
+    if start is not None and same_value(start, end):
+        printed = one_printed_date(canonical_type_id, items, decisions)
+        if printed is not None:
+            kind, single = DATE, start
     quantity = stand.get("activity_quantity", (None, None))
     unit = quantity[1] if not _blank(quantity[1]) else value("activity_unit")
     second = stand.get(ALTERNATE_FIELD)
@@ -583,7 +652,8 @@ def derived(canonical_type_id: str, items: list[dict[str, Any]], decisions: list
         "date": None if kind == PERIOD or single is None else str(single)[:10],
         "fuel_location": place(config["fuel"]) if config["level2"] else None,
         "period_location": None if kind == DATE else (place(config["dates"][0]) or place(config["dates"][1])),
-        "date_location": None if kind == PERIOD else place(config["date"] or config["dates"][0]),
+        "date_location": None if kind == PERIOD else place(config["date"] or config["dates"][0])
+        or (printed[1] if printed is not None and to_date(start) == printed[0] else None),
         "quantity": {"number": _number(quantity[0]), "unit": None if _blank(unit) else str(unit),
                      "number_location": place("activity_quantity"), "unit_location": place("activity_unit")},
         "quantity_second": None if second is None or _blank(second[0]) else
@@ -914,8 +984,8 @@ def missing_fields(record: dict[str, Any], canonical_type_id: str) -> list[str]:
     return out
 
 
-def decision_values(canonical_type_id: str, record: dict[str, Any],
-                    fuel: Any = None) -> list[tuple[str, Any, str | None, dict[str, Any] | None]]:
+def decision_values(canonical_type_id: str, record: dict[str, Any], fuel: Any = None,
+                    one_date: bool = False) -> list[tuple[str, Any, str | None, dict[str, Any] | None]]:
     """(field name, value, unit, place) for each value of the record the read has a field for: what Accept decides on.
     ``place`` is the highlight location the record holds for that value (the decision's ``reviewed_location``), or None:
     a pair's number is on its own field, the unit of the activity quantity on ``activity_unit``. Other values and pairs
@@ -932,7 +1002,9 @@ def decision_values(canonical_type_id: str, record: dict[str, Any],
             if record[key] is not None:
                 out.append((name, record[key], None, to_place(record.get("period_location"))))
     elif record["date"] is not None:
-        out.append((str(config["date"] or config["dates"][0]), record["date"], None, to_place(record.get("date_location"))))
+        # a read that gave one printed date as both ends of a period keeps both: the calculation reads them
+        names = [config["date"]] if config["date"] else list(config["dates"] if one_date else config["dates"][:1])
+        out += [(str(name), record["date"], None, to_place(record.get("date_location"))) for name in names]
     quantity = record["quantity"]
     if quantity["number"] is not None:
         out.append(("activity_quantity", quantity["number"], quantity["unit"], to_place(quantity.get("number_location"))))
@@ -959,19 +1031,39 @@ def decision_values(canonical_type_id: str, record: dict[str, Any],
     return out
 
 
-def _typed_reference(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """(field name, pair) for each Reference line the reviewer added under the label of a field the document type reads
-    ("Facility or site name"): its value is that field's. Two such lines that disagree give the field neither: which one
-    is meant is never guessed. A line the read filled (``ref-``) is not one of these."""
+def _typed_lines(canonical_type_id: str, record: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """The Reference lines the reviewer added under the label of a field the document type reads, by field name. A line
+    the read filled (``ref-``) is not one of these."""
 
     fields = {" ".join(label.casefold().split()): name for name, label in _reference_of(canonical_type_id)}
     found: dict[str, list[dict[str, Any]]] = {}
     for pair in record["reference"]:
         name = fields.get(" ".join(str(pair.get("label") or "").casefold().split()))
         if name and pair["value"] is not None and not str(pair["id"]).startswith("ref-"):
-            found.setdefault(name, []).append(pair)
-    return [(name, pairs[0]) for name, pairs in found.items()
-            if len({" ".join(str(p["value"]).casefold().split()) for p in pairs}) == 1]
+            if name != "facility_name" or _norm_text(pair["value"]):  # a blank or "-" line names no facility
+                found.setdefault(name, []).append(pair)
+    return found
+
+
+def _agree(name: str, pairs: list[dict[str, Any]]) -> bool:
+    same = _norm_text if name == "facility_name" else lambda value: " ".join(str(value).casefold().split())
+    return len({same(p["value"]) for p in pairs}) == 1
+
+
+def _typed_reference(canonical_type_id: str, record: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """(field name, pair) for each field the reviewer typed a Reference line for ("Facility or site name"): its value is
+    that field's. Two such lines that disagree give the field neither: which one is meant is never guessed."""
+
+    return [(name, pairs[0]) for name, pairs in _typed_lines(canonical_type_id, record).items() if _agree(name, pairs)]
+
+
+def typed_names(canonical_type_id: str, record: dict[str, Any], name: str) -> list[str]:
+    """What the typed lines say ``name`` is (the facility's name or its address), for a record that holds it only by them
+    (the read's own line, where it still holds a value, is the one that counts)."""
+
+    if any(pair["id"] == f"ref-{name}" and pair["value"] is not None for pair in record["reference"]):
+        return []
+    return [str(p["value"]) for p in _typed_lines(canonical_type_id, record).get(name) or []]
 
 
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -1021,7 +1113,7 @@ def standing_fuel(canonical_type_id: str, items: list[dict[str, Any]], decisions
 
 
 def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str, Any]], decisions: list[dict[str, Any]],
-            fields: set[str], level2: str | None = None) -> tuple[dict[str, Any], list[str]]:
+            fields: set[str], level2: str | None = None, one_date: bool = False) -> tuple[dict[str, Any], list[str]]:
     """The draft with the value of each field in ``fields`` (decided one by one since the draft was saved) taken from the
     decisions as they stand, and the names of the record's values that changed: ``fuel``, ``period_start``,
     ``period_end``, ``date``, ``quantity.number``, ``quantity.unit``, ``quantity_second``, ``other-heat_content``,
@@ -1048,7 +1140,9 @@ def overlay(canonical_type_id: str, draft: dict[str, Any], items: list[dict[str,
                 out["fuel"] = current["fuel"]
                 out["fuel_location"] = place(name)
                 changed.append("fuel")
-        elif several and (name in config["dates"] or name == config["date"]):
+        # PRO-176: ``one_date``, the draft was made on a read of one printed date. Its Date box holds both ends of the
+        # period, so a change to either is shown as the values now are, never dropped or written over the other.
+        elif (several or (one_date and kind == DATE)) and (name in config["dates"] or name == config["date"]):
             for key in ("date_kind", "period_start", "period_end", "date", "period_location", "date_location"):
                 if out.get(key) != current[key] and key in ("period_start", "period_end", "date"):
                     changed.append(key)
@@ -1106,10 +1200,24 @@ FIGURES = ("quantity", "quantity_second", "date_kind", "period_start", "period_e
            "date_location")
 
 
+def same_day_both_ways(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether one record holds a day as a Date and the other the same day as a Period that starts and ends on it:
+    the same value (PRO-176: a saved or accepted record of before keeps its meaning)."""
+
+    def days(record: dict[str, Any]) -> tuple[Any, Any]:
+        if record.get("date_kind") == DATE:
+            return record.get("date"), record.get("date")
+        return record.get("period_start"), record.get("period_end")
+
+    first, last = days(a)
+    return a.get("date_kind") != b.get("date_kind") and first is not None and first == last and days(b) == (first, last)
+
+
 def differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
     """The names (as ``overlay`` gives them) of the values two versions of the record differ in, places left out."""
 
-    names = [k for k in ("fuel", "period_start", "period_end", "date") if before.get(k) != now.get(k)]
+    keys = ("fuel",) if same_day_both_ways(before, now) else ("fuel", "period_start", "period_end", "date")
+    names = [k for k in keys if before.get(k) != now.get(k)]
     names += [f"quantity.{part}" for part in ("number", "unit") if before["quantity"][part] != now["quantity"][part]]
 
     def pair(record: dict[str, Any]) -> tuple[Any, Any] | None:

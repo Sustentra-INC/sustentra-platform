@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { useOpenedSource } from "./DocumentContentView";
 import { Dropdown } from "./Dropdown";
 import type { AddableField, AddedEntry } from "./ExtractionReview";
 
@@ -20,13 +21,16 @@ import { scrollBehavior } from "../utils/motion";
  * Clicking a highlight selects its value, so the reviewer can go from the document to the
  * value as well as back. The selected value's highlight gets the accent ring.
  */
+/** One list for every render, so the marks are only worked out again when they change. */
+const NO_MARKS: PageMark[] = [];
+
 export function BackendPageView({
   documentId,
-  span,
-  marks = [],
-  onPickMark,
-  openPage,
-  selectedMarkIds,
+  span: askedSpan,
+  marks: given = NO_MARKS,
+  onPickMark: pickGiven,
+  openPage: askedPage,
+  selectedMarkIds: askedIds,
   pageNote,
   highlighting = false,
   onAddValue,
@@ -55,6 +59,16 @@ export function BackendPageView({
   /** Drawn over the page image and its highlights: the text a reviewer can select. */
   overlay?: (page: number) => ReactNode;
 }) {
+  const link = useOpenedSource(given, askedIds?.join("|") ?? (askedSpan ? boxKey(askedSpan) : null));
+  const marks = link.marks;
+  const span = link.at ? link.at.span : askedSpan;
+  const openPage = link.at?.page ?? askedPage;
+  const selectedMarkIds = link.selectedIds ?? askedIds;
+  const onPickMark = pickGiven || link.at
+    ? (mark: PageMark) => {
+        if (link.leave([mark.id]).length) pickGiven?.(mark);
+      }
+    : undefined;
   const [pages, setPages] = useState<number | null>(null);
   const [page, setPage] = useState(span?.page ?? openPage ?? 1);
   const [failed, setFailed] = useState(false);

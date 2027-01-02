@@ -20,6 +20,7 @@ from backend.app.services import accepted_values, ai_facility, ai_value_check
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
+from backend.app.services import printed_values
 from backend.app.services import line_plan
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
@@ -658,8 +659,8 @@ class EvidenceTreeService:
                     printed.setdefault(norm_text(shown), shown)
             facility_name = ", ".join(printed.values()) or None  # never the first record's name for them all
             if len(printed) > 1 and not facility_note:
-                facility_note = (f"The rows of this document name different facilities ({facility_name}), and Setup "
-                                 "has no clear match for them. Choose the facility.")
+                facility_note = (f"The rows of this document name different facilities ({facility_name}), and no listed "
+                                 "facility clearly matches them. Choose the facility.")
         counts = (cl.tally([]) if slot.target == cl.BLOCK_SUMMARY  # reference only: no values to accept
                   else cl.tally(records))
         families = {cl.record_family(r.canonical_type_id) for r in records}
@@ -1136,6 +1137,8 @@ class EvidenceTreeService:
                 else:
                     value, unit = found, snapshot.get("unit") or item.unit
                 login = entry.get("reviewer_id")
+                if item.printed is not None and (said := printed_values.shown_as([item.printed], value, unit)) is not None:
+                    value, unit = said.number, said.printed_unit or None  # as the record shows it (PRO-161)
                 out.append({
                     **({"superseded_by_reread": True} if entry.get("superseded_by_reread") else {}),
                     "action": action, "actor_name": name_of(str(login)) if login else None,

@@ -79,7 +79,6 @@ export function OutputScreen({
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
           <h1>Findings and conclusions</h1>
-          <span className="s1-muted">The assurance deliverable this engagement produces, from the reviewed evidence.</span>
         </div>
         <div className="s1-out-actions">
           <span className="s1-state s1-state--open s1-out-status">Draft · not issued</span>

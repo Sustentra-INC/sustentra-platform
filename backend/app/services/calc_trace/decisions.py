@@ -44,6 +44,7 @@ from typing import Any
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services import ef_source as sources
+from backend.app.services import line_gwp, methodology_gate
 from backend.app.services.calc_trace import _thermal_ef, electricity, fugitive, mobile, ops, stationary, steam
 from backend.app.services.calc_trace._line import _annotate, normalise_unit, reference_source, signed_sum
 from backend.app.services.calc_trace.model import (
@@ -56,8 +57,7 @@ DECIDABLE = ("activity.total", "distance", "fuel_economy", *stationary.SITE_INPU
 # and every "ef.<gas>", and a fugitive line's "component_gwp.<component>" (a blend component the reference data lacks)
 SET_ELSEWHERE = {
     "unit_conversion": "the unit conversion comes from the conversion table",
-    "share": "the consolidated share follows the consolidation approach confirmed in Methodology review (or the share "
-             "typed in Setup when none is)",
+    "share": "the consolidated share follows the consolidation approach confirmed in Methodology review",
     "grid_region": "the grid region is set on the facility in Methodology review",
 }
 APPLIED_FLAG = "reviewer_decisions_applied"
@@ -155,7 +155,7 @@ def of_one_part(target: str, target_id: str) -> bool:
     one part; the consolidated share and the source are the whole line's; the heat content has its own rules."""
 
     if target == "choice":
-        return target_id not in (sources.CHOICE_ID, stationary.hhv_source.CHOICE_ID)
+        return target_id not in (sources.CHOICE_ID, line_gwp.CHOICE_ID, stationary.hhv_source.CHOICE_ID)
     return target_id not in ("share", "hhv") and not is_record_input(target_id)
 
 
@@ -222,7 +222,7 @@ def _stationary_refusal(trace: LineTrace, input_id: str, context: dict[str, Any]
     if input_id.startswith("gwp."):  # no GWP set accepted yet: nothing on the line is worked with a GWP, typed or not
         side = trace.inputs[input_id].recomputed if input_id in trace.inputs else None
         if side is not None and (side.value is None or side.value != side.value):
-            return GWP_ELSEWHERE
+            return methodology_gate.MESSAGES[methodology_gate.GWP]
     return None
 
 
@@ -326,7 +326,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             why = _stationary_refusal(out, target_id, context)
         if why is not None:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="set_elsewhere",
-                                              message=f"Not applied: {why}."))
+                                              message=f"Not applied: {why.rstrip('.')}."))
             continue
         if status == "rejected":
             rejected.append(target_id)
@@ -369,6 +369,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             outcome.not_applied.append(_entry(
                 target, target_id, side, status=status, reason="stale",
                 automatic_then=stale[0], automatic_now=stale[1],
+                **({"entered": {"value": decision.get("value"), "unit": decision.get("unit")}}
+                   if panel == "stationary" and target_id.startswith(("ef.", "ef2.", "gwp.")) and status == "edited" else {}),
                 message=("Not applied: the emission factor source changed after this factor was entered, so the "
                          "source's own factor is used. The entry is kept: enter it again to use it, or switch the "
                          "source back." if moved_source else
@@ -433,6 +435,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     bill_lost = False  # a reviewer chose the bills' heat content and it is no longer there (a re-read voided it)
     if panel == "stationary":
         theirs = stationary.begin(out, context)
+        heat_said = "hhv" in values or any(i == stationary.hhv_source.CHOICE_ID and str(d.get("status")) in DECIDED
+                                           for i, d in chosen)  # a reviewer's own: the company's would change nothing
         for target_id, decision in [c for c in chosen if c[0] == stationary.hhv_source.CHOICE_ID]:
             # first: the equations below are worked with the heat content it picks
             bill_lost = _hhv_source(out, decision, outcome) or bill_lost
@@ -441,11 +445,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             used_hhv = stationary.line_hhv(out, context, theirs)
             if used_hhv is not None:
                 site = {**site, "hhv": used_hhv[0]}
-        explicit = {i for i, d in chosen if str(d.get("status")) in DECIDED}
-        stationary.company_defaults(out, theirs, site, explicit, outcome.routes)
+        # a pick that is not worked (reported once, here) leaves the gas to its default, as if none had been made
+        chosen = [(i, d) for i, d in chosen if not _eq2_not_standing(out, i, d, outcome, site, context, bill_lost)]
+        explicit = {i for i, d in chosen if str(d.get("status")) in DECIDED and not _pick_refused(out, i, d, site)}
+        on_eq2 = set() if heat_said else {i for i, d in chosen if i in explicit and d.get("value") == stationary.EQ2}
+        stationary.company_defaults(out, theirs, site, explicit, outcome.routes, on_eq2)
     for target_id, decision in chosen:
-        if panel == "stationary" and _eq2_not_standing(out, target_id, decision, outcome, site, context, bill_lost):
-            continue
         picked = _choice(out, target_id, decision, outcome, panel, site, context)
         if picked is not None:  # a grid-region pick: never a route (``outcome.routes``), worked as factors below
             region_pick = (picked, decision, records.get(f"choice|{target_id}|") or {})
@@ -876,14 +881,14 @@ def _equation_overrides(trace: LineTrace, values: dict[str, Any], outcome: Outco
 def _ef_source(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, context: dict[str, Any] | None) -> None:
     """A line's emission factor source choice (BE-11e). The line was already calculated on the source (its figures,
     its category and its totals: ``recalculation_lines``), so nothing is worked again here: the pick is shown as the
-    line's choice, with what it moved. A choice to follow the scope (or a pick with no reason, which is the same)
+    line's choice, with what it moved. A choice to follow the scope (or an old pick with no reason, which is the same)
     leaves the line on its scope's source. A source with no factor for the line is never used: it is reported, and
     the line stays without a number for the reviewer to pick again."""
 
     status = str(decision.get("status"))
     picked = decision.get("value")
     info = (context or {}).get("ef_source") or {}
-    if picked == sources.FOLLOW_SCOPE or not str(decision.get("reason") or "").strip():
+    if not line_gwp.is_pick(decision):
         outcome.applied.append(_entry("choice", choice.id, None, status=status, value=sources.FOLLOW_SCOPE,
                                       decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
                                       uses="the line follows its scope's emission factor source"))
@@ -912,6 +917,29 @@ def _ef_source(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, co
                                   uses=f"every gas of this line is calculated on {sources.label_of(str(picked))}"))
 
 
+def _gwp_set_pick(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, context: dict[str, Any] | None) -> None:
+    """A line's own GWP set (``line_gwp``): its figures were worked on it already (``recalculation_lines``), so the pick
+    is shown as the line's choice, or said to be unused where the line was not."""
+
+    status, picked = str(decision.get("status")), decision.get("value")
+    if not line_gwp.is_pick(decision):
+        outcome.applied.append(_entry("choice", choice.id, None, status=status, value=line_gwp.FOLLOW_SCOPE,
+                                      decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
+                                      uses="the line follows the GWP set accepted on Methodology review"))
+        return
+    option = next((o for o in choice.options if o.id == picked), None)
+    if option is None or not option.available or ((context or {}).get("gwp_set") or {}).get("effective") != picked:
+        why = (option.why_unavailable if option is not None else None) or "that option is not available for this line."
+        outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="option_not_available",
+                                          message=f"Not applied: {why}"))
+        return
+    choice.chosen, choice.chosen_by = str(picked), "reviewer"
+    outcome.applied.append(_entry("choice", choice.id, None, status=status, value=picked,
+                                  decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
+                                  reason_given=str(decision.get("reason") or ""),
+                                  uses=f"every gas of this line is calculated on {line_gwp.label_of(str(picked))}"))
+
+
 def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outcome: Outcome, panel: str = "",
             site: Mapping[str, float] | None = None, context: dict[str, Any] | None = None) -> str | None:
     """Records a choice's decision; returns the option a grid-region choice picked other than the line's own (the
@@ -931,6 +959,9 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
         return None
     if choice_id == sources.CHOICE_ID:  # its own rules: the pick is not stale by default
         _ef_source(choice, decision, outcome, context)
+        return None
+    if choice_id == line_gwp.CHOICE_ID:  # as the source: the line was worked on it already
+        _gwp_set_pick(choice, decision, outcome, context)
         return None
     then = _basis(decision)
     # an equation a reviewer chose stands whatever the line's default (the company's) becomes: it is not stale
@@ -977,6 +1008,18 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
 
 RECONFIRM = "needs_reconfirm"
 EQ2_TYPICAL_HHV = "eq2_typical_hhv"  # in the basis of a pick made once Eq. 2 could use the typical heat content
+
+
+def _pick_refused(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], site: Mapping[str, float]) -> bool:
+    """An equation pick the line cannot be worked on (``_choice`` says why): the gas keeps its default."""
+
+    if not choice_id.startswith("equation:") or str(decision.get("status")) == "rejected":
+        return False
+    picked = decision.get("value")
+    option = next((o for c in trace.choices if c.id == choice_id for o in c.options if o.id == picked), None)
+    gas = choice_id.split(":", 1)[1]
+    return option is None or not option.available or (
+        option.id != stationary.EQ1 and stationary.route_refusal(trace, gas, option.id, site) is not None)
 
 
 def _eq2_not_standing(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outcome: Outcome,

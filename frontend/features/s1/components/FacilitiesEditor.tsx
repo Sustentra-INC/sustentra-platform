@@ -8,6 +8,7 @@ import type { FacilityList, FacilityShares, SourceAt } from "../api/methodologyR
 import { SHOW_FACILITY_ADDRESS_AND_NUMBERS } from "../constants/features";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { numbersOf, sharedNumberNote, sharedNumbers } from "../utils/facilityNumbers";
+import { openedPlace, type OpenedPlace } from "../utils/sourceAnchor";
 import { Dropdown } from "./Dropdown";
 import { FacilityNumbersField } from "./FacilityNumbersField";
 import { ZipRegionHint } from "./ZipRegionHint";
@@ -102,6 +103,14 @@ function newFacilityId(): string {
   return `facility-${Date.now().toString(36)}-${facilitySeq}`;
 }
 
+/** The list the box shows: the company's list while it waits (as the reviewer has edited it), else the engagement's. */
+export function shownFacilities(engagement: EngagementConfig, list: FacilityList | undefined): FacilityOption[] {
+  if (list?.state !== "pending") return engagement.facilities;
+  return engagement.facilityDraft?.signature === list.signature
+    ? engagement.facilityDraft.facilities
+    : list.facilities.map(({ source: _source, ...facility }) => facility);
+}
+
 export function FacilitiesEditor({
   engagement,
   onChange,
@@ -129,15 +138,11 @@ export function FacilitiesEditor({
   onAccept?: (shown: { signature: string; facilities: FacilityOption[] }) => void;
   /** An action is running (an Accept, for one): nothing can be changed or accepted meanwhile. */
   busy?: boolean;
-  onOpenDocument?: (documentId: string, at?: SourceAt) => void;
+  onOpenDocument?: (documentId: string, at?: SourceAt, place?: OpenedPlace) => void;
 }) {
   const pending = list?.state === "pending";
   const draft = pending && engagement.facilityDraft?.signature === list.signature ? engagement.facilityDraft : undefined;
-  const facilities: FacilityOption[] = !pending
-    ? engagement.facilities
-    : draft
-      ? draft.facilities
-      : list.facilities.map(({ source: _source, ...facility }) => facility);
+  const facilities = shownFacilities(engagement, list);
   const removed = draft?.removed ?? list?.removed ?? [];
   const set = (next: FacilityOption[], gone: string[] = removed) =>
     onChange(pending ? { ...engagement, facilityDraft: { signature: list.signature, facilities: next, removed: gone } } : { ...engagement, facilities: next });
@@ -267,7 +272,7 @@ export function FacilitiesEditor({
                 ) : null}
                 {sourceOf(f) ? (
                   <span className="s1-mr-muted s1-fac__source">
-                    <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId)}>
+                    <button className="s1-linklike s1-mb-source" type="button" onClick={() => onOpenDocument?.(sourceOf(f)!.documentId, undefined, openedPlace(sourceOf(f)!.reference, f.name))}>
                       {sourceOf(f)!.fileName}
                     </button>
                   </span>

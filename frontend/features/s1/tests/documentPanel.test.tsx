@@ -15,6 +15,7 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { ApiError } from "../../../lib/api";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import type { ReviewValue } from "../types/review";
+import { said } from "./said";
 
 /**
  * The document panel over a server that keeps one record per document as the real one does: it un-accepts on an edit,
@@ -38,13 +39,14 @@ const FIELDS: RecordAnswer["fields"] = {
 const server = {
   record: RECORD as DocumentRecord,
   accepted: null as RecordAnswer["accepted"],
+  byValues: null as RecordAnswer["accepted"],
   version: "1",
   secondInMain: false,
   fields: FIELDS,
   others: [] as number[],
   gap: null as RecordAnswer["quantity_gap"],
   /** Answers the next call of a kind with this instead. */
-  refuse: {} as Partial<Record<"GET" | "PUT" | "accept" | "undo", { status: number; body: unknown } | "offline">>,
+  refuse: {} as Partial<Record<"GET" | "PUT" | "accept" | "undo" | "undoValues", { status: number; body: unknown } | "offline">>,
   calls: [] as string[],
   puts: [] as (DocumentRecord & { version: string })[],
   /** Holds each save until it is let go. */
@@ -53,7 +55,7 @@ const server = {
   most: 0,
 };
 const answer = (): RecordAnswer => ({
-  document_id: "d1", record: server.record, accepted: server.accepted, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields, second_in_main: server.secondInMain,
+  document_id: "d1", record: server.record, accepted: server.accepted, accepted_by_values: server.byValues, can_undo_accept: Boolean(server.accepted), counted_in_total: [], other_records: server.others, quantity_gap: server.gap, version: server.version, fields: server.fields, second_in_main: server.secondInMain,
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -74,7 +76,7 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   const path = String(input);
   if (path.endsWith("/pages")) return json(200, { pages: 1 });
   if (!/\/record(\/|$)/.test(path)) return json(404, { detail: "Not found." });
-  const kind = path.endsWith("/undo-accept") ? "undo" : path.endsWith("/accept") ? "accept" : ((init?.method ?? "GET") as "GET" | "PUT");
+  const kind = path.endsWith("/undo-value-accepts") ? "undoValues" : path.endsWith("/undo-accept") ? "undo" : path.endsWith("/accept") ? "accept" : ((init?.method ?? "GET") as "GET" | "PUT");
   server.calls.push(kind);
   const refuse = server.refuse[kind];
   if (refuse) delete server.refuse[kind];
@@ -90,6 +92,7 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   }
   if (kind === "accept") server.accepted = { by: "Casey Quinn", at: "2026-12-27T14:41:00" };
   if (kind === "undo") server.accepted = null;
+  if (kind === "undoValues") server.byValues = null;
   return json(200, answer());
 }
 
@@ -150,7 +153,7 @@ const ready = () => screen.findByRole("textbox", { name: "Fuel quantity" });
 const saved = (n = 1) => waitFor(() => expect(server.puts.length).toBeGreaterThanOrEqual(n), { timeout: 3000 });
 
 beforeEach(() => {
-  Object.assign(server, { record: RECORD, accepted: null, version: "1", secondInMain: false, fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
+  Object.assign(server, { record: RECORD, accepted: null, byValues: null, version: "1", secondInMain: false, fields: FIELDS, others: [], gap: null, refuse: {}, calls: [], puts: [], hold: null, open: 0, most: 0 });
   guard.current = null;
   clearKeptEdits();
   vi.stubGlobal("fetch", vi.fn(serve));
@@ -229,7 +232,7 @@ describe("the record card (PRO-101, PRO-103)", () => {
     await openPanel({ onChanged });
     await ready();
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ · 12\/27\/26, 2:41\sPM$/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ · 12\/27\/26, 2:41\sPM$/))).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledWith("accepted");
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
     expect(server.puts).toHaveLength(0);
@@ -241,19 +244,30 @@ describe("the record card (PRO-101, PRO-103)", () => {
   it("PRO-76: the stamp shows the initials the server sends from Setup", async () => {
     server.accepted = { by: "Jordan Dale", initials: "JAD", at: "2026-12-27T15:00:00" };
     await openPanel();
-    expect(await screen.findByText(/^Accepted by JAD · /)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by JAD · /))).toBeInTheDocument();
+  });
+
+  it("shows a record accepted through its values alone as accepted, and Undo accept takes those back", async () => {
+    server.byValues = { by: "Casey Quinn", at: "2026-12-10T14:41:00" };
+    await openPanel();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    press("Undo accept");
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeInTheDocument();
+    expect(server.calls).toContain("undoValues");
+    expect(server.calls).not.toContain("undo");
   });
 
   it("Undo accept leaves a newer Accept the page has not seen, and says the document changed", async () => {
     await openPanel();
     await ready();
     press("Accept");
-    await screen.findByText(/^Accepted by CQ/);
+    await screen.findByText(said(/^Accepted by CQ/));
     server.version = "2"; // a colleague changed the record and accepted it again
     server.accepted = { by: "Jordan Dale", at: "2026-12-27T15:00:00" };
     press("Undo accept");
     expect(await screen.findByText("The document changed. Check the record, then accept it again.")).toBeInTheDocument();
-    expect(screen.getByText(/^Accepted by JD/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Accepted by JD/))).toBeInTheDocument();
     press("Undo accept");
     expect(await screen.findByRole("button", { name: "Accept" })).toBeEnabled();
   });
@@ -279,7 +293,7 @@ describe("the record card (PRO-101, PRO-103)", () => {
     server.accepted = { by: "jordan.dale@example.com", at: "2026-12-27T14:41:00" };
     await openPanel();
     await ready();
-    expect(screen.getByText(/^Accepted by JD · /)).toBeInTheDocument();
+    expect(screen.getByText(said(/^Accepted by JD · /))).toBeInTheDocument();
     expect(screen.queryByText(/example\.com/)).toBeNull();
   });
 
@@ -482,7 +496,7 @@ describe("nothing typed is lost", () => {
     await ready();
     server.accepted = { by: "Jordan Dale", at: "2026-12-27T09:00:00" };
     press("Accept");
-    expect(await screen.findByText(/^Accepted by JD · /)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by JD · /))).toBeInTheDocument();
     expect(server.calls).not.toContain("accept");
   });
 
@@ -500,7 +514,7 @@ describe("nothing typed is lost", () => {
     expect(box("Fuel quantity")).toHaveValue("900");
     expect(server.accepted).toBeNull();
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
   });
 
   it("a refused Accept says why in words", async () => {
@@ -520,7 +534,7 @@ describe("two people, one record", () => {
     await ready();
     type("Fuel quantity", "1,300");
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
     expect(server.calls.filter((c) => c !== "GET")).toEqual(["PUT", "accept"]);
     expect(server.puts[0].quantity.number).toBe("1,300");
     expect(server.most).toBe(1);
@@ -537,7 +551,7 @@ describe("two people, one record", () => {
     expect(server.puts).toHaveLength(1);
     expect(server.calls).not.toContain("accept");
     press("Accept");
-    expect(await screen.findByText(/^Accepted by CQ/)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by CQ/))).toBeInTheDocument();
     expect(server.record.fuel).toBe("Propane");
   });
 
@@ -633,7 +647,7 @@ describe("two people, one record", () => {
     arrive();
     server.hold = null;
     expect(await screen.findByRole("button", { name: "Keep my changes" }, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getByText(/^The record changed before your changes were saved: accepted by/)).toBeInTheDocument();
+    expect(screen.getByText(said(/^The record changed before your changes were saved: accepted by/))).toBeInTheDocument();
     expect(box("Fuel quantity")).toHaveValue("1,300");
     expect(server.puts).toHaveLength(0);
     expect(server.accepted).not.toBeNull();
@@ -658,7 +672,7 @@ describe("two people, one record", () => {
     await ready();
     server.accepted = { by: "Jordan Dale", at: "2026-12-27T09:00:00" };
     fireEvent(document, new Event("visibilitychange"));
-    expect(await screen.findByText(/^Accepted by JD · /)).toBeInTheDocument();
+    expect(await screen.findByText(said(/^Accepted by JD · /))).toBeInTheDocument();
   });
 
   it("Close without saving drops the edits: the record opens as it is saved", async () => {
@@ -898,18 +912,19 @@ describe("what the read says about a value, under its field", () => {
     expect(screen.queryByText("Sustentra's AI read a different value here")).toBeNull();
   });
 
-  it("marks what the AI suggested, an estimated reading and a warning, while the box holds what was read", async () => {
+  it("PRO-179: says nothing of an AI suggestion, and keeps an estimated reading and a warning, while the box holds what was read", async () => {
     await openPanel({
       readings: [quantity({ ai: { suggested: true }, snippet: "Usage 1,284 therms", sourceKind: "pdf", estimatedRead: true, warnings: ["estimated_read", "unit_ambiguous", "type_unconfirmed"] })],
     });
     await ready();
     const under = within(field("quantity"));
-    expect(under.getByText("Suggested by Sustentra's AI")).toBeInTheDocument();
+    expect(under.queryByText(/Suggested by/)).toBeNull();
+    expect(field("quantity")).not.toHaveTextContent("Usage 1,284 therms");
     expect(under.getByText("Estimated read")).toBeInTheDocument();
     expect(under.getByText("unit unclear")).toBeInTheDocument();
     expect(field("quantity")).not.toHaveTextContent("used in the calculation");
     type("Fuel quantity", "1,300");
-    for (const words of ["Suggested by Sustentra's AI", "Estimated read", "unit unclear"]) expect(screen.queryByText(words)).toBeNull();
+    for (const words of ["Estimated read", "unit unclear"]) expect(screen.queryByText(words)).toBeNull();
   });
 
   it("shows both of two readings, and says a repeated warning once", async () => {
@@ -923,7 +938,6 @@ describe("what the read says about a value, under its field", () => {
     await ready();
     expect(field("quantity")).toHaveTextContent("1300 therm · “Total 1,300” · page 1");
     expect(within(field("quantity")).getAllByText("Sustentra's AI read two different values here").length).toBeGreaterThan(0);
-    expect(within(field("quantity")).queryAllByText("Suggested by Sustentra's AI")).toHaveLength(0);
   });
 
   it("says a warning both the quantity and its unit carry once, under Fuel quantity, with no label for the unit", async () => {
@@ -932,7 +946,6 @@ describe("what the read says about a value, under its field", () => {
     await ready();
     expect(within(recordBox()).getAllByText("unit unclear")).toHaveLength(1);
     expect(within(field("quantity")).getByText("unit unclear")).toBeInTheDocument();
-    expect(within(field("quantity")).getAllByText("Suggested by Sustentra's AI")).toHaveLength(1);
     expect(within(recordBox()).queryByText("Activity unit")).toBeNull();
   });
 
@@ -945,7 +958,7 @@ describe("what the read says about a value, under its field", () => {
     expect(within(field("quantity")).getByText("unexpected format")).toBeInTheDocument();
   });
 
-  it("says a value was not found only while its box is empty, and what a re-read changed", async () => {
+  it("says nothing of a value that was not found, and what a re-read changed", async () => {
     server.record = { ...RECORD, period_end: null };
     await openPanel({
       readings: [
@@ -954,11 +967,9 @@ describe("what the read says about a value, under its field", () => {
       ],
     });
     await ready();
-    expect(within(field("period")).getByText("Not found on the document")).toBeInTheDocument();
-    expect(within(field("period")).getByText("Service period end")).toBeInTheDocument();
-    expect(within(field("period")).getByText("The document was re-read and this value changed. Review it again.")).toBeInTheDocument();
-    type("End date", "02/01/24");
     expect(screen.queryByText("Not found on the document")).toBeNull();
+    expect(screen.queryByText("Service period end")).toBeNull();
+    expect(within(field("period")).getByText("The document was re-read and this value changed. Review it again.")).toBeInTheDocument();
   });
 
   it("puts a warning with no field at the top of the Record box, named, and nothing for a value taken out of the record", async () => {
@@ -979,7 +990,8 @@ describe("what the read says about a value, under its field", () => {
     expect(within(top).queryByText("unexpected format")).toBeNull();
     expect(within(top).queryByText(/Meter number/)).toBeNull();
     expect(within(top).queryByText("Fueling location")).toBeNull(); // the record has no place for it: nothing is missing
-    expect(within(top).getByText(/The rules chose Natural gas bill, but Sustentra's AI read the document as Fuel oil invoice/)).toBeInTheDocument();
+    expect(within(top).getByText("Type to check")).toBeInTheDocument();
+    expect(within(top).queryByText(/The rules chose/)).toBeNull();
     press("Accept");
     await waitFor(() => expect(screen.queryByText("unexpected format")).toBeNull());
   });
@@ -1022,11 +1034,11 @@ describe("what the read says about a value, under its field", () => {
   });
 
   it("folds a long list and says nothing where there is nothing to say", async () => {
-    const many = Array.from({ length: 12 }, (_, n) => quantity({ id: `candidate:q${n}`, recordIndex: n + 1, value: String(100 + n), ai: { suggested: true }, snippet: `Row ${n}` }));
+    const many = Array.from({ length: 12 }, (_, n) => quantity({ id: `candidate:q${n}`, recordIndex: n + 1, value: String(100 + n), ai: { disagrees: { value: String(900 + n), unit: "therm", quote: `Row ${n}`, page: 1 } } }));
     const first = await openPanel({ readings: many });
     await ready();
     fireEvent.click(within(field("quantity")).getByRole("button", { name: "Show all 12" }));
-    expect(within(field("quantity")).getAllByText("Suggested by Sustentra's AI")).toHaveLength(12);
+    expect(within(field("quantity")).getAllByText("Sustentra's AI read a different value here")).toHaveLength(12);
     first.unmount();
     await openPanel();
     await ready();

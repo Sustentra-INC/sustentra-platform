@@ -62,8 +62,8 @@ export function newId(prefix: "v" | "r"): string {
 const PLAIN_NUMBER = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
 /** `credit`: the document's own figure is negative, so a minus sign is one too. */
 export const isNumberText = (text: string, credit = false) => PLAIN_NUMBER.test(credit ? text.trim().replace(/^-/, "") : text.trim());
-const toNumber = (text: string) => (isNumberText(text, true) ? Number(text.trim().replace(/,/g, "")) : NaN);
-const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+export const toNumber = (text: string) => (isNumberText(text, true) ? Number(text.trim().replace(/,/g, "")) : NaN);
+export const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 const sameWord = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -263,6 +263,20 @@ export function toRecord(form: RecordForm, fields: RecordFields, readings: Revie
     description: form.description?.trim() || null,
     reference: form.references.map((r) => ({ id: r.id, label: r.label.trim() || null, value: r.value.trim() || null, location: r.location })),
   };
+}
+
+/** The record switched between Period and Date (PRO-176): a day that is both ends of a period carries over, and back. */
+export function withDateKind(form: RecordForm, dateKind: RecordForm["dateKind"]): RecordForm {
+  const day = (text: string) => readDate(text) ?? text.trim();
+  const oneDay = day(form.start) === day(form.end);
+  if (dateKind === "date") {
+    return oneDay && day(form.start)
+      ? { ...form, dateKind, date: form.start, dateLocation: form.periodLocation ?? form.dateLocation }
+      : { ...form, dateKind };
+  }
+  return oneDay && day(form.date)
+    ? { ...form, dateKind, start: form.date, end: form.date, periodLocation: form.dateLocation ?? form.periodLocation }
+    : { ...form, dateKind };
 }
 
 /* ------------------------------------- what stops an Accept or a save ------------------------------------- */

@@ -331,6 +331,7 @@ def list_view(approach: str | None, settings: Mapping[str, Any] | None,
     else:
         state = "pending"
     return {"approach": approach, "state": state, "rows": rows,
+            "emptied": state == "pending" and not rows and bool(stored and stored["shares"]),
             "accepted_by": stored.get("by") if state == "accepted" and stored else None,
             "accepted_at": stored.get("at") if state == "accepted" and stored else None}
 

@@ -27,13 +27,14 @@ def test_not_counted_hints_send_the_reviewer_to_supporting_documents() -> None:
         "not_on_a_line": "Place {them} in Supporting documents.",
         "in_general": "Move {them} from Unassigned onto a calculation line in Supporting documents.",
         "awaiting_reread": "Re-read in Supporting documents.",
-        "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
+        "no_calculation_line": "Open {them} from Supporting documents, correct {its} fuel, energy or refrigerant type, and accept {them}.",
         "no_vehicle_group": "Place {them} in Supporting documents.",
         "fuel_shared_by_vehicle_groups": "Place {them} in Supporting documents.",
         "facility_not_in_setup": "Add {it} in Methodology review.",
         "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number "
                                             "is on more than one facility in Methodology review).",
         "facility_ambiguous": "Choose the facility in Supporting documents.",
+        "facility_lines_disagree": "Choose the facility in Supporting documents.",
         "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
         "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row "
                                     "names, in Supporting documents.",
@@ -80,7 +81,7 @@ def test_evidence_action_refusals_name_supporting_documents() -> None:
     assert source.count("That document isn't in Supporting documents for this engagement.") == 7
     assert "That line no longer exists. Reload Supporting documents and pick another place." in source
     assert "This folder was already deleted. Reload Supporting documents to see the current folders." in source
-    assert "That facility is not in Setup. Reload Supporting documents and pick another." in source
+    assert "That facility is not in Methodology review. Reload Supporting documents and pick another." in source
     assert "Another reviewer already chose a facility for this document. Reload Supporting documents to see it." in source
     assert "or place it from Supporting documents." in source
 

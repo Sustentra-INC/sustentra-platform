@@ -136,13 +136,13 @@ def test_every_scope_2_category_waiting_for_a_pick_says_so(category: str) -> Non
     assert "Choose one on the line" in gated["message"] and "Awaiting Accept" not in gated["message"]
 
 
-def test_the_options_list_the_accepted_loaded_sources_only() -> None:
+def test_the_options_list_the_accepted_loaded_sources_and_a_stationary_lines_own() -> None:
     def ids(response: dict[str, Any]) -> list[str]:
         return [o["id"] for o in response["ef_sources"]["options"]]
 
     assert ids(run((), ())) == []
-    assert ids(run(("desnz_ghg_conversion_2026",), ("desnz_ghg_conversion_2026",))) == []
-    assert ids(run((HUB, HUB24), ("desnz_ghg_conversion_2026",))) == [HUB, HUB24]
+    assert ids(run((), (HUB24,))) == [HUB24]
+    assert ids(run((HUB,), ("desnz_ghg_conversion_2026",))) == [HUB, HUB24, CFR]  # PRO-162: once Scope 1 has one
 
 
 def test_a_facility_whose_lines_pick_different_sources_says_why() -> None:

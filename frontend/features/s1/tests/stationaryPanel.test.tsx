@@ -55,13 +55,13 @@ const traceOf = (name: Name) => structuredClone(real.traces[name]) as unknown as
 const lineOf = (name: keyof typeof real.lines) => structuredClone(real.lines[name]) as unknown as CalculationLine;
 const rowsOf = (t: LineTrace) => t.inputs["activity.total"].rows!;
 
-function extras(): StationaryExtras {
+function extras(reported?: StationaryExtras["reported"]): StationaryExtras {
   const store = renderHook(() => useVerificationStore()).result.current;
-  return { name: "Natural gas · Kansas City Plant", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store } };
+  return { name: "Natural gas · Kansas City Plant", totalName: "Total mtCO₂e of Kansas City Plant / Natural Gas / Scope 1", gwpSet: "IPCC AR5", accept: { key: "vr:calc:k", store }, reported };
 }
-async function open(trace: LineTrace, props: { canDecide?: boolean } = {}) {
+async function open(trace: LineTrace, props: { canDecide?: boolean } = {}, reported?: StationaryExtras["reported"]) {
   server.trace = trace;
-  render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={<p>Summary</p>} stationary={extras()} {...props} />);
+  render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={<p>Summary</p>} stationary={extras(reported)} {...props} />);
   await waitFor(() => expect(document.querySelector("[data-trace-state]")).toBeTruthy());
 }
 /** The text of a table's cells, row by row, without the operators' screen-reader names. */
@@ -255,7 +255,7 @@ describe("the panel as Claire's sheet has it", () => {
   const buttons = (name: string) => screen.getAllByLabelText(name).filter((e) => e.tagName === "BUTTON");
 
   it("shows a difference on outputs only: none on an input of any step (A10)", async () => {
-    await open(traceOf("added"));
+    await open(traceOf("added"), {}, { total: 1500, difference: -65.9145 });
     const withDiff = (name: string | RegExp) => {
       const [head, , recomputed] = grid(name);
       return head.filter((_, i) => / \([+−]/.test(recomputed[i] ?? ""));
@@ -314,8 +314,7 @@ describe("the panel as Claire's sheet has it", () => {
   it("offers an edit on the GWP and the consolidated share, with no unit on the GWP (PRO-114)", async () => {
     const user = userEvent.setup();
     await open(traceOf("added"));
-    await user.click(step3().getByRole("button", { name: "Actions for CH₄ global warming potential" }));
-    await user.click(await screen.findByRole("menuitem", { name: /^Edit/ }));
+    await user.click(within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getAllByRole("button", { name: "28" }).at(-1)!);
     const field = screen.getByLabelText("Value: CH₄ global warming potential");
     await user.clear(field);
     await user.type(field, "30");
@@ -324,7 +323,8 @@ describe("the panel as Claire's sheet has it", () => {
     await user.click(screen.getByRole("button", { name: /^Save/ }));
     await waitFor(() => expect(server.posts).toHaveLength(1));
     expect(server.posts[0]).toMatchObject({ path: "/engagements/E1/calculation-lines/k/inputs/gwp.CH4/recomputed", body: { action: "edit", value: 30, reason: "Fossil methane" } });
-    expect(within(screen.getByRole("region", { name: "Results" })).getAllByRole("button", { name: /^Actions for .*[Ss]hare/ }).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("table", { name: "Results · CO₂" })).getAllByRole("button", { name: "60%" }).at(-1)!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[title^="Edit "]')).toBeNull();
   });
 
   it("has one Notes icon per box, and keeps a gas's own notes reachable while it has some (A8)", async () => {
@@ -356,7 +356,7 @@ describe("Results (PRO-112)", () => {
   });
 
   it("adds the three share-adjusted figures to the Total, named from the line, with no Gases added box", async () => {
-    await open(traceOf("added"));
+    await open(traceOf("added"), {}, { total: 1465.9602, difference: -31.8687 });
     const [, company, recomputed] = grid("Total mtCO₂e of Kansas City Plant / Natural gas / Scope 1");
     expect(company).toEqual(["Company", "1,464.46 mtCO₂e", "+", "0.77 mtCO₂e", "+", "0.73 mtCO₂e", "=", "1,465.96 mtCO₂e"]);
     expect(recomputed).toEqual(["Recomputed", "1,432.62 mtCO₂e", "+", "0.76 mtCO₂e", "+", "0.72 mtCO₂e", "=", "1,434.09 mtCO₂e (−31.87)"]);
@@ -372,14 +372,26 @@ describe("Results (PRO-112)", () => {
       expect(recomputed).toEqual(["Recomputed", "—", "—", "×", "100%", "=", "—", "", "—"]);
     }
     const [, company, recomputed] = grid(/^Total mtCO₂e of/);
-    expect(company).toEqual(["Company", "—", "+", "—", "+", "—", "=", "—"]);
+    expect(company).toEqual(["Company", "—", "+", "—", "+", "—", "=", "Not entered"]);
     expect(recomputed).toEqual(["Recomputed", "—", "+", "—", "+", "—", "=", "—"]);
   });
 
-  it("shows no company figure on a line the company reported nothing for, and biogenic CO₂ apart", async () => {
+  it("shows no company figure on a line the company reported nothing for, and no biogenic CO₂ row", async () => {
     await open(traceOf("wood"));
     expect(grid("Results · CO₂")[1]).toEqual(["Company", "—", "—", "×", "—", "=", "—", "", "—"]);
-    expect(grid("Biogenic CO₂ (mt) (share-adjusted)")[2]).toEqual(["Recomputed", "1,640 mt", "×", "50%", "=", "820 mt"]);
+    expect(screen.getByRole("region", { name: "Results" }).textContent).not.toMatch(/biogenic (CO₂|mass)/i);
+    // The CO₂ still counts 0: its Step 3 stops at the mass, and the Total is CH₄ and N₂O.
+    expect(grid("Step 3 · CO₂")[0].at(-1)).toBe("Mass (mt)");
+    expect(grid("Results · CO₂")[2].at(-1)).toBe("0.00 mtCO₂e");
+    expect(grid(/^Total mtCO₂e of/)[2].filter((c) => c?.includes("mtCO₂e"))).toEqual(["0.00 mtCO₂e", "1.76 mtCO₂e", "8.35 mtCO₂e", "10.11 mtCO₂e"]);
+  });
+
+  it("gives biogenic CO₂ no GWP and no CO₂e on the summary either, as the working does", () => {
+    const line = lineOf("credit");
+    Object.assign(line.step3!.gases.find((g) => g.gas === "CO2")!, { biogenic: true, co2e_t: 0 });
+    render(<StationaryFallback line={line} extras={extras()} />);
+    expect(grid("Step 3 · CO₂")[0].at(-1)).toBe("Mass (mt)");
+    expect(grid("Step 3 · CH₄")[0].at(-1)).toBe("CH₄ (mtCO₂e)");
   });
 
   it("keeps the notes left on the old Gases added box reachable, and shows no button without any", async () => {
@@ -399,6 +411,54 @@ describe("Results (PRO-112)", () => {
     render(screenWith(0));
     await screen.findByRole("region", { name: "Results" });
     expect(screen.queryByRole("button", { name: /gases added/ })).toBeNull();
+  });
+});
+
+describe("the company total of the last line is the one the company reported", () => {
+  /** The line's row, and the last line of its panel, for a reported total of the line. */
+  async function both(reported: number | null, trace: LineTrace | null = traceOf("shared")) {
+    server.trace = trace;
+    const line = lineOf("shared");
+    const ours = line.results!.total_co2e_t!;
+    Object.assign(line, { reported_total_co2e_t: reported, difference_t: reported === null ? null : ours - reported, difference_pct_of_base: null });
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<CalculationPanels only={["stationary"]} engagementId="E1" lines={[line]} comparisons={[]} gwpSet="IPCC AR5" gwpSetName="IPCC AR5" settings={{}} onSave={async () => null} store={store} />);
+    if (trace) await waitFor(() => expect(document.querySelector("[data-trace-state]")).toBeTruthy());
+    else await waitFor(() => expect(server.gets).toBe(1));
+    const row = Array.from(document.querySelector("tr.s1-vw-row")!.children).slice(2).map((c) => c.textContent);
+    return { row, panel: grid(trace ? /^Total mtCO₂e of/ : "Total").slice(1) };
+  }
+
+  it.each([["the working", true], ["the summary shown while it loads", false]])("gives the row's company total and difference on %s, whatever the typed activity works out to", async (_, working) => {
+    // The typed 46,000 MMBtu works out to 2,443.27.
+    const { row, panel } = await both(1134, working ? traceOf("shared") : null);
+    expect(row).toEqual(["1,134.0", "1,434.1", "+300.1"]);
+    // Its gases are not the parts of 1,134, so none is shown as adding up to it.
+    expect(panel[0]).toEqual(["Company", "—", "+", "—", "+", "—", "=", "1,134.00 mtCO₂e"]);
+    expect(panel[1].at(-1)).toBe("1,434.09 mtCO₂e (+300.09)");
+  });
+
+  it.each([["the working", true], ["the summary", false]])("shows what the row shows where the workbook gives no total, on %s, and no difference", async (_, working) => {
+    const { row, panel } = await both(null, working ? traceOf("shared") : null);
+    expect(row).toEqual(["Not entered", "1,434.1", "—"]);
+    expect(panel[0]).toEqual(["Company", "—", "+", "—", "+", "—", "=", "Not entered"]);
+    expect(panel[1].at(-1)).toBe("1,434.09 mtCO₂e");
+  });
+
+  it("keeps a reported 0 a 0, and says no difference where there is none", async () => {
+    expect((await both(0)).panel[0].at(-1)).toBe("0.00 mtCO₂e");
+    cleanup();
+    expect((await both(1434.0915)).panel.map((r) => r.at(-1))).toEqual(["1,434.09 mtCO₂e", "1,434.09 mtCO₂e"]);
+  });
+
+  it("takes the difference from the figure on screen while the row still has the one before a decision", async () => {
+    await open(traceOf("credit"), {}, { total: 1134, difference: 300.09 });
+    expect(grid(/^Total mtCO₂e of/)[2].at(-1)).toBe("1,115.40 mtCO₂e (−18.60)");
+  });
+
+  it("gives no difference where the row gives none: a line that is not in the total", async () => {
+    await open(traceOf("net"), {}, { total: 2500, difference: null });
+    expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1)).join()).not.toContain("(");
   });
 });
 
@@ -432,14 +492,126 @@ describe("what the review of 27 December found", () => {
   const summary = (name: keyof typeof real.lines) => render(<StationaryFallback line={lineOf(name)} extras={extras()} />);
 
   it("keeps every share-adjusted figure when a share is typed on a line with a company figure, the company at its own share", async () => {
-    await open(traceOf("shared"));
+    await open(traceOf("shared"), {}, { total: 2500, difference: -1065.9085 });
     for (const [gas, company, recomputed] of [["CO₂", "2,440.76", "1,432.62"], ["CH₄", "1.29", "0.76"], ["N₂O", "1.22", "0.72"]]) {
       const rows = grid(`Results · ${gas}`);
       expect([rows[1][4], rows[1].at(-1)]).toEqual(["100%", `${company} mtCO₂e`]);
       expect(rows[2][4]).toContain("60%");
       expect(rows[2].at(-1)).toContain(`${recomputed} mtCO₂e (−`);
     }
-    expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1))).toEqual(["2,443.27 mtCO₂e", "1,434.09 mtCO₂e (−1,009.18)"]);
+    expect(grid(/^Total mtCO₂e of/).slice(1).map((r) => r.at(-1))).toEqual(["2,500.00 mtCO₂e", "1,434.09 mtCO₂e (−1,065.91)"]);
+  });
+
+  it("links each company figure of the working to the workbook cell it was read from", async () => {
+    const trace = structuredClone(traceOf("added")) as LineTrace;
+    const cell = (at: string) => ({ kind: "workbook_cell", document_id: "WB-1", file_name: "inventory.xlsx", sheet: "Calc", cell: at });
+    const co2 = trace.steps.flatMap((s) => s.blocks).find((b) => b.id === "emissions.CO2")!;
+    co2.company = {
+      terms: [
+        { op: null, operand: { column: "activity", value: null } },
+        { op: "×", operand: { column: "ef", value: 35.06, unit: "kg/MMBtu", source: cell("D5") } },
+        { op: "×", operand: { column: "conversion", value: null } },
+      ],
+      result: { column: "mass", value: null },
+    } as never;
+    await open(trace);
+    const theirs = grid("Step 3 · CO₂")[1];
+    expect(theirs.join()).toContain("35.06 kg/MMBtu");
+    expect(theirs.join()).not.toMatch(/53\.06/); // never our factor in the company's row
+    await userEvent.setup().click(screen.getByRole("button", { name: "35.06 kg/MMBtu" }));
+    expect(document.body.textContent).toMatch(/cell D5.*inventory\.xlsx.*Sheet: Calc/);
+  });
+
+  it("puts a workbook record beside the bill for its own period, and one with no such bill on its own row", async () => {
+    const trace = traceOf("added");
+    const [bill] = rowsOf(trace);
+    const record = (n: number, value: number, period: object | undefined, row_id?: string) => ({
+      id: `activity.record.${n}`, level: "line" as const, step: "activity", label: `Record ${n}`, status: "suggested" as const, value: null, unit: null, period, row_id,
+      suggestion: { value, unit: "therm", source: { kind: "workbook_cell" as const, document_id: "WB", sheet: "Fuel", cell: `C${n}` } },
+    }) as NonNullable<LineTrace["company_values"]>[number];
+    trace.company_values = [
+      record(1, 200, { text: "Dec 2031", start: "2031-12-01", end: "2031-12-31" }),
+      record(2, 85, { text: "x" }, bill.id),
+      record(3, 7, { text: "Week 3" }),
+      record(4, 9, undefined),
+    ];
+    await open(trace);
+    const table = screen.getByRole("table", { name: "Step 1 · Activity data" });
+    const cells = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent ?? ""));
+    expect(cells[0][0]).toBe(bill.period);
+    expect(cells[0][1]).toContain("85");
+    const own = (value: string) => cells.find((c) => c[1].startsWith(value))!;
+    expect([own("200")[0], own("200")[3]]).toEqual(["12/01/31 – 12/31/31", "—"]);
+    expect(own("7")[0]).toBe("Week 3");
+    expect(own("9")[0]).toBe("—");
+    expect(cells.filter((c) => c[1].startsWith("200"))).toHaveLength(1);
+  });
+
+/** Step 3 with the company's working as the server fills it: the workbook's heat content is a term of each gas. */
+  const withHeat = (chosen: "eq_1" | "eq_2", said: number | null = 1030) => {
+    const trace = traceOf("added");
+    const cell = { kind: "workbook_cell" as const, document_id: "WB", file_name: "a.xlsx", sheet: "Calc", cell: "E2" };
+    for (const gas of ["CO2", "CH4", "N2O"]) {
+      const block = trace.steps.flatMap((s) => s.blocks).find((b) => b.id === `emissions.${gas}`)!;
+      const terms = [
+        { op: null, operand: { column: "activity", value: null } },
+        { op: "×", operand: { column: "hhv", value: said, unit: "Btu/scf", source: said === null ? undefined : cell } },
+        { op: "×", operand: { column: "ef", value: null } },
+        { op: "×", operand: { column: "conversion", value: null } },
+      ];
+      if (said !== null) block.company = { terms, result: { column: "mass", value: null } } as never;
+      if (chosen === "eq_2") block.recomputed!.terms.splice(1, 0, { op: "×", operand: { column: "hhv", value: 0.001026, unit: "MMBtu/scf", input_id: "hhv" } } as never);
+      trace.choices.find((c) => c.id === `equation:${gas}`)!.chosen = chosen;
+    }
+    const heat = (id: string, status: string, value: number) => ({
+      id, level: "line", step: "emissions", label: id, status, value: status === "suggested" ? null : value, unit: "Btu/scf", source: cell, suggestion: { value, unit: "Btu/scf", source: cell },
+    }) as unknown as NonNullable<LineTrace["company_values"]>[number];
+    return { trace, heat };
+  };
+  const step3 = () => within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" }));
+  const heatCell = (gas: string) => {
+    const table = step3().getByRole("table", { name: `Step 3 · ${gas}` });
+    const at = within(table).getAllByRole("columnheader").findIndex((h) => h.textContent === "Heat content (HHV)");
+    return at < 0 ? null : (within(table).getAllByRole("row")[1].children[at] as HTMLElement);
+  };
+
+  it.each(["eq_1", "eq_2"] as const)("takes the workbook's heat content on its own Heat content (HHV) field, once (%s)", async (chosen) => {
+    const { trace, heat } = withHeat(chosen);
+    trace.company_values = [heat("hhv.1", "suggested", 1030)];
+    await open(structuredClone(trace));
+    expect(step3().queryByRole("group", { name: "Company value hhv.1" })).toBeNull(); // nothing waits for it
+    cleanup();
+    trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits = "hhv.1";
+    await open(structuredClone(trace));
+    expect(document.body.textContent).not.toContain("Workbook heat content");
+    const moves = () => within(within(heatCell("CO₂")!).getByRole("group", { name: "Company value hhv.1" })).getAllByRole("button").map((b) => b.textContent);
+    expect(within(heatCell("CO₂")!).getAllByRole("button", { name: /1,?030.* Btu\/scf/ })).toHaveLength(1);
+    expect(heatCell("CO₂")!.textContent).toContain("Suggested");
+    expect(moves()).toEqual(["Accept", "Edit"]); // no Reject (Claire, 28 Dec)
+    expect(step3().getAllByRole("group", { name: "Company value hhv.1" })).toHaveLength(1); // not once per gas
+    // No new words in the recomputed cell while the line waits.
+    expect(within(step3().getByRole("table", { name: "Step 3 · CO₂" })).queryByText("Awaiting review")).toBeNull();
+    cleanup();
+    delete trace.choices.find((c) => c.id === "equation:CO2")!.company_awaits;
+    trace.company_values = [heat("hhv.1", "accepted", 1030)];
+    await open(structuredClone(trace));
+    expect(moves()).toEqual(["Edit", "Revert"]);
+  });
+
+  it("shows each heat content once where the workbook's records state different ones", async () => {
+    const { trace, heat } = withHeat("eq_1");
+    for (const b of trace.steps.flatMap((s) => s.blocks)) for (const t of b.company?.terms ?? []) if (t.operand.column === "hhv") t.operand.value = null;
+    trace.company_values = [heat("hhv.1", "accepted", 1030), heat("hhv.2", "accepted", 1040)];
+    await open(trace);
+    expect(within(heatCell("CO₂")!).getAllByRole("button", { name: /Btu\/scf/ }).map((b) => b.textContent)).toEqual(["1030 Btu/scf", "1040 Btu/scf"]);
+    expect(heatCell("CO₂")!.textContent).not.toContain("—");
+  });
+
+  it("adds no words beside a default the company's workbook gave", async () => {
+    const trace = traceOf("added");
+    trace.choices.find((c) => c.id === "equation:CO2")!.chosen_by = "company";
+    await open(trace);
+    expect(within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).queryByText("From the workbook")).toBeNull();
   });
 
   it("says Edited on a typed share once, not once per gas", async () => {
@@ -478,16 +650,17 @@ describe("what the review of 27 December found", () => {
     expect(server.posts[0].body).toMatchObject({ action: "edit", value: 4800 });
   });
 
-  it("names the GWP set as the sheet does, as text, and shows a dash while none is accepted", async () => {
+  it("names the GWP set as the sheet does, in a dropdown, and shows a dash while none is accepted", async () => {
     await open(traceOf("added"));
     const step3 = () => screen.getByRole("region", { name: "Step 3 · Emissions by gas" });
-    expect(step3().textContent).toMatch(/GWP set IPCC AR5CO₂/);
-    expect(within(step3()).queryByRole("button", { name: /GWP set/ })).toBeNull();
+    expect(shownIn(within(step3()).getByRole("button", { name: "GWP set" }))).toBe("IPCC AR5");
     cleanup();
     server.trace = traceOf("waiting_gwp");
     render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), gwpSet: null }} />);
     await screen.findByRole("region", { name: "Results" });
     expect(step3().textContent).toMatch(/GWP set ?—/);
+    expect(optionsOf(within(step3()).getByRole("button", { name: "GWP set" })).map((o) => o.label)).toEqual(["IPCC AR6", "IPCC AR5", "IPCC AR4"]);
+    expect(document.body.textContent).not.toMatch(/whole engagement/);
   });
 
   it("shows — for a facility with no share, never null%", () => {
@@ -495,9 +668,9 @@ describe("what the review of 27 December found", () => {
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "10.612 mt", "10.61 mtCO₂e", "×", "—", "=", "—", "", "—"]);
     expect(document.body.textContent).not.toMatch(/null|undefined|NaN/);
     cleanup();
-    summary("unmapped_company"); // the company's total takes the same share: unknown, never 0
-    expect(grid("Results · CO₂")[1][2]).toBe("13.27 mtCO₂e");
-    expect(grid("Total").slice(1).map((r) => r.at(-1))).toEqual(["—", "—"]);
+    summary("unmapped_company"); // the summary's company figures are worked on our factors: never shown as the company's
+    expect(grid("Results · CO₂")[1][2]).toBe("—");
+    expect(grid("Total").slice(1).map((r) => r.at(-1))).toEqual(["Not entered", "—"]);
   });
 
   it("shows one conversion per unit in Step 2 of a line that mixes units, on the working and on its summary", async () => {
@@ -520,7 +693,7 @@ describe("what the review of 27 December found", () => {
     render(<TraceSection engagementId="E1" lineKey="k" version="1" fallback={null} stationary={{ ...extras(), companySource: "typed" }} />);
     await screen.findByRole("region", { name: "Results" });
     const first = within(screen.getAllByRole("table", { name: "Step 1 · Activity data" })[0]).getAllByRole("row").at(-1)!;
-    expect(first.children[1].textContent?.trim()).toBe("Typed in Setup");
+    expect(first.children[1].textContent?.trim()).toBe("Typed on Verification");
     cleanup();
     render(<StationaryFallback line={lineOf("mixed")} extras={{ ...extras(), companySource: "typed" }} />);
     expect(total()).toBe("—");
@@ -539,7 +712,7 @@ describe("what the review of 27 December found", () => {
       const results = within(screen.getByRole("region", { name: "Results" }));
       expect(results.getAllByText("Not available").length).toBeGreaterThan(0);
       if (missing === "whole") {
-        expect(within(screen.getByRole("region", { name: "Step 3 · Emissions by gas" })).getByText("Not available")).toBeTruthy();
+        for (const gas of ["CO₂", "CH₄", "N₂O"]) expect(grid(`Step 3 · ${gas}`)[2].at(-1)).toBe("—"); // its row stays, empty
         expect(document.body.textContent).not.toMatch(/\b0(\.0+)? (MMBtu|mt)|No conversion/);
       } else {
         expect(document.body.textContent).toContain("36.98 mt"); // the part that was worked stays
@@ -587,17 +760,17 @@ describe("what the review of 27 December found", () => {
   });
 
   it("does not compare the worked part of a line with the company's whole figure, on the working or its summary", async () => {
-    const check = () => {
-      expect(grid("Step 2 · Conversion").slice(1).map((r) => r.at(-1))).toEqual(["500.00 MMBtu", "100.00 MMBtu"]);
-      expect(grid("Step 3 · CO₂").slice(1).map((r) => r.at(-1))).toEqual(["36.98 mtCO₂e", "7.40 mtCO₂e"]);
+    const check = (theirs: string[]) => {
+      expect(grid("Step 2 · Conversion").slice(1).map((r) => r.at(-1))).toEqual([theirs[0], "100.00 MMBtu"]);
+      expect(grid("Step 3 · CO₂").slice(1).map((r) => r.at(-1))).toEqual([theirs[1], "7.40 mtCO₂e"]);
       expect(grid("Step 3 · CO₂")[2].join()).toContain("7.396 mt,");
       expect(document.body.textContent).not.toMatch(/\([+−][\d,.]+\)/);
       expect(grid(/^Total/).at(-1)!.at(-1)).toBe("Not available");
     };
     await openLine("no_factor_mixed_company", traceOf("no_factor_mixed_company"));
-    check();
+    check(["—", "—"]); // the summary: nothing worked on our factors under the company's name
     await waitFor(() => expect(document.querySelector('[data-trace-state="partial"]')).toBeTruthy());
-    check();
+    check(["500.00 MMBtu", "36.98 mtCO₂e"]);
   });
 
   it("lists the records of a line of which nothing could be calculated, on the working as on its summary", async () => {
@@ -606,7 +779,7 @@ describe("what the review of 27 December found", () => {
     check();
     await waitFor(() => expect(document.querySelector('[data-trace-state="blocked"]')).toBeTruthy());
     check();
-    expect(screen.queryByRole("table", { name: "Step 2 · Conversion" })).toBeNull();
+    expect(grid("Step 2 · Conversion")[2]).toEqual(["Recomputed", "—", "×", "—", "=", "—"]);
   });
 
   it.each(["electricity", "steam", "fugitive"] as const)("shows an empty share, and a real 0%%, on a line at 0 or less of another type (%s)", async (type) => {
@@ -644,10 +817,10 @@ describe("what the review of 27 December found", () => {
     expect(screen.getByRole("option", { selected: true }).textContent).toMatch(/has no per-gallon factor/);
   });
 
-  it("does not take a GWP before a set is accepted, and says where it is chosen", async () => {
+  it("does not take a GWP before a set is accepted, and says what it waits for", async () => {
     await open(traceOf("waiting_gwp"));
     expect(screen.queryByRole("button", { name: /^Actions for .*warming potential/ })).toBeNull();
-    const cell = within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByTitle(/the GWP is chosen for the whole engagement on Methodology review/);
+    const cell = within(screen.getByRole("table", { name: "Step 3 · CH₄" })).getByTitle(/accept the GWP set there to calculate CO₂e/);
     expect(cell.textContent).toBe("—");
     // The share-adjusted mass needs no GWP.
     expect(grid("Results · CO₂")[2]).toEqual(["Recomputed", "2,387.70 mt", "—", "×", "100%", "=", "2,387.70 mt (−53.06)", "", "—"]);
@@ -660,6 +833,24 @@ describe("what the review of 27 December found", () => {
     expect(notes).toHaveLength(2); // CO₂, where 1 stayed 1, and CH₄
     for (const n of notes) expect(n).toBe("Your edit was not applied: the GWP set changed from IPCC AR5 to IPCC AR6 after this GWP was entered, so the set's own GWP is used. Enter it again to use it.");
     expect(document.body.textContent).not.toMatch(/t CO₂e\/t/);
+  });
+
+  it("says a typed GWP that another set put out of use was not applied, and does not mark the set's own number as edited", async () => {
+    const decided = { status: "edited", by: "Dana", at: "2026-12-29T10:00:00.000Z", value: 30, reason: "Lab" };
+    const line = (inUse: boolean) => {
+      const trace = traceOf("added");
+      trace.inputs["gwp.CH4"].recomputed = { ...trace.inputs["gwp.CH4"].recomputed!, decision: decided } as never;
+      server.decisions = { applied: [], not_applied: inUse ? [] : [{ target: "input", id: "gwp.CH4", side: "recomputed", status: "edited", reason: "stale", message: "Not applied: the GWP set changed.", entered: { value: 30, unit: "t CO2e/t" } }] };
+      return trace;
+    };
+    const marks = () => within(screen.getByRole("table", { name: "Step 3 · CH₄" })).queryAllByText("Edited").length;
+    await open(line(true));
+    expect(marks()).toBe(1);
+    cleanup();
+    await open(line(false));
+    expect(marks()).toBe(0);
+    expect(screen.getByText("Your edit was not applied: the GWP set changed.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Actions for .*CH₄.*(GWP|warming)/i })).toBeTruthy(); // Revert stays
   });
 
   it("says a share that was not applied once, on the first gas", async () => {
@@ -681,7 +872,7 @@ describe("what the review of 27 December found", () => {
   it("writes the summary's figures as the working writes them", async () => {
     // Every cell the summary fills reads as the working's; what the summary does not have (a difference, a name,
     // the company's share-adjusted mass a mass is aligned to) is left out.
-    const cells = () => screen.getAllByRole("table").flatMap((t) => within(t).getAllByRole("row").slice(1).flatMap((r) => Array.from(r.children).map((c, i) => [`${t.getAttribute("aria-label")!.replace(/^Total.*/, "Total")}|${r.children[0].textContent}|${i}`, (c.textContent ?? "").replace(/ \([+−][\d,.]+\)$/, "").replace(/ Typed in Setup$/, "").replace(/0+ mt$/, " mt")] as const)));
+    const cells = () => screen.getAllByRole("table").flatMap((t) => within(t).getAllByRole("row").slice(1).flatMap((r) => Array.from(r.children).map((c, i) => [`${t.getAttribute("aria-label")!.replace(/^Total.*/, "Total")}|${r.children[0].textContent}|${i}`, (c.textContent ?? "").replace(/ \([+−][\d,.]+\)$/, "").replace(/ Typed on Verification$/, "").replace(/0+ mt$/, " mt")] as const)));
     summary("credit");
     const own = new Map(cells());
     cleanup();
@@ -697,7 +888,7 @@ describe("what the review of 27 December found", () => {
       for (const table of ["Step 3 · CO₂", "Step 3 · CH₄", "Step 3 · N₂O", "Results · CO₂", "Results · CH₄", "Results · N₂O", /^Total mtCO₂e of/]) {
         const [head, company, recomputed] = grid(table);
         head.forEach((h, i) => {
-          if (/Mass|mtCO₂e/.test(h ?? "") && company[i] !== "—") expect([name, h, decimals(recomputed[i])]).toEqual([name, h, decimals(company[i])]);
+          if (/Mass|mtCO₂e/.test(h ?? "") && ![company[i], recomputed[i]].includes("—") && company[i] !== "Not entered") expect([name, h, decimals(recomputed[i])]).toEqual([name, h, decimals(company[i])]);
         });
       }
       expect(document.body.textContent).not.toMatch(/(^|[\s(])-\d/);
@@ -731,7 +922,7 @@ describe("what no test caught before", () => {
     const total = grid(/^Total mtCO₂e of/);
     ["CO₂", "CH₄", "N₂O"].forEach((gas, i) => {
       const result = grid(`Results · ${gas}`);
-      expect([total[1][1 + 2 * i], total[2][1 + 2 * i]]).toEqual([result[1].at(-1), result[2].at(-1)!.replace(/ \(.*/, "")]);
+      expect(total[2][1 + 2 * i]).toBe(result[2].at(-1)!.replace(/ \(.*/, ""));
     });
   });
 

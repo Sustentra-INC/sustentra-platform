@@ -37,7 +37,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.utils import get_column_letter
 
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
-from backend.app.services import ef_source, methodology_review
+from backend.app.services import ef_source, line_gwp, methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 from backend.app.services.document_total import COUNTED_IN_TOTAL_LABEL
 from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
@@ -738,6 +738,35 @@ def _page_lookup(register: Mapping[str, Any]) -> dict[tuple[str, str], Any]:
     return {key: next(iter(found)) for key, found in pages.items() if len(found) == 1 and None not in found}
 
 
+def _value_rows(register: Mapping[str, Any]) -> list[list[Any]]:
+    """The "Reviewed values" sheet. A figure the document prints in another unit than it is stored in is shown as
+    printed, as the record shows it (PRO-161); a reviewer's own figure in its own unit stays as typed."""
+
+    rows: list[list[Any]] = []
+    for v in register.get("values") or []:
+        read, decided = v.get("printed"), v.get("printed_reviewed")
+        reviewed = v.get("reviewed_value")
+        if v.get("decision") == "edited":
+            reviewed = _edited_number(reviewed, v.get("extracted"))
+        rows.append([v.get("file_name"), v.get("record_index"), v.get("field"),
+                     read["number"] if read else v.get("extracted"), read["unit"] if read else v.get("unit"),
+                     v.get("decision"), decided["number"] if decided else reviewed,
+                     decided["unit"] if decided else v.get("reviewed_unit"), v.get("reviewer"),
+                     _when(v.get("reviewed_at")), v.get("page"), v.get("snippet")])
+    return rows
+
+
+def _as_printed(row: Mapping[str, Any], counted: Any) -> tuple[Any, Any, Any]:
+    """A line record's quantity, unit and amount counted in the unit its document prints, else as stored."""
+
+    printed, quantity = row.get("printed"), row.get("quantity")
+    if not isinstance(printed, Mapping) or not isinstance(quantity, (int, float)):
+        return quantity, row.get("unit"), counted
+    if isinstance(counted, (int, float)) and quantity:
+        counted = printed["quantity"] if counted == quantity else round(counted * printed["quantity"] / quantity, 6)
+    return printed["quantity"], printed["unit"] or row.get("unit"), counted
+
+
 def _source_rows(recalculation: Mapping[str, Any], register: Mapping[str, Any]) -> list[list[Any]]:
     return [entry[0] for entry in _source_entries(recalculation, register)]
 
@@ -792,9 +821,10 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
                 free["used"] = True
             labels = {str(m["doc"].get("record")) for m in matches}
             file_name, record = _split_record(next(iter(labels)) if len(labels) == 1 else None)
+            quantity, unit, amount = _as_printed(row, counted)
             rows.append(([category, name or None, row.get("file_name") or file_name or _NO_FILE, record,
-                          row.get("quantity"), row.get("unit"),
-                          no_figure or waiting or (steam_waiting if row.get("kind") == "mass" else None) or counted,
+                          quantity, unit,
+                          no_figure or waiting or (steam_waiting if row.get("kind") == "mass" else None) or amount,
                           pages.get((str(row.get("document_id")), str(row.get("candidate_id"))))],
                          counts_toward, str(row["document_id"]) if row.get("document_id") else None))
     for entry in entries:
@@ -894,6 +924,23 @@ def _ef_source_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
         rows.append([f"Emission factors, {label}", "; ".join(found) if found else "Not calculated"])
     if blocked:
         rows.append(["Scope 2 not calculated", " ".join(dict.fromkeys(str(i.get("message")) for i in blocked))])
+    return rows
+
+
+def _own_basis_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
+    """Each stationary line a reviewer moved to another emission factor source or GWP set than Methodology review's
+    (Claire's calculation panel spec, rows 13 and 14): the line by name, and what it is calculated on."""
+
+    names = _line_places(recalculation, [], lambda key: key)[0]
+    rows: list[list[Any]] = []
+    for line in recalculation.get("calculation_lines") or []:
+        if not isinstance(line, Mapping) or line.get("key") not in names or line.get("results") is None:
+            continue
+        name, source, gwp = names[line["key"]][0], line.get("ef_source") or {}, line.get("gwp_set") or {}
+        if gwp.get("id") and gwp["id"] != gwp.get("scope_default"):
+            rows.append([f"  GWP basis, {name}", line_gwp.label_of(gwp["id"])])
+        if line.get("counts_toward") == "stationary" and source.get("id") and source.get("chosen_by") == "reviewer":
+            rows.append([f"  Emission factors, {name}", ef_source.label_of(source["id"])])
     return rows
 
 
@@ -1027,9 +1074,9 @@ COMPANY_HEADER = ["Category", "Line", "Company's stated total (t CO2e)", "Recalc
                   "CO2e computed by Sustentra from the company's activity (t CO2e)",
                   "Difference to the CO2e computed from the activity (t CO2e)", "Company figure from", "Note"]
 COMPANY_TONNES = (COMPANY_HEADER[2], COMPANY_HEADER[3], COMPANY_HEADER[4], COMPANY_HEADER[7], COMPANY_HEADER[8])
-COMPANY_SOURCE = {"workbook": "Company workbook (confirmed)", "typed": "Typed in Setup"}
+COMPANY_SOURCE = {"workbook": "Company workbook (confirmed)", "typed": "Typed on Verification"}
 COMPANY_NOTE = ("The company's own figures for each calculation line that has any: from its workbook when a reviewer "
-                "confirmed them there, otherwise as typed in Setup. The stated total is the company's own figure; the "
+                "confirmed them there, otherwise as typed on Verification. The stated total is the company's own figure; the "
                 "CO2e from its activity is computed by Sustentra with the line's factors. A company figure never "
                 "stands in for a recalculated one: a figure that is not available is left empty. Display only.")
 
@@ -1371,6 +1418,7 @@ def build_workbook_with_fingerprint(
         ["Materiality tolerance (%)", recalculation.get("tolerance_pct")],
         ["GWP basis", recalculation.get("gwp_label") or recalculation.get("gwp_set")],
         *_ef_source_rows(recalculation),
+        *_own_basis_rows(recalculation),
         ["Scope 1 recalculated (t CO2e)", total("scope1")],
         *zero_note("scope1", "Scope 1"),
         *[["  Note on Scope 1", str(i.get("message"))] for i in recalculation.get("needs_input") or []
@@ -1507,11 +1555,7 @@ def build_workbook_with_fingerprint(
         book, "Reviewed values",
         ["File", "Record", "Field", "Extracted", "Unit", "Decision", "Reviewed value", "Reviewed unit",
          "Reviewer", "Reviewed at", "Page", "Source text"],
-        [[v.get("file_name"), v.get("record_index"), v.get("field"), v.get("extracted"), v.get("unit"),
-          v.get("decision"), (_edited_number(v.get("reviewed_value"), v.get("extracted"))
-           if v.get("decision") == "edited" else v.get("reviewed_value")), v.get("reviewed_unit"),
-          v.get("reviewer"),
-          _when(v.get("reviewed_at")), v.get("page"), v.get("snippet")] for v in register.get("values") or []],
+        _value_rows(register),
         [40, 8, 30, 18, 10, 14, 16, 12, 30, 20, 6, 60],
     )
 

@@ -258,7 +258,8 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
         {"key": "source_id", "label": "Emission factor source used", "kind": "enum",
          "allowed": list(EF_SOURCE_OFFERED), "optional": True,
          # PRO-115: the name each offered id is shown as (the catalog's name), so no screen shows the raw id.
-         "allowed_labels": {sid: emission_factor_loader.source_catalog()[sid]["name"] for sid in EF_SOURCE_OFFERED}},
+         # Named for every id a row may hold, so a retired one shows by name on the row that has it.
+         "allowed_labels": {sid: emission_factor_loader.source_catalog()[sid]["name"] for sid in EF_SOURCE_IDS}},
     ],
     "multiselect": [
         {"key": "option", "label": "Option", "kind": "text"},
@@ -389,6 +390,10 @@ def row_field(field_id: str) -> dict[str, Any] | None:
         allowed = {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)}
     field = _field(field_id, group, label, kind, allowed)
     field["box"] = ROW_GROUP_BOX[next(name for name, spec in ROW_GROUPS.items() if spec[0] == prefix)]
+    if prefix == "factor:scope1":  # fuels: the sources of the spec's row 13, never one of electricity alone
+        from backend.app.services import ef_source  # late, as below
+
+        next(p for p in field["parts"] if p["key"] == "source_id")["allowed"] = list(ef_source.STATIONARY_SOURCE_IDS)
     if kind == "gwp":
         field["allowed_labels"] = {"set": dict(GWP_SET_LABELS)}
     field["user_added"] = True

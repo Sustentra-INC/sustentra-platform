@@ -163,6 +163,25 @@ describe("leaving an open document with something unsaved", () => {
     expect(await quantity()).toHaveValue("1284");
   });
 
+  it("PRO-181: next document asks first, and the buttons stop at the ends of the list", async () => {
+    await typeUnsaved();
+    const previous = () => screen.getByRole("button", { name: "Previous document" });
+    const next = () => screen.getByRole("button", { name: "Next document" });
+    expect(previous()).toBeDisabled();
+    fireEvent.click(next());
+    await answer("Go back");
+    expect(new URLSearchParams(window.location.search).get("doc")).toBe("jan");
+    expect(await quantity()).toHaveValue("lots");
+    fireEvent.click(next());
+    await answer("Close without saving");
+    expect(new URLSearchParams(window.location.search).get("doc")).toBe("feb");
+    expect(next()).toBeDisabled();
+    expect(previous()).toBeEnabled();
+    fireEvent.click(previous());
+    await settle();
+    expect(new URLSearchParams(window.location.search).get("doc")).toBe("jan");
+  });
+
   it("another engagement asks first", async () => {
     await typeUnsaved();
     fireEvent.click(screen.getByRole("button", { name: "Switch engagement" }));

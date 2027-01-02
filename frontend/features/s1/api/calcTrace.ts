@@ -82,6 +82,8 @@ export interface TraceSourceRef {
   at?: string;
   reason?: string;
   from?: string[];
+  /** The workbook this value was accepted from was withdrawn, marked a duplicate or replaced since. */
+  set_aside?: "withdrawn" | "duplicate" | "superseded";
 }
 
 export interface TraceSuggestion {
@@ -196,10 +198,13 @@ export interface TraceChoice {
   options: TraceChoiceOption[];
   /** The option the recomputed side used. An AI suggestion never sets it. */
   chosen: string;
-  chosen_by: "default" | "reviewer";
+  /** "company": the default is what the company's workbook shows it used (stationary equations, heat content, Step 2). */
+  chosen_by: "default" | "company" | "reviewer";
   /** The choice follows a Methodology review decision (E9): its chosen option is drawn in the Methodology purple. */
   depends_on?: MethodologyDependency[];
   company?: string;
+  /** The company value ("hhv.1") to accept before `company` becomes the default. Absent: nothing waits. */
+  company_awaits?: string;
   suggestion?: TraceSuggestion;
   decision?: TraceDecision;
 }
@@ -213,9 +218,11 @@ export interface TraceOperand {
   input_id?: string;
   /** The result of another step or block (no popover). */
   step_ref?: string;
-  /** Recomputed row only: recomputed − company, same unit. */
+  /** Recomputed row only: recomputed − company, in the recomputed unit. */
   difference?: number;
   differs?: boolean;
+  /** Stationary, company row only: the workbook cell the value was read from, or who entered it. */
+  source?: TraceSourceRef;
 }
 
 export interface TraceTerm {
@@ -302,6 +309,10 @@ export interface CompanyValue {
   /** An accepted or edited value linked to its workbook cell (absent for a typed value, `entered_by_reviewer`). */
   source?: TraceSourceRef;
   entered_by_reviewer?: boolean;
+  /** An activity record's own period: as printed, and its dates (ISO) where the workbook says one period. */
+  period?: { text: string; start?: string; end?: string };
+  /** An activity record: the Step 1 record for the same period. Absent: it is shown on a row of its own. */
+  row_id?: string;
   /** What the locator found; `value` is read from the workbook and is not counted until accepted. */
   suggestion?: { value?: number | string | null; unit?: string | null; source?: TraceSourceRef; [k: string]: unknown };
   decision?: { status: string; by: string; at: string; value?: number | string | null; unit?: string | null; reason?: string | null; document_id?: string; sheet?: string; cell?: string; kind?: string } | null;
@@ -366,6 +377,8 @@ export interface DecisionEntry {
   /** Only on a `stale` entry: the automatic value when the decision was made, and now. */
   automatic_then?: AutomaticFigure;
   automatic_now?: AutomaticFigure;
+  /** Only on a `stale` factor or GWP of a stationary line: what the reviewer typed, kept and not in use. */
+  entered?: { value: number; unit?: string | null };
 }
 
 /** A line's decisions: on the trace response and on each recalculation `calculation_lines[]` entry. */

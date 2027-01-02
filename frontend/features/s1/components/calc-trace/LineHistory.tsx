@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { getLineHistory, type LineHistoryEntry, type LineTrace } from "../../api/calcTrace";
 import { formatSavedAt } from "../../utils/formatSavedAt";
-import { asShown, prettyUnit } from "./format";
+import { asShown, plainNumber, prettyUnit } from "./format";
 
 // PLACEHOLDER — Debo replaces with Claire's design. It only wires GET .../calculation-lines/{line_key}/history:
 // a plain list of who did what and when, newest first. No design decisions here.
@@ -27,6 +27,7 @@ const CHOICE_KIND: Record<string, string> = {
   method: "Calculation method",
   equation: "Equation",
   ef_source: "Emission factor source",
+  gwp_set: "GWP set",
   hhv_source: "Heat content source",
   unit_conversion: "Unit conversion",
 };
@@ -34,7 +35,7 @@ const tagOf = (id: string) => /#[^/]*/.exec(id)?.[0] ?? "";
 const words = (slug: string) => slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
 /** About the whole line, not one of its parts (``is_parts_own`` in the backend's calc_trace/parts.py). */
-const isWhole = (id: string) => ["share", "grid_region", "ef_source"].includes(id.split("/")[0]) || (id.startsWith("gwp.") && !id.includes("#"));
+const isWhole = (id: string) => ["share", "grid_region", "ef_source", "gwp_set"].includes(id.split("/")[0]) || (id.startsWith("gwp.") && !id.includes("#"));
 
 /**
  * " (ccf)" where the line has several parts: what the part's Step 1 and Step 2 headings add, else the unit (and the fuel,
@@ -84,9 +85,11 @@ function nameOf(e: LineHistoryEntry, trace: LineTrace): string {
 /** A value as the panel prints it: a chosen option by its name, a GWP with no unit. */
 function shown(e: LineHistoryEntry, value: number | string | null, unit: string | null, trace: LineTrace): string {
   if (value === null || value === undefined) return "none";
+  if (value === "follow_scope") return "Methodology review"; // the line follows what is accepted there
   if (e.target === "choice") return trace.choices?.find((c) => c.id === e.id)?.options.find((o) => o.id === value)?.label ?? String(value);
   const [number, own] = e.side === "company" || e.target === "company" ? [value, unit] : asShown(trace, e.id, value, unit);
-  return `${number}${own && !e.id.startsWith("gwp.") ? ` ${prettyUnit(own)}` : ""}`;
+  const figure = typeof number === "number" ? plainNumber(Number(number.toPrecision(12))) : number; // 1.05, not 1.0499999999999998
+  return `${figure}${own && !e.id.startsWith("gwp.") ? ` ${prettyUnit(own)}` : ""}`;
 }
 
 /** `version` changes when a decision is saved (the trace is fetched again), so an open list stays current. */

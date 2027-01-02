@@ -275,7 +275,7 @@ function NoteItem({
   }
   return (
     <li className="s1-notepop__note">
-      <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(name)}`} aria-hidden="true">
+      <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(name)}`} aria-hidden="true" title={name}>
         {note.author_initials || initials(name)}
       </span>
       <div className="s1-notepop__body">

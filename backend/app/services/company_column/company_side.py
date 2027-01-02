@@ -9,7 +9,7 @@ between them (the one place it is stated):
    **accepted** or **edited**. A suggested, rejected, not found or reverted-to-pending value is not one. A value whose
    unit is missing, unknown, or not of the right kind (a total that is not a CO2e mass, an activity that is not a unit
    of the conversion table) is never used; it is listed in ``unusable`` and the line is flagged.
-2. ``"typed"``: ``reported_lines`` / ``reported_activity`` typed under "Edit company figures" in Setup.
+2. ``"typed"``: ``reported_lines`` / ``reported_activity`` typed under "Edit company figures" on Verification.
 
 The workbook wins for the whole line when it has at least one usable figure: the line's two company figures always
 come from one place (never a workbook total beside a typed activity). Otherwise the typed figures, else none (the

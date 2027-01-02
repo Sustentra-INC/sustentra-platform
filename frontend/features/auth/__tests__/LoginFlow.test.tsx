@@ -81,6 +81,12 @@ describe("LoginFlow", () => {
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith("/"));
   });
 
+  it("offers no choice about staying signed in", async () => {
+    render(<LoginFlow realm={{ kind: "org", slug: "acme" }} onAuthenticated={vi.fn()} />);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText("Keep me signed in")).toBeNull();
+  });
+
   it("returns to a same-origin ?next= path after login (FE-007)", async () => {
     expect(await signInThroughOtp({ next: "/?view=evidence" })).toBe("/?view=evidence");
   });

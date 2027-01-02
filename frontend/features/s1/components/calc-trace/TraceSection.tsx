@@ -2,9 +2,11 @@
 
 import { Component, useState, type ReactNode } from "react";
 
+import { WorkbookReaderProvider } from "./CompanyWorkbook";
+import { EditModeContext } from "./panelEditing";
 import { TraceActionsProvider, useTraceDecisions } from "./TraceActions";
 import { StationaryTrace, type StationaryExtras } from "./StationaryTrace";
-import { TracePanel } from "./TracePanel";
+import { TracePanel, type ReportedFigures } from "./TracePanel";
 import { useLineTrace } from "./useLineTrace";
 
 const ERROR_TEXT = "The step-by-step trace could not be loaded. The line's summary figures are shown instead.";
@@ -38,7 +40,10 @@ export function TraceSection({
   onDecided,
   canDecide = true,
   stationary,
+  reported,
 }: {
+  /** Any other line: what its row reports, for the panel's last line. */
+  reported?: ReportedFigures;
   /** A stationary line is drawn in Claire's layout; `name` is what its sign-off and notes name. */
   stationary?: StationaryExtras;
   /** False for a read-only role (provider_admin): no action is drawn; the 403 handling stays as a fallback. */
@@ -61,6 +66,29 @@ export function TraceSection({
     onDecided?.();
   });
   const state = useLineTrace(engagementId, lineKey, version, reload + revision);
+  const mayAct = Boolean(engagementId) && actions.canAct && canDecide;
+  // Stationary: Read workbook stays on the panel whatever shows, the working or the line's summary (PRO-162).
+  const drawn = (content: ReactNode) =>
+    stationary ? (
+      <TraceActionsProvider value={{ ...actions, canAct: mayAct }}>
+        <WorkbookReaderProvider>
+          <EditModeContext.Provider value="records">
+            {noticeLine}
+            {content}
+          </EditModeContext.Provider>
+        </WorkbookReaderProvider>
+      </TraceActionsProvider>
+    ) : (
+      <>{content}</>
+    );
+  const noticeLine = notice ? (
+    <p className={notice.kind === "conflict" ? "s1-cp-note" : "s1-cp-error"} role={notice.kind === "conflict" ? "status" : "alert"}>
+      {notice.text}{" "}
+      <button type="button" className="s1-linklike" onClick={clearNotice}>
+        Dismiss
+      </button>
+    </p>
+  ) : null;
   const failed = (
     <>
       <p className="s1-cp-error" role="alert">
@@ -70,28 +98,21 @@ export function TraceSection({
     </>
   );
   // While the trace loads, the summary panel shows, so the numbers are never missing.
-  if (state.status === "error") return failed;
+  if (state.status === "error") return drawn(failed);
   if (state.status === "ready")
-    return (
+    return drawn(
       <Boundary key={version} resetKey={state.trace} fallback={failed}>
-        {notice ? (
-          <p className={notice.kind === "conflict" ? "s1-cp-note" : "s1-cp-error"} role={notice.kind === "conflict" ? "status" : "alert"}>
-            {notice.text}{" "}
-            <button type="button" className="s1-linklike" onClick={clearNotice}>
-              Dismiss
-            </button>
-          </p>
-        ) : null}
-        <TraceActionsProvider value={engagementId ? { ...actions, canAct: actions.canAct && canDecide } : { ...actions, canAct: false }}>
+        {stationary ? null : noticeLine}
+        <TraceActionsProvider value={{ ...actions, canAct: mayAct }}>
           {stationary ? (
-            <StationaryTrace trace={state.trace} decisions={state.decisions} lineKey={lineKey} extras={stationary} onOpenDocument={onOpenDocument} engagementId={engagementId} />
+            <StationaryTrace key={lineKey} trace={state.trace} decisions={state.decisions} lineKey={lineKey} extras={stationary} onOpenDocument={onOpenDocument} engagementId={engagementId} />
           ) : (
-            <TracePanel trace={state.trace} decisions={state.decisions} onOpenDocument={onOpenDocument} />
+            <TracePanel trace={state.trace} decisions={state.decisions} reported={reported} onOpenDocument={onOpenDocument} />
           )}
           {/* A line held for its source choice has no working of its own: its summary figures stay under the choice. */}
           {!stationary && !state.trace.steps?.length && state.trace.choices?.some((c) => c.id === "ef_source") ? fallback : null}
         </TraceActionsProvider>
       </Boundary>
     );
-  return <>{fallback}</>;
+  return drawn(fallback);
 }

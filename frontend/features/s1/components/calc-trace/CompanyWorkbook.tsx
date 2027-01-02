@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { ApiError } from "../../../../lib/api";
 import { decideCompanyValue, getCompanyWorkbook, listWorkbookDocuments, locateCompanyWorkbook, type CompanyValue, type CompanyValueDecisionBody, type CompanyWorkbookLocated } from "../../api/calcTrace";
@@ -21,7 +21,7 @@ const STATUS_WORD: Record<CompanyValue["status"], string> = {
   rejected: "Rejected",
 };
 
-export const COMPANY_SOURCE_TEXT = { workbook: "From the workbook", typed: "Typed in Setup" } as const;
+export const COMPANY_SOURCE_TEXT = { workbook: "From the workbook", typed: "Typed on Verification" } as const;
 
 /** The server's own sentence, for a failed company-workbook request. */
 function sentence(error: unknown): string {
@@ -84,7 +84,7 @@ export function locateSummary(result: CompanyWorkbookLocated): string {
 }
 
 /** Step 1's workbook picker and "Read workbook": locate is engagement-wide, so it is one action, not one per record. */
-export function useWorkbookReader() {
+function useWorkbookReader() {
   const { actions, error, run } = useCompanyRequest();
   const engagementId = actions?.engagementId;
   const [workbooks, setWorkbooks] = useState<Workbook[] | null>(null);
@@ -130,9 +130,16 @@ export function useWorkbookReader() {
   };
 }
 
+/** The panel's one reader: it outlives a redraw of the panel, so the workbook and what was found stay while figures change. */
+const WorkbookReaderContext = createContext<ReturnType<typeof useWorkbookReader> | null>(null);
+export function WorkbookReaderProvider({ children }: { children: ReactNode }) {
+  return <WorkbookReaderContext.Provider value={useWorkbookReader()}>{children}</WorkbookReaderContext.Provider>;
+}
+
 /** The workbook select, the Read workbook button and what the last read found. Nothing for a role that cannot act. */
-export function WorkbookReader({ reader }: { reader: ReturnType<typeof useWorkbookReader> }) {
-  if (!reader.canAct) return null;
+export function WorkbookReader() {
+  const reader = useContext(WorkbookReaderContext);
+  if (!reader?.canAct) return null;
   const none = reader.workbooks !== null && reader.workbooks.length === 0;
   return (
     <span className="s1-sp-addrow">
@@ -152,7 +159,9 @@ export function WorkbookReader({ reader }: { reader: ReturnType<typeof useWorkbo
 }
 
 /** What Read workbook found, or why it failed: one plain line each. */
-export function WorkbookReadResult({ reader }: { reader: ReturnType<typeof useWorkbookReader> }) {
+export function WorkbookReadResult() {
+  const reader = useContext(WorkbookReaderContext);
+  if (!reader) return null;
   return (
     <>
       {reader.result ? <p role="status">{locateSummary(reader.result)}</p> : null}
@@ -163,16 +172,16 @@ export function WorkbookReadResult({ reader }: { reader: ReturnType<typeof useWo
 
 const shown = (value: number | string | null | undefined, unit: string | null | undefined) => (value === null || value === undefined ? "" : `${value}${unit ? ` ${unit}` : ""}`);
 
-/** A company value's status, and the moves from it: Accept a suggestion, Edit, Reject (with a reason), Revert. */
-export function CompanyValueControls({ value }: { value: CompanyValue }) {
+/** A company value's status, and the moves from it: Accept a suggestion, Edit, Revert. One rejected before Reject was taken off the panel still says so.
+ * `inCell`: the cell already shows the suggested number, so the status does not repeat it. */
+export function CompanyValueControls({ value, inCell = false }: { value: CompanyValue; inCell?: boolean }) {
   const { actions, error, run } = useCompanyRequest();
-  const [mode, setMode] = useState<"edit" | "reject" | null>(null);
+  const [mode, setMode] = useState<"edit" | null>(null);
   const [text, setText] = useState("");
   const [unit, setUnit] = useState("");
-  const [reason, setReason] = useState("");
 
   const decided = value.status === "accepted" || value.status === "edited" || value.status === "rejected";
-  const suggested = value.status === "suggested" && value.suggestion ? shown(value.suggestion.value, value.suggestion.unit) : "";
+  const suggested = !inCell && value.status === "suggested" && value.suggestion ? shown(value.suggestion.value, value.suggestion.unit) : "";
   const busy = actions?.busy ?? false;
   const lineKey = actions?.lineKey;
 
@@ -195,7 +204,6 @@ export function CompanyValueControls({ value }: { value: CompanyValue }) {
     const current = value.status === "suggested" ? value.suggestion : value;
     setText(current?.value === null || current?.value === undefined ? "" : String(current.value));
     setUnit(current?.unit ?? "");
-    setReason("");
     setMode("edit");
   };
   const number = Number(text.replace(/,/g, ""));
@@ -213,11 +221,6 @@ export function CompanyValueControls({ value }: { value: CompanyValue }) {
       <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={startEdit}>
         Edit
       </button>
-      {value.status === "suggested" || value.status === "accepted" || value.status === "edited" ? (
-        <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => { setReason(""); setMode("reject"); }}>
-          Reject
-        </button>
-      ) : null}
       {decided ? (
         <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => void send({ action: "revert" })}>
           Revert
@@ -229,17 +232,6 @@ export function CompanyValueControls({ value }: { value: CompanyValue }) {
           <input className="s1-input" aria-label={`Unit: ${value.label}`} value={unit} onChange={(e) => setUnit(e.target.value)} />
           <button className="s1-button s1-button--compact s1-button--pri" type="button" disabled={busy || !editReady} onClick={() => void send({ action: "edit", value: number, ...(unit.trim() ? { unit: unit.trim() } : {}) })}>
             Save
-          </button>
-          <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => setMode(null)}>
-            Cancel
-          </button>
-        </span>
-      ) : null}
-      {mode === "reject" ? (
-        <span>
-          <input className="s1-input" aria-label={`Reason: ${value.label}`} value={reason} onChange={(e) => setReason(e.target.value)} />
-          <button className="s1-button s1-button--compact s1-button--pri" type="button" disabled={busy || !reason.trim()} onClick={() => void send({ action: "reject", reason: reason.trim() })}>
-            Reject value
           </button>
           <button className="s1-button s1-button--compact" type="button" disabled={busy} onClick={() => setMode(null)}>
             Cancel

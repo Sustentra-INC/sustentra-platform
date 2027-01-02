@@ -55,6 +55,7 @@ from backend.app.services import (
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
 from backend.app.services import document_total as dt
+from backend.app.services import document_record, printed_values
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import electricity as electricity_trace
@@ -87,6 +88,8 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     items_with_added,
     resolve_decisions,
     resolve_fuel_name,
+    FACILITY_LINES_DISAGREE,
+    NAME_FIELDS,
     place_on_facility,
     resolve_setup_facility,
     set_aside_reason,
@@ -108,6 +111,7 @@ PLACEMENT_SOURCES = ("stationary_combustion", "mobile_combustion", "purchased_el
 # Why a record is on no line, and what to do about it (the Results open item for its category). In a hint,
 # {it} / {them} / {its} follow the number of records.
 ROW_NAMES_OTHER_FACILITY = "row_names_other_facility"
+LINES_DISAGREE = "facility_lines_disagree"  # said in the words of ``facility_ambiguous``
 NOT_ON_A_LINE_WHY = {
     "not_on_a_line": "the document is not on a calculation line",
     "in_general": "the document is in Unassigned, which feeds no calculation",
@@ -116,8 +120,9 @@ NOT_ON_A_LINE_WHY = {
     "no_vehicle_group": "the document is not on a calculation line",
     "fuel_shared_by_vehicle_groups": "the document is not on a calculation line",
     "facility_not_in_setup": "its facility is not in Methodology review",
-    "identifier_on_several_facilities": "the account or meter number is listed on more than one listed facility",
+    "identifier_on_several_facilities": "the account or meter number is on more than one listed facility",
     "facility_ambiguous": "more than one listed facility matches the name or address",
+    LINES_DISAGREE: "more than one listed facility matches the name or address",
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
     "row_names_other_facility": "the whole document was placed on one facility, but the row names another",
 }
@@ -125,13 +130,14 @@ NOT_ON_A_LINE_HINT = {
     "not_on_a_line": "Place {them} in Supporting documents.",
     "in_general": "Move {them} from Unassigned onto a calculation line in Supporting documents.",
     "awaiting_reread": "Re-read in Supporting documents.",
-    "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
+    "no_calculation_line": "Open {them} from Supporting documents, correct {its} fuel, energy or refrigerant type, and accept {them}.",
     "no_vehicle_group": "Place {them} in Supporting documents.",
     "fuel_shared_by_vehicle_groups": "Place {them} in Supporting documents.",
     "facility_not_in_setup": "Add {it} in Methodology review.",
     "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number is on "
                                         "more than one facility in Methodology review).",
     "facility_ambiguous": "Choose the facility in Supporting documents.",
+    LINES_DISAGREE: "Choose the facility in Supporting documents.",
     "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
     "row_names_other_facility": "Remove the document's facility choice, or move {them} to the facility {its} row names, "
                                 "in Supporting documents.",
@@ -339,6 +345,8 @@ class RecalculationInputs:
     # BE-11b / PRO-20: the Methodology review's accepted consolidation approach and each facility's entered share
     # (consolidation_basis), or None when no approach is accepted: then every share is 100.
     consolidation_basis: dict[str, Any] | None = None
+    # line key -> the company's method its workbook shows (``company_column.method``, attached to the engagement)
+    company_methods: dict[str, Any] = field(default_factory=dict)
 
 
 def _gwp_entry(raw: Any) -> tuple[float, str | None] | None:
@@ -738,9 +746,12 @@ class EngagementRecalculationService:
 
     @staticmethod
     def _ef_source_options(ef_choice: Mapping[str, Mapping[str, Any]]) -> list[str]:
-        """The sources a line can be moved to: those a scope accepted whose values are loaded."""
+        """The sources a line can be moved to: those a scope accepted whose values are loaded, and the panel's own for a
+        stationary line once Scope 1 has an accepted one."""
 
         accepted = {str(s) for c in ef_choice.values() for s in c.get("accepted_source_ids") or []}
+        if ef_choice["s1"].get("accepted_source_ids"):
+            accepted |= set(ef_source.STATIONARY_SOURCE_IDS)
         return [s for s in ef_source.LINE_SOURCE_IDS if s in accepted]
 
     def _base_reference(self) -> EmissionFactorReference:
@@ -791,6 +802,9 @@ class EngagementRecalculationService:
             found = dt.counted(document, str(latest.get("canonical_type_id") or ""), latest.get("items") or [], reviews,
                                placing)
             pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
+            # what the document prints for its stored figures and their sums (PRO-161), for the export to show
+            printed = [p for _, p in document_record.as_printed(read_items, reviews,
+                                                                str(latest.get("canonical_type_id") or ""))[0]]
             for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
                 if number < len(read_items) and item.get("record_index") in found.in_total - found.turned_down \
@@ -811,6 +825,11 @@ class EngagementRecalculationService:
                     "reviewer": review.get("reviewer_id"), "reviewed_at": review.get("reviewed_at"),
                     "page": (item.get("source_reference") or {}).get("page_number"),
                     "snippet": (item.get("source_reference") or {}).get("text_snippet"),
+                    **{key: {"number": float(said.amount), "unit": said.printed_unit or None}
+                       for key, said in (("printed", printed_values.shown_as(printed, item.get("normalized_value"), item.get("unit"))),
+                                         ("printed_reviewed", printed_values.shown_as(
+                                             printed, review.get("reviewed_value"), review.get("reviewed_unit") or item.get("unit"))))
+                       if said is not None},
                 })
         return {"documents": documents, "values": values}
 
@@ -924,6 +943,7 @@ class EngagementRecalculationService:
 
         engagement_id = str(engagement.get("id") or engagement.get("engagement_id"))
         inputs = parse_inputs(engagement.get("settings"))
+        inputs.company_methods = dict(engagement.get("company_methods") or {})
         gwp_choice = self._gwp_choice(engagement)
         inputs.gwp_set = gwp_choice["set"]
         inputs.refrigerant_gwp_set = gwp_choice["set"]  # Q5: one GWP set per engagement, refrigerants included
@@ -939,7 +959,7 @@ class EngagementRecalculationService:
         self._suggested_facilities = {}
         reads = self._reads(engagement_id, can_see)  # one bulk read serves the figures and the records
         # The company's own reported figures, read from its summary documents and accepted by a reviewer, join the
-        # Reported side beside any figure typed in (which always wins). They are claims: nothing below the
+        # Reported side; reported_totals.overlay says which wins over a saved figure. They are claims: nothing below the
         # comparison (the recalculated side, the evidence that counts) reads them.
         try:
             figures = self._document_figures(engagement_id, can_see, decisions, reads)
@@ -1276,6 +1296,18 @@ class EngagementRecalculationService:
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        try:
+            unset = line_totals.count_line_sets(categories, built, ref=self.reference)
+        except Exception as exc:  # noqa: BLE001 - as the decisions and the shares: said, never half counted
+            log.warning("the lines' GWP sets could not be counted: %s", type(exc).__name__)
+            unset = [line_totals.line_set_item("the decision could not be counted in the totals. Try again, "
+                                                "and report it if it persists.")]
+        if unset:
+            needs_input.extend(unset)
+            open_items = count_open()
+            for ln in built.lines:
+                if ln.get("counts_toward") == "stationary":
+                    ln["inputs_incomplete"] = True
         # A GWP entered for a whole blend and not counted is said once the lines' decisions are in: what the blend
         # counts is what they left it with.
         if unused := self._unused_gwp_items(categories.get("fugitive_refrigerants")):
@@ -1669,6 +1701,8 @@ class EngagementRecalculationService:
         found = place_on_facility(self._facilities, decisions, record.document_id, record, self._company)
         if found.row_names is not None:
             return ROW_NAMES_OTHER_FACILITY
+        if record.facility_lines_disagree:
+            return LINES_DISAGREE
         if found.ambiguous:
             return "identifier_on_several_facilities" if found.note else "facility_ambiguous"
         suggestion = self._suggested_facilities.get(record.document_id)
@@ -1677,6 +1711,8 @@ class EngagementRecalculationService:
         if (suggestion and not names_a_place and str(suggestion.get("facility_id") or "") in
                 {str(f.get("facilityId")) for f in self._facilities} and str(suggestion.get("quote") or "").strip()):
             return "facility_suggested_not_confirmed"
+        if not names_a_place and any(f.taken_out for n, f in record.fields.items() if n in NAME_FIELDS):
+            return "not_on_a_line"  # its facility line was deleted: there is no facility to add
         return "facility_not_in_setup"
 
     @staticmethod
@@ -2112,7 +2148,7 @@ class EngagementRecalculationService:
                     line_hhv[group] = None if ef_source.hhv_is_anothers(
                         (fuel, base), mine) else stationary_trace.matching_hhv(
                         mine, source, fuel, base, on_line[group],
-                        method_source.company_method_of_line(group[0]))
+                        method_source.company_method_of_line(group[0], inputs.company_methods))
                 hhv = line_hhv[group]
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
@@ -2571,6 +2607,7 @@ class EngagementRecalculationService:
                                                 "setup_region": (setup or {}).get("gridRegion"),
                                                 "setup_address": (setup or {}).get("address")})
             entry["mwh"] += mwh
+            entry["lines_disagree"] = entry.get("lines_disagree", True) and record.facility_lines_disagree and not setup
             entry["sources"].add(picked)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": 1.0})
@@ -2608,14 +2645,17 @@ class EngagementRecalculationService:
             no_row = scope2_source.no_region_message(factor_source, region) if region else None
             if (not region or no_row) and entry["mwh"] == 0 and self._beside_others(
                     entry.get("ledger", []), [e.get("ledger", []) for e in facilities.values() if e["mwh"] > 0]) \
-                    and self._zero_as_decided(entry.get("ledger", [])):
+                    and self._zero_as_decided(
+                        entry.get("ledger", []), [c for e in facilities.values() for c in e.get("ledger", [])]):
                 # 0 MWh emits 0 in any region: it asks nothing and holds nothing back from the sites beside it
                 self._ledger.contributions.extend(_set_aside(entry))
                 self._ledger.boundary_only.add(key)
                 continue
             if not region:
                 where = f" ({entry['address']})" if entry.get("address") else ""
-                if len(candidates) > 1:
+                if entry["lines_disagree"]:
+                    message = FACILITY_LINES_DISAGREE
+                elif len(candidates) > 1:
                     message = (f"Choose the eGRID subregion for {key}{where}: ZIP {zip_code} is served by "
                                f"{' or '.join(candidates)}. Choose by the facility's electric utility.")
                 else:
@@ -2691,31 +2731,61 @@ class EngagementRecalculationService:
         held = {line.key for contribs in others for line in lines_of(contribs) if line is not None}
         return all(line is not None and cl.spans_facilities(line) and line.key in held for line in lines_of(mine))
 
-    def _zero_as_decided(self, bills: list[Contribution]) -> bool:
-        """These electricity bills still net to 0 MWh with the reviewer's decisions on their lines read in. A decided
-        line total says nothing of one site's amount, so with one the site is never taken to be 0."""
+    def _zero_as_decided(self, bills: list[Contribution], every: list[Contribution]) -> bool:
+        """These electricity bills, which net to 0 MWh, still do with the reviewer's decisions on their lines: every
+        saved figure of one of them, or of their line's total, is the figure there already, whatever unit it is written
+        in. Anything else never leaves the site taken to be 0, since which edits still apply is worked out only with a
+        grid region. ``every`` is every site's bills, which a line's total adds up."""
 
         filing = self._filing
         if filing is None:
             return False
-        amounts: list[float] = []
-        for c in bills:
+
+        def line_key(c: Contribution) -> str | None:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
-            saved = self._line_decisions.get(line.key, {}) if line is not None else {}
+            return line.key if line is not None else None
 
-            def decided(input_id: str) -> Mapping[str, Any] | None:
-                decision = (saved.get(f"input|{input_id}|recomputed") or {}).get("decision") or {}
-                return decision if decision.get("status") in ("accepted", "edited") else None
+        def decided(key: str, input_id: str) -> Mapping[str, Any] | None:
+            record = self._line_decisions.get(key, {}).get(f"input|{input_id}|recomputed") or {}
+            decision = record.get("decision") or {}
+            return decision if decision.get("status") in ("accepted", "edited") else None
 
-            if decided("activity.total") is not None:
+        def of_bill(key: str, c: Contribution) -> Mapping[str, Any] | None:
+            return decided(key, f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
+
+        def said(decision: Mapping[str, Any], unit: str) -> float | None:
+            value = _number(decision.get("value"))
+            written = fuel_units.canonical_unit(str(decision.get("unit") or unit))
+            if value is None or written is None:
+                return None
+            try:
+                return fuel_units.convert_exact(value, written, unit)
+            except fuel_units.UnitError:
+                return None
+
+        def same(value: float | None, there: float) -> bool:
+            return value is not None and math.isclose(value, there, rel_tol=1e-9, abs_tol=1e-9)
+
+        for c in bills:
+            key = line_key(c)
+            if key is None:
+                continue
+            own = of_bill(key, c)
+            if own is not None and not same(said(own, c.unit), c.counted):
                 return False
-            own = decided(f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
-            quantity, unit = (own.get("value"), own.get("unit") or "MWh") if own is not None else (c.counted, c.unit)
-            number = _number(quantity)
-            if number is None:
+            total = decided(key, "activity.total")
+            if total is None:
+                continue
+            there = 0.0
+            for other in every:
+                if line_key(other) != key:
+                    continue
+                changed = of_bill(key, other)
+                value = other.counted if changed is None else said(changed, other.unit)
+                there += other.counted if value is None else value
+            if not same(said(total, c.unit), there):
                 return False
-            amounts.append(number / 1000 if str(unit).strip().lower() == "kwh" else number)
-        return recalculation_lines.netted(sum(amounts), sum(map(abs, amounts))) == 0
+        return True
 
     def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
         """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
@@ -3152,7 +3222,7 @@ class EngagementRecalculationService:
         elif record.best("facility_name"):
             facility = " ".join(str(record.best("facility_name")).split())
         elif record.best("service_address"):  # no site name: the address says where, and Setup does not list it
-            facility = " ".join(str(record.best("service_address")).split()) + " (not in Setup)"
+            facility = " ".join(str(record.best("service_address")).split()) + " (not in Methodology review)"
         else:
             facility = "Facility not known"
         amounts: tuple[float | None, ...]
@@ -3196,6 +3266,7 @@ class EngagementRecalculationService:
                               bill_ids=tuple(_source_value(record, "activity_quantity", "bill_ids") or ()),
                               meter=meter, page=page, meter_kind=meter_kind,
                               total_check=str(record.best("statement_total_check") or "") or None,
+                              supplier=str(record.best("supplier_name") or "") or None,
                               record_key=record_key_of(record),
                               count_state=("rejected" if counted_field in record.fields
                                            and record.fields[counted_field].status == "rejected"

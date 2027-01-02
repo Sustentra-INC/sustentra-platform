@@ -123,6 +123,9 @@ async def revoke_user_sessions(session: AsyncSession, user_id: uuid.UUID) -> int
 
 
 def set_session_cookie(response: Response, token: str) -> None:
+    """The cookie outlives the browser: the session ends after ``IDLE_TIMEOUT`` away or ``ABSOLUTE_LIFETIME``, which
+    the server enforces."""
+
     response.set_cookie(
         SESSION_COOKIE,
         token,

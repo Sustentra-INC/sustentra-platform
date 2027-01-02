@@ -702,6 +702,8 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                              f"{own_site.get('name')}.", conflict=True, row_names=own_site)
                 return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
                                          reason=chosen_sentence(facility.get("name")))
+    if getattr(record, "facility_lines_disagree", False):
+        return FacilityPlacement()  # nothing else on the record places it either: the reviewer chooses
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
     if getattr(record, "canonical_type_id", None) == MOBILE and _norm_text(name):
         # A mobile record's facility column can hold a supplier's depot ("Boise Depot"): only the facility's exact full
@@ -711,7 +713,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
 
         exact = [f for f in facilities if same(f.get("name")) == same(name)]
         if len(exact) == 1:
-            return FacilityPlacement(exact[0], "Facility name in Setup", by="facility_name",
+            return FacilityPlacement(exact[0], "Facility name in Methodology review", by="facility_name",
                                      reason=name_matches_sentence("Facility name", exact[0].get("name")))
         return FacilityPlacement()
     found, ambiguous = match_facility_state(name, address, facilities, company)
@@ -763,7 +765,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                          f"address matches {found.get('name')}. Choose the facility.",
                     candidates=(found, named), conflict=True)
         return FacilityPlacement(
-            found, "Facility name in Setup" if by_name else "Service address in Setup",
+            found, "Facility name in Methodology review" if by_name else "Service address in Methodology review",
             by="facility_name" if by_name else "service_address",
             reason=name_matches_sentence("Facility name" if by_name else "Service address", found.get("name")))
     if ambiguous:
@@ -785,7 +787,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                                  reason=matches_sentence(by_number.kind, by_number.facility.get("name")))
     shown = " ".join(str(given[1]).split())
     return FacilityPlacement(note=f"{by_number.what} is listed on {by_number.facility.get('name')}, but this bill's "
-                                  f"{given[0]} ({shown}) is not in Setup. Choose the facility.")
+                                  f"{given[0]} ({shown}) is not in Methodology review. Choose the facility.")
 
 
 def value_counts(name: str, *, decided: bool, blank: bool, ai_pending: bool = False, conflict: bool = False,
@@ -808,6 +810,11 @@ DATE_FIELDS = (*PERIOD_FIELDS, "transaction_date")
 
 
 NO_PLACE, TAKEN_OUT = "no_place", "taken_out"
+# What can place a record on a facility. One the reviewer took out of the accepted record places it no longer; the two
+# that also name it (a label, the grid region question) are gone for every reader.
+NAME_FIELDS = ("facility_name", "service_address")
+PLACEMENT_FIELDS = (*NAME_FIELDS, "account_number", "meter_number")
+FACILITY_LINES_DISAGREE = "Choose the facility in Supporting documents."
 
 
 def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved: Iterable[Resolution]) -> list[str | None]:
@@ -830,8 +837,10 @@ def outside_record(canonical_type_id: str, items: list[dict[str, Any]], resolved
     apart = _one_by_one(canonical_type_id, items, resolved)
     taken_out: dict[Any, dict[str, Any]] = {}
     for item, found in zip(items, resolved):
-        if found.decision is not None and isinstance(found.decision.get(LEFT_OUT), dict):
-            taken_out.setdefault(item.get("record_index"), {}).update(found.decision[LEFT_OUT])
+        # the Accept says it on one of its decisions: deciding that value again on its own brings nothing back
+        for decision in [*found.history, *([found.decision] if found.decision is not None else [])]:
+            if isinstance(decision.get(LEFT_OUT), dict):
+                taken_out.setdefault(item.get("record_index"), {}).update(decision[LEFT_OUT])
     out: list[str | None] = []
     for item, found in zip(items, resolved):
         name, gone = str(item.get("field_name")), taken_out.get(item.get("record_index"), {})
@@ -907,7 +916,9 @@ class ReviewedField:
     # Display only: no calculation reads either.
     ai_check: str | None = None
     ai_alternative: dict[str, Any] | None = None
+    read_unit: str | None = None  # the unit as read: ``unit`` is the reviewer's once they have decided
     outside_record: bool = False  # the document's record leaves it out (``outside_record``): no value to review
+    taken_out: bool = False  # a placement value the reviewer took out of the accepted record
     # The other candidates of this field when the read gave it several (Sustentra's AI read it too, ``ai_conflict``):
     # the field stands for one of them (``_one_field``), but each is a value on the review screen with its own
     # decision, so the counts go through ``each()``. Empty for a field with one candidate.
@@ -964,6 +975,12 @@ class ReviewedRecord:
     document_places: DocumentPlaces | None = None
     # An Accept left a date out of this record and the read now gives that date otherwise (``shown_date``)
     date_returned: bool = False
+    # The accepted record names two different facilities: neither counts, nor the one the reviewer deleted
+    facility_lines_disagree: bool = False
+    # The one facility its typed lines name, where they spell it differently and so gave the field no value
+    typed_facility: str | None = None
+    # Likewise the address its typed lines give, where no line of the read holds one
+    typed_address: str | None = None
     # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
     # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
@@ -1044,7 +1061,12 @@ class ReviewedRecord:
         """Reviewed value when there is one, else the extracted value (descriptive fields)."""
 
         item = self.fields.get(name)
-        if item is None or (item.outside_record and name in DATE_FIELDS):
+        if name == "facility_name" and self.typed_facility is not None:
+            return self.typed_facility
+        if name == "service_address" and self.typed_address is not None:
+            return self.typed_address
+        if item is None or (item.outside_record and name in DATE_FIELDS) or (item.taken_out and name in NAME_FIELDS) or (
+                self.facility_lines_disagree and name == "facility_name"):
             return None
         return item.value if item.status in REVIEWED else item.extracted
 
@@ -1131,7 +1153,11 @@ class ReviewedRecord:
         (``best``), but nothing a reviewer rejected or asked for more evidence on."""
 
         item = self.fields.get(name)
-        if item is None or item.status in NOT_FOR_PLACEMENT:
+        if name == "facility_name" and self.typed_facility is not None:
+            return self.typed_facility
+        if name == "service_address" and self.typed_address is not None:
+            return self.typed_address
+        if item is None or item.taken_out or item.status in NOT_FOR_PLACEMENT:
             return None
         return self.best(name)
 
@@ -1912,7 +1938,7 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         ai_value = extracted if ai_pending else None
         extracted, unit = None, None
     return ReviewedField(
-        name=str(item.get("field_name")), extracted=extracted, unit=unit,
+        name=str(item.get("field_name")), extracted=extracted, unit=unit, read_unit=item.get("unit"),
         status=status, value=value, source_reference=item.get("source_reference"),
         candidate_id=None if item.get("candidate_id") is None else str(item.get("candidate_id")),
         reviewer=review.get("reviewer_id") if review else None,
@@ -1946,6 +1972,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         value = reviewed_field(item, resolved, with_history)
         value.printed = printed.get(id(item))
         value.outside_record = outside is not None
+        value.taken_out = outside == TAKEN_OUT and value.name in PLACEMENT_FIELDS
         candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(value)
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
@@ -1966,6 +1993,12 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         name, address = record.for_placement("facility_name"), record.for_placement("service_address")
         if _norm_text(name) or _norm_text(address):
             pairs.setdefault((_norm_text(name), _norm_text(address)), (name, address))
+        # A row whose line was taken out still says the document holds its site: that protects the other rows from a
+        # choice made for the whole document. It places nothing.
+        gone = [f.extracted if f is not None and f.taken_out else None
+                for f in (record.fields.get(n) for n in NAME_FIELDS)]
+        if any(_norm_text(v) for v in gone):
+            pairs.setdefault((_norm_text(gone[0]), _norm_text(gone[1])), (gone[0], gone[1]))
     places = DocumentPlaces(tuple(pairs.values()), mobile=canonical_type_id == MOBILE)
     for record in records:
         record.document_places = places
@@ -2019,7 +2052,7 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
         return chosen
     return ReviewedField(name=first.name, extracted=None, unit=None, status="unreviewed", value=None,
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True,
-                         outside_record=first.outside_record)
+                         outside_record=first.outside_record, taken_out=first.taken_out)
 
 
 def _own_set_aside(decision: Any) -> str | None:

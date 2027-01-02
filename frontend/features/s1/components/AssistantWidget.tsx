@@ -93,13 +93,6 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
 
 /** Live data: what each page does, without figures (the page itself shows them). */
 export const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> = {
-  dashboard: {
-    title: "The dashboard shows this engagement as it stands.",
-    points: [
-      "Evidence intake, Review and Assessment show how far this engagement has got, from its own records; Opinion says Not issued.",
-      "Below them is what needs you and the requests waiting on the client, each with a link to its page.",
-    ],
-  },
   setup: {
     title: "Engagement setup defines what the engagement covers.",
     points: [
@@ -349,6 +342,8 @@ type ChatItem =
       /** Set for a server answer: its citations (the text is plain, with `[ref]` tokens). */
       citations?: Citation[];
       draft?: DraftRequest | null;
+      /** A general answer has no sources, so nothing under it asks the reader to check them. */
+      general?: boolean;
     };
 
 /** ``live``: the app is on the engagement's real data, so canned answers explain methods, not demo figures.
@@ -523,7 +518,7 @@ export function AssistantWidget({
     try {
       const answer = await askSustentra(server.engagementId, t, turns.current, controller.signal);
       turns.current = [...turns.current, { role: "user", text: t }, { role: "assistant", text: answer.answer }];
-      patch({ text: answer.answer, citations: answer.citations, draft: answer.draft_request, streaming: false, status: undefined });
+      patch({ text: answer.answer, citations: answer.citations, draft: answer.draft_request, general: answer.status === "general", streaming: false, status: undefined });
     } catch (error) {
       if (controller.signal.aborted) return;
       patch({ text: "", error: askErrorMessage(error), streaming: false, status: undefined });
@@ -625,7 +620,7 @@ export function AssistantWidget({
                           ) : null}
                         </>
                       ) : null}
-                      {!m.streaming && !m.error && !m.canned && m.text ? <span className="s1-ai__disclaimer">AI answer · check the linked sources</span> : null}
+                      {!m.streaming && !m.error && !m.canned && !m.general && m.text ? <span className="s1-ai__disclaimer">AI answer · check the linked sources</span> : null}
                     </div>
                   )
                 )}

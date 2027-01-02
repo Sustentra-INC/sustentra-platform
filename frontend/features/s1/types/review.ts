@@ -86,7 +86,7 @@ export interface ReviewValue {
   /** When corrected, the machine value stays visible beside the change. */
   originalValue?: string | null;
   /** That value as the untouched card showed it, with its unit. */
-  originalAs?: { value: string; unit: string };
+  originalAs?: { value: string; unit: string; converted?: boolean };
   /** The unit the read gave ("" for none, and for a value added by hand). */
   readUnit?: string;
   record: ValueRecordEntry[];

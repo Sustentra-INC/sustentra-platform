@@ -47,6 +47,8 @@ class VerifyRequest(BaseModel):
 
     challenge_id: str = Field(min_length=1, max_length=64)
     code: str = Field(min_length=1, max_length=16)
+    # Ignored: a sign-in page loaded before the option was removed still sends it.
+    keep_signed_in: bool | None = None
 
 
 class ResendRequest(BaseModel):

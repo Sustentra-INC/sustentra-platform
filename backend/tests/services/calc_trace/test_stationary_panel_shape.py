@@ -15,7 +15,9 @@ import pytest
 from backend.app.services.calc_trace import panel_shape
 from backend.app.services.calc_trace.model import Column, LineTrace, TraceResult
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
-from backend.tests.services.calc_trace.panel_shape_snapshot import snapshot, without_new, without_typed_share_echo
+from backend.tests.services.calc_trace.panel_shape_snapshot import (
+    snapshot, without_company_working, without_new, without_typed_share_echo,
+)
 from backend.tests.services.calc_trace.recalc_scenarios import run
 from backend.tests.services.calc_trace.test_calc_trace_decisions import line_of
 from backend.tests.services.calc_trace.test_stationary_equations import (
@@ -195,9 +197,9 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
     # only the calculation method is a Methodology decision; the equation of a gas is a per-line choice
     assert {c["id"]: c.get("depends_on") for c in trace["choices"]} == {
         "method": ["method"], "equation:CO2": None, "equation:CH4": None, "equation:N2O": None,
-        "ef_source": ["ef_source"], "unit_conversion": None}  # E9: marked also while the source is the default
+        "ef_source": ["ef_source"], "gwp_set": ["gwp_set"], "unit_conversion": None}  # E9: marked also while the source is the default
     assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source",
-                                              "unit_conversion"}
+                                              "gwp_set", "unit_conversion"}
     jsonschema.validate(trace, SCHEMA)
 
 
@@ -219,27 +221,21 @@ def test_the_share_operand_of_the_new_blocks_points_at_the_marked_input() -> Non
 
 
 # --- outputs only ---------------------------------------------------------------------------------------------------
-def test_differences_are_on_the_results_of_the_new_blocks_only() -> None:
+def test_no_box_after_step_1_has_a_company_side_worked_on_our_factors() -> None:
     response = run(propane_store(), reported_activity={PROPANE: {"quantity": 2000, "unit": "gal"}},
                    reported_lines={PROPANE: 13.0}, consolidated_shares={"fac-kc01": 50.0})
     blocks = _results_blocks(line_of(response, PROPANE)["trace"])
     new = [b for i, b in blocks.items() if i.startswith("results.gas")]
     assert len(new) == 7
-    for blk in new:
-        for side in ("recomputed", "company"):
-            assert blk[side] is not None
-        for term in blk["recomputed"]["terms"] + blk["company"]["terms"]:
-            assert "difference" not in term["operand"] and "differs" not in term["operand"]
-        result = blk["recomputed"]["result"]
-        assert result["difference"] == pytest.approx(result["value"] - blk["company"]["result"]["value"], abs=1e-15)
-        assert "differs" in result
-    # propane 2,000 gal on the company side, at the same share: CO2 5.72 kg per gal
+    for blk in blocks.values():
+        assert "company" not in blk
+        for operand in [t["operand"] for t in blk["recomputed"]["terms"]] + [blk["recomputed"]["result"]]:
+            assert "difference" not in operand and "differs" not in operand
     assert _value(blocks["results.gas.CO2.mass"]) == pytest.approx(2350 * 5.72 / 1e3 / 2, rel=1e-12)
-    assert blocks["results.gas.CO2.mass"]["company"]["result"]["value"] == pytest.approx(
-        2000 * 5.72 / 1e3 / 2, rel=1e-12)
-    total = blocks["results.gas_total"]
-    assert total["company"]["result"]["value"] == pytest.approx(
-        line_of(response, PROPANE)["trace"]["result"]["company"], rel=1e-9)
+    line = line_of(response, PROPANE)
+    assert line["reported_total_co2e_t"] == 13.0 and line["difference_t"] is not None  # the row's own figures stay
+    step1 = next(b for s in line["trace"]["steps"] for b in s["blocks"] if b["id"] == "activity")
+    assert step1["company"]["result"]["value"] == 2000.0  # the activity is the company's own
     jsonschema.validate(line_of(response, PROPANE)["trace"], SCHEMA)
 
 
@@ -314,11 +310,11 @@ def test_the_existing_recalculation_output_for_the_stationary_fixtures_is_unchan
         # only coal_eq3_share_0 has a 0 share, which an approach now marks as outside the boundary
         flag = name == "coal_eq3_share_0"
         _assert_same(without_typed_share_echo(without_new(after[name]), flag),
-                     without_typed_share_echo(before[name], flag), name)
+                     without_typed_share_echo(without_company_working(before[name]), flag), name)
     # the fixtures do exercise the stationary lines, with and without company figures, a share and decisions
     lines = [ln for name in after for ln in after[name]["calculation_lines"]]
     assert len(lines) >= 12 and all("share_adjusted" in ln["results"] for ln in lines)
-    assert any(ln["trace"]["result"]["company"] is not None for ln in lines)
+    assert any(ln["trace"]["inputs"]["activity.total"].get("company") for ln in lines)
     assert any(ln["trace"]["result"]["recomputed"] is not None and ln["consolidated_share_pct"] != 100.0 for ln in lines)
     assert any("decisions" in ln for ln in lines)
 

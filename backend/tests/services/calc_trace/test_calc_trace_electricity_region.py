@@ -300,11 +300,11 @@ def test_the_setup_region_outside_the_zips_subregions_is_still_an_option() -> No
     trace = line_of(run_at(nj, store_2747()), ELEC_KC)["trace"]
     choice = next(c for c in trace["choices"] if c["id"] == "grid_region")
     assert [o["id"] for o in choice["options"]] == ["RFCE", "NYUP", "CAMX"] and choice["chosen"] == "CAMX"
-    assert trace["inputs"]["grid_region"]["recomputed"]["source"]["from"] == ["set in Setup"]
+    assert trace["inputs"]["grid_region"]["recomputed"]["source"]["from"] == ["set in Methodology review"]
 
 
 @pytest.mark.parametrize("own, chosen, used, source", [
-    ("CAMX", "NYUP", "CAMX", "set in Setup"), (None, "NYUP", "NYUP", "chosen by a reviewer")])
+    ("CAMX", "NYUP", "CAMX", "set in Methodology review"), (None, "NYUP", "NYUP", "chosen by a reviewer")])
 @pytest.mark.parametrize("bills", [True, False])
 def test_the_line_uses_the_facilitys_own_region_before_a_choice_saved_earlier(
         own: str | None, chosen: str, used: str, source: str, bills: bool) -> None:

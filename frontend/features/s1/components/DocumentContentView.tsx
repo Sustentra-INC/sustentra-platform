@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { api, apiPath } from "../../../lib/api";
 import type { PageMark } from "../types/review";
 import { isReferenceMark, markName, markState } from "../utils/markState";
+import { inSight, revealCell } from "../utils/revealCell";
 import { scrollBehavior } from "../utils/motion";
 import { RenderedDocumentView, selectedLineHasBlock, type LayoutSelection, type RenderedDocument } from "./RenderedDocumentView";
-import { columnLetter, findTokens, lineParts, sameText } from "../utils/sourceAnchor";
+import { columnLetter, findInLine, sameText, type OpenedPlace } from "../utils/sourceAnchor";
 
 /**
  * A workbook, CSV, Word or text file as the parsers read it, with every extracted value
@@ -16,17 +17,64 @@ import { columnLetter, findTokens, lineParts, sameText } from "../utils/sourceAn
  *
  * Clicking a mark selects its value; a spot holding several values (a date range read as
  * both the start and the end) selects the next of them on each click. The selected value is
- * scrolled into view.
+ * scrolled into view. With `reveal`, one of those marks' cells is kept in sight instead: on opening, and when asked again.
  */
 export interface SheetContent {
   name: string | null;
   columns: number;
-  rows: { number: number | null; cells: (string | null)[] }[];
+  /** `cells` is the text as it was read, which marks are matched on; `shown` is what to print instead, by column (a
+   *  date cell, as the sheet itself prints it). */
+  rows: { number: number | null; cells: (string | null)[]; shown?: Record<string, string> }[];
+  /** A workbook sheet whose cells were not sent with the file: read when it is opened. */
+  loaded?: false;
+  /** The rows here are not all of the sheet. */
+  truncated?: boolean;
 }
 
 export type DocumentContent =
   | { kind: "sheets"; sheets: SheetContent[]; truncated: boolean }
   | { kind: "lines"; lines: string[]; truncated: boolean };
+
+/** The source link that opened the document: a new object each time one is clicked, so its place shows again; `at` when
+ *  the link names a place no value or fact of the page marks (a facility's row in a list). */
+export interface OpenedSource {
+  at?: OpenedPlace;
+}
+export const OpenedSourceContext = createContext<OpenedSource | null>(null);
+const SOURCE_ID = "opened-source";
+// What was selected when a link opened, and whether the reviewer has picked something since: kept by the link, as a
+// viewer is drawn again for another page or value.
+const PICKED = new WeakMap<OpenedSource, { seen: string | null; left: boolean }>();
+
+/** The opened link's mark beside the page's own, selected until the reviewer picks something else, on the document or
+ *  beside it. `asked` is what the page has selected. */
+export function useOpenedSource(given: PageMark[], asked: string | null) {
+  const opened = useContext(OpenedSourceContext);
+  const [, setLeft] = useState<OpenedSource | null>(null);
+  const at = opened?.at;
+  let state = opened && at ? PICKED.get(opened) : undefined;
+  if (opened && at && !state) PICKED.set(opened, (state = { seen: asked, left: false }));
+  else if (state && asked !== null && state.seen !== asked) {
+    state.left = state.left || state.seen !== null;
+    state.seen = asked;
+  }
+  const marks = useMemo<PageMark[]>(
+    () => (at && (at.anchor || at.span) ? [...given, { id: SOURCE_ID, label: at.label, reviewState: "to_review", span: at.span, anchor: at.anchor, rawText: at.rawText }] : given),
+    [given, at]
+  );
+  const on = Boolean(at) && !state?.left;
+  /** A click on the document: the ids that are not the link's own. */
+  const leave = (ids: string[]) => {
+    const own = ids.filter((id) => id !== SOURCE_ID);
+    if (own.length && state && opened) {
+      state.left = true;
+      setLeft(opened);
+    }
+    return own;
+  };
+  return { opened, at: on ? at : undefined, marks, selectedIds: on ? SOURCE_IDS : null, leave };
+}
+const SOURCE_IDS = [SOURCE_ID];
 
 /** A mark resolved to its spot in the content. */
 interface Spot {
@@ -79,15 +127,25 @@ export function placeMarks(content: DocumentContent, marks: PageMark[]): Map<str
 
 export function DocumentContentView({
   documentId,
-  marks,
-  selectedId,
-  onPickAmong,
+  marks: given,
+  selectedId: askedId,
+  onPickAmong: pickGiven,
   load,
   failure,
   layout = false,
-  selectedIds,
+  selectedIds: askedIds,
   onLayoutSelect,
+  goTo,
+  place,
+  reveal,
 }: {
+  /** A quote that is not located: the sheet and cell its link names, opened and brought into view, nothing marked. */
+  place?: { sheet: string; cell: string } | null;
+  /** A new object shows the selected value's sheet again and brings it into view. */
+  goTo?: object | null;
+  /** Workbooks and CSVs: the marks that hold the number to keep in sight, the first one first. Brought into view when the
+   *  file opens and when the value is asked for again, unless one already shows. */
+  reveal?: string[];
   documentId: string;
   /** A Word or email file: its original layout is offered (B-9), with the lines as the other view. */
   layout?: boolean;
@@ -103,15 +161,26 @@ export function DocumentContentView({
   /** The layout view: words were selected on a line (null: the selection is gone). */
   onLayoutSelect?: (selection: LayoutSelection | null) => void;
 }) {
-  const [content, setContent] = useState<DocumentContent | null>(null);
+  const [sent, setContent] = useState<DocumentContent | null>(null);
   const [failed, setFailed] = useState(false);
-  // A sheet tab the reviewer opened; forgotten as soon as another value is selected, so the
+  const { content, missing, read, forget } = useSheets(documentId, sent, !load);
+  const link = useOpenedSource(given, askedId);
+  const { opened, marks } = link;
+  const selectedId = link.selectedIds ? link.selectedIds[0] : askedId;
+  const selectedIds = link.selectedIds ?? askedIds;
+  const onPickAmong = (ids: string[]) => {
+    const own = link.leave(ids);
+    if (own.length) pickGiven?.(own);
+  };
+  const again = goTo ?? opened;
+  // A sheet tab the reviewer opened; forgotten as soon as another value is selected or a source is clicked, so the
   // selected value's own sheet always opens.
-  const [sheetChoice, setSheetChoice] = useState<{ forId: string | null; sheet: number | null }>({
+  const [sheetChoice, setSheetChoice] = useState<{ forId: string | null; again: object | null; sheet: number | null }>({
     forId: selectedId,
+    again,
     sheet: null,
   });
-  if (sheetChoice.forId !== selectedId) setSheetChoice({ forId: selectedId, sheet: null });
+  if (sheetChoice.forId !== selectedId || sheetChoice.again !== again) setSheetChoice({ forId: selectedId, again, sheet: null });
   const selectedRef = useRef<HTMLElement | null>(null);
   // B-9: the file in its original layout. null while it loads; "failed" falls back to the lines view without a word.
   const [rendered, setRendered] = useState<RenderedDocument | "failed" | null>(null);
@@ -161,21 +230,63 @@ export function DocumentContentView({
   const stateOf = (ids: string[]) => (isReferenceMark(marksOf(ids)) ? "reference" : markState(marksOf(ids)));
   const labelOf = (ids: string[]) => markName(marksOf(ids));
 
+  // A source link or a quote has its own place to show. A row marked as a whole has no cell to single out: it is scrolled
+  // to as any selected mark is.
+  const wanted = useMemo(
+    () => (reveal && !link.selectedIds && !place && content?.kind === "sheets" ? reveal.flatMap((id) => [...spots.values()].filter((e) => e.spot.column !== null && e.ids.includes(id)).map((e) => e.spot)) : []),
+    [reveal, link.selectedIds, place, content, spots]
+  );
+  const wantedKey = wanted.map((spot) => spot.key).join(" ");
+  // The sheet the file opened on for that number, kept when nothing else says which sheet to show.
+  const [home, setHome] = useState<number | null>(null);
+  // The total can arrive after the file: a reviewer who has already scrolled or clicked is left where they are.
+  const [touched, setTouched] = useState(false);
+  const touch = () => setTouched(true);
+  if (home === null && !touched && askedId === null && wanted.length) setHome(wanted[0].sheet);
   // The selected value's sheet opens unless the reviewer picked another tab for it.
-  const sheet = (sheetChoice.forId === selectedId ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? 0;
+  const named = !selectedSpot && place && content?.kind === "sheets" ? content.sheets.findIndex((x) => x.name === place.sheet) : -1;
+  const sheet = (sheetChoice.forId === selectedId && sheetChoice.again === again ? sheetChoice.sheet : null) ?? selectedSpot?.sheet ?? home ?? Math.max(named, 0);
+  const current = content?.kind === "sheets" ? content.sheets[sheet] : undefined;
+  // The row that has to show on the open sheet: the selected value's, else the quantity's, else the link's.
+  const targetRow = selectedSpot?.sheet === sheet ? selectedSpot.row : (wanted.find((s) => s.sheet === sheet)?.row ?? (named === sheet ? Number(place?.cell.replace(/^[A-Z]+/i, "")) : null));
+  // A sheet that could not be read is asked again each time it is opened: its tab, or a source or value on it.
   useEffect(() => {
+    forget(sheet);
+  }, [sheet, again, selectedId, forget]);
+  useEffect(() => {
+    if (current) read(sheet, targetRow);
+  }, [current, sheet, targetRow, read]);
+  useEffect(() => {
+    if (wantedKey) return;
     selectedRef.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior() });
-  }, [selectedSpot, content, sheet]);
+  }, [selectedSpot, content, sheet, again, place, wantedKey]);
+  const grid = useRef<HTMLDivElement>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    // With nothing selected this is the opening, done once: the reviewer's own scrolling is left alone after it.
+    if (!wantedKey || (askedId === null && (shown.current || touched)) || current?.loaded === false) return;
+    const cells = wanted.flatMap((spot) => {
+      if (spot.sheet !== sheet) return [];
+      const at = grid.current?.querySelector<HTMLElement>(`[data-cell="${columnLetter(spot.column!)}${spot.row}"]`);
+      return at ? [at] : [];
+    });
+    // Rows still to be read hold the number: it is not shown yet.
+    if (cells.length || !current?.truncated) shown.current = true;
+    if (cells.length && !cells.some(inSight)) revealCell(cells[0]);
+    // `wanted` is what `wantedKey` names: typing redraws the marks without moving them, and must not scroll.
+  }, [sheet, again, askedId, wantedKey, current]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (failed && failure) return <>{failure}</>;
-  if (failed) {
-    return (
-      <div className="s1-xr-fallback">
-        This file cannot be shown here.{" "}
-        <a href={apiPath(`/documents/${encodeURIComponent(documentId)}/download`)}>Download it</a> to check the value.
-      </div>
-    );
-  }
+  const showNamed = (node: HTMLElement | null) => {
+    if (node) selectedRef.current = node;
+  };
+
+  const cannotShow = (
+    <div className="s1-xr-fallback">
+      This file cannot be shown here.{" "}
+      <a href={apiPath(`/documents/${encodeURIComponent(documentId)}/download`)}>Download it</a> to check the value.
+    </div>
+  );
+  if (failed) return failure ? <>{failure}</> : cannotShow;
   if (!content) return <p className="s1-muted">Opening the file…</p>;
 
   const isSelected = (ids: string[]) => (selectedIds ? ids.some((id) => selectedIds.includes(id)) : selectedId !== null && ids.includes(selectedId));
@@ -271,28 +382,23 @@ export function DocumentContentView({
     );
   }
 
-  const current = content.sheets[sheet];
   if (!current) return <p className="s1-muted">The file has no content to show.</p>;
   const columns = Array.from({ length: Math.max(current.columns, 1) }, (_, i) => i);
   return (
-    <div className="s1-cv">
+    <div className="s1-cv" onWheel={touch} onPointerDown={touch} onTouchStart={touch} onKeyDown={touch}>
       {content.sheets.length > 1 ? (
-        <div className="s1-cv__tabs" role="tablist" aria-label="Sheets">
-          {content.sheets.map((s, i) => (
-            <button
-              key={i}
-              type="button"
-              role="tab"
-              aria-selected={i === sheet}
-              className={`s1-cv__tab${i === sheet ? " s1-cv__tab--on" : ""}`}
-              onClick={() => setSheetChoice({ forId: selectedId, sheet: i })}
-            >
-              {s.name ?? `Sheet ${i + 1}`}
-            </button>
-          ))}
-        </div>
+        <SheetTabs
+          names={content.sheets.map((s, i) => s.name ?? `Sheet ${i + 1}`)}
+          active={sheet}
+          onOpen={(i) => setSheetChoice({ forId: selectedId, again, sheet: i })}
+        />
       ) : null}
-      <div className="s1-cv__scroll">
+      {missing(sheet) ? (
+        cannotShow
+      ) : current.loaded === false ? (
+        <p className="s1-muted">Opening the file…</p>
+      ) : (
+      <div ref={grid} className="s1-cv__scroll">
         <table className="s1-cv__grid" data-sheet={current.name ?? ""}>
           <thead>
             <tr>
@@ -326,10 +432,15 @@ export function DocumentContentView({
                     )}
                   </th>
                   {columns.map((c) => {
-                    const text = row.cells[c] ?? "";
+                    const text = row.shown?.[c] ?? row.cells[c] ?? "";
                     const entry = row.number !== null ? spots.get(`s${sheet}:r${row.number}:c${c}`) : undefined;
                     return (
-                      <td key={c} className={entry ? "s1-cv__cell--marked" : undefined} data-cell={row.number !== null ? `${columnLetter(c)}${row.number}` : undefined}>
+                      <td
+                        key={c}
+                        ref={named === sheet && `${columnLetter(c)}${row.number}` === place?.cell ? showNamed : undefined}
+                        className={entry ? "s1-cv__cell--marked" : undefined}
+                        data-cell={row.number !== null ? `${columnLetter(c)}${row.number}` : undefined}
+                      >
                         {entry ? (
                           <TextMark
                             markRef={markRef(entry.ids)}
@@ -352,7 +463,124 @@ export function DocumentContentView({
           </tbody>
         </table>
       </div>
-      {content.truncated ? <p className="s1-muted s1-cv__note">Only the start of a large file is shown.</p> : null}
+      )}
+      {(content.sheets.some((s) => s.truncated) ? current.truncated : content.truncated) ? <p className="s1-muted s1-cv__note">Only the start of a large file is shown.</p> : null}
+    </div>
+  );
+}
+
+/** The file with each sheet read since it opened. `read` fetches the open sheet's cells when they were not sent, and
+ *  the rows around `row` when the sent rows stop before it. `missing` says a sheet could not be read. */
+function useSheets(documentId: string, sent: DocumentContent | null, own: boolean) {
+  const [more, setMore] = useState<{ of: DocumentContent | null; sheets: Record<number, SheetContent | "failed"> }>({ of: null, sheets: {} });
+  const asked = useRef<{ of: DocumentContent | null; queries: Set<string> }>({ of: null, queries: new Set() });
+  const failures = useRef(new Map<string, number>()); // queries that failed, with their sheet
+  const content = useMemo<DocumentContent | null>(() => {
+    if (sent?.kind !== "sheets" || more.of !== sent) return sent;
+    return { ...sent, sheets: sent.sheets.map((s, i) => { const read = more.sheets[i]; return read && read !== "failed" ? read : s; }) };
+  }, [sent, more]);
+  const read = useCallback(
+    (index: number, row: number | null | undefined) => {
+      if (!own || sent?.kind !== "sheets" || content?.kind !== "sheets") return;
+      const sheet = content.sheets[index];
+      if (!sheet?.name) return;
+      const last = sheet.loaded === false ? 0 : (sent.sheets[index].rows.at(-1)?.number ?? 0);
+      const beyond = sheet.truncated && row && row > last && !sheet.rows.some((r) => r.number === row);
+      if (sheet.loaded !== false && !beyond) return;
+      const query = `sheet=${encodeURIComponent(sheet.name)}&${beyond ? `cell=A${row}` : "whole=true"}`;
+      if (asked.current.of !== sent) asked.current = { of: sent, queries: new Set() };
+      if (asked.current.queries.has(query)) return;
+      asked.current.queries.add(query);
+      const keep = (next: (was: SheetContent) => SheetContent | "failed") =>
+        setMore((prev) => {
+          const sheets = prev.of === sent ? prev.sheets : {};
+          const was = sheets[index];
+          return { of: sent, sheets: { ...sheets, [index]: next(was && was !== "failed" ? was : sent.sheets[index]) } };
+        });
+      api<DocumentContent>(`/documents/${encodeURIComponent(documentId)}/content?${query}`)
+        .then((body) => {
+          const got = body.kind === "sheets" ? body.sheets[0] : undefined;
+          if (!got) throw new Error("no sheet");
+          keep((was) => {
+            if (!beyond) return got;
+            const rows = new Map([...was.rows, ...got.rows].map((r) => [r.number, r]));
+            return { ...was, columns: Math.max(was.columns, got.columns), rows: [...rows.values()].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) };
+          });
+        })
+        .catch(() => {
+          failures.current.set(query, index);
+          // Rows around a source that can't be read leave the sheet as it was.
+          if (!beyond) keep(() => "failed");
+        });
+    },
+    [documentId, sent, content, own]
+  );
+  const forget = useCallback((index: number) => {
+    for (const [query, of] of failures.current) {
+      if (of !== index) continue;
+      failures.current.delete(query);
+      asked.current.queries.delete(query);
+    }
+    setMore((prev) => {
+      if (prev.sheets[index] !== "failed") return prev;
+      const sheets = { ...prev.sheets };
+      delete sheets[index];
+      return { of: prev.of, sheets };
+    });
+  }, []);
+  const missing = (index: number) => more.of === sent && more.sheets[index] === "failed";
+  return { content, missing, read, forget };
+}
+
+/** The sheets of a workbook, in one row that scrolls: by trackpad, by the wheel, and by the arrow keys, which open the
+ *  sheet they move to. The open sheet's tab is kept in view. */
+function SheetTabs({ names, active, onOpen }: { names: string[]; active: number; onOpen: (sheet: number) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = row.current;
+    const tab = list?.children[active] as HTMLElement | undefined;
+    if (!list || !tab) return;
+    const [outer, inner] = [list.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (inner.left < outer.left) list.scrollLeft -= outer.left - inner.left;
+    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right;
+  }, [active, names.length]);
+  // A mouse wheel turns up and down only: over the tabs it moves along them. (Not React's onWheel, which cannot stop the
+  // page scrolling.)
+  useEffect(() => {
+    const list = row.current;
+    if (!list) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const before = list.scrollLeft;
+      list.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      if (list.scrollLeft !== before) e.preventDefault();
+    };
+    list.addEventListener("wheel", onWheel, { passive: false });
+    return () => list.removeEventListener("wheel", onWheel);
+  }, []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const to = { ArrowRight: active + 1, ArrowLeft: active - 1, Home: 0, End: names.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(names.length - 1, to));
+    onOpen(next);
+    (row.current?.children[next] as HTMLElement | undefined)?.focus({ preventScroll: true });
+  };
+  return (
+    <div ref={row} className="s1-cv__tabs" role="tablist" aria-label="Sheets" onKeyDown={onKeyDown}>
+      {names.map((name, i) => (
+        <button
+          key={i}
+          type="button"
+          role="tab"
+          aria-selected={i === active}
+          tabIndex={i === active ? 0 : -1}
+          className={`s1-cv__tab${i === active ? " s1-cv__tab--on" : ""}`}
+          onClick={() => onOpen(i)}
+        >
+          {name}
+        </button>
+      ))}
     </div>
   );
 }
@@ -361,27 +589,6 @@ export function DocumentContentView({
 function onlyCell(cells: (string | null)[], rawText: string | null | undefined): number {
   const matches = cells.flatMap((cell, i) => (cell !== null && sameText(cell, rawText) ? [i] : []));
   return matches.length === 1 ? matches[0] : -1;
-}
-
-/**
- * Where a value sits in its line. The extractor says which part of the line it read (parts
- * split on tabs, 2+ spaces or pipes): the value is looked for in that part, and the whole part
- * is marked if its words differ. Without a part, a label's word is skipped: the value comes
- * after the last tab, else after a ":" or "=", else it is the last match ("kWh" in "Total kWh
- * Used: 96,000 kWh" is the unit, not the label).
- */
-function findInLine(text: string, rawText: string | null | undefined, part?: number): [number, number] | null {
-  const span = part !== undefined ? lineParts(text).get(part) : undefined;
-  if (span) {
-    const inPart = findTokens(text.slice(span[0], span[1]), rawText);
-    const pick = inPart[inPart.length - 1];
-    return pick ? [pick[0] + span[0], pick[1] + span[0]] : span;
-  }
-  const found = findTokens(text, rawText);
-  if (!found.length) return null;
-  const tab = text.lastIndexOf("\t");
-  const label = tab >= 0 ? tab : Math.max(text.indexOf(":"), text.indexOf("="));
-  return found.find(([start]) => label >= 0 && start > label) ?? found[found.length - 1];
 }
 
 /** A highlight on words of the file. Not a button element, whose text a browser will not let the reviewer select. */

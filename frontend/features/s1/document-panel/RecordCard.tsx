@@ -5,12 +5,13 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 
 import { Dropdown } from "../components/Dropdown";
 import { formatStampTime, stampInitials } from "./stamp";
-import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm } from "./recordForm";
+import { emptyPair, HAS_OWN_LABEL, HAS_UNIT, LIMITS, newId, readDate, showDate, type FormOther, type FormPair, type RecordForm, withDateKind } from "./recordForm";
 import type { AddValueOption, RecordAnswer, RecordFields } from "./recordClient";
 import { addable } from "./selection";
 import { standardUnit, suggestedUnit, type UnitKind } from "./unitWords";
 import { FieldNotes, ReferenceNotes, TopNotes } from "./notes";
 import type { DocumentRecordState, RecordNotice } from "./useDocumentRecord";
+import { Initials } from "../components/Initials";
 
 /**
  * The right side of the panel: the Record and Reference information boxes with one Accept (Claire's "document review"
@@ -110,7 +111,7 @@ export function RecordCard({
         <div aria-live="polite">
           {accepted ? (
             <p className="s1-dp-stamp">
-              Accepted by {accepted.initials || stampInitials(accepted.by)} · {formatStampTime(accepted.at)}
+              Accepted by <Initials name={accepted.by}>{accepted.initials || stampInitials(accepted.by)}</Initials> · {formatStampTime(accepted.at)}
             </p>
           ) : null}
         </div>
@@ -130,12 +131,11 @@ export function RecordCard({
         <PeriodField state={state} form={form} selected={selected === "period"} readOnly={readOnly} onSelect={() => onSelect("period")} />
         {quantityOpen ? (
           <PairField name="quantity" label={fields.quantity_label} pair={form.quantity} state={state} readOnly={readOnly} selected={selected === "quantity"}
-            note={answer.quantity_gap && !form.quantity.number.trim() ? QUANTITY_GAP[answer.quantity_gap] : totalNote(answer, "quantity", form.quantity)}
+            note={answer.quantity_gap && !form.quantity.number.trim() ? QUANTITY_GAP[answer.quantity_gap] : undefined}
             onSelect={() => onSelect("quantity")} onChange={(patch, key) => change((f) => ({ ...f, quantity: { ...f.quantity, ...patch } }), key)} />
         ) : null}
         {form.second ? (
           <PairField name="quantity_second" label={fields.quantity_second_label} pair={form.second} state={state} readOnly={readOnly} selected={selected === "quantity_second"}
-            note={totalNote(answer, "quantity_second", form.second)}
             onSelect={() => onSelect("quantity_second")}
             onChange={(patch, key) => change((f) => (f.second ? { ...f, second: { ...f.second, ...patch } } : f), key)}
             onDelete={() => {
@@ -239,22 +239,21 @@ const QUANTITY_GAP: Record<NonNullable<RecordAnswer["quantity_gap"]>, string> = 
   number_missing: "Not added up: a record has no quantity.",
 };
 
-/** The table prints a total that is not what its lines add up to. Nothing once the reviewer has put that total in. */
-function totalNote(answer: RecordAnswer, field: "quantity" | "quantity_second", pair: FormPair): string | undefined {
-  const total = answer.printed_totals?.find((t) => t.field === field);
-  if (!total || total.matches || pair.number.trim() === total.number) return undefined;
-  return `The document prints a total of ${total.number} ${total.unit}; its lines add up to ${total.sum} ${total.unit}.`;
-}
-
 const ADD_A_VALUE = "[data-add='value'] button";
 
 /* ------------------------------------- what went wrong, or changed ------------------------------------- */
 
-function noticeText(notice: RecordNotice): string {
+function noticeText(notice: RecordNotice): ReactNode {
   const now = notice.changes.map((c) => (c.now ? `${c.label} is now ${c.now}` : `${c.label} was removed`)).join("; ");
   if (notice.kind === "changed") return now ? `The document changed: ${now}.` : "The document changed. Check the record, then accept it again.";
-  const by = notice.acceptedBy ? `accepted by ${notice.acceptedBy.initials || stampInitials(notice.acceptedBy.by)} · ${formatStampTime(notice.acceptedBy.at)}` : "";
-  return `The record changed before your changes were saved: ${[by, now].filter(Boolean).join("; ")}.`;
+  const by = notice.acceptedBy;
+  if (!by) return `The record changed before your changes were saved: ${now}.`;
+  return (
+    <>
+      The record changed before your changes were saved: accepted by <Initials name={by.by}>{by.initials || stampInitials(by.by)}</Initials> · {formatStampTime(by.at)}
+      {now ? `; ${now}` : ""}.
+    </>
+  );
 }
 
 function Notice({ state }: { state: DocumentRecordState }) {
@@ -315,7 +314,7 @@ function Delete({ label, onClick }: { label: string; onClick: () => void }) {
 }
 
 /** One text box. Empty and required shows red once Accept was refused; what cannot be saved says what it takes. */
-function Box({
+export function Box({
   id,
   label,
   value,
@@ -344,6 +343,10 @@ function Box({
   const errorId = useId();
   const missing = state.missing.has(id);
   const invalid = state.invalid.get(id);
+  // Leaving the window blurs a box that stays the active one; its focus on the way back is not the reviewer asking.
+  const windowLeft = useRef(false);
+  // The press that gives the box the cursor asks once, not again as a click.
+  const asked = useRef(false);
   return (
     <span className={`s1-dp-boxwrap ${className}`}>
       <input
@@ -356,8 +359,25 @@ function Box({
         readOnly={readOnly}
         placeholder={placeholder}
         maxLength={maxLength}
-        onFocus={onFocus}
-        onBlur={onBlur}
+        onMouseDown={() => {
+          asked.current = false;
+        }}
+        onFocus={() => {
+          if (!windowLeft.current) {
+            onFocus?.();
+            asked.current = true;
+          }
+          windowLeft.current = false;
+        }}
+        onClick={() => {
+          if (!asked.current) onFocus?.();
+          asked.current = false;
+        }}
+        onBlur={(e) => {
+          windowLeft.current = document.activeElement === e.currentTarget;
+          asked.current = false;
+          onBlur?.();
+        }}
         onChange={(e) => onChange(e.target.value)}
       />
       {invalid ? (
@@ -513,7 +533,7 @@ function PeriodField({ state, form, selected, readOnly, onSelect }: { state: Doc
       tools={readOnly ? null : (
         <span className="s1-dp-seg" role="group" aria-label="Period or date">
           {(["period", "date"] as const).map((kind) => (
-            <button key={kind} className="s1-dp-seg__opt" type="button" aria-pressed={form.dateKind === kind} onClick={() => form.dateKind !== kind && state.change((f) => ({ ...f, dateKind: kind }))}>
+            <button key={kind} className="s1-dp-seg__opt" type="button" aria-pressed={form.dateKind === kind} onClick={() => form.dateKind !== kind && state.change((f) => withDateKind(f, kind))}>
               {kind === "period" ? "Period" : "Date"}
             </button>
           ))}

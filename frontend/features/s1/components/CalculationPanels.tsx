@@ -33,12 +33,13 @@ import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
 import { shareText } from "./calc-trace/format";
 import { StationaryFallback } from "./calc-trace/StationaryFallback";
-import { NOT_AVAILABLE, type StationaryExtras } from "./calc-trace/StationaryTrace";
+import { NOT_AVAILABLE, totalNameOf, type StationaryExtras } from "./calc-trace/StationaryTrace";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
 import { ProvenanceLabel } from "./ProvenanceLabel";
+import { rowClick } from "../utils/rowClick";
 import { SignOffControl } from "./SignOff";
 import { RecordExamination } from "./VerificationWorkspace";
 
@@ -620,16 +621,24 @@ function Step3Block({
   );
 }
 
+/** The company's side of a panel's last line: the total it reported, as the line's row has it; never one worked out
+ *  from its activity. */
+const reportedText = (line: CalculationLine) =>
+  line.reported_total_co2e_t === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(line.reported_total_co2e_t);
+
+/** What the recomputed total differs by from the reported one; none where the line's row has none. */
+const fromReported = (line: CalculationLine) =>
+  (line.difference_t ?? null) !== null && line.reported_total_co2e_t !== null && line.results.total_co2e_t !== null
+    ? line.results.total_co2e_t - line.reported_total_co2e_t
+    : null;
+
 function ResultsBlock({ line }: { line: CalculationLine }) {
   const company = line.company?.results;
-  const row = (label: string, pick: (r: CalcLineResults) => number | null, extra?: ReactNode, strong = false) => (
-    <tr key={label} className={strong ? "s1-vw-steps__total" : undefined}>
+  const row = (label: string, pick: (r: CalcLineResults) => number | null) => (
+    <tr key={label}>
       <td>{label}</td>
       <td className="s1-vw-num">{company ? formatGasTonnes(pick(company)) : <em className="s1-muted">not reported</em>}</td>
-      <td className="s1-vw-num s1-cp-rec">
-        {formatGasTonnes(pick(line.results))}
-        {extra}
-      </td>
+      <td className="s1-vw-num s1-cp-rec">{formatGasTonnes(pick(line.results))}</td>
     </tr>
   );
   return (
@@ -645,7 +654,6 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
           </thead>
           <tbody>
             {GASES.map((gas) => row(`${GAS_LABEL[gas]} mass (t)`, (r) => r.mass_t[gas]))}
-            {line.results.biogenic_co2_t !== 0 ? row("Biogenic CO₂ (t), reported separately", (r) => r.biogenic_co2_t) : null}
             {GASES.map((gas) => row(`${GAS_LABEL[gas]} as CO₂e (t)`, (r) => r.gas_co2e_t[gas]))}
             {row("CO₂e, sum of gases (t)", (r) => r.sum_co2e_t)}
             <tr>
@@ -654,7 +662,14 @@ function ResultsBlock({ line }: { line: CalculationLine }) {
                 {shareText(line.consolidated_share_pct)}
               </td>
             </tr>
-            {row("Total CO₂e (t)", (r) => r.total_co2e_t, <Paren value={line.results.difference_to_company_t} />, true)}
+            <tr className="s1-vw-steps__total">
+              <td>Total CO₂e (t)</td>
+              <td className="s1-vw-num">{reportedText(line)}</td>
+              <td className="s1-vw-num s1-cp-rec">
+                {formatGasTonnes(line.results.total_co2e_t)}
+                <Paren value={fromReported(line)} />
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -674,7 +689,6 @@ function FugitiveResultsBlock({ line }: { line: CalculationLine }) {
     );
   }
   const company = line.company;
-  const companyCo2e = line.results.company_total_co2e_t;
   const gwp = smb.gwp ?? smb.decided_gwp ?? null;
   return (
     <StepBlock title="Results" note={gwp ? `Emitted × ${smb.gas} GWP × consolidated share` : `Awaiting ${smb.awaiting ?? "a GWP"}: nothing counts yet`}>
@@ -695,10 +709,10 @@ function FugitiveResultsBlock({ line }: { line: CalculationLine }) {
             </tr>
             <tr className="s1-vw-steps__total">
               <td>Total CO₂e (t)</td>
-              <td className="s1-vw-num">{companyCo2e === null || companyCo2e === undefined ? <em className="s1-muted">not reported</em> : formatGasTonnes(companyCo2e)}</td>
+              <td className="s1-vw-num">{reportedText(line)}</td>
               <td className="s1-vw-num s1-cp-rec">
                 {gwp ? formatGasTonnes(line.results.total_co2e_t) : <em className="s1-muted">Awaiting review</em>}
-                <Paren value={line.results.difference_to_company_t} />
+                <Paren value={fromReported(line)} />
               </td>
             </tr>
           </tbody>
@@ -874,6 +888,7 @@ function LineDetail({
   // Stationary: Accept examines this line alone; the Results box's fuel row follows once every line of the fuel is accepted.
   const extras: StationaryExtras = {
     name: title,
+    totalName: totalNameOf(line),
     gwpSet: gwpSetName,
     notCounted: line.status === "negative_activity_total",
     noFactor: noFactorOf(line),
@@ -895,6 +910,7 @@ function LineDetail({
           ),
           form: companyForm,
         },
+    reported: { total: line.reported_total_co2e_t, difference: line.difference_t ?? null },
     companySource: line.company_source,
     registerFinding: onRegisterFinding ? () => onRegisterFinding(line) : undefined,
     addToRequest: onAddToRequest ? () => onAddToRequest(line) : undefined,
@@ -908,11 +924,12 @@ function LineDetail({
         engagementId={engagementId}
         lineKey={line.key}
         revision={revision}
-        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${gwpSet}`}
+        version={`${line.results?.total_co2e_t}|${line.reported_total_co2e_t}|${line.step1.total.quantity}|${line.gwp_set?.id ?? gwpSet}`}
         onOpenDocument={onOpenDocument}
         onDecided={onDecided}
         canDecide={canDecide}
         stationary={stationary ? extras : undefined}
+        reported={extras.reported}
         fallback={
           stationary ? (
             <StationaryFallback line={line} extras={extras} onOpenDocument={onOpenDocument} />
@@ -1151,7 +1168,7 @@ export function CalculationPanels({
                             <td colSpan={cols}>Biogenic CO₂, reported separately</td>
                           </tr>
                         ) : null}
-                        <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined}>
+                        <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined} onClick={rowClick(() => setOpenLine(isOpen ? null : line.key))}>
                           <td>{line.level2}</td>
                           <td>
                             <button className="s1-vw-rowbtn" type="button" aria-expanded={isOpen} onClick={() => setOpenLine(isOpen ? null : line.key)}>
@@ -1216,7 +1233,7 @@ export function CalculationPanels({
                   })}
                   {panelUnplaced.length && !claire ? (
                     <>
-                      <tr className="s1-vw-group">
+                      <tr className="s1-vw-group s1-vw-group--opens" onClick={rowClick(() => setUnplacedOpen(unplacedOpen === panel.id ? null : panel.id))}>
                         <td colSpan={8}>
                           <button
                             className="s1-vw-rowbtn"

@@ -397,3 +397,98 @@ def test_a_year_of_empty_records_is_missing_every_month_and_a_zero_covers_its_mo
     empty = run_checks([replace(r, amounts=(None,)) for r in year], YEAR)
     assert len(next(f for f in empty if f["trigger"] == "missing_month")["detail"]["missing_months"]) == 12
     assert "missing_month" not in [f["trigger"] for f in run_checks([replace(r, amounts=(0.0,)) for r in year], YEAR)]
+
+
+# PRO-180: the trigger is what tells a record that crosses the edge from one wholly outside it
+def test_only_a_record_across_the_edge_gets_the_crossing_trigger() -> None:
+    dated = _dated("2024-11-05")
+    across = bill("B", "2024-12-15", "2025-01-14")
+    found = {f["record_refs"][0]["document_id"]: f["trigger"] for f in run_checks([dated, across], YEAR)
+             if f["check"] == "Q-005"}
+    assert found == {dated.document_id: "outside_period", "B": "cross_year_counted_in_full"}
+
+
+# PRO-192: one supplier's bill does not cover another's missing month
+def _months(document: str, months: list[int], account: str | None, supplier: str | None, **kwargs) -> list[EvidenceRecord]:
+    return [replace(r, supplier=supplier) for r in monthly(document, months, account=account, **kwargs)]
+
+
+def _missing(records: list[EvidenceRecord]) -> list[tuple[str, list[str]]]:
+    return [(f["record_refs"][0]["document_id"], f["detail"]["missing_months"])
+            for f in run_checks(records, YEAR) if f["trigger"] == "missing_month"]
+
+
+ALL = list(range(1, 13))
+NO_MARCH = [m for m in ALL if m != 3]
+
+
+def test_a_second_supply_beside_it_does_not_hide_a_missing_month() -> None:
+    records = _months("NORTH", NO_MARCH, "11-22", "Northwind Power") + _months("BAY", ALL, "99-88", "Bay Light Co")
+    assert _missing(records) == [("NORTH", ["Mar 2025"])]
+    no_account = _months("NORTH", NO_MARCH, None, "Northwind Power") + _months("BAY", ALL, None, "Bay Light")
+    assert _missing(no_account) == [("NORTH", ["Mar 2025"])]
+
+
+@pytest.mark.parametrize("records", [
+    # a change of supplier mid-year
+    _months("OLD", ALL[:6], "11-22", "Northwind Power") + _months("NEW", ALL[6:], "99-88", "Bay Light"),
+    # one supplier spelled two ways, with and without its account
+    _months("A", NO_MARCH, None, "Northwind Power, Inc.") + _months("B", [3], None, "Northwind Power"),
+    _months("A", NO_MARCH, None, "Northwind Power") + _months("B", [3], None, "NORTHWND PWR"),
+    _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", [3], "1122", "North Wind Energy"),
+    # a bill that names no supplier or account covers its month
+    _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", ALL, "99-88", "Bay Light")[:2]
+    + _months("C", [3], None, None),
+    # a second supplier that billed only part of the year, or by season
+    _months("A", ALL, "11-22", "Northwind") + _months("B", [4, 5, 6], "99-88", "Bay Light"),
+    _months("A", ALL, "11-22", "Northwind") + _months("B", [1, 2, 3, 4, 9, 10, 11, 12], "99-88", "Bay Light"),
+    # a changed supplier with a short overlap and a late final bill
+    _months("OLD", [1, 2, 3, 4, 5, 6, 7, 12], "11-22", "Northwind") + _months("NEW", ALL[5:], "99-88", "Bay Light"),
+    # a year's statement beside the monthly bills
+    _months("A", NO_MARCH, "11-22", "Northwind")
+    + [replace(bill("Y", "2025-01-01", "2025-12-31", account="C-7", record=1), supplier="Northwind")],
+    # rejected bills, or the same bills again, under a misread account number
+    _months("A", NO_MARCH, "11-22", "Northwind")
+    + [replace(r, rejected=True) for r in _months("B", [1, 2], "17", "Northwind")] + _months("C", [3], "17", "Northwind"),
+    _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", [1, 2, 3], "17", "Northwind"),
+])
+def test_no_false_missing_month_for_a_supplier(records: list[EvidenceRecord]) -> None:
+    assert _missing(records) == []
+
+
+def test_a_month_nobody_covers_is_said_once() -> None:
+    records = _months("A", NO_MARCH, "11-22", "Northwind") + _months("B", NO_MARCH, "99-88", "Bay Light")
+    assert [m for _, m in _missing(records)] == [["Mar 2025"]]
+
+
+def test_one_supplys_gap_links_its_bills_and_gives_no_percentage() -> None:
+    records = _months("NORTH", NO_MARCH, "11-22", "Northwind Power") + _months("BAY", ALL, "99-88", "Bay Light")
+    (finding,) = [f for f in run_checks(records, YEAR) if f["trigger"] == "missing_month"]
+    assert [d["document_id"] for d in finding["document_refs"]] == ["NORTH"]
+    assert "%" not in finding["message"] and "coverage_percent" not in finding["detail"]
+
+
+@pytest.mark.parametrize("name", ["GHG Inventory.xlsx", "inventory.XLSM", "fuel.csv"])
+def test_a_workbooks_own_rows_are_not_overlapping_bills(name: str) -> None:
+    """Open flag 225: rows of one workbook (one per boiler, say) cover the same dates and are not one bill twice."""
+
+    rows = [bill("W1", "2025-01-01", "2025-12-31", quantity, record=n, file_name=name, account=account)
+            for n, (quantity, account) in enumerate([(100.0, None), (200.0, None), (300.0, "A"), (400.0, "B")], 1)]
+    assert [f for f in run_checks(rows, YEAR) if f["check"] == "Q-004"] == []
+
+
+@pytest.mark.parametrize("account", [None, "11-22"])
+def test_a_row_pasted_twice_in_one_workbook_is_asked_about(account: str | None) -> None:
+    rows = [bill("W1", "2025-01-01", "2025-12-31", quantity, record=n, file_name="GHG.xlsx", account=account)
+            for n, quantity in enumerate([100.0, 100.0, 300.0], 1)]
+    (found,) = [f for f in run_checks(rows, YEAR) if f["check"] in ("Q-003", "Q-004")]
+    assert (found["trigger"], found["severity"]) == ("overlapping_period", "warning")
+    assert "counted twice" in found["message"]
+
+
+def test_a_workbooks_rows_are_still_compared_with_a_bill() -> None:
+    rows = [bill("W1", "2025-01-01", "2025-12-31", 100.0 * n, record=n, file_name="GHG.xlsx") for n in (1, 2)]
+    found = [f for f in run_checks([*rows, bill("D1", "2025-03-01", "2025-03-31")], YEAR) if f["check"] == "Q-004"]
+    assert [f["trigger"] for f in found] == ["overlap_same_source_different_document_id"] * 2
+    two = [bill("D2", "2025-01-01", "2025-01-31", q, record=n) for n, q in ((1, 5.0), (2, 6.0))]  # a PDF: still asked
+    assert [f["check"] for f in run_checks(two, (None, None))] == ["Q-004"]

@@ -278,18 +278,17 @@ def test_a_gallon_line_on_subpart_c_says_so_and_is_not_calculated_on_another_sou
     issue = line["ef_source"]["issue"]
     assert issue["reason"] == "no_factor_in_source" and issue["missing"] == "unit" and issue["unit"] == "gal"
     assert "no per-gallon factor" in issue["message"] and "Subpart C" in issue["message"]
-    assert issue["options"] == [HUB25]  # the sources that can value the line, to pick from
+    assert issue["options"] == [HUB25, HUB24]  # the sources that can value the line, to pick from
     assert response["categories"]["stationary_combustion"] is None  # nothing was counted from Hub 2025 instead
     asked = [n for n in response["needs_input"] if n["kind"] == "ef_source_choice"]
     assert len(asked) == 1 and asked[0]["reason"] == "no_factor_in_source" and asked[0]["missing"] == "unit"
     assert asked[0]["ef_source"] == CFR and asked[0]["line_keys"] == [DIESEL]
-    assert asked[0]["category"] == "stationary_combustion" and asked[0]["options"] == [HUB25]
+    assert asked[0]["category"] == "stationary_combustion" and asked[0]["options"] == [HUB25, HUB24]
     assert line["inputs_incomplete"] is True
     trace = line["trace"]
     assert trace["state"] == "blocked" and trace["blocking"] == [{"input_id": "ef_source", "message": issue["message"]}]
     options = {o["id"]: o for c in trace["choices"] if c["id"] == "ef_source" for o in c["options"]}
-    assert not any(o["available"] for o in options.values())  # only Subpart C is accepted
-    assert options[HUB25]["code"] == "ef_source_not_accepted"
+    assert {k: o["available"] for k, o in options.items()} == {HUB25: True, HUB24: True, CFR: False}  # PRO-162
     assert options[CFR]["code"] == "no_factor_in_source" and "no per-gallon factor" in options[CFR]["why_unavailable"]
 
 
@@ -298,7 +297,7 @@ def test_a_fuel_the_source_does_not_list_needs_a_choice_with_the_missing_part_na
     response = run(wood, CFR)
     asked = next(n for n in response["needs_input"] if n["kind"] == "ef_source_choice")
     assert asked["reason"] == "no_factor_in_source" and asked["missing"] == "fuel"
-    assert asked["options"] == [HUB25] and "no factor for North American Hardwood" in asked["message"]
+    assert asked["options"] == [HUB25, HUB24] and "no factor for North American Hardwood" in asked["message"]
     assert response["categories"]["stationary_combustion"] is None
     assert asked["unit"] == "MMBtu" and asked["line_keys"] == ["biogenic:biogenic:north-american-hardwood:fac-kc01"]
 
@@ -365,13 +364,51 @@ def test_with_several_accepted_sources_a_line_is_empty_until_picked_and_the_tota
     assert picked["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(expected, rel=1e-12)
 
 
-def test_a_pick_of_a_source_that_is_not_accepted_leaves_the_line_empty() -> None:
-    response = run(mmbtu_store(COKE), events=[event(COKE, CHOICE, "edited", CFR)])
+def test_a_line_takes_one_of_the_panels_sources_that_methodology_did_not_accept() -> None:
+    """PRO-162 (Claire's calculation panel spec, rows 13 and 41): it was empty before."""
+
+    line = line_of(run(mmbtu_store(COKE), events=[event(COKE, CHOICE, "edited", CFR)]), COKE)
+    assert line["ef_source"] == {"id": CFR, "scope_default": HUB25, "chosen_by": "reviewer"}
+    assert line["results"]["total_co2e_t"] == pytest.approx(SUBPART_C[COKE][3], rel=1e-12)
+
+
+def test_a_pick_of_any_other_source_that_is_not_accepted_leaves_the_line_empty() -> None:
+    response = run(mmbtu_store(COKE), events=[event(COKE, CHOICE, "edited", "egrid_2023")])
     line = line_of(response, COKE)
     assert line["ef_source"]["id"] is None and line["ef_source"]["flag"] == "ef_source_not_accepted"
     assert "isn't an accepted source for Scope 1" in line["ef_source"]["message"]
     assert line["results"]["total_co2e_t"] is None and response["categories"]["stationary_combustion"] is None
     assert [n["reason"] for n in line["decisions"]["not_applied"]] == ["option_not_available"]
+
+
+@pytest.mark.parametrize("source_id, why", [("desnz_ghg_conversion_2026", "isn't available in Sustentra yet"),
+                                            ("green_e_residual_mix_2025", "has no factor for")])
+def test_the_only_accepted_source_shows_as_the_lines_though_it_gives_no_factor(source_id: str, why: str) -> None:
+    line = line_of(run(mmbtu_store(COKE), source_id), COKE)
+    choice = next(c for c in line["trace"]["choices"] if c["id"] == "ef_source")
+    assert choice["chosen"] == source_id and line["results"]["total_co2e_t"] is None
+    shown = next(o for o in choice["options"] if o["id"] == source_id)
+    assert not shown["available"] and why in shown["why_unavailable"]
+
+
+def test_two_accepted_sources_one_not_loaded_still_leave_the_pick_to_the_reviewer() -> None:
+    line = line_of(run(mmbtu_store(COKE), ("desnz_ghg_conversion_2026", HUB25, CFR)), COKE)
+    assert next(c for c in line["trace"]["choices"] if c["id"] == "ef_source")["chosen"] == ""
+
+
+def test_records_in_several_units_of_a_line_with_no_factor_are_never_added_up() -> None:
+    """The 28 Dec recording: one natural gas line of MMBtu and therm records while Green-e is the Scope 1 source."""
+
+    store = FakeStore()
+    for i, (quantity, unit) in enumerate([(4306.70, "MMBtu"), (1156.00, "therm"), (819.00, "MMBtu")]):
+        store.add_document(f"G{i}", "CT-S1-FUELQTY", [{**_gas(quantity, f"2025-0{i + 1}-01", f"2025-0{i + 1}-28"),
+                                                       "activity_quantity": (quantity, unit), "activity_unit": (unit, None)}])
+    held = line_of(run(store, "green_e_residual_mix_2025"), NG)
+    for total in [held["step1"]["total"], *(r["total"] for r in held["step1"]["runs"])]:
+        assert total["quantity"] != pytest.approx(4306.70 + 1156.00 + 819.00), total
+    assert held["results"]["total_co2e_t"] is None
+    worked = line_of(run(store), NG)["step1"]
+    assert (worked["total"]["quantity"], worked["total"]["unit"]) == (pytest.approx(4306.70 + 115.60 + 819.00), "MMBtu")
 
 
 def test_two_lines_of_one_fuel_on_two_sources_each_count_on_their_own_source() -> None:
@@ -429,7 +466,7 @@ def test_eq2_factors_follow_the_line_source_too() -> None:
     assert trace["inputs"]["ef2.CH4"]["recomputed"]["source"]["dataset"].endswith("Hub 2024")
     assert trace["inputs"]["ef2.CH4"]["recomputed"]["value"] == 11 and trace["inputs"]["ef2.CH4"]["recomputed"]["source"]["row"] == 20
     options = {o["id"]: o["available"] for c in trace["choices"] if c["id"] == "ef_source" for o in c["options"]}
-    assert options == {HUB25: False, HUB24: True, CFR: False}  # only the accepted one, and it has the factor  # short tons: Subpart C has no per-short-ton factor
+    assert options == {HUB25: True, HUB24: True, CFR: False}  # short tons: Subpart C has no per-short-ton factor
 
 
 def test_a_decision_post_is_checked_and_worked_in_the_run_that_checks_it() -> None:

@@ -2,14 +2,19 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { signerInitials } from "../document-panel/stamp";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 import { userFacingApiError } from "../api/s1Backend";
 import {
   acceptBox,
+  boundaryListWaits,
   boxAccepted,
+  methodologyBoxViews,
+  SECTION_OF,
+  undoAcceptBox,
   addRow,
   getBoxHistory,
   skippedOfError,
@@ -49,12 +54,14 @@ import { IconRetry } from "./icons";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
 import { SHOW_METHODOLOGY_BIOGENIC } from "../constants/features";
-import { Dropdown } from "./Dropdown";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 import { NoteButton } from "./Notes";
-import { FacilitiesEditor } from "./FacilitiesEditor";
+import { FacilitiesEditor, shownFacilities } from "./FacilitiesEditor";
 import { SaveStatus, type SetupSaveInfo } from "./SetupSaveStatus";
 import { SignOffContext, SignOffControl } from "./SignOff";
 import { useTyped } from "../document-panel/leave";
+import type { OpenedPlace } from "../utils/sourceAnchor";
+import { fullName, Initials } from "./Initials";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -78,7 +85,6 @@ const ACTION_WORD: Record<string, string> = {
 /** What each section's first column is called, and which sections hold Yes / No answers (their value column reads "Included"). */
 const BOX_ITEM: Record<string, string> = { gases: "Gas", scope1: "Category", scope2_location: "Category", scope2_market: "Category", biogenic: "Type" };
 const INCLUDED_BOXES = ["scope1", "scope2_location", "scope2_market", "biogenic"];
-/** What a GWP row reads when the document gives no horizon: the GHG Protocol default, labelled as assumed. */
 /** Who proposed a value: the AI, or Sustentra's own reading rules (``origin: "rules"``), never a model name. */
 /** The login the server records on a value the client stated in its own report. */
 export const CLIENT_STATED_LOGIN = "company";
@@ -98,16 +104,11 @@ export function suggestedBy(origin: string | undefined): string {
 /** A value made from what the engagement already knows (Setup, or the supporting documents), not read by the AI or the rules. */
 const isKnownOrigin = (origin: string | undefined) => origin === "setup" || origin === "evidence";
 
-export const GWP_ASSUMED = "100-year (assumed — not stated)";
+/** What a GWP row reads when the document gives no horizon: none is assumed. */
+export const GWP_NO_HORIZON = "Not stated";
 const isObjectValue = (v: MethodologyValue | undefined): v is { [key: string]: MethodologyValue } => v !== null && typeof v === "object" && !Array.isArray(v);
 /** Where each row group's "Add" button lives: the header of the block that holds those rows. */
 const ADD_ROW_TEXT: Record<string, string> = { "factor:scope1": "Add source", "factor:scope2": "Add source" };
-/** The sheet's top level (column A: "Inventory Boundary > Organizational boundary"): a plain heading above the first box of each section. */
-const SECTION_OF: Record<string, string> = {
-  boundary: "Inventory Boundary", gases: "Inventory Boundary", scope1: "Inventory Boundary", scope2_location: "Inventory Boundary",
-  scope2_market: "Inventory Boundary", biogenic: "Inventory Boundary", exclusions: "Inventory Boundary",
-  factors_scope1: "Methods", factors_scope2: "Methods", gwp: "Methods", calculation: "Methods", base_year: "Base year and recalculation",
-};
 /** In the boundary box the facility list comes before this row (the server's order: period, approach, boundary sentence, then the exclusion). */
 const BOUNDARY_TAIL_START = "exclusion:boundary";
 /** The one-sentence stand-in the server keeps where the facility list now sits. */
@@ -281,9 +282,12 @@ function ValueEditor({
   maxYear,
   error,
   onTyped,
+  inUse,
 }: {
   def: CatalogField;
   start: MethodologyValue;
+  /** A factor row's sources in use, as the calculation reads its words: shown as selected while the row stores none. */
+  inUse?: { id: string; name: string }[];
   onSave: (value: MethodologyValue) => void;
   onCancel: () => void;
   busy: boolean;
@@ -306,6 +310,14 @@ function ValueEditor({
   const [url, setUrl] = useState(typeof current.url === "string" ? current.url : "");
 
   const [problem, setProblem] = useState<string | null>(null);
+  // Shown only: what is saved stays what is stored until the reviewer picks, and retyped words drop it.
+  const [sourcePicked, setSourcePicked] = useState(false);
+  const readAs = inUse ?? [];
+  const readAsValue = readAs.map((s) => s.id).join(" ");
+  const shownPick = (key: string) =>
+    key === "source_id" && !draft[key] && !sourcePicked && readAs.length && (draft.database ?? "") === valueText(current.database as MethodologyValue)
+      ? readAsValue
+      : draft[key] ?? "";
   const range = def.kind === "date_range";
   const yearKind = def.kind === "year";
   const listed = def.kind === "entry_list";
@@ -410,13 +422,14 @@ function ValueEditor({
     onSave(out);
   }
 
-  const control = (label: string, value: string, set: (v: string) => void, options: string[] | undefined, key: string | null, optional = false) =>
+  // ``shownOnly``: a choice that only says what is in use (a retired source, or two): it is never offered.
+  const control = (label: string, value: string, set: (v: string) => void, options: string[] | undefined, key: string | null, optional = false, shownOnly?: DropdownOption) =>
     options ? (
       <Dropdown
         ariaLabel={label}
         value={value}
         onChange={set}
-        options={[{ value: "", label: optional ? "Not stated" : "Choose" }, ...options.map((o) => ({ value: o, label: optionLabel(def, key, o) }))]}
+        options={[{ value: "", label: optional ? "Not stated" : "Choose" }, ...options.map((o) => ({ value: o, label: optionLabel(def, key, o) })), ...(shownOnly ? [shownOnly] : [])]}
       />
     ) : (
       <input className="s1-input" aria-label={label} maxLength={TEXT_MAX} value={value} onChange={(e) => set(e.target.value)} />
@@ -512,11 +525,15 @@ function ValueEditor({
         <input className="s1-input" type="number" min={YEAR_MIN} max={maxYear} step={1} aria-label={`Value: ${def.label}`} value={single} onChange={(e) => setSingle(e.target.value)} />
       ) : parts
         ? parts.map((p) => {
-            const options = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            const offered = p.allowed ?? (def.allowed && !Array.isArray(def.allowed) ? def.allowed[p.key] : undefined);
+            // A row holding a retired factor source lists it too, so it reads as chosen; other rows are not offered it.
+            const held = p.key === "source_id" ? valueText(current[p.key] as MethodologyValue) : "";
+            const options = offered && held && !offered.includes(held) ? [...offered, held] : offered;
             return (
               <label key={p.key} className="s1-mb-part">
                 <span className="s1-mr-muted">{p.label}</span>
-                {control(`${def.label}: ${p.label}`, draft[p.key] ?? "", (v) => setDraft((d) => ({ ...d, [p.key]: v })), options, p.key, Boolean(p.optional))}
+                {control(`${def.label}: ${p.label}`, shownPick(p.key), (v) => { if (p.key === "source_id") setSourcePicked(true); setDraft((d) => ({ ...d, [p.key]: v })); }, options, p.key, Boolean(p.optional),
+                  p.key === "source_id" && shownPick(p.key) === readAsValue && readAsValue && !options?.includes(readAsValue) ? { value: readAsValue, label: readAs.map((s) => s.name).join(", "), disabled: true } : undefined)}
               </label>
             );
           })
@@ -555,6 +572,8 @@ export function acceptable(def: CatalogField, record: MethodologyRecord): boolea
   const oldText = def.kind === "date_range" && typeof record.suggestion?.value === "string";
   return Boolean(record.suggestion) && pendingStatus && !oldText;
 }
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** The small "p. N" link that opens the document where the quote is. */
 function SourceLink({ fileName, reference, documentId, at, onOpen }: { fileName: string; reference: MethodologySuggestion["source_reference"] | undefined; documentId: string; at: SourceAt; onOpen: (documentId: string, at?: SourceAt) => void }) {
@@ -628,6 +647,42 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
   return hit ? { documentId: hit.documentId, fileName: hit.fileName, place: sourceLocation(hit.ref), at: { fieldId, entry: hit.entry, page: pageOf(hit.ref) } } : null;
 }
 
+/** Engagement setup's team, for the initials beside a decision. */
+export const SignerTeamContext = createContext<NonNullable<EngagementConfig["engagementTeam"]>>([]);
+
+/** Who decided, as initials: Setup's for that member, else worked from their name (a removed member too). */
+function useSignedBy() {
+  const team = useContext(SignerTeamContext);
+  return (by: { name: string; login: string }) => {
+    const known = team.some((m) => m.login === by.login || m.email === by.login);
+    return signerInitials(known ? by.login : by.name, undefined, team) || "a reviewer";
+  };
+}
+
+/**
+ * The entries of a box's "Source" list: the line, then its document and page. Two lines that would read the same (one
+ * document, one page) also name what each read, and are numbered if that is the same too.
+ */
+export function sourceOptions(
+  sources: { def: CatalogField; fileName: string; place: string }[],
+  records: Map<string, MethodologyRecord>
+): { value: string; label: string }[] {
+  const named = sources.map((x) => ({ def: x.def, line: itemLabel(x.def), where: `${x.fileName}, ${x.place}` }));
+  const text = (x: (typeof named)[number]) => `${x.line} · ${x.where}`;
+  const repeated = (all: string[], one: string) => all.indexOf(one) !== all.lastIndexOf(one);
+  const plain = named.map(text);
+  const full = named.map((x, i) => {
+    if (!repeated(plain, plain[i])) return plain[i];
+    const value = records.get(x.def.fieldId)?.suggestion?.value;
+    const read = value === undefined ? "" : valueText(value);
+    return read ? `${x.line} · ${read} · ${x.where}` : plain[i];
+  });
+  return full.map((label, i) => ({
+    value: named[i].def.fieldId,
+    label: repeated(full, label) ? `${label} (${full.slice(0, i + 1).filter((l) => l === label).length})` : label,
+  }));
+}
+
 export function FieldRow({
   engagementId,
   groupLabel,
@@ -679,6 +734,7 @@ export function FieldRow({
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
   const [reason, setReason] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
+  const signedBy = useSignedBy();
   useTyped(`${def.fieldId}:reason`, mode === "reject" && Boolean(reason.trim()), onTyped);
   const { suggestion, decision } = record;
   const status = decision?.status ?? "pending";
@@ -705,7 +761,7 @@ export function FieldRow({
       setReason("");
     }
   };
-  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by?.name ?? "a reviewer"} · ${when(decision.at)}` : undefined;
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? (fullName(decision.by.name) ?? signedBy(decision.by)) : "a reviewer"} · ${when(decision.at)}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
@@ -755,6 +811,15 @@ export function FieldRow({
           </div>
         ))}
         {layout === "list" ? omittedNote : null}
+      </div>
+    ) : layout === "list" && oneLine(suggestion.quote) === oneLine(valueText(suggestion.value)) ? (
+      // The quote is the value just shown: the sentence is said once, and its page link stays.
+      <div className="s1-mb-srcline">
+        <span className="s1-mb-trail">
+          <SourceLink fileName={suggestion.file_name} reference={suggestion.source_reference} documentId={suggestion.document_id} at={{ fieldId: def.fieldId, entry: null, page: pageOf(suggestion.source_reference) }} onOpen={onOpenDocument} />
+        </span>
+        {quoteNote?.(null) ? <span className="s1-mb-notlocated">{quoteNote(null)}</span> : null}
+        {conflictNote}
       </div>
     ) : (
       <div className="s1-mb-srcline">
@@ -822,7 +887,8 @@ export function FieldRow({
         <ProvenanceLabel
           source="human"
           action={status === "edited" ? "corrected" : status === "rejected" ? "rejected" : "accepted"}
-          by={decision.by?.name}
+          by={decision.by ? signedBy(decision.by) : undefined}
+          byName={decision.by?.name}
           at={decision.at}
         />
       )
@@ -934,6 +1000,7 @@ export function FieldRow({
           <ValueEditor
             def={def}
             start={(oldText || suggestionIsOldText ? {} : decided ? decision?.value : suggestion?.value) ?? {}}
+            inUse={record.databaseSources}
             busy={busy}
             maxYear={maxYear}
             error={editError}
@@ -1061,7 +1128,7 @@ export function FieldRow({
             {editable(hasSet ? def.allowedLabels?.set?.[set] ?? set : <span className="s1-mr-none">{oldText ? `Recorded as: ${oldText}` : emptyText || "Choose"}</span>)}
             {skipNote}
           </th>
-          <td className="s1-mb-valuecell">{editable(hasSet ? (horizon && horizon !== "Not stated" ? horizon : GWP_ASSUMED) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}{hasSet && str(parts.applies_to) ? <span className="s1-mr-muted"> · {str(parts.applies_to)}</span> : null}</td>
+          <td className="s1-mb-valuecell">{editable(hasSet ? (horizon || GWP_NO_HORIZON) : <span className="s1-mr-none">Time horizon</span>, "time horizon")}</td>
           {issueCell}
           <td className="s1-mb-actionscell">
             {editedMark}
@@ -1129,6 +1196,7 @@ export function FieldRow({
 
 /** A box's edit log: what changed, from and to, who and when, newest first (the server sorts). */
 function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; box: MethodologyBox; refreshKey: unknown }) {
+  const signedBy = useSignedBy();
   const [items, setItems] = useState<BoxHistoryEntry[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -1165,7 +1233,7 @@ function BoxHistory({ engagementId, box, refreshKey }: { engagementId: string; b
             <tr key={index}>
               <td>{entry.label}</td>
               <td>{entry.scope === "field" ? `${entry.fromText ?? ""} → ${entry.toText ?? ""}` : entry.text}</td>
-              <td>{entry.by?.name ?? ""}</td>
+              <td>{entry.by ? <Initials name={entry.by.name}>{signedBy(entry.by)}</Initials> : ""}</td>
               <td>{when(entry.at)}</td>
             </tr>
           ))}
@@ -1184,7 +1252,7 @@ export function BackendMethodologyReview({
   facilities,
 }: {
   engagementId: string;
-  onOpenDocument: (documentId: string, at?: SourceAt) => void;
+  onOpenDocument: (documentId: string, at?: SourceAt, place?: OpenedPlace) => void;
   onError?: (error: unknown) => boolean;
   onActivity?: (entries: { at: string; who: string; what: string }[]) => void;
   /** The facility list, edited here (the "Facilities in the organizational boundary" box): the engagement and how it changes. */
@@ -1220,9 +1288,10 @@ export function BackendMethodologyReview({
   // Sustentra's AI reading the summary documents by itself after an upload (the backend's marker, polled while it lasts).
   const autoActive = autoReadActive(data?.autoRead);
 
-  const load = useCallback(async () => {
+  /** `background`: a timed re-read, not something the reviewer did, so it does not keep the sign-in alive. */
+  const load = useCallback(async (background?: boolean) => {
     try {
-      const next = await getMethodologyReview(engagementId);
+      const next = await (background ? getMethodologyReview(engagementId, { background }) : getMethodologyReview(engagementId));
       setData(next);
       setLoadError(null);
       onActivity?.(methodologyActivityFrom(next));
@@ -1290,18 +1359,58 @@ export function BackendMethodologyReview({
     }
   }
 
+  // The Organizational boundary box holds the facility list, so any change of the list (a row added, changed or removed)
+  // clears the box's accept, and the box's Accept covers the list too.
+  const listed = (facilities && shownFacilities(facilities.engagement, data?.facilityList)) || [];
+  // The page as read when the list was changed here: until it is read again, the box is not accepted (the save starts later).
+  const [changedOn, setChangedOn] = useState<typeof data>(null);
+  const listWaits =
+    (data !== null && changedOn === data) ||
+    boundaryListWaits(data, listed) ||
+    (listed.length > 0 && !!data?.facilityShares && (facilities?.save?.state === "saving" || facilities?.save?.state === "error"));
+
+  // A line that was accepted or rejected before is not news when the box is accepted again (28 Dec): only why a line
+  // that still waits was left is said under it.
+  const stillWaiting = (skipped: BoxSkipped[]) => skipped.filter((s) => s.code !== "already_decided");
+
   /** Accept every pending field of one box, and every edited field waiting for Accept. A refusal (nothing to accept, someone else saving) shows its sentence in the box. */
   async function acceptWholeBox(box: MethodologyBox) {
     setBusy(true);
     setNotice(null);
     setBoxResults({});
+    const withList = box.box === "boundary" && (listed.length > 0 || listWaits) ? facilities : undefined;
     try {
-      const answer = await acceptBox(engagementId, box.box);
+      // What is accepted is what this page shows and the server has.
+      if (withList && !((await withList.settle?.()) ?? true)) throw new Error("Your facility changes aren't saved, so the list was not accepted.");
+      const answer = await acceptBox(engagementId, box.box, withList ? { signature: data?.facilityList?.signature ?? "", facilities: listed } : undefined);
+      if (answer.facilities) withList?.onAccepted?.(answer.facilities);
+      if (answer.listRefused) withList?.onRefused?.(); // the list shown is not the server's
       await load();
-      setBoxResults({ [box.box]: { message: null, skipped: answer.skipped } });
+      setBoxResults({ [box.box]: { message: answer.listRefused ?? null, skipped: stillWaiting(answer.skipped) } });
+    } catch (error) {
+      if (withList) withList.onRefused?.();
+      if (!onError?.(error)) {
+        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: stillWaiting(skippedOfError(error)) } });
+        await load();
+      }
+    } finally {
+      setBusy(false);
+      signOffs?.refresh();
+    }
+  }
+
+  /** "Undo accept" on a whole box. */
+  async function undoWholeBox(box: MethodologyBox) {
+    setBusy(true);
+    setNotice(null);
+    setBoxResults({});
+    try {
+      await undoAcceptBox(engagementId, box.box, box.version ?? "");
+      if (box.box === "boundary") facilities?.onRefused?.(); // reads the engagement again: the Undo can give the list back
+      await load();
     } catch (error) {
       if (!onError?.(error)) {
-        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: skippedOfError(error) } });
+        setBoxResults({ [box.box]: { message: userFacingApiError(error), skipped: [] } });
         await load();
       }
     } finally {
@@ -1312,36 +1421,12 @@ export function BackendMethodologyReview({
 
   useEffect(() => {
     if (!autoActive) return;
-    const timer = setInterval(() => void load(), AUTO_READ_POLL_MS);
+    const timer = setInterval(() => void load(true), AUTO_READ_POLL_MS);
     return () => clearInterval(timer);
   }, [autoActive, load]);
 
   const records = useMemo(() => new Map((data?.fields ?? []).map((r) => [r.fieldId, r])), [data]);
-  // The page is drawn box by box, in the server's order. A server that sends no boxes gets one box per group, so the page still shows.
-  const boxList = useMemo<MethodologyBox[]>(
-    () =>
-      data?.boxes.length
-        ? data.boxes
-        : (data?.groups ?? []).map((g) => ({ box: g.group, label: g.label, fieldIds: [], rowGroups: [], shown: true, notesKey: g.group, requestKey: `box:${g.group}` })),
-    [data]
-  );
-  const boxViews = useMemo(
-    () =>
-      boxList
-        .filter((box) => box.shown !== false && (SHOW_METHODOLOGY_BIOGENIC || box.box !== "biogenic"))
-        .map((box) => {
-          const all = (data?.catalog ?? []).filter((d) => (d.box ?? d.group) === box.box && records.has(d.fieldId) && records.get(d.fieldId)?.shown !== false);
-          // The box's fixed fields come in the server's order; rows added or found (entities, factor sources, GWP sets) follow in catalog order.
-          const rank = (d: CatalogField) => (box.fieldIds.includes(d.fieldId) ? box.fieldIds.indexOf(d.fieldId) : box.fieldIds.length);
-          const ordered = box.fieldIds.length ? [...all].sort((x, y) => rank(x) - rank(y)) : all;
-          // "Needs review": a suggestion still waiting for the reviewer, or an edit waiting for Accept.
-          const defs = ordered;
-          return { box, defs };
-        })
-        // "Must appear" boxes always draw: the two emission factors boxes hold only rows, so they have none until one is read or added.
-        .filter((v) => v.defs.length > 0 || v.box.box === "factors_scope1" || v.box.box === "factors_scope2"),
-    [boxList, data, records]
-  );
+  const boxViews = useMemo(() => methodologyBoxViews(data, SHOW_METHODOLOGY_BIOGENIC), [data]);
 
   // Optional rows with nothing on them stay off the page until "Add an item" brings one on.
   const hiddenOptional = (data?.catalog ?? []).filter((d) => records.get(d.fieldId)?.shown === false);
@@ -1454,7 +1539,10 @@ export function BackendMethodologyReview({
                 <SaveStatus info={facilities.save} section="facilities" />,
                 <FacilitiesEditor
                   engagement={facilities.engagement}
-                  onChange={facilities.onChange}
+                  onChange={(next) => {
+                    if (JSON.stringify(shownFacilities(next, data?.facilityList)) !== JSON.stringify(listed)) setChangedOn(data);
+                    facilities.onChange(next);
+                  }}
                   gridRegions={facilities.gridRegions}
                   lookupZip={facilities.lookupZip}
                   readOnly={facilities.readOnly}
@@ -1566,7 +1654,7 @@ export function BackendMethodologyReview({
         const issueLines = defs.filter((d) => openIssue(records.get(d.fieldId)));
         const issueNote = issueLines.length ? `Resolve the issue on ${issueLines.map((d) => itemLabel(d)).join(", ")} first.` : undefined;
         // PRO-45: an accepted box says so; an edit (or anything else waiting) brings Accept back.
-        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId)));
+        const accepted = boxAccepted(defs.map((d) => records.get(d.fieldId))) && !(box.box === "boundary" && listWaits);
         // Source: where the system found the values in this box (one button, or a choice when several lines were found in different places).
         const sources = defs.filter((d) => d.kind !== "entity").flatMap((d) => {
           const r = records.get(d.fieldId);
@@ -1625,7 +1713,7 @@ export function BackendMethodologyReview({
                       const hit = sources.find((x) => x.def.fieldId === fieldId);
                       if (hit) onOpenDocument(hit.documentId, hit.at);
                     }}
-                    options={sources.map((x) => ({ value: x.def.fieldId, label: `${itemLabel(x.def)} · ${x.place}` }))}
+                    options={sourceOptions(sources, records)}
                   />
                 ) : null}
                 {followUp ? (
@@ -1648,8 +1736,8 @@ export function BackendMethodologyReview({
                 <button type="button" className="s1-button s1-button--compact" aria-expanded={historyOpen} aria-label={`History: ${box.label}`} onClick={() => setHistoryOf(historyOpen ? null : box.box)}>
                   History
                 </button>
-                <button type="button" className="s1-button s1-button--compact" disabled={busy || accepted || issueLines.length > 0} title={issueNote} aria-label={`${accepted ? "Accepted" : "Accept"}: ${box.label}`} onClick={() => void acceptWholeBox(box)}>
-                  {accepted ? "Accepted" : "Accept"}
+                <button type="button" className="s1-button s1-button--compact" disabled={busy || (!accepted && issueLines.length > 0)} title={accepted ? undefined : issueNote} aria-label={`${accepted ? "Undo accept" : "Accept"}: ${box.label}`} onClick={() => void (accepted ? undoWholeBox(box) : acceptWholeBox(box))}>
+                  {accepted ? "Undo accept" : "Accept"}
                 </button>
               </span>
             </div>

@@ -28,7 +28,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Two people changed the same field: the reviewer chooses — `frontend/features/s1/tests/documentPanel.test.tsx` › "both changed the same field: the reviewer chooses, and theirs is one Undo away"
 - A field circles where it was read; a highlight goes to its field — `frontend/features/s1/tests/documentPanel.test.tsx` › "a field circles where it was read, number and unit both; a highlight goes to its field"
 - What Sustentra's AI read differently, under the field, until the field holds it — `frontend/features/s1/tests/documentPanel.test.tsx` › "says what the other reader read, until the box holds it"
-- A suggested value, an estimated reading and a warning, under the field — `frontend/features/s1/tests/documentPanel.test.tsx` › "marks what the AI suggested, an estimated reading and a warning, while the box holds what was read"
+- An estimated reading and a warning, under the field — `frontend/features/s1/tests/documentPanel.test.tsx` › "PRO-179: says nothing of an AI suggestion, and keeps an estimated reading and a warning, while the box holds what was read"
 - A warning with no field, and the suggested type, at the top of the Record box — `frontend/features/s1/tests/documentPanel.test.tsx` › "puts a warning with no field at the top of the Record box, named, and nothing for a value taken out of the record"
 - A bill with two quantities: choose the one that counts — `frontend/features/s1/tests/documentPanel.test.tsx` › "asks which of two printed quantities counts, and saves the choice"
 - Select words or draw a box in the document to fill a field — `frontend/features/s1/tests/documentPanel.test.tsx` › "a box drawn on a scan offers Record and Reference information, and links the place"
@@ -108,9 +108,9 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - A Methodology line is decided by Accept on its box, edited in place, and returned by Revert; there are no per-line Accept, Edit or Reject buttons — `frontend/features/s1/tests/methodologyCleanup.test.tsx` › "decides a line by box Accept, an in-place edit and Revert, with no per-line Accept, Edit or Reject buttons"
 - An edited Methodology value shows the edited marker and waits for Accept (the marker reads "Edited by", not "Accepted by") — `frontend/features/s1/tests/methodologyCleanup.test.tsx` › "shows an edited value as waiting for Accept, with the edited marker"
 - Accept on a box with an edited value calls the box's accept endpoint and the "edited" marker stays — `frontend/features/s1/tests/methodologyCleanup.test.tsx` › "Accept on an edited value calls the box's accept endpoint, and the reloaded value shows Accepted with the edited marker kept"
-- An accepted Methodology box reads "Accepted" in the done colour; an edit in it brings "Accept" back — `frontend/features/s1/tests/methodologyAcceptedBox.test.tsx` › "reads Accepted after Accept, switches back on an edit, and reads Accepted again after the next Accept"
+- An accepted Methodology box is in the done colour and offers "Undo accept"; an edit in it brings "Accept" back — `frontend/features/s1/tests/methodologyAcceptedBox.test.tsx` › "reads Undo accept after Accept, switches back on an edit, and again after the next Accept"
 - All seven gas rows show — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "shows all seven gas rows, even when the documents say nothing about gases"
-- Accept a whole box (the server's box route), with the skipped rows' reasons — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "accepts a box and shows why each skipped row was left"
+- Accept a whole box (the server's box route), with the skipped rows' reasons — `frontend/features/s1/tests/methodologyBoxes.test.tsx` › "accepts a box and shows why each waiting row was left, not that others were accepted before"
 - Add a Methodology box to the requests — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "opens the Add to requests window for the box and raises a methodology request on its request key"
 - Boxes folded from their title — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "sets each group in a box of its own and folds a box from its title"
 
@@ -126,7 +126,8 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - More than five findings fold behind Show all N — `frontend/features/s1/tests/qualityChecks.test.tsx` › "folds more than five findings behind Show all N"
 - Calculation panel for a line: header, lines and total — `frontend/features/s1/tests/calculationPanels.test.tsx` › "renders the stationary panel from the response: header, lines and total"
 - A line laid out as Claire's steps, numbers as sent — `frontend/features/s1/tests/calculationPanels.test.tsx` › "lays a line out as Claire's steps, with the numbers as the response gives them"
-- The GWP set chosen in Methodology review is shown in Step 3, with no picker of its own — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review in Step 3, with no picker of its own"
+- The GWP set accepted on Methodology review is shown in Step 3 of a stationary line — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set accepted on Methodology review in Step 3"
+- Another GWP set can be picked for a stationary line, for every gas at once, in one click — `frontend/features/s1/tests/stationaryEditing.test.tsx` › "is picked for the line, every gas at once, in one click with no reason asked"
 - Examine a line by opening its row; Accept records the examination as the signed-in person (no Record examination button) — `frontend/features/s1/tests/calculationPanels.test.tsx` › "opens a row and records the examination through Accept, with no Record examination button"
 - Register a finding on a line, as Output and the Excel export list it — `frontend/features/s1/tests/liveResults.test.tsx` › "registers a finding on a line from its calculation card, as Output and the Excel export list them"
 - Totals that count a category as 0 say so, from the server's flag — `frontend/features/s1/tests/feBackupA.test.tsx` › "carries the server's labels on the box and inventory totals, and only where the flag is true"
@@ -170,9 +171,10 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Dashboard
 
-- "Values waiting for review" opens the first waiting value — `frontend/features/s1/tests/dashboardReviewLink.test.tsx` › "opens the review, not Evidence"
-- Counts: documents, blocked documents, requests, period — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts documents, blocked ones (failed status or failed run), requests across the three tabs, and the period"
-- "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts a halted document as blocked, whatever its status says, and not as readable"
+- Each section opens the page its figures come from — `frontend/features/s1/tests/dashboardReads.test.tsx` › "draws the sheet's sections from their reads, and each opens its page"
+- A figure that is loading or failed is never shown as 0 — `frontend/features/s1/tests/dashboardReads.test.tsx` › "says a section couldn't load, never 0, and recovers with Try again"
+- Requests by section and status, as the Requests page counts them — `frontend/features/s1/tests/dashboardAgreement.test.tsx` › "Requests: each row is the Requests page's own count, wherever a request is filed"
+- "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "draws the sheet's sections from their reads, and each opens its page"
 
 ## Activity log
 

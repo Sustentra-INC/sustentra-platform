@@ -1,7 +1,8 @@
 """The company column as the panel shows it, and the reviewer's moves on it (``docs/company-column.md`` 4 to 7).
 
 Stored add-only in the calculation-line decision store (``calc_line_review``, kind ``calc_line``), as events with
-``target: "company"`` that the recalculation never reads:
+``target: "company"``, read apart from the reviewers' decisions on the line. The recalculation takes two things from them:
+a line's company figures (``company_side``) and the company's method, whose accepted heat content moves the line (``method``):
 
 * ``company|located|``: one per line (and one under ``values.ENGAGEMENT_KEY``) per locate run that changed it: the
   workbook, when, and per value id the suggestion (``Found.suggestion``), what was not found and what was ambiguous;
@@ -40,6 +41,9 @@ WORKBOOK_CELL, ENTERED = "workbook_cell", "entered"
 MAX_TEXT = 200
 MAX_NUMBER = 1e15
 MAX_ALSO_IN = 10
+READER = 7  # 7: a heat content is a higher one only where its header or row says so, or nothing says lower; a line with records takes its total from their tab only; a number with no certain unit is left empty. An older read is redone
+HEAT_READER = 7  # the first whose higher heating values can be relied on: no method is read from an older read
+SUPERSEDED = "superseded_lower"  # on a ``hhv.<n>`` record whose cell now reads as a lower value: not used, not shown
 MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
 
 
@@ -65,14 +69,50 @@ def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | 
     ids = [v[0] for v in (cv.LINE_VALUES if level == cv.LINE else cv.ENGAGEMENT_VALUES)]
     out: dict[str, Any] = {
         "document_id": document_id, "file_name": file_name, "located_at": at, "by": dict(by), "ai": ai,
-        "read_in_part": read_in_part, "found": kept,
+        "read_in_part": read_in_part, "reader": READER, "found": kept,
         "not_found": [v for v in ids if v not in kept and v not in found.ambiguous],
         "ambiguous": {k: [{"sheet": s, "cell": c} for s, c in cells[:MAX_ALSO_IN]]
                       for k, cells in sorted(found.ambiguous.items())},
     }
+    if found.refused:
+        out["refused"] = sorted(found.refused)
     if cut:
         out["records_cut"] = True
     return out
+
+
+def with_ai_answers(record: dict[str, Any], before: Mapping[str, Any],
+                    refuses: Callable[[str, str, int], bool] = lambda *_: False,
+                    lower: Callable[[str, str], bool] = lambda *_: False) -> dict[str, Any]:
+    """A workbook read again by the rules alone (they read more than when it was first read) keeps what Sustentra's AI had
+    found in it and the rules do not, except in a row that is, or may be, about vehicles. A heat content it took for a
+    higher one, in a cell that is a lower one (the rules read it so, or ``lower(sheet, cell)``), is kept as that."""
+
+    for value_id, item in (before.get("found") or {}).items():
+        source = item.get("source") or {}
+        if refuses(value_id, str(source.get("sheet")), (parse_a1(str(source.get("cell") or "")) or (0, 0))[0]):
+            continue
+        if item.get("origin") != "ai":
+            continue
+        if value_id.startswith("hhv."):
+            lower_cells = {_cell_of(v.get("source")) for k, v in record["found"].items() if k.startswith("lhv.")}
+            if _cell_of(source) in lower_cells:
+                continue
+            if lower(str(source.get("sheet")), str(source.get("cell"))):
+                if not lower_cells:
+                    record["found"]["lhv.1"] = dict(item)
+                    record["not_found"] = [v for v in record["not_found"] if v != "lhv.1"]
+                continue
+        if value_id not in record["found"] and value_id not in record["ambiguous"]:
+            if value_id.rsplit(".", 1)[0] in cv.MULTI and any(
+                    k.rsplit(".", 1)[0] == value_id.rsplit(".", 1)[0] for k in record["found"]):
+                continue  # the rules now have the line's records (or heat contents) themselves
+            record["found"][value_id] = dict(item)
+            record["not_found"] = [v for v in record["not_found"] if v != value_id]
+    for value_id in cv.totals_off_the_records_tab(_places(record["found"])):
+        del record["found"][value_id]
+        record["not_found"].append(value_id)
+    return record
 
 
 def same_located(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> bool:
@@ -83,7 +123,8 @@ def same_located(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> bool:
 
     def plain(record: Mapping[str, Any]) -> Any:
         found = {k: {f: v for f, v in s.items() if f != "suggested_at"} for k, s in (record.get("found") or {}).items()}
-        return (record.get("document_id"), found, record.get("not_found"), record.get("ambiguous"))
+        return (record.get("document_id"), record.get("reader"), found, record.get("not_found"), record.get("ambiguous"),
+                record.get("refused"))
 
     return plain(old) == plain(new)
 
@@ -187,6 +228,8 @@ def _converted(company: float, company_unit: str | None, mine_unit: Any) -> floa
     own_kg, mine_kg = _mass_kg(company_unit), _mass_kg(mine_unit)
     if own_kg is not None and mine_kg is not None:  # g and kt are not in the fuel table
         return float(Decimal(str(company)) * own_kg / mine_kg)
+    if "/" in company_unit and "/" in mine_unit:
+        return _heat_converted(company, company_unit, mine_unit)
     mine_canon, own_canon = fuel_units.canonical_unit(mine_unit), fuel_units.canonical_unit(company_unit)
     if mine_canon is None or own_canon is None:
         return None
@@ -194,6 +237,26 @@ def _converted(company: float, company_unit: str | None, mine_unit: Any) -> floa
         return fuel_units.convert_exact(company, own_canon, mine_canon)
     except fuel_units.UnitError:
         return None
+
+
+def heat_mmbtu(value: float, unit: str, to_unit: str) -> float | None:
+    """A heat content in the unit the workbook prints ("Btu/gal") as MMBtu per ``to_unit``, exactly; None where that unit is
+    not one that can be converted (none printed, "MBtu", a bare ton, a lower heating value)."""
+
+    energy, _, per = unit.partition("/")
+    own, base = fuel_units.canonical_unit(energy, thermal=True), fuel_units.canonical_unit(per)
+    if own is None or base is None or " ".join(per.lower().split()) in _BARE_TON:
+        return None
+    try:
+        return fuel_units.heat_content_mmbtu_per(value, own, base, to_unit)
+    except fuel_units.UnitError:
+        return None
+
+
+def _heat_converted(company: float, company_unit: str, mine_unit: str) -> float | None:
+    energy, _, per = mine_unit.partition("/")
+    base = fuel_units.canonical_unit(per)
+    return heat_mmbtu(company, company_unit, base) if base and fuel_units.canonical_unit(energy) == "MMBtu" else None
 
 
 def compare(value: Any, unit: str | None, recomputed: list[tuple[Any, Any]], tolerance_pct: float
@@ -273,11 +336,17 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
             source: dict[str, Any] = {"kind": WORKBOOK_CELL, "document_id": decision.get("document_id"),
                                       "sheet": decision.get("sheet"), "cell": decision.get("cell"),
                                       "quote": str(value)}
-            offered = (suggestion.get("source") or {}) if isinstance(suggestion, Mapping) else {}
-            if all(offered.get(k) == decision.get(k) for k in ("document_id", "sheet", "cell")):
-                source = dict(offered)
-            elif (located or {}).get("file_name"):
-                source["file_name"] = located["file_name"]  # type: ignore[index]
+            read_as = (record or {}).get("suggestion")
+            for one in (suggestion, read_as):  # now, else when it was decided
+                offered = (one.get("source") or {}) if isinstance(one, Mapping) else {}
+                if all(offered.get(k) == decision.get(k) for k in ("document_id", "sheet", "cell")):
+                    source = dict(offered)
+                    break
+            if not source.get("file_name") and located and located.get("document_id") == decision.get("document_id") \
+                    and located.get("file_name"):
+                source["file_name"] = located["file_name"]
+            if decision.get("set_aside"):
+                source["set_aside"] = decision["set_aside"]
             out["source"] = source
         else:
             out["entered_by_reviewer"] = True
@@ -285,7 +354,7 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
         status = "rejected"
     elif suggestion:
         status = "suggested"
-    elif located is None:
+    elif located is None or located.get("set_aside"):
         status = "not_searched"
     else:
         status = "not_found"
@@ -293,6 +362,12 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
         if ambiguous:
             out["ambiguous"] = ambiguous
     out.update(status=status, value=value, unit=unit)
+    if status in (review_field.ACCEPTED, review_field.EDITED) and isinstance(record, Mapping):
+        period = _decided_period(record, located)
+    else:
+        period = (suggestion or {}).get("period")
+    if period:
+        out["period"] = dict(period)
     if suggestion:
         out["suggestion"] = suggestion
     if isinstance(decision, Mapping):
@@ -302,6 +377,25 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
         if judged is not None:
             out["comparison"] = judged
     return out
+
+
+def _decided_period(record: Mapping[str, Any], located: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The period of an activity record a reviewer decided on: that of the cell it was read from, as it was kept with the
+    decision, else as that same cell reads now (a decision made before periods were read has none)."""
+
+    decision, kept = record.get("decision") or {}, record.get("suggestion") or {}
+    cell = _cell_of(decision if decision.get("kind") == WORKBOOK_CELL else kept.get("source"))
+    if cell is None:
+        return None
+    for read in (kept, *((located or {}).get("found") or {}).values()):
+        if read.get("period") and _cell_of(read.get("source")) == cell:
+            return read["period"]
+    return None
+
+
+def _cell_of(source: Any) -> tuple[str, str, str] | None:
+    place = tuple(str((source or {}).get(k) or "") for k in ("document_id", "sheet", "cell"))
+    return (place[0], place[1], place[2]) if all(place) else None
 
 
 def _ids(level: str, located: Mapping[str, Any] | None, records: Mapping[str, Any]) -> list[str]:
@@ -335,6 +429,139 @@ def company_values(line: Mapping[str, Any] | None, engagement: Mapping[str, Any]
     return out
 
 
+def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str],
+            history: Iterable[Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The company events with what a workbook that is set aside (withdrawn, a duplicate, replaced: the rule every document
+    follows) no longer gives. ``set_aside``: document id -> why.
+
+    * what was only read in it is gone: suggestions and ambiguous cells, as if it had not been read;
+    * what a reviewer accepted or edited stays, its decision marked ``set_aside`` with why, so its source says so. It is
+      the reviewer's, but no longer a workbook's word: no method is read from it (``method.identify``).
+
+    Restoring the document brings everything back: nothing stored is changed.
+
+    A heat content offered, accepted or typed over while its cell was read as a higher value is not one once the line's
+    latest read of its workbook says that cell is a lower value: the earlier suggestion is gone and the record is marked ``SUPERSEDED``.
+
+    ``history``: every company event ever stored, when ``events`` are only the current ones: the current read of a line
+    is one workbook's, and a cell an earlier read of another workbook calls a lower value stays one.
+
+    So is a total taken as it was suggested from a workbook whose latest read of it no longer supports it
+    (``_no_longer_read``)."""
+
+    events = list(events)
+    reads = _document_reads(events)
+    lower = _lower_cells(events if history is None else history)
+    out: list[dict[str, Any]] = []
+    for event in events:
+        record = event.get("record")
+        cells = lower.get(str(event.get("line_key")))
+        if event.get("target") == TARGET and event.get("target_id") != LOCATED and isinstance(record, Mapping) \
+                and _no_longer_read(str(event.get("target_id")), record, reads, str(event.get("line_key"))):
+            record = {**record, SUPERSEDED: True}
+        if cells and event.get("target") == TARGET and isinstance(record, Mapping):
+            if event.get("target_id") == LOCATED:
+                record = {**record, "found": {k: v for k, v in (record.get("found") or {}).items()
+                                              if not (k.startswith("hhv.") and _cell_of(v.get("source")) in cells)}}
+            elif str(event.get("target_id")).startswith("hhv.") and decided_cell(record) in cells:
+                record = {**record, SUPERSEDED: True}
+        if set_aside and event.get("target") == TARGET and isinstance(record, Mapping):
+            if event.get("target_id") == LOCATED:
+                why = set_aside.get(str(record.get("document_id")))
+                if why:
+                    record = {**record, "found": {}, "ambiguous": {}, "not_found": [], "set_aside": why}
+            else:
+                decision = record.get("decision")
+                why = set_aside.get(str(decision.get("document_id"))) if isinstance(decision, Mapping) else None
+                if why and isinstance(decision, Mapping):
+                    record = {**record, "decision": {**decision, "set_aside": why}}
+        out.append({**event, "record": record})
+    return out
+
+
+def _places(found: Mapping[str, Any]) -> dict[str, tuple[Any, Any]]:
+    """``{value id: (sheet, value)}`` of a stored read's figures."""
+
+    return {k: ((v.get("source") or {}).get("sheet"), v.get("value")) for k, v in found.items()}
+
+
+def _document_reads(events: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], Mapping[str, Any]]:
+    """``{(line key, document id): the latest read of that workbook for the line}``, among ``events``."""
+
+    latest: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for event in sorted(events, key=lambda e: int(e.get("seq") or 0)):
+        if event.get("target") == TARGET and event.get("target_id") == LOCATED:
+            record = event.get("record") or {}
+            latest[str(event.get("line_key")), str(record.get("document_id"))] = record
+    return latest
+
+
+def _no_longer_read(value_id: str, record: Mapping[str, Any],
+                    reads: Mapping[tuple[str, str], Mapping[str, Any]], line_key: str) -> bool:
+    """A line total a reviewer took as suggested (not one they typed, or a cell they picked) that this reader, on the
+    same workbook, now refuses the row of (vehicles) without giving the same figure. Another figure elsewhere, or a
+    read that is only unsure or gives no unit, takes nothing away."""
+
+    decision, suggestion = record.get("decision") or {}, record.get("suggestion") or {}
+    cell = _cell_of(suggestion.get("source"))
+    if not cv.is_line_total(value_id) or cell is None or decision.get("kind") == ENTERED \
+            or decision.get("value") != suggestion.get("value") \
+            or (decision.get("kind") == WORKBOOK_CELL and _cell_of(decision) != cell):
+        return False
+    read = reads.get((line_key, cell[0]))
+    if read is None or read.get("reader") != READER:
+        return False
+    now = (read.get("found") or {}).get(value_id)
+    if now is not None and not _another_figure(now, suggestion):
+        return False
+    place = parse_a1(cell[2])
+    return place is not None and f"{cell[1]}!{place[0]}" in (read.get("refused") or ())
+
+
+def _another_figure(now: Mapping[str, Any], was: Mapping[str, Any]) -> bool:
+    """Whether two readings are different quantities: not the same one written in another unit."""
+
+    value, before = now.get("value"), was.get("value")
+    if value == before:
+        return False
+    unit, old = now.get("unit"), was.get("unit")
+    if isinstance(value, (int, float)) and isinstance(before, (int, float)) and unit and old and unit != old:
+        same = _converted(value, unit, old)
+        return same is None or not math.isclose(same, before, rel_tol=1e-6)
+    return True
+
+
+def _cells_of(record: Mapping[str, Any], prefix: str) -> set[tuple[str, str, str]]:
+    return {cell for k, v in (record.get("found") or {}).items()
+            if k.startswith(prefix) and (cell := _cell_of(v.get("source")))}
+
+
+def _lower_cells(events: Iterable[Mapping[str, Any]]) -> dict[str, set[tuple[str, str, str]]]:
+    """``{line key: the cells the latest read of their workbook calls a lower heating value}``."""
+
+    out: dict[str, set[tuple[str, str, str]]] = {}
+    for (line_key, _), record in _document_reads(events).items():
+        out.setdefault(line_key, set()).update(_cells_of(record, "lhv."))
+    return out
+
+
+def higher_cells(events: Iterable[Mapping[str, Any]]) -> set[tuple[str, str, str]]:
+    """The cells a workbook is confirmed to hold a higher heating value in: by the latest read of that workbook, and one
+    this reader can be relied on for."""
+
+    return {cell for record in _document_reads(events).values() if int(record.get("reader") or 0) >= HEAT_READER
+            for cell in _cells_of(record, "hhv.")}
+
+
+def decided_cell(record: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    """The workbook cell a heat content's record is of: the one linked, else the one its suggestion was read in."""
+
+    decision = record.get("decision") or {}
+    if decision.get("kind") == WORKBOOK_CELL:
+        return _cell_of(decision)
+    return _cell_of((record.get("suggestion") or {}).get("source"))
+
+
 def by_line(events: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """``{line key: {"located": record or None, "decisions": {value id: record}}}`` from the current company events."""
 
@@ -345,7 +572,7 @@ def by_line(events: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
         state = out.setdefault(str(event["line_key"]), {"located": None, "decisions": {}})
         if event.get("target_id") == LOCATED:
             state["located"] = event.get("record")
-        else:
+        elif not (event.get("record") or {}).get(SUPERSEDED):
             state["decisions"][str(event.get("target_id"))] = event.get("record")
     return out
 

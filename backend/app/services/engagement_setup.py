@@ -317,6 +317,12 @@ def _validate_team_member(entry: dict[str, Any], ids: set[str], before: dict[str
     return item
 
 
+def _sign_ins(member: dict[str, Any]) -> set[str]:
+    """What a sign-off can find a team entry by: its email and sign-in name, in lower case."""
+
+    return {v for k in ("email", "login") if (v := str(member.get(k) or "").strip().lower())}
+
+
 def _team(value: Any, stored_view: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
     """The validated team and the userIds that are new or changed (only those are checked against the org)."""
 
@@ -325,6 +331,7 @@ def _team(value: Any, stored_view: list[dict[str, Any]]) -> tuple[list[dict[str,
     if len(value) > MAX_TEAM:
         raise SetupSettingsError("too_many_team_members")
     stored = {m["id"]: m for m in stored_view}
+    picked = {sign_in: m for m in stored_view if m.get("userId") for sign_in in _sign_ins(m)}
     claimed: set[str] = set()
     out: list[dict[str, Any]] = []
     check_users: set[str] = set()
@@ -350,12 +357,33 @@ def _team(value: Any, stored_view: list[dict[str, Any]]) -> tuple[list[dict[str,
             item = _validate_team_member(entry, ids, before)
         except SetupSettingsError as exc:
             raise _at(exc, "engagementTeam", index, sent) from exc
+        if "userId" not in item:  # a picked person stays picked, under their own name, also when the userId is dropped
+            tied = before if before and before.get("userId") else next(
+                (picked[k] for k in sorted(_sign_ins(item)) if k in picked), None)
+            if tied is not None:
+                if item["name"] != tied.get("name"):
+                    raise SetupSettingsError("team_name_invalid", _entry_ref("engagementTeam", index, sent))
+                item["userId"] = tied["userId"]
         if before is not None:
             claimed.add(before["id"])
         if "userId" in item and (before is None or before.get("userId") != item["userId"]):
             check_users.add(item["userId"])
         out.append(item)
+    _refuse_second_rows(out, value, stored)
     return out, check_users
+
+
+def _refuse_second_rows(team: list[dict[str, Any]], sent_team: list[Any], stored: dict[str, dict[str, Any]]) -> None:
+    """A new row, or one whose email or sign-in name changed, may not share either with a picked person's row: a
+    sign-off would show whichever of the two comes first."""
+
+    for index, member in enumerate(team):
+        before = stored.get(member["id"])
+        if before is not None and _sign_ins(before) == _sign_ins(member):
+            continue
+        if any(other.get("userId") and _sign_ins(other) & _sign_ins(member)
+               for at, other in enumerate(team) if at != index):
+            raise SetupSettingsError("team_name_invalid", _entry_ref("engagementTeam", index, sent_team[index]))
 
 
 def team_initials_for(settings: dict[str, Any] | None, email: str | None = None, name: str | None = None) -> str:
@@ -507,7 +535,39 @@ async def prepare_setup_settings(db: AsyncSession, settings: dict[str, Any], org
     for member in out.get("engagementTeam") or []:
         if member.get("userId") in check_users:
             member["userId"] = str(uuid.UUID(member["userId"]))
+    await _check_picked_names(db, team, sent_team, stored_by_id, org_id)
     return out
+
+
+async def _check_picked_names(db: AsyncSession, team: list[dict[str, Any]], sent_team: Any,
+                              stored_by_id: dict[str, dict[str, Any]], org_id: Any) -> None:
+    """A new or changed entry with a ``userId`` carries that account's own name (or its email): a picked person's
+    name is not typed over, so one person's sign-off can't show another's initials."""
+
+    kept = {(m.get("userId"), m.get("name")) for m in stored_by_id.values()}
+    changed: list[tuple[int, uuid.UUID, str, set[str]]] = []
+    for index, member in enumerate(team):
+        before = stored_by_id.get(member["id"])
+        if not member.get("userId") or (before is not None and before.get("userId") == member["userId"]
+                                        and before.get("name") == member.get("name")
+                                        and _sign_ins(before) == _sign_ins(member)):
+            continue
+        changed.append((index, uuid.UUID(member["userId"]), str(member.get("name")), _sign_ins(member)))
+    if not changed:
+        return
+    rows = (await db.execute(
+        text("SELECT id, email, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS name "
+             "FROM users WHERE org_id = :org AND (id = ANY(:ids) OR lower(email) = ANY(:emails))"),
+        {"ids": [user_id for _, user_id, _, _ in changed], "org": org_id,
+         "emails": sorted({k for *_, sign_ins in changed for k in sign_ins})},
+    )).all()
+    names = {row.id: {row.name.strip(), row.email} for row in rows}
+    owners = {row.email.lower(): row.id for row in rows}
+    for index, user_id, name, sign_ins in changed:
+        named = (str(user_id), name) in kept or name in names.get(user_id, set())
+        if not named or any(owners.get(k, user_id) != user_id for k in sign_ins):  # their name, and not another's sign-in
+            sent = sent_team[index] if isinstance(sent_team, list) and index < len(sent_team) else None
+            raise SetupSettingsError("team_name_invalid", _entry_ref("engagementTeam", index, sent))
 
 
 def present_settings(settings: dict[str, Any] | None, engagement_id: Any) -> dict[str, Any]:

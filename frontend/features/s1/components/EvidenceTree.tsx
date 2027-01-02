@@ -36,13 +36,15 @@ import {
   waitingFromRequest,
 } from "../api/evidenceTree";
 import { ApiError } from "../../../lib/api";
-import { getMethodologyReview } from "../api/methodologyReview";
+import { getMethodologyReview, type FacilityList } from "../api/methodologyReview";
 import { factsReadByDocument } from "../utils/methodologyFacts";
 import { userFacingApiError } from "../api/s1Backend";
-import type { EngagementConfig } from "../types";
+import type { EngagementConfig, FacilityOption } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
-import { useAssignTask } from "../../tasks/AssignTaskContext";
+import { rowClick } from "../utils/rowClick";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
+import { shownFacilities } from "./FacilitiesEditor";
+import { treeOrder, type ListedDocument } from "../document-panel/order";
 import { SummaryAccept } from "./SummaryAccept";
 import { SignOffControl } from "./SignOff";
 import { AiFacilityNote } from "./AiFacilityNote";
@@ -68,7 +70,9 @@ export interface RereadState {
 /** What the page knows about a document beyond the tree: shown and acted on from its row. */
 export interface TreeDocDetails {
   /** `rowId` names the row: a document can be on several. */
-  meta: (documentId: string, rowId: string, row: { arrived: boolean; excluded: boolean }) => ReactNode;
+  meta: (documentId: string, rowId: string, row: { arrived: boolean; excluded: boolean; placed?: boolean }) => ReactNode;
+  /** The facility the reviewer chose for a document, by name; null when they chose none. */
+  chosenFacility: (documentId: string) => string | null;
   /** The "…" entries for the document's type, facility, notes, relationships, history and withdrawal. */
   menu: (documentId: string, rowId: string) => ActionMenuEntry[];
   /** What the row opened: the note field, the relationship question or the history. */
@@ -79,6 +83,10 @@ export interface TreeDocDetails {
 
 export interface EvidenceTreeProps {
   engagement: EngagementConfig;
+  /** The facilities Methodology review shows, accepted or still waiting for its Accept; told when they are read. */
+  onFacilityList?: (facilities: FacilityOption[]) => void;
+  /** PRO-181: told of the document rows in the order they are drawn, for the panel's previous and next document. */
+  onDocumentOrder?: (documents: ListedDocument[]) => void;
   /** Changes when the evidence changes (a read finished, a file arrived): the tree loads again. */
   reloadKey: string;
   /** The facility the tree is filtered to, or null for all. Kept by the app. */
@@ -106,9 +114,6 @@ export interface EvidenceTreeProps {
   onOpenExtraction: (documentId: string, lineKey?: string) => void;
   /** Opens the Add to requests window for a document. */
   onAddToRequest: (documentId: string) => void;
-  /** Whether a document is already in a request; its menu then offers "View in requests". */
-  hasRequest?: (documentId: string) => boolean;
-  onOpenRequests?: () => void;
   onOpenSchedule: (lineKey: string) => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
   onOpenMethodology?: () => void;
@@ -137,8 +142,6 @@ export interface EvidenceTreeProps {
   onRenameFolder?: (folder: TreeFolder, name: string) => Promise<void>;
   /** Resolves with how many documents went to the top of Block 1. */
   onDeleteFolder?: (folder: TreeFolder) => Promise<number>;
-  /** Puts a Block 1 document in a folder, or out of it (null). */
-  onSetDocumentFolder?: (documentId: string, folderId: string | null) => Promise<void>;
   /** Gives the app a chance to handle an ended session; true when it did. */
   onError?: (error: unknown) => boolean;
   writesEnabled: boolean;
@@ -155,7 +158,6 @@ type Dialog =
   | { kind: "newFolder" }
   | { kind: "renameFolder"; folder: TreeFolder }
   | { kind: "deleteFolder"; folder: TreeFolder }
-  | { kind: "folderOf"; doc: TreeDocRow }
   /** `documents` is how many documents are on the line in the whole tree; null when that is not known. */
   | { kind: "delete"; line: CalculationLine; documents: number | null };
 
@@ -216,7 +218,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const setTab = props.onTabChange ?? setOwnTab;
   // The facility filter applies to Supporting evidence only: Block 1 is never filtered.
   const facilityId = tab === "supporting" ? props.facilityId : null;
-  const assign = useAssignTask();
   const [tree, setTree] = useState<EvidenceTreeData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -230,16 +231,30 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const openAllOnLoad = useRef(false);
   // Facts Methodology review has read, by document. null: not known (loading, or the server did not answer).
   const [facts, setFacts] = useState<Map<string, number> | null>(null);
+  const [read, setRead] = useState<{ engagementId: string; list?: FacilityList }>();
 
   useEffect(() => {
     let live = true;
     getMethodologyReview(engagementId)
-      .then((data) => live && setFacts(factsReadByDocument(data)))
+      .then((data) => {
+        if (!live) return;
+        setFacts(factsReadByDocument(data));
+        setRead({ engagementId, list: data.facilityList });
+      })
       .catch(() => live && setFacts(null));
     return () => {
       live = false;
     };
   }, [engagementId, reloadKey, reload]);
+
+  const { engagement: setup, onFacilityList } = props;
+  const offered = shownFacilities(setup, read?.engagementId === engagementId ? read.list : undefined);
+  // Told by what it holds: the engagement is a new object on most renders.
+  const offeredKey = JSON.stringify(offered);
+  useEffect(() => {
+    onFacilityList?.(offered);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offeredKey, onFacilityList]);
 
   // The whole tree (Block 1 and the "All facilities" view) and the tree of the one facility filtered to are each
   // kept until the evidence changes, so switching tabs with a filter set asks the server for nothing it already has
@@ -316,19 +331,14 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onlyKey, tree === null]);
 
+  const { onDocumentOrder } = props;
+  const orderKey = JSON.stringify(tree ? treeOrder(tree, tab, props.only ?? null) : []);
+  useEffect(() => {
+    onDocumentOrder?.(JSON.parse(orderKey) as ListedDocument[]);
+  }, [orderKey, onDocumentOrder]);
+
   const lineMap = useMemo(() => new Map((tree?.lines ?? []).map((l) => [l.key, l])), [tree]);
   const filtered = facilityId !== null;
-  // The labels the server already sends, for the full "Also in" path.
-  const pathLabels = useMemo(() => {
-    const scopes = new Map<string, string>();
-    const categories = new Map<string, string>();
-    for (const s of tree?.blocks.supporting.scopes ?? []) {
-      scopes.set(s.scope, s.label);
-      for (const c of s.categories) categories.set(c.category, c.label);
-    }
-    return { scopes, categories };
-  }, [tree]);
-
   if (problem) {
     return (
         <div className="s1-system-banner" role="alert">
@@ -392,14 +402,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     return line ? treeLineTitle(line) : UNKNOWN_LINE_LABEL;
   }
 
-  /** "Scope 2 › Purchased energy › Electricity › Kent Cannery"; today's short title when a label is missing. */
-  function alsoInPath(line: CalculationLine): string {
-    const scope = pathLabels.scopes.get(line.scope);
-    const category = pathLabels.categories.get(line.category);
-    if (!scope || !category || !line.level2_label || !line.label) return treeLineTitle(line);
-    return [scope, category, line.level2_label, ...(line.category === "contractual" && line.anchor_kind === "company" ? [] : [line.label])].join(" › ");
-  }
-
   /** The folders of Block 1; empty on an older server. */
   const folderList = tree.blocks.summary_folders ?? [];
   const foldersOn = tree.blocks.summary_folders !== undefined && Boolean(props.onCreateFolder);
@@ -430,31 +432,15 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
   function docMenu(id: string, documentId: string, fileName: string, moves: ActionMenuEntry[]) {
     const own = props.docDetails?.menu(documentId, id) ?? [];
+    // "Move to" sits under "Add note"; the rest is the document's own record.
+    const at = own.findIndex((entry) => entry.label === "Mark duplicate of…");
+    const split = at < 0 ? own.length : at;
     return (
       <ActionMenu
         label={`Actions for ${fileName}`}
         isOpen={menuId === id}
         onOpenChange={(o) => setMenuId(o ? id : null)}
-        entries={[
-          // Nobody raises a second request by accident: a document already in one says so here.
-          ...(props.hasRequest?.(documentId)
-            ? [{ label: "View in requests", action: () => props.onOpenRequests?.(), icon: <IconSend size={16} /> }]
-            : []),
-          ...(assign
-            ? [{
-                label: "Assign to…",
-                action: () =>
-                  assign({
-                    kind: "Document",
-                    label: fileName,
-                    target: { kind: "document", item_id: documentId },
-                    title: `Review ${fileName}`,
-                  }),
-              }]
-            : []),
-          ...moves,
-          ...own.map((entry, at) => (at === 0 ? { ...entry, separator: true } : entry)),
-        ]}
+        entries={[...own.slice(0, split), ...moves, ...own.slice(split)]}
       />
     );
   }
@@ -488,17 +474,15 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // The document opens for the calculation line its row sits on.
     const open = () => props.onOpenExtraction(doc.document_id, lineMap.has(from) ? from : undefined);
     const period = doc.period_start && doc.period_end ? formatPeriod(doc.period_start, doc.period_end) : null;
+    // The chip is this row's own; the reviewer's choice for the whole document stands in only where the row names none.
+    const facility = doc.facility_name ?? props.docDetails?.chosenFacility(doc.document_id);
     // This session's own state wins; else what the server kept (so a reload still shows it, and the way to try again).
     const local = props.rereads?.[doc.document_id];
     const kept = doc.reread;
     const rereadStatus: RereadState | null =
       local ?? (kept ? { typeId: kept.canonical_type_id, typeName: kept.type_name, status: kept.status === "failed" ? "failed" : "reading", message: kept.error ?? undefined } : null);
-    const also = doc.also_in.map((key) => lineMap.get(key)).filter((l): l is CalculationLine => Boolean(l));
     const menu = docMenu(id, doc.document_id, doc.file_name, [
       { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
-      ...(section === BLOCK_SUMMARY && folderList.length > 0 && props.onSetDocumentFolder
-        ? [{ label: "Move to folder…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "folderOf", doc }) }]
-        : []),
     ]);
 
     // A from-request document whose values still wait (the row's own fields: fromRequest, valuesToAccept).
@@ -507,7 +491,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     // PRO-62: a summary document is accepted and signed off on its row (an older server sends no Accept).
     const signable = section === BLOCK_SUMMARY && doc.accepted_by_preparer !== undefined;
     const row = (
-      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}${signable ? " s1-et-doc--checked" : ""}`}>
+      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}${signable ? " s1-et-doc--checked" : ""}`} onClick={rowClick(open)}>
         {/* The demo's file-type tag: a look only, hidden from assistive tech (the name says the type). */}
         {section === BLOCK_SUMMARY ? null : (
           <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(doc.file_name)}`}>{fileExt(doc.file_name).toUpperCase()}</span>
@@ -517,10 +501,9 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         <span className="s1-et-doc__meta">
           {arrival ? <ArrivalMeta from={arrival.fromRequest} /> : null}
           {/* Under a facility's own line the facility is already named by the line. */}
-          {doc.facility_name && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
-            <span className="s1-chip">{doc.facility_name}</span>
+          {facility && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
+            <span className="s1-chip" title={facility}>{facility}</span>
           ) : null}
-          {doc.facility_note ? <span>{doc.facility_note}</span> : null}
           {doc.facility_suggestion ? (
             <AiFacilityNote
               facilityName={doc.facility_suggestion.facility_name}
@@ -569,13 +552,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             )
           ) : null}
           {doc.flags.includes("unknown_line") ? <span>Its line was deleted</span> : null}
-          {also.map((l) => (
-            <span key={l.key} className="s1-et-also">
-              Also in {alsoInPath(l)}
-            </span>
-          ))}
           {signable && period ? <span>{period}</span> : null}
-          {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false })}
+          {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false, placed: Boolean(doc.facility_id) })}
         </span>
         </span>
         {signable ? (
@@ -609,13 +587,14 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   function supersededRow(row: TreeDocRow, section: string) {
     // The same grid and indent as the document row above it (docRow), so it lines up with its neighbours.
     const summary = section === BLOCK_SUMMARY;
+    const open = () => props.onOpenExtraction(row.document_id);
     return (
-      <div key={`${section}|superseded|${row.document_id}`} className={`s1-et-doc s1-et-doc--superseded${summary ? " s1-et-doc--summary" : " s1-et-doc--tagged"}`}>
+      <div key={`${section}|superseded|${row.document_id}`} className={`s1-et-doc s1-et-doc--superseded${summary ? " s1-et-doc--summary" : " s1-et-doc--tagged"}`} onClick={rowClick(open)}>
         {summary ? null : (
           <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(row.file_name)}`}>{fileExt(row.file_name).toUpperCase()}</span>
         )}
         <span className="s1-et-doc__main">
-          {docName(row.document_id, row.file_name, () => props.onOpenExtraction(row.document_id), " s1-arrival__old")}
+          {docName(row.document_id, row.file_name, open, " s1-arrival__old")}
           <span className="s1-et-doc__meta">
             <SupersededMeta />
             {props.docDetails?.superseded(row.document_id)}
@@ -1093,7 +1072,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               const panel = props.docDetails?.panel(d.document_id, id);
               return (
                 <Fragment key={d.document_id}>
-                  <div className="s1-et-doc s1-et-doc--aside">
+                  <div className="s1-et-doc s1-et-doc--aside" onClick={rowClick(() => props.onOpenExtraction(d.document_id))}>
                     <span className="s1-et-doc__main">
                       {docName(d.document_id, fileName, () => props.onOpenExtraction(d.document_id))}
                       <span className="s1-et-doc__meta">
@@ -1277,18 +1256,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         />
       ) : null}
 
-      {dialog?.kind === "folderOf" ? (
-        <FolderMoveDialog
-          doc={dialog.doc}
-          folders={folderList}
-          onError={onError}
-          onCancel={() => setDialog(null)}
-          onMove={async (folderId) => {
-            await guard(() => props.onSetDocumentFolder!(dialog.doc.document_id, folderId));
-            done();
-          }}
-        />
-      ) : null}
 
       {dialog?.kind === "delete" ? (
         <ConfirmDialog
@@ -1472,7 +1439,7 @@ function Fold({
 }) {
   return (
     <section className={`s1-et-node s1-et-node--d${depth}${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}>
-      <div className={`s1-et-head${countOnly && counts && !locked ? " s1-et-head--count" : ""}`}>
+      <div className={`s1-et-head${countOnly && counts && !locked ? " s1-et-head--count" : ""}`} onClick={rowClick(() => onToggle(id))}>
         <div className="s1-et-lead">
           <button className="s1-et-toggle" type="button" aria-expanded={open} onClick={() => onToggle(id)}>
             <ChevronRight className="s1-et-caret" aria-hidden />
@@ -1687,54 +1654,6 @@ function MoveDialog({
         )}
         <button className="s1-button" type="button" onClick={confirming ? () => setConfirming(false) : onCancel}>
           {confirming ? "Back" : "Cancel"}
-        </button>
-      </div>
-    </Dialog>
-  );
-}
-
-function FolderMoveDialog({
-  doc,
-  folders,
-  onError,
-  onCancel,
-  onMove,
-}: {
-  doc: TreeDocRow;
-  folders: TreeFolder[];
-  onError: OnError;
-  onCancel: () => void;
-  onMove: (folderId: string | null) => Promise<void>;
-}) {
-  const current = doc.folder_id ?? "";
-  const [to, setTo] = useState(current);
-  const { busy, error, run } = useSubmit(onError);
-  return (
-    <Dialog title="Move to folder…" onClose={onCancel} closeDisabled={busy}>
-      <label className="s1-modal__field">
-        <span>Move {doc.file_name} to</span>
-        <Dropdown
-          ariaLabel="Folder"
-          value={to}
-          disabled={busy}
-          onChange={setTo}
-          options={[
-            { value: "", label: "Summary documents and workbook" },
-            ...[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((f) => ({ value: f.folder_id, label: f.name })),
-          ]}
-        />
-      </label>
-      {error ? (
-        <p className="s1-modal__note" role="alert">
-          Not moved. {error}
-        </p>
-      ) : null}
-      <div className="s1-modal__actions">
-        <button className="s1-button s1-button--pri" type="button" disabled={busy || to === current} onClick={() => void run(() => onMove(to || null))}>
-          Move
-        </button>
-        <button className="s1-button" type="button" disabled={busy} onClick={onCancel}>
-          Cancel
         </button>
       </div>
     </Dialog>

@@ -11,6 +11,9 @@
  * standard History API is used, with a state object of our own.
  */
 
+import type { ResultBoxKey } from "../types/verificationResults";
+import { RESULT_BOXES } from "./verificationTable";
+import type { OpenedPlace } from "./sourceAnchor";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type WorkpaperView =
@@ -20,7 +23,7 @@ export type WorkpaperView =
   | { name: "requests" }
   | { name: "coverage" }
   | { name: "methodology" }
-  | { name: "results"; lineKey?: string }
+  | { name: "results"; lineKey?: string; box?: ResultBoxKey }
   | { name: "output" }
   | { name: "schedule"; lineKey: string }
   | {
@@ -34,6 +37,8 @@ export type WorkpaperView =
       page?: number;
       field?: string;
       entry?: number;
+      /** Opened from a facility's source: the cell that names it. Kept in the history entry, never in the address. */
+      sourceAt?: OpenedPlace;
     }
   | { name: "glossary"; previous: Exclude<WorkpaperView, { name: "glossary" }> };
 
@@ -61,6 +66,7 @@ export function viewToSearch(view: WorkpaperView, engagementId = ""): string {
   if (engagementId) p.set("e", engagementId);
   if (view.name === "schedule") p.set("line", view.lineKey);
   if (view.name === "results" && view.lineKey) p.set("line", view.lineKey);
+  if (view.name === "results" && view.box) p.set("box", view.box);
   if (view.name === "extraction") {
     p.set("doc", view.documentId);
     if (view.valueId) p.set("value", view.valueId);
@@ -104,7 +110,8 @@ export function parseViewFromSearch(search: string): WorkpaperView | null {
     }
     // The screen is called Verification; its view is named "results". Both open it.
     case "results": case "verification":
-      return p.get("line") ? { name: "results", lineKey: p.get("line") as string } : { name: "results" };
+      if (p.get("line")) return { name: "results", lineKey: p.get("line") as string };
+      return RESULT_BOXES.some((b) => b.key === p.get("box")) ? { name: "results", box: p.get("box") as ResultBoxKey } : { name: "results" };
     case "glossary":
       return { name: "glossary", previous: { name: "dashboard" } };
     case "dashboard": case "evidence": case "setup": case "requests":
@@ -160,6 +167,9 @@ function viewFromState(state: unknown): Stored | null {
   };
 }
 
+/** The screen a view draws. */
+const screenOf = (view: WorkpaperView) => (view.name === "schedule" ? `schedule:${view.lineKey}` : view.name);
+
 type Updater = WorkpaperView | ((current: WorkpaperView) => WorkpaperView);
 
 export interface ViewHistory {
@@ -174,6 +184,28 @@ export interface ViewHistory {
   previous: WorkpaperView | null;
   /** The engagement the page was opened for (`?e=`), before the app had loaded any. */
   requestedEngagement: string | null;
+}
+
+const OWN_INPUT = ["wheel", "touchstart", "pointerdown", "keydown"];
+
+/** Whether the Dashboard is drawn with every card answered: until then it grows, and a place on it moves. */
+const dashboardDrawn = () => Boolean(document.querySelector(".s1-dash")) && !document.querySelector('.s1-dash [aria-busy="true"]');
+
+/** Scrolls to `top` once the Dashboard is drawn and tall enough for it, unless the person does something first. Gives up
+ *  after 10 s. Returns what stops it. */
+function returnTo(top: number): () => void {
+  let tries = 100;
+  const stop = () => {
+    window.clearInterval(timer);
+    for (const name of OWN_INPUT) window.removeEventListener(name, stop, true);
+  };
+  const timer = window.setInterval(() => {
+    if (dashboardDrawn() && document.documentElement.scrollHeight - window.innerHeight >= top) window.scrollTo({ top, left: 0, behavior: "instant" });
+    else if (--tries > 0) return;
+    stop();
+  }, 100);
+  for (const name of OWN_INPUT) window.addEventListener(name, stop, true);
+  return stop;
 }
 
 /**
@@ -204,6 +236,21 @@ export function useViewHistory(engagementId: string): ViewHistory {
   const indexRef = useRef(0);
   const engagementRef = useRef("");
   const settled = useRef(false);
+  // The screen under an open document panel: closing the panel onto it is not a new screen.
+  const underRef = useRef<WorkpaperView | null>(null);
+  const stopReturning = useRef<() => void>(() => undefined);
+  // Where each Dashboard entry was last seen, by its place in the history.
+  const places = useRef(new Map<number, number>());
+  useEffect(() => {
+    const seen = () => {
+      if (viewRef.current.name === "dashboard" && dashboardDrawn()) places.current.set(indexRef.current, window.scrollY);
+    };
+    window.addEventListener("scroll", seen, { passive: true });
+    return () => window.removeEventListener("scroll", seen);
+  }, []);
+  useEffect(() => {
+    if (view.name !== "extraction") underRef.current = view;
+  }, [view]);
 
   const commit = useCallback((mode: "push" | "replace", target: WorkpaperView, prev: WorkpaperView | null) => {
     const e = engagementRef.current || (initial.requested ?? "");
@@ -235,6 +282,9 @@ export function useViewHistory(engagementId: string): ViewHistory {
         return;
       }
       indexRef.current = restored?.index ?? 0;
+      stopReturning.current();
+      const at = places.current.get(indexRef.current);
+      if (target.name === "dashboard" && at) stopReturning.current = returnTo(at);
       // Restoring: the entry already holds this state, so only the React state follows.
       viewRef.current = target;
       prevRef.current = restored?.previous ?? null;
@@ -242,7 +292,10 @@ export function useViewHistory(engagementId: string): ViewHistory {
       setPrevious(prevRef.current);
     };
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      stopReturning.current();
+    };
   }, [commit]);
 
   // The app's engagement: loaded after mount in backend mode, and it can change.
@@ -258,7 +311,10 @@ export function useViewHistory(engagementId: string): ViewHistory {
       commit("replace", { name: "dashboard" }, null);
       return;
     }
-    if (!first) indexRef.current = 0; // switched: earlier entries are another engagement's
+    if (!first) {
+      indexRef.current = 0; // switched: earlier entries are another engagement's
+      places.current.clear();
+    }
     commit("replace", viewRef.current, first ? prevRef.current : null);
   }, [engagementId, commit, initial.requested]);
 
@@ -267,8 +323,16 @@ export function useViewHistory(engagementId: string): ViewHistory {
       const target = typeof next === "function" ? next(viewRef.current) : next;
       if (sameView(target, viewRef.current)) return;
       const from = viewRef.current;
+      stopReturning.current();
+      if (from.name === "dashboard" && dashboardDrawn()) places.current.set(indexRef.current, window.scrollY);
       indexRef.current += 1;
+      // The entries from here on are replaced by this one.
+      for (const index of places.current.keys()) if (index >= indexRef.current) places.current.delete(index);
       commit("push", target, from);
+      // A new screen starts at its top (a document panel opens over the one there is). After the push, so the entry
+      // being left keeps its place for Back; before the new screen draws, so its own scroll to a linked place stands.
+      const left = from.name === "extraction" ? underRef.current ?? { name: "evidence" as const } : from;
+      if (target.name !== "extraction" && screenOf(target) !== screenOf(left)) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     },
     [commit]
   );

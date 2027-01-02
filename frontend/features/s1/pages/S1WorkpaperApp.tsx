@@ -45,13 +45,13 @@ import { EvidenceWorkspace, workspaceTarget, type WorkspaceProblem } from "../co
 import { S1Chrome, type NavKey, type WorkpaperUser } from "../components/S1Chrome";
 import { logout } from "../../auth/api";
 import { navForView } from "../utils/navForView";
-import { DashboardScreen } from "../components/DashboardScreen";
+import type { DashboardTarget } from "../components/DashboardScreen";
 import { UploadDialog, uploadTasksForItems, type SampleScript, type UploadTask } from "../components/UploadDialog";
 import { expandUploads, type UploadItem } from "../utils/expandUploads";
 import { ZipError } from "../utils/zipReader";
 import { newUploadId, runUploadQueue } from "../utils/uploadRunner";
 import type { UploadPick } from "../utils/uploadSources";
-import { SetupScreen } from "../components/SetupScreen";
+import { ASSURANCE_STANDARD_OPTIONS, SetupScreen } from "../components/SetupScreen";
 import { DemoDocument } from "../components/demo/DemoDocument";
 import {
   preparedInvoiceEvidence,
@@ -65,7 +65,8 @@ import { apiRequestThreads, apiRequestTree, EvidenceRequests } from "../componen
 import { DEMO_USER_ID, demoRepliesSnapshot, demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
-import { DocumentContentView } from "../components/DocumentContentView";
+import type { OpenedPlace } from "../utils/sourceAnchor";
+import { DocumentContentView, OpenedSourceContext } from "../components/DocumentContentView";
 import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } from "../components/SummaryDocumentReview";
 import { AddToRequestsModal } from "../components/AddToRequestsModal";
 import { useToast } from "../components/Toast";
@@ -73,6 +74,7 @@ import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
 import { AFTER_LEAVING, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
 import { TypedGuard } from "../document-panel/leave";
+import { neighbourOf, type ListedDocument } from "../document-panel/order";
 import { recordMessage } from "../document-panel/recordClient";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
 import { linesOfDocuments, type DocumentLine } from "../document-panel/lines";
@@ -85,10 +87,11 @@ import { useVerificationStore } from "../verification/verificationStore";
 import { useWorkpaperSync } from "../verification/useWorkpaperSync";
 import { AI_TYPE } from "../constants/copy";
 import { GlossaryPage } from "../components/GlossaryPage";
+import { ReferenceGlossaryPage } from "../components/ReferenceGlossaryPage";
 import { uploadProblemTitle } from "../constants/uploads";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { inScopeFieldPlaceholders } from "../fixtures/scope/inScopeFields";
-import type { EngagementConfig, InScopeField, RecalculationSettings } from "../types";
+import type { EngagementConfig, FacilityOption, InScopeField, RecalculationSettings } from "../types";
 import type { Ask } from "../types/requests";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
@@ -173,7 +176,6 @@ import {
   setRereadState,
   renameEvidenceFolder,
   renameEvidenceLine,
-  setDocumentFolder,
   type CalculationLine,
   type EvidenceActivityItem,
   type EvidenceLineSetting,
@@ -188,7 +190,7 @@ import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHist
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import type { RequestTab } from "../requests/requestTree";
-import { SHOW_COVERAGE } from "../constants/features";
+import { SHOW_COVERAGE, SHOW_NEW_GLOSSARY } from "../constants/features";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
@@ -209,7 +211,7 @@ import { demoActivityCsv, setDemoActivitySources } from "../demo-backend/activit
 import { setDemoWorkspace } from "../demo-backend/workspaceReads";
 import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
-import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
+import { BackendMethodologyReview, SignerTeamContext } from "../components/BackendMethodologyReview";
 import { AssignTaskProvider } from "../../tasks/AssignTaskContext";
 import { emptyMethodologyReview } from "../fixtures/methodology/methodologyReview";
 import type { MethodologyState } from "../types/methodology";
@@ -261,6 +263,8 @@ const DEMO_ACTOR = engagementConfig.engagementTeam?.find((m) => m.login === enga
 /** Says what became of something a document sent, once it has left the screen. */
 type Left = (what: AfterLeaving, why?: string) => void;
 
+const NO_TEAM: NonNullable<EngagementConfig["engagementTeam"]> = [];
+
 export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const dataMode = process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? "fixture" : "backend";
   // The demo site runs the same screens as staging; in fixture mode `lib/api.ts` answers their
@@ -285,6 +289,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // to a document or a schedule.
   const [evidenceTreeOpen, setEvidenceTreeOpen] = useState<string[] | null>(null);
   const [evidenceFacility, setEvidenceFacility] = useState<string | null>(null);
+  // The Dashboard's Blocking intake opens Supporting documents on the documents that can't be read.
+  const [evidenceFilter, setEvidenceFilter] = useState<"blocked" | null>(null);
   // Which tab of the Evidence page is selected: kept here, like the open rows, so a visit to a document comes back to it.
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>("supporting");
   // Where each document sits (Block 1, 2 or 3), from the Evidence tree; null until it has loaded.
@@ -1445,17 +1451,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     return answer.documents_moved ?? 0;
   }
 
-  async function setFolderOfDocument(documentId: string, folderId: string | null) {
-    const id = engagement.engagementId;
-    if (dataMode === "backend") {
-      if (!workpaper.loaded) throw new Error("Your saved work is still loading. Try again in a moment.");
-      await workpaper.whenSaved("document", documentId);
-    }
-    const { payload } = await setDocumentFolder(id, documentId, folderId);
-    adoptDocuments(id, { [documentId]: payload });
-    void refreshEvidenceActivity(id);
-  }
-
   /** What the server recorded on the Evidence page, newest first (the Activity log reads it): the newest page. */
   async function refreshEvidenceActivity(engagementId: string = engagement.engagementId) {
     if (!engagementId) return;
@@ -1538,12 +1533,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [requestFor, setRequestFor] = useState<EvidenceItem | null>(null);
   const { show: flash, toast } = useToast();
 
-  function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string) {
+  // Counts the source links clicked, so one clicked again shows its place again.
+  const [sourceClicks, setSourceClicks] = useState(0);
+  const sourceAt = activeView.name === "extraction" ? activeView.sourceAt : undefined;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const openedSource = useMemo(() => ({ at: sourceAt }), [sourceAt, sourceClicks]);
+
+  function openExtraction(documentId: string, valueId?: string, at?: SourceAt, lineKey?: string, sourceAt?: OpenedPlace) {
+    if (at || sourceAt) setSourceClicks((n) => n + 1);
     const next: WorkpaperView = {
       name: "extraction",
       documentId,
       mode: "snippet",
       valueId,
+      ...(sourceAt ? { sourceAt } : {}),
       // A methodology source: open at the cited page with its quote highlighted.
       ...(at ? { field: at.fieldId, ...(at.entry !== null ? { entry: at.entry } : {}), ...(at.page ? { page: at.page } : {}) } : {}),
       ...(lineKey ? { lineKey } : {}),
@@ -1655,11 +1658,24 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   const navCurrent: NavKey = navForView(shownView);
   const uploadSetupWarning = setupGapWarning(engagement);
-  /** The dashboard's "values waiting for review": the review, at the first such value (Evidence if none are loaded). */
+  /** "Values waiting for review" (Requests): the review, at the first such value (Evidence if none are loaded). */
   function openFirstReview(documentIds?: string[]) {
     const next = firstValueToReview(reviewValuesView, documentIds);
     if (next) openExtraction(next.documentId, next.valueId);
     else setActiveView({ name: "evidence" });
+  }
+
+  /** A Dashboard section opens the page its figures come from, showing what they count. */
+  function openFromDashboard(target: DashboardTarget) {
+    if (target.to === "summary" || target.to === "supporting" || target.to === "blocked") {
+      // The Dashboard counts every facility, so the page must not open narrowed to one.
+      setEvidenceFacility(null);
+      if (target.to !== "blocked") setEvidenceTab(target.to);
+      setEvidenceFilter(target.to === "blocked" ? "blocked" : null);
+      setActiveView({ name: "evidence" });
+    } else if (target.to === "verification") setActiveView({ name: "results", box: target.box });
+    else if (target.to === "setup") setActiveView({ name: "setup" });
+    else setActiveView(target.to === "requests" ? { name: "requests" } : { name: "methodology" });
   }
 
   function onNavigate(key: NavKey) {
@@ -2067,17 +2083,23 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
+  // The facilities Methodology review shows, as the Supporting documents tree last read them.
+  const [offeredFacilities, setOfferedFacilities] = useState<FacilityOption[]>();
+  // PRO-181: each list's documents in its own order; the panel steps through the list of the screen under it.
+  const [documentOrders, setDocumentOrders] = useState<Record<string, ListedDocument[]>>({});
+  const orderEvidence = useCallback((list: ListedDocument[]) => setDocumentOrders((cur) => ({ ...cur, evidence: list })), []);
+  const orderSchedule = useCallback((list: ListedDocument[]) => setDocumentOrders((cur) => ({ ...cur, schedule: list })), []);
   // Backend mode: the evidence as the screens show it (Setup facility, period, decisions).
   const facts = useMemo(() => documentFacts(workspaceFields), [workspaceFields]);
   const evidenceView = useMemo(
     () =>
       dataMode === "backend"
         ? withAutoRead(
-            withReadingState(applyDocumentView(evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName), reads.runs),
+            withReadingState(applyDocumentView(evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, offeredFacilities), reads.runs),
             autoRead
           )
         : evidenceItems,
-    [dataMode, evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, reads.runs, autoRead]
+    [dataMode, evidenceItems, facts, documentDecisions, engagement.facilities, engagement.clientName, reads.runs, autoRead, offeredFacilities]
   );
   // The data quality checks behind the Evidence screen's Issue column (backend mode), fetched
   // again when the documents or the reviewer's decisions change.
@@ -2441,6 +2463,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const format = evidenceItems.find((e) => e.documentId === documentId)?.format ?? "";
     const documentValues = reviewValuesView.filter((v) => v.documentId === documentId);
     const close = () => leaving(() => goBack({ name: "evidence" }));
+    const walk = () => {
+      const listed = documentOrders[shownView.name] ?? [];
+      // A data point review's rows are all of its one line.
+      const list = shownView.name === "schedule" ? listed.map((d) => ({ ...d, lineKey: shownView.lineKey })) : listed;
+      const to = (step: -1 | 1) => neighbourOf(list, activeView.documentId, activeView.lineKey, step);
+      const open = (d: ListedDocument | null | undefined) => (d ? () => openExtraction(d.documentId, undefined, undefined, d.lineKey) : null);
+      const [previous, next] = [to(-1), to(1)];
+      return previous === undefined ? undefined : { previous: open(previous), next: open(next) };
+    };
     const fileName = item?.filename ?? "the document";
     const left: Left = (what, why = "") => addLostEdit(AFTER_LEAVING[what](fileName, why));
 
@@ -2609,14 +2640,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                 />
               ) : dataMode === "backend" && asContent ? (
                 // A workbook, CSV or Word file drawn as its cells or lines, the value marked.
-                <DocumentContentView
-                  key={documentId}
-                  documentId={documentId}
-                  layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
-                  marks={marks ?? []}
-                  selectedId={pick?.selectedId ?? null}
-                  onPickAmong={pick?.onPickAmong}
-                />
+                // On the Methodology facts tab the picked fact is the one selected, not the value behind the tab.
+                <>
+                  {pick?.pageNote ? <p className="s1-mb-notlocated" role="status">{pick.pageNote}</p> : null}
+                  <DocumentContentView
+                    key={documentId}
+                    documentId={documentId}
+                    layout={format === "docx" || /\.eml$/i.test(item?.filename ?? "")}
+                    marks={marks ?? []}
+                    selectedId={pick?.selectedMarkIds ? pick.selectedMarkIds[0] ?? null : pick?.selectedId ?? null}
+                    selectedIds={pick?.selectedMarkIds}
+                    goTo={pick?.goTo}
+                    place={pick?.place}
+                    onPickAmong={pick?.onPickAmong}
+                  />
+                </>
               ) : null;
             }}
           />
@@ -2674,7 +2712,19 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                   ) : (
                     <>
                       {viewer.pageNote ? <p className="s1-mb-notlocated" role="status">{viewer.pageNote}</p> : null}
-                      <DocumentContentView key={activeView.documentId} documentId={activeView.documentId} marks={[]} selectedId={null} />
+                      <DocumentContentView
+                        key={activeView.documentId}
+                        documentId={activeView.documentId}
+                        marks={viewer.marks}
+                        selectedId={viewer.selectedMarkIds[0] ?? null}
+                        selectedIds={viewer.selectedMarkIds}
+                        goTo={viewer.goTo}
+                        place={viewer.place}
+                        onPickAmong={(ids) => {
+                          const mark = viewer.marks.find((m) => m.id === ids[0]);
+                          if (mark) viewer.onPickMark(mark);
+                        }}
+                      />
                     </>
                   );
                 }}
@@ -2737,9 +2787,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
 
     return (
-      <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close}>
+      <DocumentPanel title={item?.filename ?? ""} documentId={documentId} onClose={close} walk={walk()}>
         {lostEditBanner}
-        {body()}
+        <OpenedSourceContext.Provider value={openedSource}>{body()}</OpenedSourceContext.Provider>
       </DocumentPanel>
     );
   }
@@ -2747,6 +2797,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   return (
     <NotesContext.Provider value={notesContext}>
     <SignOffContext.Provider value={signOffContext}>
+    <SignerTeamContext.Provider value={engagement.engagementTeam ?? NO_TEAM}>
     <main className="s1-app">
       <AssignTaskProvider
         orgId={dataMode === "backend" ? (user?.orgId ?? null) : null}
@@ -2820,42 +2871,25 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         {(waitsForWorkspace || (shownView.name === "methodology" && !engagement.engagementId)) && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
         ) : shownView.name === "dashboard" ? (
-          STAGING_SCREENS ? (
-            <BackendDashboard
-              // Read again after the user's own actions: a value decided or Accept all, a document added, moved or
-              // set aside, a Setup save, a request change, an examination or a Methodology change.
-              refreshKey={[
-                arrivalsKey,
-                evidenceSignature,
-                Object.keys(documentDecisions).length,
-                setupSave.savedAt?.toISOString() ?? "",
-                requestsChanged,
-                requests.asks.map((a) => `${a.id}:${a.state}`).join(","),
-                Object.entries(verification.examinations).map(([k, e]) => `${k}:${e.examinationState}`).join(","),
-                methodologyActivity.length,
-                dataMode === "fixture" ? methodology.log.length : 0,
-              ].join("|")}
-              engagement={engagement}
-              onNavigate={onNavigate}
-              onOpenReview={() => openFirstReview()}
-              onError={handleSessionEnded}
-            />
-          ) : (
-            <DashboardScreen
-              engagement={engagement}
-              figures={dashboardFigures({
-                evidence: evidenceView,
-                values: reviewValuesView,
-                asks: requests.asks,
-                findings: verification.findings,
-                examinations: verification.examinations,
-                coverage: coverageRules,
-                calculatedIds: testedExaminationKeys(verificationLines),
-              })}
-              onNavigate={onNavigate}
-              onOpenReview={() => openFirstReview()}
-            />
-          )
+          <BackendDashboard
+            // Read again after the user's own actions: a value decided or Accept all, a document added, moved or
+            // set aside, a Setup save, a request change, an examination or a Methodology change.
+            refreshKey={[
+              arrivalsKey,
+              evidenceSignature,
+              Object.keys(documentDecisions).length,
+              setupSave.savedAt?.toISOString() ?? "",
+              requestsChanged,
+              requests.asks.map((a) => `${a.id}:${a.state}`).join(","),
+              Object.entries(verification.examinations).map(([k, e]) => `${k}:${e.examinationState}`).join(","),
+              methodologyActivity.length,
+              dataMode === "fixture" ? methodology.log.length : 0,
+            ].join("|")}
+            engagement={engagement}
+            evidence={evidenceView}
+            onOpen={openFromDashboard}
+            onError={handleSessionEnded}
+          />
         ) : shownView.name === "setup" ? (
           <SetupScreen
             engagement={engagement}
@@ -2925,7 +2959,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : shownView.name === "methodology" ? (
           <BackendMethodologyReview
             engagementId={engagement.engagementId}
-            onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
+            onOpenDocument={(documentId, at, place) => openExtraction(documentId, undefined, at, undefined, place)}
             onError={handleSessionEnded}
             onActivity={setMethodologyActivity}
             facilities={{
@@ -2958,6 +2992,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             saveProblem={backendError}
             onOpenDocument={openExtraction}
             focusLineKey={shownView.lineKey}
+            focusBox={shownView.box}
             canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
             onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
             onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
@@ -2983,7 +3018,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             evidence={evidenceView}
             asks={requests.asks}
             onSaveAsk={requests.saveAsk}
-            onResolveAsk={requests.resolveAsk}
             onEvidenceChange={changeEvidence}
             onOpenRequests={() => setActiveView({ name: "requests" })}
             auditIntents={auditIntents}
@@ -2995,6 +3029,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             requestRows={requestRows}
             onDismissArrivals={dismissArrivalBanner}
             refreshKey={arrivalsKey}
+            initialHeaderFilter={evidenceFilter}
+            onInitialFilterUsed={() => setEvidenceFilter(null)}
             tree={
               STAGING_SCREENS
                 ? {
@@ -3007,6 +3043,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     onOpenSchedule: (lineKey) => setActiveView({ name: "schedule", lineKey }),
                     onMovePlacement: moveDocumentPlacement,
                     onPlaceOnFacility: placeDocumentOnFacility,
+                    onFacilityList: setOfferedFacilities,
+                    onDocumentOrder: orderEvidence,
                     onCreateLine: createLine,
                     onRenameLine: renameLine,
                     onDeleteLine: deleteLine,
@@ -3020,7 +3058,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     onCreateFolder: createFolder,
                     onRenameFolder: renameFolder,
                     onDeleteFolder: deleteFolder,
-                    onSetDocumentFolder: setFolderOfDocument,
                     onError: handleSessionEnded,
                   }
                 : undefined
@@ -3053,10 +3090,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             readings={reviewValuesView}
             revision={treeNudge}
+            onDocumentOrder={orderSchedule}
             onOpenDocument={(documentId, valueId) => openExtraction(documentId, valueId, undefined, shownView.lineKey)}
             onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}
             onError={handleSessionEnded}
           />
+        ) : SHOW_NEW_GLOSSARY ? (
+          <ReferenceGlossaryPage standard={engagement.assuranceStandard || ASSURANCE_STANDARD_OPTIONS[0]} />
         ) : (
           <GlossaryPage onBack={() => goBack(shownView.name === "glossary" ? shownView.previous : { name: "dashboard" })} />
         )}
@@ -3117,6 +3157,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       {toast}
       </AssignTaskProvider>
     </main>
+    </SignerTeamContext.Provider>
     </SignOffContext.Provider>
     </NotesContext.Provider>
   );

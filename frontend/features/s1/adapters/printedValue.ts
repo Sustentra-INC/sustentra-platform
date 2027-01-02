@@ -17,7 +17,8 @@ import { decodeReviewCandidateToken } from "./fieldAdapter";
 export function asPrinted(
   field: ExtractedField,
   candidate: ReturnType<typeof decodeReviewCandidateToken>,
-  printedUnits: Map<string, string>
+  printedUnits: Map<string, string>,
+  credits = false // also a credit printed in brackets, "(120)": for what "was" says
 ): ReviewValue["asPrinted"] {
   const value = field.value;
   if (value === null || !candidate) return undefined;
@@ -26,9 +27,10 @@ export function asPrinted(
   // The unit field is the first quantity's. A second one ("Billed therms 1,037") and a heat content come with
   // their own (`printedUnit`).
   const quantity = candidate.field_name === "activity_quantity" || candidate.field_name === "alternate_quantity" || candidate.field_name === "heat_content";
-  if (quantity && converted && typeof candidate.normalized_value === "number" && raw !== null && raw !== undefined && NUMBER.test(String(raw).trim())) {
+  if (quantity && converted && typeof candidate.normalized_value === "number" && raw !== null && raw !== undefined && (NUMBER.test(String(raw).trim()) || (credits && CREDIT.test(String(raw).trim())))) {
     const unit = candidate.field_name !== "activity_quantity" || field.printedUnit ? field.printedUnit : printedUnits.get(recordKeyOf(field.documentId, candidate.candidate_id));
-    if (unit) return { value: grouped(String(raw).trim()), unit, converted: true };
+    const printed = String(raw).trim();
+    if (unit) return { value: CREDIT.test(printed) ? printed : grouped(printed), unit, converted: true };
   }
   if (converted && typeof candidate.normalized_value === "string" && typeof raw === "string" && raw.trim() && raw.trim() !== value) {
     return { value: raw.trim(), unit: "", converted: true }; // the unit itself: "kWh" read, MWh recorded
@@ -43,6 +45,8 @@ export function asPrinted(
 
 /** A plain number, with or without thousands separators: "182400", "182,400", "-1250.5". */
 const NUMBER = /^-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/;
+
+const CREDIT = /^\((\d{1,3}(,\d{3})+|\d+)(\.\d+)?\)$/;
 
 /** "182400.5" -> "182,400.5"; "182,400" stays as it is. */
 function grouped(text: string): string {

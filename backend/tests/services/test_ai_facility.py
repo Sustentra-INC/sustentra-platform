@@ -90,7 +90,7 @@ def test_the_file_name_quote_matches_as_printed_case_and_dashes_aside() -> None:
 
 # --- what is never kept ---------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("answer", [
-    said("fac-invented", "Fresno"),                       # an id that is not in Setup
+    said("fac-invented", "Fresno"),                       # an id that is not in Methodology review
     said("none", ""),                                      # Claude says no
     said("fac-fr", "Sacramento"),                          # a quote that is not in the file name
     said("fac-fr", "Fresno", "line", "L2"),                # a file-name quote cited as a line: not on that line

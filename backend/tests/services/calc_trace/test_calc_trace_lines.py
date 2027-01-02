@@ -14,6 +14,7 @@ from backend.app.services.calc_trace import ops
 from backend.tests.services.calc_trace.panel_shape_snapshot import (
     be11k_usual,
     without_g2_step1,
+    without_company_working,
     without_new,
     without_typed_share_echo,
 )
@@ -91,7 +92,7 @@ def _digest(response: dict) -> str:
     # the recorded digests were made with the old one, so it is read back as it was.
     # 27 Dec (V2): two sources no longer name the removed "Recalculation inputs" box. Wording only, read back the same way.
     text = text.replace("chosen by a reviewer", "chosen under Recalculation inputs")
-    text = text.replace("distance entered in Engagement setup", "distance entered under Recalculation inputs")
+    text = text.replace("distance entered for this engagement", "distance entered under Recalculation inputs")
     return hashlib.sha256(text.replace("Natural gas", "Natural Gas").encode()).hexdigest()
 
 
@@ -281,7 +282,8 @@ def test_the_frontend_fixture_is_the_backends_current_trace() -> None:
     path = Path(__file__).parents[4] / "frontend" / "features" / "s1" / "api" / "__fixtures__" / "calcTraceStationary.json"
     # BE-11a added fields (display_unit, depends_on, display_name, the share-adjusted blocks) that the frontend's
     # recorded fixture does not carry yet: it stays as recorded, and every other field must still match it exactly.
-    assert json.loads(path.read_text()) == without_new(live)
+    # The fixture also has a company side worked on our factors, which a stationary trace no longer has.
+    assert without_company_working(json.loads(path.read_text())) == without_new(live)
 
 
 def test_gases_added_pairs_each_co2e_term_with_its_own_company_twin() -> None:

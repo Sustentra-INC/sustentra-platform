@@ -43,6 +43,7 @@ from backend.app.services.uploader_names import with_uploader_names
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.printed_values import with_printed_units
 from backend.app.services.read_trail import without_read_trail
+from backend.app.services.ai_extraction import without_same_fuel_disagreements
 from backend.app.services.reviewed_evidence import (
     READ_AT,
     mark_reread_items,
@@ -581,7 +582,8 @@ def extraction_result_view(results: list[dict], reviews: list[dict]) -> dict:
         "status": latest.get("status"),
         "candidate_count": latest.get("candidate_count", 0),
         # each item names the read it is from, and the page sends it back with a decision on it (PRO-135)
-        "items": with_printed_units([{**i, READ_AT: latest.get("created_at")} for i in without_read_trail(items)]),
+        "items": with_printed_units([{**i, READ_AT: latest.get("created_at")}
+                                     for i in without_same_fuel_disagreements(without_read_trail(items))]),
         "created_at": latest.get("created_at"),
         # Claude's facility suggestion for a bill that names none (a suggestion, not a placement); absent otherwise
         # the model id stays in the stored record; no customer sees it
@@ -733,9 +735,13 @@ def document_page_image(document_id: str, page: int, user: CurrentUser = Depends
 
 @router.get("/documents/{document_id}/content")
 def document_content_view(document_id: str, response: Response, sheet: str | None = None,
-                          cell: str | None = None, user: CurrentUser = Depends(s1_reader)) -> dict:
+                          cell: str | None = None, whole: bool = False,
+                          user: CurrentUser = Depends(s1_reader)) -> dict:
     """A spreadsheet, CSV or Word/text file's content (sheets or lines), so the source pane
     can show where a value was read: these files have no page to outline it on.
+
+    A workbook lists every sheet; one whose cells were not sent says ``loaded: false``, and
+    ``sheet`` with ``whole`` reads it.
 
     With ``sheet`` (exact name) and optionally ``cell`` (A1), a workbook opens at that cell: only
     that sheet, a bounded window of rows around the cell, and ``focus`` marking the cell."""
@@ -743,7 +749,9 @@ def document_content_view(document_id: str, response: Response, sheet: str | Non
     document, path = _stored_file(document_id, user)
     try:
         if sheet is None and cell is None:
-            content = document_content(path, document.get("mime_type"))
+            content = document_content(path, document.get("mime_type"), all_sheets=True)
+        elif whole and sheet is not None and cell is None:
+            content = document_content(path, document.get("mime_type"), only_sheet=sheet)
         else:
             content = document_content_at(path, document.get("mime_type"), sheet, cell)
     except FocusError as exc:

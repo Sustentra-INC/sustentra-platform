@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from backend.app.services import ef_source as sources
+from backend.app.services import line_gwp
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import _annotate, run_tag
 
@@ -25,6 +26,7 @@ Part = tuple[str, str]  # fuel, base unit
 STALE_SHARE = ("Not applied: the evidence or reference data changed after this decision, so the new automatic value is "
                "used. Decide again.")
 SHARE = "input|share|recomputed"
+WHOLE_CHOICES = (sources.CHOICE_ID, line_gwp.CHOICE_ID)  # the whole line's, whatever parts it has
 
 
 def split(stream: str) -> tuple[str, str, str]:
@@ -104,7 +106,7 @@ def is_whole(target: str, target_id: str) -> bool:
     """About the whole line, whatever part it was saved beside."""
 
     if target == "choice":
-        return target_id == sources.CHOICE_ID
+        return target_id in WHOLE_CHOICES
     return target_id == "share" or (target_id.startswith("gwp.") and "#" not in target_id)
 
 
@@ -142,6 +144,18 @@ def newer(record: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
     return _when(record) > _when(than)
 
 
+def _undone(record: Mapping[str, Any]) -> bool:
+    return (record.get("decision") or {}).get("status") in (None, "pending") and any(
+        m.get("action") in ("accept", "edit") for m in record.get("history") or [] if isinstance(m, Mapping))
+
+
+def _saved_for_all(record: Mapping[str, Any] | None) -> bool:
+    """A decision that counts and was saved before parts were named."""
+
+    return record is not None and not is_named(record) and sources.part_of(record) is None \
+        and (record.get("decision") or {}).get("status") in ("accepted", "edited")
+
+
 def records_of(records: Mapping[str, Mapping[str, Any]], part: Part) -> dict[str, Mapping[str, Any]]:
     """The records the part reads, under the names a line of one part has: its own tagged streams, the plain ones
     saved for it (or before parts were named) and the whole line's. Of a tagged and a plain one, the newer counts.
@@ -161,6 +175,8 @@ def records_of(records: Mapping[str, Mapping[str, Any]], part: Part) -> dict[str
                 continue  # another part's, or a place on the line
             elif not row and is_named(record) and sources.part_of(record) not in (part, None):
                 continue
+        if name != stream and is_heat_stream(name) and _undone(record) and _saved_for_all(records.get(name)):
+            continue  # a part's own entry undone: the heat content saved before parts were named stands again
         held = out.get(name)
         if held is None or _when(record) > _when(held):
             out[name] = record
@@ -172,7 +188,7 @@ def records_of(records: Mapping[str, Mapping[str, Any]], part: Part) -> dict[str
 def is_parts_own(input_id: str) -> bool:
     """An input or choice each part has for itself."""
 
-    return not (input_id in ("share", "grid_region", sources.CHOICE_ID) or input_id.startswith("gwp."))
+    return not (input_id in ("share", "grid_region", *WHOLE_CHOICES) or input_id.startswith("gwp."))
 
 
 def retag(input_id: str, tag: str) -> str:
@@ -264,13 +280,24 @@ def _input_compared(item: dict[str, Any], theirs: Mapping[str, Any]) -> None:
         item["differs"] = ops.differs(value - given, value)
 
 
+def _as_picked(choice: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
+    """A whole line's choice as a reviewer made it: every part reads the pick, the line's own trace may not."""
+
+    found = next((c for piece in pieces for c in piece.trace.get("choices") or []
+                  if c["id"] == choice["id"] and c.get("chosen_by") == "reviewer"), None)
+    if found is None or choice.get("chosen_by") == "reviewer":
+        return choice
+    kept = {k: v for k, v in choice.items() if k != "depends_on"}
+    return {**kept, **{k: found[k] for k in ("chosen", "chosen_by", "decision") if k in found}}
+
+
 def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
     """The whole line's trace with each part's inputs, choices and boxes in place, each named with its part. The
     Results boxes stay the whole line's (``total_up``)."""
 
     given = whole.get("inputs") or {}
     inputs = {k: v for k, v in given.items() if not is_parts_own(k) and "#" not in k}
-    choices = [c for c in whole.get("choices") or [] if c["id"] == sources.CHOICE_ID]
+    choices = [_as_picked(c, pieces) for c in whole.get("choices") or [] if c["id"] in WHOLE_CHOICES]
     steps = {s["id"]: s for s in whole["steps"]}
     # the line's own words on the calculations that failed; a part says no more of them
     said = whole.get("blocking") or []
@@ -298,7 +325,7 @@ def merge(whole: dict[str, Any], pieces: list[Piece]) -> dict[str, Any]:
             if theirs is not None:
                 _input_compared(item, theirs)
             inputs[f"{input_id}{tag}"] = item
-        choices += [{**c, "id": f"{c['id']}{tag}"} for c in trace.get("choices") or [] if c["id"] != sources.CHOICE_ID]
+        choices += [{**c, "id": f"{c['id']}{tag}"} for c in trace.get("choices") or [] if c["id"] not in WHOLE_CHOICES]
         boxes = {b["id"]: (b["id"] if b["id"] == "conversion" and piece.first else f"{b['id']}{piece.box_tag}")
                  for s in trace["steps"] if s["id"] != "results" for b in s["blocks"]}
         for step in trace["steps"]:

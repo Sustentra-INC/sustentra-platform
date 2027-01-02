@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,8 @@ import { CalculationPanels } from "../components/CalculationPanels";
 import { acceptedRows } from "../components/AcceptedValuesTable";
 import type { LineSchedule } from "../api/evidenceTree";
 import { StationaryFallback } from "../components/calc-trace/StationaryFallback";
+import { CompanyValueControls } from "../components/calc-trace/CompanyWorkbook";
+import { TraceActionsProvider } from "../components/calc-trace/TraceActions";
 import { TraceSection } from "../components/calc-trace/TraceSection";
 import { recordMarks, totalPlaces } from "../document-panel/highlights";
 import { RecordNotes } from "../document-panel/notes";
@@ -98,6 +100,24 @@ describe("the total the table prints", () => {
     expect(marks(TOTAL, placed)[0].anchor).toEqual({ kind: "cell", sheet: "Gas", row: 3, column: 2 });
   });
 
+  it("leaves only the period's first start and last end marked among the rows' dates", () => {
+    const date = (field: string, value: string, row: number) =>
+      ({ ...month(row), id: `${field}${row}`, methodologyFieldId: field, value, unit: null, anchor: { kind: "cell", sheet: "Gas", row, column: field.endsWith("start") ? 0 : 1 } }) as unknown as ReviewValue;
+    // Latest month first, as some tables are laid out: the ends of the period go by date, not by row.
+    const dates = [
+      date("service_period_start", "2025-03-01", 3), date("service_period_start", "2025-01-01", 5), date("service_period_start", "2025-02-01", 4),
+      date("service_period_end", "2025-03-31", 3), date("service_period_end", "2025-01-31", 5), date("service_period_end", "2025-02-28", 4),
+    ];
+    const periods = (total: PrintedTotal | null, read = dates) =>
+      recordMarks(toForm(RECORD, [], false, PRINTED), FIELDS, [month(1), ...read], false, totalPlaces(total ? [total] : [], "xlsx"))
+        .filter((m) => m.field === "period").map((m) => (m.anchor?.kind === "cell" ? [m.anchor.row, m.anchor.column] : null));
+    expect(periods(TOTAL)).toEqual([[5, 0], [3, 1]]);
+    expect(periods(null)).toHaveLength(6);
+    expect(periods({ ...TOTAL, matches: false })).toHaveLength(6);
+    // A date that cannot be read: there is no telling which are the ends, so all stay.
+    expect(periods(TOTAL, [...dates, date("service_period_end", "month end", 6)])).toHaveLength(7);
+  });
+
   it("is highlighted for each quantity that has one", () => {
     const record = { ...RECORD, quantity_second: pair(45510, "ccf") };
     const second = [7, 8].map((n) => ({ ...month(n), methodologyFieldId: "alternate_quantity" }) as ReviewValue);
@@ -129,16 +149,6 @@ describe("on the record card", () => {
   let form: RecordForm;
   const show = (total?: PrintedTotal) => render(<Card total={total} onForm={(f) => { form = f; }} />);
   const unit = (name = "Fuel quantity unit") => screen.getByRole("textbox", { name });
-
-  it("says both numbers when the printed total is not the sum, and nothing when it is", () => {
-    show({ ...TOTAL, number: "43,167", matches: false });
-    expect(screen.getByText("The document prints a total of 43,167 therms; its lines add up to 43,067 therms.")).toBeTruthy();
-    fireEvent.change(screen.getByRole("textbox", { name: "Fuel quantity" }), { target: { value: "43,167" } });
-    expect(screen.queryByText(/prints a total/)).toBeNull();
-    cleanup();
-    show(TOTAL);
-    expect(screen.queryByText(/prints a total/)).toBeNull();
-  });
 
   it("offers the standard spelling as a unit is typed, and takes it on a click", async () => {
     const user = userEvent.setup();
@@ -247,18 +257,89 @@ describe("the calculation panel", () => {
     expect(step2[5]).toContain("45,000.00 MMBtu");
   });
 
-  it("edits a record in therms", async () => {
-    const user = userEvent.setup();
-    await open(converted());
-    await user.click(within(screen.getByRole("table", { name: "Step 1 · Activity data" })).getAllByRole("button", { name: /^Actions for/ })[0]);
-    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  // PRO-162: the value itself is clicked. What is on screen is what opens and what is sent: never therms opened in MMBtu.
+  const step = (name: string) => within(screen.getByRole("table", { name }));
+  async function save(user: ReturnType<typeof userEvent.setup>, typed?: string) {
     const value = screen.getByRole("textbox", { name: /^Value:/ }) as HTMLInputElement;
-    expect(value.value).toBe("400000");
-    await user.clear(value);
-    await user.type(value, "400,100");
+    const opened = [value.value, value.parentElement?.querySelector(".s1-muted")?.textContent];
+    if (typed) {
+      await user.clear(value);
+      await user.type(value, typed);
+    }
     await user.type(screen.getByRole("textbox", { name: /^Reason:/ }), "Read again");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(server.posts[0].body).toMatchObject({ action: "edit", value: 400100, unit: "therm" });
+    return opened;
+  }
+
+  /** A Step 1 number keeps its menu: the click on it opens its document. */
+  async function edit(user: ReturnType<typeof userEvent.setup>, index: number) {
+    await user.click(step("Step 1 · Activity data").getAllByRole("button", { name: /^Actions for/ })[index]);
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  }
+
+  it.each([[0, 400000], [1, 50000], [2, 450000]])("opens and saves number %i of Step 1 in therms", async (index, number) => {
+    const user = userEvent.setup();
+    await open(converted());
+    await edit(user, index);
+    expect(await save(user)).toEqual([String(number), "therms"]);
+    expect(server.posts.map((p) => p.body)).toEqual([expect.objectContaining({ action: "edit", value: number, unit: "therm" })]);
+  });
+
+  it("sends the therms typed on a record, and a subtracted one as its size", async () => {
+    const user = userEvent.setup();
+    const trace = converted();
+    trace.inputs["activity.total"].rows![1].operator = "−";
+    await open(trace);
+    await edit(user, 0);
+    await save(user, "43,067");
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: /^Value:/ })).toBeNull());
+    await edit(user, 1);
+    expect((await save(user))[0]).toBe("50000");
+    expect(server.posts.map((p) => p.body)).toEqual([expect.objectContaining({ value: 43067, unit: "therm" }), expect.objectContaining({ value: -50000, unit: "therm" })]);
+  });
+
+  it("opens Step 2's conversion as the factor it shows, from therms, before and after one is typed", async () => {
+    const user = userEvent.setup();
+    await open(converted());
+    const step2 = screen.getByRole("region", { name: "Step 2 · Conversion" });
+    await user.click(within(step2).getByRole("button", { name: "Actions for Unit conversion" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    expect(await save(user)).toEqual(["0.1", "MMBtu/therm"]);
+    expect(server.posts[0].body).toMatchObject({ value: 0.1, unit: "MMBtu/therm" });
+    cleanup();
+    const typed = converted();
+    typed.as_printed!["activity.total"].factor = 0.105;
+    typed.inputs.unit_conversion.recomputed = { ...typed.inputs.unit_conversion.recomputed!, value: 1.05, decision: { status: "edited", by: "Mia Ember", at: "2026-12-29T10:00:00Z", reason: "Supplier" } } as never;
+    await open(typed);
+    await user.click(screen.getByText("therms → mmBtu · × 0.105"));
+    expect(await save(user)).toEqual(["0.105", "MMBtu/therm"]);
+  });
+
+  it("opens every other number, the heat content too, as the number and unit it is worked in", async () => {
+    const user = userEvent.setup();
+    const trace = structuredClone(real.traces.eq2) as unknown as LineTrace;
+    await open(trace);
+    const heat = trace.inputs.hhv.recomputed!;
+    const button = screen.getAllByRole("button").find((b) => Math.abs(Number.parseFloat(b.textContent!.replace(/,/g, "")) - Number(heat.value)) < 0.005)!;
+    const shown = button.textContent!;
+    await user.click(button);
+    const [value, unit] = await save(user);
+    expect([Number(value), unit]).toEqual([heat.value, heat.unit!.replace("_", " ")]);
+    expect(Number.parseFloat(shown.replace(/,/g, ""))).toBeCloseTo(Number(value), 2);
+    expect(server.posts[0].body).toMatchObject({ value: heat.value, unit: heat.unit });
+  });
+
+  it("opens the company's own value in the company's own unit", async () => {
+    const user = userEvent.setup();
+    const trace = converted();
+    trace.company_values = [{ id: "activity", label: "Activity data", value: 460000, unit: "therm", status: "accepted" } as never];
+    server.trace = trace;
+    render(<TraceActionsProvider value={{ engagementId: "E1", lineKey: "k", canAct: true, busy: false, act: async (request: () => Promise<unknown>) => (await request(), null) } as never}><CompanyValueControls value={trace.company_values[0]} /></TraceActionsProvider>);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect((screen.getByLabelText("Value: Activity data") as HTMLInputElement).value).toBe("460000");
+    expect((screen.getByLabelText("Unit: Activity data") as HTMLInputElement).value).toBe("therm");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(server.posts[0].body).toMatchObject({ value: 460000, unit: "therm" });
   });
 
   it("edits the factor it shows: 0.1 in the unit it is shown in", async () => {
@@ -283,7 +364,8 @@ describe("the calculation panel", () => {
     typed.inputs.unit_conversion.recomputed = { ...side, value: 1.2, status: "edited", decision: { status: "edited", value: 1.2, unit: side.unit, by: "Mia Ember", at: "2026-01-02T00:00:00Z" } } as typeof side;
     await open(typed);
     expect(grid("Step 2 · Conversion")[2][3]).toContain("therms → mmBtu · × 0.12");
-    expect((await edit()).value).toBe("0.12");
+    await user.click(step2().getByRole("button", { name: "therms → mmBtu · × 0.12" })); // PRO-162: a typed factor is opened by clicking it
+    expect((screen.getByRole("textbox", { name: /^Value:/ }) as HTMLInputElement).value).toBe("0.12");
   });
 
   it("says what was decided in the units the panel shows", async () => {

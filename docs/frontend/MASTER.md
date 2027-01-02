@@ -44,7 +44,7 @@ git-ignored) and its sources. Code references are to staging `fc5f4915`, except 
 
 | Screen (sidebar name, view) | Main files |
 |---|---|
-| Dashboard (`dashboard`) | `components/BackendDashboard.tsx`, `components/DashboardScreen.tsx`, `api/dashboard.ts` |
+| Dashboard (`dashboard`) | `components/BackendDashboard.tsx`, `components/DashboardScreen.tsx`, `utils/dashboardCounts.ts`, `api/dashboard.ts` |
 | Engagement setup (`setup`) | `components/SetupScreen.tsx`, `SetupVehicleGroups.tsx`, `TeamMemberPicker.tsx`, `DateRangePicker.tsx` |
 | Upload (dialog) | `components/UploadDialog.tsx`, `components/BatchProgress.tsx` |
 | Supporting documents (`evidence`) | `components/EvidenceWorkspace.tsx`, `components/EvidenceTree.tsx`, `adapters/evidenceAdapter.ts` |
@@ -68,7 +68,7 @@ git-ignored) and its sources. Code references are to staging `fc5f4915`, except 
 
 | Screen | What it does | Key features |
 |---|---|---|
-| Dashboard | Where the engagement stands, and what needs attention first | KEY_FEATURES, Dashboard |
+| Dashboard | The key figures of each step of the work | KEY_FEATURES, Dashboard |
 | Engagement setup | Reporting period, client, team, vehicle groups, in-scope data points | KEY_FEATURES, Engagement setup |
 | Upload | Adds documents; they are read automatically on staging | KEY_FEATURES, Supporting documents and Upload |
 | Supporting documents | The evidence tree by block, scope, category and line; the documents list; move, withdraw, set aside | KEY_FEATURES, Supporting documents and Upload |
@@ -127,7 +127,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 |---|---|---|---|---|
 | 3.1 | Sidebar "Switch engagement" does nothing. Sky hit it on 6 Dec; treat as High. | FRONTEND-ONLY | done (branch `feat/engagement-switcher`): on staging the button lists `GET /engagements` and opens the picked one in place, on its Dashboard. The demo is unchanged: the button still does nothing there. | Was `S1Chrome.tsx:296` on `fc5f4915`. Now `S1Chrome.tsx:371-396` (button and popover), `S1Chrome.tsx:254-311` (`EngagementSwitcherPopover`), `S1WorkpaperApp.tsx:2144-2166` (backend wiring). Test: `tests/engagementSwitcher.test.tsx` |
 | 3.2 | "Account menu" does nothing | FRONTEND-ONLY | done (branch `feat/haul-1`): the account card opens a menu (the shared popover) with "Sign out", the same sign-out as the top bar's. Whether it should also hold Admin, Add people or Organizations (the top bar's other links) needs a decision. The card shows on staging only (the demo has no signed-in user). | `components/S1Chrome.tsx:496-503` (button), `:523-539` (menu). Test: `tests/chromeUser.test.tsx` |
-| 3.3 | "Keep me signed in" is ticked and not connected. The report says remove it. | FRONTEND-ONLY | open | On the demo's sign-in only: `DemoSignIn.tsx:69-72`. Not on staging's sign-in pages. |
+| 3.3 | No "Keep me signed in" box: everyone stays signed in until 8 hours away (and at most 7 days from signing in). Replaces the 29 Dec build. | DONE | 31 Dec 2026 | `LoginFlow.tsx`, `sessions.py`. |
 
 **Section 4: usability problems seen on staging**
 
@@ -239,7 +239,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | 5 | 6 Dec 2026 | Build a version-control system: key features with tests, PR Added and Removed sections, a demo-only list, a removal log. | Vivian, report 8.3 |
 | 6 | 6 Dec 2026 | Do not build the read-only earlier notes list: the moved notes would show twice. | Report section 2, row 2 |
 | 7 | 6 Dec 2026 | The `drawnWhole` gate (`S1WorkpaperApp.tsx:2506-2507`) stays demo-only. | Report section 1 |
-| 8 | 6 Dec 2026 | Remove "Keep me signed in". Making it work needs a server session-length setting, which is not ticketed. | Report section 3 |
+| 8 | 31 Dec 2026 | Remove "Keep me signed in"; everyone stays signed in until 8 hours away. Replaces the 29 Dec decision to keep it. | Thanishque, 31 Dec 2026 |
 | 9 | 6 Dec 2026 | Word and email in their original layout (B-9) is parked: nothing to do for it now. Superseded 9 Dec: B-9 is live, built on `fe-backup/b-live-wiring` (decision 14). | Report section 4.1 |
 | 10 | 6 Dec 2026 | The engagement switcher is High, and the first fix after this PR. | Report sections 9 and START HERE |
 | 11 | 6 Dec 2026 | A provider admin is read-only across client organizations by design; the server keeps its 403 "Forbidden". | Report section 6 |
@@ -349,4 +349,4 @@ Source: Claire's Methodology sheet (8 Dec), `docs/api-contracts/methodology-revi
 
 ## AI-first wording (PR #611, 15 Dec 2026)
 
-Backend `AI_FIRST_TYPES` (off by default) makes Sustentra's AI the first reader of gas and electricity bills. When `ai_alternative.read_by` is `"rules"`, the value on the card is the AI's and the alternative is the existing reader's: the card note ("The existing reader read a different value here") and the Accept all line say so. The flags `ai_rules_contradict`, `ai_quote_not_found` and `ai_did_not_read` have plain words in `utils/valueWarnings.ts`. A document whose run warns `ai_first_held:` shows "Held for a person" with the reason in the Evidence tree (`heldReason`). No new component.
+Backend `AI_FIRST_TYPES` (off by default) makes Sustentra's AI the first reader of gas and electricity bills. When `ai_alternative.read_by` is `"rules"`, the value on the card is the AI's and the alternative is the existing reader's: the card shows that other value with its place on the page, and the Accept all line shows the value; neither names a reader (1 Jan 2027). The flags `ai_rules_contradict` and `ai_quote_not_found` have plain words in `utils/valueWarnings.ts`; `ai_did_not_read` holds the value back from Accept all and shows no words. A document whose run warns `ai_first_held:` shows "Held for a person" with the reason in the Evidence tree (`heldReason`). No new component.

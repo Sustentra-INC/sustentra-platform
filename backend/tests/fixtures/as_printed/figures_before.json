@@ -1248,7 +1248,7 @@
 ]
 },
 "CT-S2-ELEC/MWh/accepted": {
-"all": "12835cb0d9905a4a2d4f6e0921f0816cf36127ade8bba1ed659d1d542268729e",
+"all": "9d606c25e851dca5a4d7d98360a7cebd82c78c1dbaef156e73f67ad900801761",
 "lines": [
 [
 {
@@ -1264,7 +1264,7 @@
 ]
 },
 "CT-S2-ELEC/MWh/bulk": {
-"all": "ed535e89c776aabb7d4fa7fee91a89efc2289193ae24df00d647c46c0168722c",
+"all": "dee11f61586460932dc6c0e37e527788e595959b41d244fb10f286cad9e8ded2",
 "lines": [
 [
 {
@@ -1280,7 +1280,7 @@
 ]
 },
 "CT-S2-ELEC/MWh/edited": {
-"all": "42bcfbd838352c7cb7d94621fc13477cc28594b572d0a5b8793f6f8dc4e6e41c",
+"all": "ba0f472c54fe79f7610bf286a4eaebdb77df1e7b1edfc522c3419ca9bfb74312",
 "lines": [
 [
 {
@@ -1296,7 +1296,7 @@
 ]
 },
 "CT-S2-ELEC/MWh/one_by_one": {
-"all": "ed535e89c776aabb7d4fa7fee91a89efc2289193ae24df00d647c46c0168722c",
+"all": "dee11f61586460932dc6c0e37e527788e595959b41d244fb10f286cad9e8ded2",
 "lines": [
 [
 {
@@ -1312,7 +1312,7 @@
 ]
 },
 "CT-S2-ELEC/MWh/one_record": {
-"all": "a6b220e45916b224165fea9d8acc9bff4c87945878cfb6614ada7d569a9210c2",
+"all": "e4554a23eae5f79457de86ff9d70fdf46dd6cede85eafa2f17a23639dcbcce8a",
 "lines": [
 [
 {
@@ -1328,7 +1328,7 @@
 ]
 },
 "CT-S2-ELEC/MWh/read_again": {
-"all": "12835cb0d9905a4a2d4f6e0921f0816cf36127ade8bba1ed659d1d542268729e",
+"all": "9d606c25e851dca5a4d7d98360a7cebd82c78c1dbaef156e73f67ad900801761",
 "lines": [
 [
 {
@@ -1344,7 +1344,7 @@
 ]
 },
 "CT-S2-ELEC/kWh/accepted": {
-"all": "25a5bd7f84dc9baacd4684fd6786847a78de98d004e5421b3487581f2633d671",
+"all": "1a2bd095ea10baa55450478eed41ff13100112656317edbd3e38097d73dc62e2",
 "lines": [
 [
 {
@@ -1360,7 +1360,7 @@
 ]
 },
 "CT-S2-ELEC/kWh/bulk": {
-"all": "e5e852330c9b23bb40a55a7434750ba5c7ceb561e097c225cc14918416409e52",
+"all": "30ba0810fae2c700eb367af2807b0dbc56858c0536addcaee7eaa3c88dd546f3",
 "lines": [
 [
 {
@@ -1376,7 +1376,7 @@
 ]
 },
 "CT-S2-ELEC/kWh/edited": {
-"all": "8837b7f2b84720d1bcc6f4bc6458a174cd7b811b2659350708fa7e637f58370e",
+"all": "d4cb472caddb6284db2ae45e705585b28e70df65b3065dc5b6d425d934ba738a",
 "lines": [
 [
 {
@@ -1392,7 +1392,7 @@
 ]
 },
 "CT-S2-ELEC/kWh/one_by_one": {
-"all": "e5e852330c9b23bb40a55a7434750ba5c7ceb561e097c225cc14918416409e52",
+"all": "30ba0810fae2c700eb367af2807b0dbc56858c0536addcaee7eaa3c88dd546f3",
 "lines": [
 [
 {
@@ -1408,7 +1408,7 @@
 ]
 },
 "CT-S2-ELEC/kWh/one_record": {
-"all": "c54c4c7f261d2a9a5723b5b161ae0697a380abfd77b06e8a4f698ab5e3bca309",
+"all": "b896eaba45295ae4eb030779d009f806ebcad8810b4d25f3e81e3838a0713ce4",
 "lines": [
 [
 {
@@ -1424,7 +1424,7 @@
 ]
 },
 "CT-S2-ELEC/kWh/read_again": {
-"all": "25a5bd7f84dc9baacd4684fd6786847a78de98d004e5421b3487581f2633d671",
+"all": "1a2bd095ea10baa55450478eed41ff13100112656317edbd3e38097d73dc62e2",
 "lines": [
 [
 {

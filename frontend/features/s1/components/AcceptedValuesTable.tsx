@@ -1,7 +1,7 @@
 "use client";
 
 import { Clock, FileText } from "lucide-react";
-import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, useEffect } from "react";
 
 import type { AcceptedValuesRow, LineSchedule, ScheduleRow } from "../api/evidenceTree";
 import { formatStampTime, stampInitials } from "../document-panel/stamp";
@@ -10,6 +10,7 @@ import { useWindowedRows } from "../hooks/useWindowedRows";
 import type { ReviewValue } from "../types/review";
 import { resolveFieldKey } from "../utils/resolveFieldKey";
 import { DateMissingDot, RecordQualityFlags } from "./QualityChecksPanel";
+import { fullName } from "./Initials";
 
 /**
  * The accepted values of a calculation line: one row per accepted record, in the columns of Claire's "Data Point Review"
@@ -151,7 +152,16 @@ function periodText(d: ScheduleRow["date"]): string {
   return d.start && d.end && d.end !== d.start ? `${day(d.start)} – ${day(d.end)}` : day(from);
 }
 
-export function AcceptedValuesTable({ rows, onOpenDocument }: { rows: AcceptedRow[]; onOpenDocument: (documentId: string, valueId?: string) => void }) {
+export function AcceptedValuesTable({ rows, onOpenDocument, onDocumentOrder }: {
+  rows: AcceptedRow[];
+  onOpenDocument: (documentId: string, valueId?: string) => void;
+  /** PRO-181: told of the documents in the order of the rows. */
+  onDocumentOrder?: (documents: { documentId: string }[]) => void;
+}) {
+  const order = JSON.stringify([...new Set(rows.map((r) => r.documentId))]);
+  useEffect(() => {
+    onDocumentOrder?.((JSON.parse(order) as string[]).map((documentId) => ({ documentId })));
+  }, [order, onDocumentOrder]);
   const others = rows.some((r) => r.others.length);
   const description = rows.some((r) => r.description);
   const values = (r: AcceptedRow, column: string, list: AcceptedValue[]) =>
@@ -226,7 +236,8 @@ function ValueLink({ row, column, value, onOpenDocument }: { row: AcceptedRow; c
 function AcceptedBy({ name, initials, at }: { name: string; initials?: string; at: string | null }) {
   const [place, setPlace] = useState<{ right: number; top: number } | null>(null);
   const time = at ? formatStampTime(at) : "";
-  const text = `Accepted by ${initials || stampInitials(name)}${time ? ` · ${time}` : ""}`;
+  // This text is itself the hover, so it names the person in full where the name is known.
+  const text = `Accepted by ${fullName(name) ?? (initials || stampInitials(name))}${time ? ` · ${time}` : ""}`;
   const show = (el: HTMLElement) => {
     const box = el.getBoundingClientRect();
     setPlace({ right: document.documentElement.clientWidth - box.right, top: box.bottom });

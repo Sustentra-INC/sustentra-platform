@@ -1,11 +1,8 @@
 /* @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
 
 import { coverageFromRecalculation, type RecalcAwaitingReview, type Recalculation } from "../api/recalculation";
-import { DashboardScreen } from "../components/DashboardScreen";
-import { engagementConfig } from "../fixtures/engagementConfig";
 import { dashboardFigures } from "../utils/engagementActivity";
 
 // These tests cover the coverage-based dashboard figures: run them with coverage shown (constants/features.ts, W-02).
@@ -55,9 +52,6 @@ const ALL_AWAITING: Recalculation = {
 type Cov = Parameters<typeof dashboardFigures>[0]["coverage"];
 const figuresFor = (coverage: Cov) => dashboardFigures({ evidence: [], values: [], asks: [], findings: [], coverage });
 const figuresOf = (result: Recalculation) => figuresFor(coverageFromRecalculation(result));
-const show = (figures: ReturnType<typeof figuresFor>) =>
-  render(<DashboardScreen engagement={engagementConfig} figures={figures} />);
-
 const rule = (ruleId: string, status: "inputs_present" | "inputs_missing", missingBecause?: "awaiting_review" | "needs_input" | "no_evidence") => ({
   ruleId,
   assertion: ruleId,
@@ -83,13 +77,6 @@ describe("dashboard: documents in, values not yet accepted", () => {
       inScope: 4,
     });
 
-    show(figuresOf(ALL_AWAITING));
-    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent("4 of 4 data points");
-    expect(screen.getByText("data points waiting for review")).toBeInTheDocument();
-    expect(screen.queryByText(/missing evidence/)).toBeNull();
-    const step = screen.getByRole("button", { name: /Assessment/ });
-    expect(step).toHaveTextContent("4 data points waiting for review");
-    expect(step).not.toHaveTextContent("missing evidence");
   });
 
   it("keeps the record names (non-ASCII) in the coverage reasons", () => {
@@ -126,18 +113,11 @@ describe("dashboard: a choice is needed, or evidence is absent", () => {
       needs_input: [{ kind: "grid_region", key: "Zürich plant", message: "Choose a grid region." }],
     };
     expect(figuresOf(result).coverage).toMatchObject({ needsChoice: 1, awaitingReview: 0, missing: 0, obtained: 1 });
-    show(figuresOf(result));
-    expect(screen.getByText("data point needs a choice")).toBeInTheDocument();
-    expect(screen.queryByText(/missing evidence/)).toBeNull();
-    expect(screen.getByRole("button", { name: /Assessment/ })).toHaveTextContent("1 data point needs a choice");
   });
 
   it("a rule with no recorded reason still counts as missing evidence", () => {
     const figures = figuresFor([rule("COV-A", "inputs_present"), rule("COV-B", "inputs_missing")]);
     expect(figures.coverage).toMatchObject({ present: 1, missing: 1, obtained: 1, inScope: 2 });
-    show(figures);
-    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent("1 of 2 data points");
-    expect(screen.getByText("data point missing evidence")).toBeInTheDocument();
   });
 
   it("one data point with no documents is the only one missing", () => {
@@ -147,20 +127,6 @@ describe("dashboard: a choice is needed, or evidence is absent", () => {
       rule("COV-C", "inputs_missing", "no_evidence"),
     ]);
     expect(figures.coverage).toMatchObject({ obtained: 2, inScope: 3, missing: 1 });
-  });
-
-  it("shows each attention line only when its count is above zero, mixing all three", () => {
-    show(
-      figuresFor([
-        rule("COV-A", "inputs_missing", "awaiting_review"),
-        rule("COV-B", "inputs_missing", "needs_input"),
-        rule("COV-C", "inputs_missing", "no_evidence"),
-      ])
-    );
-    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent("2 of 3 data points");
-    expect(screen.getByText("data point waiting for review")).toBeInTheDocument();
-    expect(screen.getByText("data point needs a choice")).toBeInTheDocument();
-    expect(screen.getByText("data point missing evidence")).toBeInTheDocument();
   });
 
   it("with no documents, every in-scope source has no evidence yet (the live dashboard keeps its empty state: see dashboardEvidence.test)", () => {

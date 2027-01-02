@@ -55,7 +55,7 @@ describe("assistant tools: read-only lookups over what the user sees", () => {
     const out = JSON.parse(runAssistantTool("get_values", { document_id: "doc:DOC-PARTIAL" }, DATA));
     // The September gas bill: its usage read, its service period end date not found.
     expect(out.values).toContainEqual(
-      expect.objectContaining({ ref: expect.stringMatching(/^val:/), value: "not found on the document", review_state: "to_review" })
+      expect.objectContaining({ ref: expect.stringMatching(/^val:/), value: "not found", review_state: "to_review" })
     );
     for (const value of out.values) expect(value.document).toMatchObject({ ref: "doc:DOC-PARTIAL", file: "kent_gas_sep_2025.pdf" });
   });

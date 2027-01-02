@@ -2,7 +2,6 @@
 
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
-import { EXACT_COPY } from "../constants/copy";
 import type { StateDimension } from "../types";
 import { CountBadge } from "./CountBadge";
 import { IconChevronLeft } from "./icons";
@@ -64,7 +63,6 @@ export function GlossaryPage({ onBack }: { onBack: () => void }) {
           <div className="s1-ws-header__id">
             <h1>Glossary</h1>
           </div>
-          <p className="s1-glossary__intro">{EXACT_COPY.glossaryIntro}</p>
         </div>
         <div role="tablist" aria-label="Glossary section" className="s1-ws-factabs s1-ws-factabs--page s1-glossary__tabs">
           {TABS.map((t) => {

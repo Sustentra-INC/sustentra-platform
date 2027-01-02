@@ -1455,7 +1455,8 @@ def test_an_accept_of_one_record_after_a_refused_one_keeps_what_the_first_accept
     assert review(engagement_id, first, 155, "MMBtu").status_code == 200
     assert out_of_date(engagement_id) == ["quantity.number"]
     accept(engagement_id)  # replaces the first Accept, and takes the facility back again itself
-    assert not other_counts("facility_name") and co2(store, engagement_id) == total_co2(155)
+    # the line the reviewer removed places the bill no longer, and nothing else on the record names a facility
+    assert not other_counts("facility_name") and co2(store, engagement_id) == pytest.approx(0)
     undo(engagement_id)
     assert other_counts("facility_name") and record_of(engagement_id)["can_undo_accept"] is False
     # the reviewer's own 155 is the only quantity left standing
@@ -1879,15 +1880,16 @@ def test_a_re_read_that_lands_while_an_edit_is_being_saved_is_not_saved_over(
     engagement_id = two_meters(store)
     accept(engagement_id)
     shown = record_of(engagement_id)["record"]
-    real = record_api._take_back
+    real = record_api._take_back_edited  # the write an edit of an accepted record makes
 
-    def and_read_again(*args: Any) -> None:
-        real(*args)
+    def and_read_again(*args: Any) -> Any:
+        after = real(*args)
         reread(store, [meter(100.1, "GM-1"), meter(50.2, "GM-2", "2025-01-15", "2025-02-14"), meter(7, "GM-3")])
+        return after
 
-    monkeypatch.setattr(record_api, "_take_back", and_read_again)
+    monkeypatch.setattr(record_api, "_take_back_edited", and_read_again)
     assert put(engagement_id, {**shown, "description": "checked"}).status_code == 200
-    monkeypatch.setattr(record_api, "_take_back", real)
+    monkeypatch.setattr(record_api, "_take_back_edited", real)
     assert "quantity.number" in out_of_date(engagement_id)
     accept(engagement_id)
     assert co2(store, engagement_id) == total_co2(157.3)
@@ -2184,3 +2186,54 @@ def test_pro_76_the_stamp_carries_the_initials_setup_gives_the_signer(store: Fak
     add_document(store, engagement_id)
     signed = accept(engagement_id)["accepted"]
     assert signed["initials"] == "ZQ" and record_of(engagement_id)["accepted"] == signed
+
+
+# PRO-176: one printed date is a Date; Accept keeps it on both ends of the period the calculation reads
+def add_ticket(store: FakeStore, engagement_id: str) -> None:
+    add_document(store, engagement_id)
+    for one in store.results[DOC][-1]["items"]:
+        if str(one["field_name"]).startswith("service_period"):
+            one["raw_value"] = one["normalized_value"] = "2025-01-15"
+            one["source_reference"] = {"document_id": DOC, "page_number": 1,
+                                       "bounding_box": {"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.02}}
+
+
+def test_a_one_date_record_accepts_as_a_date_on_both_ends(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_ticket(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    assert (record["date_kind"], record["date"]) == ("date", "2025-01-15")
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    kept = {d["field_name"]: d["reviewed_value"] for d in decisions() if d["field_name"].startswith("service_period")}
+    assert kept == {"service_period_start": "2025-01-15", "service_period_end": "2025-01-15"}
+    assert record_of(engagement_id)["accepted"]
+
+
+def test_a_one_day_period_saved_before_stays_accepted(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_ticket(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    before = {**record, "date_kind": "period", "period_start": "2025-01-15", "period_end": "2025-01-15", "date": None,
+              "date_location": None}
+    assert put(engagement_id, before).status_code == 200
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code == 200
+    shown = record_of(engagement_id)
+    assert shown["accepted"] and shown["record"]["date_kind"] == "period"
+    assert shown["record"]["period_start"] == shown["record"]["period_end"] == "2025-01-15"
+
+
+@pytest.mark.parametrize("edit", ["edited", "rejected"])
+def test_a_colleagues_end_date_is_never_lost_under_a_saved_one_date_record(store: FakeStore, edit: str) -> None:
+    engagement_id = make_engagement()
+    add_ticket(store, engagement_id)
+    put(engagement_id, {**record_of(engagement_id)["record"], "description": "x"})
+    if edit == "edited":
+        decided(store, engagement_id, "service_period_end", "2025-03-31")
+    else:
+        item = next(i for i in store.results[DOC][-1]["items"] if i["field_name"] == "service_period_end")
+        with scoped(S1Scope.tenant(ORG_A)):
+            reviews_api.current_service().submit_decision(candidate_of(item), "rejected", "other@acme.test",
+                                                          org_id=str(ORG_A))
+    assert call("POST", url(engagement_id, "/accept"), "a_member").status_code != 200
+    shown = record_of(engagement_id)["record"]
+    assert (shown["date_kind"], shown["period_end"]) == ("period", "2025-03-31" if edit == "edited" else None)

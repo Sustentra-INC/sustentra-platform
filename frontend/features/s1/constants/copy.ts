@@ -17,8 +17,6 @@ export const HALT_REASONS = {
 export const AI_TYPE = {
   suggested: "Type suggested by Sustentra's AI, please confirm",
   toCheck: "Type to check",
-  disagreesOn: (rulesType: string, claudeType: string) =>
-    `The rules chose ${rulesType}, but Sustentra's AI read the document as ${claudeType}. The type was not changed.`,
   otherTypes: (names: string[]) => `Parts of this document read as ${names.join(", ")}: it may hold several documents.`,
 } as const;
 
@@ -36,15 +34,10 @@ export const AI_FACILITY = {
 
 /** Claude's reading of a value (backend services/ai_extraction.py). */
 export const AI_VALUE = {
-  suggested: "Suggested by Sustentra's AI",
-  suggestedHelp: "Sustentra's AI read this where the rules found nothing. Check it against the page, then accept or correct it.",
   conflict: "Sustentra's AI read two different values here",
   conflictHelp: "Sustentra's AI read another value for this field elsewhere in the document. Check the page.",
   disagrees: "Sustentra's AI read a different value here",
   disagreesHelp: "The rules read the value above and kept it. Sustentra's AI read another: check the page.",
-  /** AI-first mode (ai_alternative.read_by "rules"): the value above is Sustentra's AI's, the other the existing reader's. */
-  rulesDisagree: "The existing reader read a different value here",
-  rulesDisagreeHelp: "Sustentra's AI read the value above. The existing reader read another: check the page.",
   readBy: "Read by Sustentra's AI",
 } as const;
 
@@ -66,7 +59,7 @@ export const ACCEPT_ALL = {
     ai_reading: "suggested by Sustentra's AI",
     ai_disagrees: "where the two readers read different values",
     date_missing: "on a bill with no accepted service dates",
-    empty: "not found on the document",
+    empty: "not found",
     invalid: "that can't be read as a value",
     category_locked: "in a locked category",
     partly_read: "from a read that stopped partway",
@@ -75,8 +68,8 @@ export const ACCEPT_ALL = {
   } as Record<string, string>,
   /** A held value Sustentra's AI read differently: what it read, or null when the server sent none. */
   aiDisagrees: (read: string | null) => `Sustentra's AI read ${read ?? "a different value"} here: check it`,
-  /** AI-first mode: the held value is Sustentra's AI's, and the existing reader read another. */
-  rulesDisagree: (read: string | null) => `The existing reader read ${read ?? "a different value"} here: check it`,
+  /** AI-first mode: the held value is Sustentra's AI's and the rules read another. No reader is named. */
+  rulesDisagree: (read: string | null) => `${read ?? "a different value"} here: check it`,
   left: (parts: string[]) => `Left for you: ${parts.join(", ")}.`,
   processing: "Still being read. Accept all is available when the read finishes.",
   document_set_aside: "This document is in Excluded documents, so its values can't be accepted.",
@@ -122,7 +115,5 @@ export const EXACT_COPY = {
     "No extracted span for any field on this document · extraction was blocked, so nothing was read. Values keyed here are marked human-keyed permanently.",
   manualEntryInput:
     "Keying the value is the review · you are the source, so there is nothing for a machine reading to be checked against. The field goes straight to reviewed and is marked human-keyed permanently.",
-  glossaryIntro:
-    "The words are the contract. These terms are not interchangeable, and this is the only place they are defined · no search, no articles, no categories, because a stale explanation is worse than none.",
   manualEntryNoFieldList: "No field list is defined for this document type yet.",
 } as const;

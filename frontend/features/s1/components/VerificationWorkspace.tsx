@@ -39,6 +39,7 @@ import type {
   ResultLine,
   ResultState,
   SourceRef,
+  TraceSource,
 } from "../types/verificationResults";
 import {
   buildResultBoxes,
@@ -61,8 +62,10 @@ import {
 import type { VerificationStore } from "../verification/verificationStore";
 import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
+import { rowClick } from "../utils/rowClick";
 import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
+import { SourceBoxContext } from "./calc-trace/panelEditing";
 
 /**
  * Verification results. The four boxes (Reported vs recomputed) fill the page and fold
@@ -111,6 +114,7 @@ export function VerificationWorkspace({
   detailHead,
   opens,
   focus,
+  focusBox,
   readOnly = false,
   rowExtras,
 }: {
@@ -122,6 +126,8 @@ export function VerificationWorkspace({
   opens?: ReadonlySet<string>;
   /** Live results: the row a link opens (`key` is what the link points at, so another link opens again). */
   focus?: { row: string; key: string };
+  /** The box a Dashboard link points at: unfolded and in view when the page opens. */
+  focusBox?: ResultBoxKey;
   /** A compact line under a row's name (an input or open flag that row needs). */
   rowExtras?: Record<string, RowExtra>;
   /** Live results: what a line's drawer shows in place of its facility table; null keeps the table. */
@@ -148,7 +154,7 @@ export function VerificationWorkspace({
   const panelRef = useRef<HTMLElement | null>(null);
   const [openBoxes, setOpenBoxes] = useState<Set<ResultBoxKey>>(() => {
     const linked = lines.find((l) => l.id === focus?.row)?.box;
-    return new Set<ResultBoxKey>(linked ? ["scope1", linked] : ["scope1"]);
+    return new Set<ResultBoxKey>(["scope1", ...(linked ? [linked] : []), ...(focusBox ? [focusBox] : [])]);
   });
   const isExamined = (lineId: string, facilityId: string) =>
     examinedOn(store.examinations[examinationKey(lineId, facilityId)]);
@@ -180,6 +186,9 @@ export function VerificationWorkspace({
     if (focus) select(focus.row);
   }
   const boxesRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (focusBox) boxesRef.current?.querySelector(`.s1-vw-tone--${focusBox}`)?.scrollIntoView?.({ block: "start" });
+  }, [focusBox]);
   const close = useCallback(() => {
     // The keyboard goes back to the row the panel was opened from, unless it is already somewhere else on the page.
     const at = document.activeElement;
@@ -207,10 +216,22 @@ export function VerificationWorkspace({
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, close]);
 
-  // On narrow screens Source stacks under Calculation: bring an opened document into view.
+  // A value of a line's working fills the Source box; one opened to be edited leaves the panel as it is.
+  const { setMaximized } = panelSize;
   const sourcePane = useRef<HTMLElement | null>(null);
+  const showSource = useCallback(
+    (next: TraceSource | null) => {
+      if (next && !next.quiet) setMaximized(false);
+      setSource(next);
+      const box = sourcePane.current?.getBoundingClientRect();
+      return Boolean(box && box.height > 0 && box.top >= 0 && box.top + SOURCE_READ_HEIGHT <= window.innerHeight);
+    },
+    [setMaximized]
+  );
+
+  // On narrow screens Source stacks under Calculation: bring an opened document into view.
   useEffect(() => {
-    if (source) sourcePane.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    if (source && !(source.kind === "trace" && source.quiet)) sourcePane.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [source]);
 
   return (
@@ -250,6 +271,7 @@ export function VerificationWorkspace({
           <div className="s1-vw-panel__scroll">
           <div className="s1-vw-panel__grid">
             <section className="s1-vw-pane" aria-label="Calculation">
+              <SourceBoxContext.Provider value={showSource}>
               <CalculationPane
                 key={selected.id}
                 line={selected}
@@ -270,6 +292,7 @@ export function VerificationWorkspace({
                 head={detailHead?.(selected) ?? null}
                 readOnly={readOnly}
               />
+              </SourceBoxContext.Provider>
             </section>
             <section ref={sourcePane} className="s1-vw-pane s1-vw-pane--source" aria-label="Source">
               <h2 className="s1-vw-pane__title">Source</h2>
@@ -820,7 +843,7 @@ function ReportedRow({
     );
   return (
     <>
-    <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
+    <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={rowClick(select)}>
       {scope1 ? (
         <>
           <td className="s1-vw-category">
@@ -907,7 +930,7 @@ function UnreportedRow({
   if (row.state) {
     return (
       <>
-        <tr className={`s1-vw-row is-unreported is-stated${select ? " is-openable" : ""}${selected ? " is-selected" : ""}`} onClick={select}>
+        <tr className={`s1-vw-row is-unreported is-stated${select ? " is-openable" : ""}${selected ? " is-selected" : ""}`} onClick={select ? rowClick(select) : undefined}>
           <td className={scope1 ? "s1-vw-category" : undefined}>{name}</td>
           <td colSpan={scope1 ? 8 : 7}>
             <span className="s1-vw-named">
@@ -1196,7 +1219,7 @@ function CalculationPane({
                 <Fragment key={facility.facilityId}>
                   <tr
                     className={`s1-vw-row${differs(diff) ? " is-different" : ""}${open ? " is-open" : ""}`}
-                    onClick={() => setOpenId(open ? null : facility.facilityId)}
+                    onClick={rowClick(() => setOpenId(open ? null : facility.facilityId))}
                   >
                     <td>{facility.activity ?? line.activity}</td>
                     <td>
@@ -1263,7 +1286,11 @@ function CalculationPane({
   );
 }
 
+/** What a value's source takes of the box, in px (its title, kind, file and words): less than this on screen can't be read. */
+const SOURCE_READ_HEIGHT = 240;
+
 const SOURCE_ICON: Record<SourceRef["kind"], LucideIcon> = {
+  trace: FileText,
   workbook: FileSpreadsheet,
   records: Files,
   document: FileText,
@@ -1489,7 +1516,6 @@ export function RecordExamination({
           Save
         </button>
       </div>
-      <p className="s1-muted s1-vw-help">Saves examiner, date and time to the facility row. The Examined count on the left updates.</p>
     </div>
   );
 }

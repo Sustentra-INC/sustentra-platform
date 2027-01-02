@@ -24,9 +24,11 @@ Rules:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Hashable
 from typing import Any
@@ -42,6 +44,7 @@ class EvidenceCache:
         self._bytes = 0
         self._entries: OrderedDict[Hashable, tuple[str, Any, int]] = OrderedDict()
         self._lock = threading.Lock()
+        self._turns: weakref.WeakValueDictionary[Hashable, asyncio.Lock] = weakref.WeakValueDictionary()
         self.hits = 0
         self.misses = 0
 
@@ -76,6 +79,13 @@ class EvidenceCache:
             while len(self._entries) > self._max or self._bytes > self._max_bytes:
                 _, (_, _, dropped) = self._entries.popitem(last=False)
                 self._bytes -= dropped
+
+    def turn(self, key: Hashable) -> asyncio.Lock:
+        """The lock on working out ``key``'s value: two requests for it at once do the work once. Hold it over reads
+        only (a holder that waited for a database row lock could wait for its own waiter). One per event loop."""
+
+        with self._lock:
+            return self._turns.setdefault((id(asyncio.get_running_loop()), key), asyncio.Lock())
 
     def clear(self) -> None:
         with self._lock:
@@ -119,13 +129,17 @@ def digest(value: Any) -> str:
 # running Methodology read (``claim``) is not a change to what they say, so it is left out of the digest. Requests
 # (kind ``ask``) are left out too: nothing the tree, a schedule or the recalculation is built from reads them, so
 # raising, sending, resolving or moving a request leaves the cached Evidence data valid.
+# The company column's rows (``calc_line`` with ``target: "company"``) are in it like any other: an accepted heat content
+# moves the line (``company_column.method``), and accepted figures are the line's company side. So are, where an engagement
+# has such rows, the signatures on its calculation lines: a signature holds a line on the method it was signed with.
 _ITEMS_STAMP = text(
     "SELECT count(*) AS n, coalesce(max(updated_at)::text, '') AS top, "
     "md5(coalesce(string_agg(kind || ':' || item_key || ':' || md5((payload - 'claim')::text), '|' "
-    "ORDER BY kind, item_key), '')) AS digest FROM workpaper_items "
-    "WHERE engagement_id = :engagement_id AND kind <> 'ask' "
-    # BE-11c: the company column's rows never feed the Evidence data or the recalculation
-    "AND NOT (kind = 'calc_line' AND coalesce(payload ->> 'target', '') = 'company')"
+    "ORDER BY kind, item_key), '')) || CASE WHEN bool_or(kind = 'calc_line' AND payload ->> 'target' = 'company') "
+    # add-only, so the last number says it all
+    "THEN (SELECT ':' || coalesce(max(seq_no), 0) FROM engagement_signoffs "
+    "WHERE engagement_id = :engagement_id AND target_type = 'calc_line') ELSE '' END AS digest FROM workpaper_items "
+    "WHERE engagement_id = :engagement_id AND kind <> 'ask'"
 )
 # Settings the Evidence data does not read: the Requests tree's categories (``request_tree_service.SETTINGS_KEY``).
 _UNREAD_SETTINGS = ("requestCategories",)

@@ -69,17 +69,24 @@ DOCUMENT_MISSING_MESSAGE = "This document no longer exists. Upload it again."
 STILL_READING_MESSAGE = "This document is still being read. Choose its type again once reading finishes."
 
 
-def stored_file(storage: Any, document: dict[str, Any], org_id: str) -> Any:
-    """The document's stored file when it exists and the organization owns it, else ``None``."""
+def find_stored_file(storage: Any, document: dict[str, Any], org_id: str) -> Any:
+    """The document's stored file, or why there is none: ``file_not_owned``, ``file_not_resolved`` or ``file_missing``."""
 
     storage_uri = str(document.get("storage_uri") or "")
     if not storage.is_owned_by(storage_uri, org_id):
-        return None
+        return "file_not_owned"
     try:
         path = storage.resolve_storage_uri(storage_uri)
     except ValueError:
-        return None
-    return path if path.is_file() else None
+        return "file_not_resolved"
+    return path if path.is_file() else "file_missing"
+
+
+def stored_file(storage: Any, document: dict[str, Any], org_id: str) -> Any:
+    """The document's stored file when it exists and the organization owns it, else ``None``."""
+
+    path = find_stored_file(storage, document, org_id)
+    return None if isinstance(path, str) else path
 
 
 def inline_worker_id() -> str:

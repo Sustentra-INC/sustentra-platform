@@ -333,16 +333,6 @@ export function LoginFlow({
             </button>
           </div>
         </div>
-        {/* FLAG: Keep me signed in is visual-only, checked by default — not wired */}
-        <label className={styles.keepSignedIn}>
-          <input
-            type="checkbox"
-            className="s1-checkbox"
-            defaultChecked
-            aria-label="Keep me signed in"
-          />
-          Keep me signed in
-        </label>
         <button
           type="submit"
           className={`s1-button s1-button--pri s1-button--lg ${styles.submitBtn}`}

@@ -21,6 +21,11 @@ under the engagement lock in the same transaction. ``stale`` is "a part the targ
 reason names the parts. The methodology page depends on the methodology decisions only; the verification page,
 its blocks and the calculation lines depend on the value review decisions, calc-line decisions, methodology
 decisions (the GWP choice lives there), ``settings.recalculation`` and the document items (placements, set-aside).
+A calculation line also keeps the total it was signed on (open flag 356): a deploy can move a figure with no input
+changing, and the signature then reads changed as well. One signed before totals were kept is read by its parts only.
+Where that total cannot be checked now (the recalculation fails, or shows no figures at all) the signature reads
+changed: it is never called current unchecked. A line cannot be signed while the recalculation fails; cancelling
+does not run it.
 An ``evidence_line`` depends on its own line's values only (which values its documents give it, and what was decided
 on each), and is signed only once the line has values and none are left to review.
 Comments and request items do not count. Blocks and lines are engagement-wide: which inputs feed one block or
@@ -33,9 +38,11 @@ role, never the note.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -48,6 +55,13 @@ from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.methodology_review import META_KEY
 from backend.app.services.request_service import actor_of
+
+logger = logging.getLogger(__name__)
+
+# a signed calculation line's total, kept in its basis (open flag 356)
+FIGURE = "figure"
+# a signed figure has moved when the screen shows another one (``_as_shown``) or it moved by this many tonnes
+FIGURE_STEP_T = 0.01
 
 EVIDENCE_LINE = "evidence_line"
 SUMMARY_DOCUMENT = "summary_document"
@@ -167,7 +181,19 @@ PART_NAMES = {
 # "plain-residual-mix": Green-e is read only from the residual mix's own name. It comes after "egrid-and-green-e".
 # "zero-site": a site or fuel that nets to exactly 0 counts 0 and no longer takes the figure from the rest of its line.
 # "several-sources-and-zero-site" (29 Dec): the two together, on top of "plain-residual-mix", so later than all of them.
-CALCULATION_RULES_VERSION = "2026-12-29-several-sources-and-zero-site"
+# "taken-out-places": PRO-157, a facility, address, account or meter line the reviewer deleted from an accepted record
+# places it no longer, and disagreeing typed facility lines place it nowhere. It comes after
+# "several-sources-and-zero-site".
+# "line-source-gwp-and-printed": PRO-162, a stationary line moved earlier to a source Methodology no longer accepts was
+# empty and is worked on it again when it is one of the panel's three; with PRO-161, the values as printed. It comes
+# after "several-sources-and-zero-site".
+# "decided-figures" (30 Dec): an accepted summary-document figure wins over a value or unit saved in the removed
+# "Recalculation inputs" box, and no GWP horizon is assumed, so a set accepted without one calculates nothing. It comes
+# after "line-source-gwp-and-printed".
+# "older-accepts" (1 Jan): an older accept counts under the facility or address the reviewer typed, a save no longer drops
+# a fuel that joined the line, an edit leaves no old figure counting, and an edited bill of a 0 kWh site asks for its
+# region, so figures can move with no new save. It comes after "decided-figures".
+CALCULATION_RULES_VERSION = "2027-01-01-older-accepts"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
@@ -228,9 +254,70 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
     plan = settings.get("calculationLines") if isinstance(settings, dict) else None
     if isinstance(plan, dict) and plan.get("levels"):
         counted["calculationLines"] = {"levels": plan["levels"]}
-    return {"methodology": row["methodology"], "values": row["values"], "lines": row["lines"],
+    lines = row["lines"]
+    methods = await _moving_methods(db, engagement)
+    if methods:  # the workbook has a line on another equation than Eq. 1: a figure rests on it, so a sign-off does too
+        lines = f"{lines}:{evidence_cache.digest(methods)}"
+    return {"methodology": row["methodology"], "values": row["values"], "lines": lines,
             "documents": row["documents"], "settings": evidence_cache.digest(counted),
             "rules": CALCULATION_RULES_VERSION}
+
+
+async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, Any]:
+    """The company's methods that move a line's default (``company_column.method``), as the recalculation has them."""
+
+    from backend.app.api.company_column import set_aside  # lazy: the api package imports services
+    from backend.app.services import calc_line_review  # lazy: it reads the same table
+    from backend.app.services.company_column import method
+
+    stored = await calc_line_review.current(db, engagement["id"], company=True)
+    if not stored:
+        return {}
+    found = method.moving(await method.methods_of(
+        db, engagement["id"], stored, None, await set_aside(db, dict(engagement))))
+    return {key: [dict(m.equations), m.heat.value if m.heat else None, m.heat.unit if m.heat else None]
+            for key, m in sorted(found.items())}
+
+
+async def line_figures(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
+    """Every calculation line's total as Results answers it, by line key ("" where it shows none). None where the run
+    as a whole shows no figures (no reporting period, no GWP set): a signature given then keeps no figure."""
+
+    from backend.app.api import recalculation  # lazy: the api package imports services
+
+    run = await recalculation.run_recalculation(db, dict(engagement), user)
+    if run.get("period_blocked") or run.get("gwp_blocked"):
+        return None
+    out: dict[str, str] = {}
+    for line in run.get("calculation_lines") or []:
+        total = (line.get("results") or {}).get("total_co2e_t")
+        out[str(line["key"])] = "" if total is None else repr(float(total))
+    return out
+
+
+def _with_figure(basis: Mapping[str, str], figures: Mapping[str, str] | None, key: str) -> dict[str, str]:
+    """``basis`` with the line's total; a line no longer in the run has none."""
+
+    return dict(basis) if figures is None else {**basis, FIGURE: figures.get(key, "")}
+
+
+def _as_shown(total: float) -> str:
+    """The total to the precision the screen shows it with: below 1 t four significant digits, else two decimals."""
+
+    return f"{total:.4g}" if abs(total) < 1 else f"{total:.2f}"
+
+
+def _figure_moved(signed: str, now: str) -> bool:
+    """The line no longer shows the total it was signed on: the screen shows another figure, or it moved by 0.01 t or
+    more. Never by float noise alone: two totals a float's error apart are one, on whichever side of a rounding step
+    they fall. That error grows with the total, but stays far below 0.01 t."""
+
+    if not signed or not now:
+        return signed != now
+    then, today = float(signed), float(now)
+    noise = max(1e-9, 1e-12 * max(abs(then), abs(today)))
+    moved = abs(today - then)
+    return moved > noise and (moved >= FIGURE_STEP_T - noise or _as_shown(then) != _as_shown(today))
 
 
 async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
@@ -265,8 +352,9 @@ async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: 
 
 
 async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
-    """The documents of "Summary documents and workbook" this user sees, by id: the file name, and a fingerprint of
-    what the document's own reading gave (its type and the values as read, whatever was decided on them since)."""
+    """The documents of "Summary documents and workbook" this user sees, by id: the file name, a fingerprint of what
+    the document's own reading gave (its type and the values as read, whatever was decided on them since), and one of
+    what a reviewer has since changed (``edits``, PRO-163)."""
 
     from backend.app.api import evidence_tree  # lazy: the api package imports services
     from backend.app.services import calculation_lines as cl
@@ -274,21 +362,136 @@ async def summary_documents(db: AsyncSession, engagement: Mapping[str, Any], use
     service = evidence_tree._service()
     stamp = await service.cache_stamp(db, dict(engagement), fresh=True)
     loaded, _ = await evidence_tree.loaded_for(db, dict(engagement), user, service, stamp)
+    facts, facts_as_read = await _edited_facts(db, engagement["id"])
     out: dict[str, dict[str, Any]] = {}
     for doc in loaded.docs:
         if any(slot.target == cl.BLOCK_SUMMARY for slot in doc.slots):
             read = sorted(json.dumps([record.record_index, name, v.extracted], default=str)
                           for record in doc.records for name, item in record.fields.items() for v in item.each())
+            values, values_as_read = _edited_values(doc)
+            cited = facts.get(doc.document_id, [])
             out[doc.document_id] = {"file_name": doc.document.get("file_name"),
-                                    "reading": evidence_cache.digest([doc.canonical_type_id, read])}
+                                    "reading": evidence_cache.digest([doc.canonical_type_id, read]),
+                                    "edits": evidence_cache.digest([e for e, _ in values + cited]),
+                                    # when the latest of those standing edits was made
+                                    "edited_at": max((at for _, at in values + cited if at), default=None),
+                                    "as_read": values_as_read + facts_as_read.get(doc.document_id, [])}
     return out
 
 
-def _holding(accept: Mapping[str, Any] | None, document: Mapping[str, Any] | None) -> bool:
-    """An Accept that stands: not undone, and the document reads as it did then."""
+def _when(at: Any) -> datetime | None:
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(at, datetime):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
-    return bool(accept and accept["action"] == "signed" and document
-                and (accept.get("basis") or {}).get("reading") == document["reading"])
+
+Events = list[tuple[datetime, bool]]  # one value's or fact's decisions: when, and whether it left it changed
+
+
+def _edited_values(doc: Any) -> tuple[list[tuple[str, datetime | None]], list[Events]]:
+    """The document's values a reviewer rejected or changed (the number or its unit), each with when it was edited or
+    rejected if that is the decision standing; and, for the values that stand as read, what was decided on them.
+    Accepting a value as read is no edit."""
+
+    def plain(value: Any) -> str:
+        try:
+            return str(float(str(value).replace(",", "")))
+        except ValueError:
+            return str(value)
+
+    def unit(value: Any) -> str:
+        return str(value or "").strip().casefold()
+
+    def differs(value: Any, its_unit: Any, v: Any) -> bool:
+        return ((value is not None and plain(value) != plain(v.extracted))
+                or (bool(its_unit) and unit(its_unit) != unit(v.read_unit)))
+
+    standing: list[tuple[str, datetime | None]] = []
+    as_read: list[Events] = []
+    for record in doc.records:
+        for name, item in record.fields.items():
+            for v in item.each():
+                if v.status in ("edited", "rejected") or (v.status == "accepted"
+                                                          and differs(v.value, v.unit, v)):
+                    standing.append((json.dumps([record.record_index, name, v.status == "rejected",
+                                                 None if v.value is None else plain(v.value), unit(v.unit)]),
+                                     _when(v.reviewed_at) if v.status in ("edited", "rejected") else None))
+                    continue
+                as_read.append([
+                    (at, d["decision"] != "accepted" or differs(d.get("reviewed_value"), d.get("reviewed_unit"), v))
+                    for d in v.history or []
+                    if d.get("decision") in ("accepted", "edited", "rejected") and not d.get("superseded_by_reread")
+                    and (at := _when(d.get("reviewed_at")))])
+    return sorted(standing, key=lambda found: found[0]), as_read
+
+
+def _cited(found: Any) -> set[str]:
+    """Every document a suggestion quotes."""
+
+    if isinstance(found, Mapping):
+        own = {found["document_id"]} if isinstance(found.get("document_id"), str) else set()
+        return own.union(*(_cited(v) for v in found.values()))
+    return set().union(*(_cited(v) for v in found)) if isinstance(found, list) else set()
+
+
+async def _edited_facts(db: AsyncSession, engagement_id: uuid.UUID,
+                        ) -> tuple[dict[str, list[tuple[str, datetime | None]]], dict[str, list[Events]]]:
+    """The Methodology facts a reviewer rejected or changed, under each document they were read from; and, for those
+    that stand as read, their edits, rejections and reverts. Accepting an edited value again leaves the entry as it
+    was."""
+
+    rows = (await db.execute(
+        text("SELECT item_key, payload FROM workpaper_items WHERE engagement_id = :eid AND kind = 'methodology' "
+             "ORDER BY item_key"), {"eid": engagement_id})).mappings().all()
+    out: dict[str, list[tuple[str, datetime | None]]] = {}
+    as_read: dict[str, list[Events]] = {}
+    for row in rows:
+        payload = row["payload"] if isinstance(row["payload"], Mapping) else json.loads(row["payload"] or "{}")
+        decision = payload.get("decision") or {}
+        rejected = decision.get("status") == "rejected"
+        history = payload.get("history")
+        events: Events = [(at, event.get("action") != "revert") for event in history if isinstance(event, Mapping)
+                          and event.get("action") in ("edit", "reject", "revert") and (at := _when(event.get("at")))
+                          ] if isinstance(history, list) else []
+        if not (rejected or decision.get("status") == "edited" or decision.get("edited")):
+            for document_id in _cited(payload.get("suggestion")):
+                as_read.setdefault(document_id, []).append(events)
+            continue
+        entry = json.dumps([row["item_key"], rejected, decision.get("value")], sort_keys=True, default=str)
+        # The edit or reject itself: ``decision.at`` is stamped again by a later Accept or revert.
+        at = max((when for when, changed in events if changed), default=None)
+        for document_id in _cited(payload.get("suggestion")):
+            out.setdefault(document_id, []).append((entry, at))
+    return out, as_read
+
+
+def _holding(accept: Mapping[str, Any] | None, document: Mapping[str, Any] | None) -> bool:
+    """An Accept that stands: not undone, the document reads as it did then, and nothing of it was edited since. For an
+    Accept given before edits were recorded with it, that is: no edit still standing was made after it, and nothing
+    that stood edited or rejected when it was given has been taken back since."""
+
+    if not (accept and accept["action"] == "signed" and document):
+        return False
+    basis = accept.get("basis") or {}
+    if basis.get("reading") != document["reading"]:
+        return False
+    if "edits" in basis:
+        return bool(basis["edits"] == document["edits"])
+    accepted_at, edited_at = _when(accept.get("at")), document.get("edited_at")
+    if not accepted_at:
+        return True
+    if edited_at and edited_at > accepted_at:
+        return False
+    for events in document["as_read"]:
+        then = sorted((event for event in events if event[0] <= accepted_at), key=lambda event: event[0])
+        if then and then[-1][1]:
+            return False
+    return True
 
 
 def _document_basis(document: Mapping[str, Any] | None, accept: Mapping[str, Any] | None) -> dict[str, str]:
@@ -359,6 +562,9 @@ def _stale(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, 
         stored = event["basis"]
         changed = [p for p in parts_of(event["target_type"], event["target_key"])
                    if (p in stored or p == "rules") and stored.get(p, "") != now_basis.get(p)]
+        if FIGURE in stored and "lines" not in changed \
+                and (FIGURE not in now_basis or _figure_moved(stored[FIGURE], now_basis[FIGURE])):
+            changed.append("lines")  # the calculation line no longer shows what was signed, or that cannot be checked
     return {"stale": bool(changed), "stale_reason": ", ".join(PART_NAMES[p] for p in changed) or None,
             "stale_parts": changed}
 
@@ -414,6 +620,18 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
     return [_event(dict(r)) for r in rows]
 
 
+async def _figures_or_none(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
+    """``line_figures`` for reading the signatures: a run that fails never takes the list of sign-offs with it, and
+    the signatures that hold a figure then read changed."""
+
+    try:
+        async with db.begin_nested():
+            return await line_figures(db, engagement, user)
+    except Exception:
+        logger.exception("signed lines not compared with their figures (engagement %s)", engagement["id"])
+        return None
+
+
 async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[dict[str, Any]]:
     streams = await _events(db, engagement["id"])
     # a document's Accept is not a sign-off
@@ -429,11 +647,17 @@ async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: 
     lines = (await evidence_lines(db, engagement, user)
              if any(kind == EVIDENCE_LINE and held[(kind, key)] for kind, key in signoffs) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
+    figures: dict[str, str] | None = None
+    if any(kind == "calc_line" and any(FIGURE in (e.get("basis") or {}) for e in held[(kind, key)])
+           for kind, key in signoffs):
+        figures = await _figures_or_none(db, engagement, user)
     def basis_of(kind: str, key: str) -> Mapping[str, str]:
         if kind == EVIDENCE_LINE:
             return lines.get(key, {}).get("basis", gone)
         if kind == SUMMARY_DOCUMENT:
             return _document_basis(documents.get(key), accepts.get(key))
+        if kind == "calc_line":
+            return _with_figure(now_basis, figures, key)
         return now_basis
 
     # a summary document's state carries its file name, for the workbook's Sign-offs sheet
@@ -520,8 +744,18 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     async def basis_now() -> dict[str, str]:
         if kind == SUMMARY_DOCUMENT:
             if role == ACCEPT_ROLE:
-                return {"reading": document["reading"] if document else ""}
+                return ({"reading": document["reading"], "edits": document["edits"]} if document
+                        else {"reading": "", "edits": ""})
             return _document_basis(document, accept)
+        if kind == "calc_line":
+            now = await compute_basis(db, locked)
+            try:
+                async with db.begin_nested():
+                    figures = await line_figures(db, locked, user)
+            except Exception:  # nothing is signed on a figure that cannot be checked
+                logger.exception("line not signed: its figure was not worked out (engagement %s)", locked["id"])
+                raise SignoffError(503, "figure_unavailable") from None
+            return _with_figure(now, figures, key)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
         found = (await evidence_lines(db, locked, user)).get(key)
@@ -543,11 +777,20 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         return SignoffError(409, "already_signed", {"current": _state(events, await basis_now(), user)})
 
     before = await stream()
-    taken = held(before) is not None
+    mine = held(before)
+    taken = mine is not None
+    anew = False  # "Sign again": the person's stale signature is cancelled and the new one written, both or neither
+    if mine is not None and kind != SUMMARY_DOCUMENT and verb == "sign":
+        anew = _stale(mine, (await evidence_lines(db, locked, user)).get(key, {}).get("basis", {})
+                      if kind == EVIDENCE_LINE else await basis_now())["stale"]
+        taken = not anew
+    if mine is not None and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and verb == "sign":
+        # a person's own review that needs doing again is replaced in one step, never cancelled first
+        taken = not _stale(mine, await basis_now())["stale"]
     if kind == "calc_line" and role == DEFAULT_ROLE and verb == "sign" and before and standing(before):
         # one Accept is enough on a line; one that needs review again is replaced by another person's
         holder = standing(before)[0]
-        taken = _person(holder) == str(user.id) or not _stale(holder, await basis_now())["stale"]
+        taken = not _stale(holder, await basis_now())["stale"]
     if verb == "sign" and taken:
         raise await already_signed(before)
     if verb == "cancel" and held(before) is None:
@@ -557,25 +800,44 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         raise SignoffError(409, "line_not_reviewed")
     if verb == "sign" and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and not _holding(accept, document):
         raise SignoffError(409, "document_not_accepted")
-    basis = None
-    if verb == "sign":
-        basis = (line["basis"] if line is not None
-                 else await basis_now() if kind == SUMMARY_DOCUMENT else await compute_basis(db, locked))
-    seq_no = (await db.execute(
-        text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
-             "AND target_type = :tt AND target_key = :tk AND role = :role"),
-        {"eid": locked["id"], "tt": kind, "tk": key, "role": role})).scalar_one()
+    basis: dict[str, str] | None = None
+
+    async def write(signing: bool) -> dict[str, Any]:
+        """One event of the stream and its audit entry."""
+
+        nonlocal basis
+        basis = None
+        if signing:
+            basis = (line["basis"] if line is not None
+                     else await basis_now() if kind in (SUMMARY_DOCUMENT, "calc_line")
+                     else await compute_basis(db, locked))
+        seq_no = (await db.execute(
+            text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
+                 "AND target_type = :tt AND target_key = :tk AND role = :role"),
+            {"eid": locked["id"], "tt": kind, "tk": key, "role": role})).scalar_one()
+        row = (await db.execute(
+            text("INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, "
+                 "role, seq_no, user_id, name, initials, note, basis, at) VALUES (:org, :eid, :tt, :tk, "
+                 ":action, :role, :seq, :uid, :name, :initials, :note, CAST(:basis AS jsonb), "
+                 f"clock_timestamp()) RETURNING {_COLUMNS}, basis"),
+            {"org": locked["org_id"], "eid": locked["id"], "tt": kind, "tk": key,
+             "action": "signed" if signing else "cancelled", "role": role, "seq": seq_no,
+             "uid": user.id, "name": name, "initials": initials, "note": text_note if signing or not anew else None,
+             "basis": json.dumps(basis) if basis is not None else None})).mappings().one()
+        event = _event(dict(row))
+        await write_audit_event(
+            db, "signoff_signed" if signing else "signoff_cancelled",
+            org_id=locked["org_id"], actor_user_id=user.id, actor_role=user.role,
+            target_type="engagement_signoff", target_id=str(event["id"]),
+            request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
+            metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
+                      "role": role})
+        return event
+
     try:
         async with db.begin_nested():
-            row = (await db.execute(
-                text("INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, "
-                     "role, seq_no, user_id, name, initials, note, basis, at) VALUES (:org, :eid, :tt, :tk, "
-                     ":action, :role, :seq, :uid, :name, :initials, :note, CAST(:basis AS jsonb), "
-                     f"clock_timestamp()) RETURNING {_COLUMNS}, basis"),
-                {"org": locked["org_id"], "eid": locked["id"], "tt": kind, "tk": key,
-                 "action": "signed" if verb == "sign" else "cancelled", "role": role, "seq": seq_no,
-                 "uid": user.id, "name": name, "initials": initials, "note": text_note,
-                 "basis": json.dumps(basis) if basis is not None else None})).mappings().one()
+            cancelled = [await write(False)] if anew else []
+            event = await write(verb == "sign")
     except IntegrityError:  # another writer got the same seq_no first (the lock should prevent it)
         if verb == "sign":
             events = await stream()
@@ -583,13 +845,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                 raise await already_signed(events) from None
             raise SignoffError(409, "already_signed") from None
         raise SignoffError(409, "not_signed") from None
-    event = _event(dict(row))
-    await write_audit_event(
-        db, "signoff_signed" if verb == "sign" else "signoff_cancelled",
-        org_id=locked["org_id"], actor_user_id=user.id, actor_role=user.role,
-        target_type="engagement_signoff", target_id=str(event["id"]),
-        request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
-        metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
-                  "role": role})
-    # the others' signatures are read against what the target depends on now
-    return _state([*before, event], basis or await basis_now(), user)
+    # the others' signatures are read against what the target depends on now. A line's cancel leaves none standing, so
+    # it needs no basis and no recalculation.
+    if basis is None and kind != "calc_line":
+        basis = await basis_now()
+    return _state([*before, *cancelled, event], basis or {}, user)
