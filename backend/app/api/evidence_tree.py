@@ -58,6 +58,15 @@ async def document_decisions(db: AsyncSession, engagement: dict[str, Any]) -> di
     """The decisions in force: the saved ones, and each part of a split file set aside when its file is (DB-10), and each exact copy of a file already uploaded to the engagement set aside as a
     duplicate of it (B6). For reads and totals only; it is derived, so a part comes back when its file does. Never save from it."""
 
+    return (await decisions_in_force(db, engagement))[0]
+
+
+async def decisions_in_force(
+    db: AsyncSession, engagement: dict[str, Any],
+) -> tuple[dict[str, dict[str, Any]], dict[str, str], dict[str, str]]:
+    """``document_decisions`` with the identical files it was derived from and, where anything is set aside, the part
+    -> file links: for a read that must say what those decisions come to (``reviewed_evidence.resolved_contents``)."""
+
     decisions = await stored_document_decisions(db, engagement)
     uploads = documents_api.current_upload_service()
     find_copies = getattr(uploads, "exact_copies", None)  # a file identical to an earlier one (B6); one small query
@@ -65,10 +74,10 @@ async def document_decisions(db: AsyncSession, engagement: dict[str, Any]) -> di
               else exact_copies(await run_in_threadpool(uploads.list_documents, str(engagement["id"]))))
     decisions = add_exact_copies(decisions, copies)
     if not decides_set_aside(decisions):
-        return decisions  # nothing is withdrawn, a duplicate or replaced: no part has anything to inherit
+        return decisions, copies, {}  # nothing is withdrawn, a duplicate or replaced: no part has anything to inherit
     documents = await run_in_threadpool(uploads.list_documents, str(engagement["id"]))
     parents = {str(d["document_id"]): str(d["parent_document_id"]) for d in documents if d.get("parent_document_id")}
-    return inherit_for_parts(decisions, parents)
+    return inherit_for_parts(decisions, parents), copies, parents
 
 
 async def creator_names(db: AsyncSession, org_id: uuid.UUID) -> dict[str, str]:

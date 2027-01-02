@@ -2,6 +2,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
+import { SHOW_CLIENT_PORTAL } from "../features/s1/constants/features";
+import { PORTAL_PATH } from "./portal-path";
 import { SESSION_COOKIE } from "./session-cookie";
 
 /**
@@ -10,7 +12,9 @@ import { SESSION_COOKIE } from "./session-cookie";
  * on 401 or wrong role. The edge middleware is UX-only; this is the real check.
  */
 
-export type Role = "provider_admin" | "org_admin" | "org_member";
+/** The roles of the auditor app. A `client` user only has the portal. */
+export type TeamRole = "provider_admin" | "org_admin" | "org_member";
+export type Role = TeamRole | "client";
 
 export interface Me {
   id: string;
@@ -95,11 +99,13 @@ export async function requireSession(options: RequireSessionOptions = {}): Promi
 /**
  * Where a signed-in user who may NOT see `/org/{slug}/...` should go instead, or
  * null when they may (FE-005):
+ *   - a client user only has the portal (while it is switched on),
  *   - provider admins manage orgs in the provider portal (the org pages need an org session),
  *   - a user of another org goes to their own org's home (never a different org's pages),
  *   - an org_member on an admin page goes to the org home.
  */
 export function orgAreaRedirect(me: Me, slug: string, { admin }: { admin: boolean }): string | null {
+  if (SHOW_CLIENT_PORTAL && me.role === "client") return PORTAL_PATH;
   if (me.role === "provider_admin") return "/provider-admin/orgs";
   if (!me.org_slug || me.org_slug !== slug) return me.org_slug ? `/org/${me.org_slug}` : "/sign-in";
   if (admin && me.role !== "org_admin") return `/org/${slug}`;
@@ -110,9 +116,9 @@ export function orgAreaRedirect(me: Me, slug: string, { admin }: { admin: boolea
 export async function requireOrgArea(
   slug: string,
   { admin }: { admin: boolean },
-): Promise<Me & { org_id: string }> {
+): Promise<Me & { org_id: string; role: TeamRole }> {
   const me = await requireSession({ loginPath: `/org/${slug}/login` });
   const elsewhere = orgAreaRedirect(me, slug, { admin });
   if (elsewhere) redirect(elsewhere);
-  return me as Me & { org_id: string };
+  return me as Me & { org_id: string; role: TeamRole };
 }

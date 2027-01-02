@@ -1,5 +1,5 @@
 import type { Me } from "../../lib/auth-guard";
-import { safeNext } from "./lastRealm";
+import { landingPath } from "../../lib/portal-path";
 import { homePath, type Realm } from "./realm";
 
 /**
@@ -12,5 +12,5 @@ export function signedInRedirect(me: Me | null, realm: Realm, next: string | nul
   if (!me) return null;
   const sameRealm =
     realm.kind === "provider" ? me.role === "provider_admin" : me.role !== "provider_admin" && me.org_slug === realm.slug;
-  return sameRealm ? (safeNext(next) ?? homePath(realm)) : null;
+  return sameRealm ? landingPath(me.role, next, homePath(realm)) : null;
 }

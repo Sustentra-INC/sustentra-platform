@@ -351,3 +351,22 @@ def test_the_exports_set_aside_count_matches_the_tree(stores: Any) -> None:
         min_row=2, max_col=2, values_only=True)}
     assert summary["Documents uploaded"] == 3
     assert [v for k, v in summary.items() if str(k).startswith("Documents set aside")] == [1]
+
+
+def test_a_failed_unused_original_is_replaced_by_the_same_bytes_sent_again(stores: DocumentUploadService) -> None:
+    def put(name: str) -> dict:
+        return stores.upload_document(
+            engagement_id="ENG-B6-F", file_name=name, content=BILL, mime_type="text/plain",
+            document_role="source_evidence", uploaded_by="member@acme.test", org_id=str(ORG_A))
+
+    with scoped(S1Scope.tenant(ORG_A)):
+        failed = put("a.txt")
+        stores.update_processing_status(failed["document_id"], "failed")  # no discard mark: the older failure
+        other = put("b.txt")  # another name: a copy, and the failed entry keeps its name
+        assert other["exact_duplicate_of"] == failed["document_id"]
+        again = put("a.txt")
+        assert (again["document_id"], again["exact_duplicate_of"]) == (failed["document_id"], None)
+        assert [(d["document_id"], d["file_name"], d["processing_status"])
+                for d in stores.list_documents("ENG-B6-F")] == [
+                    (failed["document_id"], "a.txt", "not_started"), (other["document_id"], "b.txt", "not_started")]
+        assert put("a.txt")["exact_duplicate_of"] == again["document_id"]

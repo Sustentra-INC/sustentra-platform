@@ -41,6 +41,18 @@ export const SHOW_FACILITY_ADDRESS_AND_NUMBERS: boolean = false;
 export const SHOW_METHODOLOGY_BIOGENIC: boolean = false;
 
 /**
+ * SHOW_CLIENT_PORTAL: the client's own page at `/portal`, and sending a client there instead of the auditor app at
+ * sign-in. Off until it has been checked on staging: `/portal` is not found and a client sees what they see today.
+ */
+export const SHOW_CLIENT_PORTAL: boolean = false;
+
+/**
+ * SHOW_CLIENT_ACCESS: give, resend and remove a client contact's portal access on Engagement setup. Off until its words
+ * are approved. These buttons send real email.
+ */
+export const SHOW_CLIENT_ACCESS: boolean = false;
+
+/**
  * SHOW_NEW_GLOSSARY: the Glossary page of the 29 Dec design sheet (colour key, status grid, word lists, search), reading
  * its words and marks from constants/statusWords.ts. Off: today's Glossary page stays exactly as it is. true replaces it
  * at the same address and menu place.

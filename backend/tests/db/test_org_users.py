@@ -21,6 +21,7 @@ from backend.app.core.rate_limit import limiter
 from backend.app.core.security_primitives import hash_token
 from backend.app.main import create_app
 from backend.app.services.sessions import SESSION_COOKIE
+from backend.app.services.otp_delivery import get_invite_sender, get_otp_sender
 
 asyncpg = pytest.importorskip("asyncpg")
 httpx = pytest.importorskip("httpx")
@@ -117,6 +118,8 @@ def _app(engine: Any) -> Any:
             yield session
 
     app.dependency_overrides[db.get_db_session] = session_dep
+    app.dependency_overrides[get_otp_sender] = lambda: (lambda to, code: None)
+    app.dependency_overrides[get_invite_sender] = lambda: (lambda to, link: None)
     return app
 
 

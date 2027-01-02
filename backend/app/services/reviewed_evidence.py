@@ -15,7 +15,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Iterable, NamedTuple
 
 from backend.app.domain import fuel_units
@@ -2068,49 +2068,84 @@ def _own_set_aside(decision: Any) -> str | None:
     return None
 
 
-def supersede_edges(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """old document id -> the document that replaces it, from the reviewers' decisions.
+# Marks ``add_exact_copies`` puts on derived relationships; tuples, so no stored JSON can carry them
+_STANDS = ("stands",)  # a ``superseded_by`` that holds whatever becomes of the newer file it names
+_VOID = ("void",)  # a claim that goes round a loop through a part of a split file, read as no claim
 
-    A replacement is written from either side: the newer document's decision has ``supersedes`` the old one (what
-    save/replace from a request writes), or the old document's decision has ``superseded_by`` the newer one (a
-    reviewer marking it by hand). Both mean the same. A replacement that is itself withdrawn or marked a duplicate
-    replaces nothing (the old document counts again). A document naming itself, and a claim that would make two
-    documents replace each other (directly or round a longer loop), are ignored, so a bad save can never put
-    every document of a loop out of the totals. With two candidates the first newer id, in sorted order, is kept."""
 
-    pairs: set[tuple[str, str]] = set()  # (old, new)
+def _claims(decisions: Mapping[str, Any]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """(old, new) as the reviewers' decisions claim it, and those ``add_exact_copies`` says hold whatever ``new`` is."""
+
+    claimed: set[tuple[str, str]] = set()
+    standing: set[tuple[str, str]] = set()
     for document_id, decision in decisions.items():
         rels = decision.get("relationships") if isinstance(decision, dict) else None
         for rel in rels if isinstance(rels, list) else []:
-            if not isinstance(rel, dict) or not rel.get("otherDocumentId"):
+            if not isinstance(rel, dict) or not rel.get("otherDocumentId") or rel.get("void") == _VOID:
                 continue
             other = str(rel["otherDocumentId"])
             if rel.get("kind") == "supersedes":
-                pairs.add((other, str(document_id)))
+                claimed.add((other, str(document_id)))
             elif rel.get("kind") == "superseded_by":
-                pairs.add((str(document_id), other))
-    # A replacement that is itself withdrawn or marked a duplicate replaces nothing: the old document still counts.
-    pairs = {(old, new) for old, new in pairs
-             if old != new and _own_set_aside(decisions.get(new)) is None}
+                (standing if rel.get("stands") == _STANDS else claimed).add((str(document_id), other))
+    return claimed, standing
+
+
+def _reaches(pairs: Iterable[tuple[str, str]], start: str, goal: str) -> bool:
+    successors: dict[str, set[str]] = {}
+    for old, new in pairs:
+        successors.setdefault(old, set()).add(new)
+    seen: set[str] = set()
+    stack = [start]
+    while stack:
+        node = stack.pop()
+        if node == goal:
+            return True
+        if node not in seen:
+            seen.add(node)
+            stack.extend(successors.get(node, ()))
+    return False
+
+
+def _no_loops(pairs: set[tuple[str, str]]) -> list[tuple[str, str]]:
+    """``pairs`` without a document naming itself and without the claims that go round a loop, sorted."""
+
     successors: dict[str, set[str]] = {}
     for old, new in pairs:
         successors.setdefault(old, set()).add(new)
 
-    def reaches(start: str, goal: str) -> bool:
-        seen, stack = set(), [start]
+    def comes_back(old: str, new: str) -> bool:
+        seen: set[str] = set()
+        stack = [new]
         while stack:
             node = stack.pop()
-            if node == goal:
+            if node == old:
                 return True
             if node not in seen:
                 seen.add(node)
                 stack.extend(successors.get(node, ()))
         return False
 
+    return [(old, new) for old, new in sorted(pairs) if not comes_back(old, new)]
+
+
+def supersede_edges(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """old document id -> the document that replaces it, from the reviewers' decisions.
+
+    A replacement is written from either side: the newer document's decision has ``supersedes`` the old one (what
+    save/replace from a request writes), or the old document's decision has ``superseded_by`` the newer one (a
+    reviewer marking it by hand). Both mean the same. A replacement that is itself withdrawn or marked a duplicate
+    replaces nothing (the old document counts again), unless ``add_exact_copies`` says it stands, because an identical
+    file takes its place. A document naming itself, and a claim that would make two documents replace each other
+    (directly or round a longer loop), are ignored, so a bad save can never put every document of a loop out of the
+    totals. With two candidates the first newer id, in sorted order, is kept (one that stands first)."""
+
+    claimed, standing = _claims(decisions)
     found: dict[str, str] = {}
-    for old, new in sorted(pairs, key=lambda pair: (pair[0], pair[1])):
-        if not reaches(new, old):  # new, followed on, never comes back to old
-            found.setdefault(old, new)
+    for old, new in sorted(standing):
+        found.setdefault(old, new)
+    for old, new in _no_loops({(old, new) for old, new in claimed if _own_set_aside(decisions.get(new)) is None}):
+        found.setdefault(old, new)
     return found
 
 
@@ -2160,16 +2195,203 @@ def exact_copies(documents: Iterable[Mapping[str, Any]]) -> dict[str, str]:
             for d in documents if d.get("document_id") and d.get("exact_duplicate_of")}
 
 
+def _counting(members: list[str], live: Callable[[str], bool], restored: Callable[[str], bool],
+              standing: Mapping[str, Any], parts: Mapping[str, list[tuple[str, int]]]) -> str | None:
+    """The file of a group that counts: the first live one. It gives way only when no person has judged a figure of it:
+    to one with an accepted or typed figure, and, when it is a failed upload, to one that was read. The documents split
+    off a file hold its figures, so they are its own here; one a reviewer set aside by itself counts as judged, and its
+    figures as none. The first one stays when figures of the group count without it: those of a restored file, which
+    would then count twice, and those of a part of a part, which stays counted whatever becomes of its file
+    (``inherit_for_parts`` goes one level down)."""
+
+    alive = [m for m in members if live(m)]
+    if not alive or alive[0] not in standing:
+        return alive[0] if alive else None
+
+    def holds(member: str, name: str) -> bool:
+        return getattr(standing[member], name) or any(
+            live(part) and getattr(standing[part], name) for part, _ in parts.get(member, ()))
+
+    def judged(member: str) -> bool:
+        return holds(member, "judged") or any(not live(part) for part, _ in parts.get(member, ()))
+
+    first = alive[0]
+    others = [m for m in alive if m in standing]
+    if (judged(first) or any(restored(m) and holds(m, "values") for m in others)
+            or any(depth > 1 and live(part) and standing[part].values
+                   for m in members for part, depth in parts.get(m, ()))):
+        return first
+    found = next((m for m in others if holds(m, "values")), None)
+    if found is None and standing[first].failed_upload and not parts.get(first):
+        found = next((m for m in others if holds(m, "read") and not (standing[m].failed_upload and not parts.get(m))),
+                     None)
+    return found or first
+
+
+def _replacements_of_copies(
+    decisions: Mapping[str, Any], groups: Mapping[str, list[str]], parts: Mapping[str, list[tuple[str, int]]],
+    parents: Mapping[str, str], retired: Mapping[str, str], restored: Callable[[str], bool],
+) -> tuple[set[str], list[tuple[str, str, str]], dict[str, str], set[tuple[str, str]]]:
+    """What the replacements mean where files are identical: a replacement is of and by the bytes, not the one file a
+    person happened to name. Returns the documents a replacement holds against; (old, new, group of new) for each
+    replacement by a file that has identical ones, or of one; group -> a member named as replaced, for each group whose
+    other files are replaced with it; and the claims that go round a loop through a part."""
+
+    file_of = {member: member for members in groups.values() for member in members}
+    file_of.update({part: member for member in list(file_of) for part, _ in parts.get(member, ())})
+    group_of = {member: group for group, members in groups.items() for member in members}
+
+    def content(document_id: str) -> str:  # a part stands for its file
+        file = file_of.get(document_id) or parents.get(document_id, document_id)
+        return group_of.get(file, file)
+
+    def gone(document_id: str) -> bool:
+        return document_id in retired or _own_set_aside(decisions.get(document_id)) is not None
+
+    def gone_with_its_file(document_id: str) -> bool:  # a part of a file with no identical one, which is set aside
+        parent = parents.get(document_id)
+        return parent is not None and document_id not in file_of and gone(parent)
+
+    claimed, _ = _claims(decisions)
+    made = {(old, new) for old, new in claimed if not gone(new) and not gone_with_its_file(new)}
+    direct = set(_no_loops(made))
+    # A loop ignored here stays ignored by every reader: setting copies aside below must not break it open again, or
+    # the counting file could be replaced by what is left of it
+    looped = {(old, new) for old, new in made - direct if content(old) in groups or content(new) in groups}
+    # Two files that replace each other through a part are a loop like any other: ``supersede_edges`` cannot see it
+    top = {new: file_of.get(new) or parents.get(new) or new for _, new in direct}
+    straight = set(_no_loops({(old, top[new]) for old, new in direct if old != top[new]}))
+    void = {(old, new) for old, new in direct
+            if old != top[new] and (old, top[new]) not in straight and (old in group_of or top[new] in group_of)}
+    direct -= void
+    void |= looped
+    holding = set(direct)
+    of_copies: list[tuple[str, str, str]] = []
+    for old, new in sorted(claimed - void):
+        group = group_of.get(file_of.get(new, ""))
+        if old == new or group is None:
+            continue  # ``new`` has no identical file: its claim is read as it stands
+        part = file_of[new] != new
+        if (part and gone(new)) or (not gone(new) and (old, new) not in direct):
+            continue  # a part taken out by itself, or a claim that goes round a loop
+        if content(old) == group and (gone(new) or gone(file_of[new])):
+            holding.discard((old, new))  # "use that identical file instead", and a person set that one aside
+            continue
+        # who of the identical files can stand for ``new``: not one a person set aside, not ``old``, and not one that
+        # ``old`` itself replaced
+        free = [m for m in groups[group] if m != old and not gone(m) and not _reaches(holding, m, old)]
+        if not free and (part or gone(new)):
+            holding.discard((old, new))  # its bytes are gone altogether: it holds against nothing
+            continue
+        if gone(new):
+            holding.add((old, free[0]))
+        of_copies.append((old, new, group))
+
+    named = {old for old, _ in holding}
+    # A file with identical ones that was read as replaced here stays replaced for every reader, whatever loop a claim
+    # on a part closes once parts have inherited: the counting file was chosen on that.
+    said = {(old, new) for old, new, _ in of_copies}
+    of_copies.extend((old, new, group_of.get(file_of.get(new, ""), ""))
+                     for old, new in sorted(direct & holding) if old in group_of and (old, new) not in said)
+    across = [(old, new) for old, new in sorted(holding) if content(old) != content(new)]  # lots of bytes
+    between = {(content(old), content(new)) for old, new in across}
+    replaced_by_others = {old for old, _ in across}
+    replaced: dict[str, str] = {}
+    for old, new in across:
+        group = group_of.get(old)  # a whole file: which part of another copy a part is, is not known
+        if group is None or restored(old):
+            continue
+        came_back = any(  # a later file with these bytes replaces what replaced them: they count again, once
+            content(newer) == group and _reaches(between, group, content(older))
+            and newer not in replaced_by_others and not gone(newer)
+            for older, newer in across)
+        if not came_back:
+            replaced.setdefault(group, old)
+    return named, of_copies, replaced, void
+
+
+def _old_bill_chosen(
+    decisions: dict[str, dict[str, Any]], groups: Mapping[str, list[str]], parts: Mapping[str, list[tuple[str, int]]],
+    parents: Mapping[str, str], retired: Mapping[str, str], restored: Callable[[str], bool],
+) -> dict[str, dict[str, Any]]:
+    """A person who marks a correction as a duplicate of the very bill it replaced chooses the old bill: the mark is of
+    the bytes. Every file identical to the correction is set aside with it (a restored one still counts by itself), and
+    the replacement is read as not made. Not where another bill has since replaced the correction, which would bring the
+    old one back beside it; nor where no file of the old bill is left to count. Derived, so taking the mark back undoes
+    all of it."""
+
+    group_of = {member: group for group, members in groups.items() for member in members}
+    top = {part: member for member in group_of for part, _ in parts.get(member, ())}
+
+    def content(document_id: str) -> str:  # a part stands for its file
+        file = top.get(document_id) or parents.get(document_id, document_id)
+        return group_of.get(file, file)
+
+    def left(bill: str) -> bool:  # a file of it that no person set aside
+        return any(m not in retired and _own_set_aside(decisions.get(m)) is None for m in groups.get(bill, [bill]))
+
+    claimed = _claims(decisions)[0]
+    replaced = {(content(old), content(new)) for old, new in claimed if content(old) != content(new)}
+    marked: dict[tuple[str, str], str] = {}  # (correction, old bill) -> the file of the correction the person marked
+    for document_id, decision in sorted(decisions.items()):
+        rels = decision.get("relationships") if isinstance(decision, dict) else None
+        for rel in rels if isinstance(rels, list) else []:
+            if isinstance(rel, dict) and rel.get("kind") == "duplicate" and not rel.get("exact") \
+                    and rel.get("otherDocumentId"):
+                pair = (content(document_id), content(str(rel["otherDocumentId"])))
+                if document_id in group_of and (pair[1], pair[0]) in replaced:  # a whole file: a part speaks for itself
+                    marked.setdefault(pair, document_id)
+    targets: dict[str, list[str]] = {}  # correction -> the old bills it is marked as
+    for bill, old in _no_loops(set(marked)):  # two bills each marked as the other say nothing
+        targets.setdefault(bill, []).append(old)
+    chosen = set(targets)
+
+    def stands(bill: str, old: str) -> bool:  # ``old`` set aside by a mark of its own leads on to a still older bill
+        return (old in chosen or left(old)) and not any(
+            was == bill and now != old and now not in chosen and left(now) for was, now in replaced)
+
+    # each mark by itself: a correction marked as two bills stands by either
+    while dropped := {bill for bill in chosen if not any(stands(bill, old) for old in targets[bill])}:
+        chosen -= dropped
+    marks = [(bill, old) for bill in sorted(chosen) for old in targets[bill] if stands(bill, old)]
+    if not marks:
+        return decisions
+
+    out = dict(decisions)
+    cancelled = {(old, new) for old, new in claimed if (content(new), content(old)) in marks}
+    for document_id, decision in decisions.items():
+        rels = decision.get("relationships") if isinstance(decision, dict) else None
+        if isinstance(rels, list) and any(_claims({document_id: {"relationships": [r]}})[0] & cancelled for r in rels):
+            out[document_id] = {**decision, "relationships": [
+                {**r, "void": _VOID} if _claims({document_id: {"relationships": [r]}})[0] & cancelled else r
+                for r in rels]}
+    for bill, old in marks:  # a file once set aside is passed over by the next mark
+        for member in groups[bill]:
+            own = dict(out.get(member) or {})
+            if restored(member) or _own_set_aside(own) is not None:
+                continue
+            rels = own.get("relationships")
+            own["relationships"] = [*(rels if isinstance(rels, list) else []),
+                                    {"kind": "duplicate", "otherDocumentId": marked[(bill, old)], "exact": True}]
+            out[member] = own
+    return out
+
+
 def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """``decisions`` with every file but one of each group of byte-identical files set aside as a duplicate of the one
     that counts (B6). ``copies``: copy document id -> the first document stored with those bytes (``exact_copies``),
     in upload order. The document that counts is the first of the group (the original, then its copies in upload
-    order) that a reviewer has not set aside (withdrawn, marked a duplicate, superseded): so a copy is never put aside
+    order) that a reviewer has not set aside (withdrawn, marked a duplicate, superseded), unless nobody has judged a
+    figure of it or of a part of it and another has one (``_counting``): so a copy is never put aside
     for the sake of an original nobody counts, and if the original is withdrawn later, the first live copy counts
     instead. Exactly one live document of the group counts; when the whole group is set aside, nothing is added.
     Derived at read time, never stored: a reviewer's own decisions stay as they are. The relationship is marked
     ``exact`` so a page can say "Exact copy of <file>". A file a reviewer restored (``not_duplicate`` on its own
-    decision) is left alone and counts."""
+    decision) is left alone and counts.
+
+    Identical files are replaced and replace together (``_replacements_of_copies``): what a file replaces stays replaced
+    while any identical file of it is left that a person has not set aside, and a file identical to a replaced one does
+    not count either. The one exception is a person's duplicate mark that chooses the old bill (``_old_bill_chosen``)."""
 
     if not copies:
         return decisions
@@ -2180,28 +2402,51 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
             retired[copy_id] = original[len(RETIRED_PREFIX):]
             continue
         groups.setdefault(original, [original]).append(copy_id)
-    superseded = superseded_ids(decisions)
-
-    def live(document_id: str) -> bool:
-        return set_aside_reason(decisions, document_id, superseded) is None
 
     def restored(document_id: str) -> bool:
         rels = (decisions.get(document_id) or {}).get("relationships")
         return any(isinstance(r, dict) and r.get("kind") == NOT_DUPLICATE for r in (rels if isinstance(rels, list) else []))
 
+    parts: Mapping[str, list[tuple[str, int]]] = getattr(copies, "parts", {})
+    decisions = _old_bill_chosen(
+        decisions, groups, parts, getattr(copies, "parents", {}), retired, restored)
+    superseded, of_copies, replaced, void = _replacements_of_copies(
+        decisions, groups, parts, getattr(copies, "parents", {}), retired, restored)
     out = dict(decisions)
-    for members in groups.values():
-        counting = next((m for m in members if live(m)), None)
+    for document_id, decision in decisions.items() if void else ():
+        rels = decision.get("relationships") if isinstance(decision, dict) else None
+        if isinstance(rels, list) and any(_claims({document_id: {"relationships": [r]}})[0] & void for r in rels):
+            out[document_id] = {**decision, "relationships": [
+                {**r, "void": _VOID} if _claims({document_id: {"relationships": [r]}})[0] & void else r for r in rels]}
+
+    def add(document_id: str, relationship: dict[str, Any]) -> None:
+        own = dict(out.get(document_id) or {})
+        rels = own.get("relationships")
+        own["relationships"] = [*(rels if isinstance(rels, list) else []), relationship]
+        out[document_id] = own
+
+    counts: dict[str, str] = {}
+    for group, members in groups.items():
+        named = replaced.get(group)
+
+        def live(document_id: str) -> bool:
+            if named is not None and document_id in members and not restored(document_id):
+                return False
+            return set_aside_reason(decisions, document_id, superseded) is None
+
+        if named is not None:
+            for member in members:
+                if not restored(member) and set_aside_reason(decisions, member, superseded) is None:
+                    add(member, {"kind": "duplicate", "otherDocumentId": named, "exact": True})
+        counting = _counting(members, live, restored, getattr(copies, "standing", {}), parts)
         if counting is None:
-            continue  # every file of the group is already set aside by a reviewer
+            continue  # every file of the group is already set aside by a reviewer, or replaced
+        counts[group] = counting
         for member in members:
-            if member == counting or restored(member) or not live(member):
-                continue
-            own = dict(decisions.get(member) or {})
-            rels = own.get("relationships")
-            own["relationships"] = [*(rels if isinstance(rels, list) else []),
-                                    {"kind": "duplicate", "otherDocumentId": counting, "exact": True}]
-            out[member] = own
+            if member != counting and not restored(member) and live(member):
+                add(member, {"kind": "duplicate", "otherDocumentId": counting, "exact": True})
+    for old, new, group in of_copies:
+        add(old, {"kind": "superseded_by", "otherDocumentId": counts.get(group, new), "stands": _STANDS})
     for part, parent in retired.items():
         own = dict(out.get(part) or {})
         listed = own.get("relationships")
@@ -2209,6 +2454,60 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
                 if not (isinstance(r, dict) and r.get("kind") == NOT_DUPLICATE)]  # a restore of a retired part is ignored
         own["relationships"] = [*rels, {"kind": "duplicate", "otherDocumentId": parent, "exact": True}]
         out[part] = own
+    return out
+
+
+def resolved_contents(
+    decisions: dict[str, dict[str, Any]], copies: Mapping[str, str], parents: Mapping[str, str],
+) -> list[list[Any]]:
+    """What identical files and replacements come to, by content, for a sign-off's basis: a plain upload can change it
+    and saves nothing. A content is a group of identical files, or one file; a part of a split file goes with its file.
+    ``decisions``: those in force (``add_exact_copies``, ``inherit_for_parts``).
+
+    Listed, as [content, files of it that count, parts of those that are set aside, replaced]: only a content that has
+    identical files or that a replacement names, and only where it does not simply count once. So a copy that changes
+    nothing lists nothing new, and an engagement with neither lists nothing."""
+
+    retired = {part for part, original in copies.items() if original.startswith(RETIRED_PREFIX)}
+    group_of = {copy: original for copy, original in copies.items() if copy not in retired}
+    group_of.update({original: original for original in list(group_of.values())})
+
+    def file_of(document_id: str) -> str:
+        seen = {document_id}
+        while (parent := parents.get(document_id)) is not None and parent not in seen:
+            seen.add(parent)
+            document_id = parent
+        return document_id
+
+    def content(document_id: str) -> str:
+        file = file_of(document_id)
+        return group_of.get(file, file)
+
+    claimed, standing = _claims(decisions)
+    involved = {*group_of.values(), *(content(d) for pair in claimed | standing for d in pair)}
+    if not involved:
+        return []
+    superseded = superseded_ids(decisions)
+
+    def counts(document_id: str) -> bool:
+        return set_aside_reason(decisions, document_id, superseded) is None
+
+    files: dict[str, set[str]] = {key: set() for key in involved}
+    for document_id in (*group_of, *involved):
+        key = group_of.get(document_id, document_id)
+        if key in files:
+            files[key].add(document_id)
+    parts: dict[str, list[str]] = {}
+    for part in parents:
+        if part not in retired:
+            parts.setdefault(file_of(part), []).append(part)
+    replaced = {content(d) for d in superseded}
+    out: list[list[Any]] = []
+    for key in sorted(involved):
+        counting = [file for file in files[key] if counts(file)]
+        parts_out = sum(1 for file in counting for part in parts.get(file, ()) if not counts(part))
+        if len(counting) != 1 or parts_out:
+            out.append([key, len(counting), parts_out, key in replaced])
     return out
 
 
@@ -2240,4 +2539,14 @@ def inherit_for_parts(decisions: dict[str, dict[str, Any]], parents: Mapping[str
         if withdrawn:
             own["disposition"] = "withdrawn"
         out[part] = own
+    # A file that is still replaced once its parts have inherited takes them with it, whatever becomes of the newer
+    # file that is named (an identical one may stand for it). One level down, as above.
+    stood = {old for old, _ in _claims(decisions)[1]}  # replaced where files are identical
+    still = supersede_edges(out)
+    for part, parent in parents.items():
+        if parent in stood and parent in replaced_by and parent in still:
+            own = dict(out.get(part) or {})
+            own["relationships"] = [*(own.get("relationships") or []),
+                                    {"kind": "superseded_by", "otherDocumentId": still[parent], "stands": _STANDS}]
+            out[part] = own
     return out

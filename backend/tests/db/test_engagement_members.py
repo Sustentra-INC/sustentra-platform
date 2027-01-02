@@ -23,7 +23,7 @@ from backend.app.core.config import Settings
 from backend.app.core.rate_limit import limiter
 from backend.app.core.security_primitives import hash_token
 from backend.app.main import create_app
-from backend.app.services.otp_delivery import get_invite_sender
+from backend.app.services.otp_delivery import get_invite_sender, get_task_email_sender
 from backend.app.services.sessions import SESSION_COOKIE
 from backend.tests.api.conftest import owned_upload_service, seeded_document
 
@@ -113,6 +113,7 @@ def _app(engine: Any) -> Any:
     app.dependency_overrides[db.get_db_session] = session_dep
     app.dependency_overrides[db.get_sessionmaker_dependency] = lambda: sessionmaker
     app.dependency_overrides[get_invite_sender] = lambda: (lambda to, link: None)
+    app.dependency_overrides[get_task_email_sender] = lambda: (lambda template, to, variables: True)
     return app
 
 

@@ -310,6 +310,8 @@ async def export_workpaper(
     register = service.evidence_register(
         str(engagement["id"]), visible,
         Placing.of(engagement, await evidence_tree.stored_document_decisions(db, engagement), lambda: service.reference))
+    find_copies = getattr(documents_api.current_upload_service(), "exact_copies", None)
+    copies = await run_in_threadpool(find_copies, str(engagement["id"])) if find_copies is not None else None
     settings = get_settings()
     request_id = getattr(request.state, "request_id", None)
     monthly = await _monthly_for_export(db, engagement, user, recalculation)
@@ -320,7 +322,7 @@ async def export_workpaper(
             copy_store(db),
             build=lambda: workpaper_export_service.build_workbook_with_fingerprint(
                 engagement=engagement, recalculation=recalculation, register=register, items=items,
-                exported_by=user.email, monthly=monthly,
+                exported_by=user.email, monthly=monthly, copies=copies,
                 monthly_unavailable=monthly is None, comments=notes, comments_unavailable=notes is None,
                 signoffs=signoffs, signoffs_unavailable=signoffs is None),
             org_id=str(engagement["org_id"]), engagement_id=str(engagement["id"]),

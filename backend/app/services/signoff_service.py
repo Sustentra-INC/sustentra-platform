@@ -200,7 +200,9 @@ PART_NAMES = {
 # "older-accepts" (1 Jan): an older accept counts under the facility or address the reviewer typed, a save no longer drops
 # a fuel that joined the line, an edit leaves no old figure counting, and an edited bill of a 0 kWh site asks for its
 # region, so figures can move with no new save. It comes after "decided-figures".
-CALCULATION_RULES_VERSION = "2027-01-01-older-accepts"
+# "identical-files" (2 Jan): identical files count once and are replaced together, so a figure can move with no new
+# save. It comes after "older-accepts".
+CALCULATION_RULES_VERSION = "2027-01-02-identical-files"
 # the parts each target depends on. The verification page and its blocks are engagement-wide: which values and
 # documents feed one block is not cheap to resolve, so any of them makes all of them stale. A calculation line has the
 # same part names, each taken of that line alone (``line_signoff_basis``).
@@ -271,9 +273,22 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
     methods = await _moving_methods(db, engagement)
     if methods:  # the workbook has a line on another equation than Eq. 1: a figure rests on it, so a sign-off does too
         lines = f"{lines}:{evidence_cache.digest(methods)}"
+    documents = row["documents"]
+    resolved = await _resolved_files(db, engagement)
+    if resolved:  # identical files or a replacement leave something out: an upload alone can change what
+        documents = f"{documents}:{evidence_cache.digest(resolved)}"
     return {"methodology": row["methodology"], "values": row["values"], "lines": lines,
-            "documents": row["documents"], "settings": evidence_cache.digest(counted),
+            "documents": documents, "settings": evidence_cache.digest(counted),
             "rules": CALCULATION_RULES_VERSION}
+
+
+async def _resolved_files(db: AsyncSession, engagement: Mapping[str, Any]) -> list[list[Any]]:
+    """What the decisions in force come to for identical and replaced files: the ones the recalculation reads."""
+
+    from backend.app.api import evidence_tree  # lazy: the api package imports services
+    from backend.app.services.reviewed_evidence import resolved_contents
+
+    return resolved_contents(*await evidence_tree.decisions_in_force(db, dict(engagement)))
 
 
 async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, Any]:

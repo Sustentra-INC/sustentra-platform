@@ -5,7 +5,8 @@ import Link from "next/link";
 
 import { ApiError, login, resendOtp, verifyOtp } from "./api";
 import { forgotPath, homePath, type Realm } from "./realm";
-import { rememberRealm, safeNext } from "./lastRealm";
+import { rememberRealm } from "./lastRealm";
+import { landingPath } from "../../lib/portal-path";
 import { AuthShell } from "./AuthShell";
 import { OtpInput } from "./OtpInput";
 import { throttleWait, useWait, waitMessage } from "./throttle";
@@ -131,11 +132,11 @@ export function LoginFlow({
     setSubmitting(true);
     setError(null);
     try {
-      await verifyOtp(challengeId, value);
+      const session = await verifyOtp(challengeId, value);
       // replace(): the login leaves the history, so Back does not return to it.
       const go = onAuthenticated ?? ((path: string) => window.location.replace(path));
       rememberRealm(realm); // lets the workpaper at `/` send an ended session back here (FE-007)
-      go(safeNext(next) ?? homePath(realm));
+      go(landingPath(session?.role, next, homePath(realm)));
     } catch (err) {
       setCode("");
       const seconds = throttleWait(err);
