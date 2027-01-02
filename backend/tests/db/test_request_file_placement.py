@@ -772,7 +772,7 @@ def test_the_line_about_saving_a_client_responses_file_is_not_for_the_client(wor
                                    {"body": "Sent by post.", "clientResponse": "true"}, [pdf_file("post.pdf")], None))
     assert added.status_code == 201, added.text
     reply = added.json()
-    saved = save(engagement, reply, reply["files"][0]["id"], {"folder_key": "supporting:unassigned"})
-    assert saved.status_code == 200, saved.text
+    saved = save(engagement, reply, reply["files"][0]["id"], {"folder_key": GAS_KENT})
+    assert saved.status_code == 201, saved.text
     lines = asyncio.run(_admin("SELECT client_response FROM request_replies WHERE author_kind = 'system'"))
     assert [line["client_response"] for line in lines] == [True]

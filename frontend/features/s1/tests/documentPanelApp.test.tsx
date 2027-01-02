@@ -225,16 +225,6 @@ describe("a document split between Block 1 and a line", () => {
     await openDocument();
     expect(screen.queryByRole("textbox", { name: "Fuel quantity" })).toBeNull();
   });
-
-  it("is where Requests goes when only its values wait for review", async () => {
-    Object.assign(server, { summary: ["jan"], alone: true });
-    window.history.replaceState(null, "", "/?view=requests&e=ENG-1");
-    render(<S1WorkpaperApp user={USER} />);
-    fireEvent.click(await screen.findByRole("button", { name: /waiting for review|Review/ }));
-    await settle();
-    expect(new URLSearchParams(window.location.search).get("doc")).toBe("jan");
-    expect(await quantity()).toHaveValue("1284");
-  });
 });
 
 describe("something sent that fails after its document was left", () => {

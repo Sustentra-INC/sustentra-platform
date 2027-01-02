@@ -1122,50 +1122,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               </td>
             </tr>
             <tr
-              class="s1-reqtree-group"
-            >
-              <td />
-              <td
-                colspan="5"
-              >
-                <span
-                  class="s1-reqtree-label"
-                  style="--reqtree-depth: 0;"
-                >
-                  <button
-                    aria-expanded="false"
-                    class="s1-reqtree-toggle"
-                    type="button"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      class="s1-et-caret"
-                      fill="none"
-                      height="14"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2.2"
-                      viewBox="0 0 24 24"
-                      width="14"
-                    >
-                      <path
-                        d="M9 6l6 6-6 6"
-                      />
-                    </svg>
-                    <span
-                      class="s1-reqtree-name s1-reqtree-name--strong"
-                    >
-                      Unassigned documents
-                    </span>
-                  </button>
-                </span>
-              </td>
-              <td
-                class="s1-reqtree-actions"
-              />
-            </tr>
-            <tr
               class="s1-reqtree-heading"
             >
               <td />
@@ -2526,6 +2482,50 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       class="s1-reqtree-name s1-reqtree-name--strong"
                     >
                       Unassigned supporting evidence
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              />
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="5"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Unassigned documents
                     </span>
                   </button>
                 </span>

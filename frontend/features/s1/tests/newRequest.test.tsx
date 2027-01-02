@@ -97,10 +97,12 @@ describe("New request", () => {
     const options = screen.getAllByRole("option").map((o) => o.textContent);
     expect(options.slice(0, 4)).toEqual([
       "Summary documents and workbook",
-      "Unassigned documents",
       "Scope 1 › Stationary combustion",
       "Scope 1 › Stationary combustion › Natural gas",
+      "Scope 1 › Stationary combustion › Propane",
     ]);
+    // The unidentified documents come last, as on the Supporting documents tab.
+    expect(options.at(-1)).toBe("Unassigned documents");
     expect(options.some((o) => o?.includes("Process emissions"))).toBe(false);
   });
 

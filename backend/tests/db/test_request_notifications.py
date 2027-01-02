@@ -78,9 +78,16 @@ def scene(*, client: bool = True, send: bool = True, tag: tuple[str, ...] = ("da
     token = invited_client(engagement, ids[DANA["email"]]) if client else None
     MAILS.clear()
     if send:
-        sent = req("POST", f"{BASE}/{engagement}/requests/send", "a_member", body={"askIds": ["ASK-1"]})
+        sent = req("POST", f"{BASE}/{engagement}/requests/send", "a_member", body=written_to_sam(ids, "ASK-1"))
         assert sent.status_code == 200, sent.text
     return engagement, ids, token
+
+
+def written_to_sam(ids: dict[str, str], *ask_ids: str) -> dict[str, Any]:
+    """A send with a message, to Sam (who has no portal): the other tagged contacts get the standard notice. A send
+    with nobody to write to ("Record as sent") emails nobody."""
+
+    return {"askIds": list(ask_ids), "recipients": [{"contactId": ids[SAM["email"]]}]}
 
 
 def kinds(token: str, path: str = ORG) -> list[str]:
@@ -252,7 +259,8 @@ def test_one_email_for_several_requests_sent_together() -> None:
         assert req("PATCH", f"{BASE}/{engagement}/requests/{key}/people", "a_member",
                    body={"client_contacts": [ids[DANA["email"]]]}).status_code == 200
     MAILS.clear()
-    sent = req("POST", f"{BASE}/{engagement}/requests/send", "a_member", body={"askIds": ["ASK-1", "ASK-2", "ASK-3"]})
+    sent = req("POST", f"{BASE}/{engagement}/requests/send", "a_member",
+               body=written_to_sam(ids, "ASK-1", "ASK-2", "ASK-3"))
     assert sent.status_code == 200
     assert rows("SELECT count(*) AS n FROM notifications WHERE kind = 'request_sent'")[0]["n"] == 3
     (mail,) = emails_to(DANA["email"])
@@ -392,7 +400,7 @@ def test_an_email_failure_is_recorded_and_never_fails_the_action() -> None:
     engagement, ids, dana = scene(send=False)
     assert dana is not None
     MAIL_FAILS["on"] = True
-    sent = req("POST", f"{BASE}/{engagement}/requests/send", "a_member", body={"askIds": ["ASK-1"]})
+    sent = req("POST", f"{BASE}/{engagement}/requests/send", "a_member", body=written_to_sam(ids, "ASK-1"))
     assert sent.status_code == 200, sent.text
     assert portal_kinds(dana) == ["request_sent"]  # in-app works without email
     assert rows("SELECT email_status FROM notifications WHERE kind = 'request_sent'")[0]["email_status"] == "failed"
@@ -680,9 +688,7 @@ def test_reopening_a_resolved_request_tells_the_tagged_client_and_the_assignee_b
     assert portal_kinds(dana) == ["request_reopened"]
     assert kinds("colleague") == ["request_reopened"]
     assert "request_reopened" not in kinds("a_member")  # the person who reopened it
-    (mail,) = emails_to(DANA["email"])
-    assert mail["headline"] == "Your audit team has reopened a request." and mail["detail"] == ""
-    assert "Please send" not in str(mail) and len(emails_to("colleague@acme.test")) == 1
+    assert MAILS == []  # reopening emails nobody
     assert req("GET", f"{BASE}/{engagement}/requests/activity?kind=request_reopened", "a_member").json()["total"] == 2
 
 

@@ -205,27 +205,27 @@ def test_a_failed_delivery_is_recorded_and_never_fails_the_send() -> None:
     assert rows("SELECT email_status FROM notifications WHERE kind = 'request_sent'")[0]["email_status"] == "failed"
 
 
-def test_without_a_message_the_standard_notice_goes_as_before_and_is_reported() -> None:
+def test_record_as_sent_emails_nobody_and_says_so() -> None:
     engagement, ids = engagement_with_contacts()
     invited_client(engagement, ids[DANA["email"]])
     MAILS.clear()
     draft(engagement, "ASK-1", client_contacts=[ids[DANA["email"]]])
     draft(engagement, "ASK-2")
     out = send(engagement, ["ASK-1", "ASK-2"]).json()
-    assert [(t, to) for t, to, _ in MAILS] == [("request_notice", DANA["email"])]
+    assert MAILS == []
     assert "sentMessage" not in out["asks"][0]
-    assert out["emails_queued"] == 1 and out["unreached_ask_ids"] == ["ASK-2"]
+    assert out["emails_queued"] == 0 and out["unreached_ask_ids"] == ["ASK-2"]
     first, second = out["email_results"]
-    assert first["queued"] is True and first["recipients"][0]["kind"] == "notice"
+    assert (first["queued"], first["reason"], first["recipients"]) == (False, "no_recipients", [])
     assert (second["queued"], second["reason"], second["recipients"]) == (False, "no_recipients", [])
 
 
-def test_a_tagged_contact_without_portal_access_and_no_message_says_no_portal_access() -> None:
+def test_a_tagged_contact_of_a_record_as_sent_is_not_emailed() -> None:
     engagement, ids = engagement_with_contacts()
     draft(engagement, "ASK-1", client_contacts=[ids[SAM["email"]]])
     out = send(engagement, ["ASK-1"]).json()
     assert MAILS == [] and out["emails_queued"] == 0
-    assert out["email_results"][0]["reason"] == "no_portal_access" and out["email_results"][0]["queued"] is False
+    assert out["email_results"][0]["reason"] == "no_recipients" and out["email_results"][0]["queued"] is False
 
 
 def test_only_setup_contacts_can_be_written_to() -> None:

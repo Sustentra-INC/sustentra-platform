@@ -100,7 +100,7 @@ def test_documents_tree_has_block_one_scopes_categories_fuels_and_a_general_last
     engagement_id = make_engagement(store, docs=1)
     body = tree(engagement_id).json()
     assert body["tab"] == "documents" and body["uncategorised"]["key"] == "root:documents" and body["uncategorised"]["label"] == ""
-    assert [n["key"] for n in body["nodes"]] == ["block:summary", "block:unassigned", "scope:s1", "scope:s2", "scope:biogenic", "supporting:unassigned"]
+    assert [n["key"] for n in body["nodes"]] == ["block:summary", "scope:s1", "scope:s2", "scope:biogenic", "supporting:unassigned", "block:unassigned"]
     assert body["nodes"][0]["label"] == "Summary documents and workbook" and body["nodes"][0]["kind"] == "system"
     categories_ = {c["key"]: c for s in body["nodes"] if s["key"].startswith("scope:") for c in s["children"]}
     assert set(categories_) == {key for key, _, _ in cl.CATEGORIES}
@@ -111,7 +111,7 @@ def test_documents_tree_has_block_one_scopes_categories_fuels_and_a_general_last
                         "statusCounts": {"all": 0, "draft": 0, "awaiting_client": 0, "awaiting_review": 0, "closed": 0, "withdrawn": 0}}
     stationary = categories_["stationary"]["children"]
     assert [(c["key"], c["label"]) for c in stationary] == [(GAS_NODE, "Natural gas"), ("stationary:general", "Unassigned")]
-    assert [n["label"] for n in body["nodes"][2]["children"]][:2] == ["Stationary combustion", "Mobile combustion"]
+    assert [n["label"] for n in body["nodes"][1]["children"]][:2] == ["Stationary combustion", "Mobile combustion"]
 
 
 def test_methodology_and_verification_trees_mirror_their_tabs(store: FakeStore) -> None:

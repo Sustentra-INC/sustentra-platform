@@ -289,7 +289,7 @@ def send_again(ask: Mapping[str, Any], actor: Actor, at: datetime) -> dict[str, 
     ``sent`` event moves it back to Sent."""
 
     if ask.get("state") != REQUESTED:
-        raise RequestConflict(f"{display_name(ask)} is not with the client, so it can't be sent again.")
+        raise RequestConflict("Reload the page to see the current requests.")
     number = request_number(ask)
     return _appended(ask, _event("sent", actor, at, f"request {number}" if number is not None else None))
 
