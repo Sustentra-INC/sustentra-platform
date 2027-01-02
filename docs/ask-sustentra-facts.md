@@ -10,7 +10,7 @@
 | complete list (`list_records`) | `list`, `count` | how many of how many, and every member when there are 15 or fewer |
 | | `sum`, `highest`, `lowest` | added up or compared by the server: one fuel, one unit, accepted and not accepted apart, what is left out |
 | | `energy` | which fuels each facility has documents for |
-| quality check | `record` | the months without a bill and the months with one, per facility and fuel; the check's own words when the documents and the check do not agree |
+| quality check | `record` | the months without a bill and the months with one, per facility and fuel; how many documents are not counted because their facility, fuel or month is not known; the check's own words when it and the documents do not agree |
 | request | `record`, `reply` | number, title, status, what it asks, the client's replies and files; that the reply's text is not read |
 | exclusion, suggestion | `record` | its own text, quoted, and accepted or waiting for Accept |
 | total, line, data point | `record` | recalculated by Sustentra (basis named) and reported by the company, each with its state; the difference and the tolerance |
