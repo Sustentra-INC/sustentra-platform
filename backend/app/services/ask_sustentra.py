@@ -334,6 +334,8 @@ class Evidence:
     question: str = ""  # calculate may convert a quantity that stands in it
     incomplete: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)  # result ref -> (figure, gaps)
     facts: list[ask_claims.Fact] = field(default_factory=list)  # each figure with its unit, labels and source
+    settings: set[str] = field(default_factory=set)  # a percentage setting exactly as a lookup writes it: "5.0"
+    quotes: set[tuple[str, str]] = field(default_factory=set)  # (a document's ref, words a lookup quoted from it)
     chars: int = 0
 
     def add_ref(self, ref: Ref) -> str:
@@ -809,7 +811,10 @@ def check_answer(step: Step, evidence: Evidence, records: ask_facts.Records | No
         if hides_digits(raw):
             into.append(Problem("hidden_digits", "The text has invisible characters next to digits, so its numbers cannot be checked. Write "
                         "numbers plainly."))
-        if bad := ungrounded_numbers(text, evidence.numbers, evidence.shown):
+        known = text
+        for setting in evidence.settings:  # its own decimals, where another figure was rounded to the same number
+            known = re.sub(rf"(?<![\w.,]){re.escape(setting)}(?=\s*(?:%|percent\b))", " ", known)
+        if bad := ungrounded_numbers(known, evidence.numbers, evidence.shown):
             into.append(Problem("number_in_no_lookup", "These numbers are not in any lookup result: " + ", ".join(bad[:8])
                         + ". State only numbers the lookups returned, exactly as returned; do not compute."))
     unsendable = bool(reading.draft)
@@ -823,7 +828,7 @@ def check_answer(step: Step, evidence: Evidence, records: ask_facts.Records | No
         problems.extend(ask_facts.problems(
             answered, stated, records, facts, MARKER, reading=reading,
             drafts=[normal(_draft_text(d)) for d in step.draft_request],
-            labels={ref: found.label for ref, found in evidence.refs.items()}))
+            labels={ref: found.label for ref, found in evidence.refs.items()}, quotes=evidence.quotes))
     if step.draft_request and (unsendable or reading.draft):
         problems += _drop_draft(step, reading, records)
     return valid, problems

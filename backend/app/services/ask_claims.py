@@ -298,7 +298,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
                         if k == "co2e_t_by_gas" and gas:
                             about = about | {("gas", gas.lower())}
                         add(number, unit="t", ref=ref, tags=about)
-                elif k not in ("result", "ref", "file_name"):  # a worked result is held by evidence.figures, with its identity
+                # a worked result is held by evidence.figures, with its identity; an item's place in a list is no figure
+                elif k not in ("result", "ref", "file_name", "order"):
                     walk(v, ref, unit, tags, str(k))
             return
         if isinstance(node, list):
@@ -361,6 +362,8 @@ def facts_of_figures(figures: Mapping[str, Any]) -> list[Fact]:
                 tags = {t for t in tags if t[0] != kind} | {(kind, held)}
         if figure.pending:
             tags.add(("pending", "yes"))
+        if figure.missing:
+            tags.add(("inputs open", "yes"))
         out.append(Fact(figure.value, unit_name(figure.unit), ref, frozenset(tags)))
     return out
 
@@ -393,7 +396,7 @@ LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     kind: tuple((value, re.compile(pattern, re.IGNORECASE)) for value, pattern in found)
     for kind, found in {
         "basis": (("location", r"\blocation(?:[\s-]+based|\s+basis)\b"), ("market", r"\bmarket(?:[\s-]+based|\s+basis)\b")),
-        "side": (("workbook", r"\bworkbook\b"), ("reported", r"(?<![\w-])reported\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
+        "side": (("workbook", r"\bworkbook\b"), ("reported", r"(?<![\w-])reported\b|\btheirs\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
                               r"\bcompany(?:'s)?\s+(?=\d)|\b(?:statement|assertion)\b|"
                               r"\bcompany\s+(?:put|puts|states?|stated|says?|said|gives?|gave|shows?|showed|lists?|listed|has|had)\b"),
                  ("reported", _OWNED),

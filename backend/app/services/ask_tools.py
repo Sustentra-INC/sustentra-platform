@@ -590,6 +590,8 @@ async def records(ctx: Context) -> ask_facts.Records:
             out.requests[f"req:{safe(s['id'])}"] = (int(digits[0]) if digits else None,
                                                     frozenset({str(s.get("state")), str(s.get("status"))}),
                                                     str(s.get("title") or ""))
+            out.asked[f"req:{safe(s['id'])}"] = (int(s.get("replyCount") or 0), int(s.get("fileCount") or 0),
+                                                 str(s.get("text") or ""))
     gwp: Any = next((row["payload"] for row in decided if row["item_key"] == "gwp"), {})
     chosen = (gwp.get("decision") or {}) if isinstance(gwp, dict) else {}
     value = chosen.get("value") if chosen.get("status") == "accepted" else None
@@ -599,7 +601,8 @@ async def records(ctx: Context) -> ask_facts.Records:
     out.setup = frozenset(" ".join(str(x).casefold().replace("-", " ").split()) for x in known if x)
     out.about = {k: v for k, v in (
         ("accepted approach", approach), ("accepted GWP set", value.get("set") if isinstance(value, dict) else value),
-        ("client", ctx.engagement.get("client_name")),
+        ("client", ctx.engagement.get("client_name")), ("status", ctx.engagement.get("status")),
+        ("reporting period", [str(shown_dates(day)) for day in period if day]),
         ("client contacts", [c.get("name") for c in settings.get("clientContacts") or [] if isinstance(c, dict)])) if v}
     for entry in _exclusions({row["item_key"]: row["payload"] for row in decided}, Collector()):
         out.exclusions[entry["ref"]] = "accepted" if entry["review_status"] == "accepted" else "waiting"
@@ -1836,6 +1839,16 @@ def _file_names(node: Any) -> set[str]:
     return set().union(*(_file_names(v) for v in node)) if isinstance(node, list) else set()
 
 
+def _quotes_of(node: Any) -> set[tuple[str, str]]:
+    """(document ref, its own words) of each quote a lookup gives."""
+
+    if isinstance(node, dict):
+        own = {(node["ref"], node["quote"])} if isinstance(node.get("quote"), str) and str(node.get("ref")).startswith("doc:") \
+            else set()
+        return own.union(*(_quotes_of(v) for v in node.values()))
+    return set().union(*(_quotes_of(v) for v in node)) if isinstance(node, list) else set()
+
+
 async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     """Run one lookup and return its result as the model sees it (JSON, cut to size). The sources it named that are
     still in that text become citable; the figures in it are the ones an answer may state."""
@@ -1885,6 +1898,9 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     evidence.chars += len(text)
     evidence.numbers |= years
     evidence.facts += ask_claims.facts_of(shown_dates(result), rounded)
+    if isinstance(tolerance := result.get("tolerance_pct"), (int, float)):
+        evidence.settings.add(str(tolerance))
+    evidence.quotes |= _quotes_of(result)
     for row in result.get("exclusions") or []:
         if row["ref"] in evidence.refs:
             evidence.excluded[row["ref"]] = row["excluded"]
