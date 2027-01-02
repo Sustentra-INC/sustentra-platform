@@ -23,6 +23,9 @@ its blocks and the calculation lines depend on the value review decisions, calc-
 decisions (the GWP choice lives there), ``settings.recalculation`` and the document items (placements, set-aside).
 A calculation line also keeps the total it was signed on (open flag 356): a deploy can move a figure with no input
 changing, and the signature then reads changed as well. One signed before totals were kept is read by its parts only.
+Where that total cannot be checked now (the recalculation fails, or shows no figures at all) the signature reads
+changed: it is never called current unchecked. A line cannot be signed while the recalculation fails; cancelling
+does not run it.
 An ``evidence_line`` depends on its own line's values only (which values its documents give it, and what was decided
 on each), and is signed only once the line has values and none are left to review.
 Comments and request items do not count. Blocks and lines are engagement-wide: which inputs feed one block or
@@ -36,7 +39,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import uuid
 from collections.abc import Mapping
@@ -56,9 +58,10 @@ from backend.app.services.request_service import actor_of
 
 logger = logging.getLogger(__name__)
 
-# a signed calculation line's total, kept in its basis (open flag 356), and the decimals its working shows it with
+# a signed calculation line's total, kept in its basis (open flag 356)
 FIGURE = "figure"
-FIGURE_DECIMALS = 2
+# a signed figure has moved when the screen shows another one (``_as_shown``) or it moved by this many tonnes
+FIGURE_STEP_T = 0.01
 
 EVIDENCE_LINE = "evidence_line"
 SUMMARY_DOCUMENT = "summary_document"
@@ -275,7 +278,7 @@ async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> di
 
 async def line_figures(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
     """Every calculation line's total as Results answers it, by line key ("" where it shows none). None where the run
-    as a whole shows no figures (no reporting period, no GWP set): that says nothing about any one line."""
+    as a whole shows no figures (no reporting period, no GWP set): a signature given then keeps no figure."""
 
     from backend.app.api import recalculation  # lazy: the api package imports services
 
@@ -295,15 +298,23 @@ def _with_figure(basis: Mapping[str, str], figures: Mapping[str, str] | None, ke
     return dict(basis) if figures is None else {**basis, FIGURE: figures.get(key, "")}
 
 
+def _as_shown(total: float) -> str:
+    """The total to the precision the screen shows it with: below 1 t four significant digits, else two decimals."""
+
+    return f"{total:.4g}" if abs(total) < 1 else f"{total:.2f}"
+
+
 def _figure_moved(signed: str, now: str) -> bool:
-    """The line no longer shows the total it was signed on. Never by rounding alone: two totals a float's error apart
-    are one, on whichever side of a rounding step they fall."""
+    """The line no longer shows the total it was signed on: the screen shows another figure, or it moved by 0.01 t or
+    more. Never by float noise alone: two totals a float's error apart are one, on whichever side of a rounding step
+    they fall. That error grows with the total, but stays far below 0.01 t."""
 
     if not signed or not now:
         return signed != now
     then, today = float(signed), float(now)
-    return (f"{then:.{FIGURE_DECIMALS}f}" != f"{today:.{FIGURE_DECIMALS}f}"
-            and not math.isclose(then, today, rel_tol=1e-9, abs_tol=1e-9))
+    noise = max(1e-9, 1e-12 * max(abs(then), abs(today)))
+    moved = abs(today - then)
+    return moved > noise and (moved >= FIGURE_STEP_T - noise or _as_shown(then) != _as_shown(today))
 
 
 async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
@@ -548,9 +559,9 @@ def _stale(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, 
         stored = event["basis"]
         changed = [p for p in parts_of(event["target_type"], event["target_key"])
                    if (p in stored or p == "rules") and stored.get(p, "") != now_basis.get(p)]
-        if FIGURE in stored and FIGURE in now_basis and "lines" not in changed \
-                and _figure_moved(stored[FIGURE], now_basis[FIGURE]):
-            changed.append("lines")  # the calculation line no longer shows what was signed
+        if FIGURE in stored and "lines" not in changed \
+                and (FIGURE not in now_basis or _figure_moved(stored[FIGURE], now_basis[FIGURE])):
+            changed.append("lines")  # the calculation line no longer shows what was signed, or that cannot be checked
     return {"stale": bool(changed), "stale_reason": ", ".join(PART_NAMES[p] for p in changed) or None,
             "stale_parts": changed}
 
@@ -607,7 +618,8 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
 
 
 async def _figures_or_none(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
-    """``line_figures`` for reading the signatures: a run that fails never takes the list of sign-offs with it."""
+    """``line_figures`` for reading the signatures: a run that fails never takes the list of sign-offs with it, and
+    the signatures that hold a figure then read changed."""
 
     try:
         async with db.begin_nested():
@@ -733,7 +745,14 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                         else {"reading": "", "edits": ""})
             return _document_basis(document, accept)
         if kind == "calc_line":
-            return _with_figure(await compute_basis(db, locked), await line_figures(db, locked, user), key)
+            now = await compute_basis(db, locked)
+            try:
+                async with db.begin_nested():
+                    figures = await line_figures(db, locked, user)
+            except Exception:  # nothing is signed on a figure that cannot be checked
+                logger.exception("line not signed: its figure was not worked out (engagement %s)", locked["id"])
+                raise SignoffError(503, "figure_unavailable") from None
+            return _with_figure(now, figures, key)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
         found = (await evidence_lines(db, locked, user)).get(key)
@@ -823,5 +842,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                 raise await already_signed(events) from None
             raise SignoffError(409, "already_signed") from None
         raise SignoffError(409, "not_signed") from None
-    # the others' signatures are read against what the target depends on now
-    return _state([*before, *cancelled, event], basis or await basis_now(), user)
+    # the others' signatures are read against what the target depends on now. A line's cancel leaves none standing, so
+    # it needs no basis and no recalculation.
+    if basis is None and kind != "calc_line":
+        basis = await basis_now()
+    return _state([*before, *cancelled, event], basis or {}, user)

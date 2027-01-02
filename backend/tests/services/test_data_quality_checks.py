@@ -477,6 +477,15 @@ def test_a_workbooks_own_rows_are_not_overlapping_bills(name: str) -> None:
     assert [f for f in run_checks(rows, YEAR) if f["check"] == "Q-004"] == []
 
 
+@pytest.mark.parametrize("account", [None, "11-22"])
+def test_a_row_pasted_twice_in_one_workbook_is_asked_about(account: str | None) -> None:
+    rows = [bill("W1", "2025-01-01", "2025-12-31", quantity, record=n, file_name="GHG.xlsx", account=account)
+            for n, quantity in enumerate([100.0, 100.0, 300.0], 1)]
+    (found,) = [f for f in run_checks(rows, YEAR) if f["check"] in ("Q-003", "Q-004")]
+    assert (found["trigger"], found["severity"]) == ("overlapping_period", "warning")
+    assert "counted twice" in found["message"]
+
+
 def test_a_workbooks_rows_are_still_compared_with_a_bill() -> None:
     rows = [bill("W1", "2025-01-01", "2025-12-31", 100.0 * n, record=n, file_name="GHG.xlsx") for n in (1, 2)]
     found = [f for f in run_checks([*rows, bill("D1", "2025-03-01", "2025-03-31")], YEAR) if f["check"] == "Q-004"]

@@ -24,9 +24,11 @@ Rules:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Hashable
 from typing import Any
@@ -42,6 +44,7 @@ class EvidenceCache:
         self._bytes = 0
         self._entries: OrderedDict[Hashable, tuple[str, Any, int]] = OrderedDict()
         self._lock = threading.Lock()
+        self._turns: weakref.WeakValueDictionary[Hashable, asyncio.Lock] = weakref.WeakValueDictionary()
         self.hits = 0
         self.misses = 0
 
@@ -76,6 +79,13 @@ class EvidenceCache:
             while len(self._entries) > self._max or self._bytes > self._max_bytes:
                 _, (_, _, dropped) = self._entries.popitem(last=False)
                 self._bytes -= dropped
+
+    def turn(self, key: Hashable) -> asyncio.Lock:
+        """The lock on working out ``key``'s value: two requests for it at once do the work once. Hold it over reads
+        only (a holder that waited for a database row lock could wait for its own waiter). One per event loop."""
+
+        with self._lock:
+            return self._turns.setdefault((id(asyncio.get_running_loop()), key), asyncio.Lock())
 
     def clear(self) -> None:
         with self._lock:

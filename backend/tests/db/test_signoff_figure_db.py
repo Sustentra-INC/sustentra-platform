@@ -6,6 +6,8 @@ fictional data only."""
 from __future__ import annotations
 
 import asyncio
+import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,7 +27,7 @@ from backend.tests.db.test_engagement_signoffs import (  # noqa: F401
     second_member,
     stale_of,
 )
-from backend.tests.db.test_engagements import BASE, _admin, call, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import BASE, _admin, _call, call, pytestmark  # noqa: F401
 
 
 @pytest.fixture
@@ -100,15 +102,76 @@ def test_a_signature_stored_without_a_figure_reads_as_it_did(lines: list[str], s
     assert read(engagement)["stale"] is False
 
 
-def test_a_run_that_fails_leaves_the_list_readable(lines: list[str], shown: dict,
-                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    engagement = create()["id"]
-    post(engagement, "calc_line", LINE)
-
+def failing(monkeypatch: pytest.MonkeyPatch) -> None:
     async def broken(*args: Any, **kwargs: Any) -> dict[str, Any]:
         raise RuntimeError("no figures")
 
     monkeypatch.setattr(recalculation_api, "run_recalculation", broken)
+
+
+def test_a_run_that_fails_calls_no_signed_line_current(lines: list[str], shown: dict,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement = create()["id"]
+    post(engagement, "calc_line", LINE)
+    with monkeypatch.context() as broken:
+        failing(broken)
+        state = read(engagement)
+        assert state["signed"] is True and (state["stale_parts"], state["stale_reason"]) == (["lines"], "calculation lines")
+        for token in ("a_member", "a_member_2"):  # the holder's "Sign again" and another person taking it over
+            refused = post(engagement, "calc_line", LINE, token=token)
+            assert (refused.status_code, refused.json()) == (503, {"detail": "figure_unavailable"})
+        assert actions(engagement) == ["signed"]
+    assert read(engagement)["stale"] is False
+
+
+def test_a_run_that_fails_takes_no_new_signature_and_lets_one_be_cancelled(
+        lines: list[str], shown: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement = create()["id"]
+    post(engagement, "calc_line", LINE)
+    failing(monkeypatch)
+    assert post(engagement, "calc_line", "s2:electricity:F1").status_code == 503
+    gone = post(engagement, "calc_line", LINE, action="cancel")
+    assert gone.status_code == 201 and (gone.json()["signed"], gone.json()["stale"]) == (False, False)
+    assert actions(engagement) == ["signed", "cancelled"]
+
+
+@pytest.mark.parametrize("blocked", ["period_blocked", "gwp_blocked"])
+def test_a_run_that_shows_no_figures_calls_no_signed_line_current(
+        lines: list[str], shown: dict, monkeypatch: pytest.MonkeyPatch, blocked: str) -> None:
+    engagement = create()["id"]
+    post(engagement, "calc_line", LINE)
+
+    async def nothing(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {blocked: "not set", "calculation_lines": []}
+
+    monkeypatch.setattr(recalculation_api, "run_recalculation", nothing)
+    assert read(engagement)["stale_parts"] == ["lines"]
+
+
+@pytest.mark.parametrize(("signed", "now"), [
+    (12_345_678.0, 12_345_678.01), (12_345_678.0, 12_345_677.99), (987_654_321.25, 987_654_321.26),  # over 10 million t
+    (41.547, 41.557), (0.0012, 0.0048), (0.0012, 0.001201), (0.25, 0.2501), (0.0000012, 0.0000013), (0.5, 0.51),
+])
+def test_a_small_or_large_figure_that_moved_reads_as_changed(lines: list[str], shown: dict, signed: float,
+                                                             now: float) -> None:
+    engagement = create()["id"]
+    shown[LINE] = signed
+    post(engagement, "calc_line", LINE)
+    shown[LINE] = now
+    assert read(engagement)["stale_parts"] == ["lines"]
+
+
+@pytest.mark.parametrize(("signed", "now"), [
+    (12_345_678.905, 12_345_678.905 + 4e-9), (987_654_321.125, 987_654_321.125 + 3e-7),
+    (0.0012345, 0.0012345 + 4e-19), (0.25005, 0.25005 + 1e-16), (0.0012, 0.00120001), (1.0, 1.0 - 1e-15),
+    (0.0, 1e-17),
+])
+def test_float_noise_on_a_small_or_large_figure_is_not_a_change(lines: list[str], shown: dict, signed: float,
+                                                                now: float) -> None:
+    engagement = create()["id"]
+    shown[LINE] = signed
+    post(engagement, "calc_line", LINE)
+    shown[LINE] = now
     assert read(engagement)["stale"] is False
 
 
@@ -140,3 +203,53 @@ def test_the_real_run_is_what_is_kept_and_compared(store: Any, monkeypatch: pyte
     monkeypatch.setattr(EngagementRecalculationService, "recalculate", moved)
     evidence_cache.RECALCULATION.clear()  # a deploy starts a new process
     assert stale_of(engagement, "calc_line", line["key"])["stale_parts"] == ["lines"]
+
+
+def test_results_the_list_and_the_export_share_one_run_and_never_an_older_one(
+        store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shared, "FACILITIES", FACILITIES)
+    engagement = shared.set_up(store, bill("Toledo Plant"))
+    shared.accept(engagement)
+    results = call("GET", f"{BASE}/{engagement}/recalculation", "a_member").json()
+    (line,) = [ln for ln in results["calculation_lines"] if (ln["results"] or {}).get("total_co2e_t")]
+    assert post(engagement, "calc_line", line["key"]).status_code == 201
+
+    runs: list[float] = []
+    real = EngagementRecalculationService.recalculate
+
+    def counted(self: Any, *args: Any, **kwargs: Any) -> Any:
+        runs.append(1)
+        time.sleep(0.2)  # long enough for the other request to arrive while this one works
+        return real(self, *args, **kwargs)
+
+    async def stamped(self: Any, db: Any, engagement: dict, *, fresh: bool = False) -> str | None:
+        """The real stamp: the in-memory stores of this test give none of their own, so nothing would be kept."""
+
+        return await evidence_cache.stamp(
+            db, engagement, SimpleNamespace(documents_stamp=lambda _: repr(store.documents)),
+            SimpleNamespace(extraction_stamp=lambda _: repr(store.results)),
+            SimpleNamespace(engagement_stamp=lambda _: ""), fresh=fresh)
+
+    monkeypatch.setattr(EngagementRecalculationService, "cache_stamp", stamped)
+    monkeypatch.setattr(EngagementRecalculationService, "recalculate", counted)
+
+    async def together() -> list[Any]:
+        return list(await asyncio.gather(_call("GET", f"{BASE}/{engagement}/recalculation", "a_member"),
+                                         _call("GET", f"{BASE}/{engagement}/signoffs", "a_member")))
+
+    evidence_cache.RECALCULATION.clear()
+    assert [r.status_code for r in asyncio.run(together())] == [200, 200]
+    assert len(runs) == 1
+
+    evidence_cache.RECALCULATION.clear()
+    runs.clear()
+    exported = call("GET", f"{BASE}/{engagement}/export", "a_member")
+    assert exported.status_code == 200, exported.text
+    assert len(runs) == 1
+
+    # a change after the kept run: the next read works it out again
+    changed = call("PATCH", f"{BASE}/{engagement}", "a_member", {"reporting_period_end": "2025-11-30"})
+    assert changed.status_code == 200, changed.text
+    runs.clear()
+    asyncio.run(together())
+    assert len(runs) == 1

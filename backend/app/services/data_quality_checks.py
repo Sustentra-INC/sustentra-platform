@@ -640,8 +640,10 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     continue  # already reported as a duplicate
                 if a.document_id == b.document_id and _duplicate_key(a) == _duplicate_key(b) and _repeat_in_file(a, b):
                     continue  # the same statement twice in one file: reported as a duplicate
-                if a.document_id == b.document_id and a.file_name.lower().endswith(_SPREADSHEETS):
-                    continue  # a workbook's own rows (a row per boiler, fuel or tab) are not one bill counted twice
+                if (a.document_id == b.document_id and a.file_name.lower().endswith(_SPREADSHEETS)
+                        and _duplicate_key(a) != _duplicate_key(b)):
+                    continue  # a workbook's own rows (a row per boiler, fuel or tab) are not one bill counted twice; a
+                    # row that repeats another in every figure is asked about
                 if a.document_id == b.document_id and _different_meters(a, b):
                     continue  # two meters on one bill: separate usage, not the same days counted twice
                 start = max(span_a[0], span_b[0]).isoformat()
