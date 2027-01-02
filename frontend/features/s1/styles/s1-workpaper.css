@@ -366,6 +366,10 @@ button.s1-state:focus-visible { outline: var(--focus-ring); outline-offset: var(
   font-size: var(--text-sm);
   line-height: var(--leading-body);
   padding: var(--spacing-sm);
+  /* A sentence in a box: it wraps whatever the mark or its cell do. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .s1-state--explained:hover .s1-tooltip,
@@ -3566,6 +3570,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-cp-cat__head h3 { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-cp-scroll { max-height: 32rem; overflow: auto; }
 .s1-cp-lines th { position: sticky; top: 0; z-index: 1; background: var(--sf-card); }
+/* Headings are indented as the values under them are. */
+.s1-vw-table.s1-cp-lines > thead > tr > th { padding-inline: var(--sp-2); }
 .s1-cp-expanded > td { padding: 0; background: var(--sf-page); }
 .s1-cp-detail { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-cp-route { margin: 0; color: var(--ink-2); }
@@ -4089,7 +4095,6 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-cp-ops--long td.s1-vw-num { min-width: 5rem; }
 .s1-cp-ops--long td.s1-cp-out { min-width: 7rem; }
 .s1-cp-diffcell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1); }
-.s1-cp-diffnote { font-size: var(--text-sm); white-space: normal; text-align: right; }
 .s1-cp-scroll.is-expanded { max-height: none; }
 .s1-cp-lines td:nth-child(2) .s1-vw-rowbtn { white-space: nowrap; }
 .s1-cp-lines td:nth-child(2) { min-width: 12rem; }
@@ -4627,7 +4632,41 @@ th .s1-cp-unit { white-space: nowrap; }
 /* The icon sits on the row's centre line without making the row taller. */
 .s1-mr-card__notes, .s1-mb-notes { display: flex; align-items: center; height: 0; margin-inline-start: auto; }
 .s1-cp-notes-col { width: calc(var(--icon-button-size) + var(--sp-3)); text-align: right; white-space: nowrap; }
-.s1-cp-notes-col .s1-signoff { margin-right: var(--sp-2); vertical-align: middle; }
+/* A line's sign-off and its Note button wrap inside their cell, so a signed or stale line never pushes a button out
+   of sight. */
+/* No fixed width here, unlike the Note-only column: the table shares its spare room with the sign-off. */
+.s1-cp-lines--signoff .s1-cp-notes-col { width: auto; }
+.s1-cp-signoff { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-1) var(--sp-2); }
+/* Review and Note always stay side by side. */
+.s1-cp-signoff:has(> .s1-signoff:not(.s1-signoff--signed)) { flex-wrap: nowrap; }
+/* One signature: its parts and the Note button wrap as one run, so Note sits on the same line as the last of them. */
+.s1-cp-signoff > .s1-signoff:not(.s1-signoff--many), .s1-cp-signoff > .s1-signoff:not(.s1-signoff--many) > .s1-signoff__row { display: contents; }
+.s1-cp-signoff > .s1-signoff.s1-signoff--many { flex: 0 1 auto; flex-direction: column; align-items: flex-end; }
+.s1-cp-signoff .s1-signoff__row, .s1-cp-signoff .s1-signoff__confirm { flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1) var(--sp-2); }
+/* "Accepted by" stays on one line where it fits; where it does not, the date goes under it. Each part leads with a slot
+   as wide as the separator, and the slot at the start of a line is clipped, so no line begins with a dot. */
+.s1-cp-signoff .s1-signoff__label { --sep: var(--sp-3); display: flex; flex-wrap: wrap; min-width: 0; margin-left: calc(-1 * var(--sep)); clip-path: inset(0 0 0 var(--sep)); }
+.s1-cp-signoff .s1-signoff__who::before, .s1-cp-signoff .s1-signoff__date::before { content: ""; display: inline-block; width: var(--sep); text-align: center; }
+.s1-cp-signoff .s1-signoff__date::before { content: "·" / ""; }
+.s1-cp-signoff .s1-signoff__sep { position: absolute; width: var(--hairline-width); height: var(--hairline-width); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A signed line asks for the width of the pill on one line (three-letter initials included); the other columns give. */
+.s1-cp-lines--signoff:has(.s1-signoff--signed) .s1-cp-notes-col { width: calc(var(--icon-button-size) * 8); }
+/* A stale line: what is said about it first, then Accept, Undo accept and Note together on the next line. */
+.s1-cp-signoff .s1-signoff__row:has(> .s1-signoff__again)::after { content: ""; order: 1; flex-basis: 100%; }
+.s1-cp-signoff:has(.s1-signoff__again) button { order: 2; }
+.s1-cp-signoff:has(.s1-signoff__again) [role="alert"] { order: 3; }
+/* An error message wraps under the control and never widens the column. */
+.s1-cp-signoff .s1-signoff > [role="alert"] { width: 0; min-width: 100%; white-space: normal; }
+/* A narrow calculation box gives the sign-off room by closing up the other columns. */
+@container (max-width: 92rem) {
+  .s1-vw-table.s1-cp-lines--signoff > thead > tr > th, .s1-vw-table.s1-cp-lines--signoff > tbody > tr:not(.s1-cp-expanded) > td { padding-inline: var(--sp-1); }
+  .s1-vw-table.s1-cp-lines--signoff > thead > tr > th { letter-spacing: 0; }
+  .s1-vw-table.s1-cp-lines--signoff > tbody > tr:not(.s1-cp-expanded):not(.s1-vw-total) > td:nth-child(2):not([colspan]) { min-width: 8rem; }
+  /* The Total row's second cell is Reported, not Facility, so it takes no Facility width. Its Difference makes up the
+     half hairline that the Examined rule takes from the lines above. */
+  .s1-vw-table.s1-cp-lines--signoff > tbody > tr.s1-vw-total > td:nth-child(2) { min-width: 0; }
+  .s1-vw-table.s1-cp-lines--signoff > tbody > tr.s1-vw-total > td:nth-child(4) { padding-right: calc(var(--sp-1) + var(--hairline-width) / 2); }
+}
 .s1-notebtn { flex: none; color: var(--ink-3); }
 .s1-notebtn.has-notes { width: auto; gap: var(--sp-1); padding-inline: var(--sp-1-5); color: var(--accent); }
 .s1-dd__panel.s1-notepop { width: min(var(--notepop-w), calc(100vw - var(--sp-4-5) * 2)); padding: var(--sp-3-5); gap: var(--sp-3); z-index: calc(var(--z-modal) + 1); }
@@ -4750,16 +4789,8 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-et-doc .s1-menu .s1-button--icon { background: transparent; }
 .s1-et-doc .s1-menu .s1-button--icon:hover, .s1-et-doc .s1-menu .s1-button--icon[aria-expanded="true"] { background: var(--sf-inset); }
 
-/* Verification and calculation-line tables: the difference reads on one line, number and note in one chip, like the demo. */
+/* Verification and calculation-line tables: the difference reads on one line, like the demo. */
 .s1-cp-diffcell { flex-direction: row; align-items: center; justify-content: flex-end; gap: 0; white-space: nowrap; }
-.s1-cp-diffcell > .s1-cp-sr { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: pre; }
-.s1-cp-diffcell > .s1-cp-diffnote { font-size: inherit; white-space: nowrap; }
-.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) { border-start-end-radius: 0; border-end-end-radius: 0; padding-inline-end: 0; }
-.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) ~ :is(.s1-cp-sr, .s1-cp-diffnote) {
-  padding-block: 0.1rem; color: var(--state-blocking-fg); background: var(--state-blocking-bg);
-}
-.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) ~ .s1-cp-diffnote { padding-inline-end: 0.45rem; border-start-end-radius: var(--state-chip-radius); border-end-end-radius: var(--state-chip-radius); }
-.s1-cp-diffcell > .s1-vw-delta--below ~ :is(.s1-cp-sr, .s1-cp-diffnote) { color: var(--state-open-fg); background: var(--state-open-bg); }
 /* The facility · unit cell wraps (as on the demo) so the one-line difference leaves room for the Examined and note columns. */
 .s1-cp-lines td:nth-child(2) { min-width: 8rem; }
 .s1-cp-lines td:nth-child(2) .s1-vw-rowbtn { white-space: normal; text-align: left; }
