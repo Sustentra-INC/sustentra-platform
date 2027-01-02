@@ -15,7 +15,6 @@ from typing import Any
 
 import pytest
 
-from backend.tests.services.ask_stated import stated
 from backend.app.core import config
 from backend.app.services import ask_sustentra as ask
 from backend.tests.db.test_ask_sustentra_db import (  # noqa: F401
@@ -83,8 +82,7 @@ def _ask_all(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> SpyModel:  # 
         doc = ref_of(refs, "doc:D0#p")
         return f"The bill is waiting for review [{doc}].", [doc]
 
-    model = SpyModel(tools(("get_evidence_tree", {})), second, final(pick, facts=[
-        stated("The bill is waiting for review", ("doc:D0",), kind="state", state="waiting")]))
+    model = SpyModel(tools(("get_evidence_tree", {})), second, final(pick))
     use(monkeypatch, model)
     response = ask_it(eid)
     assert response.status_code == 200, response.text

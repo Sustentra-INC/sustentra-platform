@@ -21,7 +21,6 @@ from typing import Any
 
 import pytest
 
-from backend.tests.services.ask_stated import stated
 from backend.app.adapters.llm.base import StructuredReply, TokenUsage
 from backend.app.api import assistant as assistant_api
 from backend.app.api import documents as documents_api
@@ -29,7 +28,7 @@ from backend.app.api import recalculation as recalculation_api
 from backend.app.core.config import Settings
 from backend.app.core.security_primitives import hash_token
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_tools
+from backend.app.services import ask_general, ask_tools
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.db.test_engagements import ADMIN_URL, _call, ORG_A, ORG_B, ORIGIN, _admin, call, pytestmark  # noqa: F401
 from backend.tests.db.test_evidence_actions import BASE, add_gas, path, seeded, store  # noqa: F401
@@ -58,14 +57,15 @@ class FakeModel:
         self.outcomes, self.delay = list(outcomes or []), delay
         self.judge, self.judged = judge, []  # the second reading: agrees unless a test says otherwise
         self.error: BaseException | None = None
+        self.last: Any = None
         self.systems: list[str] = []
 
     def structured(self, *, system: str, content: str, output_type: Any, max_tokens: int) -> StructuredReply[Any]:
         assert output_type in (ask.Step, ask.GeneralReply, ask.Judgement) and max_tokens == ask.MAX_STEP_TOKENS
         if output_type is ask.Judgement:
             self.judged.append(content)
-            said = self.judge(content) if self.judge else {"verdicts": [
-                {"sentence": s["sentence"], "follows": True} for s in json.loads(content)["sentences"]]}
+            said = self.judge(content) if self.judge else {"rest_misleads": False, "verdicts": [
+                {"statement": s["statement"], "follows": True} for s in json.loads(content)["statements"]]}
             return StructuredReply(outcome="ok", output=output_type.model_validate(said), model="claude-sonnet-5-5",
                                    usage=TokenUsage(input_tokens=2_000, output_tokens=300), cost_microusd=self.cost,
                                    request_id="req-judge", stop_reason="end_turn")
@@ -75,7 +75,9 @@ class FakeModel:
             time.sleep(self.delay)
         if self.fail:
             raise ConnectionError("the network is down")
-        reply = self.replies.pop(0)
+        if self.replies:  # asked once more than scripted, it says the same again
+            self.last = self.replies.pop(0)
+        reply = self.last
         try:
             step = reply(content) if callable(reply) else reply
         except BaseException as exc:  # a broken script must fail the test with its reason, never hang the thread
@@ -104,12 +106,16 @@ def ref_of(refs: list[str], prefix: str) -> str:
     return found[0]
 
 
+def says(text: str, *refs: str, needs: list[int] | None = None) -> dict[str, Any]:
+    return {"text": text, "refs": list(refs), "needs": needs or []}
+
+
 def final(pick: Callable[[list[str]], tuple[str, list[str]]], **extra: Any) -> Callable[[str], dict[str, Any]]:
     """A final answer built from the refs the lookups returned (so it cites what is really there)."""
 
     def build(content: str) -> dict[str, Any]:
         text, cited = pick(refs_in(content))
-        return {"answer": text, "cited": cited, **extra}
+        return {"statements": [says(text, *cited)], **extra}
 
     return build
 
@@ -195,10 +201,7 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
         return (f"Kent's gas bill for 2025-01-16 to 2025-02-15 reads 310 MMBtu [{page_doc}], filed on the line "
                 f"[{line_ref}]. Scope 1 recalculates to 16 t CO2e [{total}].", [page_doc, line_ref, total])
 
-    facts = [stated("reads 310 MMBtu", ("doc:D0", "310", "MMBtu")),
-             stated("Kent's gas bill for 2025-01-16 to 2025-02-15", ("doc:D0",)),
-             stated("Scope 1 recalculates to 16 t CO2e", ("calc:scope1", "16", "t CO2e"))]
-    model = FakeModel(FULL_LOOKUP, second, final(pick, facts=facts))
+    model = FakeModel(FULL_LOOKUP, second, final(pick))
     use(monkeypatch, model)
     response = ask_it(eid)
     assert response.status_code == 200, response.text
@@ -223,20 +226,20 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
 def test_a_general_answer_comes_from_a_recorded_call_that_gets_only_the_question(
         wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired)
-    plain = {"answerable": True, "answer": "Scope 1 is fuel a company burns on site."}
+    plain = {"answerable": True, "statements": [says("Scope 1 is fuel a company burns on site.")]}
     model = FakeModel({"general": True}, plain)
     use(monkeypatch, model)
     ok = ask_it(eid, "What is Scope 1?")
     assert ok.status_code == 200 and ok.json()["status"] == "general", ok.text
-    assert ok.json()["answer"].endswith(plain["answer"])
-    assert model.systems[1] == ask.GENERAL_INSTRUCTIONS and model.contents[1] == "What is Scope 1?"
+    assert ok.json()["answer"].endswith("Scope 1 is fuel a company burns on site.")
+    assert model.systems[1] == ask_general.INSTRUCTIONS and model.contents[1] == "What is Scope 1?"
     assert len(model.judged) == 1 and "Scope 1 is fuel" in model.judged[0]
     assert len(usage(eid)) == 3  # every call is in the usage ledger, the second reading too
     for question in ("What does Tacoma burn in Scope 1?", "Is our Scope 1 complete?"):  # never the separate call
         model = FakeModel({"general": True}, {"general": True}, {"general": True})
         use(monkeypatch, model)
         assert ask_it(eid, question).json()["status"] == "unverified"
-        assert ask.GENERAL_INSTRUCTIONS not in model.systems
+        assert ask_general.INSTRUCTIONS not in model.systems
 
 
 def test_a_summary_workbook_is_never_added_to_the_bills(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,12 +263,12 @@ def test_a_summary_workbook_is_never_added_to_the_bills(wired: FakeStore, monkey
 
     def done(content: str) -> dict[str, Any]:
         seen.append(content)
-        return {"answerable": False, "answer": "The data does not give that sum."}
+        return {"answerable": False}
 
     use(monkeypatch, FakeModel(tools(*[("get_document_values", {"document_id": d}) for d in ("D0", "D1", "W1")]),
                                add, bills_alone, done))
     assert ask_it(eid, "What did the bills and the workbook add up to?").status_code == 200
-    refused, summed = (content.split("### Lookup")[-1] for content in seen)
+    refused, summed = (content.split("### Lookup")[-1] for content in seen[:2])
     assert "reference only" in seen[0] and "summary document" in refused and '"result"' not in refused
     assert ask_tools.FLAGGED_REFUSAL in summed  # the two bills cover one period: the overlap check is open
 
@@ -274,7 +277,7 @@ def test_a_question_the_data_cannot_answer_is_answered_plainly_without_inventing
         wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
     model = FakeModel(tools(("list_documents", {"query": "september"})),
-                      {"answerable": False, "answer": "No September document is held on this engagement."})
+                      {"answerable": False})
     use(monkeypatch, model)
     body = ask_it(eid, "What was the September gas bill?").json()
     assert body["status"] == "no_data" and body["answer"] == ask.NO_DATA_NOTE and body["citations"] == []
@@ -284,13 +287,13 @@ def test_a_question_the_data_cannot_answer_is_answered_plainly_without_inventing
 def test_an_answer_that_invents_a_number_or_a_source_is_never_returned(
         wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
-    bad = {"answer": "Kent used 777 MMBtu [doc:D0#p1] and 5 more [doc:NOPE#p9].", "cited": ["doc:D0#p1"]}
+    bad = {"statements": [says("Kent used 777 MMBtu.", "doc:D0"), says("There is a second meter.", "doc:NOPE#p9")]}
     model = FakeModel(tools(("list_documents", {})), bad, bad, bad)
     use(monkeypatch, model)
     body = ask_it(eid).json()
     assert body["status"] == "unverified" and "777" not in body["answer"] and body["citations"] == []
     for rules in audit_events(eid)[0]["metadata"]["refused_for"]:  # why, by rule name and count: never what was said
-        assert rules["unknown_ref"] == 1 and rules["number_in_no_lookup"] == 1
+        assert rules["unknown_ref"] == 1 and rules["figure_not_in_source"] == 1
         assert all(re.fullmatch(r"[a-z_:]+", rule) and isinstance(n, int) for rule, n in rules.items())
     assert len(usage(eid)) == 3  # one more try, and the sent-back answers were paid for and are recorded
 
@@ -307,7 +310,7 @@ def test_the_lookups_never_show_another_engagements_or_another_organizations_doc
     model = FakeModel(
         tools(("list_documents", {}), ("get_evidence_tree", {}), ("get_document_values", {"document_id": "OTHER-ENG"}),
               ("get_document_values", {"document_id": "OTHER-ORG"}), ("get_document_values", {"document_id": "D0"})),
-        {"answerable": False, "answer": "No other document is on this engagement."})
+        {"answerable": False})
     use(monkeypatch, model)
     assert ask_it(eid).status_code == 200
     seen = model.contents[1]
@@ -321,7 +324,7 @@ def test_a_lookup_that_fails_tells_the_model_and_never_fails_the_question(
     eid = engagement(wired, docs=1)
     model = FakeModel(tools(("get_line_schedule", {"line_key": "s1:stationary:nothing:f9"}),
                             ("no_such_lookup", {}), ("get_document_values", {})),
-                      {"answerable": False, "answer": "Nothing usable could be read."})
+                      {"answerable": False})
     use(monkeypatch, model)
     assert ask_it(eid).status_code == 200
     assert "does not exist" in model.contents[1] and "No lookup named" in model.contents[1]
@@ -335,7 +338,7 @@ def test_readers_may_ask_and_everyone_else_is_refused_without_a_model_call(
     eid = engagement(wired, docs=1)
     someone_elses = engagement(wired, docs=1, token="a_admin")  # an org member who is not on it
     for token in ("a_member", "a_admin", "provider"):
-        model = FakeModel({"answerable": False, "answer": "Nothing."})
+        model = FakeModel({"answerable": False})
         use(monkeypatch, model)
         assert ask_it(eid, token=token).status_code == 200, token
         assert len(model.contents) == 1
@@ -374,7 +377,7 @@ def test_a_client_user_is_refused(wired: FakeStore, monkeypatch: pytest.MonkeyPa
 def test_an_archived_engagement_may_still_be_asked_about(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
     assert call("PATCH", f"{BASE}/{eid}", "a_admin", {"status": "archived"}).status_code == 200
-    use(monkeypatch, FakeModel(tools(("list_documents", {})), {"answerable": False, "answer": "None."}))
+    use(monkeypatch, FakeModel(tools(("list_documents", {})), {"answerable": False}))
     assert ask_it(eid).status_code == 200
 
 
@@ -403,7 +406,7 @@ def test_the_limit_is_checked_before_every_call_so_a_question_cannot_run_past_it
         wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
     seed_spend(eid, 990_000)  # 0.99 USD of 1.00
-    model = FakeModel(tools(("list_documents", {})), {"answerable": False, "answer": "Never reached."}, cost=20_000)
+    model = FakeModel(tools(("list_documents", {})), {"answerable": False}, cost=20_000)
     use(monkeypatch, model)
     response = ask_it(eid)
     assert response.status_code == 409 and response.json()["code"] == "ai_limit_reached"
@@ -448,9 +451,7 @@ def test_a_draft_request_comes_back_as_an_object_and_nothing_is_saved_or_sent(
         return f"No bill covers Mar 2025 [{ref}]. A draft request is attached.", [ref]
 
     def reply(content: str) -> dict[str, Any]:
-        gap = ref_of(refs_in(content), "calc:check:")
-        facts = [stated("No bill covers Mar 2025", (gap,), kind="missing", period="2025-03")]
-        return final(pick, draft_request=[draft], facts=facts)(content)
+        return final(pick, draft_request=[draft])(content)
 
     model = FakeModel(tools(("get_recalculation", {}), ("list_request_categories", {}), ("get_engagement", {})), reply)
     use(monkeypatch, model)
@@ -477,9 +478,7 @@ def test_the_requests_lookup_reads_real_requests_and_an_answer_can_cite_them(
     def pick(refs: list[str]) -> tuple[str, list[str]]:
         return "One request is open: the March gas bill [req:ASK-1].", ["req:ASK-1"]
 
-    facts = [stated("One request is open: the March gas bill", ("requests",), ("req:ASK-1",), kind="count",
-                    value="1", state="open")]
-    use(monkeypatch, FakeModel(tools(("list_requests", {})), final(pick, facts=facts)))
+    use(monkeypatch, FakeModel(tools(("list_requests", {})), final(pick)))
     body = ask_it(eid, "What have we asked the client for?").json()
     assert body["status"] == "answered" and body["citations"] == [
         {"ref": "req:ASK-1", "kind": "request", "label": "March gas bill", "request_id": "ASK-1"}]
@@ -498,8 +497,7 @@ def test_the_methodology_lookup_cites_what_sustentras_ai_suggested(
         return ("It suggested Operational Control, quoting page 4 [doc:doc-1#p4], for the consolidation approach "
                 "[meth:consolidation_approach].", ["doc:doc-1#p4", "meth:consolidation_approach"])
 
-    facts = [stated("It suggested Operational Control, quoting page 4", ("meth:consolidation_approach",), ("doc:doc-1",))]
-    model = FakeModel(tools(("get_methodology", {"query": "consolidation approach"})), final(pick, facts=facts))
+    model = FakeModel(tools(("get_methodology", {"query": "consolidation approach"})), final(pick))
     use(monkeypatch, model)
     response = ask_it(eid, "Why was operational control suggested?")
     assert response.status_code == 200 and response.json()["status"] == "answered", response.text
@@ -517,7 +515,7 @@ def test_asking_changes_nothing_but_the_ledger_and_one_audit_event_per_question(
         return f"{SECRET}-ANSWER 310 [doc:D0#p1]", ["doc:D0#p1"]
 
     use(monkeypatch, FakeModel(tools(("get_document_values", {"document_id": "D0"}), ("get_recalculation", {})),
-                               final(pick, facts=[stated(f"{SECRET}-ANSWER 310", ("doc:D0", "310"))])))
+                               final(pick)))
     assert ask_it(eid, f"{SECRET} what did Kent use?", history=[
         {"role": "user", "text": "earlier"}, {"role": "assistant", "text": "reply"}]).status_code == 200
     assert counts() == before and call("GET", f"{BASE}/{eid}", "a_member").json() == state_before
@@ -553,7 +551,7 @@ def test_the_placeholder_chat_route_is_gone(wired: FakeStore) -> None:
 def test_the_question_is_audited_but_kept_out_of_the_activity_feed(wired: FakeStore,
                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
-    use(monkeypatch, FakeModel({"answerable": False, "answer": f"{SECRET}-ANSWER nothing here."}))
+    use(monkeypatch, FakeModel({"answerable": False}))
     assert ask_it(eid, f"{SECRET} question").status_code == 200
     assert len(audit_events(eid)) == 1
     feed = call("GET", path(eid, "activity"), "a_member")
@@ -564,7 +562,7 @@ def test_the_question_is_audited_but_kept_out_of_the_activity_feed(wired: FakeSt
 def test_an_unusable_reply_is_asked_again_and_each_call_is_recorded(wired: FakeStore,
                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
-    model = FakeModel({}, {}, {"answerable": False, "answer": "No data answers that."},
+    model = FakeModel({}, {}, {"answerable": False},
                       outcomes=["incomplete", "invalid", "ok"])
     use(monkeypatch, model)
     body = ask_it(eid).json()
@@ -583,7 +581,7 @@ def test_one_question_in_flight_per_person_and_a_rate_per_minute(wired: FakeStor
     busy = ask_it(eid)
     assert busy.status_code == 429 and busy.json()["code"] == "ask_busy" and "retry-after" in busy.headers
     assistant_api.reset_throttle()
-    nope = {"answerable": False, "answer": "No data answers that."}
+    nope = {"answerable": False}
     use(monkeypatch, FakeModel(*[nope] * assistant_api.MAX_PER_MINUTE))
     for _ in range(assistant_api.MAX_PER_MINUTE):
         assert ask_it(eid).status_code == 200
@@ -598,7 +596,7 @@ def test_a_timed_out_question_still_records_its_call_and_holds_the_slot_until_it
     eid = engagement(wired, docs=1)
     monkeypatch.setattr(ask, "MAX_SECONDS", 0.3)
     monkeypatch.setattr(ask, "CALL_SECONDS", 0.1)
-    use(monkeypatch, FakeModel({"answerable": False, "answer": "No data answers that."}, delay=1.5))
+    use(monkeypatch, FakeModel({"answerable": False}, delay=1.5))
     held: list[bool] = []
 
     async def question_then_wait() -> Any:
@@ -624,11 +622,10 @@ def test_slow_calls_fit_the_budget_two_lookup_rounds_and_a_retry(wired: FakeStor
     eid = engagement(wired, docs=1)
     monkeypatch.setattr(ask, "MAX_SECONDS", 2.5)
     monkeypatch.setattr(ask, "CALL_SECONDS", 0.3)
-    bad = {"answer": "Kent used 777 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"]}
+    bad = {"statements": [says("Kent used 777 MMBtu.", "doc:D0#p1")]}
 
     def good(content: str) -> dict[str, Any]:
-        return {"answer": "Kent used 310 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"],
-                "facts": [stated("Kent used 310 MMBtu", ("doc:D0", "310", "MMBtu"))]}
+        return {"statements": [says("Kent used 310 MMBtu.", "doc:D0#p1")]}
 
     model = FakeModel(tools(("list_documents", {})), tools(("get_document_values", {"document_id": "D0"})), bad, good,
                       delay=0.16)
@@ -646,7 +643,7 @@ def test_each_call_is_given_the_time_left_as_its_timeout(wired: FakeStore, monke
         seen.append(timeout_s)
         return model
 
-    model = FakeModel({"answerable": False, "answer": "No data answers that."})
+    model = FakeModel({"answerable": False})
     monkeypatch.setattr(assistant_api, "get_settings", lambda: ON)
     monkeypatch.setattr(assistant_api, "new_client", client_for)
     assert ask_it(eid).status_code == 200
@@ -657,8 +654,7 @@ def test_the_second_reading_runs_in_what_is_left_of_the_time(wired: FakeStore, m
     eid = engagement(wired, docs=1)
     monkeypatch.setattr(ask, "MAX_SECONDS", 4)
     monkeypatch.setattr(ask, "CALL_SECONDS", 3)  # after two calls of 0.7 s no lookup call could start
-    good = {"answer": "Kent used 310 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"],
-            "facts": [stated("Kent used 310 MMBtu", ("doc:D0", "310", "MMBtu"))]}
+    good = {"statements": [says("Kent used 310 MMBtu.", "doc:D0#p1")]}
     model = FakeModel(tools(("get_document_values", {"document_id": "D0"})), good, delay=0.7)
     use(monkeypatch, model)
     response = ask_it(eid)
@@ -670,7 +666,7 @@ def test_no_call_starts_without_its_own_timeout_left(wired: FakeStore, monkeypat
     eid = engagement(wired, docs=1)
     monkeypatch.setattr(ask, "MAX_SECONDS", 5)
     monkeypatch.setattr(ask, "CALL_SECONDS", 10)  # more than the whole budget: not even the first call may start
-    model = FakeModel({"answerable": False, "answer": "No data answers that."})
+    model = FakeModel({"answerable": False})
     use(monkeypatch, model)
     assert ask_it(eid).status_code == 504 and model.contents == [] and usage(eid) == []
     assert assistant_api._in_flight == set()
