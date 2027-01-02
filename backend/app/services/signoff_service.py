@@ -50,9 +50,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import CurrentUser
-from backend.app.services import engagement_service, evidence_cache
+from backend.app.services import engagement_service, evidence_cache, findings_page
 from backend.app.services.audit_log import write_audit_event
-from backend.app.services.engagement_setup import team_initials_for
+from backend.app.services.engagement_setup import materiality_pct, team_initials_for
 from backend.app.services.methodology_review import META_KEY
 from backend.app.services.request_service import actor_of
 
@@ -528,33 +528,144 @@ def parts_of(target_type: str, target_key: str) -> tuple[str, ...]:
     return METHODOLOGY_PARTS if (target_type, target_key) == ("page", "methodology_review") else VERIFICATION_PARTS
 
 
-async def _findings_page_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, str]:
-    """What the Findings and conclusions page shows beside the figures: the registered findings and the typed fields.
-    Only what they say counts (not who saved them again, or when)."""
+# What Engagement setup's settings show on Findings and conclusions when nothing is stored.
+SHOWN_DEFAULTS = {"methodology": "GHG Protocol Corporate Standard", "assuranceStandard": "ISO 14064-3",
+                  "dataScope": "Scope 1 & 2"}
+DEFAULT_MATERIALITY_PCT = 5.0
+# What the page draws its figures from in the recalculation's answer.
+SHOWN_FIGURES = ("comparisons", "calculation_lines", "calculation_unplaced", "gwp_blocked", "period_blocked",
+                 "tolerance_pct")
+# The documents as this page shows them: a note is on no figure, and a document saved only to hold one is not a change.
+_SHOWN_DOCUMENTS = text(
+    """
+    SELECT count(*) || ':' || md5(coalesce(string_agg(item_key || ':' || md5(kept::text), '|' ORDER BY item_key), ''))
+      FROM (SELECT item_key, payload - 'claim' - 'note' - 'notes' - 'documentId' AS kept
+              FROM workpaper_items WHERE engagement_id = :eid AND kind = 'document') AS d
+     WHERE kept <> '{}'::jsonb
+    """
+)
 
+
+def _words(value: Any) -> str:
+    """Text as the page draws it: a run of white space is one."""
+
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def shown_overview(engagement: Mapping[str, Any]) -> dict[str, str]:
+    """The Engagement overview as Findings and conclusions shows it ("" where it shows a dash)."""
+
+    settings = engagement.get("settings")
+    stored = settings if isinstance(settings, dict) else {}
+
+    def setting(key: str) -> str:
+        value = stored.get(key)
+        return _words(SHOWN_DEFAULTS.get(key, "") if value is None else value)
+
+    return {"company_name": _words(engagement.get("client_name")),
+            "engagement_name": _words(engagement.get("name")),
+            "period_start": str(engagement.get("reporting_period_start") or "")[:10],
+            "period_end": str(engagement.get("reporting_period_end") or "")[:10],
+            "regulation": setting("regulation"), "methodology": setting("methodology"),
+            "assurance_standard": setting("assuranceStandard"), "data_scope": setting("dataScope"),
+            "assurance_level": setting("assuranceLevel")}
+
+
+def _same_materiality(shown: str, engagement: Mapping[str, Any]) -> bool:
+    settings = engagement.get("settings")
+    stored = settings if isinstance(settings, dict) else {}
+    try:
+        seen = float(shown)
+    except ValueError:
+        return shown == str(stored.get("materialityThreshold", "")).replace("%", "", 1)
+    pct = materiality_pct(stored)
+    return seen == (DEFAULT_MATERIALITY_PCT if pct is None else pct)
+
+
+def _shown_finding(data_point: Any, label: Any, sentence: Any, status: Any) -> list[str]:
+    """What the page shows of one finding, and the row it puts it on."""
+
+    return [str(data_point or ""), _words(label), _words(sentence), str(status or "")]
+
+
+async def _stored_findings(db: AsyncSession, engagement_id: uuid.UUID) -> list[list[str]]:
     rows = (await db.execute(
-        text("SELECT kind, item_key, payload FROM workpaper_items WHERE engagement_id = :eid "
-             "AND kind IN ('finding', 'findings_field') ORDER BY kind, item_key"), {"eid": engagement["id"]}
-    )).mappings().all()
-    payloads = [(r["kind"], r["item_key"],
-                 r["payload"] if isinstance(r["payload"], Mapping) else json.loads(r["payload"])) for r in rows]
-    stamps = ("recordedBy", "recordedAt")
-    return {
-        "findings": evidence_cache.digest(
-            [[key, {k: v for k, v in p.items() if k not in stamps}] for kind, key, p in payloads if kind == "finding"]),
-        "conclusions": evidence_cache.digest(
-            [[key, p.get("value")] for kind, key, p in payloads if kind == "findings_field" and p.get("value")]),
-    }
+        text("SELECT payload FROM workpaper_items WHERE engagement_id = :eid AND kind = 'finding'"),
+        {"eid": engagement_id})).scalars().all()
+    payloads = [r if isinstance(r, Mapping) else json.loads(r) for r in rows]
+    return sorted(_shown_finding(p.get("dataPointId"), p.get("dataPointLabel"), p.get("sentence"), p.get("status"))
+                  for p in payloads)
+
+
+async def _accepted_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[str]:
+    """The calculation lines whose recalculated figure the page shows: those of the run with an Accept that holds."""
+
+    streams = await _events(db, engagement["id"])
+    held = {key: signed[-1] for (kind, key, role), events in streams.items()
+            if kind == "calc_line" and role == DEFAULT_ROLE and (signed := standing(events))}
+    if not held:
+        return []
+    now = await compute_basis(db, engagement)
+    figures = await _figures_or_none(db, engagement, user)
+    return sorted(key for key, event in held.items()
+                  if (figures is None or key in figures)
+                  and not _stale(event, _with_figure(now, figures, key))["stale"])
+
+
+async def _shown_documents(db: AsyncSession, engagement_id: uuid.UUID) -> str:
+    return str((await db.execute(_SHOWN_DOCUMENTS, {"eid": engagement_id})).scalar_one())
 
 
 async def target_basis(db: AsyncSession, engagement: Mapping[str, Any], target_type: str, target_key: str,
-                       basis: Mapping[str, str] | None = None) -> dict[str, str]:
-    """``compute_basis`` with what one page adds of its own."""
+                       user: CurrentUser, basis: Mapping[str, str] | None = None) -> dict[str, str]:
+    """``compute_basis``, and for Findings and conclusions what that page shows: its setup overview, accepted lines,
+    findings and typed fields, and its documents without their notes."""
 
     found = dict(basis if basis is not None else await compute_basis(db, engagement))
-    if (target_type, target_key) == ("page", FINDINGS_PAGE):
-        found |= await _findings_page_basis(db, engagement)
+    if (target_type, target_key) != ("page", FINDINGS_PAGE):
+        return found
+    fields = await findings_page.list_fields(db, engagement["id"])
+    found["documents"] = await _shown_documents(db, engagement["id"])
+    found["settings"] = evidence_cache.digest([found["settings"], shown_overview(engagement)])
+    found["lines"] = f"{found['lines']}:{evidence_cache.digest(await _accepted_lines(db, engagement, user))}"
+    found["findings"] = evidence_cache.digest(await _stored_findings(db, engagement["id"]))
+    found["conclusions"] = evidence_cache.digest([[f["field"], f["value"]] for f in fields if f["value"]])
     return found
+
+
+async def page_token(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> str:
+    """One fingerprint of what Findings and conclusions works its figures from, and of the figures themselves. The
+    page reads it before its figures and sends it back with Accept and Review."""
+
+    from backend.app.api import recalculation  # lazy: the api package imports services
+
+    try:
+        async with db.begin_nested():
+            run = await recalculation.run_recalculation(db, dict(engagement), user)
+    except Exception:  # nothing is signed on a figure that cannot be checked
+        logger.exception("page figures not worked out (engagement %s)", engagement["id"])
+        raise SignoffError(503, "figure_unavailable") from None
+    basis = await compute_basis(db, engagement)
+    basis["documents"] = await _shown_documents(db, engagement["id"])
+    return evidence_cache.digest([basis, {key: run.get(key) for key in SHOWN_FIGURES}])
+
+
+async def _check_shown(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                       shown: Mapping[str, Any]) -> None:
+    """409 ``page_changed`` when what the signer's page showed is not what would be signed. ``fields`` names the typed
+    fields whose version differs."""
+
+    versions = {f["field"]: f["version"] for f in await findings_page.list_fields(db, engagement["id"])}
+    changed = [f for f in findings_page.FIELDS if shown["fields"].get(f, 0) != versions.get(f, 0)]
+    overview = {key: _words(value) for key, value in shown["overview"].items()}
+    materiality = overview.pop("materiality", "")
+    findings = sorted(_shown_finding(f["data_point_id"], f["label"], f["sentence"], f["status"])
+                      for f in shown["findings"])
+    if (changed or overview != shown_overview(engagement) or not _same_materiality(materiality, engagement)
+            or findings != await _stored_findings(db, engagement["id"])
+            or sorted(set(shown["accepted"])) != await _accepted_lines(db, engagement, user)
+            or shown["basis"] != await page_token(db, engagement, user)):
+        raise SignoffError(409, "page_changed", {"fields": changed})
 
 
 # --- reads ---------------------------------------------------------------------------
@@ -576,7 +687,10 @@ def standing(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     A calculation line is accepted once: its latest event is the only signature (PRO-79). On the others a cancel by someone with none standing was written when a target had one signature that anyone could cancel
     (before PRO-79): it takes that one back."""
 
-    if events and events[0].get("target_type") == "calc_line":
+    first = events[0] if events else {}
+    one_holder = first.get("target_type") == "calc_line" or (  # and so is the Findings page's Accept (PRO-198)
+        (first.get("target_type"), first.get("target_key"), first.get("role")) == ("page", FINDINGS_PAGE, ACCEPT_ROLE))
+    if one_holder:
         return events[-1:] if events[-1]["action"] == "signed" else []
     held: dict[str, dict[str, Any]] = {}
     for event in events:
@@ -683,8 +797,8 @@ async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: 
     lines = (await evidence_lines(db, engagement, user)
              if any(kind == EVIDENCE_LINE and held[(kind, key)] for kind, key in signoffs) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
-    findings_page = (await target_basis(db, engagement, "page", FINDINGS_PAGE, now_basis)
-                     if ("page", FINDINGS_PAGE) in signoffs else now_basis)
+    page_now = (await target_basis(db, engagement, "page", FINDINGS_PAGE, user, now_basis)
+                if ("page", FINDINGS_PAGE) in signoffs else now_basis)
     figures: dict[str, str] | None = None
     if any(kind == "calc_line" and any(FIGURE in (e.get("basis") or {}) for e in held[(kind, key)])
            for kind, key in signoffs):
@@ -697,7 +811,7 @@ async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: 
             return _document_basis(documents.get(key), accepts.get(key))
         if kind == "calc_line":
             return _with_figure(now_basis, figures, key)
-        return findings_page if (kind, key) == ("page", FINDINGS_PAGE) else now_basis
+        return page_now if (kind, key) == ("page", FINDINGS_PAGE) else now_basis
 
     # a summary document's state carries its file name, for the workbook's Sign-offs sheet
     return [{**_state(events, basis_of(kind, key), user),
@@ -754,7 +868,7 @@ async def review_trail(db: AsyncSession, engagement: Mapping[str, Any], user: Cu
             if _holding(event, documents.get(event["target_key"])):
                 add(accepted, "supporting_documents", [{**signature, "stale_parts": []}])
         elif (event["target_type"], event["target_key"]) == ("page", FINDINGS_PAGE):
-            now = await target_basis(db, engagement, "page", FINDINGS_PAGE)
+            now = await target_basis(db, engagement, "page", FINDINGS_PAGE, user)
             add(accepted, FINDINGS_PAGE, [{**signature, **_stale(event, now)}])
 
     return [{"page": page, "reviewed": _people(reviewed[page]),
@@ -797,7 +911,7 @@ async def _known_line_keys(engagement: Mapping[str, Any], user: CurrentUser, db:
 
 async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, *, target_type: Any,
                 target_key: Any, action: Any, note: Any, meta: Mapping[str, Any],
-                role: Any = DEFAULT_ROLE) -> dict[str, Any]:
+                role: Any = DEFAULT_ROLE, shown: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Sign or cancel; returns the target's new state. The engagement row lock makes the writers of one
     engagement take turns, so two clicks at once give one event and one 409; the UNIQUE (..., seq_no) index
     backs it up. The basis is read under the lock, in the transaction that writes the sign-off, so whatever
@@ -837,8 +951,11 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         if document is None and verb == "sign":
             raise SignoffError(404, "document_not_found")
     name, initials = signer_of(locked, user)
+    page_seen: dict[str, str] | None = None
 
     async def basis_now() -> dict[str, str]:
+        if page_seen is not None:
+            return dict(page_seen)
         if kind == SUMMARY_DOCUMENT:
             if role == ACCEPT_ROLE:
                 return ({"reading": document["reading"], "edits": document["edits"]} if document
@@ -854,9 +971,14 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                 raise SignoffError(503, "figure_unavailable") from None
             return _with_figure(now, figures, key)
         if kind != EVIDENCE_LINE:
-            return await target_basis(db, locked, kind, key)
+            return await target_basis(db, locked, kind, key, user)
         found = (await evidence_lines(db, locked, user)).get(key)
         return found["basis"] if found else {"values": evidence_cache.digest([])}
+
+    if shown is not None and verb == "sign" and (kind, key) == ("page", FINDINGS_PAGE):
+        # The basis is read first and then checked: a change that lands between the two is refused, never signed.
+        page_seen = await basis_now()
+        await _check_shown(db, locked, user, shown)
 
     async def stream() -> list[dict[str, Any]]:
         found = await _events(db, locked["id"], target_type=kind, target_key=key)

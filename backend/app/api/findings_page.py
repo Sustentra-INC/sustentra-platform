@@ -113,6 +113,23 @@ async def save_findings_field(
     return FindingsField(**saved)
 
 
+class ReviewBasis(BaseModel):
+    basis: str
+
+
+@router.get("/engagements/{engagement_id}/review-basis", response_model=ReviewBasis)
+async def review_basis(
+    engagement_id: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Any:
+    engagement = await _engagement(db, engagement_id, user, write=False)
+    try:
+        return ReviewBasis(basis=await signoffs.page_token(db, engagement, user))
+    except signoffs.SignoffError as exc:
+        return JSONResponse(status_code=exc.status, content={"detail": exc.code})
+
+
 @router.get("/engagements/{engagement_id}/review-trail", response_model=ReviewTrail)
 async def review_trail(
     engagement_id: str,

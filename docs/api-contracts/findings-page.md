@@ -30,7 +30,8 @@ started from, 0 for a field never saved. `200` with the field. Saving the stored
 - `409 engagement_archived`.
 - `422 invalid_field`, `invalid_value` (a NUL or a lone surrogate), `invalid_number`, `value_too_long`.
 
-The audit log records the field's name, never its text.
+The audit log records the field's name, never its text. The activity list shows a person's saves of one field, each
+within 5 minutes of the next, as one row (`count`, `first_at`, `event_ids`); the audit log and the CSV keep every save.
 
 ## GET /api/v1/engagements/{engagement_id}/review-trail
 
@@ -51,5 +52,36 @@ order `supporting_documents`, `methodology_review`, `verification`, `findings_an
 `POST .../signoffs` with `target_type: "page"`, `target_key: "findings_and_conclusions"`. `role: "reviewer"` is the
 Review; `role: "preparer"` is the page's Accept (only this page and summary documents have one). One Accept stands at a
 time (`409 already_signed`), anyone with write access may cancel it, and an outdated one is replaced by a new `sign`.
-Review does not need the Accept. Both go stale as Verification's page sign-off does, and also on a changed registered
-finding (`stale_parts: ["findings"]`) or typed field (`["conclusions"]`). An Accept is not listed by `GET .../signoffs`.
+Review does not need the Accept. An Accept is not listed by `GET .../signoffs`. A `sign` or `cancel` of the Accept
+answers from its latest event: undoing it leaves none, whoever accepted before.
+
+Both go stale as Verification's page sign-off does, and also when what the page shows changes:
+
+| `stale_parts` | what changed |
+|---|---|
+| `settings` | also company name, engagement name, reporting period, regulation, methodology, assurance standard, data scope or assurance level (storing the default the page already showed is no change) |
+| `lines` | also which calculation lines are shown as accepted |
+| `findings` | a finding's row, label, sentence or status (not its cause or anything else the page does not show) |
+| `conclusions` | a typed field's value |
+
+A note on a document does not make this page stale.
+
+### What the signer saw
+
+`GET /api/v1/engagements/{engagement_id}/review-basis` answers `200 { "basis": "<fingerprint>" }`: of what the figures
+are worked from and of the recalculation's figures. The page reads it before its figures. `503 figure_unavailable` when
+they cannot be worked out.
+
+The page sends `shown` with both Accept and Review:
+
+```json
+{ "basis": "…", "fields": { "conclusions": 3 }, "accepted": ["s1:stationary:…"],
+  "findings": [{ "data_point_id": "vr:s1-stationary", "label": "…", "sentence": "…", "status": "…" }],
+  "overview": { "company_name": "…", "engagement_name": "…", "period_start": "2024-01-01", "period_end": "2024-12-31",
+                "regulation": "", "methodology": "…", "assurance_standard": "…", "data_scope": "…",
+                "assurance_level": "…", "materiality": "5" } }
+```
+
+A field left out of `fields` counts as version 0. When any of it is not what would be signed:
+`409 { "detail": "page_changed", "fields": ["conclusions"] }` (`fields`: the typed fields whose version differs) and
+nothing is written. A `sign` without `shown` compares nothing, as before.
