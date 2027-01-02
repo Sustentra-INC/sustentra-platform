@@ -14,7 +14,7 @@ from backend.app.services import ask_sustentra as ask
 from backend.app.services import ask_general, ask_tools
 from backend.app.services.ask_sustentra import Evidence, ToolCall
 from backend.tests.services.test_ask_faults import ENGAGEMENT, Offline, answers, methodology
-from backend.tests.services.ask_support import call, not_held, reader, says, step
+from backend.tests.services.ask_support import call, reader, says, step
 
 SITES = {**ENGAGEMENT, "settings": {"facilities": [{"facilityId": "F1", "name": "Kent Cannery"}]}}
 RENO = {"exclusion:boundary": {"field_id": "exclusion:boundary", "suggestion": None, "decision": {
@@ -172,7 +172,7 @@ def test_one_bill_under_two_keys_is_not_counted_twice(monkeypatch: pytest.Monkey
 def test_a_name_two_different_rows_share_is_never_used(monkeypatch: pytest.MonkeyPatch) -> None:
     collected = ask_tools.Collector()
     for value in (10, 20, 20):
-        ask_tools._figure(collected, "doc:D#p1", "quantity|01/01/25", value, "kWh", "bill")
+        ask_tools._figure(collected, "doc:D#p1", "quantity|01/01/25", value, "kWh", "bill", told="bill")
     assert collected.figures["doc:D#p1|quantity|01/01/25"][1].unit == ""
 
 
@@ -184,21 +184,10 @@ def test_two_lines_named_company_wide_get_different_tags(monkeypatch: pytest.Mon
 
 # --- 5. rounding: once, from the unrounded figure --------------------------------------------------------------
 
-@pytest.mark.parametrize("token", ["100", "100.4", "4", "4.5", "96", "60", "2.5", "2.45", "0.3", "1024.5"])
-def test_a_figure_rounded_once_is_accepted(monkeypatch: pytest.MonkeyPatch, token: str) -> None:
-    assert not_held(f"It is {token}.", looked(monkeypatch)) == []
-
-
-@pytest.mark.parametrize("token", ["4.46", "100.0", "100.000", "5", "101", "999", "0.2"])
-def test_a_figure_rounded_twice_or_with_made_up_places_is_refused(monkeypatch: pytest.MonkeyPatch,
-                                                                  token: str) -> None:
-    assert not_held(f"It is {token}.", looked(monkeypatch)) == [token]
-
-
-def test_a_screen_figure_is_not_rounded_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    evidence = looked(monkeypatch, {"comparisons": [point("scope1_ch4", "Scope 1 CH4", None, 2.45, unit="t")]})
-    assert not_held("It is 2.5, 2.45 or 2.", evidence) == []
-    assert not_held("It is 3.", evidence) == ["3"]  # 2.45, shown 2.5, is not 3
+def test_a_figure_is_shown_as_the_screens_round_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = {k: f.shown for k, f in looked(monkeypatch).figures.items()}
+    assert shown[S1] == shown[S1_POINT] == "100 t CO2e" and shown[S1_REPORTED] == "96 t CO2e"
+    assert shown["calc:scope1_ch4|recalculated"] == "2.5 t" and shown["line:a|activity_total"] == "1,024.5 MMBtu"
 
 
 def test_ties_round_as_the_screens_do(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -242,7 +231,6 @@ def test_tags_for_thousands_of_open_items_are_made_quickly(monkeypatch: pytest.M
 
 NAMES = {"Northwind Foods", "Kent Cannery", "PG&E", "materiality.pdf", "scope-1-fugitive.xlsx", "residual mix steam.pdf",
          "gas-bill-0.pdf"}
-MAIN_TEXT = "Kent Cannery is missing its March gas bill."  # whatever the main call writes is never shown
 
 
 def general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str = "A plain explanation.",
@@ -252,7 +240,7 @@ def general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str = "A pla
     sent: list[tuple[str, str]] = []
 
     async def model(*_: str) -> ask.Step:
-        return step(MAIN_TEXT, general=True)
+        return step(general=True)
 
     async def isolated(system: str, content: str) -> ask.GeneralReply:
         sent.append((system, content))
@@ -286,7 +274,7 @@ def test_a_general_question_is_answered_by_a_call_that_gets_only_the_question(mo
     out, sent = general(monkeypatch, question)
     assert sent == [(ask_general.INSTRUCTIONS, question)]  # nothing else: no names, files, results or earlier turns
     assert out.status == "general" and out.answer == f"{ask.GENERAL_NOTE}\n\nA plain explanation."
-    assert out.model_calls == 3 and MAIN_TEXT not in out.answer
+    assert out.model_calls == 3
 
 
 @pytest.mark.parametrize("question", [
@@ -472,14 +460,6 @@ def test_two_reported_scope_2_lines_can_still_be_added(monkeypatch: pytest.Monke
     assert out["result"] == 47
 
 
-def test_a_no_data_reply_names_no_model_and_holds_no_link(monkeypatch: pytest.MonkeyPatch) -> None:
-    for text in ("I am not able to say; I am Claude.", "I do not know, see www.example.com."):
-        methodology(monkeypatch, {})
-        reply = step(answerable=False, answer=text)
-        out = _run(monkeypatch, "Who are you?", reply, reply, reply)
-        assert out.status == "no_data" and out.answer == ask.NO_DATA_NOTE
-
-
 # --- also: names, exclusions and the second false reply --------------------------------------------------------
 
 def _run(monkeypatch: pytest.MonkeyPatch, question: str, *replies: ask.Step, records: dict[str, Any] | None = None) -> ask.Outcome:
@@ -507,24 +487,21 @@ def _run(monkeypatch: pytest.MonkeyPatch, question: str, *replies: ask.Step, rec
                                       "why is the reno depot missing", "Why is RENO not counted?"])
 def test_a_false_not_in_the_data_reply_never_goes_out(monkeypatch: pytest.MonkeyPatch, question: str) -> None:
     lookup = step(tool_calls=[call("get_engagement")])
-    no = step(answerable=False, answer="The data does not mention Reno.")
+    no = step(answerable=False)
     out = _run(monkeypatch, question, lookup, no, no, no, records=RENO)
-    assert out.status == "unverified" and "does not mention" not in out.answer
-    said = step(answer="Reno is not in this engagement's data [eng:setup].")
-    out = _run(monkeypatch, question, lookup, said, said, said, records=RENO)
     assert out.status == "unverified"
 
 
 def test_an_excluded_source_is_still_caught(monkeypatch: pytest.MonkeyPatch) -> None:
     records = {"exclusion:boundary": {"field_id": "exclusion:boundary", "suggestion": None, "decision": {
         "status": "accepted", "value": "Diesel generators, not material"}}}
-    no = step(answerable=False, answer="The data does not mention diesel.")
+    no = step(answerable=False)
     for question in ("Why is Diesel not counted?", "why is diesel not counted?"):
         assert _run(monkeypatch, question, no, no, no, records=records).status == "unverified"
 
 
 def test_ordinary_words_do_not_count_as_an_excluded_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    no = step(answerable=False, answer="I cannot help with that; I only answer about this engagement.")
+    no = step(answerable=False)
     out = _run(monkeypatch, "Is the Protocol weather nice?", no, records=RENO)
     assert out.status == "no_data" and out.model_calls == 1
 

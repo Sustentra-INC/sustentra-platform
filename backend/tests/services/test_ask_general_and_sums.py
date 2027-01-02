@@ -17,7 +17,7 @@ from backend.app.api import recalculation as recalculation_api
 from backend.app.services import ask_general, ask_tools
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_sustentra import Evidence, Figure, ToolCall
-from backend.tests.services.ask_support import GAS, LOOKUP, Script, call, go, not_held, reader, says, show, step
+from backend.tests.services.ask_support import LOOKUP, Script, call, fact, go, reader, says, show, step
 from backend.tests.services.test_ask_faults import ENGAGEMENT, Offline, answers
 
 GENERAL = "Location-based uses the grid's average. Market-based uses what a company bought. Both are Scope 2."
@@ -63,15 +63,15 @@ def test_a_general_answer_holds_no_quantity(sneaky: str) -> None:
 
 
 def test_an_off_topic_question_is_still_declined() -> None:
-    out = go(Script(step(answerable=False, answer="I cannot help with that; I only answer about emissions.")))
+    out = go(Script(step(answerable=False)))
     assert out.status == "no_data" and ask.GENERAL_NOTE not in out.answer
 
 
-def test_the_glossary_lookup_is_the_glossary_pages_own_text() -> None:
+def test_the_glossary_in_the_fixed_list_is_the_glossary_pages_own_text() -> None:
     page = Path(__file__).parents[3] / "frontend/features/s1/components/GlossaryPage.tsx"
     block = page.read_text().split("const VOCABULARY_ROWS", 1)[1].split("const STATE_ENUMERATION_ROWS", 1)[0]
     terms = re.findall(r'term:\s*"([^"]+)",\s*means:\s*"([^"]+)"', block)
-    assert terms == list(ask_tools.GLOSSARY)
+    assert terms == list(ask_general.GLOSSARY)
 
 
 @pytest.mark.parametrize("answer", [
@@ -158,7 +158,6 @@ def test_any_other_figure_in_a_general_answer_is_refused(answer: str) -> None:
     ("Under an equity share, a company accounts for 100% of the emissions from operations it owns.", False),
     ("Location-based Scope 2 is reported with grid-average factors and market-based with contract factors.", True),
     ("A company with operations in markets that offer supplier-specific data through contractual instruments must report both Scope 2 methods.", True),
-
 ])
 def test_the_word_market_is_not_the_condition(answer: str, fine: bool) -> None:
     assert (broken(answer) == []) is fine
@@ -276,7 +275,7 @@ def test_a_general_answer_is_held_to_the_list_by_a_second_reading() -> None:
 
 @pytest.mark.parametrize("error", [TimeoutError(), ask.BadReply("invalid"), ask.ModelFailed("unavailable")])
 def test_a_general_answer_that_cannot_be_read_again_is_not_shown(error: BaseException) -> None:
-    async def fails(system: str, content: str) -> ask.Judgement:
+    async def fails(system: str, content: str, output_type: Any) -> Any:
         raise error
 
     trail: list[dict[str, int]] = []
@@ -285,7 +284,7 @@ def test_a_general_answer_that_cannot_be_read_again_is_not_shown(error: BaseExce
 
 
 def test_an_ask_module_can_be_imported_first() -> None:
-    for module in ("ask_sustentra", "ask_claims", "ask_check", "ask_general", "ask_records"):
+    for module in ("ask_sustentra", "ask_claims", "ask_sentences", "ask_general", "ask_records"):
         subprocess.run([sys.executable, "-c", f"from backend.app.services import {module}"], check=True, capture_output=True)
 
 
@@ -294,9 +293,9 @@ def test_an_ask_module_can_be_imported_first() -> None:
 def test_the_trail_names_the_rules_broken_and_never_the_words(caplog: pytest.LogCaptureFixture) -> None:
     trail: list[dict[str, int]] = []
     with caplog.at_level("WARNING"):
-        out = go(Script(LOOKUP, step("Zanzibar Mill used 999 MMBtu.", [GAS])), trail=trail)
-    assert out.status == "unverified" and len(trail) == 2 and all(rules["figure_not_in_source"] == 1 for rules in trail)
-    assert "figure_not_in_source=1" in caplog.text
+        out = go(Script(LOOKUP, step(fact("doc:Zanzibar"), fact(show="999"))), trail=trail)
+    assert out.status == "unverified" and trail == [{"unfit:record": 1, "unfit:unknown": 1}] * 2
+    assert "unfit:record=1" in caplog.text
     for hidden in ("Zanzibar", "999", "D1"):
         assert hidden not in caplog.text and hidden not in json.dumps(trail)
 
@@ -324,13 +323,11 @@ def looked(monkeypatch: pytest.MonkeyPatch, result: dict[str, Any]) -> Evidence:
     return evidence
 
 
-def test_a_sum_is_worked_from_the_unrounded_figures_and_is_grounded(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_sum_is_worked_from_the_unrounded_figures(monkeypatch: pytest.MonkeyPatch) -> None:
     evidence = looked(monkeypatch, totals())
-    assert not_held("It is 151.", evidence) == ["151"]
     out = work(evidence, "sum", "calc:scope1|total_co2e_t", "calc:scope2_location|total_co2e_t")
     assert out["result"] == 151 and out["unit"] == "t CO2e" and "missing" not in out  # 100.4 + 50.4, not 100 + 50
-    assert out["ref"] in evidence.refs and not_held("It is 151.", evidence) == []
-    assert not_held("It is 152.", evidence) == ["152"]  # an invented total is still refused
+    assert out["ref"] in evidence.refs and evidence.worked[out["ref"]].result == "151 t CO2e"
 
 
 def test_a_sum_of_different_units_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,12 +354,12 @@ def test_the_answer_itself_says_what_is_missing() -> None:
     async def fake(c: ToolCall, evidence: Evidence) -> str:
         evidence.figures.update({
             "calc:a|x": Figure(Decimal(1), "t CO2e", "A", ("1 item needs input",), "co2e",
-                               covers=ask_tools.emissions("1", "mobile")),
-            "calc:b|x": Figure(Decimal(4), "t CO2e", "B", measure="co2e", covers=ask_tools.emissions("1"))})
+                               covers=ask_tools.emissions("1", "mobile"), told="A", shown="1 t CO2e"),
+            "calc:b|x": Figure(Decimal(4), "t CO2e", "B", measure="co2e", covers=ask_tools.emissions("1"), told="B", shown="4 t CO2e")})
         return show(evidence, ask_tools.calculate(c.arguments, evidence))
 
     script = Script(step(tool_calls=[call("calculate", operation="share", values="calc:a|x; calc:b|x")]),
-                    step("A is 25% of B.", ["calc:worked:1"]))
+                    step(fact("calc:worked:1")))
     out = go(script, look=fake)
     assert out.status == "answered"
-    assert out.answer == "A is 25% of B. [calc:worked:1]\n\nNot complete: 1 item needs input."
+    assert out.answer == "A: 1 t CO2e. B: 4 t CO2e. The first is 25% of the second. [calc:worked:1]\n\nNot complete: 1 item needs input."

@@ -213,7 +213,7 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
 
     async def call_model(system: str, content: str, output_type: type[Reply]) -> Reply:
         left = deadline - time.monotonic()
-        judge = output_type is ask.Judgement
+        judge = output_type in (ask.Judgement, ask.Reading)
         if left < (ask.JUDGE_MIN_SECONDS if judge else ask.CALL_SECONDS):  # not enough time for a call to finish in
             raise TimeoutError
         totals["calls"] += 1
@@ -241,8 +241,8 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
     async def ask_model(system: str, content: str) -> ask.Step:
         return await call_model(system, content, ask.Step)
 
-    async def ask_judge(system: str, content: str) -> ask.Judgement:
-        return await call_model(system, content, ask.Judgement)
+    async def ask_judge(system: str, content: str, output_type: type[Reply]) -> Reply:
+        return await call_model(system, content, output_type)
 
     async def ask_isolated(system: str, content: str) -> ask.GeneralReply:
         return await call_model(system, content, ask.GeneralReply)

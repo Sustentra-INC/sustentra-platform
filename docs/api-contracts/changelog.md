@@ -1,14 +1,14 @@
 # Changelog
 
-## 2027-01-01: Ask Sustentra checks statements against their records
+## 2027-01-02: Ask Sustentra's answers are written by the server
 
-No migration, no new route, and no change to the request, the response or any sentence the server shows.
+No migration, no new route, and no change to the shape of the request or the response.
 
-- `POST …/assistant/ask`: the model now returns short statements with the ids of their records. Code compares their fields with those records, a second reading judges the rest, and a statement that fails is dropped while the others are shown. Before, one failing sentence refused the whole answer. See `assistant.md`.
-- Counts, "all", "the only one" and "none" come from a new read-only lookup, `list_records`. It can appear in `tools_used`.
-- A question the records answer only in part is answered with what is known and what is missing, instead of `no_data`.
-- More is settled by code from the records' fields before the second reading: comparisons, missing months, long bills, states of the named file, who did something, causes, "final", a scope's figure. A list is never cut short: it is shown whole, or its count is. When the second reading says an answer misleads, nothing is shown.
-- A draft request is dropped when it asks for a bill that is already here, names a place that is not a facility, or asks for a date outside the reporting period.
+- `POST …/assistant/ask`: the model now picks facts (a record and which fact of it) and the server writes every sentence of an answer about the engagement, from the record. The model's own words are never shown there. Before, it wrote the answer and the server checked it. General answers are unchanged. See `assistant.md` and `../ask-sustentra-facts.md`.
+- Counts, "all" and "none" come from a new read-only lookup, `list_records`. It can appear in `tools_used`; `get_glossary` no longer does.
+- A question the records answer only in part is answered with what they hold, instead of `no_data`.
+- The second reading now says whether the facts answer the question and whether something misleading is left out.
+- `draft_request`: title and body are the server's words too. `type` is `missing_document`, `replace_document` or `confirm_or_restate`. A draft is dropped when it asks for a bill that is already here, or for a month outside the reporting period.
 
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 

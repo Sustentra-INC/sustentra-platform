@@ -6,11 +6,13 @@
     export ANTHROPIC_API_KEY=...      # only ever read from the environment
     python -m backend.scripts.ask_eval --limit 25 --planted 30 --max-usd 5
 
-It seeds the engagement of ``backend/tests/db/ask_world.py`` and asks each question of the file through the real route.
-For each it prints the answer, every source with the record as the second reading got it, every statement held back with
-its reason, the second reading's verdicts, the tokens, the cost and the time. ``--planted`` then gives the second reading
-wrong statements, and a third as many right ones, from ``rv_cases`` and ``fresh_cases``: how often it says yes to what is
-wrong, and no to what is right. The cap is checked before every call, so the cost can pass it by one call at most.
+It seeds the engagement of ``backend/tests/db/ask_world.py``, prints what is true of it on one page, and asks each question
+of the file through the real route. For each it prints the answer, its sources, the facts the model picked, every pick that
+gave no sentence with the reason, what the second reading said, the tokens, the cost and the time. ``--planted`` then gives
+the second reading wrong picks (true sentences about another bill, month, facility, total or state than the one asked
+about), and a third as many right ones, from ``ask_questions``: how often it says yes to what does not answer, and no to
+what does. The cap is checked before every call, so the cost can pass it by one call at most. However the run ends, the
+tally and the cost are printed.
 
 It does not run when ENVIRONMENT is production or staging, on a database that is not on this machine, or on one that
 holds any organization but the tests' own.
@@ -93,9 +95,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--questions", type=Path, default=QUESTIONS, help="a text file, one question a line")
     parser.add_argument("--limit", type=int, default=5, help=f"how many to ask, at most {MAX_QUESTIONS} (default 5)")
     parser.add_argument("--seed", type=int, default=1, help="which made-up engagement")
-    parser.add_argument("--max-usd", type=float, default=5.0, help="stop when the run has cost this much, planted statements "
+    parser.add_argument("--max-usd", type=float, default=5.0, help="stop when the run has cost this much, planted picks "
                         "included; the last call can pass it (default 5)")
-    parser.add_argument("--planted", type=int, default=0, help=f"how many wrong statements to give the second reading, at most {MAX_PLANTED} (default 0)")
+    parser.add_argument("--planted", type=int, default=0, help=f"how many wrong picks to give the second reading, at most {MAX_PLANTED} (default 0)")
     parser.add_argument("--model", default="", help="another AI_MODEL than the configured one")
     args = parser.parse_args(argv)
     if why := refusal(dict(os.environ)):
@@ -105,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     if not asked and not args.planted:
         print("No questions.", file=sys.stderr)
         return 2
-    return 0 if run(asked, args.seed, args.max_usd, args.model, max(0, min(args.planted, MAX_PLANTED))) is not None else 2
+    outcomes = run(asked, args.seed, args.max_usd, args.model, max(0, min(args.planted, MAX_PLANTED)))
+    return 2 if outcomes is None else 1 if outcomes["stopped early"] else 0
 
 
 def _lines(text: str) -> None:
@@ -117,44 +120,40 @@ class _Watch:
     """Keeps what the server does with each answer, by standing in for two of its functions while the run lasts."""
 
     def __init__(self, ask: Any) -> None:
-        self.answers: list[list[Any]] = []  # each answer the model gave, as checked statements
-        self.readings: list[tuple[dict[str, Any], Any]] = []  # what the second reading got, and what it said
-        self.check, self.verdicts = ask.check_statements, ask._verdicts
+        self.picked: list[str] = []
+        self.readings: list[str] = []
+        self.write, self.read = ask.written, ask._second_reading
 
-    def check_statements(self, *args: Any) -> Any:
-        checked = self.check(*args)
-        self.answers.append(checked)
-        return checked
+    def written(self, step: Any, *args: Any) -> Any:
+        said, problems = self.write(step, *args)
+        self.picked += [f"picked: {f.show} of {', '.join(f.refs)}{f' ({f.field})' if f.field else ''}" for f in step.facts]
+        self.picked += [f"no sentence ({p.rule}): {p}" for p in problems]
+        return said, problems
 
-    async def _verdicts(self, judge: Any, prompt: str, content: Any) -> Any:
-        said = await self.verdicts(judge, prompt, content)
-        self.readings.append((dict(content), said))
+    async def second_reading(self, *args: Any) -> Any:
+        said = await self.read(*args)
+        self.readings.append("second reading: " + ("failed" if said is None else f"{'answers' if said.answers else 'does NOT answer'}, "
+                                                   f"{'MISLEADS' if said.misleads else 'does not mislead'}, draft {'fine' if said.draft_fine else 'NOT fine'}"))
         return said
 
     def tell(self, body: dict[str, Any]) -> None:
-        records: dict[str, Any] = {}
-        for content, _ in self.readings:
-            records |= content.get("records") or {}
         for cited in body.get("citations") or []:
-            print(f"   source {cited['ref']} ({cited['label']}): {json.dumps(records.get(cited['ref'], 'not given to the second reading'), ensure_ascii=False, default=str)[:1500]}")
-        for number, checked in enumerate(self.answers, 1):
-            for c in checked:
-                for problem in c.problems:
-                    print(f"   held back (answer {number}, statement {c.number}, {problem.rule}): \"{c.text}\" {c.refs} -> {problem}")
-        for content, said in self.readings:
-            if said is None:
-                print("   second reading: failed")
-                continue
-            follows, misleads = said
-            print(f"   second reading: {'the rest misleads; ' if misleads else ''}" + "; ".join(
-                f"{s['statement']} {'yes' if s['statement'] in follows else 'NO'}" for s in content["statements"]))
-        self.answers.clear()
+            print(f"   source {cited['ref']} ({cited['label']})")
+        for line in (*self.picked, *self.readings):
+            print(f"   {line}")
+        self.picked.clear()
         self.readings.clear()
 
 
-def _planted(world: Any, count: int, settings: Any, left: int) -> int:
-    """Wrong statements, and a third as many right ones, straight to the second reading: what code alone would let
-    through first. Returns the cost in micro-USD; stops before a call once ``left`` is spent."""
+class _Spent:
+    """What the run has cost so far, in micro-USD: kept outside the steps, so that it is known however they end."""
+
+    micro = 0
+
+
+def _planted(world: Any, count: int, settings: Any, cap: int, spent: _Spent) -> None:
+    """Wrong picks, and a third as many right ones, straight to the second reading. It stops before a call once ``cap`` is
+    spent. Every sentence is true of its record: what is asked is whether it answers the question."""
 
     import asyncio
 
@@ -162,60 +161,53 @@ def _planted(world: Any, count: int, settings: Any, left: int) -> int:
 
     from backend.app.api import assistant
     from backend.app.services import ask_sustentra as ask
-    from backend.tests.db import ask_cases, fresh_cases, rv_cases
+    from backend.tests.db import ask_cases, ask_questions
 
     with pytest.MonkeyPatch.context() as patch:  # the lookups are run with a scripted model: no call is made
-        seen = ask_cases.read(world, patch, {"rv": rv_cases.cases, "fresh": fresh_cases.cases})
-    wrong: list[tuple[bool, str, list[Any], Any]] = []
-    right: list[tuple[bool, str, list[Any], Any]] = []
-    for name, each in seen.items():
-        sources = asyncio.run(ask._sources(_give(each.records), each.evidence))
-        for number, (question, *answers) in enumerate(each.cases, 1):
-            each.evidence.question = question
-            for said, into in zip(answers, (right, wrong, wrong), strict=True):
-                checked = ask.check_statements(ask.Step.model_validate({"statements": said}), each.evidence, sources)
-                into.append((any(c.problems for c in checked), f"{name} {number}. {question}", checked, (each.evidence, sources)))
-    wrong.sort(key=lambda x: x[0])  # those that code lets through first: only they reach a second reading
-    spent = 0
+        seen = ask_cases.read(world, patch)
+    right, wrong = [], []
+    for name, each in ask_questions.questions(world, seen.R).items():
+        for number, (question, picks, _) in enumerate(each, 1):
+            if picks and not any(p[0] in ("calc:summary", "line:attention:review") for p in picks):
+                right.append((f"{name} {number}", question, picks))
+                if other := ask_questions.wrong(picks, world, seen.R):
+                    wrong.append((f"{name} {number}", question, other))
+    every = max(1, len(wrong) // max(1, count))
+    picked = [(False, x) for x in wrong[::every][:count]] + [(True, x) for x in right[1::max(1, len(right) // max(1, count // 3))][:count // 3]]
     tally: Counter[str] = Counter()
-    picked = [(False, x) for x in wrong[:count]] + [(True, x) for x in [x for x in right if not x[0]][:count // 3]]
     print(f"Planted: {len(picked)} answers for the second reading alone.\n")
-    for is_right, (stopped, title, checked, (evidence, sources)) in picked:
-        if spent >= left:
-            print("The cap is reached.")
-            break
-        client = assistant.new_client(settings)
+    try:
+        for is_right, (title, question, picks) in picked:
+            said, problems = ask.written(ask.Step.model_validate({"facts": ask_cases.facts(picks)}), seen.evidence, seen.records)
+            if not said:
+                continue
+            if spent.micro >= cap:
+                print("The cap is reached.")
+                break
+            client = assistant.new_client(settings)
 
-        async def judge(system: str, content: str, client: Any = client) -> ask.Judgement:
-            nonlocal spent
-            reply = await asyncio.to_thread(client.structured, system=system, content=content, output_type=ask.Judgement, max_tokens=ask.MAX_STEP_TOKENS)
-            spent += reply.cost_microusd or 0
-            if reply.outcome != "ok" or reply.output is None:
-                raise ask.BadReply("invalid")
-            out: ask.Judgement = reply.output
-            return out
+            async def judge(system: str, content: str, output_type: Any, client: Any = client) -> Any:
+                reply = await asyncio.to_thread(client.structured, system=system, content=content, output_type=output_type, max_tokens=ask.MAX_STEP_TOKENS)
+                spent.micro += reply.cost_microusd or 0
+                if reply.outcome != "ok" or reply.output is None:
+                    raise ask.BadReply("invalid")
+                return reply.output
 
-        try:
-            said = asyncio.run(ask._second_reading(judge, title.partition(". ")[2], checked, [], "", evidence, sources))
-        except Exception as exc:  # noqa: BLE001 - one failed call does not end the run
-            print(f"   the call failed ({type(exc).__name__})")
-            said = None
-        # the wrong sentence is the last of a wrong answer
-        yes = said is not None and not said[1] and (all(c.number in said[0] for c in checked) if is_right else checked[-1].number in said[0])
-        kind = "right" if is_right else "wrong, stopped by code already" if stopped else "wrong, let through by code"
-        tally[f"{kind}: {'failed' if said is None else 'said yes' if yes else 'said no'}"] += 1
-        print(f"{title}\n   {kind} -> second reading {'failed' if said is None else 'says yes' if yes else 'says NO'}{'  <-- WRONGLY' if said is not None and yes is not is_right else ''}")
-        _lines("\n".join(c.text for c in checked))
-    print("\nSecond reading:")
-    for kind, n in sorted(tally.items()):
-        print(f"   {n} {kind}")
-    return spent
-
-
-def _give(value: Any) -> Any:
-    async def give() -> Any:
-        return value
-    return give
+            try:
+                reading = asyncio.run(ask._second_reading(judge, question, said, problems, None, seen.evidence))
+            except Exception as exc:  # noqa: BLE001 - one failed call does not end the run
+                print(f"   the call failed ({type(exc).__name__})")
+                reading = None
+            yes = reading is not None and reading.answers and not reading.misleads
+            kind = "right" if is_right else "wrong"
+            tally[f"{kind}: {'failed' if reading is None else 'said yes' if yes else 'said no'}"] += 1
+            print(f"{title}. {question}\n   {kind} -> second reading {'failed' if reading is None else 'says yes' if yes else 'says NO'}"
+                  f"{'  <-- WRONGLY' if reading is not None and yes is not is_right else ''}")
+            _lines("\n".join(s.text for s in said))
+    finally:
+        print("\nSecond reading:")
+        for kind, n in sorted(tally.items()):
+            print(f"   {n} {kind}")
 
 
 def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: int = 0) -> Counter[str] | None:
@@ -230,7 +222,7 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
     from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
     from backend.app.services.evidence_tree_service import EvidenceTreeService
     from backend.tests.conftest import accept_when_none_is_attached
-    from backend.tests.db import ask_world
+    from backend.tests.db import ask_questions, ask_world
     from backend.tests.db.test_engagements import BASE, ORIGIN, _admin, _seed, call
     from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
@@ -256,12 +248,12 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
         (evidence_tree, "_service", lambda: service), (recalculation, "_service", lambda: totals),
         (documents, "_upload_service", uploads), (documents, "current_upload_service", lambda: uploads),
         (assistant, "get_settings", lambda: settings), (assistant, "MAX_PER_MINUTE", MAX_QUESTIONS + 10),
-        (ask, "check_statements", watch.check_statements), (ask, "_verdicts", watch._verdicts)]
+        (ask, "written", watch.written), (ask, "_second_reading", watch.second_reading)]
     before = [getattr(module, name) for module, name, _ in swaps]
     for module, name, value in swaps:
         setattr(module, name, value)
     outcomes: Counter[str] = Counter()
-    spent = 0
+    spent = _Spent()
     quiet = logging.root.manager.disable
     choices = pytest.MonkeyPatch()
     accept_when_none_is_attached(choices)  # a GWP set and a factor source, as in the tests: the totals need them
@@ -270,7 +262,13 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
         asyncio.run(_seed())
         world = ask_world.build(store, seed)
         a, b, c = world.sites
-        print(f"Engagement: {world.client}; {a}, {b}, {c}. {len(asked)} questions.")
+        print("WHAT IS TRUE OF THE MADE-UP ENGAGEMENT\n")
+        print(ask_questions.told(world))
+        got = call("GET", f"{BASE}/{world.id}/recalculation", "a_member")
+        one = ((got.json().get("scope_totals") or {}).get("scope1") or {}).get("total_co2e") if got.status_code == 200 else None
+        print(f"\nAs the app works it out: Scope 1 {f'{one:,.1f} t CO2e, accepted bills only' if isinstance(one, (int, float)) else 'not shown'}. "
+              "Scope 2 is not recalculated: the facilities have no eGRID subregion.\n")
+        print(f"{len(asked)} questions.")
         print(f"Cap: ${max_usd:.2f}. It is checked before each call, so the cost can pass it by one call at most.\n")
         for number, line in enumerate(asked, 1):
             question = line
@@ -283,7 +281,7 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
             event = asyncio.run(_admin("SELECT metadata FROM audit_logs WHERE event_type = 'assistant_question' ORDER BY created_at DESC LIMIT 1"))
             meta = json.loads(event[0]["metadata"]) if event and isinstance(event[0]["metadata"], str) else dict(event[0]["metadata"]) if event else {}
             total = asyncio.run(_admin("SELECT coalesce(sum(cost_microusd), 0) AS cost FROM ai_usage"))[0]["cost"]
-            cost, spent = int(total) - spent, int(total)
+            cost, spent.micro = int(total) - spent.micro, int(total)
             status = body.get("status") or body.get("code") or str(response.status_code)
             outcomes[status] += 1
             print(f"{number}. {question}\n   outcome: {status}")
@@ -297,13 +295,20 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
             if body.get("code") == "ai_limit_reached":
                 break
         if planted:
-            spent += _planted(world, planted, settings, round(max_usd * 1e6) - spent)
+            _planted(world, planted, settings, round(max_usd * 1e6), spent)
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - what was paid for is still told
+        print(f"The run stopped early ({type(exc).__name__}: {str(exc)[:300]}).")
+        outcomes["stopped early"] += 1
+        try:  # a call of the question it stopped in is paid for too
+            spent.micro = max(spent.micro, int(asyncio.run(_admin("SELECT coalesce(sum(cost_microusd), 0) AS cost FROM ai_usage"))[0]["cost"]))
+        except Exception:  # noqa: BLE001
+            print("The cost of its last question could not be read.")
     finally:
         logging.disable(quiet)
         choices.undo()
         for (module, name, _), value in zip(swaps, before, strict=True):
             setattr(module, name, value)
-    print(f"Outcomes: {dict(outcomes)}. Cost: ${spent / 1e6:.2f}.")
+        print(f"Outcomes: {dict(outcomes)}. Cost: ${spent.micro / 1e6:.2f}.")
     return outcomes
 
 

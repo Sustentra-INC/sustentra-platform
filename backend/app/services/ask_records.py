@@ -1,4 +1,4 @@
-"""The engagement's records as Ask Sustentra's answers are checked against them, and the lists the server counts. No I/O.
+"""The engagement's records as Ask Sustentra's sentences are written from, and the lists the server counts. No I/O.
 
 ``Records`` is read from the engagement itself (``ask_tools.records``), not from what a lookup happened to return. A
 count, "all", "none" or "the only one" comes from ``listing``: the server goes through the complete list and says how many
@@ -7,19 +7,20 @@ match, out of how many, and which.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from backend.app.services import ask_fuels
+from backend.app.services import ask_fuels, ask_words
 from backend.app.services.ask_claims import Tags, year_month
 
 CLOSED = frozenset({"closed", "resolved", "withdrawn"})
 WHAT = ("documents", "requests", "missing_months", "facilities", "exclusions")
 STATES: dict[str, tuple[str, ...]] = {
     "documents": ("accepted", "not_accepted", "in_totals", "not_in_totals", "set_aside", "not_read",
-                  "possible_duplicate", "out_of_period"),
+                  "possible_duplicate", "out_of_period", "from_the_client"),
     "requests": ("open", "draft", "awaiting_client", "awaiting_review", "closed", "replied", "not_replied"),
     "exclusions": ("accepted", "not_accepted"),
 }
@@ -32,11 +33,22 @@ class Value:
     number: Decimal | None
     unit: str = ""
     accepted: bool = False
-    counted: bool = False
-    months: frozenset[str] = frozenset()  # "2025-01"
+    counted: bool = False  # in the totals
+    start: str = ""  # its service period, "2025-01-01"; "" when it gives none
+    end: str = ""
     site: str = ""
-    covers: str = ""  # what a company's stated total is of: "scope1"
-    days: int = 0  # how many days its service period covers; 0: not known
+    what: str = ""  # the fuel, energy or refrigerant: "natural gas"
+    flow: str = ""  # of a refrigerant: "added" | "recovered"
+    covers: str = ""  # of a total a company's document states: its key, "scope1_total"
+    tags: Tags = frozenset()  # what its record is filed as
+
+    @property
+    def months(self) -> frozenset[str]:
+        return months_between(self.start or self.end, self.end or self.start)
+
+    @property
+    def shown(self) -> str:
+        return ask_words.amount(ask_words.quantity(float(self.number or 0)), self.unit)
 
 
 @dataclass(frozen=True)
@@ -44,13 +56,16 @@ class DocState:
     name: str
     values: tuple[Value, ...] = ()
     fields: tuple[bool, ...] = ()  # every value read from it, quantities or not: accepted
-    withdrawn: bool = False
     aside: bool = False  # left out by the reviewers' decisions, withdrawn included
     flagged: bool = False  # an unresolved possible duplicate or overlap on one of its records
-    read: str = ""  # "", "halted", "partly_read" or "not_read"
+    read: str = ""  # "", "halted", "partly_read", "not_read" or "split"
+    summary: bool = False  # a statement or workbook the company prepared: reference only
     tags: Tags = frozenset()  # category and fuel of the lines it is filed on
     sites: frozenset[str] = frozenset()
-    by_client: bool | None = None  # uploaded by the client; None: not known, so never said
+    by_client: bool = False  # marked as uploaded by the client
+    reviewers: tuple[str, ...] = ()  # who accepted its values
+    kind: str = ""  # its document type
+    rejected: int = 0  # values read from it that a reviewer rejected: in none of the above
 
     @property
     def accepted(self) -> bool | None:
@@ -71,12 +86,15 @@ class DocState:
 
 @dataclass(frozen=True)
 class Gap:
-    """One quality check about missing months."""
+    """One quality check about missing months. ``whole``: of everything the facility has of that fuel; otherwise of one
+    account or meter alone, whose months another may cover."""
 
     ref: str
     site: str
     tags: Tags
     months: frozenset[str]
+    message: str = ""
+    whole: bool = True
 
 
 @dataclass(frozen=True)
@@ -103,9 +121,7 @@ class Records:
     gaps: tuple[Gap, ...] = ()
     sites: tuple[str, ...] = ()
     months: frozenset[str] = frozenset()  # of the reporting period
-    about: dict[str, Any] = field(default_factory=dict)  # client, contacts, approach, GWP set, period, status
-    # when things happened to a record, as "2025-03-04": {"req:ID": {"sent": …}, "doc:ID": {"received": …}}
-    dates: dict[str, dict[str, str]] = field(default_factory=dict)
+    setup: dict[str, str] = field(default_factory=dict)  # a setting of SETUP -> its value in words; "" when not set
 
 
 @dataclass(frozen=True)
@@ -118,6 +134,18 @@ class Listed:
     out_of: int
     members: tuple[str, ...] = ()
     of: Mapping[str, Any] = field(default_factory=dict)  # what it was narrowed to: status, facility, fuel, months
+    values: tuple[tuple[str, Value], ...] = ()  # of documents: their quantities inside what it was narrowed to
+    unknown: int = 0  # documents whose facility, fuel or month is not known, so that they are in neither number
+
+
+def stated_of(key: str) -> str:
+    """What a total in a company's document is of: a Scope 2 total says its basis, or that the document does not."""
+
+    name = key.removesuffix("_total")
+    if name.startswith("scope2"):
+        basis = "market-based" if "market" in name else "location-based" if "location" in name else "basis not stated"
+        return f"Scope 2 ({basis})"
+    return re.sub(r"^Scope(\d)", r"Scope \1", name.replace("_", " ").capitalize())
 
 
 def months_between(start: str, end: str) -> frozenset[str]:
@@ -132,7 +160,7 @@ def months_between(start: str, end: str) -> frozenset[str]:
 
 # --- the lists ------------------------------------------------------------------------------------------------
 
-def _is_of(tags: Tags, fuel: str) -> bool:
+def is_of(tags: Tags, fuel: str) -> bool:
     """Whether the lines a document is filed on are of this fuel or energy type."""
 
     word = ask_fuels.key_of(fuel)
@@ -143,7 +171,8 @@ def _is_of(tags: Tags, fuel: str) -> bool:
 def _document_is(doc: DocState, state: str, period: frozenset[str]) -> bool:
     return {"accepted": doc.accepted is True, "not_accepted": bool(doc.fields) and doc.accepted is not True,
             "in_totals": any(v.counted for v in doc.values), "not_in_totals": not any(v.counted for v in doc.values),
-            "set_aside": doc.aside, "not_read": bool(doc.read), "possible_duplicate": doc.flagged,
+            "set_aside": doc.aside, "from_the_client": doc.by_client, "not_read": doc.read not in ("", "split"),
+            "possible_duplicate": doc.flagged,
             "out_of_period": bool(period and doc.months - period)}[state]
 
 
@@ -152,16 +181,27 @@ def _request_is(asked: Asked, state: str) -> bool:
             "not_replied": asked.replies == 0}.get(state, state in asked.states)
 
 
-def _sums(values: Iterable[Value], months: frozenset[str]) -> list[dict[str, Any]]:
+def fits(value: Value, doc: DocState, site: str, fuel: str, months: frozenset[str]) -> bool | None:
+    """Whether a quantity is of this facility, fuel and these months; None when nothing says so, which is said and never
+    guessed."""
+
+    tags = value.tags or doc.tags
+    asked = [(value.site == site if value.site else None) if site else True,
+             (is_of(tags, fuel) if tags else None) if fuel else True,
+             (bool(value.months & months) if value.months else None) if months else True]
+    return False if False in asked else None if None in asked else True
+
+
+def sums(values: Iterable[Value], months: frozenset[str]) -> list[dict[str, Any]]:
     """Each unit's total, accepted and waiting apart. A value that also covers other months is not in a month's total."""
 
-    out: dict[tuple[str, bool], tuple[Decimal, int]] = {}
+    out: dict[tuple[str, str, bool], tuple[Decimal, int]] = {}
     for v in values:
         if v.number is not None and v.unit and not v.covers and (not months or v.months <= months):
-            total, n = out.get((v.unit, v.accepted), (Decimal(0), 0))
-            out[v.unit, v.accepted] = (total + v.number, n + 1)
-    return [{"quantity": total, "unit": unit, "review": "accepted" if accepted else "not accepted", "values": n}
-            for (unit, accepted), (total, n) in out.items()]
+            total, n = out.get((v.unit, v.flow, v.accepted), (Decimal(0), 0))
+            out[v.unit, v.flow, v.accepted] = (total + v.number, n + 1)
+    return [{"quantity": total, "unit": unit, **({"flow": flow} if flow else {}), "review": "accepted" if accepted else "not accepted",
+             "values": n} for (unit, flow, accepted), (total, n) in out.items()]
 
 
 def listing(records: Records, what: str, *, state: str = "", facility: str = "", fuel: str = "",
@@ -175,6 +215,9 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
     site = next((s for s in records.sites if s.casefold() == facility.casefold()), "")
     if facility and not site:
         return f"No such facility on this engagement. Its facilities are: {'; '.join(records.sites) or 'none listed'}."
+    if fuel and not ask_fuels.known(fuel):
+        return "fuel must be a fuel, an energy type (electricity, steam, heating, cooling) or a refrigerant such as R-410A."
+    fuel = fuel.upper() if ask_fuels.is_refrigerant(fuel) else ask_fuels.key_of(fuel)
     months: frozenset[str] = frozenset()
     if month:
         start, _, end = month.partition("..")
@@ -183,37 +226,37 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
             return "start must be a month such as 2025-07, or months such as 2025-01..2025-03."
     rows: list[dict[str, Any]] = []
     more: dict[str, Any] = {}
+    unknown, values = 0, list[tuple[str, Value]]()
     if what == "documents":
-        unknown, among, values = 0, 0, []
+        among = 0
         for ref, doc in records.documents.items():
-            if (facility and not doc.sites) or (fuel and not doc.tags) or (months and not doc.months):
-                unknown += 1  # nothing says whether it belongs: said, never guessed
-                continue
-            held = [v for v in doc.values if (not facility or v.site == site) and (not months or v.months & months)]
-            if ((facility or months) and not held) or (fuel and not _is_of(doc.tags, fuel)):
+            narrowed = bool(facility or fuel or months)
+            if narrowed and doc.summary:
+                continue  # a statement of the whole company is no facility's, month's or fuel's
+            filed = [Value(None, site=one, tags=doc.tags) for one in sorted(doc.sites) or [""]]  # no quantity was read from it
+            found = [(v, fits(v, doc, site, fuel, months)) for v in doc.values or filed]
+            held = [v for v, fit in found if fit]
+            if not held:
+                unknown += doc.read != "split" and any(fit is None for _, fit in found)
                 continue
             among += 1
             if state and not _document_is(doc, state, records.months):
                 continue
             rows.append({"ref": ref, **_document_row(doc)})
-            values += [v for v in held if not doc.aside and not doc.flagged]
-        more = {"quantities": _sums(values, months)} if fuel or facility else {}
-        left = [why for why, out in (
-            ("documents set aside or flagged as a possible duplicate", any(records.documents[r["ref"]].flagged or records.documents[r["ref"]].aside for r in rows)),
-            ("values that also cover other months", any(months and not v.months <= months for v in values))) if out]
-        if more and left:
-            more["quantities_leave_out"] = left
+            values += [(ref, v) for v in held if v.number is not None]
+        if fuel:
+            more = {"quantities": sums((v for ref, v in values if not records.documents[ref].aside and not records.documents[ref].flagged), months)}
         if unknown:
             more["facility_fuel_or_month_not_known_for"] = unknown
     elif what == "requests":
         among = len(records.requests)
-        rows = [{"ref": ref, **request_row(r, records.dates.get(ref, {}))} for ref, r in records.requests.items()
+        rows = [{"ref": ref, **_request_row(r)} for ref, r in records.requests.items()
                 if not state or _request_is(r, state)]
     elif what == "missing_months":
-        gaps = [g for g in records.gaps if (not facility or g.site == site) and (not fuel or _is_of(g.tags, fuel))
+        gaps = [g for g in records.gaps if (not facility or g.site == site) and (not fuel or is_of(g.tags, fuel))
                 and (not months or g.months & months)]
         among = sum(len(g.months) for g in records.gaps)
-        rows = [{"ref": g.ref, "facility": g.site, "of": sorted({v.replace("_", " ") for _, v in g.tags}), "missing_months": sorted(g.months)} for g in gaps]
+        rows = [{"ref": g.ref, "facility": g.site, "of": sorted({v.replace("_", " ") for k, v in g.tags if k != "site"}), "missing_months": sorted(g.months)} for g in gaps]
     elif what == "facilities":
         among = len(records.sites)
         rows = [{"ref": "eng:setup", "name": s} for s in records.sites if not facility or s == site]
@@ -225,29 +268,7 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
     count = sum(len(r["missing_months"]) for r in rows) if what == "missing_months" else len(rows)
     answer = "none" if not count else "all" if count == among else "the only one" if count == 1 else "some"
     return ({"list_of": what, "that_are": asked or "any", "count": count, "out_of": among, "so": answer, **more,
-             "members": rows}, Listed(what, count, among, tuple(dict.fromkeys(r["ref"] for r in rows)), asked))
-
-
-def members(records: Records, listed: Listed) -> list[Any]:
-    """A list's members as the second reading gets them: what each is called, and its state or its months."""
-
-    if listed.what == "facilities":
-        return [listed.of["facility"]] if listed.of.get("facility") else list(records.sites)
-    gaps = {g.ref: {"facility": g.site, "of": sorted(v.replace("_", " ") for _, v in g.tags), "missing_months": sorted(g.months)}
-            for g in records.gaps}
-    out: list[Any] = []
-    for ref in listed.members:
-        if doc := records.documents.get(ref):
-            out.append([doc.name, doc.review, *sorted(doc.months), *sorted(doc.sites), *(["set aside"] if doc.aside else []),
-                        *(["possible duplicate"] if doc.flagged else []), *([doc.read.replace("_", " ")] if doc.read else [])])
-        elif asked := records.requests.get(ref):
-            out.append([asked.title, *sorted(asked.states), f"{asked.replies} replies from the client"])
-        elif ref in records.exclusions:
-            state, text = records.exclusions[ref]
-            out.append([text, "accepted" if state == "accepted" else "waiting for Accept"])
-        elif ref in gaps:
-            out.append(gaps[ref])
-    return out
+             "members": rows}, Listed(what, count, among, tuple(dict.fromkeys(r["ref"] for r in rows)), asked, tuple(values), unknown))
 
 
 def _document_row(doc: DocState) -> dict[str, Any]:
@@ -257,27 +278,6 @@ def _document_row(doc: DocState) -> dict[str, Any]:
             **({"possible_duplicate_or_overlap": True} if doc.flagged else {})}
 
 
-def request_row(asked: Asked, dates: Mapping[str, str]) -> dict[str, Any]:
+def _request_row(asked: Asked) -> dict[str, Any]:
     return {"number": asked.number, "title": asked.title, "status": sorted(asked.states), "open": asked.open,
-            "replies_from_the_client": asked.replies, "files_from_the_client": asked.files,
-            **({"dates": dict(dates)} if dates else {})}
-
-
-def record_row(records: Records, ref: str) -> dict[str, Any] | None:
-    """What the engagement itself holds of a cited source, for the check and the second reading."""
-
-    if doc := records.documents.get(ref.split("#", 1)[0]):
-        return {**_document_row(doc), **({"uploaded_by_the_client": doc.by_client} if doc.by_client is not None else {}),
-                "quantities": [{"quantity": v.number, "unit": v.unit, "accepted": v.accepted, "in_totals": v.counted,
-                                "months": sorted(v.months), **({"site": v.site} if v.site else {}),
-                                **({"company_stated_total_of": v.covers} if v.covers else {})}
-                               for v in doc.values[:40] if v.number is not None],
-                **({"dates": records.dates[ref]} if ref in records.dates else {})}
-    if asked := records.requests.get(ref):
-        return {**request_row(asked, records.dates.get(ref, {})), "what_is_asked": asked.text}
-    if ref in records.exclusions:
-        state, text = records.exclusions[ref]
-        return {"excluded_from_the_inventory": text, "review": "accepted" if state == "accepted" else "waiting for Accept"}
-    if ref.startswith("eng:"):
-        return {**records.about, "facilities": list(records.sites)}
-    return None
+            "replies_from_the_client": asked.replies, "files_from_the_client": asked.files}

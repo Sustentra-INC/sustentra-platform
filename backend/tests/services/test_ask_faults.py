@@ -19,7 +19,7 @@ from backend.app.api import request_categories as categories_api
 from backend.app.services import ask_sustentra as ask
 from backend.app.services import ask_records, ask_tools, workpaper_item_service
 from backend.app.services.ask_sustentra import Evidence, ToolCall
-from backend.tests.services.ask_support import Script, call, not_held, reader, step
+from backend.tests.services.ask_support import Script, call, fact, reader, step
 
 ENGAGEMENT = {"id": "b339bc32-b18d-4c98-90c4-8aa645f80358", "org_id": "o1", "client_name": "Northwind Foods",
               "settings": {}, "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31"}
@@ -85,8 +85,7 @@ def _with_exclusions(script: Script, question: str) -> ask.Outcome:
 
 def test_the_exclusions_are_read_before_the_model_is_asked_and_not_data_about_an_excluded_site_is_sent_back() -> None:
     script = Script(step(tool_calls=[call("list_documents")]),
-                    step(answerable=False, answer="The data does not list Reno."),
-                    step(answer="Reno Depot is excluded as leased.", cited=["meth:exclusion:boundary"]))
+                    step(answerable=False), step(fact("meth:exclusion:boundary")))
     out = _with_exclusions(script, "Why is the Reno site not counted?")
     assert "Reno Depot (leased)" in script.contents[0]  # read first, before any model call
     assert "exclusions name Reno" in script.contents[2]
@@ -95,7 +94,7 @@ def test_the_exclusions_are_read_before_the_model_is_asked_and_not_data_about_an
 
 
 def test_a_decline_about_something_else_still_goes_out() -> None:
-    out = _with_exclusions(Script(step(answerable=False, answer="I only answer about this engagement.")), "Weather?")
+    out = _with_exclusions(Script(step(answerable=False)), "Weather?")
     assert out.status == "no_data" and out.model_calls == 1
 
 
@@ -170,13 +169,12 @@ def test_a_very_large_engagement_says_how_much_is_left_and_how_to_read_it(monkey
 
 # --- 4. figures and dates as the screens show them ------------------------------------------------------------
 
-def test_figures_are_rounded_as_on_screen_and_an_invented_one_is_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_figures_are_rounded_as_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
     answers(monkeypatch, recalculation_api, "get_recalculation", recalculation())
     text, evidence = look("get_recalculation")
     assert '"total_co2e_t":436' in text and "435.52" not in text and '"difference_pct":333.8' in text
     assert '"quantity":1024.5,' in text
-    assert not_held("Scope 1 is 436 t CO2e.", evidence) == []
-    assert not_held("Scope 1 is 437 t CO2e.", evidence) == ["437"]
+    assert evidence.figures["calc:scope1|total_co2e_t"].shown == "436 t CO2e"
 
 
 def test_dates_are_shown_as_month_day_year(monkeypatch: pytest.MonkeyPatch) -> None:

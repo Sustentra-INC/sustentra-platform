@@ -83,6 +83,16 @@ def _words() -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]], dict
             {word: frozenset(fuels) for word, fuels in listed.items()})
 
 
+def is_refrigerant(word: str) -> bool:
+    return re.fullmatch(r"R-?\d{2,3}[A-Za-z]{0,2}", word.strip(), re.IGNORECASE) is not None
+
+
+def known(word: str) -> bool:
+    """Whether this is the name of a fuel, an energy type or a refrigerant, and nothing else."""
+
+    return key_of(word) in _words()[0] or key_of(word) in ("electricity", "steam", "heating", "cooling") or is_refrigerant(word)
+
+
 @lru_cache(maxsize=1)
 def pattern() -> re.Pattern[str]:
     """Any fuel word in a sentence; the longest wins ("compressed natural gas" is not "natural gas")."""

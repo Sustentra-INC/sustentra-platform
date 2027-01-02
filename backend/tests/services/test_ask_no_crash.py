@@ -7,8 +7,7 @@ buffer and the Python string). The API container hit its 896 MB limit, the kerne
 502 while it restarted.
 
 What is proved here: text that only looks like scientific notation is left as it is, real floats are still written in
-plain decimals, numbers of absurd size are neither returned as figures nor accepted in an answer, and the lookups over
-a 300-document engagement whose ids are full of such look-alikes stay within a few megabytes and well under a second.
+plain decimals, numbers of absurd size are not returned as figures, and the lookups over a 300-document engagement whose ids are full of such look-alikes stay within a few megabytes and well under a second.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from typing import Any
 import pytest
 
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_check, ask_claims, ask_records, ask_tools, ask_rules
+from backend.app.services import ask_tools
 from backend.app.services.ask_sustentra import Evidence, ToolCall
 
 ENGAGEMENT = "b339bc32-b18d-4c98-90c4-8aa645f80358"
@@ -71,13 +70,6 @@ def test_a_placeholder_never_leaks_and_a_string_that_mimics_one_is_kept() -> Non
     text = ask.dump({"a": [1e-9] * 300, "s": "\u0001abc:0"})
     assert text.count("0.000000001") == 300
     assert text.count("\\u0001") == 1 and text.endswith('"s":"\\u0001abc:0"}')
-
-
-@pytest.mark.parametrize("written", ["1e999999999", "62e343587891", "0." + "1" * 5000])
-def test_an_absurd_figure_in_an_answer_is_refused_and_does_not_raise(written: str) -> None:
-    sources = ask_check.Sources(ask_records.Records(), ask_claims.facts_of({"ref": "doc:A", "quantity": 310, "unit": "t"}))
-    (problems, _), peak, seconds = measured(lambda: ask_rules.check(f"The total is {written} t.", ["doc:A"], sources))
-    assert [p.rule for p in problems] == ["figure_not_in_source"] and peak < 2 * MB and seconds < 1
 
 
 # --- the lookups over a 300-document engagement ----------------------------------------------------------------
@@ -153,7 +145,7 @@ def test_a_lookup_over_300_documents_full_of_look_alike_ids_stays_small_and_fast
     assert len(text) <= (ask.MAX_TOOL_CHARS if tool == "get_evidence_tree" else ask.MAX_RECALCULATION_CHARS)
     assert peak < 24 * MB, f"{tool}: peak {peak / MB:.1f} MB"
     assert seconds < 3, f"{tool}: {seconds:.2f}s"
-    assert all(abs(f.value.adjusted()) <= ask.MAX_EXPONENT for f in evidence.facts)
+    assert all(abs(f.value.adjusted()) <= ask.MAX_EXPONENT for f in evidence.figures.values())
     if tool != "get_recalculation":
         assert f"doc:{doc_id(0)}" in text  # the id is returned whole, so it can be cited
 
