@@ -190,7 +190,7 @@ import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHist
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import type { RequestTab } from "../requests/requestTree";
-import { SHOW_COVERAGE, SHOW_NEW_GLOSSARY } from "../constants/features";
+import { SHOW_COVERAGE, SHOW_NEW_ACTIVITY_LOG, SHOW_NEW_GLOSSARY } from "../constants/features";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
@@ -206,7 +206,8 @@ import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import { WorkspaceStateGate } from "../components/WorkspaceStateGate";
 import { ActivityDrawer, type ActivityApi } from "../components/ActivityDrawer";
-import { activityExportPath, getActivity, getEngagementMembers } from "../api/activity";
+import { ActivityLogPage, type ActivityLogApi } from "../components/ActivityLogPage";
+import { activityExportPath, activityLogExportPath, getActivity, getActivityLog, getEngagementMembers } from "../api/activity";
 import { demoActivityCsv, setDemoActivitySources } from "../demo-backend/activity";
 import { setDemoWorkspace } from "../demo-backend/workspaceReads";
 import { useBackendCoverage } from "../components/useBackendCoverage";
@@ -2281,6 +2282,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       },
     };
   }, [dataMode, engagement.engagementId]);
+  // The Activity log page (SHOW_NEW_ACTIVITY_LOG): live data only; the demo keeps the drawer.
+  const activityPage = SHOW_NEW_ACTIVITY_LOG && dataMode === "backend";
+  const activityLogApi = useMemo<ActivityLogApi>(() => {
+    const id = engagement.engagementId;
+    return {
+      load: (filters, cursor) => getActivityLog(id, filters, cursor),
+      exportCsv: (filters) => {
+        const link = document.createElement("a");
+        link.href = activityLogExportPath(id, filters);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      },
+    };
+  }, [engagement.engagementId]);
   // The comment routes for this engagement; the demo backend answers them in the demo.
   const notesApi = useMemo(() => {
     const id = engagement.engagementId;
@@ -2814,9 +2830,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         onNavigate={onNavigate}
         onReset={dataMode === "fixture" ? resetDemo : undefined}
         onOpenActivity={() => {
+          if (activityPage) {
+            setActiveView({ name: "activity" });
+            return;
+          }
           setActivityOpen(true);
           void refreshEvidenceActivity();
         }}
+        activityOpen={shownView.name === "activity"}
         navCounts={{ requests: awaitingReview }}
         assistant={assistantData ? { data: assistantData, onOpenDocument: openExtraction, onNavigate } : undefined}
         serverAssistant={
@@ -3095,6 +3116,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}
             onError={handleSessionEnded}
           />
+        ) : shownView.name === "activity" ? (
+          activityPage && engagement.engagementId ? (
+            <ActivityLogPage key={engagement.engagementId} api={activityLogApi} onEngagementGone={() => engagementGone(engagement.engagementId)} />
+          ) : null
         ) : SHOW_NEW_GLOSSARY ? (
           <ReferenceGlossaryPage standard={engagement.assuranceStandard || ASSURANCE_STANDARD_OPTIONS[0]} />
         ) : (
