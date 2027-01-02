@@ -114,9 +114,14 @@ def trim_value_history(record: dict[str, Any]) -> None:
 
 def fit(history: list[dict[str, Any]], record: dict[str, Any]) -> list[dict[str, Any]]:
     """The newest MAX_HISTORY events, fewer if the record would not fit MAX_PAYLOAD_BYTES. The
-    audit log keeps the full trail."""
+    audit log keeps the full trail. Replaced values (``from``, PRO-199) go first, oldest first: they never cost an
+    event."""
 
     kept = history[-MAX_HISTORY:]
+    for i, event in enumerate(kept):
+        if payload_size({**record, "history": kept}) <= MAX_PAYLOAD_BYTES:
+            break
+        kept[i] = {k: v for k, v in event.items() if k != "from"}
     while kept and payload_size({**record, "history": kept}) > MAX_PAYLOAD_BYTES:
         kept = kept[1:]
     return kept
@@ -174,11 +179,13 @@ def accept(record: Mapping[str, Any], label: str, validate: Validate, actor: Act
 
 
 def edit(record: Mapping[str, Any], validate: Validate, value: Any, actor: Actor, now: datetime, *,
-         extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Decide on ``value`` whatever the state was. ``extra`` keys (a reason, a unit) go on the decision."""
+         extra: Mapping[str, Any] | None = None, event_extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Decide on ``value`` whatever the state was. ``extra`` keys (a reason, a unit) go on the decision, ``event_extra``
+    keys on the history event."""
 
     value = validate(value)
-    return transition(record, "edit", {"status": EDITED, "value": value, **(extra or {})}, actor, now, to=value)
+    return transition(record, "edit", {"status": EDITED, "value": value, **(extra or {})}, actor, now, to=value,
+                      event_extra=event_extra)
 
 
 def reject(record: Mapping[str, Any], label: str, reason: Any, actor: Actor, now: datetime) -> dict[str, Any]:

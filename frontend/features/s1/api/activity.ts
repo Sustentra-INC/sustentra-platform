@@ -111,6 +111,67 @@ export function getEngagementMembers(engagementId: string): Promise<{ items: Eng
   return api<{ items: EngagementMember[] }>(`/engagements/${encodeURIComponent(engagementId)}/members`);
 }
 
+// --- the Activity log page (SHOW_NEW_ACTIVITY_LOG): one row per action, filtered and counted on the server ----
+
+export interface LogWho {
+  kind: "team" | "client" | "system";
+  name: string;
+  initials: string;
+  /** A client's company, for the badge's hover. */
+  company?: string;
+}
+
+export interface LogRow {
+  id: string;
+  at: string;
+  who: LogWho;
+  action: string;
+  detail: string;
+  step: string;
+  count: number;
+}
+
+export interface LogPage {
+  items: LogRow[];
+  next_cursor?: string;
+  /** With the first page only, counted over the whole log. */
+  shown?: number;
+  total?: number;
+  summary?: { accepted: number; after_edit: number };
+  people?: { user_id: string; name: string; initials: string }[];
+}
+
+export interface LogFilters {
+  /** "client", "ai" or a team member's id. */
+  who?: string;
+  step?: string;
+  /** ISO times: the reader's own day boundaries; `to` is the first moment left out. */
+  from?: string;
+  to?: string;
+  sinceSignoff?: boolean;
+}
+
+function logQuery(filters: LogFilters, extra: Record<string, string> = {}): string {
+  const q = new URLSearchParams(extra);
+  if (filters.who) q.set("who", filters.who);
+  if (filters.step) q.set("step", filters.step);
+  if (filters.from) q.set("from", filters.from);
+  if (filters.to) q.set("to", filters.to);
+  if (filters.sinceSignoff) q.set("since_signoff", "true");
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+const logBase = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/activity-log`;
+
+export function getActivityLog(engagementId: string, filters: LogFilters, cursor?: string | null): Promise<LogPage> {
+  return api<LogPage>(`${logBase(engagementId)}${logQuery(filters, cursor ? { cursor } : {})}`);
+}
+
+export function activityLogExportPath(engagementId: string, filters: LogFilters): string {
+  return apiPath(`${logBase(engagementId)}/export.csv${logQuery(filters)}`);
+}
+
 /** The code the activity route answered with, if any. */
 export function activityCode(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;

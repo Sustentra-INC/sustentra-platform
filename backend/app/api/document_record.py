@@ -62,7 +62,9 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.domain import fuel_units
 from backend.app.repositories.s1_postgres import is_lock_timeout
+from backend.app.services import activity_log
 from backend.app.services import calculation_lines as cl
+from backend.app.services.audit_log import write_audit_event
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
 from backend.app.services import engagement_service, kept_totals, printed_total, request_service, workpaper_item_service
@@ -805,6 +807,29 @@ async def unaccepted_edit(db: AsyncSession, engagement: dict[str, Any], document
     return bool(rec.differences(now, _current(state, loaded)[0]))
 
 
+def _edited_names(loaded: Loaded, before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """The fields whose value a save of the record changed (a highlight moved alone changes none)."""
+
+    def values(record: dict[str, Any]) -> dict[str, tuple[Any, str | None]]:
+        fuel = record.get("fuel")
+        # the quantity's unit is a value of its own (activity_unit): a unit changed alone is one edit, not two
+        return {name: (value, None if name == "activity_quantity" else unit) for name, value, unit, _ in
+                rec.decision_values(loaded.canonical, record, fuel, _one_date(loaded))}
+
+    old, new = values(before), values(after)
+    names = [name for name in dict.fromkeys([*new, *old]) if old.get(name) != new.get(name)]
+    if names:
+        return names
+
+    def kept(value: Any) -> Any:  # what no field holds, without its highlight places and ids
+        if isinstance(value, dict):
+            return {k: kept(v) for k, v in value.items() if k != "id" and not k.endswith("location")}
+        return [kept(v) for v in value] if isinstance(value, list) else value
+
+    held = {"description": "description", "reference": "reference_information", "other_values": "other_values"}
+    return [name for key, name in held.items() if kept(before.get(key)) != kept(after.get(key))]
+
+
 def _one_date(loaded: Loaded) -> bool:
     return rec.one_printed_date(loaded.canonical, loaded.shown_items, loaded.decisions) is not None
 
@@ -1194,6 +1219,7 @@ async def save_record(
         return _shown(state, loaded)
     by_values = _accepted_by_values(state, loaded)  # shown as accepted before this edit
     record = loaded.as_shown(record)  # kept, and written on Accept, with each quantity where the read has it
+    edited = _edited_names(loaded, loaded.as_shown(shown), record)
     # it rests on the values it was checked against, never on ones read or decided while its decisions are taken back
     state_now = _new_draft(loaded, record)
     _with_state(document_id, payload, state_now)  # too large to save: refused before anything is taken back
@@ -1208,6 +1234,14 @@ async def save_record(
         loaded = await run_in_threadpool(_reload, loaded, engagement, payload, user)
     state = {**state_now, "level2": loaded.level2}  # the folder without the Accept: a fuel the reviewer typed is not "as filled in"
     await _save(db, engagement, user, document_id, payload, state)
+    if edited:  # PRO-199: who edited, said when it happens. Field names only, never a value.
+        await write_audit_event(
+            db, activity_log.VALUES_EDITED, org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
+            target_type="engagement", target_id=str(engagement["id"]),
+            request_id=getattr(request.state, "request_id", None),
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            metadata={"document_id": document_id, "field_names": edited})
     return _shown(state, loaded)
 
 

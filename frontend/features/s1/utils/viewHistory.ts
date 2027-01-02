@@ -11,6 +11,7 @@
  * standard History API is used, with a state object of our own.
  */
 
+import { SHOW_NEW_ACTIVITY_LOG } from "../constants/features";
 import type { ResultBoxKey } from "../types/verificationResults";
 import { RESULT_BOXES } from "./verificationTable";
 import type { OpenedPlace } from "./sourceAnchor";
@@ -40,18 +41,20 @@ export type WorkpaperView =
       /** Opened from a facility's source: the cell that names it. Kept in the history entry, never in the address. */
       sourceAt?: OpenedPlace;
     }
+  /** The Activity log page (SHOW_NEW_ACTIVITY_LOG). */
+  | { name: "activity" }
   | { name: "glossary"; previous: Exclude<WorkpaperView, { name: "glossary" }> };
 
 const NAMES = [
   "dashboard", "evidence", "setup", "requests", "coverage", "methodology",
-  "results", "output", "schedule", "extraction", "glossary",
+  "results", "output", "schedule", "extraction", "glossary", "activity",
 ] as const;
 
 /** The `view=` value for each screen; the extraction review is `review` in the URL. */
 const URL_NAME: Record<WorkpaperView["name"], string> = {
   dashboard: "dashboard", evidence: "evidence", setup: "setup", requests: "requests",
   coverage: "coverage", methodology: "methodology", results: "results", output: "output",
-  schedule: "schedule", extraction: "review", glossary: "glossary",
+  schedule: "schedule", extraction: "review", glossary: "glossary", activity: "activity",
 };
 
 /** Two views are the same screen when their plain data matches. */
@@ -114,6 +117,8 @@ export function parseViewFromSearch(search: string): WorkpaperView | null {
       return RESULT_BOXES.some((b) => b.key === p.get("box")) ? { name: "results", box: p.get("box") as ResultBoxKey } : { name: "results" };
     case "glossary":
       return { name: "glossary", previous: { name: "dashboard" } };
+    case "activity":
+      return SHOW_NEW_ACTIVITY_LOG ? { name: "activity" } : null;
     case "dashboard": case "evidence": case "setup": case "requests":
     case "coverage": case "methodology": case "output":
       return { name: raw };
@@ -140,6 +145,7 @@ export function viewLabel(view: WorkpaperView): string {
     case "methodology": return "methodology";
     case "output": return "findings and conclusions";
     case "glossary": return "glossary";
+    case "activity": return "activity log";
   }
 }
 

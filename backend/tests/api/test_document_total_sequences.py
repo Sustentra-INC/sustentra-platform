@@ -93,8 +93,12 @@ class MemoryDriver:
             # as JSON, as the table keeps it
             self.payload = json.loads(json.dumps(record_api._with_state(document_id, payload, state)))
 
+        async def no_audit(*args: Any, **kwargs: Any) -> None:  # the log entry of an edit: no table here
+            return None
+
         for module, name, value in (
-                (record_api, "_locked", engagement), (record_api, "_visible", engagement), (record_api, "_stored", stored),
+                (record_api, "write_audit_event", no_audit), (record_api, "_locked", engagement),
+                (record_api, "_visible", engagement), (record_api, "_stored", stored),
                 (record_api, "_save", save), (added_values, "_guard_writable", lambda *a, **k: None),
                 (tree_api, "_service", lambda: EvidenceTreeService(store, store, store)),
                 (documents_api, "current_pipeline_service", lambda: store),

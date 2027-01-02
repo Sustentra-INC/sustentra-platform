@@ -74,6 +74,56 @@ The same events and filters, streamed as CSV for the audit file.
 
 ---
 
+## GET /api/v1/engagements/{engagement_id}/activity-log
+
+The Activity log page (`SHOW_NEW_ACTIVITY_LOG`): one row per action, newest first. Same callers and `404` rules as `/activity` (a client user never reads it).
+
+Rows are folded when read; stored events are not changed. One record Accept or its Undo is one row (the per-value events sit under it), a client reply is one row, events of one kind written together are one row with a count, and Setup saves close together are one row.
+
+| Param | Notes |
+|---|---|
+| `cursor`, `limit` | as on `/activity`; send the same filters with every page |
+| `who` | `client`, `ai`, or a team member's user id (`422 invalid_who`). `ai` also finds what a person asked Sustentra's AI to do |
+| `step` | `setup`, `documents`, `methodology`, `verification`, `findings`, `requests` (`422 invalid_step`) |
+| `from`, `to` | ISO times with an offset; `from` inclusive, `to` exclusive. The page sends the reader's own day boundaries (`422 invalid_date`, `invalid_date_range`) |
+| `since_signoff` | `true`: only what came after the latest signature that still stands (a cancelled one does not; a document's Accept is not one). With none, nothing |
+
+```json
+{
+  "items": [
+    {
+      "id": "6b0f6c0e-5a0a-4d3a-9a3e-0c1d2e3f4a5b",
+      "at": "2027-01-12T10:42:00+00:00",
+      "who": { "kind": "team", "name": "Jane Doe", "initials": "JD" },
+      "action": "Accepted 13 values",
+      "detail": "bill.pdf",
+      "step": "Supporting documents",
+      "count": 14
+    }
+  ],
+  "next_cursor": "…",
+  "shown": 128,
+  "total": 1904,
+  "summary": { "accepted": 307, "after_edit": 14 },
+  "people": [{ "user_id": "…", "name": "Jane Doe", "initials": "JD" }]
+}
+```
+
+- `shown`, `total`, `summary` and `people` come with the first page only (no `cursor`). `shown` and `total` count rows over the whole log.
+- `summary` and `people` are left out when they cannot be read; the list still answers. Where the calculation cannot be run, values on calculation lines are all counted.
+- `who.kind` is `team`, `client` (with `company`) or `system` (name "Sustentra's AI").
+- `count` is the number of stored events in the row. `detail` may be `""`.
+- `summary`: values and answers that stand accepted now, each once; `after_edit` is how many of them are edited now. A removed Methodology row and a value on a calculation line that is gone are not counted. Values on documents are counted as the Evidence tree's `value_totals.accepted` counts them.
+- An edit shows old and new values in `detail` where stored review decisions, calculation line decisions or methodology history hold both. The audit log holds no values. A Methodology edit keeps its old value on the history event (`from`) from now on (dropped first, oldest first, when an answer's record is full: it never costs a history event); for an older one it is shown only where the move before it certainly left it standing.
+- A save of a document's record that changes a value writes `document_values_edited` (document id and field names, no values). Only this route shows it: `/activity`, its CSV and the organization's audit log leave it out.
+- Events of one moment: a cancelled signature sorts below the others.
+
+## GET /api/v1/engagements/{engagement_id}/activity-log/export.csv
+
+Same filters. Columns `time_utc,who,action,detail,step`. Every stored event that matches, not the folded rows, except: the values an Accept or its Undo took back (that action's line says it), a client reply's second event, and an Accept all's total (each of its values has a line). A value an Accept wrote reads "Accepted 1 value", never as edited or typed by the accepter. `who` is `AI` or `Automated check` for the system.
+
+---
+
 ## GET /api/v1/engagements/{engagement_id}/evidence-activity  `[live on staging]`
 
 See [supporting-documents.md](supporting-documents.md). Reader access, `cursor` and `limit` (1-100, default 50), `{ items, next_cursor }`. Items: `{ id, event_type, at, actor_name, ...metadata }`.

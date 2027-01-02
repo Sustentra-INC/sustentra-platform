@@ -46,3 +46,10 @@ export const SHOW_METHODOLOGY_BIOGENIC: boolean = false;
  * at the same address and menu place.
  */
 export const SHOW_NEW_GLOSSARY: boolean = false;
+
+/**
+ * SHOW_NEW_ACTIVITY_LOG: the Activity log page of the design sheet (summary, Who / Step / When filters, one row per
+ * action by day), under Requests in the left nav. Off: today's Activity log drawer stays exactly as it is. true opens the
+ * page from the same menu place instead. Live data only: the demo keeps the drawer.
+ */
+export const SHOW_NEW_ACTIVITY_LOG: boolean = false;

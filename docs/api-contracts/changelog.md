@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027-01-01: Activity log page (PRO-199)
+
+No migration. Two new routes, `GET .../activity-log` and `GET .../activity-log/export.csv` (`activity-log.md`). The `/activity` routes are unchanged, and no stored event is changed or deleted. The page is behind `SHOW_NEW_ACTIVITY_LOG`, off. Two things are stored from now on whatever the flag: a `document_values_edited` audit event when a record save changes a value (left out of `/activity` and the organization's audit log), and `from` on a Methodology edit's history event (left out of `methodology-review`).
+
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 
 No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. The export's Method sheet ("Decided by", "Decided at") gives an accepted answer its accepter, as the page does, and leaves both empty where none was kept and a Revert came last. See [methodology-review.md](methodology-review.md).

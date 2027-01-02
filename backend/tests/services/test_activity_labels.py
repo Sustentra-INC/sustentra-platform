@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.services import activity_log as log
+from backend.app.services import activity_rows as rows
+from backend.app.services.activity_words import Words
 
 APP = Path(__file__).resolve().parents[2] / "app"
 SHAPE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)+$")
@@ -166,3 +168,22 @@ def test_document_decision_sentences_and_kinds() -> None:
     assert said["superseded"] == "Claire Q. marked bill.pdf as replaced by another document"
     assert said["unmark"] == "Claire Q. removed the duplicate/replacing mark from bill.pdf"
     assert said["nonsense"] == said[None] == "Claire Q. saved changes to bill.pdf"
+
+
+def test_every_event_type_in_the_code_has_a_step_and_plain_words_on_the_page() -> None:
+    """PRO-199: a new event with no step, or no words of its own on the Activity log page, fails here by name."""
+
+    events = sorted((discover() | set(log.EVENT_LABELS)) - log.NOT_ENGAGEMENT_EVENTS)
+    assert not [e for e in events if e not in rows.STEP_OF], "audit events with no step in services/activity_rows.py"
+    assert set(rows.STEP_OF.values()) <= set(rows.STEPS)
+    words = Words(log.Context("FY2024", {}, {}, {}, {}), {}, {})
+    unworded = []
+    for event in events:
+        for actor in ("u", None):
+            row = {"id": "1", "event_type": event, "actor_user_id": actor, "metadata": {}, "created_at": None}
+            action, detail = words.row(row)
+            if action == log.label_for(event):
+                unworded.append(event)
+            assert action and "claude" not in f"{action} {detail}".lower(), event
+            assert "None" not in f"{action} {detail}", event
+    assert not unworded, f"audit events with no words in services/activity_words.py: {sorted(set(unworded))}"

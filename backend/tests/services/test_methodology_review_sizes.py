@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -160,3 +162,60 @@ def test_a_scopes_value_with_a_stored_scope_2_fits_after_it_is_read_as_two_optio
     assert [e["option"] for e in value] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
     record = m.edit(m.edit(m.new_record(m.SCOPES_ID), f, value, ACTOR, NOW), f, value, ACTOR, NOW)
     assert payload_size(record) <= MAX_PAYLOAD_BYTES
+
+
+# --- PRO-199: a replaced value (``from``) never costs an event ---------------------------------------------------
+@pytest.mark.parametrize("size", [100, 300, 600, 1000, 1900])
+def test_replaced_values_give_way_before_an_event_does(size: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    def run() -> list[dict]:
+        f = field("boundary:acquisitions")
+        record = {**m.new_record("boundary:acquisitions"), "suggestion": {"value": "Alpha", "confidence": 1}}
+        steps = []
+        for i in range(25):
+            record = m.edit(record, f, f"{i:03d} " + "x" * size, ACTOR, NOW + timedelta(minutes=2 * i))
+            steps.append(record)
+            record = m.accept(record, f, ACTOR, NOW + timedelta(minutes=2 * i + 1))
+            steps.append(record)
+        return steps
+
+    here = run()
+    monkeypatch.setattr(m, "_replaced_value", lambda record: None)  # a history with no replaced values in it
+    without = run()
+    for mine, plain in zip(here, without):
+        assert payload_size(mine) <= MAX_PAYLOAD_BYTES
+        assert [{k: v for k, v in e.items() if k != "from"} for e in mine["history"]] == plain["history"]
+
+
+def test_replaced_values_give_way_to_a_new_suggestion(monkeypatch: pytest.MonkeyPatch) -> None:
+    f = field("boundary:acquisitions")
+    held: dict = {}
+
+    async def insert_item(db: object, **kw: object) -> None:
+        return None
+
+    async def get_items(*args: object, **kw: object) -> list[dict]:
+        return [{"payload": held["record"]}]
+
+    async def update_payload(db: object, eid: object, kind: str, key: str, payload: dict, user: object) -> dict:
+        return {"payload": payload}
+
+    for fake in (insert_item, get_items, update_payload):
+        monkeypatch.setattr(m.workpaper_item_service, fake.__name__, fake)
+
+    def proposed() -> dict:
+        record = {**m.new_record("boundary:acquisitions"), "suggestion": {**SUGGESTION, "value": "Alpha"}}
+        for i in range(6):
+            record = m.edit(record, f, f"{i:03d} " + "x" * 1000, ACTOR, NOW + timedelta(minutes=2 * i))
+            record = m.accept(record, f, ACTOR, NOW + timedelta(minutes=2 * i + 1))
+        held["record"] = m.revert(record, f, ACTOR, NOW + timedelta(hours=1))  # back to waiting
+        suggestion = {**SUGGESTION, "value": "y" * 1900, "quote": "q" * 2000}
+        saved = asyncio.run(m.save_suggestion(None, org_id=uuid.uuid4(), engagement_id=uuid.uuid4(),  # type: ignore[arg-type]
+                                              field_id=f["field_id"], suggestion=suggestion, user_id=None))
+        assert saved is not None and payload_size(saved) <= MAX_PAYLOAD_BYTES
+        return saved
+
+    here = proposed()
+    monkeypatch.setattr(m, "_replaced_value", lambda record: None)  # as a history with no replaced values in it
+    plain = proposed()
+    assert [{k: v for k, v in e.items() if k != "from"} for e in here["history"]] == plain["history"]
+    assert here["suggestion"] == plain["suggestion"]

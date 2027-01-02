@@ -65,6 +65,8 @@ interface S1ChromeProps {
   /** The Glossary page is showing: its footer link is the current item and no main nav item is. */
   glossaryOpen?: boolean;
   onOpenActivity?: () => void;
+  /** The Activity log page is showing: its footer link is the current item and no main nav item is. */
+  activityOpen?: boolean;
   onReset?: () => void;
   /** The live assistant's data and links; without it the assistant gives built-in help. */
   assistant?: AssistantConnection;
@@ -122,6 +124,7 @@ export function S1Chrome({
   onOpenGlossary,
   glossaryOpen = false,
   onOpenActivity,
+  activityOpen = false,
   onReset,
   assistant,
   serverAssistant,
@@ -198,8 +201,9 @@ export function S1Chrome({
   return (
     <div className="s1-shell">
       <Sidebar
-        current={glossaryOpen ? undefined : current}
+        current={glossaryOpen || activityOpen ? undefined : current}
         glossaryOpen={glossaryOpen}
+        activityOpen={activityOpen}
         onNavigate={onNavigate}
         hidden={hiddenNav}
         expanded={navExpanded}
@@ -338,6 +342,7 @@ function Sidebar({
   engagement,
   user,
   onOpenActivity,
+  activityOpen,
   onOpenGlossary,
   glossaryOpen,
   navCounts,
@@ -353,6 +358,7 @@ function Sidebar({
   engagement: EngagementConfig;
   user?: WorkpaperUser;
   onOpenActivity?: () => void;
+  activityOpen?: boolean;
   onOpenGlossary?: () => void;
   navCounts?: Partial<Record<"evidence" | "requests" | "results", number>>;
   switcher?: EngagementSwitcher;
@@ -492,7 +498,12 @@ function Sidebar({
             </button>
           )}
           {onOpenActivity && (
-            <button className="s1-side__item" type="button" onClick={onOpenActivity}>
+            <button
+              className={`s1-side__item${activityOpen ? " is-on" : ""}`}
+              type="button"
+              aria-current={activityOpen ? "page" : undefined}
+              onClick={onOpenActivity}
+            >
               <span className="s1-side__icon"><ActivityIcon /></span>
               <span className="s1-side__label">Activity log</span>
             </button>

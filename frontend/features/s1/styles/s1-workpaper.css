@@ -5078,3 +5078,29 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-vp-table { width: 100%; }
 .s1-vp-table th.s1-vp-name--1 { min-width: 17rem; } /* the count and the accepted mark stay beside the name */
 .s1-vp-table thead .s1-vw-unit { display: block; }
+
+/* The Activity log page (PRO-199): summary, filters, then one row per action under its day. */
+.s1-alog { display: flex; flex-direction: column; gap: var(--sp-4); }
+.s1-alog__head.s1-ws-header { flex-direction: row; flex-wrap: wrap; align-items: center; margin: 0; padding: 0 var(--sp-1); }
+.s1-alog__summary { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4-5); border-radius: var(--r-lg); background: var(--sf-card); box-shadow: var(--shadow-card-soft); }
+.s1-alog__summary h2 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-bold); color: var(--ink); }
+.s1-alog__summary p { display: flex; align-items: center; gap: var(--sp-2); margin: 0; font-size: var(--text-base); color: var(--ink-2); }
+.s1-alog__summary strong { font-weight: var(--weight-strong); color: var(--ink); }
+.s1-alog__filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); padding: 0 var(--sp-1); }
+.s1-alog__filter { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.s1-alog__filters > .s1-linklike { align-self: flex-end; padding-block: var(--sp-2); }
+.s1-alog__shown { margin: 0 0 0 auto; padding-block: var(--sp-2); font-size: var(--text-base); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.s1-alog__wrap { border-radius: var(--radius-card); }
+.s1-alog__table.s1-table { table-layout: fixed; }
+.s1-alog__table.s1-table td { vertical-align: middle; font-size: var(--text-base); overflow-wrap: anywhere; }
+.s1-alog__table th.s1-alog__time { width: 12%; }
+.s1-alog__table th.s1-alog__whocol { width: 10%; }
+.s1-alog__table th.s1-alog__step { width: 22%; }
+.s1-alog__table th.s1-alog__arrow { width: 10%; }
+.s1-alog__table td.s1-alog__arrow { text-align: right; }
+.s1-alog__table td.s1-alog__time { font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.s1-alog__table tr.s1-alog__day th { position: static; background: var(--sf-sunken); font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--ink); }
+.s1-alog__row.is-openable { cursor: pointer; }
+.s1-alog__row.is-open .s1-alog__arrow svg { transform: rotate(180deg); }
+.s1-alog__table tr.s1-alog__detail td { color: var(--ink-2); }
+.s1-alog__who { display: inline-flex; }

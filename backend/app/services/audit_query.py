@@ -105,7 +105,7 @@ async def list_events(db: AsyncSession, org_id: str, *, event_type: str | None, 
     if (await db.execute(text("SELECT 1 FROM organizations WHERE id = :id"), {"id": oid})).first() is None:
         raise _ORG_NOT_FOUND
 
-    where = ["a.org_id = :org_id"]
+    where = ["a.org_id = :org_id", "a.event_type <> 'document_values_edited'"]  # PRO-199: activity_log.VALUES_EDITED
     params: dict[str, Any] = {"org_id": oid, "limit": limit + 1}
     if event_type:
         where.append("a.event_type = :event_type")
