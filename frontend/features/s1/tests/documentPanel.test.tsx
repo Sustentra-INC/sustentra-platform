@@ -289,6 +289,17 @@ describe("the record card (PRO-101, PRO-103)", () => {
     expect(await screen.findByText("A required field is empty: Other. The calculation can't read this unit. Correct the unit first.")).toBeInTheDocument();
   });
 
+  it("says the same of an other value's unit", async () => {
+    server.record = { ...server.record, other_values: [{ id: "o1", type: "heat_content", label: "Heat content (HHV)", number: 1.037,
+      unit: "MMBtu/'000 scf", value: null, number_location: null, unit_location: null, location: null }] };
+    server.refuse.accept = { status: 422, body: { detail: "record_incomplete", missing: ["other_values.o1.unit"] } };
+    await openPanel();
+    await ready();
+    press("Accept");
+    expect(await screen.findByText("The calculation can't read this unit. Correct the unit first.")).toBeInTheDocument();
+    expect(screen.queryByText(/A required field is empty/)).toBeNull();
+  });
+
   it("never shows an email in the stamp", async () => {
     server.accepted = { by: "jordan.dale@example.com", at: "2026-12-27T14:41:00" };
     await openPanel();
