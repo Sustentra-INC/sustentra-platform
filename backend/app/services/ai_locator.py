@@ -406,6 +406,145 @@ def locate_quote(quote: str, line_alias: str | None, lines: Sequence[DocumentLin
     return NotLocated("ambiguous_quote" if others else "quote_not_on_document")
 
 
+_EDGE = ".,;:!?()[]{}\"'*\u2022\u2026"  # punctuation at a word's edge: a quote may start or stop mid-sentence
+_MAX_RUN = 6  # printed lines one quote may run over
+
+
+def quote_words(text: str) -> list[str]:
+    """The words of the text as ``norm`` reads them, without punctuation at their edges ("1,234." is "1,234")."""
+
+    return [word for word in (token.strip(_EDGE) for token in norm(text).split()) if word]
+
+
+@dataclass(frozen=True, slots=True)
+class Segment:
+    """One printed piece of a line, in the frame its own writing reads in: ``u`` along the line, ``v`` down the page."""
+
+    frame: Any  # only pieces of one frame (a page, one writing direction) follow each other
+    u0: float
+    v0: float
+    u1: float
+    v1: float
+    words: Sequence[Sequence[str]]  # each printed word as ``quote_words`` reads it; none empty
+
+
+def _directly_below(at: int, segments: Sequence[Segment], same_frame: Sequence[int]) -> list[int]:
+    """The pieces printed straight under piece ``at`` in its column: next line down, starting at the same left edge or
+    clearly overlapping it, in writing of about the same size, with nothing in between. Where a line starts at the same
+    left edge, only such lines: one that merely overlaps is then another column's."""
+
+    a = segments[at]
+    out: list[int] = []
+    for j in same_frame:
+        b = segments[j]
+        low, high = sorted((a.v1 - a.v0, b.v1 - b.v0))
+        if j == at or low <= 0 or low < 0.6 * high or not -0.5 * low <= b.v0 - a.v1 <= 0.8 * low:
+            continue
+        left, right = max(a.u0, b.u0), min(a.u1, b.u1)
+        if abs(a.u0 - b.u0) > low and right - left < 0.6 * min(a.u1 - a.u0, b.u1 - b.u0):
+            continue
+        top, bottom = (a.v0 + a.v1) / 2, (b.v0 + b.v1) / 2
+        if any(k not in (at, j) and segments[k].u0 < right and segments[k].u1 > left
+               and top + 0.5 * low < (segments[k].v0 + segments[k].v1) / 2 < bottom - 0.5 * low for k in same_frame):
+            continue
+        out.append(j)
+    return [j for j in out if abs(a.u0 - segments[j].u0) <= a.v1 - a.v0] or out
+
+
+def runs_over_lines(segments: Sequence[Segment], wanted: list[str]) -> list[list[tuple[int, int, int]]]:
+    """Each place ``wanted`` is printed running over two or more lines of one column, as ``(piece, first word, end
+    word)`` per line: it starts with the end of a line, fills every line between, and ends with the start of one. Whole
+    words only, in order, none left out."""
+
+    if len(wanted) < 2:
+        return []
+    frames: dict[Any, list[int]] = {}
+    for i, segment in enumerate(segments):
+        frames.setdefault(segment.frame, []).append(i)
+    found: list[list[tuple[int, int, int]]] = []
+
+    def follow(at: int, done: int, run: list[tuple[int, int, int]]) -> None:
+        for j in _directly_below(at, segments, frames[segments[at].frame]):
+            taken = done
+            for end, word in enumerate(segments[j].words, start=1):
+                if wanted[taken:taken + len(word)] != list(word):
+                    break
+                taken += len(word)
+                if taken == len(wanted):
+                    found.append([*run, (j, 0, end)])
+                    break
+            else:
+                if len(run) + 1 < _MAX_RUN:
+                    follow(j, taken, [*run, (j, 0, len(segments[j].words))])
+
+    for i, segment in enumerate(segments):
+        for start in range(len(segment.words)):
+            tail = [token for word in segment.words[start:] for token in word]
+            if len(tail) < len(wanted) and wanted[:len(tail)] == tail:
+                follow(i, len(tail), [(i, start, len(segment.words))])
+    return found
+
+
+def _segment(line: DocumentLine) -> Segment | None:
+    """The line as a printed piece, or None without a place on a page (a sheet, a CSV, writing up a margin)."""
+
+    box = line.source_reference.get("bounding_box")
+    if isinstance(line, RowLine) or line.page_number is None or not isinstance(box, Mapping):
+        return None
+    try:
+        x, y, width, height = (float(box[key]) for key in ("x", "y", "width", "height"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    words = [tokens for word in line.text.split() if (tokens := quote_words(word))]
+    if not words or (height > width and len(line.text) > 2):
+        return None
+    return Segment(line.page_number, x, y, x + width, y + height, words)
+
+
+def locate_wrapped(quote: str, line_alias: str | None, value: str,
+                   lines: Sequence[DocumentLine]) -> DocumentLine | NotLocated:
+    """A quote no single line holds, printed over lines one under the other in one column (an address beside another
+    column). Returns the line of it that prints ``value``, with the box of the whole run; with more than one such place,
+    only the one through the cited line."""
+
+    if any(norm(quote) in norm(line.text) for line in lines):
+        return NotLocated("ambiguous_quote")  # a single line holds it: ``locate_quote`` decides, never a run of lines
+    placed = [(line, segment) for line in lines if (segment := _segment(line)) is not None]
+    runs = [[placed[i][0] for i, _, _ in run]
+            for run in runs_over_lines([segment for _, segment in placed], quote_words(quote))]
+    alias = (line_alias or "").strip().upper()
+    cited = [run for run in runs if any(line.alias == alias for line in run)]
+    runs = cited or runs
+    if len(runs) != 1:
+        return NotLocated("ambiguous_quote" if runs else "quote_not_on_document")
+    run = runs[0]
+    base = next((line for line in run if value_in_quote(value, line.text)), run[0])
+    return dataclasses.replace(base, text=" ".join(line.text for line in run), source_reference=_run_reference(
+        base, run, [line for line, _ in placed]))
+
+
+def _run_reference(base: DocumentLine, run: Sequence[DocumentLine],
+                   page_lines: Sequence[DocumentLine]) -> dict[str, Any]:
+    """``base``'s reference with one box round the run's lines; where that box would also take in other writing, the
+    box of ``base`` alone."""
+
+    reference = copy.deepcopy(base.source_reference)
+    boxes = [line.source_reference["bounding_box"] for line in run]
+    x0, y0 = min(b["x"] for b in boxes), min(b["y"] for b in boxes)
+    x1, y1 = max(b["x"] + b["width"] for b in boxes), max(b["y"] + b["height"] for b in boxes)
+    ids = {line.block_id for line in run}
+    for other in page_lines:
+        box = other.source_reference["bounding_box"]
+        if (other.page_number == base.page_number and other.block_id not in ids
+                and x0 < box["x"] + box["width"] / 2 < x1 and y0 < box["y"] + box["height"] / 2 < y1):
+            return reference
+    reference["bounding_box"] = {"x": x0, "y": y0, "width": round(x1 - x0, 6), "height": round(y1 - y0, 6)}
+    text = " ".join(line.text for line in run)
+    reference["text_snippet"] = snippet(text)
+    reference["parser_block_ids"] = [line.block_id for line in run]
+    return reference
+
+
 def value_in_quote(value: str, quote: str) -> bool:
     """Rule 2: the value is printed in the quote as a whole token."""
     wanted = norm(value)

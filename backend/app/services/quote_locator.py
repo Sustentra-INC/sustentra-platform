@@ -4,7 +4,8 @@ The Methodology review keeps, for each suggestion, the words quoted from a docum
 page they were read on. This finds those words on that page so the viewer can highlight them.
 Nothing is guessed: a quote is "located" only when its words are printed, in order, on the page
 (compared as ``ai_locator.norm`` compares: Unicode NFKC, one kind of quote and dash, case and
-whitespace ignored). A quote that is not found (a scanned page with no text layer, words the
+whitespace ignored). When the PDF's own word order does not hold them (another column comes between),
+they may run over lines printed one under the other in one column. A quote that is not found (a scanned page with no text layer, words the
 PDF splits differently) is reported as not located, never placed approximately.
 
 When the suggestion kept no page, the whole document is searched and the quote must be printed
@@ -21,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from backend.app.services.ai_locator import norm
+from backend.app.services.ai_locator import Segment, quote_words, runs_over_lines
 
 MAX_PAGES = 300  # the viewer shows no more (documents.py _MAX_PAGES)
 MAX_RECTS = 12  # boxes returned for one quote
@@ -33,22 +34,13 @@ class Placed:
     rects: list[dict[str, float]]  # {x, y, w, h}, 0..1 of the page as the viewer draws it
 
 
-_EDGE = ".,;:!?()[]{}\"'*\u2022\u2026"  # punctuation at a word's edge: a quote may start or stop mid-sentence
-
-
-def _tokens(text: str) -> list[str]:
-    """The words of the text as ``norm`` reads them, without punctuation at their edges ("1,234." is "1,234")."""
-
-    return [word for word in (token.strip(_EDGE) for token in norm(text).split()) if word]
-
-
 def _word_tokens(words: Sequence[Sequence[Any]]) -> tuple[list[str], list[int]]:
     """Every token of the page's words (a word can fold into several), and the word each came from."""
 
     tokens: list[str] = []
     owner: list[int] = []
     for index, word in enumerate(words):
-        for token in _tokens(str(word[4])):
+        for token in quote_words(str(word[4])):
             tokens.append(token)
             owner.append(index)
     return tokens, owner
@@ -62,8 +54,8 @@ def _matches(tokens: list[str], wanted: list[str]) -> list[int]:
             if tokens[i] == first and tokens[i:i + len(wanted)] == wanted]
 
 
-def _page_rects(page: Any, words: Sequence[Sequence[Any]], found: list[tuple[int, int]]) -> list[dict[str, float]]:
-    """One box per printed line of each match, as fractions of the page the viewer draws."""
+def _page_rects(page: Any, found: Sequence[Sequence[Sequence[Any]]]) -> list[dict[str, float]]:
+    """One box per printed line of each match's words, as fractions of the page the viewer draws."""
 
     import fitz
 
@@ -71,9 +63,9 @@ def _page_rects(page: Any, words: Sequence[Sequence[Any]], found: list[tuple[int
     if shown.width <= 0 or shown.height <= 0:
         return []
     rects: list[dict[str, float]] = []
-    for first, last in found:
+    for words in found:
         by_line: dict[tuple[int, int], Any] = {}
-        for word in words[first:last + 1]:
+        for word in words:
             box = fitz.Rect(word[:4]) * page.rotation_matrix
             key = (int(word[5]), int(word[6]))
             by_line[key] = by_line[key] | box if key in by_line else box
@@ -99,13 +91,66 @@ def _on_page(page: Any, wanted: list[str]) -> list[dict[str, float]]:
         if first > last_end:  # overlapping matches share their words once
             spans.append((first, last))
             last_end = last
-    return _page_rects(page, words, spans)
+    return _page_rects(page, [words[first:last + 1] for first, last in spans])
+
+
+_SPLIT = 0.6  # a gap wider than this many line heights starts another column
+
+
+def _segments(page: Any) -> tuple[list[Segment], list[list[Any]]]:
+    """The page's words as printed pieces of lines, by where they stand and not by the PDF's word order, each in the
+    frame its own writing reads in (so a sideways or turned page reads the same), and the words of each piece."""
+
+    import fitz
+
+    text = page.get_textpage(flags=fitz.TEXTFLAGS_WORDS)
+    directions = {(b["number"], n): line["dir"]
+                  for b in page.get_text("dict", textpage=text)["blocks"] for n, line in enumerate(b.get("lines", []))}
+    frames: dict[tuple[float, float], list[tuple[float, float, float, float, Any]]] = {}
+    for word in page.get_text("words", textpage=text):
+        if not quote_words(str(word[4])):
+            continue
+        dx, dy = (round(float(n), 2) for n in directions.get((word[5], word[6]), (1.0, 0.0)))
+        corners = [(x, y) for x in (word[0], word[2]) for y in (word[1], word[3])]
+        along = [x * dx + y * dy for x, y in corners]
+        down = [y * dx - x * dy for x, y in corners]
+        frames.setdefault((dx, dy), []).append((min(along), min(down), max(along), max(down), word))
+    segments: list[Segment] = []
+    owners: list[list[Any]] = []
+    for frame, placed in frames.items():
+        rows: list[list[tuple[float, float, float, float, Any]]] = []
+        for item in sorted(placed, key=lambda w: (w[1] + w[3], w[0])):
+            head = rows[-1][0] if rows else None
+            if head is not None and abs((item[1] + item[3]) - (head[1] + head[3])) < head[3] - head[1]:
+                rows[-1].append(item)
+            else:
+                rows.append([item])
+        for row in rows:
+            pieces: list[list[tuple[float, float, float, float, Any]]] = []
+            for item in sorted(row, key=lambda w: w[0]):
+                if pieces and item[0] - pieces[-1][-1][2] <= _SPLIT * (item[3] - item[1]):
+                    pieces[-1].append(item)
+                else:
+                    pieces.append([item])
+            for piece in pieces:
+                segments.append(Segment(frame, piece[0][0], min(w[1] for w in piece), piece[-1][2],
+                                        max(w[3] for w in piece), [quote_words(str(w[4][4])) for w in piece]))
+                owners.append([w[4] for w in piece])
+    return segments, owners
+
+
+def _over_lines(page: Any, wanted: list[str]) -> list[dict[str, float]]:
+    """The quote's words where it runs over lines of one column (``ai_locator.runs_over_lines``)."""
+
+    segments, owners = _segments(page)
+    parts = dict.fromkeys(part for run in runs_over_lines(segments, wanted) for part in run)
+    return _page_rects(page, [owners[i][first:end] for i, first, end in parts])
 
 
 def locate_on_pdf(path: Path, quote: str, page: int | None) -> Placed | None:
     """The quote's place on the PDF, or None when it is not printed there (or the file cannot be read)."""
 
-    wanted = _tokens(quote)
+    wanted = quote_words(quote)
     if not wanted:
         return None
     import fitz
@@ -113,12 +158,12 @@ def locate_on_pdf(path: Path, quote: str, page: int | None) -> Placed | None:
     try:
         with fitz.open(path) as pdf:
             count = min(pdf.page_count, MAX_PAGES)
-            if page is not None:
-                if not 1 <= page <= count:
-                    return None
-                rects = _on_page(pdf[page - 1], wanted)
-                return Placed(page, rects) if rects else None
-            hits = [(n + 1, rects) for n in range(count) if (rects := _on_page(pdf[n], wanted))]
+            if page is not None and not 1 <= page <= count:
+                return None
+            numbers = range(count) if page is None else range(page - 1, page)
+            hits = [(n + 1, rects) for n in numbers if (rects := _on_page(pdf[n], wanted))]
+            if not hits:  # no line-by-line order holds it: it may run over lines beside another column
+                hits = [(n + 1, rects) for n in numbers if (rects := _over_lines(pdf[n], wanted))]
     except Exception:  # an unreadable or encrypted file: the quote is simply not located
         return None
     return Placed(hits[0][0], hits[0][1]) if len(hits) == 1 else None
