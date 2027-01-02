@@ -281,7 +281,7 @@ describe("sign-off on Verification", () => {
     const lineReviews = [...document.querySelectorAll(".s1-cp-notes-col .s1-signoff__review")];
     expect(lineReviews.length).toBeGreaterThan(0);
     expect(reviewsNow().length).toBe(5 + lineReviews.length);
-    const head = scope1.closest(".s1-vw-box__headrow")!.querySelector<HTMLButtonElement>(".s1-vw-box__head")!;
+    const head = scope1.closest(".s1-vw-box__headrow")!.querySelector<HTMLButtonElement>(".s1-vp-foldbtn")!;
     const folded = head.getAttribute("aria-expanded");
     fireEvent.click(scope1);
     expect(head.getAttribute("aria-expanded")).toBe(folded);
