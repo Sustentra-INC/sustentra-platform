@@ -445,6 +445,9 @@ class _Builder:
         self.row_info: dict[int, dict[str, tuple[int, float]]] = {}
         self.per_record: set[int] = set()
         self.left_bills: set[int] = set()  # ``id(record)`` of a shared line's bills at sites left out
+        # a shared steam line with such a bill -> each facility's (heat content, share)
+        self.steam_runs: dict[int, list[tuple[dict[str, Any] | None, float]]] = {}
+        self.beside_left_out: set[str] = set()  # the keys of shared lines that hold such a bill and a counted one
         self.unsplit: set[str] = set()  # line keys whose bills' shares could not be worked into one figure
         # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
         self.fuel_totals: dict[tuple[str, ...], float] = {}
@@ -1046,6 +1049,8 @@ class _Builder:
                     worked_mwh = [r["activity"]["value"] for r in out["step3"]["gases"] if r["gas"] == "CO2"]
                     runs = [(s, dict(m), float(mwh)) for (s, m, _, _), mwh in
                             zip(self.run_shares[id(out)], worked_mwh, strict=True)]
+                elif family == "steam" and decided.figures.runs:
+                    runs = [(s, dict(m), 0.0) for s, m, _, _ in self.run_shares[id(out)]]
                 self.decided.append(DecidedLine(
                     out, family, sub, float(out["step2"]["result"]["quantity"]), decided, decided.figures,
                     source=self.line_source(bucket)[0] if family in ("stationary", "mobile") else None, runs=runs,
@@ -1465,6 +1470,9 @@ class _Builder:
         co2e = {g: sum(w["results"]["gas_co2e_t"][g] for w in worked) for g in calc.GASES}
         out["results"].update(mass_t=mass, gas_co2e_t=co2e, sum_co2e_t=sum(co2e.values()),
                               total_co2e_t=sum(co2e.values()) * bucket.share / 100)
+        if any(id(c.record) in self.left_bills for c in bucket.contribs):  # which rows a decision must not count
+            self._note_rows(out, bucket, [(name,) for name in by_facility])
+            self.steam_runs[id(out)] = [(w["steam"]["enthalpy"], pct) for w, pct in zip(worked, pcts, strict=True)]
         self.run_shares[id(out)] = [((name,), dict(w["results"]["mass_t"]), 0.0, pct)
                                     for name, w, pct in zip(by_facility, worked, pcts, strict=True)]
         return out
@@ -1653,7 +1661,9 @@ class _Builder:
 
         line = bucket.line
         setup = bucket.facility or self.setup_facilities.get((line.facility_id if line else None) or "") or {}
-        facility = next((c.sub[0] for c in bucket.contribs), None) or str(setup.get("name") or bucket.anchor or "")
+        # the heat content the line shows is a counted bill's facility's, where it also holds bills of a site left out
+        counted = [c for c in bucket.contribs if id(c.record) not in self.left_bills] or bucket.contribs
+        facility = next((c.sub[0] for c in counted), None) or str(setup.get("name") or bucket.anchor or "")
         parts = steam.line_parts(bucket.contribs, facility=facility,
                                  heat_content=self.inputs.steam_heat_content.get(facility), ref=self.ref,
                                  gwp=self.gwp, gwp_set=self.inputs.gwp_set, share_pct=share_pct, iso=_iso)
@@ -1731,6 +1741,8 @@ class _Builder:
                  out: dict[str, Any] | None = None) -> dict[str, Any]:
         context: dict[str, Any] = {}
         picked: dict[str, Any] = {}
+        if bucket.line is not None and bucket.line.key in self.beside_left_out:
+            context["beside_left_out"] = True  # a total typed for the line is not applied (``calc_trace/decisions``)
         rows_of = self.row_info.get(id(out)) if out is not None else None
         if rows_of and out is not None:  # PRO-97: a shared line's records, each with its run and share
             context["row_info"] = rows_of
@@ -1744,6 +1756,8 @@ class _Builder:
                           "ef_source": {"effective": effective, **({"message": why} if why else {})}}
         if family == "steam":  # the reference (the factors), the company's own values, and the line to rework
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
+            if out is not None and id(out) in self.steam_runs:
+                context["steam_runs"] = self.steam_runs[id(out)]
             return {"ref": self.ref, "company": steam.company_values(records), "line": out, **picked, **context}
         if family == "fugitive":  # the reference (a blend's components), the company's terms, and the line to rework
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
@@ -2356,6 +2370,9 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                 id(c.record) for c in bucket.contribs
                 if (getattr(placements.get(id(c.record)), "facility", None) or {}).get(EXCLUDED_SITE))
         if builder.shared(bucket):  # each bill keeps its own facility's share; the line's comes from its runs
+            summed = {id(c.record) in builder.left_bills for c in bucket.contribs if not c.aside}
+            if line is not None and len(summed) == 2:
+                builder.beside_left_out.add(line.key)
             found_shares = [(c, line_shares.bill_share(inputs.consolidation_basis, placements.get(id(c.record))))
                             for c in bucket.contribs]
             for c, resolved in found_shares:

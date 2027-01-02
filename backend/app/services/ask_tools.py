@@ -41,6 +41,8 @@ from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service
 from backend.app.services import request_tree_service as rts
+from backend.app.services.calc_trace import fugitive
+from backend.app.services.calc_trace.decisions import MINUS, OPERATOR_SIDE
 from backend.app.services.ask_claims import (
     BASIS_REFUSAL,
     FLAGGED_REFUSAL,
@@ -258,15 +260,46 @@ def _page_rows(r: dict[str, Any]) -> dict[str, dict[Any, dict[str, Any]]] | None
 
 
 def _counted_step1(line: dict[str, Any]) -> Any:
-    """The line's Step 1 total without the bills of sites left out (``outside_boundary``), which count nowhere."""
+    """The line's Step 1 total without the bills of sites left out (``outside_boundary``), which count nowhere: each as
+    a reviewer corrected it, where one did. None where the total is not made of the bills one by one (the screening
+    method)."""
 
     step1 = line.get("step1") or {}
     total = step1.get("total")
-    outside = [float(row["counted_in_base"]) for row in step1.get("rows") or []
-               if row.get("outside_boundary") and row.get("counted_in_base") is not None]
+    rows = [row for row in step1.get("rows") or [] if row.get("counted_in_base") is not None]
+    outside = [row for row in rows if row.get("outside_boundary")]
     if not outside or not isinstance(total, dict) or total.get("quantity") is None:
         return total
-    return {**total, "quantity": float(total["quantity"]) - sum(outside)}
+    if len(outside) == len(rows):
+        return {**total, "quantity": 0.0}
+    route = (line.get("method") or {}).get("route")
+    if route == fugitive.MB_ROUTE:  # typed from the company's own inventory: no bill is in it
+        return total
+    if route in (fugitive.SCREENING_ROUTE, fugitive.FIRE_ROUTE):
+        return None
+    return {**total, "quantity": float(total["quantity"]) - sum(_as_corrected(row, line) for row in outside)}
+
+
+def _as_corrected(row: dict[str, Any], line: dict[str, Any]) -> float:
+    """What a Step 1 record adds to its line's total, with the reviewer's own number and sign for it."""
+
+    amount = float(row["counted_in_base"])
+    signed = {"C_N": -1.0, "R_D": -1.0}  # a refrigerant record adds up several terms, each with its own number
+    terms = row.get("terms") or {}
+    names = {f"{row.get('document_id')}/{(row.get('candidates') or {}).get(term) or row.get('candidate_id')}": term
+             for term in terms} or {f"{row.get('document_id')}/{row.get('candidate_id')}": None}
+    sign = None
+    for entry in (line.get("decisions") or {}).get("applied") or []:
+        base, _, name = str(entry.get("id")).partition("/")
+        if entry.get("target") != "input" or name not in names or entry.get("status") not in ("accepted", "edited"):
+            continue
+        if entry.get("side") == OPERATOR_SIDE:
+            sign = entry.get("value")
+        elif names[name] is None:
+            amount = float(entry["value"])
+        elif base in terms:
+            amount += signed.get(base, 1.0) * (float(entry["value"]) - float(terms[base]))
+    return amount if sign is None else -abs(amount) if sign == MINUS else abs(amount)
 
 
 def _page_row(doc: Any, record: Any, rows: dict[Any, dict[str, Any]]) -> dict[str, Any] | None:

@@ -721,6 +721,21 @@ def _apply_steam(categories: dict[str, calc.CategoryResult | None], mine: list[D
     usable: list[DecidedLine] = []
     supplier: set[str] = set()  # the facilities whose decided line counts a supplier or CHP factor
     for item in mine:
+        if item.figures.runs:  # a line that holds bills of a site left out: each facility's part on its own entry
+            pairs = [(_facility_line(new_lines, sub[0]), _facility_line(market_lines, sub[0])) for sub, *_ in item.runs]
+            if any(line is None for pair in pairs for line in pair):
+                _refuse(item, "no_category_line", "Not applied: the category has no single entry for this line's facility.")
+                continue
+            for (here, there), (_, before, _), run in zip(pairs, item.runs, item.figures.runs, strict=True):
+                assert here is not None and there is not None
+                one = replace(item, line={**item.line, "results": {**item.line["results"], "mass_t": before}})
+                _shift(here, replace(one, figures=replace(item.figures, mass_t=run["mass_t"])))
+                _shift(there, replace(one, figures=replace(item.figures, mass_t=run["market_mass_t"])))
+                if run["option"] in SUPPLIER_OPTIONS:
+                    supplier.add(here.key)
+                    there.flags = sorted({*there.flags, STEAM_FACILITY_FLAG})
+            usable.append(item)
+            continue
         here, there = _facility_line(new_lines, item.sub[0]), _facility_line(market_lines, item.sub[0])
         if here is None or there is None:
             _refuse(item, "no_category_line", "Not applied: the category has no single entry for this line's facility.")

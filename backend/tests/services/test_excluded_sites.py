@@ -716,6 +716,18 @@ def corrected(seed: int) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[s
     return kept, left, held, (line["key"], input_id, round(abs(now) * rng.choice((0.4, 0.5, 2.0)) or 7.0, 6))
 
 
+def is_total(input_id: str) -> bool:
+    return input_id.split("#")[0] in ("activity.total", "P_N", "C_N", "P_S", "C_D", "R_D", "mass", "energy")
+
+
+def holds_both(result: dict[str, Any], line_key: str) -> bool:
+    """The line adds up a bill of a site left out and a counted one."""
+
+    line = next(ln for ln in result["calculation_lines"] if ln["key"] == line_key)
+    return len({bool(row.get("outside_boundary")) for row in line["step1"]["rows"]
+                if row.get("counted_in_base") is not None}) == 2
+
+
 def _replaced(events: list[dict[str, Any]]) -> str:
     return str(events[0]["record"]["decision"]["basis"]) if events else ""
 
@@ -726,14 +738,16 @@ def test_any_correction_shows_the_figures_of_the_counted_bills_alone(seed: int) 
     if chosen is None:
         pytest.skip("nothing on this case's lines to correct")
     mine = correction(worked(kept, held), *chosen)
-    alone = figures_of(kept, held=held, events=mine)
+    refused = is_total(chosen[1]) and holds_both(worked([*kept, *left], held, len(left)), chosen[0])
+    # a total typed on a line that holds left-out and counted bills is not applied: the sum of the counted bills stands
+    alone = figures_of(kept, held=held, events=[] if refused else mine)
     not_left_out = {**held, "settings": {**held["settings"], "facilityList": {
         **held["settings"]["facilityList"], "excluded": []}}}
     for saved_on in (held, not_left_out):  # after the list was accepted, and before
         events = correction(worked([*kept, *left], saved_on, len(left)), *chosen)
         if saved_on is not held:
             after = correction(worked([*kept, *left], held, len(left)), *chosen)
-            if not events or _replaced(events) != _replaced(after):
+            if not events or not refused and _replaced(events) != _replaced(after):
                 continue  # the screen then showed another figure (it counted that site): it is asked again
         if not events and chosen[0].startswith("s2:purchased_energy:electricity"):
             pytest.skip("the left-out site's own run locks the line: the expected failure below")
@@ -769,12 +783,6 @@ def test_the_accept_keeps_a_corrected_fuel_record(saved_before: bool) -> None:
     result = corrected_to(docs, 1, "activity.total/KEPT-0/KEPT-0:1:activity_quantity", 100.0,
                           saved_before=saved_before)
     assert scope1(result) == pytest.approx(1.021)  # 100 gal x 10.21 kg; 5.105 t was the correction cancelled
-
-
-def test_a_total_typed_for_a_line_counts_in_full() -> None:
-    result = corrected_to([diesel(500, "Kent Cannery"), diesel(50, "Reno Depot")], 1, "activity.total", 200.0,
-                          saved_before=False)
-    assert scope1(result) == pytest.approx(2.042)  # not 200 x 500 / 550 of it
 
 
 def test_a_share_typed_for_a_line_is_of_the_counted_bills() -> None:
@@ -924,11 +932,12 @@ def test_the_certificates_note_stays_beside_a_left_out_bill() -> None:
     assert "certificates_vs_boundary" in asks(both)
 
 
-def test_a_total_typed_for_a_line_below_zero_stands_beside_left_out_bills() -> None:
-    docs = [gas(-600, "Kent Cannery"), gas(100, "Kent Cannery"), gas(-500, "Reno Depot"), gas(500, "Reno Depot")]
-    result = corrected_to(docs, 2, "activity.total", 200.0, saved_before=False)
-    alone = corrected_to(docs[:2], 0, "activity.total", 200.0, saved_before=False)
-    assert 0 < scope1(alone) and scope1(result) == pytest.approx(scope1(alone))  # was no figure at all
+@pytest.mark.parametrize("saved_before", [False, True])
+def test_a_total_typed_for_a_line_below_zero_gives_it_no_figure_beside_left_out_bills(saved_before: bool) -> None:
+    docs = [gas(-600, "Kent Cannery"), gas(100, "Kent Cannery"), gas(-500, "Reno Depot"), gas(700, "Reno Depot")]
+    result = corrected_to(docs, 2, "activity.total", 200.0, saved_before=saved_before)
+    assert result["scope_totals"]["scope1"] is None and "negative_activity_total" in asks(result)
+    assert said_of(result["calculation_lines"][0]) == ([], [("activity.total", NOT_APPLIED)])
 
 
 @pytest.mark.xfail(strict=True, reason="Open: electricity is worked as one run per facility, the left-out site's too, "
@@ -937,3 +946,241 @@ def test_a_site_left_out_leaves_the_electricity_line_open_to_corrections() -> No
     result = corrected_to([("CT-S2-ELEC", bill(500, "Kent Cannery")), ("CT-S2-ELEC", bill(100, "Reno Depot"))], 1,
                           "activity.total", 200.0, saved_before=False)
     assert scope2(result) > 0
+
+
+# --- a total typed for a line that holds left-out and counted bills ---------------------------------------------------
+NOT_APPLIED = ("Not applied: this line holds facilities with different shares. Correct the record in Supporting "
+               "documents.")
+MMBTU = (53.06 + 0.001 * 28 + 0.0001 * 265) / 1000  # t CO2e per MMBtu of natural gas (EPA Hub 2025 Table 1, AR5)
+DIESEL = 10.21 / 1000  # t CO2 per gallon (Table 2)
+R410A = 0.45359237 / 1000 * 1924  # t CO2e per pound (Table 12)
+
+
+def service(pounds: float, site: str, **more: Any) -> tuple[str, dict[str, Any]]:
+    return "CT-S1-REFRSVC", {**_refrigerant("R-410A", "2025-05-01", added=pounds), "facility_name": (site, None), **more}
+
+
+TYPED = {  # the counted bill, the left-out one, the input, the total typed, the tonnes and quantity of the counted bill
+    "gas": (gas(300, "Kent Cannery"), gas(210, "Reno Depot"), "activity.total", 520.0, 300 * MMBTU, 300),
+    "therms": (gas(3000, "Kent Cannery", "therm"), gas(2100, "Reno Depot", "therm"), "activity.total", 520.0,
+               300 * MMBTU, 3000),
+    "mobile": (diesel(500, "Kent Cannery"), diesel(50, "Reno Depot"), "activity.total", 540.0, 500 * DIESEL, 500),
+    "refrigerant": (service(10, "Kent Cannery"), service(8, "Reno Depot"), "P_S", 17.5, 10 * R410A, 10),
+    "a refrigerant term with no bill": (service(10, "Kent Cannery"), service(8, "Reno Depot"), "C_D", 4.0, 10 * R410A, 10),
+}
+
+
+def said_of(line: dict[str, Any]) -> tuple[list[str], list[tuple[str, str]]]:
+    said = line.get("decisions") or {"applied": [], "not_applied": []}
+    return [d["id"] for d in said["applied"]], [(d["id"], d["message"]) for d in said["not_applied"]]
+
+
+def working_sheet(result: dict[str, Any], held: dict[str, Any]) -> str:
+    from backend.app.services import workpaper_export_service as wx
+
+    book = wx.build_workbook(engagement=held, recalculation=result, register={}, items=[], exported_by="t@example.com")
+    import io
+
+    from openpyxl import load_workbook
+
+    return "\n".join(str(c) for row in load_workbook(io.BytesIO(book))["Working"].iter_rows(values_only=True)
+                     for c in row if c is not None)
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+@pytest.mark.parametrize("case", TYPED)
+def test_a_typed_total_is_not_applied_beside_a_left_out_bill(case: str, saved_before: bool) -> None:
+    kept, theirs, input_id, value, tonnes, quantity = TYPED[case]
+    held = engagement(excluded=[RENO])
+    plain = worked([kept, theirs], held, 1)
+    result = corrected_to([kept, theirs], 1, input_id, value, saved_before=saved_before)
+    assert scope1(result) == pytest.approx(tonnes, rel=1e-4)
+    line, before = result["calculation_lines"][0], plain["calculation_lines"][0]
+    assert said_of(line) == ([], [(input_id, NOT_APPLIED)])
+    # the working, and the summary shown while it loads, are the ones with nothing typed
+    assert line["trace"]["inputs"] == before["trace"]["inputs"] and line["trace"]["steps"] == before["trace"]["steps"]
+    assert {k: v for k, v in line.items() if k not in ("trace", "decisions")} == {
+        k: v for k, v in before.items() if k not in ("trace", "decisions")}
+    assert ask_tools._counted_step1(line)["quantity"] == pytest.approx(quantity)
+    assert "Decided input" not in working_sheet(result, held)
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+@pytest.mark.parametrize("case", TYPED)
+def test_a_typed_total_counts_again_when_both_sites_do(case: str, saved_before: bool) -> None:
+    """The Accept undone, or a list that holds both sites: applied if it replaced what the line adds up to now."""
+
+    kept, theirs, input_id, value, _, _ = TYPED[case]
+    left_out, undone = engagement(excluded=[RENO]), engagement()
+    both_listed = engagement(facilities=[KENT, {"facilityId": "F2", "name": "Reno Depot", "gridRegion": "NYUP"}])
+    docs = [kept, theirs]
+    shown = worked(docs, undone if saved_before else left_out, 1)
+    events = correction(shown, shown["calculation_lines"][0]["key"], input_id, value)
+
+    def result(held: dict[str, Any], *more: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+        store = FakeStore()
+        for i, (kind, record) in enumerate([*docs, *more]):
+            store.add_document(("KEPT-0", "LEFT-1", "KEPT-2")[i], kind, [record])
+        return _service(store).recalculate(held, _own, line_decisions=events, with_traces=True)
+
+    alone = recalculated([kept], excluded=[])
+    assert said_of(the_line(result(left_out))) == ([], [(input_id, NOT_APPLIED)])
+    for held in (undone, both_listed):
+        again = result(held)
+        assert said_of(the_line(again)) == ([input_id], [])
+        quantity = TYPED[case][5]
+        typed = value if case != "a refrigerant term with no bill" else 10 + 8 + value
+        assert scope1(again) == pytest.approx(scope1(alone) * typed / quantity)
+        if case == "a refrigerant term with no bill":
+            continue
+        # another bill since: what it replaced is not there any more
+        changed = the_line(result(held, kept))
+        assert [d["reason"] for d in changed["decisions"]["not_applied"]] == ["stale"]
+        assert changed["decisions"]["not_applied"][0]["message"].endswith("Decide again.")
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+@pytest.mark.parametrize("input_id", ["ef.CO2", "gwp.CO2", "unit_conversion"])
+def test_a_typed_value_that_adds_up_no_bills_keeps_working(input_id: str, saved_before: bool) -> None:
+    kept, theirs = gas(300, "Kent Cannery"), gas(210, "Reno Depot")
+    alone = corrected_to([kept], 0, input_id, 1.5, saved_before=False)
+    both = corrected_to([kept, theirs], 1, input_id, 1.5, saved_before=saved_before)
+    assert said_of(the_line(both)) == ([input_id], [])
+    assert scope1(both) == pytest.approx(scope1(alone)) and scope1(alone) != pytest.approx(300 * MMBTU)
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+@pytest.mark.parametrize("tag", ["#natural-gas.MMBtu", "#natural-gas.scf"])
+def test_the_total_of_one_unit_of_a_line_is_not_applied_either(tag: str, saved_before: bool) -> None:
+    docs = [gas(300, "Kent Cannery"), gas(2100, "Kent Cannery", "scf"), gas(900, "Reno Depot", "scf")]
+    held = engagement(excluded=[RENO])
+    line = the_line(worked(docs, engagement() if saved_before else held, 1))
+    made = event(line["key"], f"input|activity.total{tag}|recomputed", "edited", 520.0, tag.split(".")[1])
+    made["record"]["decision"]["basis"] = basis_of({**line["trace"], "named": True},
+                                                   line["trace"]["inputs"][f"activity.total{tag}"])
+
+    def result(where: dict[str, Any]) -> dict[str, Any]:
+        store = FakeStore()
+        for i, (kind, record) in enumerate(docs):
+            store.add_document(("KEPT-0", "KEPT-1", "LEFT-2")[i], kind, [record])
+        return _service(store).recalculate(where, _own, line_decisions=[made], with_traces=True)
+
+    assert said_of(the_line(result(engagement()))) == ([f"activity.total{tag}"], [])
+    assert said_of(the_line(result(held))) == ([], [(f"activity.total{tag}", NOT_APPLIED)])
+    assert scope1(result(held)) == pytest.approx(scope1(recalculated(docs[:2])))
+
+
+def test_an_electricity_total_typed_before_a_left_out_bill_joined_the_line_is_not_applied() -> None:
+    kept, theirs = elec_doc(500, "Kent Cannery"), elec_doc(50, "Reno Depot")
+    shown = worked([kept], engagement())
+    events = correction(shown, the_line(shown)["key"], "activity.total", 520.0)
+    assert events
+    store = FakeStore()
+    for name, (kind, record) in (("KEPT-0", kept), ("LEFT-1", theirs)):
+        store.add_document(name, kind, [record])
+    result = _service(store).recalculate(engagement(excluded=[RENO]), _own, line_decisions=events, with_traces=True)
+    assert said_of(the_line(result)) == ([], [("activity.total", NOT_APPLIED)])
+    for scope in ("scope2_location", "scope2_market"):
+        assert scope2(result, scope) == pytest.approx(scope2(recalculated([kept]), scope)) and scope2(result, scope)
+
+
+def company_steam(docs: list[tuple[str, dict[str, Any]]], held: dict[str, Any],
+                  events: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Steam bills a reviewer put on one line of their own for the whole company."""
+
+    from backend.app.services import calculation_lines as cl
+
+    lines = cl.normalize_evidence_lines([{"category": "purchased_energy", "level2_label": "Steam", "level2": "steam",
+                                          "anchor_kind": "company", "label": "Every site"}])
+    settings = {**held["settings"], "evidenceLines": lines, "recalculation": {
+        **held["settings"]["recalculation"], "steam_heat_content": dict.fromkeys(("Kent Cannery", "Reno Depot"), 1000.0)}}
+    store = FakeStore()
+    for i, (kind, record) in enumerate(docs):
+        store.add_document("LEFT" if record["facility_name"][0] == "Reno Depot" else f"KEPT-{i}", kind, [record])
+    first = _service(store).recalculate({**held, "settings": settings}, _own)
+    moved = {row["document_id"]: {"placements": [{"from": line["key"], "to": lines[0]["key"]}]}
+             for line in first["calculation_lines"] for row in line["step1"]["rows"]}
+    return _service(store).recalculate({**held, "settings": settings}, _own, moved, line_decisions=events,
+                                       with_traces=True)
+
+
+@pytest.mark.parametrize("reno_first", [False, True])
+@pytest.mark.parametrize("unit, kind", [("MMBtu", "energy"), ("klb", "mass")])
+def test_steam_of_a_left_out_site_on_a_company_wide_line(unit: str, kind: str, reno_first: bool) -> None:
+    held = engagement(excluded=[RENO])
+    kept, theirs = [steam(500, "Kent Cannery", unit)], steam(50, "Reno Depot", unit)
+    if reno_first:
+        theirs[1]["service_period_start"] = ("2024-12-31", None)
+        kept[0][1]["service_period_start"] = ("2025-01-02", None)
+    docs = [*kept, theirs]
+    plain, alone = company_steam(docs, held), company_steam(kept, held)
+    assert scope2(alone) and scope2(plain) == pytest.approx(scope2(alone))
+    line = the_line(plain)
+    assert len(line["step1"]["rows"]) == 2
+    typed = correction(plain, line["key"], kind, 520.0)
+    result = company_steam(docs, held, typed)
+    assert said_of(the_line(result)) == ([], [(kind, NOT_APPLIED)])
+    assert scope2(result) == pytest.approx(scope2(alone))
+    record = next(row for row in line["trace"]["inputs"][kind]["rows"] if "KEPT" in row["id"])["id"]
+    one = company_steam(docs, held, correction(plain, line["key"], f"{kind}/{record}", 100.0))
+    assert said_of(the_line(one)) == ([f"{kind}/{record}"], [])
+    own = [event(line["key"], "choice|ef_option|", "edited", "supplier_specific"),  # twice EPA's 66.33, 1.25 and 0.125
+           *(made for gas, value in (("CO2", 132.66), ("CH4", 2.5), ("N2O", 0.25))
+             for made in correction(plain, line["key"], f"supplier_ef.{gas}", value))]
+    factor = company_steam(docs, held, own)
+    assert len(said_of(the_line(factor))[0]) == 4
+    for scope in ("scope2_location", "scope2_market"):
+        assert scope2(one, scope) == pytest.approx(scope2(alone, scope) / 5)
+        assert scope2(factor, scope) == pytest.approx(2 * scope2(alone, scope))
+    assert "consolidated_share" not in [*asks(one), *asks(factor), *asks(result)]
+    assert ask_tools._counted_step1(the_line(one))["quantity"] == pytest.approx(100)
+
+
+def chosen_method(key: str, method: str, *values: tuple[str, float, str], kind: str = "") -> list[dict[str, Any]]:
+    return [event(key, "choice|method|", "edited", method),
+            *([event(key, "choice|equipment_type|", "edited", kind)] if kind else []),
+            *(event(key, f"input|{name}|recomputed", "edited", value, unit) for name, value, unit in values)]
+
+
+def test_the_screening_method_counts_no_equipment_of_a_left_out_site() -> None:
+    def unit(site: str, name: str, capacity: float) -> tuple[str, dict[str, Any]]:
+        return service(10, site, equipment_id=(name, None), equipment_capacity=(capacity, "lb"))
+
+    docs = [unit("Kent Cannery", "AC-1", 100), unit("Reno Depot", "AC-2", 300)]
+    held = engagement(excluded=[RENO])
+    events = chosen_method(the_line(worked(docs, held, 1))["key"], "screening", kind="stand_alone_commercial")
+    alone, both = (figures_of(some, left=n, held=held, events=events) for some, n in ((docs[:1], 0), (docs, 1)))
+    assert alone["scopes"]["scope1"] == pytest.approx(100 * 0.15 * R410A, rel=1e-4)  # 15% a year (EPA Table 1)
+    assert differences(alone, both) == []
+
+
+def test_a_material_balance_typed_from_the_inventory_keeps_working() -> None:
+    docs = [service(10, "Kent Cannery"), service(8, "Reno Depot")]
+    held = engagement(excluded=[RENO])
+    events = chosen_method(the_line(worked(docs, held, 1))["key"], "material_balance", ("I_B", 60.0, "lb"),
+                           ("I_E", 20.0, "lb"), ("P", 10.0, "lb"), ("S", 0.0, "lb"), ("C_B", 0.0, "lb"), ("C_E", 0.0, "lb"))
+    alone, both = (figures_of(some, left=n, held=held, events=events) for some, n in ((docs[:1], 0), (docs, 1)))
+    assert alone["scopes"]["scope1"] == pytest.approx(50 * R410A, rel=1e-4)
+    assert differences(alone, both) == []
+
+
+@pytest.mark.parametrize("case", ["gas", "mobile", "refrigerant"])
+def test_ask_sustentra_follows_a_corrected_record_of_a_left_out_site(case: str) -> None:
+    kept, theirs, _, _, tonnes, quantity = TYPED[case]
+    line = the_line(worked([kept, theirs], engagement(), 1))
+    name, row = next((name, row) for name, item in line["trace"]["inputs"].items() for row in item.get("rows") or []
+                     if "LEFT" in row["id"])
+    made = event(line["key"], f"input|{name}/{row['id']}|recomputed", "edited", 40.0, row["recomputed"]["unit"])
+    made["record"]["decision"]["basis"] = basis_of(line["trace"], row)
+    store = FakeStore()
+    for document, (kind, record) in (("KEPT-0", kept), ("LEFT-1", theirs)):
+        store.add_document(document, kind, [record])
+    result = _service(store).recalculate(engagement(excluded=[RENO]), _own, line_decisions=[made])
+    assert said_of(the_line(result))[0] and scope1(result) == pytest.approx(tonnes, rel=1e-4)
+    assert ask_tools._counted_step1(the_line(result))["quantity"] == pytest.approx(quantity)
+
+
+def test_a_total_typed_on_a_line_of_left_out_bills_only_is_no_activity() -> None:
+    result = corrected_to([gas(300, "Reno Depot")], 1, "activity.total", 520.0, saved_before=True)
+    assert result["scope_totals"]["scope1"] is None
+    assert ask_tools._counted_step1(the_line(result))["quantity"] == 0  # was 220

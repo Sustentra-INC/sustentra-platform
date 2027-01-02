@@ -11,7 +11,10 @@ import pytest
 
 from backend.app.api import methodology_review as api
 from backend.app.services import facility_tables
+from backend.app.services.methodology_gwp import SUPPORTED_HORIZON
+from backend.tests.db import test_signoff_line_db as signed_lines
 from backend.tests.db.test_client_portal import engagement_with_contacts, invited_client, req
+from backend.tests.db.test_document_record_db import store as bills  # noqa: F401
 from backend.tests.db.test_engagements import BASE, _admin, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_facility_list_db import chosen_of, listed, listing, send
 from backend.tests.db.test_facility_shares_db import approach
@@ -192,3 +195,81 @@ def test_what_the_accept_route_stores_shows_the_figures_of_the_counted_bills_alo
     stored = settings_of(eid)["facilityList"]
     assert [s["name"] for s in stored["excluded"]] == ["Reno Depot"]
     same_figures(kept, left, held={**held, "settings": {**held["settings"], "facilityList": stored}})
+
+
+# --- a total typed for a line, then the list that leaves one of its sites out --------------------------------------------
+SIGNED = (("calc_line", "s1:stationary:natural-gas:company"), ("page", "verification"), ("verification_block", "scope1"))
+GAS = SIGNED[0][1]
+NOT_APPLIED = ("Not applied: this line holds facilities with different shares. Correct the record in Supporting "
+               "documents.")
+
+
+def gas_line(eid: str) -> dict[str, Any]:
+    """The line as the page's loading summary has it, with its working as the page then reads it."""
+
+    run = signed_lines.ok("GET", f"{BASE}/{eid}/recalculation")
+    line = next(line for line in run["calculation_lines"] if line["key"] == GAS)
+    return {**line, "trace": signed_lines.ok("GET", f"{BASE}/{eid}/recalculation/lines/{GAS}/trace")["trace"]}
+
+
+def sign_all(eid: str) -> None:
+    for kind, key in SIGNED:
+        done = signed_lines.post(eid, kind, key)
+        assert done.status_code == 201, (kind, key, done.text)
+    assert changed(eid) == set()
+
+
+def changed(eid: str) -> set[tuple[str, str]]:
+    found = signed_lines.states(eid)
+    return {target for target in SIGNED if found[target]["stale"]}
+
+
+def type_total(eid: str, value: float) -> Any:
+    return call("POST", f"{BASE}/{eid}/calculation-lines/{GAS}/inputs/activity.total/recomputed", "a_member",
+                {"action": "edit", "value": value, "unit": "MMBtu", "reason": "From the supplier's letter"})
+
+
+def two_sites_gas(store: Any) -> str:
+    """Kent's 300 MMBtu and Reno's 210, uploaded and accepted, on the company's gas line."""
+
+    settings = {"facilities": [KENT, {"facilityId": "F2", "name": "Reno Depot", "gridRegion": "NYUP"}]}
+    eid = create(settings=settings, reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")["id"]
+    approach(eid, "Operational Control")
+    signed_lines.method(eid, "gwp", {"set": "AR5", "horizon": SUPPORTED_HORIZON})
+    for document, quantity, site in (("D1", 300, "Kent Cannery"), ("D2", 210, "Reno Depot")):
+        record = signed_lines.gas(quantity, site)
+        signed_lines.add(store, eid, document, "CT-S1-FUELQTY",
+                         {**record, "activity_quantity": (quantity, "MMBtu"), "activity_unit": ("MMBtu", None)})
+        signed_lines.accept(eid, document)
+    return eid
+
+
+PER_MMBTU = (53.06 + 0.001 * 28 + 0.0001 * 265) / 1000  # t CO2e of natural gas (EPA Hub 2025 Table 1, AR5)
+
+
+def test_a_typed_total_stops_counting_with_the_accept_and_every_signature_asks_again(rows: list[Any], bills: Any) -> None:  # noqa: F811
+    eid = two_sites_gas(bills)
+    assert gas_line(eid)["results"]["total_co2e_t"] == pytest.approx(510 * PER_MMBTU)
+    assert type_total(eid, 520).status_code == 200
+    assert gas_line(eid)["results"]["total_co2e_t"] == pytest.approx(520 * PER_MMBTU)
+    sign_all(eid)
+
+    accept_boundary_box(eid)  # the list that leaves Reno out
+    assert left_out(eid) == ["Reno Depot"]
+    line = gas_line(eid)
+    assert line["results"]["total_co2e_t"] == pytest.approx(300 * PER_MMBTU)
+    assert line["decisions"]["applied"] == [] and [d["message"] for d in line["decisions"]["not_applied"]] == [NOT_APPLIED]
+    assert line["step1"]["total"]["quantity"] == line["trace"]["inputs"]["activity.total"]["recomputed"]["value"] == 510
+    assert changed(eid) == set(SIGNED)
+    sign_all(eid)  # of the counted bill's figure
+
+    refused = type_total(eid, 450)  # typed with Reno left out: refused with the same sentence, and nothing moves
+    assert refused.status_code == 409 and refused.json()["detail"] == NOT_APPLIED
+    assert gas_line(eid)["results"]["total_co2e_t"] == pytest.approx(300 * PER_MMBTU) and changed(eid) == set()
+
+    assert undo(eid, "boundary").status_code == 200
+    assert left_out(eid) == []
+    line = gas_line(eid)  # it replaced the 510 the line adds up to again
+    assert line["results"]["total_co2e_t"] == pytest.approx(520 * PER_MMBTU)
+    assert [d["id"] for d in line["decisions"]["applied"]] == ["activity.total"] and line["decisions"]["not_applied"] == []
+    assert changed(eid) == set(SIGNED)

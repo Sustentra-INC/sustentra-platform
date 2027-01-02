@@ -109,6 +109,7 @@ UNIT_C, UNIT_T = "C.", "T."  # one equipment unit's capacity and its time in use
 DECIDABLE_IDS: tuple[str, ...] = (*TERMS, *FACTORS)
 DECIDABLE_PREFIXES = (UNIT_C, UNIT_T)
 DEFAULT_T = 1.0
+NOT_COUNTED = "not_counted"  # a row kept for its place only: its equipment is not the line's (``decisions``)
 CAPACITY_CONFLICT_FLAG = "equipment_capacity_differs"
 
 # --- the material balance (C6) ------------------------------------------------------------------------------------------
@@ -563,6 +564,8 @@ def screening_units(line: Mapping[str, Any]) -> list[ScreenUnit]:
 
     groups: dict[str, dict[str, Any]] = {}
     for i, r in enumerate(line["step1"]["rows"]):
+        if r.get(NOT_COUNTED):
+            continue
         ident = r.get("equipment_id")
         key = f"id:{_norm(ident)}" if ident else f"record:{r['document_id']}/{r.get('candidate_id') or i}#{i}"
         name = str(ident) if ident else " · ".join(

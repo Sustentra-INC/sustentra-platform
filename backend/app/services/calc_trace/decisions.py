@@ -35,6 +35,7 @@ A line whose working holds more than one calculator run (it mixes fuels or units
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -335,6 +336,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         if status not in DECIDED:
             continue
+        if (context or {}).get("beside_left_out") and _adds_up_bills(target_id, panel):
+            # of which bills it is the total cannot be told, so the line adds up the ones it counts
+            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="line_mixes_shares",
+                                              message="Not applied: this line holds facilities with different shares. "
+                                                      "Correct the record in Supporting documents."))
+            continue
         info = (context or {}).get("row_info") or {}
         left = (context or {}).get("left_rows") or ()  # bills of sites left out: their 0% is no second share
         mixed_shares = len({pct for row, (_, pct) in info.items() if row not in left}) > 1
@@ -576,12 +583,14 @@ def _fugitive(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any]
             found = _find(trace, input_id)
             decided[input_id] = (number, _decided_side(found.recomputed if found is not None else None, number,
                                                        decision, record))
-        line = _fugitive_share(line, context, values)
+        found_line, line = line, _fugitive_share(trace, line, context, decided, picks)
         worked = fugitive.rework(trace, (line, context or {}), decided, picks)
         mark_decidable(trace)
         if other and worked is None:
             # Another method chosen but blocked: the line counts its simplified material balance, with the reviewer's
             # decisions on the balance in, until that method can be worked. The trace shows the chosen method.
+            balance = {k: v for k, v in decided.items() if fugitive.used_by(k, fugitive.METHOD) is not False}
+            line = _fugitive_share(trace, found_line, context, balance, {}) if balance else found_line
             worked = fugitive.balance_figures((line, context or {}), decided)
             reason = trace.blocking[0].message.split(".")[0] if trace.blocking else "an input"
             total = worked["total"] if worked is not None else float(line["results"]["total_co2e_t"])
@@ -637,36 +646,33 @@ def _fugitive(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any]
                        if any(i.startswith(fugitive.COMPONENT_GWP) for i in values) else {})}})
 
 
-def _fugitive_share(line: dict[str, Any], context: Mapping[str, Any] | None,
-                    values: Mapping[str, tuple[float, Mapping[str, Any], Mapping[str, Any]]]) -> dict[str, Any]:
-    """The line with the share its decided balance takes, when it holds bills of sites left out: theirs are in the
-    balance, and in no term a reviewer typed for the line."""
+def _fugitive_share(trace: LineTrace, line: dict[str, Any], context: Mapping[str, Any] | None,
+                    decided: dict[str, tuple[float, Side]], picks: Mapping[str, str]) -> dict[str, Any]:
+    """The line with the share its working takes by the method ``picks`` names, when it holds bills of sites left out:
+    the counted bills' share, times their part of what the method makes of every bill. A material balance reads no
+    bill, so it takes the counted bills' share whole."""
 
     left = _left_rows(context)
     if not left:
         return line
-    sign = {"P_N": 1.0, "C_N": -1.0, "P_S": 1.0, "C_D": 1.0, "R_D": -1.0}
+    signed = {"P_N": 1.0, "C_N": -1.0, "P_S": 1.0, "C_D": 1.0, "R_D": -1.0}
     found: dict[str, float] = {}
-    totals = dict.fromkeys(sign, 0.0)
-    theirs = 0.0  # the left-out bills' part of the balance as decided
-    seen: dict[str, set[str]] = {term: set() for term in sign}
+    rows: list[dict[str, Any]] = []  # a left-out bill's row keeps its place, which names the rows after it
     for i, row in enumerate(line["step1"]["rows"]):
         row_id = f"{row['document_id']}/{row.get('candidate_id') or i}"
-        for term, value in (row.get("terms") or {}).items():
-            own = f"{row['document_id']}/{(row.get('candidates') or {}).get(term) or row.get('candidate_id') or i}"
-            if own in seen[term]:
-                own = f"{own}#{i}"
-            seen[term].add(own)
-            found[row_id] = found.get(row_id, 0.0) + sign[term] * float(value)
-            number = values[f"{term}/{own}"][0] if f"{term}/{own}" in values else float(value)
-            totals[term] += number
-            if row_id in left and term not in values:
-                theirs += sign[term] * number
-    emitted = sum(sign[term] * (values[term][0] if term in values else totals[term]) for term in sign)
-    kept = _kept_pct(found, context)
-    if kept is None or not emitted:
+        found[row_id] = sum(signed[term] * float(value) for term, value in (row.get("terms") or {}).items())
+        rows.append({**row, "terms": {}, fugitive.NOT_COUNTED: True} if row_id in left else row)
+    share = _kept_pct(found, context)
+    if share is None:
         return line
-    return {**line, "company_share_pct": company_share(line), "consolidated_share_pct": kept * (1.0 - theirs / emitted)}
+    if picks.get("method") != fugitive.MATERIAL_BALANCE:
+        counted = {**line, "step1": {**line["step1"], "rows": rows}}
+        every, mine = (fugitive.rework(copy.copy(trace), (one, dict(context or {})), decided, picks)
+                       for one in (line, counted))
+        if every is None or mine is None or not every["emitted"]:
+            return line
+        share *= mine["emitted"] / every["emitted"]
+    return {**line, "company_share_pct": company_share(line), "consolidated_share_pct": share}
 
 
 def _thermal(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any], Mapping[str, Any]]],
@@ -719,14 +725,22 @@ def _thermal(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any],
             if item["id"] == input_id:
                 item["uses"] = why
     worked: dict[str, Any] | None = None
+    runs: list[dict[str, Any]] = []
     if (values or pick is not None or basis is not None) and line is not None and trace.steps:
         decided: dict[str, tuple[float, Side]] = {}
         for input_id, (number, decision, record) in values.items():
             found = _find(trace, input_id)
             decided[input_id] = (number, _decided_side(found.recomputed if found is not None else None, number,
                                                        decision, record))
-        worked = steam.rework(trace, (line, context or {}), decided, pick[0] if pick is not None else None,
-                              basis[0] if basis is not None else None)
+        option_of = (pick[0] if pick is not None else None, basis[0] if basis is not None else None)
+        found_runs = _steam_runs(trace, line, context, decided, *option_of)
+        if found_runs is not None:
+            runs = found_runs
+            whole = steam.rework(copy.copy(trace), (line, context or {}), decided, *option_of) if runs else None
+            if whole is not None and whole["sum"]:  # each facility at its own share, a site left out at 0%
+                line = {**line, "company_share_pct": company_share(line),
+                        "consolidated_share_pct": sum(run["sum"] * run["share"] for run in runs) / whole["sum"]}
+            worked = steam.rework(trace, (line, context or {}), decided, *option_of)
         mark_decidable(trace)
     elif values or pick is not None or basis is not None:
         for input_id in list(values):
@@ -760,12 +774,43 @@ def _thermal(trace: LineTrace, values: dict[str, tuple[float, Mapping[str, Any],
                 item["uses"] = f"held: the line awaits {waiting}, so it counts as calculated"
         return trace, outcome, None
     trace.flags = sorted({*trace.flags, APPLIED_FLAG})
+    assert line is not None
     rows: dict[str, dict[str, Any]] = {**worked["rows"], "steam": {**worked["summary"],
                                                                      "market": worked["market"]}}
     return trace, outcome, Figures(
         mass_t=dict(worked["mass_t"]), gas_co2e_t=dict(worked["gas_co2e_t"]), sum_co2e_t=float(worked["sum"]),
         total_co2e_t=float(worked["total"]), biogenic_co2_t=0.0, activity=float(worked["mmbtu"]),
-        activity_total=float(worked["activity_total"]), rows=rows)
+        activity_total=float(worked["activity_total"]), rows=rows,
+        row_share_pct=line["consolidated_share_pct"] if runs else None, runs=runs)
+
+
+def _steam_runs(trace: LineTrace, line: dict[str, Any], context: Mapping[str, Any] | None,
+                decided: dict[str, tuple[float, Side]], option: str | None, basis: str | None
+                ) -> list[dict[str, Any]] | None:
+    """A line of several facilities that holds bills of sites left out, worked facility by facility with the decided
+    values: each one's share, masses and CO2e. Empty for any other line; None when a facility that counts cannot be
+    worked yet (its heat content is awaited)."""
+
+    found: list[tuple[dict[str, Any] | None, float]] = (context or {}).get("steam_runs") or []
+    info: Mapping[str, tuple[int, float]] = (context or {}).get("row_info") or {}
+    runs: list[dict[str, Any]] = []
+    for run, (enthalpy, pct) in enumerate(found):
+        # the other facilities' rows keep their place, which names the rows after them, and are of no kind added up
+        rows = [row if info.get(f"{row['document_id']}/{row.get('candidate_id') or i}", (None,))[0] == run
+                else {**row, "kind": None} for i, row in enumerate(line["step1"]["rows"])]
+        one = {**line, "step1": {**line["step1"], "rows": rows}, "steam": {**line["steam"], "enthalpy": enthalpy}}
+        worked = steam.rework(copy.copy(trace), (one, dict(context or {})), decided, option, basis)
+        if worked is None:
+            if pct:
+                return None
+            nothing = dict.fromkeys(steam.GASES, 0.0)
+            runs.append({"share": pct, "mass_t": nothing, "sum": 0.0, "market_mass_t": nothing, "option": None})
+            continue
+        market = worked["market"]
+        runs.append({"share": pct, "mass_t": dict(worked["mass_t"]), "sum": float(worked["sum"]),
+                     "market_mass_t": dict(market["mass_t"] if market else worked["mass_t"]),
+                     "option": worked["summary"]["option"]})
+    return runs
 
 
 def _operator_decision(trace: LineTrace, input_id: str, decision: Mapping[str, Any], record: Mapping[str, Any],
@@ -1216,8 +1261,16 @@ def _set(block: TraceBlock, op: Operation) -> None:
 
 
 # --- a shared line that holds bills of sites left out ----------------------------------------------------------------
-# Their rows stay in the line's totals at 0%, so what a reviewer types for the line (a total, a share) is of the bills
-# the line counts: the share the line takes is that, times the part of the total those bills are.
+# Their rows stay in the line's totals at 0%, so a share a reviewer types for the line is of the bills the line counts:
+# the share the line takes is that, times the part of the total those bills are. A total typed for the line is not
+# applied: it may be of every bill or of the counted ones.
+def _adds_up_bills(target_id: str, panel: str) -> bool:
+    """An input that is the total of the line's bills, whole or of one part (never one bill's own value)."""
+
+    totals = {"fugitive": fugitive.TERMS, "steam": (steam.MASS, steam.ENERGY)}.get(panel, ("activity.total",))
+    return "/" not in target_id and target_id.split("#", 1)[0] in totals
+
+
 def _left_rows(context: Mapping[str, Any] | None) -> set[str]:
     info = (context or {}).get("row_info") or {}
     return set((context or {}).get("left_rows") or ()) & set(info)
@@ -1458,20 +1511,10 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
         trace.inputs["share"].recomputed = _decided_side(trace.inputs["share"].recomputed, *share)
         share_value, row_share, share_pct = share[0] / 100.0, None, share[0]
         run_pct = dict.fromkeys(run_pct, share[0])
-    typed = "activity.total" in values
-    kept = _kept_pct(found_rows, context) if left and (typed or share is not None) else None
     whole = sum(rows_now.values())
-    if kept is not None and (typed or whole):  # a typed total holds none of the left-out bills
-        part = 1.0 if typed else 1.0 - sum(rows_now[r] for r in left if r in rows_now) / whole
-        effective = (share[0] if share is not None else kept) * part
-        share_value = effective / 100.0
-        if share is not None:
-            share_pct = effective
-        else:
-            row_share = effective
-            share_input = trace.inputs.get("share")
-            if share_input is not None and share_input.recomputed is not None:
-                share_input.recomputed = replace(share_input.recomputed, value=effective)
+    if share is not None and left and whole and _kept_pct(found_rows, context) is not None:
+        share_pct = share[0] * (1.0 - sum(rows_now[r] for r in left if r in rows_now) / whole)
+        share_value = share_pct / 100.0
     runs_out: list[dict[str, Any]] = []
     if several_grids:
         for run in sorted(run_pct):
