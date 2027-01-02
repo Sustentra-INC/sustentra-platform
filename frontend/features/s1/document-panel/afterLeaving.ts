@@ -14,6 +14,9 @@ export const AFTER_LEAVING = {
 };
 export type AfterLeaving = keyof typeof AFTER_LEAVING;
 
+/** Said at once, whatever is on the screen: it names nothing. */
+export const LAST_CHANGE_LOST = "Your last change wasn't saved";
+
 export const TYPE_AGAIN = "Type it again.";
 export const ACCEPT_AGAIN = "Open it and accept again.";
 export const CHANGED_ACCEPT_AGAIN = "The document changed. Open it and accept again.";
