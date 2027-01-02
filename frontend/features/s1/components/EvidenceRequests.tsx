@@ -2059,7 +2059,7 @@ function WithdrawBox({
       <strong>Withdraw</strong>
       <label className="s1-setup-field">
         <span>Reason (required)</span>
-        <input className="s1-input" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <input className="s1-input" value={reason} autoFocus onChange={(e) => setReason(e.target.value)} />
       </label>
       <div className="s1-modal__actions">
         <button className="s1-button" type="button" disabled={!reason.trim() || pending} onClick={() => onWithdraw(reason.trim())}>

@@ -136,6 +136,8 @@ function renderClosing(answer: (closeIt: () => void) => Promise<void>) {
 
 function openWithdraw(reason: string, label = SCAN) {
   rowAction(label, "Withdraw");
+  // The box opens under the whole conversation, so the cursor goes to it and brings it into view.
+  expect(within(openBox()!).getByLabelText("Reason (required)")).toHaveFocus();
   fireEvent.change(within(openBox()!).getByLabelText("Reason (required)"), { target: { value: reason } });
   return within(openBox()!).getByRole("button", { name: "Withdraw" });
 }

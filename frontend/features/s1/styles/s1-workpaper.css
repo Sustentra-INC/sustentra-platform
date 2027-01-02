@@ -1203,6 +1203,7 @@ select:focus-visible,
 .s1-req-state__label { font-size: var(--text-sm); }
 .s1-req-subrow td { background: var(--sf-sunken); }
 .s1-req-box { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); max-width: 32rem; }
+.s1-req-box .s1-modal__actions { display: flex; align-items: center; gap: var(--sp-2); }
 
 /* Request-by-email side panel */
 .s1-req-panel { position: fixed; top: 0; right: 0; height: 100vh; width: min(38rem, 96vw); background: var(--sf-card); border-left: var(--border-strong); padding: var(--sp-5); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-3); z-index: var(--z-modal); }
@@ -3027,6 +3028,8 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-reqtree-top > .s1-cr-sectionhead { justify-content: space-between; }
 .s1-cr-checkfilter__dot--progress { background: var(--dot-progress); }
 .s1-cr-reqs .s1-reqtree { width: 100%; }
+/* Keeps the hidden label of the last column inside the scrolling table; without this it widens the whole page. */
+.s1-cr-reqs .s1-reqtree th { position: relative; }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--handle { width: var(--req-col-handle); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--status { width: var(--req-col-status); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--to { width: var(--req-col-to); }
