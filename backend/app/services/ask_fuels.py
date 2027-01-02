@@ -13,6 +13,7 @@ from backend.app.reference.emission_factor_loader import (
     fuel_key_map,
     is_available,
 )
+from backend.app.services import ask_words
 from backend.app.services.reviewed_evidence import MOBILE_AUTO, STATIONARY_AUTO
 from backend.app.services.vehicle_data import FACTOR_FUEL
 
@@ -106,6 +107,12 @@ def pattern() -> re.Pattern[str]:
 
     longest_first = "|".join(one(w) for w in sorted(_words()[0], key=len, reverse=True))
     return re.compile(rf"(?<![A-Za-z0-9])(?:{longest_first})(?![A-Za-z0-9])(?:%?\))?", re.IGNORECASE)
+
+
+def in_words(word: str) -> str:
+    """A fuel as a document names it, inside a sentence: as it is when it is a fuel's name, in quotation marks otherwise."""
+
+    return word if not word or known(word) else ask_words.quoted(word, 80)
 
 
 def fit(word: str, fuel: str) -> int:

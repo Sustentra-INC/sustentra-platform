@@ -34,7 +34,7 @@ from backend.app.core.db import set_tenant
 from backend.app.domain import fuel_units
 from backend.app.services import ask_sustentra as ask
 from backend.app.services import calculation_lines as cl
-from backend.app.services import ask_claims, ask_records, ask_words, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
+from backend.app.services import ask_claims, ask_fuels, ask_records, ask_words, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service
@@ -184,7 +184,7 @@ async def _loaded(ctx: Context, db: AsyncSession) -> Any:
         engagement = await _visible(db, ctx.engagement_id, ctx.user)
         service = tree_api._service()
         stamp = await service.cache_stamp(db, engagement)
-        ctx.read["loaded"], _ = await tree_api.loaded_for(db, engagement, ctx.user, service, stamp)
+        ctx.read["loaded"], ctx.read["decisions"] = await tree_api.loaded_for(db, engagement, ctx.user, service, stamp)
     return ctx.read["loaded"]
 
 
@@ -556,80 +556,127 @@ async def _from_the_client(db: AsyncSession, engagement_id: Any) -> _Came:
                  {str(row["ask_id"]): (int(row["replies"]), int(row["files"])) for row in rows.mappings()})
 
 
-def _what(record: Any, tags: Collection[tuple[str, str]]) -> str:
-    """The fuel, energy or refrigerant a record is of, as it was read, in words; "" when nothing says."""
+def _said_value(item: Any, rejected: bool = False) -> str:
+    """A field's reviewed value, or as it was read; of a rejected one only when ``rejected`` asks for it."""
 
     from backend.app.services.reviewed_evidence import REVIEWED
 
-    item = record.fields.get("refrigerant_type") or record.fields.get("fuel_type")
-    read = str((item.value if item.status in REVIEWED else item.extracted) or "") if item and item.status != "rejected" else ""
+    if item is None or (item.status == "rejected" and not rejected):
+        return ""
+    return str((item.value if item.status in REVIEWED else item.extracted) or "")
+
+
+def _what(record: Any, tags: Collection[tuple[str, str]], rejected: bool = False) -> str:
+    """The fuel, energy or refrigerant a record is of, as it was read, in words; "" when nothing says."""
+
+    read = _said_value(record.fields.get("refrigerant_type") or record.fields.get("fuel_type"), rejected)
     if read:
         words = read.replace("_", " ")
         return words if re.search(r"[\d(]", words) else words.lower()
-    return next((value for kind, value in sorted(tags) if kind == "category" and value in ("electricity", "steam", "heating", "cooling")), "")
+    return next((value for kind, value in sorted(tags) if kind == "category" and value in _ENERGY), "")
 
 
-def _span(record: Any) -> tuple[str, str]:
+def _span(record: Any, rejected: bool = False) -> tuple[str, str]:
     """The period a record gives: its first and last day, "" when it gives none."""
 
-    from backend.app.services.reviewed_evidence import REVIEWED
-
-    when = [str((f.value if f.status in REVIEWED else f.extracted) or "")[:10]
-            for k in ("service_period_start", "service_period_end", "service_date", "transaction_date")
-            if (f := record.fields.get(k)) and f.status != "rejected"]
+    when = [_said_value(record.fields.get(k), rejected)[:10]
+            for k in ("service_period_start", "service_period_end", "service_date", "transaction_date")]
     days = sorted(w for w in when if w)
     return (days[0], days[-1]) if days else ("", "")
 
 
-def _state_of(doc: Any, loaded: Any, totals: _Totals, site_of: Callable[[Any], str], name_of: Callable[[str], str]) -> ask_records.DocState:
+_ENERGY = ("electricity", "steam", "heating", "cooling")
+
+
+def _own_tags(kind: str, record: Any, rejected: bool) -> set[tuple[str, str]]:
+    """The fuel or energy type a record gives itself: what a document on no line (set aside, rejected, no facility) is of."""
+
+    from backend.app.services.reviewed_evidence import ELECTRICITY
+
+    out: set[tuple[str, str]] = set()
+    energy = _said_value(record.fields.get("energy_type"), rejected)
+    thermal = str(cl.THERMAL_LEVEL2.get(cl.thermal_kind(energy) or "") or "").lower()
+    if found := "electricity" if kind == ELECTRICITY or energy == "electricity" else next((e for e in _ENERGY if e in thermal), ""):
+        out.add(("category", found))
+    fuel = ask_fuels.key_of(_said_value(record.fields.get("fuel_type"), rejected))
+    if fuel and ask_fuels.known(fuel):
+        out.add(("category" if fuel in _ENERGY else "fuel", fuel))
+    return out
+
+
+def _own_site(loaded: Any, decisions: dict[str, Any], doc: Any, kind: str, record: Any, rejected: bool) -> str:
+    """The facility of a record that is on no line: the one a reviewer chose for its document, else the one its own name,
+    address or number is of, by the rules every bill is placed by."""
+
+    from backend.app.services.reviewed_evidence import _row_site, place_on_facility
+
+    placed = place_on_facility(loaded.facilities, decisions, doc.document_id, record, loaded.company)
+    found = placed.facility or (None if placed.ambiguous or placed.conflict else _row_site(loaded.facilities, _said_value(record.fields.get("facility_name"), rejected),
+                      _said_value(record.fields.get("service_address"), rejected), "MOBFUEL" in kind, loaded.company))
+    return str(found["name"]) if found else ""
+
+
+def _state_of(doc: Any, loaded: Any, decisions: dict[str, Any], totals: _Totals, site_of: Callable[[Any], str], name_of: Callable[[str], str]) -> ask_records.DocState:
     """One read document as the sentences about it are written from."""
 
     from backend.app.services.engagement_recalculation_service import record_key_of
     from backend.app.services.reviewed_evidence import REVIEWED
 
     page = None if totals.rows is None else totals.rows.get(doc.document_id, {})
-    summary = doc.canonical_type_id in cl.SUMMARY_TYPES
-    lines = [{slot.target for slot in doc.slots if position in slot.records} - cl.FIXED_TARGETS for position in range(len(doc.records))]
+    kind = str(doc.canonical_type_id or "")
+    summary, aside = kind in cl.SUMMARY_TYPES, doc in loaded.aside
+    slots = doc.slots or (doc.default_slots if aside else [])  # a document set aside is on no line: where it would be
+    lines = [{slot.target for slot in slots if position in slot.records} - cl.FIXED_TARGETS for position in range(len(doc.records))]
     values: list[ask_records.Value] = []
+    dropped: list[ask_records.Value] = []
     fields: list[bool] = []
     people: dict[str, None] = {}
     every: set[tuple[str, str]] = set()
+    sites: set[str] = set()
     used: list[Any] = []
     flagged, rejected = False, 0
     for position, record in enumerate(doc.records):
+        quantities = [record.fields[k] for k in _QUANTITIES if k in record.fields]
+        out = bool(quantities) and all(item.status == "rejected" for item in quantities)  # what is known of it is what was rejected
         tags = {t for key in lines[position] for t in ask_claims.tags_of_ref(f"line:{key}")}
-        what = _what(record, tags)
+        if not any(kind_ != "category" or value in _ENERGY for kind_, value in tags) and not summary:
+            tags |= _own_tags(kind, record, out)
+        what = _what(record, tags, out)
         if code := ask_claims.REFRIGERANT.search(what):  # as a line's key would say it
             tags.add(("refrigerant", code[1].casefold()))
         every |= tags
+        site = site_of(doc.facility_ids[position] if position < len(doc.facility_ids) else None)
+        if not site and (aside or out) and not summary:
+            site = next((found for key in sorted(lines[position]) if (found := site_of(key.rsplit(":", 1)[-1]))), "") or _own_site(loaded, decisions, doc, kind, record, out)
+        wide = not site and ("category", "mobile") in tags and any(key.rsplit(":", 1)[-1] == cl.COMPANY_ANCHOR for key in lines[position])
+        sites |= {site} if site else set()
         held = (doc.document_id, record.label) in totals.awaiting
-        standing = _record_standing(doc, position, record, doc in loaded.aside, totals)
+        standing = _record_standing(doc, position, record, aside, totals)
         flagged = flagged or any(totals.duplicates.get(record_key_of(x)) for x in (record.parts or [record]))
         unit_field = record.fields.get("activity_unit")
         row = None if page is None or summary else _page_row(doc, record, page)
         if row is not None:
             used.append(row)
-        start, end = _span(record)
+        start, end = _span(record, out)
         for key, item in record.fields.items():
-            if item.status == "rejected":
-                rejected += 1
-                continue
+            gone = item.status == "rejected"
+            rejected += gone
             reviewed = item.status in REVIEWED and not (held and key in _QUANTITIES)
-            fields.append(reviewed)
+            if not gone:
+                fields.append(reviewed)
             if item.status in REVIEWED and item.reviewer:
                 people[name_of(str(item.reviewer))] = None
             stated = summary and key.endswith("_total")
             if not (key in _QUANTITIES or stated):
                 continue
-            number = _number_of(item.value if item.status in REVIEWED else item.extracted)
-            unit = item.unit or (str(unit_field.value or unit_field.extracted or "") if unit_field else "")
-            if row is not None and key == "activity_quantity":
+            number = _number_of(_said_value(item, gone))
+            unit = item.unit or _said_value(unit_field, True)
+            if row is not None and key == "activity_quantity" and not gone:
                 number, unit = _number_of(row.get("quantity")), str(row.get("unit") or unit)
-            values.append(ask_records.Value(
-                number, unit, reviewed, standing == "counted" and reviewed and (page is None or row is not None), start, end,
-                site_of(doc.facility_ids[position] if position < len(doc.facility_ids) else None), what,
-                {"refrigerant_added": "added", "refrigerant_recovered": "recovered"}.get(key, ""), key if stated else "", frozenset(tags)))
-    sites = {site for facility in doc.facility_ids if (site := site_of(facility))}
+            (dropped if gone else values).append(ask_records.Value(
+                number, unit, reviewed, not gone and standing == "counted" and reviewed and (page is None or row is not None), start, end,
+                site, what, {"refrigerant_added": "added", "refrigerant_recovered": "recovered"}.get(key, ""), key if stated else "",
+                frozenset(tags), gone, wide))
     whole = [] if summary else [row for row in (page or {}).values() if row not in used and _number_of(row.get("quantity")) is not None]
     if whole:  # the document's accepted total is what the page counts, in place of its records
         values = [ask_records.Value(_number_of(row["quantity"]), str(row.get("unit") or ""), True, True,
@@ -637,7 +684,7 @@ def _state_of(doc: Any, loaded: Any, totals: _Totals, site_of: Callable[[Any], s
                                     next(iter(sites)) if len(sites) == 1 else "", next(iter({v.what for v in values}), ""),
                                     tags=frozenset(every)) for row in whole]
     return ask_records.DocState("", tuple(values), tuple(fields), flagged=flagged, summary=summary, tags=frozenset(every),
-                                sites=frozenset(sites), reviewers=tuple(people), kind=str(doc.canonical_type_id or ""), rejected=rejected)
+                                sites=frozenset(sites), reviewers=tuple(people), kind=kind, rejected=rejected, dropped=tuple(dropped))
 
 
 async def records(ctx: Context) -> ask_records.Records:
@@ -661,13 +708,14 @@ async def records(ctx: Context) -> ask_records.Records:
     if totals is None:
         raise LookupError("totals not read")
     read = {d.document_id: d for d in [*loaded.docs, *loaded.aside]}
-    out = ask_records.Records(sites=tuple(str(f["name"]) for f in _sites(ctx.engagement)))
+    out = ask_records.Records(sites=tuple(str(f["name"]) for f in _sites(ctx.engagement)),
+                              archived=str(ctx.engagement.get("status") or "active") != "active")
     period = [str(ctx.engagement.get(f"reporting_period_{end}") or "") for end in ("start", "end")]
     out.months = ask_records.months_between(*period)
     for item in listed["items"]:
         doc = read.get(str(item.get("document_id")))
         state = ask_records.DocState("") if doc is None else _state_of(
-            doc, loaded, totals, partial(_site_of, ctx), lambda login: names.get(login.lower(), login))
+            doc, loaded, ctx.read["decisions"], totals, partial(_site_of, ctx), lambda login: names.get(login.lower(), login))
         status = str(item.get("processing_status") or "").lower()
         halted = ("split" if item.get("halt_code") == "split_into_documents" else "halted" if item.get("halted") or status == "failed" else
                   "partly_read" if item.get("partly_read") else "" if status in {"completed", "complete", "read"} else "not_read")
@@ -701,8 +749,8 @@ async def records(ctx: Context) -> ask_records.Records:
     return out
 
 
-def _setup(ctx: Context, period: list[str], approach: str | None, decided: dict[str, Any]) -> dict[str, str]:
-    """The engagement's settings in words; "" for one that is not set."""
+def _setup(ctx: Context, period: list[str], approach: str | None, decided: dict[str, Any]) -> dict[str, tuple[str, ...]]:
+    """The engagement's settings, each as the values it holds; empty for one that is not set."""
 
     e = ctx.engagement
     settings = engagement_setup.present_settings(e.get("settings"), e["id"])
@@ -710,13 +758,15 @@ def _setup(ctx: Context, period: list[str], approach: str | None, decided: dict[
     chosen = gwp.get("value") if gwp.get("status") == "accepted" else None
     contacts = [str(c["name"]) for c in settings.get("clientContacts") or [] if isinstance(c, dict) and c.get("name")]
     days = [ask_words.period(day, day) for day in period]
-    return {"client": str(e.get("client_name") or ""), "contacts": ask_words.joined(contacts),
-            "period": " to ".join(days) if all(days) else "", "facilities": ask_words.joined(str(f["name"]) for f in _sites(e)),
-            "addresses": "; ".join(f"{f['name']}: {f['address']}" for f in _sites(e) if f.get("address")),
-            "approach": str(approach or ""), "gwp": str((chosen.get("set") if isinstance(chosen, dict) else chosen) or ""),
-            **{name: str(clip(settings.get(key), 200) or "") for name, key in (
+    held: dict[str, list[Any]] = {
+            "client": [e.get("client_name")], "contacts": contacts, "period": [" to ".join(days)] if all(days) else [],
+            "facilities": [f["name"] for f in _sites(e)],
+            "addresses": [f"{f['name']}: {f['address']}" for f in _sites(e) if f.get("address")],
+            "approach": [approach], "gwp": [chosen.get("set") if isinstance(chosen, dict) else chosen],
+            **{name: [clip(settings.get(key), 200)] for name, key in (
                 ("assurance_level", "assuranceLevel"), ("assurance_standard", "assuranceStandard"), ("regulation", "regulation"),
                 ("materiality", "materialityThreshold"))}}
+    return {name: tuple(str(v) for v in found if v not in (None, "")) for name, found in held.items()}
 
 
 def _quantities(ctx: Context, doc: Any, loaded: Any, totals: _Totals | None, refs: Collector) -> list[dict[str, Any]]:
@@ -847,10 +897,10 @@ def _quantity_entry(doc: Any, group: list[_Held], totals: _Totals | None, refs: 
     figure = f"quantity|{key}|{site}|{what}|{first.state}{suffix}".replace(";", ",")
     stated = summary and key.endswith("_total")
     flow = {"refrigerant_added": " added", "refrigerant_recovered": " recovered"}.get(key, "")
-    told = (f"{ask_records.stated_of(key)} as stated by the company in {name}" if stated else
-            _told(name, f"{first.says}{flow}", site, ask_words.period(*period.values()) if period else ""))
+    told = (f"{ask_records.stated_of(key)} as stated by the company in {ask_words.quoted(name, 120)}" if stated else
+            _told(name, f"{ask_fuels.in_words(first.says)}{flow}", ask_words.quoted(site) if site else "", ask_words.period(*period.values()) if period else ""))
     _figure(refs, ref, figure, total, unit, label, standing=first.standing, records=keys, duplicates=flagged, pending=pending,
-            told=told, rounded=quantity, **identity)
+            told=told, short=ask_words.quoted(name, 120), rounded=quantity, **identity)
     return {"ref": ref, "figure": f"{ref}|{figure}", "field": label_field,
             "reported" if stated else "quantity": quantity(float(total)), "unit": unit,
             **({"total_of": key} if stated else {}), **({"on_line": lines} if lines else {}),
@@ -860,8 +910,10 @@ def _quantity_entry(doc: Any, group: list[_Held], totals: _Totals | None, refs: 
 
 
 def _told(name: str, *about: str) -> str:
+    """What a figure is of, in a sentence: the record's own name in quotation marks, and what is known of it."""
+
     held = ", ".join(" ".join(a.split()) for a in about if a.strip())
-    return f"{name} ({held})" if held else name
+    return f"{ask_words.quoted(name, 120)} ({held})" if held else ask_words.quoted(name, 120)
 
 
 def _covers_of_total(key: str) -> frozenset[tuple[str, ...]]:
@@ -942,7 +994,7 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
                 _figure(refs, ref, f"{_field_label(name)}|{record.record_index}", shown, item.unit, _field_label(name),
                         measure="activity" if name == "activity_quantity" else f"field:{name}",
                         covers=bill("", wanted, f"r:{record.record_index}"), standing=standing, records=keys,
-                        duplicates=flagged, told=_told(file, _field_label(name).lower(), site, ask_words.period(*_span(record))),
+                        duplicates=flagged, short=ask_words.quoted(file, 120), told=_told(file, _field_label(name).lower(), ask_words.quoted(site) if site else "", ask_words.period(*_span(record))),
                         pending=frozenset() if reviewed else frozenset({f"{wanted}:{record.record_index}"}))
             values.append({
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
@@ -1054,7 +1106,7 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                         clip(v.get("file_name"), 80) or "Document", measure="activity",
                         covers=bill(key, did, f"s:{month}:{v.get('page')}"), standing=standing,
                         records=frozenset({str(v["record_key"])}) if v.get("record_key") else frozenset(),
-                        duplicates=flagged, told=_told(clip(v.get("file_name"), 120) or "Document", tag, site, ask_words.period(
+                        duplicates=flagged, told=_told(clip(v.get("file_name"), 120) or "Document", ask_words.quoted(tag) if tag else "", ask_words.quoted(site) if site else "", ask_words.period(
                             str(v.get("service_period_start") or ""), str(v.get("service_period_end") or ""))),
                         pending=frozenset() if accepted else frozenset({f"{did}:{month}:{v.get('page')}"}))
             picked["quantity"] = quantity(picked["quantity"])
@@ -1225,16 +1277,16 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector,
         # the key's anchor, or the line's own label where it is a listed facility's name
         site = sites(key.rsplit(":", 1)[-1]) or sites(f"label:{ln.get('label') or ''}")
         scope = {"s1": "1", "s2": "2", "scope1": "1", "scope2": "2"}.get(str(ln.get("scope") or ""), "")
-        told = _told(tag or key, "" if site in tag else site, f"Scope {scope}" if scope else "")
+        told = _told(tag or key, "" if not site or site in tag else ask_words.quoted(site), f"Scope {scope}" if scope else "")
         where = {"line_key": key, **({"site": site} if site else {})}
         held: dict[str, Any] = {}  # a line left out of the boundary, or of no known source, has no place in a total
         if scope and source and not ln.get("excluded_from_boundary") and ln.get("category") != "biogenic":
             held = {"measure": "co2e", "covers": emissions(scope, source, key)}
         _figure(refs, ref, "total_co2e_t", results.get("total_co2e_t"), "t CO2e", label, lacking,
-                side="recalculated", basis="location" if scope == "2" else "",
+                side="recalculated", basis="location" if scope == "2" else "", short=ask_words.quoted(tag or key, 120),
                 told=f"{told}{' (location-based)' if scope == '2' else ''}, recalculated by Sustentra", **held)
         _figure(refs, ref, "reported_total_co2e_t", ln.get("reported_total_co2e_t"), "t CO2e", label,
-                side="reported", basis="unknown" if scope == "2" else "", **held,  # which basis was reported is not said
+                side="reported", basis="unknown" if scope == "2" else "", short=ask_words.quoted(tag or key, 120), **held,  # which basis was reported is not said
                 told=f"{told}{' (basis not stated)' if scope == '2' else ''}, reported by the company")
         _figure(refs, ref, "activity_total", step1.get("quantity"), step1.get("unit"), label, lacking,
                 measure="activity", covers=usage(key), told=f"{told}, quantity used",
@@ -1770,13 +1822,23 @@ def refusal(operation: str, figures: list[Figure]) -> str | None:
 
 
 _UNIT_SHOWN = {"short_ton": "short tons", "metric_ton": "metric tons", "ton_hour": "ton-hours"}
+_unit_of = ask_words.unit_of
 
 
-def _unit_of(text: str) -> tuple[str | None, str]:
-    """(the unit a whole label names, " CO2e" when it is of that): never a unit merely mentioned inside other words."""
+def alike(figures: list[Figure]) -> list[Figure]:
+    """The figures in one unit where their units are of one kind (kWh and MWh), each still shown as it was read; as they
+    are otherwise, for ``refusal``."""
 
-    base = re.sub(r"(?i)\s*co2e$", "", text.strip().replace("₂", "2"))
-    return fuel_units.canonical_unit(base, True), " CO2e" if base != text.strip().replace("₂", "2") else ""
+    goal = next((f.unit for f in figures if f.unit), "")
+    out = []
+    for f in figures:
+        number = ask_words.in_unit(f.value, f.unit, goal) if f.unit and _unit_key(f.unit) != _unit_key(goal) else f.value
+        if number is None:
+            return figures
+        same = number == f.value
+        out.append(replace(f, value=number, unit=f.unit if _unit_key(f.unit) == _unit_key(goal) else goal,
+                           shown=f.shown if same else f"{f.shown} ({_amount(number, goal)})"))
+    return out
 
 
 def _apart(labels: list[str]) -> list[str]:
@@ -1824,22 +1886,43 @@ def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
             "result": shown, "unit": now, **({"missing": list(missing)} if missing else {})}
 
 
+def _as_shown(figure: Figure) -> Decimal:
+    """The number as the sentence shows it: what is worked out from it agrees with what the reader sees."""
+
+    found = re.findall(r"-?\d[\d,]*(?:\.\d+)?", figure.shown.rsplit("(", 1)[-1])
+    return Decimal(found[0].replace(",", "")) if found else figure.value
+
+
 def worked(operation: str, figures: list[Figure]) -> Worked:
     """A sum, a difference or a share of figures that may be combined, and what it still lacks."""
 
     values, unit = [f.value for f in figures], figures[0].unit
+    shown = [_as_shown(f) for f in figures]
+    note = ""
     if operation == "sum":
         number = float(sum(values, Decimal(0)))
+        result = _amount(Decimal(str(number)), unit)
+        if _amount(sum(shown, Decimal(0)), unit) != result:
+            note = "The figures shown are rounded, so they do not add up exactly."
     elif operation == "difference":
         number = float(values[0] - values[1])
+        result = ask_words.amount(abs(shown[0] - shown[1]), unit)  # of the two as they are shown, never rounded again
+        if number and shown[0] == shown[1]:
+            note = "They differ by less than the rounding of the figures shown."
     else:
         number, unit = float(values[0] / values[1] * 100), "%"
+        result = _amount(Decimal(str(number)), unit)
     pending = frozenset().union(*(f.pending for f in figures))
     gaps = [gap for f in figures for gap in f.missing]
     if pending:
         gaps.append(f"{len(pending)} {'value is' if len(pending) == 1 else 'values are'} not accepted yet")
-    return Worked(operation, [(f.told, f.shown) for f in figures], _amount(abs(Decimal(str(number))), unit), tuple(dict.fromkeys(gaps)),
-                  (number > 0) - (number < 0), number, unit)
+    sides = [f.side for f in figures]
+    names = [f.short or f.told for f in figures]
+    if operation == "difference" and set(sides) == {"reported", "recalculated"}:
+        names = [f"The {side} figure" for side in sides]
+    return Worked(operation, [(f.told, f.shown) for f in figures], result, tuple(dict.fromkeys(gaps)),
+                  (shown[0] > shown[1]) - (shown[0] < shown[1]) if operation == "difference" else 1, number, unit,
+                  tuple(names) if len(set(names)) == len(names) else (), note)
 
 
 def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
@@ -1858,7 +1941,7 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
     if unknown:
         return {"error": "These are not figures a lookup of this question returned: " + clip("; ".join(unknown), 300)
                          + ". Name each as ref|key; typed numbers are not accepted."}
-    figures = [evidence.figures[n] for n in names]
+    figures = alike([evidence.figures[n] for n in names])
     if why := refusal(operation, figures):
         return {"error": why}
     done = worked(operation, figures)

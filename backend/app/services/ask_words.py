@@ -4,10 +4,38 @@ from __future__ import annotations
 
 import calendar
 import math
+import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+
+from backend.app.domain import fuel_units
+
+# --- a record's own words ------------------------------------------------------------------------------------
+
+_MARKS = str.maketrans({c: "’" for c in "\"“”„‟«»‹›＂〝〞〟❝❞❮❯「」『』"})
+
+
+def plain(text: Any) -> str:
+    """A record's text inside a sentence: never a source token, a mark or a line break of its own."""
+
+    shown = "".join(c for c in str(text) if c.isspace() or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cn"))
+    return " ".join(shown.replace("[", "(").replace("]", ")").replace("*", "").split())
+
+
+def quoted(text: Any, limit: int = 400) -> str:
+    """A record's own words or a name, in quotation marks that none of its own can close: on one line, and never cut
+    without saying so."""
+
+    words = plain(text).translate(_MARKS)
+    return f"“{words if len(words) <= limit else words[:limit - 1].rstrip() + '…'}”"
+
+
+def named(names: Iterable[str]) -> str:
+    return joined(quoted(name, 120) for name in names)
+
 
 # --- figures and dates as the screens show them ---------------------------------------------------------------
 # The same rules as the web app's ``utils/verificationTable.ts``: whole tonnes of CO2e, one decimal for a gas,
@@ -67,7 +95,32 @@ def amount(value: Any, unit: str) -> str:
     shown = shown.rstrip("0").rstrip(".") if "." in shown else shown
     if unit == "%":
         return f"{shown}%"
-    return f"{shown} {unit if shown == '1' else _SHOWN.get(unit.strip().casefold(), unit)}".strip()
+    unit = plain(unit)
+    if len(unit) > 12 and fuel_units.canonical_unit(unit.replace("CO2e", ""), True) is None:  # words, not a unit
+        return f"{shown} {quoted(unit, 40)}"
+    return f"{shown} {unit if shown == '1' else _SHOWN.get(unit.casefold(), unit)}".strip()
+
+
+def unit_of(text: str) -> tuple[str | None, str]:
+    """(the unit a whole label names, " CO2e" when it is of that): never a unit merely mentioned inside other words."""
+
+    shown = text.strip().replace("₂", "2")
+    base = re.sub(r"(?i)\s*co2e$", "", shown)
+    return fuel_units.canonical_unit(base, True), " CO2e" if base != shown else ""
+
+
+def in_unit(number: Decimal, unit: str, goal: str) -> Decimal | None:
+    """The number in another unit of the same kind (kWh and MWh, gal and gallons); None when they are not of one kind."""
+
+    if unit == goal:
+        return number
+    (a, of), (b, other) = unit_of(unit), unit_of(goal)
+    if not a or not b or of != other:
+        return None
+    try:
+        return number if a == b else Decimal(str(fuel_units.convert_exact(number, a, b)))
+    except fuel_units.UnitError:
+        return None
 
 
 def joined(parts: Iterable[str], last: str = "and") -> str:
@@ -125,13 +178,6 @@ def period(start: str, end: str) -> str:
 
 def counted(n: int, one: str, many: str = "") -> str:
     return f"{n:,} {one if n == 1 else many or one + 's'}"
-
-
-def quoted(text: str, limit: int = 400) -> str:
-    """A record's own words, in quotation marks, on one line and never cut without saying so."""
-
-    words = " ".join(str(text).split())
-    return f"“{words if len(words) <= limit else words[:limit - 1].rstrip() + '…'}”"
 
 
 def listed(heading: str, items: Sequence[str]) -> str:
