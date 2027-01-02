@@ -148,6 +148,9 @@ export interface MethodologyDecision {
   edited?: true;
   by: { name: string; login: string };
   at: string;
+  /** Who accepted it and when (PRO-172). `by` and `at` are the last change, which a Revert moves to whoever reverted;
+   *  this stays with the Accept. For a decision saved before it was kept, the read sends it where the history proves it. */
+  accepted?: { by: { name: string; login: string }; at: string };
 }
 
 /** A line the reviewer must look at before it can be accepted: an emission factor or GWP row (red box). */
@@ -334,6 +337,9 @@ export interface FacilityShares {
   carried?: Record<string, number>;
   /** Every facility of an accepted list has been removed: the box waits for Accept again. */
   emptied?: boolean;
+  /** Of an accepted list: when it was accepted, and by whom (an Accept made before PRO-172 kept no name). */
+  acceptedAt?: string;
+  acceptedBy?: { name: string; login: string };
 }
 
 /** One facility of the company's list, with where the documents name it. One a reviewer added or accepted, which no document
@@ -424,6 +430,9 @@ type WireFacilityShares = {
   rows: { facility_id: string; share_pct: number | null; changed_from_pct: number | null; corrected_from_pct: number | null }[];
   carried?: Record<string, number>;
   emptied?: boolean;
+  accepted_at?: string | null;
+  accepted_by_name?: string;
+  accepted_by_login?: string;
 };
 
 function readFacilityShares(wire: WireFacilityShares): FacilityShares {
@@ -433,6 +442,8 @@ function readFacilityShares(wire: WireFacilityShares): FacilityShares {
     rows: wire.rows.map((r) => ({ facilityId: r.facility_id, sharePct: r.share_pct, changedFromPct: r.changed_from_pct, correctedFromPct: r.corrected_from_pct })),
     ...(wire.carried ? { carried: wire.carried } : {}),
     ...(wire.emptied ? { emptied: true } : {}),
+    ...(wire.accepted_at ? { acceptedAt: wire.accepted_at } : {}),
+    ...(wire.accepted_by_name ? { acceptedBy: { name: wire.accepted_by_name, login: wire.accepted_by_login ?? "" } } : {}),
   };
 }
 

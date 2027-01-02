@@ -150,18 +150,17 @@ describe("Methodology review after the staging cleanup", () => {
     expect(within(line).queryByText("AI")).toBeNull();
   });
 
-  it("puts Source, Add to request, Note, History and Accept under the lines of a box, in that order (Note shows once the notes service is there)", async () => {
+  it("puts Source, Add to request, Note, History and Accept at the top of a box, in that order (PRO-171) (Note shows once the notes service is there)", async () => {
     await open(fixture(), { followUp: { engagement, asks: [], onSaveAsk: vi.fn() } });
     const boundary = card("Organizational boundary");
-    const foot = boundary.querySelector(".s1-mb-boxfoot") as HTMLElement;
-    expect(foot).toBeTruthy();
-    expect(Array.from(foot.querySelectorAll("button")).map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
+    const head = boundary.querySelector(".s1-mb-boxhead .s1-mb-boxactions") as HTMLElement;
+    expect(head).toBeTruthy();
+    expect(Array.from(head.querySelectorAll("button")).map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Source: Organizational boundary",
       "Add to request: Organizational boundary",
       "History: Organizational boundary",
       "Accept: Organizational boundary",
     ]);
-    expect(boundary.querySelector(".s1-mb-boxhead")?.querySelectorAll("button").length).toBe(1);
   });
 
   it("shows Not detected on a must-appear line with nothing on it, and Revert on every line", async () => {
