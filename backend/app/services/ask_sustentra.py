@@ -270,6 +270,7 @@ class Ref:
 
 
 MARKER = re.compile(r"\[((?:doc|line|req|calc|meth|eng|cat):[^\]\s]{1,300})\]")
+_INLINE = re.compile(r"\s*" + MARKER.pattern)
 _REF_SHAPE = re.compile(r"^(?:doc|line|req|calc|meth|eng|cat):[^\s\[\]]{1,300}$")
 
 
@@ -608,7 +609,7 @@ def check_statements(step: Step, evidence: Evidence, sources: ask_check.Sources 
     out = []
     under = _items_sources(step.statements)
     for number, said in enumerate(step.statements[:MAX_STATEMENTS], 1):
-        text = clean_answer(MARKER.sub(" ", said.text))
+        text = clean_answer(_INLINE.sub("", said.text))
         if not re.search(r"\w", text):
             continue
         named = list(dict.fromkeys(r.strip("[] ") for r in [*said.refs, *MARKER.findall(said.text)]))
@@ -930,7 +931,7 @@ async def _general(question: str, isolated: Isolated | None, judge: Judge | None
         return "", [Problem("general_call_failed", "")], 1
     if not reply.answerable or not reply.statements:
         return "", [Problem("general_declined", "")], 1
-    checked = [Checked(n, clean_answer(MARKER.sub(" ", s.text)), [r for r in s.refs if r in ask_general.LISTED], list(s.needs),
+    checked = [Checked(n, clean_answer(_INLINE.sub("", s.text)), [r for r in s.refs if r in ask_general.LISTED], list(s.needs),
                        [Problem("hidden_digits", "")] if hides_digits(s.text) else [])
                for n, s in enumerate(reply.statements[:MAX_STATEMENTS], 1) if s.text.strip()]
     for i, one in enumerate(checked):
@@ -1057,6 +1058,8 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
             if (denied or used) and sent_back([], denied or PARTLY):
                 _note(trail, [denied or Problem("no_data_looked_at_again", "")])
                 continue
+            if denied:  # never "found nothing" about what the exclusions name
+                return end("unverified", UNVERIFIED)
             if draft and sources is not None:
                 stands = None
                 try:

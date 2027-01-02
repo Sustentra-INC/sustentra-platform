@@ -66,9 +66,14 @@ _TOPIC = re.compile(
     r"equity share|inventory|baseline|base year|recs?|renewable|residual mix|electricity|steam|evidence|sampling|"
     r"uncertainty|finding|gap|request|main evidence|supportive evidence|document typing|classification|type review|"
     r"fields extracted|commuting|landfill|leas(?:e|es|ed|ing)|transmission|egrid|therms?)\b", re.IGNORECASE)
-# a question in our own words for this engagement; its names are looked for apart (``_named``)
-_ASKS_ABOUT_US = re.compile(r"\b(?:our|ours|we|us|my|mine|engagement)\b|\b(?:the|this|our)\s+client\b|\bthis\s+(?:company|site|"
-                            r"facility|document|bill|record|request)\b", re.IGNORECASE)
+# a question about this engagement: our own words for it, what happened, or its state (its names: ``_named``). It is
+# answered from the lookups instead
+_ASKS_ABOUT_US = re.compile(
+    r"\b(?:our|ours|we|us|my|mine|this|client|engagement|totals?|did)\b|\bhow (?:much|many)\b"
+    r"|\b(?:is|are|was|were|has|have)\b[^?.]*\b(?:complete|incomplete|missing|accepted|ready|reviewed|verified|approved|"
+    r"overstated|understated|misstated|correct|wrong|right|outstanding|higher|lower|done|open)\b"
+    r"|\b(?:19|20)\d\d\b|\b(?:last|next)\s+(?:year|month|quarter)\b"
+    r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b", re.IGNORECASE)
 _NAMES_WITH_DIGITS = re.compile(
     r"\bscopes?\s*[123](?:\s*(?:/|,\s*(?:and|or)\b|,|and\b|or\b|&)\s*[123](?![\d.,]*\d))*|\bAR[4-6]\b"
     r"|\bGWP[-\s]?(?:100\b|20\b)?|\bISO\s*14064(?:-[123])?\b|\bISO\s*1406[57]\b|\bISAE\s*3(?:000|410)\b|\bSB\s*(?:253|219)\b"
@@ -350,7 +355,7 @@ def problems(text: str, before: str) -> list[str]:
         out.append("general_link")
     if MODEL_TALK.search(said) or _WHO_MADE.search(said):
         out.append("general_names_a_model")
-    bare = _NAMES_WITH_DIGITS.sub(lambda m: " " * len(m[0]), said)
+    bare = _NAMES_WITH_DIGITS.sub(lambda m: " " * len(m[0]), re.sub(r"^\s*\d{1,2}[.)]\s", "", said))
     if _SHARES.search(bare) or any(ask_claims.unit_after(bare, m.end()) not in ("", "%") for m in _NUMBER_OR_WORD.finditer(bare)):
         out.append("general_quantity")
     elif any(not any(_value(m[0]) in numbers and of.search(f"{before} {said}") and not (never and never.search(said))

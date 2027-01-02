@@ -138,14 +138,14 @@ _THINGS = (r"(?:documents?|bills?|invoices?|files?|records?|values?|requests?|mo
            r"exclusions?|items?|lines?|issues?|checks?|gaps?|duplicates?|repl(?:y|ies)|contacts?)")
 _WORDS = {w: n for n, w in enumerate("two three four five six seven eight nine ten eleven twelve".split(), 2)}
 # a figure: digits that no letter or dot stands before (Q3 and CO2 are names), or a long run of digits after one
-_FIGURE = re.compile(r"(?<![\w.])[-−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?|(?<=[^\W\d])\d[\d,]*\.\d+|(?<=[^\W\d])\d{3,}[\d,]*"
+_FIGURE = re.compile(r"(?<![\w.])[-−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?|(?<=[^\W\d])\d[\d,]*\.\d+|(?<=[^\W\d])\d{3,}[\d,]*|(?<=[^\W\d]\.)\d{3,}[\d,]*"
                      r"|\b(?:" + "|".join(_WORDS) + r")\b", re.IGNORECASE)
 _SCALE = re.compile(r"\s?(thousand|million|billion|k|m|bn)\b(?!\s*(?:btu|3)\b)", re.IGNORECASE)
 _SCALES = {"thousand": 3, "k": 3, "million": 6, "m": 6, "billion": 9, "bn": 9}
 _ABOUT = re.compile(r"(?:\b(?:about|around|approximately|approx\.?|roughly|nearly|almost|just (?:over|under)|circa|some)|~|≈)\s*$", re.IGNORECASE)
 _COUNTED = re.compile(r"(?:\s+(?!and\b|or\b|of\b|in\b|for\b|is\b|are\b)[\w/'’-]+){0,3}?\s+" + _THINGS + r"\b", re.IGNORECASE)
 _NAMES = re.compile(r"\bscopes?\s*[123](?:\s*(?:,|and|&|\+|or)\s*(?:scope\s*)?[123](?![\d.,%]))*|\bISO\s*\d{4,5}(?:-\d)?\b|\bSB\s*\d{3}\b"
-                    r"|\bAR[4-6]\b|\bGWP[-\s]?\d*\b|\b(?:HFC|HCFC|CFC|R)-?\d{2,3}[a-z]{0,2}\b|\bCO2e?\b", re.IGNORECASE)
+                    r"|\bAR[4-6]\b|\bGWP[-\s]?(?:100|20)?(?![\d.,]*\d)|\b(?:HFC|HCFC|CFC|R)-?\d{2,3}[a-z]{0,2}\b|\bCO2e?\b", re.IGNORECASE)
 _BULLET = re.compile(r"(?m)^\s*(?:\d{1,2}[.)]|[-*•–])\s+")
 
 
@@ -191,9 +191,11 @@ def _same(n: Number, fact: Fact) -> bool:
     """The record's very figure, or one rounding (half up) of it at the decimals written. Zeros at the end are a rounding
     only of a number said to be "about" so much, and within one percent of it."""
 
+    if abs(n.value.adjusted()) > 30:
+        return False
     exact = fact.raw if fact.raw is not None else fact.value
     exact, stated = abs(exact), n.value.scaleb(n.scale)
-    if stated in (abs(fact.value), exact):
+    if stated == exact or (stated == abs(fact.value) and n.places <= max(-_exponent(fact.value), 0)):
         return True
     if not stated or not exact or abs(exact.adjusted()) > 30:  # nothing is rounded to 0
         return False
