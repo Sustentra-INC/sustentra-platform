@@ -42,10 +42,11 @@ const WORDS: Record<string, string> = {
   ai_disagrees: "the two readers read different values",
   ai_rules_contradict: "the two readers disagree on the facility, fuel or kind of bill",
   ai_quote_not_found: "not found on the page",
-  ai_did_not_read: "only the existing reader read this",
   unsupported_extraction_method: "could not be read",
   two_quantities: TWO_QUANTITIES,
 };
+/** Flags that hold a value back like any warning, with no words of their own on screen. */
+const NO_WORDS: ReadonlySet<string> = new Set(["ai_did_not_read"]);
 const UNKNOWN_WORDS = "flagged by the reading";
 
 /** The flags of a value that are warnings (kept in the order the backend sent them, without repeats). */
@@ -55,5 +56,5 @@ export function warningFlags(flags: readonly string[] | undefined | null): strin
 
 /** The reasons, in plain words, without repeats. */
 export function warningWords(flags: readonly string[]): string[] {
-  return [...new Set(flags.map((f) => WORDS[f] ?? UNKNOWN_WORDS))];
+  return [...new Set(flags.filter((f) => !NO_WORDS.has(f)).map((f) => WORDS[f] ?? UNKNOWN_WORDS))];
 }
