@@ -46,6 +46,9 @@ class Standing(NamedTuple):
 
 
 class ExactCopies(dict[str, str]):
-    """copy document id -> the document it repeats, with each group member's ``Standing`` when the store knows it."""
+    """copy document id -> the document it repeats. When the store knows it: the ``Standing`` of each group member and of
+    each document split off one (a retired table part is none), and under each member the documents split off it with how
+    far down they are (1: a part of the file; 2: a part of a part, an e-mail attachment's table)."""
 
     standing: dict[str, Standing]
+    parts: dict[str, list[tuple[str, int]]]

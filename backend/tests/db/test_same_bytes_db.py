@@ -52,6 +52,7 @@ from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` a
 from backend.tests.db.test_engagements import ADMIN_URL, APP_URL, ORG_A
 from backend.tests.db.test_request_replies import pdf_file
 from backend.tests.services.test_calculation_lines import KC, _gas
+from backend.tests.services.test_split_mixed_tables import WIDE_MERGES, XLSX, wide_rows, workbook
 
 ONE = pytest.approx(5.31145)  # the one gas bill, in tonnes CO2e
 SHA = hashlib.sha256(pdf_file("bill.pdf")[1]).hexdigest()
@@ -390,3 +391,113 @@ def test_a_late_retry_does_not_mark_the_document_that_took_its_place(monkeypatch
     with scoped(S1Scope.tenant(ORG_A)):
         assert service.discard_upload(failed, stale) is False
     assert [dict(f) for f in files_of(engagement)] == before
+
+
+def part_of(engagement: str, parent: str) -> str:
+    """A document split off ``parent``, as a cut of its pages is stored: its own id and no content hash."""
+
+    part = team(engagement)
+    rows("UPDATE s1_documents SET content_sha256=NULL, exact_duplicate_of=NULL, parent_document_id=$2::text, record="
+         "(record - 'content_sha256' - 'exact_duplicate_of') || jsonb_build_object('parent_document_id', $2::text) "
+         "WHERE document_id=$1", part, parent)
+    rows("UPDATE s1_documents SET record = record || '{\"split_parts\":2}' WHERE document_id=$1", parent)
+    return part
+
+
+@pytest.mark.parametrize("depth", [1, 2], ids=["parts", "parts-of-an-attachment"])
+def test_the_figures_of_a_split_files_parts_are_the_files_own(depth: int) -> None:
+    engagement, _ = setup()
+    first, copy = team(engagement), team(engagement)
+    holder = part_of(engagement, first) if depth == 2 else first
+    for _ in range(2):
+        values(engagement, part_of(engagement, holder))
+    assert total(engagement) == pytest.approx(2 * 5.31145)
+    values(engagement, copy)  # the copy's one figure repeats the file: it stays out
+    assert total(engagement) == pytest.approx(2 * 5.31145)
+
+
+@pytest.mark.parametrize("how", ["withdrawn", "rejected"])
+def test_a_part_a_person_took_out_keeps_its_file_the_one_that_counts(how: str) -> None:
+    engagement, _ = setup()
+    first, copy = team(engagement), team(engagement)
+    part, _other = part_of(engagement, first), part_of(engagement, first)
+    values(engagement, part)
+    if how == "withdrawn":
+        withdraw(engagement, part)
+    else:
+        rows("UPDATE s1_review_decisions SET record = record || '{\"decision\":\"rejected\"}' WHERE document_id=$1",
+             part)
+    values(engagement, copy)
+    assert total(engagement) is None  # a person decided on this file: a copy does not bring the figure back
+
+
+def test_a_split_file_with_nothing_accepted_gives_way_to_a_copy_that_has_a_figure() -> None:
+    engagement, _ = setup()
+    first, copy = team(engagement), team(engagement)
+    part_of(engagement, first)
+    values(engagement, copy)
+    assert total(engagement) == ONE
+
+
+def test_a_restored_copy_with_figures_does_not_make_another_copy_count_too() -> None:
+    engagement, _ = setup()
+    first, second, third = team(engagement), team(engagement), team(engagement)
+    values(engagement, second)
+    values(engagement, third)
+    assert total(engagement) == ONE
+    response = req("PUT", f"{BASE}/{engagement}/workpaper-items/document/{third}", body={"payload": {
+        "documentId": third, "relationships": [{"kind": "not_duplicate", "otherDocumentId": first}]}})
+    assert response.status_code == 200, response.text
+    assert total(engagement) == ONE
+
+
+def scope_totals(engagement: str) -> dict[str, float]:
+    evidence_cache.LOADED.clear()
+    evidence_cache.RECALCULATION.clear()
+    found = req("GET", f"{BASE}/{engagement}/recalculation").json()["scope_totals"] or {}
+    return {scope: one["total_co2e"] for scope, one in found.items()
+            if isinstance(one, dict) and one.get("total_co2e") is not None}
+
+
+def log_of_two_kinds(engagement: str, data: bytes, **read: Any) -> str:
+    """A spreadsheet of electricity and gas, uploaded and read."""
+
+    response = req("POST", f"{BASE}/{engagement}/documents/upload", "a_member", files=[("log.xlsx", data, XLSX)],
+                   file_field="file")
+    assert response.status_code == 200, response.text
+    document = response.json()["document_id"]
+    started = req("POST", f"/api/v1/documents/{document}/processing-runs", body=read)
+    assert started.status_code in (200, 202), started.text
+    return document
+
+
+def accept_the_parts(parent: str) -> None:
+    found = rows("SELECT d.document_id AS id, d.evidence_id AS evidence, x.record->>'items' AS items FROM s1_documents d "
+                 "JOIN s1_extraction_results x ON x.document_id = d.document_id WHERE d.parent_document_id=$1", parent)
+    assert len(found) == 2
+    for part in found:
+        for item in json.loads(part["items"]):
+            if item.get("normalized_value") is None:
+                continue
+            response = req("PUT", f"/api/v1/evidence/{part['evidence']}/fields/{item['field_name']}/review", body={
+                "candidate": {**item, "evidence_id": part["evidence"], "document_id": part["id"]},
+                "decision": "accepted"})
+            assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("split", ["original", "copy"])
+def test_a_spreadsheet_read_split_counts_the_parts_whichever_file_was_split(split: str) -> None:
+    engagement, _ = setup()
+    data = workbook({"Kansas City Plant": wide_rows("Kansas City Plant - utility log H1 2025")}, WIDE_MERGES)
+    whole = {"canonical_type_id_override": "CT-S1-FUELQTY"}  # read as one file, and nothing of it accepted
+    first = log_of_two_kinds(engagement, data, **({} if split == "original" else whole))
+    if split == "original":
+        accept_the_parts(first)
+        before = scope_totals(engagement)
+        log_of_two_kinds(engagement, data, **whole)
+    else:
+        before = None
+        accept_the_parts(log_of_two_kinds(engagement, data))
+    found = scope_totals(engagement)
+    assert set(found) == {"scope1", "scope2_location", "scope2_market"}
+    assert before is None or found == before

@@ -144,17 +144,24 @@ def advisory_lock(connection: Any, key: str) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
-# For each file of a group of identical files: is it read, and what has a person decided on it (a decision taken back
-# counts as never made; the latest one on a value is the one in force).
+# For each file of a group of identical files, and each document split off one (a retired table part is none): is it read,
+# and what has a person decided on it (a decision taken back counts as never made; the latest one on a value is the one
+# in force).
 _STANDING = """
-WITH current AS (
+WITH RECURSIVE family(member, document_id, depth) AS (
+    SELECT document_id, document_id, 0 FROM s1_documents WHERE engagement_id = :e AND document_id = ANY(:ids)
+    UNION ALL
+    SELECT f.member, p.document_id, f.depth + 1 FROM family f
+    JOIN s1_documents p ON p.engagement_id = :e AND p.parent_document_id = f.document_id
+    WHERE p.record->>'split_retired' IS DISTINCT FROM 'true' AND f.depth < 4),
+current AS (
     SELECT DISTINCT ON (r.document_id, r.candidate_id) r.document_id, r.record->>'decision' AS decision
     FROM s1_review_decisions r
-    WHERE r.document_id = ANY(:ids) AND r.record->>'decision' IS DISTINCT FROM 'retracted'
+    WHERE r.document_id IN (SELECT document_id FROM family) AND r.record->>'decision' IS DISTINCT FROM 'retracted'
       AND NOT EXISTS (SELECT 1 FROM s1_review_decisions u WHERE u.document_id = r.document_id
                       AND u.record->>'retracts_review_decision_id' = r.review_decision_id)
     ORDER BY r.document_id, r.candidate_id, r.seq DESC)
-SELECT d.document_id,
+SELECT f.member, f.depth, d.document_id,
        EXISTS (SELECT 1 FROM current c WHERE c.document_id = d.document_id) AS judged,
        EXISTS (SELECT 1 FROM current c WHERE c.document_id = d.document_id
                AND c.decision IN ('accepted', 'edited')) AS has_values,
@@ -162,7 +169,8 @@ SELECT d.document_id,
                AND x.record->>'status' IS DISTINCT FROM 'failed') AS read,
        d.processing_status IS NOT DISTINCT FROM 'failed' AS failed,
        d.record->>'upload_discarded' IS NOT DISTINCT FROM 'true' AS discarded
-FROM s1_documents d WHERE d.engagement_id = :e AND d.document_id = ANY(:ids)
+FROM family f JOIN s1_documents d ON d.engagement_id = :e AND d.document_id = f.document_id
+ORDER BY d.seq
 """
 
 
@@ -359,12 +367,13 @@ class S1Table:
             copies = ExactCopies({row.document_id: row.exact_duplicate_of
                                   for row in connection.execute(statement, {"engagement_id": engagement_id})})
             members = sorted({*copies, *copies.values()})  # a retired part's "retired:..." names no document
-            copies.standing = {
-                row.document_id: Standing(
+            copies.standing, copies.parts = {}, {}
+            for row in connection.execute(text(_STANDING), {"e": engagement_id, "ids": members}) if members else ():
+                copies.standing[row.document_id] = Standing(
                     row.judged, row.has_values, row.read,
                     row.discarded or (row.failed and not row.read and not row.judged))
-                for row in connection.execute(text(_STANDING), {"e": engagement_id, "ids": members})
-            } if members else {}
+                if row.depth:
+                    copies.parts.setdefault(row.member, []).append((row.document_id, row.depth))
         return copies
 
     def latest(self, **where: Any) -> dict[str, Any] | None:

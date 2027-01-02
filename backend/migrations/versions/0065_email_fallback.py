@@ -26,6 +26,9 @@ TABLE = "request_replies"
 
 
 def upgrade() -> None:
+    # Adding the columns locks request_replies and, for the foreign key, users: fail fast instead of queueing every
+    # sign-in and reply behind a wait for either.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column(TABLE, sa.Column("via", sa.Text(), nullable=True))
     op.add_column(TABLE, sa.Column(
         "recorded_by", postgresql.UUID(as_uuid=True),
@@ -34,6 +37,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.drop_constraint(f"ck_{TABLE}_via", TABLE, type_="check")
     op.drop_column(TABLE, "recorded_by")
     op.drop_column(TABLE, "via")

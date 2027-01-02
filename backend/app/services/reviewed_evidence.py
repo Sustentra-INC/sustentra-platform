@@ -15,7 +15,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Iterable, NamedTuple
 
 from backend.app.domain import fuel_units
@@ -2154,20 +2154,37 @@ def exact_copies(documents: Iterable[Mapping[str, Any]]) -> dict[str, str]:
             for d in documents if d.get("document_id") and d.get("exact_duplicate_of")}
 
 
-def _counting(live: list[str], standing: Mapping[str, Any]) -> str | None:
-    """The first live file of a group. It gives way only when no person has judged a figure of it: to one with an
-    accepted or typed figure, and, when it is a failed upload, to one that was read."""
+def _counting(members: list[str], live: Callable[[str], bool], restored: Callable[[str], bool],
+              standing: Mapping[str, Any], parts: Mapping[str, list[tuple[str, int]]]) -> str | None:
+    """The file of a group that counts: the first live one. It gives way only when no person has judged a figure of it:
+    to one with an accepted or typed figure, and, when it is a failed upload, to one that was read. The documents split
+    off a file hold its figures, so they are its own here; one a reviewer set aside by itself counts as judged, and its
+    figures as none. The first one stays when figures of the group count without it: those of a restored file, which
+    would then count twice, and those of a part of a part, which stays counted whatever becomes of its file
+    (``inherit_for_parts`` goes one level down)."""
 
-    if not live:
-        return None
-    first = standing.get(live[0])
-    if first is None or first.judged:
-        return live[0]
-    others = [(m, standing[m]) for m in live if m in standing]
-    found = next((m for m, s in others if s.values), None)
-    if found is None and first.failed_upload:
-        found = next((m for m, s in others if s.read and not s.failed_upload), None)
-    return found or live[0]
+    alive = [m for m in members if live(m)]
+    if not alive or alive[0] not in standing:
+        return alive[0] if alive else None
+
+    def holds(member: str, name: str) -> bool:
+        return getattr(standing[member], name) or any(
+            live(part) and getattr(standing[part], name) for part, _ in parts.get(member, ()))
+
+    def judged(member: str) -> bool:
+        return holds(member, "judged") or any(not live(part) for part, _ in parts.get(member, ()))
+
+    first = alive[0]
+    others = [m for m in alive if m in standing]
+    if (judged(first) or any(restored(m) and holds(m, "values") for m in others)
+            or any(depth > 1 and live(part) and standing[part].values
+                   for m in members for part, depth in parts.get(m, ()))):
+        return first
+    found = next((m for m in others if holds(m, "values")), None)
+    if found is None and standing[first].failed_upload and not parts.get(first):
+        found = next((m for m in others if holds(m, "read") and not (standing[m].failed_upload and not parts.get(m))),
+                     None)
+    return found or first
 
 
 def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, str]) -> dict[str, dict[str, Any]]:
@@ -2175,7 +2192,7 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
     that counts (B6). ``copies``: copy document id -> the first document stored with those bytes (``exact_copies``),
     in upload order. The document that counts is the first of the group (the original, then its copies in upload
     order) that a reviewer has not set aside (withdrawn, marked a duplicate, superseded), unless nobody has judged a
-    figure of it and another has one (``_counting``): so a copy is never put aside
+    figure of it or of a part of it and another has one (``_counting``): so a copy is never put aside
     for the sake of an original nobody counts, and if the original is withdrawn later, the first live copy counts
     instead. Exactly one live document of the group counts; when the whole group is set aside, nothing is added.
     Derived at read time, never stored: a reviewer's own decisions stay as they are. The relationship is marked
@@ -2202,7 +2219,7 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
 
     out = dict(decisions)
     for members in groups.values():
-        counting = _counting([m for m in members if live(m)], getattr(copies, "standing", {}))
+        counting = _counting(members, live, restored, getattr(copies, "standing", {}), getattr(copies, "parts", {}))
         if counting is None:
             continue  # every file of the group is already set aside by a reviewer
         for member in members:
