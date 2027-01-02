@@ -672,6 +672,21 @@ export function boxAcceptance(records: (MethodologyRecord | undefined)[], shares
   return latest?.by && unsure <= time(latest.at) ? { by: latest.by, at: latest.at } : null;
 }
 
+/**
+ * Who made a line's standing decision, and when, as the screen says it. An accepted line says its Accept: a Revert moves
+ * the decision's `by` and `at` to whoever reverted, so where no Accept was kept and a Revert came last, nobody is named.
+ */
+export function decidedOn(record: MethodologyRecord): { by?: { name: string; login: string }; at?: string } {
+  const decision = record.decision;
+  if (!decision) return {};
+  if (decision.status === "accepted") {
+    if (decision.accepted) return decision.accepted;
+    const moves = record.history.filter((e) => ["accept", "edit", "reject", "revert"].includes(e.action));
+    if (moves[moves.length - 1]?.action === "revert") return {};
+  }
+  return { by: decision.by, at: decision.at };
+}
+
 /** Engagement setup's team, for the initials beside a decision. */
 export const SignerTeamContext = createContext<NonNullable<EngagementConfig["engagementTeam"]>>([]);
 
@@ -786,7 +801,8 @@ export function FieldRow({
       setReason("");
     }
   };
-  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? (fullName(decision.by.name) ?? signedBy(decision.by)) : "a reviewer"} · ${when(decision.at)}` : undefined;
+  const said = decidedOn(record);
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${said.by ? (fullName(said.by.name) ?? signedBy(said.by)) : "a reviewer"}${said.at ? ` · ${when(said.at)}` : ""}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
@@ -912,9 +928,9 @@ export function FieldRow({
         <ProvenanceLabel
           source="human"
           action={status === "edited" ? "corrected" : status === "rejected" ? "rejected" : "accepted"}
-          by={decision.by ? signedBy(decision.by) : undefined}
-          byName={decision.by?.name}
-          at={decision.at}
+          by={said.by ? signedBy(said.by) : undefined}
+          byName={said.by?.name}
+          at={said.at}
         />
       )
     ) : suggestion ? (
@@ -1718,7 +1734,7 @@ export function BackendMethodologyReview({
               <span className="s1-mr-actions s1-mb-boxactions">
                 {stamp ? (
                   <span className="s1-dp-stamp">
-                    Accepted by {signedBy(stamp.by)} · {formatStampTime(stamp.at)}
+                    Accepted by <Initials name={stamp.by.name}>{signedBy(stamp.by)}</Initials> · {formatStampTime(stamp.at)}
                   </span>
                 ) : null}
                 {sources.length === 1 ? (

@@ -152,6 +152,34 @@ describe("an accepted Methodology box (PRO-45)", () => {
     expect(await stampText({ "base_year:year": { decision: acceptedBy(carol) }, "base_year:policy": { decision: { status: "accepted", value: "v", by: bob, at } } })).toBe(says("CC", carol.at));
   });
 
+  it("gives the full name behind the stamp's initials, on hover and to screen readers", async () => {
+    await open(page({ "base_year:year": { decision: acceptedBy(alice) } }));
+    const initials = within(card().querySelector<HTMLElement>(".s1-mb-boxhead .s1-dp-stamp")!).getByRole("img", { name: "Alice Ng" });
+    expect(initials).toHaveTextContent(/^AN$/);
+    expect(initials).toHaveAttribute("title", "Alice Ng");
+  });
+
+  // On this page a line says who in the hover of its "Edited" mark (an edit that has been accepted again).
+  const tipOf = () => within(card().querySelector<HTMLElement>(".s1-mr-card__body")!).getByText("Edited").getAttribute("title");
+  const reverted = { action: "revert", by: bob, at: "2026-12-30T13:00:00Z" };
+  const moved = { status: "accepted", value: 2019, edited: true, by: bob, at: reverted.at };
+
+  it("names who accepted on the line's hover after a Revert, as the box does", async () => {
+    await open(page({ "base_year:year": { decision: { ...moved, accepted: alice }, history: [reverted] } as Line }));
+    expect(tipOf()).toContain("Edited · Accepted by Alice Ng · ");
+    expect(tipOf()).not.toContain("Bob");
+  });
+
+  it("names nobody on the line's hover where a Revert came last and no Accept was kept", async () => {
+    await open(page({ "base_year:year": { decision: moved, history: [reverted] } as Line }));
+    expect(tipOf()).toBe("Edited · Accepted by a reviewer");
+  });
+
+  it("keeps the person on an older accept with no Revert since", async () => {
+    await open(page({ "base_year:year": { decision: { ...moved, at }, history: [{ action: "accept", by: bob, at }] } as Line }));
+    expect(tipOf()).toContain("Edited · Accepted by Bob Byrne · ");
+  });
+
   it("names whoever accepted again after an Undo accept", async () => {
     expect(await stampText({ "base_year:year": { decision: acceptedBy(carol), history: [{ action: "accept", ...alice }, { action: "accept", ...carol }] } as Line })).toBe(says("CC", carol.at));
   });
