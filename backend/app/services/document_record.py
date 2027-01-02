@@ -1057,13 +1057,13 @@ def _typed_reference(canonical_type_id: str, record: dict[str, Any]) -> list[tup
     return [(name, pairs[0]) for name, pairs in _typed_lines(canonical_type_id, record).items() if _agree(name, pairs)]
 
 
-def typed_facility_names(canonical_type_id: str, record: dict[str, Any]) -> list[str]:
-    """The facility names of the typed lines, for a record that names its facility only by them (the read's own line,
-    where it still holds a value, is the one that counts)."""
+def typed_names(canonical_type_id: str, record: dict[str, Any], name: str) -> list[str]:
+    """What the typed lines say ``name`` is (the facility's name or its address), for a record that holds it only by them
+    (the read's own line, where it still holds a value, is the one that counts)."""
 
-    if any(pair["id"] == "ref-facility_name" and pair["value"] is not None for pair in record["reference"]):
+    if any(pair["id"] == f"ref-{name}" and pair["value"] is not None for pair in record["reference"]):
         return []
-    return [str(p["value"]) for p in _typed_lines(canonical_type_id, record).get("facility_name") or []]
+    return [str(p["value"]) for p in _typed_lines(canonical_type_id, record).get(name) or []]
 
 
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")

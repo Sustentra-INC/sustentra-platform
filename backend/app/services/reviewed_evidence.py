@@ -1000,6 +1000,8 @@ class ReviewedRecord:
     facility_lines_disagree: bool = False
     # The one facility its typed lines name, where they spell it differently and so gave the field no value
     typed_facility: str | None = None
+    # Likewise the address its typed lines give, where no line of the read holds one
+    typed_address: str | None = None
     # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
     # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
@@ -1082,6 +1084,8 @@ class ReviewedRecord:
         item = self.fields.get(name)
         if name == "facility_name" and self.typed_facility is not None:
             return self.typed_facility
+        if name == "service_address" and self.typed_address is not None:
+            return self.typed_address
         if item is None or (item.outside_record and name in DATE_FIELDS) or (item.taken_out and name in NAME_FIELDS) or (
                 self.facility_lines_disagree and name == "facility_name"):
             return None
@@ -1172,6 +1176,8 @@ class ReviewedRecord:
         item = self.fields.get(name)
         if name == "facility_name" and self.typed_facility is not None:
             return self.typed_facility
+        if name == "service_address" and self.typed_address is not None:
+            return self.typed_address
         if item is None or item.taken_out or item.status in NOT_FOR_PLACEMENT:
             return None
         return self.best(name)

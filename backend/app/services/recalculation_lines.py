@@ -1195,12 +1195,21 @@ class _Builder:
             if stale:
                 earlier = [e for e in earlier if e["id"] != "share"] + stale
                 said = out["decisions"] = {"applied": said["applied"], "not_applied": earlier}
+        # A heat content saved before parts were named stays used for whatever joins the line: nothing saved moves.
+        kept_heat = {k: r for k, r in before.items()
+                     if parts.is_heat_stream(k) and (r.get("decision") or {}).get("status") in ("accepted", "edited")}
+        needing = [s for s in subs if ef_source.no_unit_factor_why(self.line_source(bucket)[0], s[0], s[1])
+                   ] if new and kept_heat else []  # only a part with no factor per unit can't do without it
+        standing = self._still_standing(kept_heat, {**before, **new}, needing)
+        for part, records in standing.items():
+            old[part] = {**old.get(part, {}), **records}
         worked: list[tuple[tuple[str, ...], dict[str, Any], Decided]] = []
         read: set[int] = set()
         shown: list[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]] = []
         for sub in subs:
             read.update(id(r) for r in parts.records_of(new, (sub[0], sub[1])).values())
             own = self._read_by(sub, new, old)
+            own.update({k: parts.settled(r, k) for k, r in standing.get((sub[0], sub[1]), {}).items()})
             found = self._part(family, bucket, sub, share, own)
             if found is None:
                 return
@@ -1214,13 +1223,9 @@ class _Builder:
             out["trace"] = parts.merge(out["trace"], self._pieces(out, shown))
         if not new:
             # nothing decided since: what is said of the line's decisions stays; only its figures follow the parts
-            # A heat content saved before parts were named stays used for whatever joins the line: nothing saved moves.
             # Not one undone since, nor where the company's accepted heat content moves the line: Step 3 shows the parts.
             theirs = method_source.company_method_of_line(out.get("key"), self.inputs.company_methods).heat
-            saved = not (theirs is not None and theirs.accepted) and any(
-                parts.is_heat_stream(k) and (r.get("decision") or {}).get("status") in ("accepted", "edited")
-                for k, r in before.items())
-            if saved or not self._differs(out, worked):
+            if (kept_heat and not (theirs is not None and theirs.accepted)) or not self._differs(out, worked):
                 return
             self._add_parts(family, out, bucket, subs, worked, [dict(e) for e in said["applied"]])
             return
@@ -1233,6 +1238,23 @@ class _Builder:
         out["decisions"] = {"applied": applied, "not_applied": [
             *not_applied, *missed, *(e for e in earlier if (e["target"], str(e["id"])) not in redone)]}
         self._add_parts(family, out, bucket, subs, worked, applied)
+
+    @staticmethod
+    def _still_standing(saved: Mapping[str, Mapping[str, Any]], records: Mapping[str, Mapping[str, Any]],
+                        subs: list[tuple[str, ...]]) -> dict[tuple[str, str], dict[str, Mapping[str, Any]]]:
+        """The heat content saved before parts were named, on each part it is still used for once something has been
+        decided since: it names no fuel, so it counts on every part in its unit that has nothing else said for it (open
+        flag 332)."""
+
+        out: dict[tuple[str, str], dict[str, Mapping[str, Any]]] = {}
+        for sub in subs:
+            if ef_source.hhv_available(saved, sub[1]) is None:
+                continue
+            mine = parts.records_of(records, (sub[0], sub[1]))
+            held = {k: r for k, r in saved.items() if ef_source.part_of(r) is None and mine.get(k, r) is r}
+            if held:
+                out[(sub[0], sub[1])] = held
+        return out
 
     def _differs(self, out: dict[str, Any], worked: list[tuple[tuple[str, ...], dict[str, Any], Decided]]) -> bool:
         """Whether the parts, each as the panel shows it, add up to something else than the line worked whole."""

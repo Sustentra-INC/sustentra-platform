@@ -262,3 +262,88 @@ def test_a_fuel_on_the_line_never_drops_out_of_the_total(line: FakeStore, rows: 
     shown = next(ln for ln in body["calculation_lines"] if ln["key"] == key)
     assert shown["results"]["total_co2e_t"] == pytest.approx(39.7887078, rel=1e-9)
     assert body["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(39.7887078, rel=1e-9)
+
+
+def _saved_before_then_kerosene(line: FakeStore, rows: Rows, client: TestClient) -> str:  # noqa: F811
+    key = stationary(client, "distillate")["key"]
+    assert _enter(client, key, 0.138).status_code == 200
+    _as_saved_before(rows)
+    add_fuel(line, "Kerosene", 700, "gallon", "K")
+    return str(key)
+
+
+GAL_BY_HAND, KERO_AT_134 = 138 * DISTILLATE, 93.8 * KEROSENE  # 700 gal x 0.134
+KERO_AT_138 = 96.6 * KEROSENE  # the heat content saved before parts were named stays used for what joins
+ENERGY_AT_75 = 300 * (75e-3 + OTHER)
+EDITS = {
+    "kerosene heat content": (lambda c, k: _enter_part(c, k, 0.134, KGAL), GAL_BY_HAND + ENERGY + KERO_AT_134),
+    "factor on the MMBtu": (_change_ef, GAL_BY_HAND + ENERGY_AT_75 + KERO_AT_138),
+}
+
+
+def _enter_part(client: TestClient, key: str, value: float, part: str) -> Any:
+    return client.post(f"{BASE}/{key}/inputs/{_id(client, key, 'hhv', part[1:])}/recomputed", json={
+        "action": "edit", "value": value, "unit": "MMBtu/gal", "reason": "supplier's certificate"})
+
+
+def _total(client: TestClient) -> tuple[float | None, float | None]:
+    found, _, scope1 = _served(client)
+    return found["results"]["total_co2e_t"], scope1
+
+
+@pytest.mark.parametrize("edit", list(EDITS))
+def test_a_save_after_a_fuel_joined_never_drops_a_part(line: FakeStore, rows: Rows, edit: str) -> None:  # noqa: F811
+    """Open flag 332: a heat content saved before parts were named, a second fuel, then a save on the line."""
+
+    save, by_hand = EDITS[edit]
+    line.documents.clear()
+    add_fuel(line, OIL, 1000, "gallon", "OIL")
+    add_fuel(line, OIL, 300, "MMBtu", "OIL-E")
+    with TestClient(app) as client:
+        key = _saved_before_then_kerosene(line, rows, client)
+        start = GAL_BY_HAND + ENERGY + KERO_AT_138
+        assert _total(client) == pytest.approx((start, start), rel=1e-9)
+        assert save(client, key).status_code == 200
+        assert _total(client) == pytest.approx((by_hand, by_hand), rel=1e-9)
+
+
+def test_a_second_save_and_undoing_both_keep_every_part(line: FakeStore, rows: Rows) -> None:  # noqa: F811
+    line.documents.clear()
+    add_fuel(line, OIL, 1000, "gallon", "OIL")
+    add_fuel(line, OIL, 300, "MMBtu", "OIL-E")
+    with TestClient(app) as client:
+        key = _saved_before_then_kerosene(line, rows, client)
+        start = GAL_BY_HAND + ENERGY + KERO_AT_138
+        assert _enter_part(client, key, 0.134, KGAL).status_code == 200
+        assert _change_ef(client, key).status_code == 200
+        both = GAL_BY_HAND + ENERGY_AT_75 + KERO_AT_134
+        assert _total(client) == pytest.approx((both, both), rel=1e-9)
+        assert _revert(client, key, KGAL).status_code == 200
+        one = GAL_BY_HAND + ENERGY_AT_75 + KERO_AT_138
+        assert _total(client) == pytest.approx((one, one), rel=1e-9)
+        ef = _id(client, key, "ef.CO2", ".MMBtu")
+        assert client.post(f"{BASE}/{key}/inputs/{ef}/recomputed", json={"action": "revert"}).status_code == 200
+        assert _total(client) == pytest.approx((start, start), rel=1e-9)
+
+
+@pytest.mark.parametrize("theirs", ["found", "accepted", "out of band"])
+@pytest.mark.parametrize("edit", list(EDITS))
+def test_a_save_beside_the_companys_heat_content_never_drops_a_part(line: FakeStore, rows: Rows,  # noqa: F811
+                                                                    monkeypatch: pytest.MonkeyPatch, theirs: str,
+                                                                    edit: str) -> None:
+    save, by_hand = EDITS[edit]
+    line.documents.clear()
+    add_fuel(line, OIL, 1000, "gallon", "OIL")
+    add_fuel(line, OIL, 300, "MMBtu", "OIL-E")
+    with TestClient(app) as client:
+        key = _saved_before_then_kerosene(line, rows, client)
+        found = {"found": company.seen(company.cells(hhv=0.139)), "accepted": company.ok(company.cells(hhv=0.139)),
+                 "out of band": company.ok(company.cells(hhv=0.9))}[theirs]
+        worked = EngagementRecalculationService.recalculate
+
+        def with_theirs(self: Any, engagement: Any, *args: Any, **kwargs: Any) -> Any:
+            return worked(self, {**engagement, company.method.ATTACHED: {key: found}}, *args, **kwargs)
+
+        monkeypatch.setattr(EngagementRecalculationService, "recalculate", with_theirs)
+        assert save(client, key).status_code == 200
+        assert _total(client) == pytest.approx((by_hand, by_hand), rel=1e-9)

@@ -40,6 +40,7 @@ from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
     DOCUMENT_TOTAL,
     MOBILE,
+    NAME_FIELDS,
     PLACEMENT_FIELDS,
     RETRACTED,
     REVIEWED,
@@ -329,17 +330,17 @@ def _place_by_typed_lines(canonical_type_id: str, records: list[ReviewedRecord],
                           merged: list[dict[str, Any]], reviews: list[dict[str, Any]], placing: Placing) -> None:
     """What the typed facility lines of each record's Accept say, on the record its decisions stand on now (a re-read
     can renumber the records). The latest such Accept counts, also when another of its values was decided again since;
-    a facility decided on the record after it is the later word, and the lines say nothing."""
+    a facility or address decided on the record after it is the later word, and that line says nothing."""
 
     standing: dict[Any, set[str]] = {}
-    facility: dict[Any, set[str]] = {}
+    named: dict[tuple[Any, Any], set[str]] = {}  # (record, field) -> the decisions standing on its name or address
     for item, resolved in zip(merged, resolve_decisions(merged, reviews)):
         if resolved.decision is None:
             continue
         decided = str(resolved.decision["review_decision_id"])
         standing.setdefault(item.get("record_index"), set()).add(decided)
-        if item.get("field_name") == "facility_name":
-            facility.setdefault(item.get("record_index"), set()).add(decided)
+        if item.get("field_name") in NAME_FIELDS:
+            named.setdefault((item.get("record_index"), item.get("field_name")), set()).add(decided)
     latest: dict[Any, Accept] = {}
     for one in accepts:  # oldest first
         if one.total:
@@ -353,20 +354,24 @@ def _place_by_typed_lines(canonical_type_id: str, records: list[ReviewedRecord],
         if found is None:
             continue
         taken = {str(d["review_decision_id"]) for d in found.values}
-        if facility.get(record.record_index, set()) <= taken:
-            _apply_typed_lines(canonical_type_id, record, found.record, placing)
+        _apply_typed_lines(canonical_type_id, record, found.record, placing, tuple(
+            name for name in NAME_FIELDS if named.get((record.record_index, name), set()) <= taken))
 
 
 def _apply_typed_lines(canonical_type_id: str, record: ReviewedRecord, accepted: dict[str, Any],
-                       placing: Placing) -> None:
-    """Two names are one facility when the app's own matching finds the same listed one, or they read the same."""
+                       placing: Placing, fields: tuple[str, ...] = NAME_FIELDS) -> None:
+    """The facility name and address the accepted record holds only in typed lines (``fields``: those no later decision
+    speaks for). A read line the reviewer deleted says nothing beside them, also on an Accept made before a typed line
+    wrote a decision of its own. Two names are one facility when the app's own matching finds the same listed one, or
+    they read the same; two addresses, when they read the same."""
 
     if not isinstance(accepted.get("reference"), list):
         return
-    names = rec.typed_facility_names(canonical_type_id, accepted)
-    if not names:
-        return
     mobile = canonical_type_id == MOBILE
+    names = rec.typed_names(canonical_type_id, accepted, "facility_name") if "facility_name" in fields else []
+    addresses = rec.typed_names(canonical_type_id, accepted, "service_address") if "service_address" in fields else []
+    if not names and not addresses:
+        return
     found = set()
     for name in names:
         site = _row_site(placing.facilities, name, None, mobile, placing.company)
@@ -374,11 +379,14 @@ def _apply_typed_lines(canonical_type_id: str, record: ReviewedRecord, accepted:
     # every name it was accepted with keeps the other rows safe from a choice made for the whole document
     places = record.document_places
     if places is not None:
-        record.document_places = DocumentPlaces((*places.pairs, *((name, None) for name in names)), mobile=mobile)
+        record.document_places = DocumentPlaces((*places.pairs, *((name, None) for name in names),
+                                                 *((None, address) for address in addresses)), mobile=mobile)
     if len(found) > 1:
         record.facility_lines_disagree = True
-    elif record.best("facility_name") is None:
+    elif names:
         record.typed_facility = names[0]
+    if len({_norm_text(a) for a in addresses}) == 1:
+        record.typed_address = addresses[0]
 
 
 def accepts_on(accepts: Iterable[Accept], items: list[dict[str, Any]], reviews: list[dict[str, Any]],

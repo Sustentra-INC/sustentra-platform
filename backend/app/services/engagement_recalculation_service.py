@@ -55,6 +55,7 @@ from backend.app.services import (
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
 from backend.app.services import document_total as dt
+from backend.app.services import document_record, printed_values
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import electricity as electricity_trace
@@ -805,6 +806,9 @@ class EngagementRecalculationService:
             found = dt.counted(document, str(latest.get("canonical_type_id") or ""), latest.get("items") or [], reviews,
                                placing)
             pairs = [*zip(read_items, resolve_decisions(read_items, reviews)), *found.total_items]
+            # what the document prints for its stored figures and their sums (PRO-161), for the export to show
+            printed = [p for _, p in document_record.as_printed(read_items, reviews,
+                                                                str(latest.get("canonical_type_id") or ""))[0]]
             for number, (item, resolved) in enumerate(pairs):
                 review = resolved.decision or {}
                 if number < len(read_items) and item.get("record_index") in found.in_total - found.turned_down \
@@ -825,6 +829,11 @@ class EngagementRecalculationService:
                     "reviewer": review.get("reviewer_id"), "reviewed_at": review.get("reviewed_at"),
                     "page": (item.get("source_reference") or {}).get("page_number"),
                     "snippet": (item.get("source_reference") or {}).get("text_snippet"),
+                    **{key: {"number": float(said.amount), "unit": said.printed_unit or None}
+                       for key, said in (("printed", printed_values.shown_as(printed, item.get("normalized_value"), item.get("unit"))),
+                                         ("printed_reviewed", printed_values.shown_as(
+                                             printed, review.get("reviewed_value"), review.get("reviewed_unit") or item.get("unit"))))
+                       if said is not None},
                 })
         return {"documents": documents, "values": values}
 
@@ -2700,7 +2709,8 @@ class EngagementRecalculationService:
             no_row = scope2_source.no_region_message(factor_source, region) if region else None
             if (not region or no_row) and entry["mwh"] == 0 and self._beside_others(
                     entry.get("ledger", []), [e.get("ledger", []) for e in facilities.values() if e["mwh"] > 0]) \
-                    and self._zero_as_decided(entry.get("ledger", [])):
+                    and self._zero_as_decided(
+                        entry.get("ledger", []), [c for e in facilities.values() for c in e.get("ledger", [])]):
                 # 0 MWh emits 0 in any region: it asks nothing and holds nothing back from the sites beside it
                 self._ledger.contributions.extend(_set_aside(entry))
                 self._ledger.boundary_only.add(key)
@@ -2789,31 +2799,61 @@ class EngagementRecalculationService:
         held = {line.key for contribs in others for line in lines_of(contribs) if line is not None}
         return all(line is not None and cl.spans_facilities(line) and line.key in held for line in lines_of(mine))
 
-    def _zero_as_decided(self, bills: list[Contribution]) -> bool:
-        """These electricity bills still net to 0 MWh with the reviewer's decisions on their lines read in. A decided
-        line total says nothing of one site's amount, so with one the site is never taken to be 0."""
+    def _zero_as_decided(self, bills: list[Contribution], every: list[Contribution]) -> bool:
+        """These electricity bills, which net to 0 MWh, still do with the reviewer's decisions on their lines: every
+        saved figure of one of them, or of their line's total, is the figure there already, whatever unit it is written
+        in. Anything else never leaves the site taken to be 0, since which edits still apply is worked out only with a
+        grid region. ``every`` is every site's bills, which a line's total adds up."""
 
         filing = self._filing
         if filing is None:
             return False
-        amounts: list[float] = []
-        for c in bills:
+
+        def line_key(c: Contribution) -> str | None:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
-            saved = self._line_decisions.get(line.key, {}) if line is not None else {}
+            return line.key if line is not None else None
 
-            def decided(input_id: str) -> Mapping[str, Any] | None:
-                decision = (saved.get(f"input|{input_id}|recomputed") or {}).get("decision") or {}
-                return decision if decision.get("status") in ("accepted", "edited") else None
+        def decided(key: str, input_id: str) -> Mapping[str, Any] | None:
+            record = self._line_decisions.get(key, {}).get(f"input|{input_id}|recomputed") or {}
+            decision = record.get("decision") or {}
+            return decision if decision.get("status") in ("accepted", "edited") else None
 
-            if decided("activity.total") is not None:
+        def of_bill(key: str, c: Contribution) -> Mapping[str, Any] | None:
+            return decided(key, f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
+
+        def said(decision: Mapping[str, Any], unit: str) -> float | None:
+            value = _number(decision.get("value"))
+            written = fuel_units.canonical_unit(str(decision.get("unit") or unit))
+            if value is None or written is None:
+                return None
+            try:
+                return fuel_units.convert_exact(value, written, unit)
+            except fuel_units.UnitError:
+                return None
+
+        def same(value: float | None, there: float) -> bool:
+            return value is not None and math.isclose(value, there, rel_tol=1e-9, abs_tol=1e-9)
+
+        for c in bills:
+            key = line_key(c)
+            if key is None:
+                continue
+            own = of_bill(key, c)
+            if own is not None and not same(said(own, c.unit), c.counted):
                 return False
-            own = decided(f"activity.total/{c.record.document_id}/{c.record.fields['activity_quantity'].candidate_id}")
-            quantity, unit = (own.get("value"), own.get("unit") or "MWh") if own is not None else (c.counted, c.unit)
-            number = _number(quantity)
-            if number is None:
+            total = decided(key, "activity.total")
+            if total is None:
+                continue
+            there = 0.0
+            for other in every:
+                if line_key(other) != key:
+                    continue
+                changed = of_bill(key, other)
+                value = other.counted if changed is None else said(changed, other.unit)
+                there += other.counted if value is None else value
+            if not same(said(total, c.unit), there):
                 return False
-            amounts.append(number / 1000 if str(unit).strip().lower() == "kwh" else number)
-        return recalculation_lines.netted(sum(amounts), sum(map(abs, amounts))) == 0
+        return True
 
     def _hold_shared_lines(self, contribs: list[Contribution], facility: str, why: str) -> None:
         """PRO-97: a line holding this facility's bills with other facilities' (``calculation_lines.spans_facilities``)
