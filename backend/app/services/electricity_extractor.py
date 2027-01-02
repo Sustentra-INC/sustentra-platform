@@ -29,6 +29,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from backend.app.domain import fuel_units
+from backend.app.services import bill_notes
 from backend.app.services.stationary_combustion_extractor import (
     _GREETING,
     _MAIL_HEADER,
@@ -64,6 +65,7 @@ from backend.app.services.stationary_combustion_extractor import (
     parse_dates,
     parse_number,
     record_number,
+    scale_said,
 )
 
 CANONICAL_TYPE_ID = "CT-S2-ELEC"
@@ -490,7 +492,8 @@ def _join_spaced(figure: str) -> str | None:
 _THOUSANDS_UNIT = re.compile(
     r"(?<![\d,.])(?:thousands?|['’]000s?|\(000s?\)|000s)\s*(?:of\s+)?(?:kwh|mwh|kilowatt)"
     r"|(?:kwh|mwh)\s*(?:\(\s*(?:thousands?|['’]?000['’]?s?)\s*\)|thousands?\b|['’]000s?|000s\b"
-    r"|in\s+thousands?\b)")
+    r"|\(?\s*in\s+thousands?\b|,\s*(?:['’]000s?|000s\b|(?:in\s+)?thousands?\b))"
+    r"|[(\[]\s*000\s+(?:of\s+)?(?:kwh|mwh)")
 # "kWh x 1000" / "kWh (x1,000)": said right after the unit, and only where nothing prices the figure.
 _X1000_UNIT = re.compile(r"(?:kwh|mwh)\s*\(?\s*" + _X1000)
 _X1000_AFTER_FIGURE = re.compile(r"\d\s*(?:kwh|mwh)\s*\(?\s*" + _X1000)
@@ -507,7 +510,7 @@ THOUSANDS_KEY = "thousands"  # UsageRecord.extra: where the record's unit says i
 
 
 _THOUSANDS_MARK = re.compile(
-    r"(?<![\d,.])(?:\(\s*(?:thousands?|['’]?000s?)\s*\)|(?:thousands?(?:\s+of)?|['’]000s?|000s)(?![a-z0-9])|" + _X1000 + r")",
+    r"(?<=[(\[,])\s*000(?=\s+(?:kwh|mwh)|\s*[)\]])|(?<![\d,.])(?:\(\s*(?:(?:in\s+)?thousands?|['’]?000s?)\s*\)|(?:thousands?(?:\s+of)?|['’]000s?|000s)(?![a-z0-9])|" + _X1000 + r")",
     re.IGNORECASE)
 
 
@@ -1877,11 +1880,31 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             note = self._thousands_note_above(record, rows, row)
             if note is not None:
                 hit = (note.text, note)
+        if hit is None:
+            # the column's heading says a scale no rule above reads: "(000s)" beside a unit column, "million kWh"
+            own = [record.unit_raw, record.quantity_header,
+                   record.quantity.label_cell.text if record.quantity.label_cell else None]
+            unit = self._record_unit(record, None)
+            texts = [_norm(t) for t in own if t and not _PRICING.search(_norm(t))]  # "blocks of kWh x 1000": a price
+            said = scale_said(texts, unit, self._canonical_unit_or_find) if unit else None
+            if said == "times":
+                hit = (record.quantity_header or record.unit_raw, cells[0] if cells else None)
+            elif said == "unclear":
+                record.holds = (*record.holds, bill_notes.UNIT_AMBIGUOUS_FLAG)
+        # a table read that had already multiplied the figure: back to the printed one, which is multiplied once below
+        printed = parse_number(cells[0].text, quantity=True) if cells else None
+        number = record_number(record)
+        if printed is not None and number is not None and any(
+                abs(number[0] - k * printed[0]) < 1e-6 * max(1.0, abs(number[0])) for k in (1_000, 1_000_000)):
+            record.quantity, record.quantity_cell = replace(record.quantity, raw=f"{printed[0]:.10g}"), True
         if hit is not None and row is not None:
             where = hit[1] or record.quantity.label_cell or (cells[0] if cells else None)
             if where is not None:
                 record.extra[THOUSANDS_KEY] = Located(" ".join((hit[0] or "").split()), [where], row,
                                                       record.quantity.confidence)
+
+    def _canonical_unit_or_find(self, text: str | None) -> str | None:
+        return (self._canonical_unit(text) or self._find_unit(text)) if text else None
 
     @staticmethod
     def _priced_x1000(record: UsageRecord) -> bool:
