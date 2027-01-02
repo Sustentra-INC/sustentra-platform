@@ -35,6 +35,12 @@ def source_ref(line: dict[str, Any]) -> SourceRef:
                      from_=["consolidation_approach"])
 
 
+def company_share(line: dict[str, Any]) -> float:
+    """The share the company's side is run at: the line's, but for bills of sites left out, which never lower it."""
+
+    return float(line.get("company_share_pct", line.get("consolidated_share_pct", 100.0)))
+
+
 def share_input(line: dict[str, Any]) -> TraceInput:
     share = float(line.get("consolidated_share_pct", 100.0))
     source = source_ref(line)

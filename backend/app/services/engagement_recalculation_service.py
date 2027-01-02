@@ -1114,12 +1114,13 @@ class EngagementRecalculationService:
             needs_input.extend(self._no_figure_items(filing, no_figure, held_back))
         # A record not on a line still raises its own questions (a fuel to choose, a value awaiting review):
         # a fuel it cannot resolve is what keeps it off a line, so it must stay answerable.
-        extra_inputs, extra_awaiting = self._off_line_questions(off_line, inputs, period)
+        asking = [r for r in off_line if not self._nowhere(r)]
+        extra_inputs, extra_awaiting = self._off_line_questions(asking, inputs, period)
         needs_input.extend(n for n in extra_inputs
                            if n["kind"] != "fuel_choice" or not any(m.get("key") == n["key"] for m in needs_input))
         awaiting.extend(extra_awaiting)
         # Accepted values on no line leave their category incomplete: never a clean difference beside them.
-        left_out = self._uncounted_values(off_line, filing, decisions, inputs, period)
+        left_out = self._uncounted_values(asking, filing, decisions, inputs, period)
         in_general = left_out.pop("general_documents")
         for (category, reason), count in left_out.pop("by_category").items():
             names = in_general.get((category, reason))
@@ -1128,6 +1129,14 @@ class EngagementRecalculationService:
                 **({"category": category} if category != "None" else {}),
                 "message": f"{count} accepted {'record' if count == 1 else 'records'} not counted in this category: "
                            f"{_why_not_on_a_line(reason, names)}. {not_on_a_line_hint(reason, count)}"})
+
+        # A bill of a site left out counts nowhere, so nothing is asked about it: not its unit, its values or its records.
+        unasked = {(r.document_id, r.label) for r in placed if self._nowhere(r)}
+        if unasked:
+            awaiting[:] = [a for a in awaiting if (a.get("document_id"), a.get("record")) not in unasked]
+            needs_input[:] = [n for n in needs_input if not any(
+                n.get("document_id") in (None, document_id) and str(n.get("key")).split(":")[0] == label
+                for document_id, label in unasked)]
 
         # Possible duplicates and overlaps (formula library Q-003, Q-004), over every document that exists, placed or
         # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
@@ -1837,7 +1846,8 @@ class EngagementRecalculationService:
         out: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
         for c in self._ledger.contributions:
-            if not c.in_total or not c.outside_period or (c.record.document_id, c.record.label) in seen:
+            if not c.in_total or not c.outside_period or (c.record.document_id, c.record.label) in seen \
+                    or self._nowhere(c.record):
                 continue
             seen.add((c.record.document_id, c.record.label))
             bound = c.period_boundary or {}
@@ -2069,8 +2079,7 @@ class EngagementRecalculationService:
         names = {facility_anchor_id(f): f.get("name") for f in self._facilities}
         for part in contributions:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, part) if filing is not None else None
-            if self._left_out(part.record) and (line is None or cl.spans_facilities(line)
-                                                or line.facility_id in self._left_out_ids):
+            if self._nowhere(part.record):
                 continue
             if line is not None and line.anchor_kind != "facility":
                 return False  # counted on a vehicle group's line, in full, whatever facility the record names
@@ -2121,7 +2130,8 @@ class EngagementRecalculationService:
                 continue
             quantity, unit = amount
             code = str(self._fuel_type(record).value)
-            fuel, flags = self._fuel_choice("stationary", code, unit, inputs, needs_input)
+            fuel, flags = self._fuel_choice("stationary", code, unit, inputs,
+                                            [] if self._nowhere(record) else needs_input)
             if fuel is None:
                 continue
             flags = self._fuel_flags(record, flags)
@@ -2137,6 +2147,10 @@ class EngagementRecalculationService:
                 sorted(flags + ([flag] if flag else [])),
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
                                record.date_missing))
+            if self._aside(record, quantity):
+                contribution.in_total, contribution.aside = False, True
+                self._ledger.contributions.append(contribution)
+                continue
             source = self._source_for(record, "stationary", "stationary_combustion", inputs)
             pending.append((record, fuel, base, source, quantity, unit, flag, flags, contribution))
         on_line: dict[tuple[str, str, str, str], list[Contribution]] = {}
@@ -2279,7 +2293,8 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
                 continue
             quantity, unit = amount
-            fuel, flags = self._fuel_choice("mobile", str(self._fuel_type(record).value), unit, inputs, needs_input)
+            fuel, flags = self._fuel_choice("mobile", str(self._fuel_type(record).value), unit, inputs,
+                                            [] if self._nowhere(record) else needs_input)
             flags = self._fuel_flags(record, flags)
             if fuel is None:
                 continue
@@ -2289,6 +2304,12 @@ class EngagementRecalculationService:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "message": f"{record.label}: {unit} needs a conversion ruling before it can be "
                                                f"used for {fuel}; this record is not in the total."})
+                continue
+            if self._aside(record, quantity):
+                self._ledger.contributions.append(Contribution(
+                    "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
+                    unit, 1.0, start, end, [], in_total=False, aside=True,
+                    **period_facts(start, end, period, record.date_missing)))
                 continue
             source = self._source_for(record, "mobile", "mobile_combustion", inputs)
             entry = totals.setdefault((fuel, base, source), {"quantity": 0.0, "documents": [], "flags": set()})
@@ -2420,7 +2441,8 @@ class EngagementRecalculationService:
             # no CH4 or N2O, as before: never from its record. A fuel Setup's groups still give keeps their figure.
             if id(c) in old and (c.sub[0].lower() in fuels or c.sub[0].lower() not in grouped):
                 c.per_record, c.lacks_data = True, True
-                earlier.setdefault(c.sub[0], []).append(c.record.label)
+                if not self._nowhere(c.record):
+                    earlier.setdefault(c.sub[0], []).append(c.record.label)
         needs_input.extend(vehicle_data.old_line_item(fuel, labels) for fuel, labels in earlier.items())
         missing: dict[str, list[tuple[str, str]]] = {}
         changed: dict[str, list[str]] = {}
@@ -2428,10 +2450,13 @@ class EngagementRecalculationService:
             if c.sub[0].lower() not in fuels or id(c) in old:
                 continue
             c.per_record = True
+            if c.aside:
+                continue
             given = self._vehicles_of(c)
             if given is None:  # a total the reviewer changed: what its records say of it no longer adds up to it
                 c.lacks_data = True
-                changed.setdefault(c.sub[0], []).append(c.record.label)
+                if not self._nowhere(c.record):
+                    changed.setdefault(c.sub[0], []).append(c.record.label)
                 continue
             for label, its_group, lacks, flags in given:
                 c.flags = sorted({*c.flags, *flags})
@@ -2439,7 +2464,8 @@ class EngagementRecalculationService:
                     c.vehicles = (*c.vehicles, its_group)
                 if lacks is not None:
                     c.lacks_data = True
-                    missing.setdefault(c.sub[0], []).append((label, lacks))
+                    if not self._nowhere(c.record):
+                        missing.setdefault(c.sub[0], []).append((label, lacks))
         for (_fuel, _base, _source), entry in totals.items():
             entry["flags"].update(f for c in entry.get("ledger", []) if c.per_record
                                   for f in c.flags if f.startswith("model_year_"))
@@ -2610,6 +2636,14 @@ class EngagementRecalculationService:
             setup = self._setup_facility(record)
             key = self._label_of(setup) if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
+            if self._aside(record, quantity):
+                self._ledger.contributions.append(Contribution(
+                    "electricity", record, (key,), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
+                    unit, 1.0, record.dated("service_period_start"), record.dated("service_period_end"), [],
+                    in_total=False, aside=True, **period_facts(
+                        record.dated("service_period_start"), record.dated("service_period_end"), period,
+                        record.date_missing)))
+                continue
             picked = self._source_for(record, "electricity", "purchased_electricity", inputs)
             entry = facilities.setdefault(key, {"mwh": 0.0, "documents": [], "address": record.best("service_address"),
                                                 "sources": set(),
@@ -2672,7 +2706,8 @@ class EngagementRecalculationService:
                     # its share is 0 whatever its region: its bills stay on their line, in no figure, and nothing waits
                     self._ledger.contributions.extend(_set_aside(entry))
                     self._ledger.boundary_only.add(key)
-                    self._ledger.boundary_mwh += entry["mwh"]
+                    if not all(self._nowhere(c.record) for c in entry.get("ledger", [])):
+                        self._ledger.boundary_mwh += entry["mwh"]
                     continue
                 self._hold_shared_lines(entry.get("ledger", []), key, message)
                 needs_input.append({
@@ -2707,7 +2742,8 @@ class EngagementRecalculationService:
                     scope2_source.residual_sources(inputs.ef_choice["s2"]["accepted_source_ids"]))
             out.append(calc.FacilityElectricity(key, calc.Measure(entry["mwh"], "MWh",
                                                                   _reviewed_count(len(entry["documents"]), "bill")),
-                                                region, factors, residual))
+                                                region, factors, residual,
+                                                all(self._nowhere(c.record) for c in entry.get("ledger", []))))
         return out
 
     def _counts_nothing(self, contribs: list[Contribution], inputs: RecalculationInputs) -> bool:
@@ -2719,8 +2755,7 @@ class EngagementRecalculationService:
         for c in contribs:
             line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
             setup = self._setup_facility(c.record)
-            if self._left_out(c.record) and (line is None or cl.spans_facilities(line)
-                                             or line.facility_id in self._left_out_ids):
+            if self._nowhere(c.record):
                 continue
             if line is None or not cl.spans_facilities(line) or setup is None:
                 return False
@@ -3300,6 +3335,29 @@ class EngagementRecalculationService:
         """Whether the bill is at a site the accepted facility list left out."""
 
         return bool(self._left_out_ids) and bool((self._setup_facility(record) or {}).get(EXCLUDED_SITE))
+
+    def _filed_on(self, record: ReviewedRecord) -> cl.CalculationLine | None:
+        filing = getattr(self, "_filing", None)
+        return filing.known.get(self._line_of(record) or "") if filing is not None else None
+
+    def _nowhere(self, record: ReviewedRecord) -> bool:
+        """A bill of a site left out that counts nowhere: every one but a bill a reviewer put on the line of a facility
+        in the list. It asks nothing and takes no certificates."""
+
+        if not self._left_out(record):
+            return False
+        line = self._filed_on(record)
+        return line is None or line.anchor_kind != "facility" or line.facility_id in self._left_out_ids
+
+    def _aside(self, record: ReviewedRecord, quantity: float) -> bool:
+        """A bill that counts nowhere and is kept out of every sum: a credit, which would net the other sites' bills down,
+        or one on a Setup vehicle group's line, which counts at no share."""
+
+        if not self._nowhere(record):
+            return False
+        line = self._filed_on(record)
+        return quantity < 0 or (line is not None and line.anchor_kind == "vehicle_group"
+                                and not cl.spans_facilities(line))
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""

@@ -5,9 +5,11 @@
 No migration, no new route, field on screen or wording. **A figure can drop, but only after a new Accept of the facility list.**
 
 - The facility list's Accept keeps the sites left out in `settings.facilityList.excluded` (action-owned). A bill matched to one counts as a facility at 0% does: the line is kept, `consolidated_share_source.kind` is `excluded_site`, and it counts in no total. See `methodology-review.md`.
+- A site keeps the `facilityId` it had in the list (`facility_list.excluded[].facilityId` in settings), so bills placed on it by hand and decisions on its lines stay with it.
+- A left-out bill's Step 1 row has `outside_boundary: true`. It takes no certificates, never lowers the company's side (`company_share_pct` on a line where that differs from `consolidated_share_pct`), raises no open item, and Ask Sustentra adds it to no activity total. A credit there, or a bill of one on a Setup vehicle group's line, is a row in no sum (`counted_in_base: null`).
 - A list accepted before this, whose company list leaves a site out, reads `facility_shares.state: "pending"` while `facility_list.state` stays `accepted`, so the page shows Accept again. Until someone accepts, no figure moves. The Dashboard shows the box as not accepted.
 - `facility_list.excluded` entries gain `address`, `accounts` and `meters`.
-- A title, a reporting-year or base-year line, a note or a tab that holds no facilities no longer stops exclusions being read. A workbook blocked by one offers a changed list to accept.
+- A list title for the reporting year ("FY25 facility list"), a reporting-year, base-year or boundary-approach line no longer stops exclusions being read. Any other sentence or tab still keeps every site in. A workbook blocked by one offers a changed list to accept.
 - The calculation rules version is not raised: nothing changes without an Accept, which already marks sign-offs as changed.
 
 ## 2026-12-29: No GWP time horizon is assumed

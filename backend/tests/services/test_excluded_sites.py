@@ -3,12 +3,14 @@ on their line, marked, and are in no total. The list's Accept keeps the sites (`
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from backend.app.services import consolidation_basis, facility_list, facility_tables, facility_undo
-from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _gas, _own, _service
+from backend.app.services import ask_tools, consolidation_basis, facility_list, facility_tables, facility_undo
+from backend.tests.services.calc_trace.test_calc_trace_decisions import event
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _fill, _gas, _own, _service
 from backend.tests.services.test_facility_tables import grid
 
 OPERATIONAL, FINANCIAL, EQUITY = "Operational Control", "Financial Control", "Equity Share"
@@ -184,20 +186,38 @@ def left_out(sheets: dict[str, list[list[str]]]) -> list[str]:
 
 @pytest.mark.parametrize("line", [
     "FY25 facility list", "Facility list FY25", "Base year 2019", "Baseline year: 2019", "Reporting year: FY25",
-    "Reporting year 2025", "Boundary approach: Operational Control", "All addresses are street addresses.",
+    "Reporting year 2025", "Boundary approach: Operational Control", "Base year 2025", "Facility list (updated 3 March 2025)",
 ])
 def test_a_title_or_note_above_or_below_the_table_leaves_the_statuses_on(line: str) -> None:
     assert left_out({"Sites": [[line], [], *TABLE]}) == ["Reno Depot"]
     assert left_out({"Sites": [*TABLE, [], [line]]}) == ["Reno Depot"]
 
 
-@pytest.mark.parametrize(("tab", "rows"), [
-    ("Cover", [["Quillfern Packaging"], ["FY25 greenhouse gas inventory"], ["Base year 2019"]]),
-    ("Summary", [["Category", "2019", "2025"], ["Scope 1", "10", "12"]]),
-    ("Lists", [["Status"], ["Active"], ["Excluded"]]),
+def test_a_tab_of_fixed_notes_leaves_the_statuses_on() -> None:
+    cover = [["Quillfern Packaging"], ["FY25 facility list"], ["Base year 2019"], ["Boundary approach: Equity Share"]]
+    assert left_out({"Sites": TABLE, "Cover": cover}) == ["Reno Depot"]
+
+
+@pytest.mark.parametrize("line", [
+    "These are counted in full.", "Effective 1 January 2026.", "This takes effect in 2026.", "The statuses are from 2026.",
+    "The sale was cancelled.", "Sale has been reversed.", "Grey rows are still counted.", "All of them are in use.",
+    "The last column is a proposal.", "Decisions are pending.", "To be confirmed.", "Management has not agreed this.",
+    "This is next year's plan.", "Ignore the last column.", "FY24 facility list", "FY26 facility list",
+    "Facility list FY 24", "Reporting year: FY24", "Facility list (updated 3 March 2024)", "Facility list (as of 2026)",
+    "Numbers are in MWh.", "Both are ours.", "The second row is ours.", "The second one is operated by us.",
 ])
-def test_a_tab_with_no_facilities_leaves_the_statuses_on(tab: str, rows: list[list[str]]) -> None:
-    assert left_out({"Sites": TABLE, tab: rows}) == ["Reno Depot"]
+def test_a_sentence_or_another_years_title_keeps_everyone_in(line: str) -> None:
+    for sheets in ({"Sites": [[line], [], *TABLE]}, {"Sites": [*TABLE, [], [line]]}, {"Sites": TABLE, "Notes": [[line]]}):
+        assert left_out(sheets) == [], sheets
+
+
+@pytest.mark.parametrize("rows", [
+    [["Scenario", "2026 plan"]], [["Change log"], ["3 March 2026", "Sale cancelled"]], [["Applies from", "2026"]],
+    [["Green", "Counted"], ["Grey", "Counted half"]], [["Proposed for 2026"]], [["Forecast"]],
+    [["Category", "2019", "2025"], ["Scope 1", "10", "12"]], [["Status"], ["Active"], ["Excluded"]],
+])
+def test_another_tab_that_is_not_a_fixed_note_keeps_everyone_in(rows: list[list[str]]) -> None:
+    assert left_out({"Sites": TABLE, "Notes": rows}) == []
 
 
 @pytest.mark.parametrize("line", ["Reno", "Troy", "Reno Depot is still counted.", "Kent and Reno are still in use."])
@@ -226,3 +246,173 @@ def test_a_bill_left_out_is_still_listed_on_a_calculation_line(sites: list[str])
              for line in [*result["calculation_lines"], *result["calculation_unplaced"]]
              for row in (line.get("step1") or {}).get("rows") or []}
     assert shown == set(store.results)
+
+
+# --- a bill of a site left out counts in nothing else either ---------------------------------------------------------
+BOTH = [KENT_BILL, bill(500, "Reno Depot")]
+F2 = {"facilityId": "F2", "name": "Reno Depot", "address": "9 Port Way, Albany, NY 12207", "gridRegion": "NYUP"}
+
+
+def recalculated(docs: list[tuple[str, dict[str, Any]]], *, decisions: dict[str, Any] | None = None,
+                 line_decisions: list[dict[str, Any]] | None = None, recalculation: dict[str, Any] | None = None,
+                 traces: bool = False, **given: Any) -> dict[str, Any]:
+    store = FakeStore()
+    for i, (kind, record) in enumerate(docs):
+        store.add_document(f"BILL-{i}", kind, [record])
+    held = engagement(excluded=given.pop("excluded", [RENO]), **given)
+    held["settings"]["recalculation"].update(recalculation or {})
+    return _service(store).recalculate(held, _own, decisions, line_decisions=line_decisions, with_traces=traces)
+
+
+def elec(*bills: dict[str, Any], **given: Any) -> dict[str, Any]:
+    return recalculated([("CT-S2-ELEC", b) for b in bills], **given)
+
+
+def gas(quantity: float, site: str, unit: str = "MMBtu") -> tuple[str, dict[str, Any]]:
+    return "CT-S1-FUELQTY", {**_gas(quantity, unit), "facility_name": (site, None)}
+
+
+def fuel(site: str) -> tuple[str, dict[str, Any]]:
+    return "CT-S1-MOBFUEL", {**_fill(100, "2025-05-01"), "facility_name": (site, None)}
+
+
+def scope1(result: dict[str, Any]) -> float:
+    return scope2(result, "scope1")
+
+
+def asks(result: dict[str, Any]) -> list[str]:
+    return sorted(n["kind"] for n in result["needs_input"] if n["kind"] != "reported_total")
+
+
+def the_line(result: dict[str, Any]) -> dict[str, Any]:
+    line, = result["calculation_lines"]
+    return line
+
+
+def test_a_site_left_out_keeps_the_id_it_had() -> None:
+    found = suggestion(TABLE)
+    before = [{"facilityId": "F1", "name": "Kent Cannery", "address": "12 Dock Rd"},
+              {"facilityId": "F2", "name": "Reno Depot", "address": "9 Port Way"}]
+    record = facility_list.with_excluded({"signature": "s"}, found, found["facilities"], before)
+    assert [s["facilityId"] for s in record["excluded"]] == ["F2"]
+    again = facility_list.with_excluded(record, found, found["facilities"], [before[0]])
+    assert [s["facilityId"] for s in again["excluded"]] == ["F2"]
+    held = {"facilities": [before[0]], "facilityList": record}
+    assert [s["facilityId"] for s in facility_list.excluded_sites(held)] == ["F2"]
+    older = {"facilities": [before[0]], "facilityList": {"excluded": [RENO]}}
+    assert [s["facilityId"] for s in facility_list.excluded_sites(older)] == ["facility-reno-depot"]
+
+
+def test_a_bill_a_reviewer_placed_on_the_site_by_hand_is_left_out_with_it() -> None:
+    alone = scope2(elec(KENT_BILL))
+    placed = {"BILL-1": {"facilityId": "F2"}}
+    before = elec(KENT_BILL, bill(500), excluded=[], facilities=[KENT, F2], decisions=placed)
+    after = elec(KENT_BILL, bill(500), excluded=[{**RENO, "facilityId": "F2"}], decisions=placed)
+    assert scope2(before) == pytest.approx(2 * alone) and scope2(after) == pytest.approx(alone)
+
+
+def test_a_line_of_the_site_keeps_its_key_and_what_was_decided_on_it() -> None:
+    def steam(**given: Any) -> dict[str, Any]:
+        record = {"energy_type": ("steam", None), "activity_quantity": (100, "MMBtu"), "activity_unit": ("MMBtu", None),
+                  "facility_name": ("Reno Depot", None), "service_period_start": ("2025-01-01", None),
+                  "service_period_end": ("2025-12-31", None)}
+        return recalculated([("CT-S2-THERMAL", record)], **given)
+
+    before = the_line(steam(excluded=[], facilities=[KENT, F2]))
+    stream = "input|energy/BILL-0/BILL-0:1:activity_quantity|recomputed"
+    decided = [event(before["key"], stream, "edited", 90, "MMBtu")]
+    assert "reviewer_decisions_applied" in the_line(steam(excluded=[], facilities=[KENT, F2], line_decisions=decided))["flags"]
+    after = steam(excluded=[{**RENO, "facilityId": "F2"}], line_decisions=decided)
+    assert the_line(after)["key"] == before["key"]
+    assert not [n for n in after["needs_input"] if "orphan" in n["kind"]]
+    assert "reviewer_decisions_applied" in the_line(after)["flags"] and scope2(after) == 0.0
+
+
+def test_certificates_are_not_spread_over_a_site_left_out() -> None:
+    certified = {"certificates": [{"label": "REC", "mwh": 400}]}
+    alone = scope2(elec(KENT_BILL, recalculation=certified), "scope2_market")
+    assert alone == pytest.approx(scope2(elec(KENT_BILL)) / 5)
+    result = elec(*BOTH, recalculation=certified, traces=True)
+    assert scope2(result, "scope2_market") == pytest.approx(alone)
+    assert scope2(result) == pytest.approx(scope2(elec(KENT_BILL)))
+    assert "certificates_vs_boundary" not in asks(result)
+
+
+@pytest.mark.parametrize("credit", [-500, -600])
+def test_a_credit_of_a_site_left_out_does_not_wipe_the_kept_sites_figure(credit: float) -> None:
+    result = elec(KENT_BILL, bill(credit, "Reno Depot"))
+    assert scope2(result) == pytest.approx(scope2(elec(KENT_BILL))) and not asks(result)
+    assert len(the_line(result)["step1"]["rows"]) == 2 and the_line(result)["step1"]["total"]["quantity"] == 500
+
+
+def test_a_gas_credit_of_a_site_left_out_does_not_wipe_the_kept_sites_figure() -> None:
+    alone = scope1(recalculated([gas(1000, "Kent Cannery")]))
+    result = recalculated([gas(1000, "Kent Cannery"), gas(-1200, "Reno Depot")])
+    assert alone > 0 and scope1(result) == pytest.approx(alone) and not asks(result)
+    assert len(the_line(result)["step1"]["rows"]) == 2
+
+
+@pytest.mark.parametrize("docs", [
+    [("CT-S2-ELEC", KENT_BILL), ("CT-S2-ELEC", bill(500, "Reno Depot"))],
+    [gas(500, "Kent Cannery"), gas(500, "Reno Depot")],
+])
+def test_the_companys_activity_is_not_lowered_by_bills_left_out(docs: list[tuple[str, dict[str, Any]]]) -> None:
+    alone = recalculated(docs[:1])
+    key, unit = the_line(alone)["key"], the_line(alone)["step1"]["total"]["unit"]
+    stated = {"reported_activity": {key: {"quantity": 500, "unit": unit}}}
+    result = recalculated(docs, recalculation=stated, traces=True)
+    figures = the_line(result)["results"]
+    assert figures["company_total_co2e_t"] == pytest.approx(figures["total_co2e_t"])
+    assert figures["difference_to_company_t"] == pytest.approx(0.0)
+    assert "company_activity" not in asks(result)
+
+
+@pytest.mark.parametrize("on_road", [True, False])
+def test_a_vehicle_group_counts_no_fuel_of_a_site_left_out(on_road: bool) -> None:
+    group = {"fuel": "Diesel Fuel", "factor_fuel_type": "Diesel", "on_road": on_road, "label": "Fleet",
+             **({"vehicle_type": "Medium- and Heavy-Duty Vehicles", "model_year": 2018, "distance": 10000,
+                 "distance_unit": "mi"} if on_road else {"vehicle_type": "Industrial/Commercial Equipment"})}
+    fleet = {"vehicle_groups": [group]}
+    alone = scope1(recalculated([fuel("Kent Cannery")], recalculation=fleet))
+    result = recalculated([fuel("Kent Cannery"), fuel("Reno Depot")], recalculation=fleet)
+    assert alone > 0 and scope1(result) == pytest.approx(alone)
+
+
+def test_the_left_out_bills_own_row_is_marked() -> None:
+    rows = the_line(elec(*BOTH))["step1"]["rows"]
+    assert {r["file_name"]: r.get("outside_boundary", False) for r in rows} == {
+        "BILL-0.pdf": False, "BILL-1.pdf": True}
+    kept = elec(KENT_BILL, bill(500, "Reno Depot"), decisions={"BILL-1": {"facilityId": "F1"}})
+    assert not [r for ln in kept["calculation_lines"] for r in ln["step1"]["rows"] if r.get("outside_boundary")]
+
+
+def test_ask_sustentra_counts_no_left_out_bill_in_a_lines_activity() -> None:
+    assert ask_tools._counted_step1(the_line(elec(*BOTH)))["quantity"] == pytest.approx(500)
+
+
+@pytest.mark.parametrize(("unit", "decision"), [("widgets", "accepted"), ("MMBtu", None)])
+def test_a_bill_left_out_with_a_bad_unit_or_an_unaccepted_value_asks_nothing(unit: str, decision: str | None) -> None:
+    store = FakeStore()
+    store.add_document("BILL-0", "CT-S1-FUELQTY", [gas(1000, "Kent Cannery")[1]])
+    store.add_document("BILL-1", "CT-S1-FUELQTY", [gas(300, "Reno Depot", unit)[1]], decision=decision)
+    result = _service(store).recalculate(engagement(excluded=[RENO]), _own)
+    assert not asks(result) and not result["awaiting_review"]
+
+
+def test_a_listed_site_is_never_left_out() -> None:
+    """A record of the Accept that still names a site now in the list leaves nothing of it out."""
+
+    listed = {**F2, "facilityId": "F2"}
+    result = elec(KENT_BILL, bill(500, "Reno Depot"), facilities=[KENT, listed])
+    assert scope2(result) == pytest.approx(2 * scope2(elec(KENT_BILL)))
+    assert facility_list.excluded_sites({"facilities": [KENT, listed], "facilityList": {"excluded": [RENO]}}) == []
+
+
+@pytest.mark.parametrize(("row", "standing"), [({"outside_boundary": True}, "not_counted"), ({}, "counted")])
+def test_ask_sustentra_says_a_left_out_bill_is_not_counted(row: dict[str, Any], standing: str) -> None:
+    doc = SimpleNamespace(document_id="D", canonical_type_id="CT-S2-ELEC",
+                          slots=[SimpleNamespace(target="s2:line", records=[0])])
+    quantity = SimpleNamespace(candidate_id="c", status="accepted", value=500)
+    record = SimpleNamespace(label="D.pdf", fields={"activity_quantity": quantity})
+    totals = ask_tools._Totals(set(), set(), {}, {"D": {"c": row}})
+    assert ask_tools._record_standing(doc, 0, record, False, totals) == standing

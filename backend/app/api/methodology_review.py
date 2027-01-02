@@ -750,7 +750,8 @@ def _take_over(settings: dict[str, Any], suggestion: dict[str, Any], signature: 
         out["recalculation"] = facility_choices.keep_with_sites(out["recalculation"], settings.get("facilities") or [], facilities)
     out[facility_list.ACCEPTED_KEY] = facility_list.with_excluded(
         {"signature": suggestion["signature"], "by": str(user.id), "at": stamp(_now()),
-         "documents": suggestion["documents"], "removed": removed}, suggestion, facilities)
+         "documents": suggestion["documents"], "removed": removed}, suggestion, facilities,
+        [*(settings.get("facilities") or []), *((facility_list.accepted_of(settings) or {}).get("excluded") or [])])
     return out
 
 

@@ -39,7 +39,7 @@ from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services.calc_trace import _thermal_ef as ef
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source, row_facts
-from backend.app.services.calc_trace._share import share_input
+from backend.app.services.calc_trace._share import company_share, share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -757,15 +757,15 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
     share = float(line.get("consolidated_share_pct", 100.0))
     inputs["share"] = share_input(line)  # BE-11b
 
-    def total_terms(value: float | None) -> list[Term]:
+    def total_terms(value: float | None, pct: float = share) -> list[Term]:
         return [Term(None, Operand("sum", value, "t CO2e", step_ref="results.sum")),
-                Term("×", Operand("share", share / 100.0, None, input_id="share"))]
+                Term("×", Operand("share", pct / 100.0, None, input_id="share" if pct == share else None))]
 
     total_op = _open(total_terms(None), "total", "t CO2e") if open_sum else ops.make_operation(
         total_terms(_num(summed)), "total", "t CO2e")
     if check_line and not open_sum:
         ops.verify(total_op, float(line["results"]["total_co2e_t"]))
-    their_total = ops.make_operation(total_terms(_num(their_summed)), "total", "t CO2e") \
+    their_total = ops.make_operation(total_terms(_num(their_summed), company_share(line)), "total", "t CO2e") \
         if their_summed is not None else None
     if their_total is not None and not open_sum:
         _annotate(total_op, their_total)

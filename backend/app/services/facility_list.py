@@ -525,11 +525,23 @@ def _not_listed(sites: Iterable[Mapping[str, Any]], facilities: Iterable[Mapping
 
 
 def with_excluded(accepted: Mapping[str, Any], suggestion: Mapping[str, Any],
-                  facilities: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """The Accept's record with the sites the accepted list leaves out, which the recalculation counts nowhere."""
+                  facilities: Iterable[Mapping[str, Any]],
+                  before: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """The Accept's record with the sites the accepted list leaves out, which the recalculation counts nowhere.
 
-    kept = [{k: s[k] for k in ("name", "address", "accounts", "meters", "source")}
-            for s in _not_listed(suggestion.get("excluded") or [], facilities)]
+    ``before``: the facility list as it was. A site that was in it keeps its id, so a bill a reviewer placed on it, and
+    what was decided on its lines, stay with it."""
+
+    listed = list(facilities)
+    sites = {list_key(s["name"], s["address"]): s
+             for s in _not_listed(suggestion.get("excluded") or [], listed)}
+    held = [f for f in before if isinstance(f, Mapping) and f.get("name")]
+    ids_held = {facility_anchor_id(dict(f)) for f in held}
+    held += [s for s in accepted.get("excluded") or [] if s.get("facilityId") and s["facilityId"] not in ids_held]
+    matched, _ = _match(sites, held)
+    kept = [{**{k: s[k] for k in ("name", "address", "accounts", "meters", "source")},
+             **({"facilityId": facility_anchor_id(dict(matched[key]))} if key in matched else {})}
+            for key, s in sites.items()]
     return {**{k: v for k, v in accepted.items() if k != "excluded"}, **({"excluded": kept} if kept else {})}
 
 
@@ -546,13 +558,23 @@ def left_out_differs(suggestion: Mapping[str, Any], settings: Mapping[str, Any] 
 
 
 def excluded_sites(settings: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """The sites the accepted list left out, shaped as facilities so a bill is matched to one as it is to a listed one."""
+    """The sites the accepted list left out, shaped as facilities so a bill is matched to one as it is to a listed one.
+
+    Each under the id it had in the list, or the one the list would have made from its name; never one a facility of the
+    list has."""
 
     listed = [f for f in (settings or {}).get("facilities") or [] if isinstance(f, Mapping) and f.get("name")]
-    return [{"facilityId": f"excluded-site-{_hash(list_key(s['name'], s['address']))}", "name": s["name"],
-             "address": s["address"], ids.KINDS[ids.ACCOUNT][0]: list(s["accounts"]),
-             ids.KINDS[ids.METER][0]: list(s["meters"]), EXCLUDED_SITE: True}
-            for s in _not_listed((accepted_of(settings) or {}).get("excluded") or [], listed)]
+    taken = {facility_anchor_id(dict(f)) for f in listed}
+    out = []
+    for s in _not_listed((accepted_of(settings) or {}).get("excluded") or [], listed):
+        facility_id = s.get("facilityId") or f"facility-{_slug(key_of(s['name']))}"
+        if facility_id in taken:
+            facility_id = f"excluded-site-{_hash(list_key(s['name'], s['address']))}"
+        taken.add(facility_id)
+        out.append({"facilityId": facility_id, "name": s["name"], "address": s["address"],
+                    ids.KINDS[ids.ACCOUNT][0]: list(s["accounts"]), ids.KINDS[ids.METER][0]: list(s["meters"]),
+                    EXCLUDED_SITE: True})
+    return out
 
 
 # --- saves -----------------------------------------------------------------------------------------------------------

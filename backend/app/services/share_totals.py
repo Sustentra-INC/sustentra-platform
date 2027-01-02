@@ -384,7 +384,8 @@ def certificate_items(certificates: list[Any], built: Built) -> list[dict[str, A
     if not certificates:
         return []
     below = [line for line in [*built.lines, *built.unplaced]
-             if share_of(line) != 100.0 and line.get("counts_toward") == "purchased_energy"]  # electricity facilities
+             if share_of(line) != 100.0 and line.get("counts_toward") == "purchased_energy"  # electricity facilities
+             and id(line) not in built.below_for_left_out]  # sites left out take no certificates
     if not below:
         return []
     names = sorted({str(line.get("label")) for line in below if line.get("label")})

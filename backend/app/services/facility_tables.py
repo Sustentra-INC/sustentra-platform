@@ -272,8 +272,10 @@ def _known_title(text: str, inventory: Inventory | None) -> bool:
     """Whether a title or sheet name says nothing but that these are the company's facilities for the reporting year.
     ``inventory`` None: whose it is is not known (recognition), so it only must not be about something else."""
 
-    text = re.sub(rf"(?i)\(\s*(?:updated|as of)\s+{_DAY}\s*\)", "", text)
-    label = re.sub(r"\bgreenhouse gas\b", "ghg", _label(text))
+    # "(updated 3 March 2025)" says nothing more, when its year is the reporting year
+    text = re.sub(rf"(?i)\(\s*(?:updated|as of)\s+{_DAY}\s*\)", lambda found: "" if inventory is None
+                  or set(_YEAR.findall(found.group())) <= set(inventory.years) else found.group(), text)
+    label = _label(text)
     if _SHEET_NUMBER.match(label):
         return True
     if "=" in text or (_ABOUT_STATUS.search(label) and not _PLACE_WORD.search(label)):
@@ -317,35 +319,16 @@ def _is_note(text: str, inventory: Inventory | None) -> bool:
         _PERIOD_NOTE.match(said) or _DATED_NOTE.match(said) or _PLAIN_ASIDE.match(said) or _signed_by(text))
 
 
-def _says_nothing_of_sites(text: str, words: Collection[str]) -> bool:
-    """Whether a line has no word about statuses, limits, drafts or places, and none of ``words`` (the tables' own)."""
+def _note_line(text: str, inventory: Inventory | None) -> bool:
+    """A line beside a table that is no facility: a note, or the title of a list of the company's facilities for the
+    reporting year. No other sentence is read as harmless."""
 
-    said = key_of(text)
-    return not any(p.search(said) for p in (_SAYS_STATUS, _ABOUT_STATUS, _NOT_FINAL, _LIMITS, _DOUBTS, _ABOUT_SITES)) \
-        and not set(words) & set(re.findall(r"[a-z]{3,}", said))
-
-
-def _table_words(grid: Grid, inventory: Inventory | None) -> set[str]:
-    """The words of the rows of the sheets with tables, which name the sites."""
-
-    words = {word for sheet in grid.sheets if not _is_text_sheet(grid, sheet) for number in grid.rows(sheet)
-             if len(row := grid.row(sheet, number)) > 1 for c in row for word in re.findall(r"[a-z]{3,}", key_of(c.text))}
-    return words - {"the", "and", "all", "are", "for", "from", "with", "data"} - set(
-        re.findall(r"[a-z]{3,}", key_of(inventory.company if inventory else "")))
-
-
-def _note_line(text: str, inventory: Inventory | None, words: Collection[str]) -> bool:
-    """A line beside a table that is no facility: a note, the title of a list, or a sentence that says nothing of the
-    sites."""
-
-    if _of_another_year(text, inventory):
+    if _signed_by(text):  # a signature alone may be a site's name ("Prepared by Kent")
         return False
-    said = key_of(text)
-    if _is_note(text, inventory) and not _signed_by(text):  # a signature alone may be a site's name ("Prepared by Kent")
+    if _is_note(text, inventory):
         return True
-    if _known_title(text, inventory) and re.search(r"\b(?:list|register|inventory)\b", said):
-        return True
-    return said.endswith(".") and bool(_SENTENCE.search(said)) and _says_nothing_of_sites(text, words)
+    return inventory is not None and _known_title(text, inventory) \
+        and bool(re.search(r"\b(?:list|register|inventory)\b", key_of(text)))
 
 
 def _known_file(file_name: str, inventory: Inventory | None) -> bool:
@@ -372,7 +355,6 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
     at = 0  # its row
     last = 0
     explains = _explanation_rows(grid, sheet, inventory)
-    words = _table_words(grid, inventory)
     for number in grid.rows(sheet):
         if number in explains:
             continue
@@ -387,9 +369,7 @@ def _understood(grid: Grid, sheet: str, file_name: str, inventory: Inventory | N
         elif len(row) == 1 and not (table and len(table.columns) == 1 and not _is_heading(row[0].text)):
             text = key_of(row[0].text)
             table = None
-            if _is_note(row[0].text, inventory) or (
-                    not _is_heading(row[0].text) and _note_line(row[0].text, inventory, words) and not _known_title(
-                        row[0].text, inventory)):
+            if _is_note(row[0].text, inventory):
                 continue
             if _of_another_year(row[0].text, inventory):
                 return None
@@ -642,26 +622,10 @@ def _site_words(grid: Grid, file_name: str, inventory: Inventory) -> set[str]:
             for row in table.rows for c in table.of(row, "name") for word in re.findall(r"[a-z]{3,}", key_of(c.text))}
 
 
-def _other_tab_line(grid: Grid, sheet: str, number: int, inventory: Inventory, words: Collection[str]) -> bool:
-    """A line of a tab that holds no facilities and says nothing of the sites: a cover, a summary, a drop-down's values."""
-
-    row = grid.row(sheet, number)
-    said = " ".join(c.text for c in row)
-    if _of_another_year(said, inventory):
-        return False
-    if _is_note(said, inventory) or (len(row) == 1 and (_is_status(said) or key_of(said) == "status"
-                                                        or _OPERATING.match(key_of(said)))):
-        return True
-    if any(_PLAIN_NUMBER.match(c.text) for c in row):  # a table of figures names scopes
-        said = re.sub(r"(?i)\bscope [123]\b", " ", said)
-    return _says_nothing_of_sites(said, words)
-
-
 def _limited(grid: Grid, inventory: Inventory, ghg_workbook: bool = False, file_name: str = "") -> bool:
     """Whether another sheet or a line anywhere says what the statuses mean or what the file is limited to."""
 
     sites = _site_words(grid, file_name, inventory) if ghg_workbook else set()
-    words = _table_words(grid, inventory)
 
     def limits(line: str) -> bool:
         said = key_of(line)
@@ -680,8 +644,8 @@ def _limited(grid: Grid, inventory: Inventory, ghg_workbook: bool = False, file_
         if ghg_workbook and _calculation_sheet(grid, sheet):
             if _calculation_doubts(grid, sheet, inventory):
                 return True
-        elif not all(_plain_line(line, inventory) or _other_tab_line(grid, sheet, n, inventory, words)
-                     for n, line in zip(grid.rows(sheet), lines)):
+        elif not all(_plain_line(line, inventory) or (_is_note(line, inventory) and not _signed_by(line))
+                     for line in lines):
             return True
     return False
 
@@ -795,12 +759,11 @@ def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: In
     sheets = {sheet: {number: grid.row(sheet, number) for number in grid.rows(sheet)} for sheet in grid.sheets}
     reads = {sheet: _read_sheet(rows, sheet, source, left_out, headings, inventory, is_list) for sheet, rows in sheets.items()}
     names = {f" {_label(f['name'])} " for read in reads.values() for group in read.values() if not isinstance(group, str) for f in group}
-    words = _table_words(grid, inventory)
     for sheet, rows in sheets.items():
         read = reads[sheet]
         if read:  # a sheet with a table: a note beside it is no facility row
             read.update({number: HEADER for number, row in rows.items() if number not in read and len(row) == 1
-                         and _note_line(row[0].text, inventory, words)})
+                         and _note_line(row[0].text, inventory)})
         for number in list(rows)[1:]:  # "Prepared by Kent" on a list with a Kent Cannery may name the site
             by = f" {_signed_by(rows[number][0].text)} " if len(rows[number]) == 1 and read.get(number) == HEADER else " "
             if by.strip() and any(by in name or name in by for name in names):
@@ -813,7 +776,7 @@ def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: In
                 out[(sheet, number)] = read.get(number) or [unread_row(", ".join(c.text for c in row), source)]
         # A title that says something we do not know can limit what the statuses are about: then they leave nobody out.
         unclear = unclear or any(group == HEADER and n not in explains and len(rows[n]) == 1 and not _strict_columns(rows[n])
-                                 and not _note_line(rows[n][0].text, inventory, words)
+                                 and not _is_note(rows[n][0].text, inventory)
                                  and not _plain_line(rows[n][0].text, inventory) for n, group in read.items())
     for sheet, number in doubts:
         flag = unread_row(", ".join(c.text for c in sheets[sheet][number]), source)
