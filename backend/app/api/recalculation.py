@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from contextlib import nullcontext
 from functools import partial
 from datetime import UTC, datetime
 
@@ -98,7 +99,8 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
     built from has changed (``services/evidence_cache.py``: a digest of the engagement, every workpaper item, which
     includes the document and line decisions and the Methodology choice, and the documents, results and decisions),
     and the line decisions in use are part of the key. A run with a ``proposal`` or traces is never kept or served
-    from the cache. The result is shared: treat it as read-only."""
+    from the cache. The result is shared: treat it as read-only. Two requests for the same run at once take turns,
+    and the second is served the first's only if its own stamp, taken before it waited, still matches."""
 
     service = _service()
     keep = proposal is None and not with_traces
@@ -111,29 +113,34 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
         found = evidence_cache.RECALCULATION.get(key, stamp)
         if found is not None:
             return found
-    from backend.app.api import evidence_tree  # imports this module's neighbours, so not at the top
+    async with evidence_cache.RECALCULATION.turn(key) if key is not None else nullcontext():
+        if key is not None:  # worked out while this request waited, from exactly what its stamp read
+            found = evidence_cache.RECALCULATION.get(key, stamp)
+            if found is not None:
+                return found
+        from backend.app.api import evidence_tree  # imports this module's neighbours, so not at the top
 
-    decisions = await evidence_tree.document_decisions(db, engagement)  # parts of a set-aside file are set aside too
-    resolutions = {  # the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)
-        str(item["item_key"]): item["payload"]
-        for item in await workpaper_item_service.list_items(db, engagement["id"], "quality_resolution")
-    }
-    engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
-    engagement = await consolidation_basis.attach_basis(db, engagement)  # and its consolidation approach (BE-11b)
-    # the company column's confirmed workbook values: each line's company figures before those typed in Setup
-    aside = documents_api.set_aside_states(decisions)
-    from_workbook = company_column.counted(await calc_line_review.current(db, engagement["id"], company=True), aside)
-    events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
-    assert not isinstance(events, str)
-    # and the method it shows per line: always against the reviewer's stored decisions, whatever this run is made with
-    engagement = {**engagement, company_side.ATTACHED: from_workbook, company_method.ATTACHED: await company_method.methods_of(
-        db, engagement["id"], from_workbook, events if line_decisions == LOAD else None, aside)}
-    result = await run_in_threadpool(partial(
-        service.recalculate, engagement, lambda record: can_see(record, user), decisions, with_traces=with_traces,
-        line_decisions=events, proposal=proposal, quality_resolutions=resolutions))
-    # Kept only when nothing changed while it was calculated: the stamp taken again must be the one taken before.
-    if key is not None and stamp is not None and await service.cache_stamp(db, engagement, fresh=True) == stamp:
-        evidence_cache.RECALCULATION.put(key, stamp, result, evidence_cache.size_of_response(result))
+        decisions = await evidence_tree.document_decisions(db, engagement)  # parts of a set-aside file are set aside too
+        resolutions = {  # the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)
+            str(item["item_key"]): item["payload"]
+            for item in await workpaper_item_service.list_items(db, engagement["id"], "quality_resolution")
+        }
+        engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
+        engagement = await consolidation_basis.attach_basis(db, engagement)  # and its consolidation approach (BE-11b)
+        # the company column's confirmed workbook values: each line's company figures before those typed in Setup
+        aside = documents_api.set_aside_states(decisions)
+        from_workbook = company_column.counted(await calc_line_review.current(db, engagement["id"], company=True), aside)
+        events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
+        assert not isinstance(events, str)
+        # and the method it shows per line: always against the reviewer's stored decisions, whatever this run is made with
+        engagement = {**engagement, company_side.ATTACHED: from_workbook, company_method.ATTACHED: await company_method.methods_of(
+            db, engagement["id"], from_workbook, events if line_decisions == LOAD else None, aside)}
+        result = await run_in_threadpool(partial(
+            service.recalculate, engagement, lambda record: can_see(record, user), decisions, with_traces=with_traces,
+            line_decisions=events, proposal=proposal, quality_resolutions=resolutions))
+        # Kept only when nothing changed while it was calculated: the stamp taken again must be the one taken before.
+        if key is not None and stamp is not None and await service.cache_stamp(db, engagement, fresh=True) == stamp:
+            evidence_cache.RECALCULATION.put(key, stamp, result, evidence_cache.size_of_response(result))
     if keep and line_decisions == LOAD:  # worked out afresh, so something changed: the workbook may be due a read
         from backend.app.api import company_column_auto
 
@@ -283,6 +290,7 @@ async def export_workpaper(
     """
 
     engagement = await _visible(db, engagement_id, user)
+    as_read = engagement  # before the GWP choice is attached: what the other reads of this engagement are kept under
     stopped = await partly_read_api.refused(db, engagement, user)  # C-1: no workpaper while a document is partly read
     if stopped is not None:
         return stopped
@@ -314,7 +322,7 @@ async def export_workpaper(
     request_id = getattr(request.state, "request_id", None)
     monthly = await _monthly_for_export(db, engagement, user, recalculation)
     notes = await _notes_for_export(db, engagement)
-    signoffs = await _signoffs_for_export(db, engagement, user)
+    signoffs = await _signoffs_for_export(db, as_read, user)  # shares the run above while nothing has changed
     try:
         kept = await workpaper_copy_service.keep_for_download(
             copy_store(db),

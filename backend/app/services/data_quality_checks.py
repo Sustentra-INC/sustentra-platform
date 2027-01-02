@@ -614,6 +614,9 @@ def _twice(a: EvidenceRecord, b: EvidenceRecord, counted: str) -> str:
             else "may be counted twice once both are counted")
 
 
+_SPREADSHEETS = (".xlsx", ".xlsm", ".xls", ".csv")
+
+
 def _different_meters(a: EvidenceRecord, b: EvidenceRecord) -> bool:
     """Both ids were read from a meter column and name different meters (compared like account numbers: ``PR-A1173``
     and ``PRA1173`` are one meter): separate usage on one bill, never a repeat. An invoice, ticket or tank id, or a
@@ -637,6 +640,10 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     continue  # already reported as a duplicate
                 if a.document_id == b.document_id and _duplicate_key(a) == _duplicate_key(b) and _repeat_in_file(a, b):
                     continue  # the same statement twice in one file: reported as a duplicate
+                if (a.document_id == b.document_id and a.file_name.lower().endswith(_SPREADSHEETS)
+                        and _duplicate_key(a) != _duplicate_key(b)):
+                    continue  # a workbook's own rows (a row per boiler, fuel or tab) are not one bill counted twice; a
+                    # row that repeats another in every figure is asked about
                 if a.document_id == b.document_id and _different_meters(a, b):
                     continue  # two meters on one bill: separate usage, not the same days counted twice
                 start = max(span_a[0], span_b[0]).isoformat()

@@ -114,14 +114,13 @@ export function SignOffControl({
     followSignoffRefusal(ctx, error);
     setProblem(signoffMessage(error));
   };
-  const run = async (steps: ("sign" | "cancel")[], focus: string) => {
+  const run = async (action: "sign" | "cancel", focus: string) => {
     setBusy(true);
     setProblem(null);
     setConfirming(null);
     try {
-      // Sign again is a cancel, then a sign: each answer is shown as it comes, so a sign that fails after the cancel
-      // leaves the pill unsigned (never a signed one the server doesn't have).
-      for (const step of steps) ctx.onState(await ctx.post(target, step));
+      // Sign again is one "sign": the server replaces a stale signature in one step, or keeps it.
+      ctx.onState(await ctx.post(target, action));
       focusNext.current = focus;
     } catch (error) {
       refused(error);
@@ -157,7 +156,7 @@ export function SignOffControl({
         title="Sign off as reviewer"
         aria-label={`Review ${name}: sign off as reviewer`}
         disabled={busy || !canSign || Boolean(mine && !mine.stale)}
-        onClick={() => void run(mine && !paired ? ["cancel", "sign"] : ["sign"], ".s1-state")}
+        onClick={() => void run("sign", ".s1-state")}
       >
         <IconCheck size={16} aria-hidden />
         Review
@@ -213,7 +212,7 @@ export function SignOffControl({
               type="button"
               className={`s1-button${compact ? " s1-button--compact" : ""}`}
               disabled={busy}
-              onClick={() => void (asking === "cancel" ? run(["cancel"], ".s1-signoff__review") : run(["cancel", "sign"], ".s1-state"))}
+              onClick={() => void (asking === "cancel" ? run("cancel", ".s1-signoff__review") : run("sign", ".s1-state"))}
             >
               {asking === "cancel" ? undo : "Sign again"}
             </button>
@@ -237,7 +236,7 @@ export function SignOffControl({
                 className={`s1-button s1-signoff__again${compact ? " s1-button--compact" : ""}`}
                 aria-label={line ? `Accept ${name}` : `Sign ${name} off again`}
                 disabled={busy}
-                onClick={() => (line ? void run(signature.mine ? ["cancel", "sign"] : ["sign"], ".s1-state") : setConfirming("again"))}
+                onClick={() => (line ? void run("sign", ".s1-state") : setConfirming("again"))}
               >
                 {line ? "Accept" : "Sign again"}
               </button>
