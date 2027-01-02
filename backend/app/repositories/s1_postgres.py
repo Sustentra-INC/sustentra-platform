@@ -374,6 +374,9 @@ class S1Table:
                     row.discarded or (row.failed and not row.read and not row.judged))
                 if row.depth:
                     copies.parts.setdefault(row.member, []).append((row.document_id, row.depth))
+            copies.parents = {row.document_id: row.parent_document_id for row in connection.execute(text(
+                "SELECT document_id, parent_document_id FROM s1_documents WHERE engagement_id = :e "
+                "AND parent_document_id IS NOT NULL"), {"e": engagement_id})} if members else {}
         return copies
 
     def latest(self, **where: Any) -> dict[str, Any] | None:
