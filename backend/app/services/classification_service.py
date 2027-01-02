@@ -302,8 +302,15 @@ class ClassificationService:
             if primary.get("rule_only") and status == "classified":
                 status, review_required = "low_confidence", True
                 notes = "Best candidate confidence did not meet variant threshold."
+            # the same matches as if the natural gas rule were not there: all the pipeline may accept this file on
+            as_without: list[dict[str, Any]] = []
+            if primary.get("rule_only"):
+                as_without = sorted(({**c, "confidence": c.get("without_rule", c["confidence"])} for c in selected_candidates),
+                                    key=lambda c: c["confidence"], reverse=True)
+                as_without = [{k: v for k, v in c.items() if k not in ("rule_only", "without_rule")} for c in as_without]
             for candidate in scored_candidates:
                 candidate.pop("rule_only", None)
+                candidate.pop("without_rule", None)
             if MAY_BE_REPORT in str(primary.get("reason") or ""):
                 review_required = True
                 notes = f"The document {MAY_BE_REPORT}."
@@ -331,6 +338,10 @@ class ClassificationService:
                     "notes": notes,
                 }
             )
+            if as_without:
+                base_result["without_rule"] = {**base_result, "candidate_matches": as_without,
+                                               "primary_canonical_type_id": as_without[0]["canonical_type_id"],
+                                               "confidence": as_without[0]["confidence"]}
             return base_result
         except Exception as exc:
             base_result.update(
@@ -470,7 +481,7 @@ class ClassificationService:
                 other = (has_gas_quantity and bool(CHARGE_RE.search(search_text))) or bool(stationary_site_use)
                 without = target["confidence"] + CUE_BONUS * (int(other) + int(bool(stationary_site_use)))
                 if without < target["threshold"]:
-                    target["rule_only"] = True
+                    target["rule_only"], target["without_rule"] = True, round(min(without, 1.0), 4)
             target["matched_signals"]["key_phrases"].append(label)
             target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)
             if type_id == STATIONARY_TYPE and (stationary_site_use or fuel_log_label):

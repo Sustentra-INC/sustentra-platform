@@ -49,6 +49,7 @@ from backend.app.services.reviewed_evidence import (
     resolve_decisions,
     to_date,
     to_number,
+    reviewed_unit_of,
 )
 
 KEY = "documentRecord"  # on the document's saved decision (kind ``document``)
@@ -240,7 +241,7 @@ def standing(items: list[dict[str, Any]], resolutions: list[Resolution]) -> dict
         name = str(item.get("field_name"))
         decision = resolved.decision
         if decision is not None and decision.get("decision") in REVIEWED:
-            value, unit = decision.get("reviewed_value"), decision.get("reviewed_unit") or item.get("unit")
+            value, unit = decision.get("reviewed_value"), reviewed_unit_of(decision, item)
             if name not in reviewed:
                 reviewed.add(name)
                 out[name] = (value, unit)

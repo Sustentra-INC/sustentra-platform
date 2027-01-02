@@ -1930,7 +1930,7 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         unit = None
     if review and status in REVIEWED:
         value = review.get("reviewed_value")
-        unit = review.get("reviewed_unit") or unit
+        unit = reviewed_unit_of(review, item) if unit is not None else review.get("reviewed_unit")
     elif AI_SUGGESTED in (item.get("validation_flags") or []):
         # Claude's suggestion is not evidence until a reviewer accepts or edits it: nothing
         # downstream (best(), unit_of(), the calculation) may read it before then.
@@ -1956,6 +1956,19 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         unit_as_typed=bool(review and status in REVIEWED and not review.get("unit_by_name")),
         ai_check=_ai_check_state(item),
         ai_alternative=dict(item["ai_alternative"]) if isinstance(item.get("ai_alternative"), dict) else None)
+
+
+def reviewed_unit_of(decision: dict[str, Any], item: dict[str, Any]) -> Any:
+    """The unit an accepted or edited value stands in: the reviewer's, else the read's. A quantity edited when it was
+    read with no unit (a count) gains none from a later read: the person never said one."""
+
+    if decision.get("reviewed_unit"):
+        return decision["reviewed_unit"]
+    snapshot = decision.get("candidate_snapshot")
+    if (decision.get("decision") == "edited" and "quantity" in str(item.get("field_name"))
+            and isinstance(snapshot, dict) and "unit" in snapshot and not snapshot["unit"]):
+        return None
+    return item.get("unit")
 
 
 def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, items: list[dict[str, Any]],

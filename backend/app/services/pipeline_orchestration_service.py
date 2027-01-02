@@ -655,12 +655,7 @@ class PipelineOrchestrationService:
                             narrowed_to = next(iter(planned_types))
                 elif canonical_type_id is not None and canonical_type_source == "content_check":
                     pass  # read as the other fuel type above; its targets are already planned
-                elif (
-                    confirmed := self._fuel_content_confirmed(classification_result, parser_output)
-                    or self._electricity_content_confirmed(classification_result, parser_output)
-                    or self._refrigerant_content_confirmed(classification_result, parser_output)
-                    or self._thermal_content_confirmed(classification_result, parser_output)
-                    or self._layout_content_confirmed(classification_result, parser_output)
+                elif (confirmed := self._content_confirmed(classification_result, parser_output)
                 ):
                     canonical_type_id = confirmed
                     canonical_type_source = "content_check"
@@ -1109,8 +1104,22 @@ class PipelineOrchestrationService:
             "review_status": review_status,
         }
 
+    def _content_confirmed(self, classification_result: dict, parser_output: dict) -> str | None:
+        """The type a low-confidence classification is accepted as on the document's content, or None: it then waits
+        for a person. Where the natural gas rule raised the score, the content is judged on the score without it, so the
+        rule alone never types a document. A figure read only from a line of text decides last, after every other
+        check, so it moves no document off a type the others give it."""
+
+        judged = classification_result.get("without_rule") or classification_result
+        return (self._fuel_content_confirmed(judged, parser_output)
+                or self._electricity_content_confirmed(judged, parser_output)
+                or self._refrigerant_content_confirmed(judged, parser_output)
+                or self._thermal_content_confirmed(judged, parser_output)
+                or self._layout_content_confirmed(judged, parser_output)
+                or self._fuel_content_confirmed(judged, parser_output, plain_lines=True))
+
     @staticmethod
-    def _fuel_content_confirmed(classification_result: dict, parser_output: dict) -> str | None:
+    def _fuel_content_confirmed(classification_result: dict, parser_output: dict, plain_lines: bool = False) -> str | None:
         """Scope 1 fuel type to accept for a low-confidence classification, or None.
 
         A fuel type must be the best match overall (ties with non-fuel types are settled
@@ -1157,6 +1166,7 @@ class PipelineOrchestrationService:
         if fuel_type == MOBFUEL_TYPE_ID and has_stationary_signal(parser_output):
             return None  # vehicle and site signals together are never guessed
         extractor = StationaryCombustionExtractor() if fuel_type == FUELQTY_TYPE_ID else MobileCombustionExtractor()
+        extractor.plain_lines_decide = plain_lines
         return fuel_type if extractor.confirms(parser_output) else None
 
     @staticmethod
@@ -1793,9 +1803,7 @@ class PipelineOrchestrationService:
         if result.get("status") in CLASSIFIER_TARGET_STATUSES:
             typed = result.get("primary_canonical_type_id")
         else:  # the confirmations a low-confidence upload gets, in the order it gets them
-            typed = (self._fuel_content_confirmed(result, output) or self._electricity_content_confirmed(result, output)
-                     or self._refrigerant_content_confirmed(result, output) or self._thermal_content_confirmed(result, output)
-                     or self._layout_content_confirmed(result, output))
+            typed = self._content_confirmed(result, output)
         return typed == type_id and self._extracts_as_cut(type_id, output, expected, parent_sites, parent_read)
 
     def _extracts_as_cut(self, type_id: str, output: dict, expected: list, parent_sites: set[str],

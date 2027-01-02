@@ -64,7 +64,8 @@ def test_a_weight_that_may_not_be_the_total_is_flagged(tmp_path: Path, column: s
 def test_a_total_weight_is_still_read(tmp_path: Path) -> None:
     rows = _cylinders(tmp_path, ("Ship date", "Item", "Qty", "Weight (lb)"),
                       ("2025-01-06", "Propane cylinder 33 lb", 20, 660), ("2025-02-06", "Propane cylinder 33 lb", 12, 396))
-    assert [(r["q"], r["u"], r["flags"]) for r in rows] == [(660, "lb", []), (396, "lb", [])]
+    # the heading does not say total, so the figure is read and a person clears it
+    assert [(r["q"], r["u"], r["flags"]) for r in rows] == [(660, "lb", ["unit_ambiguous"]), (396, "lb", ["unit_ambiguous"])]
 
 
 @pytest.mark.parametrize("header", [("Ship date", "Delivery date"), ("Delivery date", "Ship date"),
