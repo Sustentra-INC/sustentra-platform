@@ -561,6 +561,8 @@ async def list_records(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Col
                              **({"site": result["that_are"]["facility"]} if "facility" in result["that_are"] else {}),
                              **({"months": result["that_are"]["months"]} if "months" in result["that_are"] else {})}
                             for q in result.get("quantities", [])]
+    if not result["quantities"]:
+        del result["quantities"]
     return {**result, **_counted(ctx, refs, what, list(listed.members), listed.out_of), "count": listed.count,
             "members": shown, **({"more": more} if more else {})}
 
@@ -681,7 +683,7 @@ async def records(ctx: Context) -> ask_records.Records:
         ask_ = row.get("payload")
         if isinstance(ask_, dict) and ask_.get("id"):
             s = rts.request_summary(ask_, rts.key_of(ask_), None, came.activity.get(str(ask_.get("id"))))
-            digits = re.search(r"\d+", str(s.get("requestNumber") or s["id"]))
+            digits = re.search(r"\d+", str(s.get("requestNumber") or ""))  # a draft has no number yet
             replied, files, last = came.replies.get(str(ask_["id"]), (0, 0, ""))
             out.requests[f"req:{safe(s['id'])}"] = ask_records.Asked(
                 int(digits[0]) if digits else None, frozenset({str(s.get("state")), str(s.get("status"))}),

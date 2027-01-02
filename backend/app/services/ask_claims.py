@@ -172,13 +172,18 @@ def row_tags(row: Mapping[str, Any]) -> Tags:
     return frozenset(out) | _months_of(row)
 
 
+_SHORT = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+
+
 def year_month(date: str) -> tuple[int, int] | None:
-    """(year, month) of a date as stored ("2025-01-31", "2025-01") or as shown ("01/31/25", "01/2025")."""
+    """(year, month) of a date as stored ("2025-01-31", "2025-01") or as shown ("01/31/25", "01/2025", "Jan 2025")."""
 
     if iso := re.match(r"(\d{4})-(\d\d)", date):
         year, month = int(iso[1]), int(iso[2])
     elif us := re.match(r"(\d\d)/(?:\d\d/)?(\d{4}|\d\d)$", date):
         year, month = int(us[2]) % 100 + 2000, int(us[1])
+    elif (named := re.match(r"([A-Z][a-z]{2})[a-z]* (\d{4})$", date)) and named[1].lower() in _SHORT:
+        year, month = int(named[2]), _SHORT.index(named[1].lower()) + 1
     else:
         return None
     return (year, month) if 1 <= month <= 12 else None

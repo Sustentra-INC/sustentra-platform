@@ -195,8 +195,11 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
             rows.append({"ref": ref, **_document_row(doc)})
             values += [v for v in held if not doc.aside and not doc.flagged]
         more = {"quantities": _sums(values, months)} if fuel or facility else {}
-        if any(records.documents[r["ref"]].flagged or records.documents[r["ref"]].aside for r in rows) and more:
-            more["quantities_leave_out"] = "documents set aside or flagged as a possible duplicate"
+        left = [why for why, out in (
+            ("documents set aside or flagged as a possible duplicate", any(records.documents[r["ref"]].flagged or records.documents[r["ref"]].aside for r in rows)),
+            ("values that also cover other months", any(months and not v.months <= months for v in values))) if out]
+        if more and left:
+            more["quantities_leave_out"] = left
         if unknown:
             more["facility_fuel_or_month_not_known_for"] = unknown
     elif what == "requests":
@@ -207,7 +210,7 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
         gaps = [g for g in records.gaps if (not facility or g.site == site) and (not fuel or _is_of(g.tags, fuel))
                 and (not months or g.months & months)]
         among = len(records.gaps)
-        rows = [{"ref": g.ref, "facility": g.site, "missing_months": sorted(g.months)} for g in gaps]
+        rows = [{"ref": g.ref, "facility": g.site, "of": sorted({v.replace("_", " ") for _, v in g.tags}), "missing_months": sorted(g.months)} for g in gaps]
     elif what == "facilities":
         among = len(records.sites)
         rows = [{"ref": "eng:setup", "name": s} for s in records.sites if not facility or s == site]
