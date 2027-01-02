@@ -27,17 +27,20 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
 from backend.app.domain import fuel_units
+from backend.app.domain.refrigerants import mass_unit
 from backend.app.services import printed_total
 from backend.app.services import printed_values as pv
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
     ADDED_ROW,
+    THERMAL,
     ELECTRICITY,
     MOBILE,
     REVIEWED,
@@ -964,6 +967,47 @@ def unreadable_value(canonical_type_id: str, field_name: str, value: Any, unit: 
     if field_name == "activity_unit":
         return unreadable_unit(canonical_type_id, value)
     return field_name in ("activity_quantity", ALTERNATE_FIELD) and unreadable_unit(canonical_type_id, unit)
+
+
+_QUANTITY_FIELDS = ("activity_quantity", ALTERNATE_FIELD)
+_MASS_FIELDS = ("refrigerant_added", "refrigerant_recovered", "equipment_capacity")  # read with ``mass_unit``
+_MASS_WORD = re.compile(r"lbs?|pounds?|oz|ounces?|kgs?|kilograms?|g|grams?", re.IGNORECASE)
+
+
+def partly_read_unit(canonical_type_id: str, field_name: str, unit: Any, fuel: str | None = None) -> bool:
+    """Whether the unit of this field would be read with wording dropped that can change the figure
+    (``fuel_units.leaves_words_out``). For a unit a person gives: what is stored or read keeps the reading it has."""
+
+    if _blank(unit):
+        return False
+    text = " ".join(str(unit).split())
+    fuel = {ELECTRICITY: "electricity", THERMAL: "steam"}.get(canonical_type_id, fuel)
+    if field_name in _QUANTITY_FIELDS or field_name == "activity_unit":
+        return fuel_units.leaves_words_out(text, thermal=canonical_type_id == THERMAL, fuel=fuel)
+    if field_name in (HEAT_CONTENT, "hhv_value"):
+        return fuel_units.heat_leaves_words_out(text, fuel=fuel)
+    if field_name in _MASS_FIELDS:
+        plain = " ".join(w for w in text.split() if w.strip("(),.").lower() not in fuel_units.HARMLESS_WORDS)
+        return mass_unit(text) is not None and _MASS_WORD.fullmatch(plain.strip("(). ")) is None
+    return False
+
+
+def fuel_of(items: Iterable[dict[str, Any]], record_index: Any) -> str | None:
+    """The fuel the read names for the record at ``record_index``, or None."""
+
+    return next((str(i["normalized_value"]) for i in items if i.get("field_name") == "fuel_type"
+                 and i.get("record_index") == record_index and not _blank(i.get("normalized_value"))), None)
+
+
+def refused_units(record: dict[str, Any], canonical_type_id: str) -> list[str]:
+    """The parts of a record Accept refuses for their unit (``partly_read_unit``), named as ``missing_fields`` names
+    them."""
+
+    fuel = None if _blank(record.get("fuel")) else str(record["fuel"])
+    out = [f"{name}.unit" for name in ("quantity", "quantity_second") if record[name] is not None
+           and partly_read_unit(canonical_type_id, "activity_quantity", record[name]["unit"], fuel)]
+    return out + [f"other_values.{one['id']}.unit" for one in record["other_values"]
+                  if partly_read_unit(canonical_type_id, one["type"], one.get("unit"), fuel)]
 
 
 def missing_fields(record: dict[str, Any], canonical_type_id: str) -> list[str]:
