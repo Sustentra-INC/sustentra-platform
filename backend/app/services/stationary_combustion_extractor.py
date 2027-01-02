@@ -1709,7 +1709,7 @@ def apply_scales(records: Sequence["UsageRecord"], unit_in: Callable[[str | None
             record.unit_raw, record.quantity_header, *(c.raw for c in located if c is not None),
             quantity.label_cell.text if quantity.label_cell else None]) if u is not None), None) or unit or None
         said: set[int | None] = set()
-        figures = [c for c in quantity.cells if re.search(r"\d", c.text)]
+        figures: list[Cell | None] = [c for c in quantity.cells if re.search(r"\d", c.text)]
         for cell in figures or [None]:
             figure = re.search(r"\d[\d, ]*(?:\.\d+)?", quantity.raw if len(figures) < 2 or cell is None else cell.text)
             own, loose = scales.of(

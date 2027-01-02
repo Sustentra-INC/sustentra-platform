@@ -343,8 +343,8 @@ def _letter(text: str, token: re.Match[str], kind: str, factor: int | None, of: 
             return None
         return Mark(factor, start, end, of, beside=beside,
                     heading_only=ahead.group(1) in ("l", "L") and not beside and not before.strip())
-    named = _IDENTIFIES.search(before.rstrip(" ([,"))  # "Gas rate (M)", "Meter (K)"; not "Unit (k)"
-    if bracketed and _RELEVANT.search(before) and (named is None or named.group(0).lower().startswith("unit")):
+    who = _IDENTIFIES.search(before.rstrip(" ([,"))  # "Gas rate (M)", "Meter (K)"; not "Unit (k)"
+    if bracketed and _RELEVANT.search(before) and (who is None or who.group(0).lower().startswith("unit")):
         return Mark(factor, start, end, of, beside=beside)
     return None
 
