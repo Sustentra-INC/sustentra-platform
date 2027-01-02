@@ -19,7 +19,8 @@ import { BackendVerificationResults, resultsBasis } from "../components/BackendV
 import { OutputScreen } from "../components/OutputScreen";
 import { VerificationResults } from "../components/VerificationResults";
 import { VerificationSource } from "../components/VerificationSource";
-import { VerificationWorkspace } from "../components/VerificationWorkspace";
+import { PageHarness as VerificationWorkspace } from "./pageHarness";
+import { PanelHarness } from "./panelHarness";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { EngagementConfig } from "../types";
@@ -192,7 +193,7 @@ describe("a refrigerant's material balance in the Source pane", () => {
 
   it("shows a total only where the records' listed amounts make the term, and it equals the term", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={liveResultsFromRecalculation(BALANCE).lines} store={store} />);
+    render(<PanelHarness lines={liveResultsFromRecalculation(BALANCE).lines} store={store} />);
     fireEvent.click(screen.getByRole("button", { name: "R-410A" }));
     const panel = screen.getByRole("complementary", { name: "Scope 1 · R-410A" });
     const balance = within(panel).getByText("R-410A emitted").closest("tr")!;
@@ -412,20 +413,10 @@ describe("the calculation panel on live data", () => {
   });
 
   it("opens the card with its steps, the system's cause and the records behind an amount", async () => {
-    responses.byPath["/engagements/ENG-1/recalculation"] = LIVE;
-    responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
     const opened: string[] = [];
-    render(
-      <BackendVerificationResults
-        engagement={ENGAGEMENT}
-        store={store.current}
-        onSaveInputs={async () => {}}
-        onError={() => false}
-        onOpenDocument={(id) => opened.push(id)}
-      />
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Natural Gas" }));
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<PanelHarness lines={liveResultsFromRecalculation(LIVE).lines} store={store} onOpenDocument={(id) => opened.push(id)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Natural Gas" }));
     const panel = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
     expect(within(panel).queryByText("Checked by system")).toBeNull();
     expect(within(panel).queryByText(/only the client's total is entered/)).toBeNull();
@@ -482,16 +473,6 @@ describe("one compare rule on Verification results and Output", () => {
     expect(output.differences.map((d) => d.label)).not.toContain("Scope 1 total");
   });
 
-  it("renders (d) with its chip and no difference, and leaves it out of the box's \"differ\" count", () => {
-    const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={live.lines} store={store} boxTotals={live.boxTotals} materiality={0.05} />);
-    const fugitive = screen.getByRole("button", { name: "R-410A" }).closest("tr")!;
-    expect(fugitive.textContent).toContain("Not in scope");
-    expect(fugitive.querySelector(".s1-vw-delta")).toBeNull();
-    expect(fugitive.className).not.toContain("is-different");
-    // Stationary (c) differs; R-410A (d) does not count.
-    expect(screen.getByRole("button", { name: /^Scope 1/ }).textContent).toContain("3 recomputed lines · 1 differ");
-  });
 });
 
 describe("the box header's count of recomputed lines", () => {
@@ -506,21 +487,6 @@ describe("the box header's count of recomputed lines", () => {
     return screen.getByRole("button", { name }).textContent;
   };
 
-  it("counts each calculation line with a figure, two of them in one category", () => {
-    const text = header(
-      [
-        calc("gas", "stationary", "Natural Gas", 10),
-        calc("gas-b", "stationary", "Natural Gas", 4),
-        calc("propane", "stationary", "Propane", 2),
-        calc("open", "stationary", "Kerosene", null),
-        calc("outside", "stationary", "Butane", 3, { excluded_from_boundary: true }),
-        calc("locked", "mobile", "Diesel Fuel", null, { locked: true, status: "locked" }),
-      ],
-      /^Scope 1/
-    );
-    // Three stationary lines, and the mobile and refrigerant rows, for which this answer lists no open line.
-    expect(text).toContain("5 recomputed lines");
-  });
 
   it("counts Scope 2 by its lines too", () => {
     const lines = [calc("a", "purchased_energy", "Electricity", 5), calc("b", "purchased_energy", "Electricity", 6), calc("s", "steam", "Steam", 1)];
@@ -560,26 +526,13 @@ describe("the box header's count of recomputed lines", () => {
 
   it("counts the lines that differ, not the categories", () => {
     const lines = [
-      calc("gas", "stationary", "Natural Gas", 10, { difference_t: 3 }),
-      calc("gas-b", "stationary", "Natural Gas", 4, { difference_t: -2 }),
-      calc("propane", "stationary", "Propane", 2, { difference_t: 0.2 }),
+      calc("a", "purchased_energy", "Electricity", 10, { difference_t: 3 }),
+      calc("b", "purchased_energy", "Electricity", 4, { difference_t: -2 }),
+      calc("c", "purchased_energy", "Electricity", 2, { difference_t: 0.2 }),
     ];
-    expect(header(lines, /^Scope 1/)).toContain("5 recomputed lines · 2 differ");
+    expect(header(lines, /^Scope 2, location-based/)).toContain("4 recomputed lines · 2 differ");
   });
 
-});
-
-describe("a category compared on its own figure", () => {
-  it("is still said to differ where its calculation lines have no difference", () => {
-    const calculation_lines = [10, 2].map((total, i) => ({
-      key: `l${i}`, counts_toward: "stationary", level2: "Natural Gas", level2_key: "natural-gas", category: "stationary", scope: "s1", label: `Facility ${i}`,
-      results: { total_co2e_t: total }, difference_t: null,
-    }));
-    const { lines, boxTotals } = liveResultsFromRecalculation({ ...(probeExample as object), calculation_lines } as unknown as Recalculation);
-    const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={lines} store={store} boxTotals={boxTotals} materiality={0.05} />);
-    expect(screen.getByRole("button", { name: /^Scope 1/ }).textContent).toContain("1 differ");
-  });
 });
 
 describe("live % material colours", () => {
@@ -776,12 +729,15 @@ describe("live calculation cards, Source pane and dialog", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
     const view = render(
       <VerificationResults
+        engagementId="ENG-1"
+        tree={null}
+        calcLines={[]}
+        tolerancePct={5}
         lines={ODD.lines}
         boxTotals={ODD.boxTotals}
         store={store}
        
         onOpenDocument={onOpenDocument}
-        liveMateriality={0.05}
       />
     );
     fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
@@ -796,7 +752,7 @@ describe("live calculation cards, Source pane and dialog", () => {
     expect(within(panel).queryByText(/consolidated share/)).toBeNull();
     // The demo keeps its own (its fixture has a boundary share to show).
     const store = renderHook(() => useVerificationStore()).result.current;
-    render(<VerificationWorkspace lines={verificationLines} store={store} />);
+    render(<PanelHarness lines={verificationLines} store={store} />);
     fireEvent.click(screen.getAllByRole("button", { name: "Natural gas" })[0]);
     expect(screen.getAllByText("Consolidated share").length).toBeGreaterThan(0);
   });
@@ -860,7 +816,7 @@ function renderScreen(engagement: EngagementConfig = ENGAGEMENT) {
 }
 
 describe("Verification results in backend mode", () => {
-  it("renders the demo's boxes from the live recalculation, with no inputs box or data quality list above them", async () => {
+  it("draws the live recalculation, with no inputs box or data quality list above it", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
     // The inputs box and the data quality list are off the page (SHOW_RECALCULATION_INPUTS_BOX).
@@ -869,26 +825,18 @@ describe("Verification results in backend mode", () => {
     // The legacy table and its Results / Findings switch are gone.
     expect(screen.queryByRole("button", { name: /Findings/ })).toBeNull();
 
-    const scope1 = within(boxes).getByRole("button", { name: /^Scope 1/ });
-    expect(scope1.textContent).toContain("1,600");
-    expect(scope1.textContent).toContain("1,412");
-    expect(scope1.textContent).toContain("Incomplete");
-    // Stationary is still partial: shown, not compared, so nothing in Scope 1 "differs".
-    expect(scope1.textContent).toContain("3 recomputed lines");
-    expect(scope1.textContent).not.toContain("differ");
-    const stationary = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    expect(stationary.className).not.toContain("is-different");
-    expect(stationary.querySelector(".s1-vw-delta")).toBeNull();
-    expect(stationary.textContent).not.toMatch(/\+2\.0%|\+1\.5%/);
+    // The company's own reported total; nothing is accepted, so nothing is shown as recomputed.
+    const total = within(boxes).getByText("Scope 1 total").closest("tr")!;
+    expect([...total.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent)).toEqual(["1,600", "—"]);
     const market = within(boxes).getByRole("button", { name: /^Scope 2, market-based/ });
     expect(market.textContent).toContain("+8.9% · above materiality");
-    expect(within(boxes).getByRole("button", { name: /^By gas/ }).textContent).toContain("1 of 21 reported values entered");
+    expect(within(boxes).getByRole("button", { name: /^Emissions by gas/ }).textContent).toContain("1 of 21 reported values entered");
   });
 
   it("shows partial on the By gas rows whose sources are still partial", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    fireEvent.click(within(boxes).getByRole("button", { name: /^By gas/ }));
+    fireEvent.click(within(boxes).getByRole("button", { name: /^Emissions by gas/ }));
     const rows = Array.from(boxes.querySelectorAll(".s1-vw-gasrow")).map((r) => r.textContent ?? "");
     // Natural gas is partial, so Scope 1 CO₂ (reported) reads Incomplete and an unreported Scope 1 gas reads Partial.
     expect(rows[0]).toContain("Incomplete");
@@ -897,11 +845,13 @@ describe("Verification results in backend mode", () => {
 
   it("registers a finding on a line from its calculation card, as Output and the Excel export list them", async () => {
     const { store } = renderScreen();
-    fireEvent.click(await screen.findByRole("button", { name: "Diesel Fuel" }));
-    const panel = screen.getByRole("complementary", { name: "Scope 1 · Diesel Fuel" });
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    fireEvent.click(within(boxes).getByRole("button", { name: /^Scope 2, location-based/ }));
+    fireEvent.click(within(boxes).getAllByRole("button", { name: "Electricity" })[0]!);
+    const panel = screen.getByRole("complementary", { name: /· Electricity$/ });
     fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
     const dialog = screen.getByRole("dialog", { name: "Register finding" });
-    expect(within(dialog).getByText("Scope 1 · Mobile combustion · Diesel Fuel")).toBeTruthy();
+    expect(within(dialog).getByText(/^Scope 2.*Electricity$/)).toBeTruthy();
     fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), {
       target: { value: "Fleet CH₄ and N₂O are left out: no vehicle groups." },
     });
@@ -912,8 +862,8 @@ describe("Verification results in backend mode", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(store.current.findings).toEqual([
       expect.objectContaining({
-        dataPointId: "vr:s1-mobile",
-        dataPointLabel: "Scope 1 · Mobile combustion · Diesel Fuel",
+        dataPointId: "vr:s2l-electricity",
+        dataPointLabel: expect.stringMatching(/^Scope 2.*Electricity$/),
         sentence: "Fleet CH₄ and N₂O are left out: no vehicle groups.",
         cause: "Incomplete inputs",
         status: "Open",
@@ -931,7 +881,7 @@ describe("Verification results in backend mode", () => {
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(
         `/engagements/ENG-1/workpaper-items/finding/${findings[0].id}`,
-        expect.objectContaining({ method: "PUT", body: { payload: expect.objectContaining({ dataPointId: "vr:s1-mobile" }) } })
+        expect.objectContaining({ method: "PUT", body: { payload: expect.objectContaining({ dataPointId: "vr:s2l-electricity" }) } })
       )
     );
   });

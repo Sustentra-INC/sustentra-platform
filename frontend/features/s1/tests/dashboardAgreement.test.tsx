@@ -234,25 +234,28 @@ describe("the Dashboard's figures are the pages' own", () => {
     for (const [label, status] of expected) expect(figures(within(methodology).getByText(label).parentElement!), label).toEqual([label, status]);
   });
 
-  it("Verification: each box's Reported and Recomputed are the page's", async () => {
+  it("Verification: each box's Reported, and Scope 2's Recomputed, are the page's", async () => {
     function Page() {
       const store = useVerificationStore();
       return <BackendVerificationResults engagement={ENGAGEMENT} store={store} onSaveInputs={vi.fn()} onError={() => false} />;
     }
     const page = render(<Page />);
-    await waitFor(() => expect(page.container.querySelector(".s1-vw-tone--scope1 .s1-vw-box__figures")).not.toBeNull(), SOON);
-    const boxes = ["scope1", "scope2_location", "scope2_market", "biogenic"].map((key) => page.container.querySelector(`.s1-vw-tone--${key} .s1-vw-box__figures`)?.textContent ?? null);
+    await waitFor(() => expect(page.container.querySelector('[data-box="scope1"] .s1-vw-total')).not.toBeNull(), SOON);
+    const total = [...page.container.querySelectorAll('[data-box="scope1"] .s1-vw-total td')].map((c) => c.textContent);
+    // Scope 2 and Biogenic keep their boxes, with the figures in the head.
+    const boxes = ["scope2_location", "scope2_market", "biogenic"].map((key) => page.container.querySelector(`.s1-vw-tone--${key} .s1-vw-box__figures`)?.textContent ?? null);
     page.unmount();
 
     dashboard();
-    const titles = ["Scope 1", "Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"];
+    const value = async (title: string, label: string) => within(await card(title)).getByText(label).parentElement!.lastElementChild!.textContent!;
+    // Scope 1's Recomputed on the page waits until every line is accepted; the Dashboard keeps the server's figure.
+    // The page says the number alone; the Dashboard may add the unit.
+    expect(await value("Scope 1", "Reported")).toContain(total[0]!);
+    expect(total[1]).toBe("—");
+    const titles = ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"];
     for (const [i, title] of titles.entries()) {
       if (boxes[i] === null) continue;
-      const box = await card(title);
-      for (const label of ["Reported", "Recomputed"]) {
-        const value = within(box).getByText(label).parentElement!.lastElementChild!.textContent!;
-        expect(boxes[i], `${title} ${label}`).toContain(`${label}${value}`);
-      }
+      for (const label of ["Reported", "Recomputed"]) expect(boxes[i], `${title} ${label}`).toContain(`${label}${await value(title, label)}`);
     }
     expect(boxes[0]).not.toBeNull();
   });
@@ -273,12 +276,15 @@ describe("the Dashboard's figures are the pages' own", () => {
     const expected: [string, string[]][] = [];
     for (const [box, title] of [["scope1", "Scope 1"], ["scope2_location", "Scope 2, location-based"]] as const) {
       const page = render(withSignOffs(<Page box={box} />));
-      await waitFor(() => expect(page.container.querySelector(`.s1-vw-tone--${box} tbody tr`)).not.toBeNull(), SOON);
-      const section = () => page.container.querySelector(`.s1-vw-tone--${box}`)!;
+      await waitFor(() => expect(page.container.querySelector(`[data-box="${box}"] tbody tr`)).not.toBeNull(), SOON);
+      const section = () => page.container.querySelector(`[data-box="${box}"]`)!;
+      // Scope 1's lines are under its categories and Level 2s.
+      for (let folded = section().querySelector('tbody [aria-expanded="false"]'); folded; folded = section().querySelector('tbody [aria-expanded="false"]')) fireEvent.click(folded);
       // Every row of the box opens its lines; each line once, with whether the page says it is accepted.
       const lines = new Map<string, boolean>();
       for (let i = 0; i < section().querySelectorAll("tbody tr").length; i += 1) {
         const row = section().querySelectorAll("tbody tr")[i];
+        if (row.classList.contains("s1-vp-fold")) continue;
         fireEvent.click(row.querySelector("button") ?? row);
         for (const line of page.container.querySelectorAll(".s1-cp-lines tr.s1-vw-row")) {
           const cells = line.querySelectorAll("td");
@@ -287,7 +293,7 @@ describe("the Dashboard's figures are the pages' own", () => {
       }
       const accepted = [...lines.values()].filter(Boolean).length;
       expect(accepted, title).toBeGreaterThan(0);
-      const reviewed = section().querySelector(".s1-vw-box__head")!.parentElement!.textContent!.includes("Reviewed by");
+      const reviewed = section().querySelector(".s1-vw-box__headrow")!.textContent!.includes("Reviewed by");
       expected.push([title, [String(lines.size), percent(accepted, lines.size), reviewed ? "Reviewed" : "Pending"]]);
       page.unmount();
     }

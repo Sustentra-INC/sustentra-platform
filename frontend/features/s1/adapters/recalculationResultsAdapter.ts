@@ -183,6 +183,9 @@ const SOURCE_WORDS: Record<RollupSourceKey, string> = {
   purchased_cooling: "purchased cooling",
 };
 
+/** Names that take "are" on their own. */
+const PLURAL_SOURCES = new Set<RollupSourceKey>(["process_sources", "fugitive_refrigerants", "fugitive_purchased_gases", "agricultural_sources"]);
+
 /** The document type each source is read from, for "every record is left out". */
 const SOURCE_TYPE: Partial<Record<RollupSourceKey, string>> = {
   stationary_combustion: "CT-S1-FUELQTY",
@@ -875,10 +878,14 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   // The server's line says it once; the browser-built line stays only where the server sends nothing (older backend, demo).
   const notes = serverZero(result, spec.box as CountedAsZeroKey) ? [] : countedAsZero(node.countedAsZero);
   const reported = out?.reported ?? null;
-  const open = node.missing.map((m) => m.source).filter((s): s is RollupSourceKey => s !== "biogenic_combustion");
+  const open = [...new Set(node.missing.map((m) => m.source))].filter((s): s is RollupSourceKey => s !== "biogenic_combustion");
   const locked = Boolean(out?.locked || node.locked);
   const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
+  const partialNote =
+    node.status === "partial" && open.length && node.co2e !== null
+      ? `Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 && !PLURAL_SOURCES.has(open[0]) ? "is" : "are"} open.`
+      : undefined;
   let state: ResultState | undefined;
   let held: ResultState | null;
   if (locked) state = LOCKED_STATE;
@@ -914,7 +921,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
       detail: "Accept the client's reported total on its summary document in Supporting documents to compare it.",
     };
   } else if (node.status === "partial" && open.length) {
-    notes.unshift(`Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 ? "is" : "are"} open.`);
+    notes.unshift(partialNote!);
   }
   return {
     reported,
@@ -926,6 +933,9 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
     ...(!locked && zeroLabels(result, spec.box as CountedAsZeroKey) ? { countedAsZero: zeroLabels(result, spec.box as CountedAsZeroKey) } : {}),
     ...(!locked && excludes.length ? { excludesLocked: excludes } : {}),
     ...(locked ? { locked: true } : {}),
+    // A source is still open, so the figure is a lower bound: a total over it (Inventory totals) does not show it.
+    ...(node.status === "partial" && !(excludes.length && !node.missing.length) ? { partial: true } : {}),
+    ...(partialNote && !locked ? { partialNote } : {}),
   };
 }
 

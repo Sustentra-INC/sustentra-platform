@@ -230,7 +230,8 @@ def test_a_general_answer_comes_from_a_recorded_call_that_gets_only_the_question
     assert ok.status_code == 200 and ok.json()["status"] == "general", ok.text
     assert ok.json()["answer"].endswith(plain["answer"])
     assert model.systems[1] == ask.GENERAL_INSTRUCTIONS and model.contents[1] == "What is Scope 1?"
-    assert len(usage(eid)) == 2  # both calls are in the usage ledger
+    assert len(model.judged) == 1 and "Scope 1 is fuel" in model.judged[0]
+    assert len(usage(eid)) == 3  # every call is in the usage ledger, the second reading too
     for question in ("What does Tacoma burn in Scope 1?", "Is our Scope 1 complete?"):  # never the separate call
         model = FakeModel({"general": True}, {"general": True}, {"general": True})
         use(monkeypatch, model)
@@ -288,6 +289,9 @@ def test_an_answer_that_invents_a_number_or_a_source_is_never_returned(
     use(monkeypatch, model)
     body = ask_it(eid).json()
     assert body["status"] == "unverified" and "777" not in body["answer"] and body["citations"] == []
+    for rules in audit_events(eid)[0]["metadata"]["refused_for"]:  # why, by rule name and count: never what was said
+        assert rules["unknown_ref"] == 1 and rules["number_in_no_lookup"] == 1
+        assert all(re.fullmatch(r"[a-z_:]+", rule) and isinstance(n, int) for rule, n in rules.items())
     assert len(usage(eid)) == 3  # one more try, and the sent-back answers were paid for and are recorded
 
 
