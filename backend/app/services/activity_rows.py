@@ -8,10 +8,13 @@ Stored events are add-only and are never changed here: rows that belong to one a
   a request's emails, and a run of Setup saves (B-7, as the drawer does).
 
 A row is listed when it is the newest of its group (``_LISTED``, index lookups on ``ix_audit_logs_engagement``), so pages
-are a plain keyset on ``(created_at, id)`` and an event that arrives while someone pages moves nothing.
+are a plain keyset and an event that arrives while someone pages moves nothing. The order is time, then, among events of
+one moment, a cancelled signature below every other event (signing again writes "cancelled" and "signed" together), then id.
 
 Detail is built from ids and counts, names resolved as the drawer resolves them, and, for an edit, the old and new value
 read from the engagement's own add-only records (review decisions, calculation line decisions, methodology history).
+The counts of listed rows are worked out in one pass with window functions (``_LISTED_ROWS``); the page itself reads
+``_listed`` row by row. The two say the same thing and change together.
 No value is written to the audit log.
 """
 
@@ -27,6 +30,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import activity_log as log
+from backend.app.services import signoff_service
 
 # --- steps (the Step filter and column) -------------------------------------------------------------------
 STEPS: dict[str, str] = {
@@ -51,7 +55,7 @@ _BY_STEP: dict[str, tuple[str, ...]] = {
                   "evidence_line_deleted", "evidence_level2_renamed", "evidence_level2_deleted",
                   "evidence_document_moved", "evidence_document_facility_set", "evidence_folder_created",
                   "evidence_folder_renamed", "evidence_folder_deleted", "evidence_document_folder_set",
-                  "evidence_arrivals_dismissed"),
+                  "evidence_arrivals_dismissed", log.VALUES_EDITED),
     "methodology": ("methodology_decision", "methodology_box_accepted", "methodology_box_accept_undone",
                     "methodology_prefill", "methodology_prefill_reused", "consolidation_mapping_decision",
                     "facility_shares_accepted"),
@@ -118,7 +122,11 @@ _SAME_KIND = ("s.event_type = a.event_type "
               "AND (s.metadata ->> 'phase') IS NOT DISTINCT FROM (a.metadata ->> 'phase')")
 _GROUPED = ("review_value_accepted", "review_value_edited", "review_value_rejected", "review_value_removed",
             "review_value_added", "review_value_more_evidence_requested", "document_uploaded")
-_LISTED = f"""
+def _listed(email_bounds: str) -> str:
+    """Whether ``a`` is the event its row is shown as. ``email_bounds``: the date filters, on ``s``: a run of emails is
+    shown as its newest email inside them, never hidden behind one that is outside."""
+
+    return f"""
 NOT (a.event_type IN ({_quoted(_VALUE_EVENTS)}) AND EXISTS (
     SELECT 1 FROM audit_logs s WHERE {_SAME_ACTION} AND s.created_at = a.created_at
        AND s.event_type IN ({_quoted(_SUMMARIES)}) AND s.metadata ->> 'document_id' = a.metadata ->> 'document_id'))
@@ -130,50 +138,100 @@ AND NOT (a.event_type IN ({_quoted(_GROUPED)}) AND EXISTS (
 AND NOT (a.event_type IN ({_quoted(_EMAILS)}) AND a.request_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM audit_logs s WHERE {_SAME_ACTION} AND s.event_type = a.event_type
        AND s.created_at >= a.created_at AND s.created_at <= a.created_at + interval '10 minutes'
-       AND (s.created_at, s.id) > (a.created_at, a.id)))
+       AND (s.created_at, s.id) > (a.created_at, a.id){email_bounds}))
 """
 
+
+# The same rule as ``_listed`` for every event of the engagement at once. ``inside``: within the date filters.
+_LISTED_ROWS = f"""
+    SELECT *, bool_or(type IN ({_quoted(_SUMMARIES)})) OVER (PARTITION BY at, actor, rid, doc) AS has_summary,
+           bool_or(type = 'client_reply_added') OVER (PARTITION BY at, actor, rid, reply) AS has_client,
+           row_number() OVER (PARTITION BY at, actor, rid, type, doc, action, phase ORDER BY id DESC) AS nth,
+           min(at) FILTER (WHERE inside) OVER (PARTITION BY actor, rid, type ORDER BY at DESC, id DESC
+                                               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS newer_at
+      FROM e"""
+_NOT_FOLDED = f"""
+    NOT (type IN ({_quoted(_VALUE_EVENTS)}) AND doc IS NOT NULL AND has_summary)
+    AND NOT (type = 'request_reply_added' AND reply IS NOT NULL AND has_client)
+    AND NOT (type IN ({_quoted(_GROUPED)}) AND nth > 1)
+    AND NOT COALESCE(type IN ({_quoted(_EMAILS)}) AND rid IS NOT NULL AND newer_at <= at + interval '10 minutes', false)"""
+
 _AUTOMATIC = "(a.actor_user_id IS NULL OR COALESCE(a.metadata ->> 'automatic', 'false') = 'true')"
+# What Sustentra's AI itself did, also when a person asked it to (the row names that person; Who = AI still finds it).
+_AI_WORK = ("(a.event_type IN ('methodology_prefill', 'methodology_prefill_reused', 'company_workbook_located') "
+            "OR (a.event_type = 'line_suggestion' AND COALESCE(a.metadata ->> 'outcome', '') <> 'dismissed'))")
 WHO_CLIENT, WHO_AI = "client", "ai"
 
 
+def _rank(alias: str) -> str:
+    """Among events of one moment, a cancelled signature is below everything else."""
+
+    return f"({alias}.event_type <> 'signoff_cancelled')"
+
+
+async def last_signoff(db: AsyncSession, engagement: Mapping[str, Any]) -> datetime | None:
+    """When the latest signature that still stands was made (``signoff_service.standing``: one later cancelled does not).
+    A document's Accept is stored as a sign-off and is not one."""
+
+    rows = await db.execute(text(f"""
+        SELECT a.event_type, a.created_at AS at, a.actor_user_id AS user_id, a.metadata ->> 'target_type' AS target_type,
+               a.metadata ->> 'target_key' AS target_key, a.metadata ->> 'role' AS role
+          FROM audit_logs a WHERE a.engagement_id = :eid AND a.engagement_id IS NOT NULL AND a.org_id = :org
+           AND a.event_type IN ('signoff_signed', 'signoff_cancelled')
+         ORDER BY a.created_at, {_rank("a")}, a.id"""), {"eid": engagement["id"], "org": engagement["org_id"]})
+    targets: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for r in rows.mappings():
+        if r["target_type"] == "summary_document" and r["role"] == "preparer":
+            continue
+        targets.setdefault((r["target_type"], r["target_key"], r["role"]), []).append(
+            {**r, "action": "signed" if r["event_type"] == "signoff_signed" else "cancelled", "name": None})
+    return max((e["at"] for events in targets.values() for e in signoff_service.standing(events)), default=None)
+
+
 class Query:
-    """The page's filters as one WHERE clause over ``audit_logs a``."""
+    """The page's filters as WHERE clauses over ``audit_logs a``. ``since``: with ``since_signoff``, the time of the
+    latest standing signature (``last_signoff``), None when there is none."""
 
     def __init__(self, engagement: Mapping[str, Any], *, who: str | None, step: str | None,
-                 from_ts: datetime | None, to_ts: datetime | None, since_signoff: bool) -> None:
+                 from_ts: datetime | None, to_ts: datetime | None, since_signoff: bool,
+                 since: datetime | None = None) -> None:
         self.engagement = engagement
         self.fingerprint = {"who": who, "step": step, "from": from_ts, "to": to_ts, "since": since_signoff or None}
-        self.where = ["a.engagement_id = :eid", "a.engagement_id IS NOT NULL", "a.org_id = :org"]
+        self.base = ["a.engagement_id = :eid", "a.engagement_id IS NOT NULL", "a.org_id = :org"]
         self.params: dict[str, Any] = {"eid": engagement["id"], "org": engagement["org_id"]}
+        self.filters: list[str] = []
+        times: list[str] = []  # the date filters, on ``{t}.created_at``
         if who == WHO_AI:
-            self.where.append(_AUTOMATIC)
+            self.filters.append(f"({_AUTOMATIC} OR {_AI_WORK})")
         elif who == WHO_CLIENT:
-            self.where.append(f"a.actor_role = 'client' AND NOT {_AUTOMATIC}")
+            self.filters.append(f"a.actor_role = 'client' AND NOT {_AUTOMATIC}")
         elif who:
             try:
                 self.params["uid"] = uuid.UUID(who)
             except ValueError:
                 raise log.ActivityError("invalid_who") from None
-            self.where.append(f"a.actor_user_id = :uid AND a.actor_role IS DISTINCT FROM 'client' AND NOT {_AUTOMATIC}")
+            self.filters.append(f"a.actor_user_id = :uid AND a.actor_role IS DISTINCT FROM 'client' AND NOT {_AUTOMATIC}")
         if step:
             if step not in STEPS:
                 raise log.ActivityError("invalid_step")
             self.params["step"] = step
-            self.where.append(f"{_STEP_SQL} = :step")
+            self.filters.append(f"{_STEP_SQL} = :step")
         if from_ts is not None:
-            self.where.append("a.created_at >= :from_ts")
+            times.append("{t}.created_at >= :from_ts")
             self.params["from_ts"] = from_ts
         if to_ts is not None:
-            self.where.append("a.created_at < :to_ts")
+            times.append("{t}.created_at < :to_ts")
             self.params["to_ts"] = to_ts
-        if since_signoff:  # after the latest sign-off; a document's Accept is stored as one and is not one
-            self.where.append("""a.created_at > (
-                SELECT s.created_at FROM audit_logs s
-                 WHERE s.engagement_id = :eid AND s.engagement_id IS NOT NULL AND s.org_id = :org
-                   AND s.event_type = 'signoff_signed'
-                   AND NOT (s.metadata ->> 'target_type' = 'summary_document' AND s.metadata ->> 'role' = 'preparer')
-                 ORDER BY s.created_at DESC LIMIT 1)""")
+        if since_signoff:
+            if since is None:
+                times.append("false")
+            else:
+                times.append("{t}.created_at > :since_ts")
+                self.params["since_ts"] = since
+        self.filters += [t.format(t="a") for t in times]
+        self.inside = " AND ".join(t.format(t="a") for t in times) or "true"
+        self.email_bounds = "".join(f" AND {t.format(t='s')}" for t in times)
+        self.where = [*self.base, *self.filters]
 
     def scope(self) -> str:
         return log.audit_query._scope(self.engagement["org_id"],
@@ -195,17 +253,20 @@ async def fetch(db: AsyncSession, query: Query, *, after: tuple[datetime, uuid.U
 
     where, params = list(query.where), {**query.params, "limit": limit + 1}
     if listed:
-        where.append(_LISTED)
+        where.append(_listed(query.email_bounds))
     if after is not None:
         params["c_at"], params["c_id"] = after
-        where.append("(a.created_at, a.id) < (:c_at, :c_id)")
+        where.append("a.created_at <= :c_at")  # the index; the order among one moment's events is the next line
+        where.append(f"(a.created_at, {_rank('a')}, a.id) < "
+                     f"(:c_at, (SELECT {_rank('c')} FROM audit_logs c WHERE c.id = :c_id), :c_id)")
     columns = _COLUMNS if listed else f"""{_COLUMNS},
-       CASE WHEN a.event_type = 'review_value_removed' THEN (
+       CASE WHEN a.event_type IN ({_quoted(_VALUE_EVENTS)}) THEN (
             SELECT s.event_type FROM audit_logs s WHERE {_SAME_ACTION} AND s.created_at = a.created_at
                AND s.event_type IN ({_quoted(_SUMMARIES)}) AND s.metadata ->> 'document_id' = a.metadata ->> 'document_id'
              LIMIT 1) END AS part_of"""
     rows = (await db.execute(text(
-        f"SELECT {columns} {_FROM} WHERE {' AND '.join(where)} ORDER BY a.created_at DESC, a.id DESC LIMIT :limit"),
+        f"SELECT {columns} {_FROM} WHERE {' AND '.join(where)} "
+        f"ORDER BY a.created_at DESC, {_rank('a')} DESC, a.id DESC LIMIT :limit"),
         params)).mappings().all()
     return [{**r, "metadata": log._meta(r["metadata"])} for r in rows[:limit]], len(rows) > limit
 
@@ -272,7 +333,8 @@ async def _add_members(db: AsyncSession, query: Query, rows: list[dict[str, Any]
         if event in _EMAILS:
             if row["request_id"]:
                 row["members"] = [row, *(e for e in sent if e["id"] != row["id"] and e["event_type"] == event
-                                         and same_action(e, row) and e["created_at"] <= row["created_at"])]
+                                         and same_action(e, row) and e["created_at"] <= row["created_at"]
+                                         and _within(query, e["created_at"]))]
             continue
         others = [e for e in same_time.get(row["created_at"], []) if e["id"] != row["id"] and same_action(e, row)
                   and e["metadata"].get("document_id") == meta.get("document_id")]
@@ -284,77 +346,56 @@ async def _add_members(db: AsyncSession, query: Query, rows: list[dict[str, Any]
         row["members"] = [row, *others]
 
 
+def _within(query: Query, at: datetime) -> bool:
+    p = query.params
+    if query.fingerprint["since"] and ("since_ts" not in p or at <= p["since_ts"]):
+        return False
+    return not ("from_ts" in p and at < p["from_ts"]) and not ("to_ts" in p and at >= p["to_ts"])
+
+
 # --- counts over the whole log ---------------------------------------------------------------------------
-async def count_rows(db: AsyncSession, query: Query) -> int:
-    """How many rows the list holds with these filters: listed events, a run of Setup saves once."""
+async def count_rows(db: AsyncSession, query: Query) -> tuple[int, int]:
+    """(rows the list holds with these filters, rows it holds with none): listed events, a run of Setup saves once."""
 
+    hit = " AND ".join(query.filters) or "true"
+    runs = """count(*) FILTER (WHERE NOT COALESCE(save AND newer_save AND actor = newer_actor AND step = newer_step
+                                              AND newer - at <= :gap, false))"""
+    window = """SELECT save, actor, step, at, lag(save) OVER w AS newer_save, lag(actor) OVER w AS newer_actor,
+                        lag(step) OVER w AS newer_step, lag(at) OVER w AS newer
+                   FROM listed {only} WINDOW w AS (ORDER BY at DESC, rank DESC, id DESC)"""
     statement = text(f"""
-        SELECT count(*) FROM (
-          SELECT save, lag(save) OVER w AS newer_save, actor, lag(actor) OVER w AS newer_actor,
-                 step, lag(step) OVER w AS newer_step, at, lag(at) OVER w AS newer_at
-            FROM (SELECT a.id, a.created_at AS at, a.actor_user_id AS actor, {_STEP_SQL} AS step,
-                         (a.event_type = 'engagement_updated' AND NOT {_AUTOMATIC}) AS save
-                    FROM audit_logs a WHERE {' AND '.join([*query.where, _LISTED])}) listed
-          WINDOW w AS (ORDER BY at DESC, id DESC)) r
-         WHERE NOT COALESCE(save AND newer_save AND actor = newer_actor AND step = newer_step
-                            AND newer_at - at <= :gap, false)""")
-    return (await db.execute(statement, {**query.params, "gap": log.SAVE_GROUP_GAP})).scalar_one()
+        WITH e AS (
+          SELECT a.id, a.created_at AS at, a.actor_user_id AS actor, a.request_id AS rid, a.event_type AS type,
+                 a.metadata ->> 'document_id' AS doc, a.metadata ->> 'reply_id' AS reply,
+                 a.metadata ->> 'action' AS action, a.metadata ->> 'phase' AS phase, {_STEP_SQL} AS step,
+                 (a.event_type = 'engagement_updated' AND NOT {_AUTOMATIC}) AS save, {_rank('a')} AS rank,
+                 COALESCE({hit}, false) AS hit, COALESCE({query.inside}, false) AS inside
+            FROM audit_logs a WHERE {' AND '.join(query.base)}),
+        listed AS MATERIALIZED (SELECT id, at, actor, step, save, rank, hit FROM ({_LISTED_ROWS}) f WHERE {_NOT_FOLDED})
+        SELECT (SELECT {runs} FROM ({window.format(only="WHERE hit")}) r) AS shown,
+               (SELECT {runs} FROM ({window.format(only="")}) r) AS total""")
+    row = (await db.execute(statement, {**query.params, "gap": log.SAVE_GROUP_GAP})).mappings().one()
+    return row["shown"], row["total"]
 
 
-_SUMMARY_SQL = """
-WITH e AS (
-  SELECT a.id, a.created_at, a.event_type AS type, a.metadata AS m FROM audit_logs a
-   WHERE a.engagement_id = :eid AND a.engagement_id IS NOT NULL AND a.org_id = :org AND a.event_type = ANY(:types)),
-removal AS (SELECT m ->> 'review_decision_id' AS own, m ->> 'removed_review_decision_id' AS gone
-              FROM e WHERE type = 'review_value_removed'),
-gone AS (SELECT r.gone AS id FROM removal r WHERE r.gone IS NOT NULL AND NOT EXISTS (
-           SELECT 1 FROM removal o WHERE o.gone = r.own)),
-moves AS (
-  -- a value: one decision on one reading of one document; a take-back removes that decision
-  SELECT 'v' || COALESCE(m ->> 'document_id', '') || '|' || COALESCE(m ->> 'candidate_id', e.id::text) AS key, created_at, e.id,
-         type IN ('review_value_accepted', 'review_value_edited')
-           OR (type = 'review_value_added' AND m ->> 'phase' = '1') AS accepted,
-         type = 'review_value_edited' OR (type = 'review_value_added' AND m ->> 'phase' = '1') AS edit
-    FROM e LEFT JOIN gone g ON g.id = e.m ->> 'review_decision_id'
-   WHERE type IN ('review_value_accepted', 'review_value_edited', 'review_value_added', 'review_value_rejected',
-                  'review_value_more_evidence_requested') AND g.id IS NULL
-  UNION ALL
-  SELECT 'm' || (m ->> 'field_id'), created_at, id, m ->> 'status' = 'accepted', m ->> 'action' = 'edit'
-    FROM e WHERE type = 'methodology_decision' AND m ->> 'status' IS NOT NULL
-  UNION ALL
-  SELECT 'm' || f.field, created_at, id, type = 'methodology_box_accepted', false
-    FROM e CROSS JOIN LATERAL jsonb_array_elements_text(
-           CASE WHEN jsonb_typeof(m -> 'field_ids') = 'array' THEN m -> 'field_ids' ELSE '[]'::jsonb END) AS f(field)
-   WHERE type IN ('methodology_box_accepted', 'methodology_box_accept_undone')
-  UNION ALL
-  SELECT 'shares', created_at, id, type <> 'methodology_box_accept_undone', false
-    FROM e WHERE type = 'facility_shares_accepted'
-      OR (type IN ('methodology_box_accepted', 'methodology_box_accept_undone')
-          AND jsonb_typeof(m -> 'count') = 'number' AND jsonb_typeof(m -> 'field_ids') = 'array'
-          AND (m ->> 'count')::int > jsonb_array_length(m -> 'field_ids'))
-  UNION ALL
-  SELECT 'c' || concat_ws('|', m ->> 'line_key', m ->> 'target', m ->> 'id', m ->> 'side'), created_at, id,
-         m ->> 'status' = 'accepted', m ->> 'action' = 'edit'
-    FROM e WHERE type IN ('calc_line_decision', 'company_value_decision')),
-standing AS (
-  SELECT DISTINCT ON (key) accepted, bool_or(edit) OVER (PARTITION BY key) AS edited
-    FROM moves ORDER BY key, created_at DESC, id DESC)
-SELECT count(*) FILTER (WHERE accepted) AS accepted, count(*) FILTER (WHERE accepted AND edited) AS after_edit
-  FROM standing
+_LINE_SQL = """
+SELECT count(*) FILTER (WHERE accepted) AS accepted FROM (
+  SELECT DISTINCT ON (key) accepted FROM (
+    SELECT concat_ws('|', a.event_type, a.metadata ->> 'line_key', a.metadata ->> 'target', a.metadata ->> 'id',
+                     a.metadata ->> 'side') AS key,
+           a.metadata ->> 'status' = 'accepted' AS accepted, a.created_at, a.id
+      FROM audit_logs a WHERE a.engagement_id = :eid AND a.engagement_id IS NOT NULL AND a.org_id = :org
+       AND a.event_type IN ('calc_line_decision', 'company_value_decision')) moves
+   ORDER BY key, created_at DESC, id DESC) standing
 """
-_SUMMARY_TYPES = [*_VALUE_EVENTS[:-1], "methodology_decision", "methodology_box_accepted",
-                  "methodology_box_accept_undone", "facility_shares_accepted", "calc_line_decision",
-                  "company_value_decision"]
 
 
-async def summary(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, int]:
-    """Values and answers a person accepted, each once, as they stand after every later Undo, take-back or new
-    decision; and how many of those a person edited first."""
+async def accepted_line_values(db: AsyncSession, engagement: Mapping[str, Any]) -> int:
+    """Calculation line and company values whose latest decision is an Accept. An edit here is final, so none of them
+    is "after an edit"."""
 
-    statement = text(_SUMMARY_SQL).bindparams(bindparam("types", type_=ARRAY(Text())))
-    row = (await db.execute(statement, {"eid": engagement["id"], "org": engagement["org_id"],
-                                        "types": _SUMMARY_TYPES})).mappings().one()
-    return {"accepted": row["accepted"], "after_edit": row["after_edit"]}
+    row = await db.execute(text(_LINE_SQL), {"eid": engagement["id"], "org": engagement["org_id"]})
+    return row.scalar_one()
 
 
 async def actor_ids(db: AsyncSession, engagement: Mapping[str, Any]) -> list[str]:

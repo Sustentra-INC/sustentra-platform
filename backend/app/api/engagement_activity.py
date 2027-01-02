@@ -28,6 +28,8 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api import documents as documents_api
+from backend.app.api import evidence_tree as tree_api
+from backend.app.api import methodology_review as methodology_api
 from backend.app.api import reviews as reviews_api
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible
@@ -37,9 +39,10 @@ from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set
 from backend.app.services import activity_changes as changes_service
 from backend.app.services import activity_log as log
 from backend.app.services import activity_rows as rows_service
-from backend.app.services import engagement_member_service, workpaper_item_service
+from backend.app.services import engagement_member_service, facility_list, workpaper_item_service
 from backend.app.services.activity_words import Words
 from backend.app.services.activity_log import ActivityError
+from backend.app.services.reviewed_evidence import REVIEWED
 
 router = APIRouter(prefix="/v1", tags=["engagement-activity"])
 register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
@@ -250,15 +253,16 @@ class LogPage(BaseModel):
     people: list[Person] | None = None
 
 
-def _query(engagement: dict[str, Any], who: str | None, step: str | None, from_: str | None, to: str | None,
-           since_signoff: bool) -> rows_service.Query:
+async def _query(db: AsyncSession, engagement: dict[str, Any], who: str | None, step: str | None, from_: str | None,
+                 to: str | None, since_signoff: bool) -> rows_service.Query:
+    since = await rows_service.last_signoff(db, engagement) if since_signoff else None
     try:
         start = log._moment(from_, end=False) if from_ else None
         stop = log._moment(to, end=True) if to else None
         if start and stop and stop <= start:
             raise ActivityError("invalid_date_range")
         return rows_service.Query(engagement, who=who or None, step=step or None, from_ts=start, to_ts=stop,
-                                  since_signoff=since_signoff)
+                                  since_signoff=since_signoff, since=since)
     except ActivityError as exc:
         raise _fail(exc) from exc
 
@@ -340,6 +344,39 @@ async def _people(db: AsyncSession, engagement: dict[str, Any]) -> list[Person]:
                   key=lambda p: p.name.lower())
 
 
+async def _summary(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> Summary:
+    """What stands accepted now, and how much of it a person edited first. Values on documents: the records and the
+    statuses Supporting documents counts (``value_totals``), so the two cannot disagree. Methodology answers: as they
+    are stored now. Calculation line values: their latest decision."""
+
+    service = tree_api._service()
+    stamp = await service.cache_stamp(db, engagement)
+    loaded, _ = await tree_api.loaded_for(db, engagement, user, service, stamp)
+
+    def values() -> tuple[int, int]:
+        accepted = edited = 0
+        for record in service.reviewable_records(engagement, loaded):
+            for field in record.fields.values():
+                for item in field.each():
+                    if not (item.counts_as_value and item.status in REVIEWED):
+                        continue
+                    accepted += 1
+                    standing = next((d for d in item.history if d.get("review_decision_id") == item.decision_id), {})
+                    # a value typed where none was read is typed, not edited
+                    edited += item.status == "edited" and not standing.get("added_by_reviewer")
+        return accepted, edited
+
+    accepted, edited = await run_in_threadpool(values)
+    stored = {str(r["item_key"]): log._meta(r["payload"])
+              for r in await workpaper_item_service.list_items(db, engagement["id"], "methodology")}
+    answers = [d for r in stored.values() if (d := r.get("decision")) and d.get("status") == "accepted"]
+    shares = 0
+    if facility_list.ACCEPTED_KEY in (engagement.get("settings") or {}):
+        shares = int((await methodology_api._list_state(db, user, engagement, stored))[0] == "accepted")
+    accepted += len(answers) + shares + await rows_service.accepted_line_values(db, engagement)
+    return Summary(accepted=accepted, after_edit=edited + sum(bool(d.get("edited")) for d in answers))
+
+
 @router.get("/engagements/{engagement_id}/activity-log", response_model=LogPage, response_model_exclude_none=True)
 async def activity_log_page(
     engagement_id: str,
@@ -354,7 +391,7 @@ async def activity_log_page(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> LogPage:
     engagement = await _engagement(db, engagement_id, user)
-    query = _query(engagement, who, step, from_, to, since_signoff)
+    query = await _query(db, engagement, who, step, from_, to, since_signoff)
     try:
         rows, next_cursor = await rows_service.page(db, query, cursor=cursor, limit=log.check_limit(limit))
     except ActivityError as exc:
@@ -369,11 +406,8 @@ async def activity_log_page(
                          detail=detail, step=rows_service.STEPS[row["step"]], count=len(row["members"])))
     answer = LogPage(items=items, next_cursor=next_cursor)
     if cursor is None:
-        everything = _query(engagement, None, None, None, None, False)
-        answer.total = await rows_service.count_rows(db, everything)
-        answer.shown = (answer.total if query.fingerprint == everything.fingerprint
-                        else await rows_service.count_rows(db, query))
-        answer.summary = Summary(**await rows_service.summary(db, engagement))
+        answer.shown, answer.total = await rows_service.count_rows(db, query)
+        answer.summary = await _summary(db, engagement, user)
         answer.people = await _people(db, engagement)
     return answer
 
@@ -408,10 +442,11 @@ async def export_activity_log(
     db: AsyncSession = Depends(get_db_session, scope="function"),
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
 ) -> StreamingResponse:
-    """The record: every stored event the filters match (rows are folded on the page only), in five columns."""
+    """The record: every stored event the filters match (rows are folded on the page only), in five columns. The values
+    an Accept or its Undo took back have no line of their own: the action's line says it."""
 
     engagement = await _engagement(db, engagement_id, user)
-    query = _query(engagement, who, step, from_, to, since_signoff)
+    query = await _query(db, engagement, who, step, from_, to, since_signoff)
     names = await run_in_threadpool(_document_names(str(engagement["id"])))
     provider = user.is_provider
     stamp = datetime.now(UTC).strftime("%Y%m%d")
@@ -430,6 +465,8 @@ async def export_activity_log(
                 words = await _words(session, engagement, rows, user, names)
                 out: list[tuple[str, ...]] = []
                 for row in rows:
+                    if row["event_type"] == "review_value_removed" and row.get("part_of"):
+                        continue  # what an Accept or its Undo took back is said by that action's one line
                     action, detail = words.row(row, export=True)
                     out.append((row["created_at"].astimezone(UTC).isoformat(),
                                 _export_who(_who(row, None), row["event_type"]), action, detail,

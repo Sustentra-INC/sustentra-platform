@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -395,6 +395,23 @@ class EvidenceTreeService:
         return {line.key for line in self.load(engagement, can_see, decisions).system}
 
     # ------------------------------------------------------------------------------------
+    @staticmethod
+    def reviewable_targets(lines: Iterable[cl.CalculationLine], locked: Collection[str]) -> list[str]:
+        """Every place a value is reviewed. A locked category's lines and General add nothing. A record in Block 1 adds
+        nothing (reference only); a split document's records elsewhere count."""
+
+        return [cl.BLOCK_UNASSIGNED, cl.SUPPORTING_UNASSIGNED, cl.CLIENT_UPLOADS,
+                *(ln.key for ln in lines if ln.category not in locked),
+                *(cl.general_target(c) for c, _, _ in cl.CATEGORIES if c not in locked)]
+
+    def reviewable_records(self, engagement: dict[str, Any], loaded: Loaded) -> list[ReviewedRecord]:
+        """The records the tree's ``value_totals`` counts, each (document, record) once."""
+
+        targets = set(self.reviewable_targets(loaded.lines, category_lock.locked_set(engagement.get("settings"))))
+        found = {(doc.document_id, i): doc.records[i]
+                 for doc in loaded.docs for slot in doc.slots if slot.target in targets for i in slot.records}
+        return list(found.values())
+
     def tree(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
              decisions: dict[str, dict[str, Any]] | None = None, facility_id: str | None = None,
              creator_names: dict[str, str] | None = None, loaded: Loaded | None = None) -> dict[str, Any]:
@@ -558,12 +575,8 @@ class EvidenceTreeService:
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
         supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,
                               cl.CLIENT_UPLOADS]
-        # PRO-125: THE engagement's value counts (Dashboard, Requests, Findings): every place a value is reviewed, each
-        # (document, record) once. A locked category's lines and General add nothing. A record in
-        # Block 1 adds nothing (reference only); a split document's records elsewhere count.
-        reviewable = counts_of([cl.BLOCK_UNASSIGNED, cl.SUPPORTING_UNASSIGNED, cl.CLIENT_UPLOADS,
-                                *(ln.key for ln in shown_lines if ln.category not in locked),
-                                *(cl.general_target(c) for c, _, _ in cl.CATEGORIES if c not in locked)])
+        # PRO-125: THE engagement's value counts (Dashboard, Requests, Findings): ``reviewable_targets``.
+        reviewable = counts_of(self.reviewable_targets(shown_lines, locked))
         return {
             "value_totals": {"accepted": reviewable["accepted"], "to_review": reviewable["to_review"]},
             "blocks": {
