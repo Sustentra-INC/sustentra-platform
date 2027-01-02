@@ -121,6 +121,8 @@ class FacilityElectricity:
     factors: dict[str, Factor] | None = None  # override (e.g. to reproduce a worked example)
     # Market-based only. None: no residual mix source is accepted. Else the gases that source gives (empty: none).
     residual: dict[str, Factor] | None = None
+    # Market-based only: a site that counts nowhere. Its consumption takes no part of the certificates.
+    uncertified: bool = False
 
 
 @dataclass
@@ -573,12 +575,12 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
 
     ref = ref or default_emission_factor_reference()
     converted = [(facility, *_facility_mwh(facility)) for facility in facilities]
-    total_mwh = sum(mwh for _, mwh, _ in converted) + uncounted_mwh
+    total_mwh = sum(mwh for f, mwh, _ in converted if not f.uncertified) + uncounted_mwh
     covered = sum(c.mwh for c in certificates)
     flags: list[str] = []
-    if total_mwh <= 0:
+    if total_mwh <= 0 and not any(f.uncertified for f in facilities):
         raise CalculationError("Total electricity consumption must be greater than zero.")
-    coverage = covered / total_mwh
+    coverage = covered / total_mwh if total_mwh > 0 else 0.0
     if coverage > 1:
         flags.append("certificates_exceed_consumption")
         coverage = 1.0
@@ -592,9 +594,10 @@ def electricity_market_based(facilities: list[FacilityElectricity], certificates
     ]
     lines = []
     for facility, mwh, unit_step in converted:
-        remainder = mwh * (1 - coverage)
+        covered_part = 0.0 if facility.uncertified else coverage
+        remainder = mwh * (1 - covered_part)
         remainder_step = Step("Remainder MWh", "electricity (MWh) x (1 - coverage %)",
-                              {"electricity": _inp(mwh, "MWh"), "coverage": _inp(coverage, "fraction")},
+                              {"electricity": _inp(mwh, "MWh"), "coverage": _inp(covered_part, "fraction")},
                               remainder, "MWh")
         pre = ([unit_step] if unit_step else []) + [remainder_step]
         factors = facility.residual

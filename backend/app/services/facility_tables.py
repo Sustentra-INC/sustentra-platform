@@ -127,8 +127,13 @@ _DATED_NOTE = re.compile(rf"^(?:(?:as of|last updated|updated|date|revised)\s*:?
                          r"page \d+ of \d+)\.?$")
 # ... which may go on to name the boundary approach, and nothing else ("Reporting year 2025. Operational Control approach.").
 _APPROACH = r"(?:\s*[.;,|]\s*(?:operational control|financial control|equity share)(?: approach)?)?"
-_PERIOD_NOTE = re.compile(rf"^reporting (?:year|period)\s*:? (?:fy ?)?(?:(?:{_DAY}|{_MONTH}(?: \d{{1,2}})?)\s*(?:-|–|—|to|through)\s*)?"
-                          rf"{_DAY}{_APPROACH}\.?$")
+_PERIOD_NOTE = re.compile(rf"^reporting (?:year|period)\s*:? (?:fy ?\d\d|(?:fy ?)?(?:(?:{_DAY}|{_MONTH}(?: \d{{1,2}})?)\s*(?:-|–|—|to|through)\s*)?"
+                          rf"{_DAY}){_APPROACH}\.?$")
+# Other lines that hold no facility and say nothing about which sites count: the base year (any year), the boundary
+# approach.
+_PLAIN_ASIDE = re.compile(
+    r"^(?:base(?: ?line)? year\s*:? (?:fy ?)?(?:(?:19|20)\d\d|\d\d)|(?:organi[sz]ational )?boundary approach\s*:? "
+    r"(?:operational control|financial control|equity share))\.?$")
 _BY_NOTE = re.compile(r"^(?i:prepared|reviewed|approved) (?i:by)\s*:? ((?:[^\W\d_a-z][^\W\d_]*(?:[.'’-][^\W\d_]+)*\.?)"
                       r"(?: [^\W\d_a-z][^\W\d_]*(?:[.'’-][^\W\d_]+)*\.?){0,2})$")
 _ABOUT_STATUS = re.compile(r"\bstatus|\bscope\b|\bboundary\b|\bexclu|\binclu|\blegend\b|=")
@@ -267,6 +272,9 @@ def _known_title(text: str, inventory: Inventory | None) -> bool:
     """Whether a title or sheet name says nothing but that these are the company's facilities for the reporting year.
     ``inventory`` None: whose it is is not known (recognition), so it only must not be about something else."""
 
+    # "(updated 3 March 2025)" says nothing more, when its year is the reporting year
+    text = re.sub(rf"(?i)\(\s*(?:updated|as of)\s+{_DAY}\s*\)", lambda found: "" if inventory is None
+                  or set(_YEAR.findall(found.group())) <= set(inventory.years) else found.group(), text)
     label = _label(text)
     if _SHEET_NUMBER.match(label):
         return True
@@ -274,7 +282,8 @@ def _known_title(text: str, inventory: Inventory | None) -> bool:
         return False
     if inventory is None:
         return not _OTHER_SUBJECT.search(label) and not _SENTENCE.search(label)
-    known = _TITLE_WORDS | {*inventory.years, *(f"fy{y}" for y in inventory.years)}
+    known = _TITLE_WORDS | {*inventory.years, *(f"fy{y}" for y in inventory.years), *(f"fy{y[2:]}" for y in inventory.years)}
+    label = re.sub(r"\bfy (?=\d\d)", "fy", label)
     if inventory.company and re.search(rf"\b{re.escape(inventory.company)}\b", label):
         label = re.sub(rf"\b{re.escape(inventory.company)}\b", " ", label)
         known |= _LEGAL_FORM
@@ -298,7 +307,7 @@ def _of_another_year(text: str, inventory: Inventory | None) -> bool:
     if not inventory or not inventory.years or not (
             _PERIOD_NOTE.match(said) or _DATED_NOTE.match(said) or _HARMLESS_NOTE.match(said)):
         return False
-    years = {*_YEAR.findall(said), *(f"20{y}" for y in re.findall(r"/(\d\d)(?![\d/])", said))}
+    years = {*_YEAR.findall(said), *(f"20{y}" for y in re.findall(r"(?:/|\bfy ?)(\d\d)(?![\d/])", said))}
     return not years <= set(inventory.years) if _PERIOD_NOTE.match(said) else any(y < inventory.years[0] for y in years)
 
 
@@ -307,7 +316,29 @@ def _is_note(text: str, inventory: Inventory | None) -> bool:
 
     said = key_of(text)
     return not _of_another_year(text, inventory) and bool(
-        _PERIOD_NOTE.match(said) or _DATED_NOTE.match(said) or _signed_by(text))
+        _PERIOD_NOTE.match(said) or _DATED_NOTE.match(said) or _PLAIN_ASIDE.match(said) or _signed_by(text))
+
+
+def _note_line(text: str, inventory: Inventory | None) -> bool:
+    """A line beside a table that is no facility: a note, or the title of a list of the company's facilities for the
+    reporting year. No other sentence is read as harmless."""
+
+    if _signed_by(text):  # a signature alone may be a site's name ("Prepared by Kent")
+        return False
+    if _is_note(text, inventory):
+        return True
+    return inventory is not None and _known_title(text, inventory) \
+        and bool(re.search(r"\b(?:list|register|inventory)\b", key_of(text)))
+
+
+# A file name that says the file may not be the list that counts.
+_DOUBTFUL_NAME = re.compile(r"\b(?:not|old|scenario|previous|prior|cancel\w*|propos\w*|supersed\w*)\b")
+
+
+def _doubtful_name(file_name: str) -> bool:
+    label = _label(file_name)
+    return bool(_NOT_FINAL.search(label) or _DOUBTFUL_NAME.search(label) or _SENTENCE.search(label)
+                or _LIMITS.search(label))
 
 
 def _known_file(file_name: str, inventory: Inventory | None) -> bool:
@@ -604,6 +635,8 @@ def _site_words(grid: Grid, file_name: str, inventory: Inventory) -> set[str]:
 def _limited(grid: Grid, inventory: Inventory, ghg_workbook: bool = False, file_name: str = "") -> bool:
     """Whether another sheet or a line anywhere says what the statuses mean or what the file is limited to."""
 
+    if _doubtful_name(file_name):
+        return True
     sites = _site_words(grid, file_name, inventory) if ghg_workbook else set()
 
     def limits(line: str) -> bool:
@@ -623,7 +656,8 @@ def _limited(grid: Grid, inventory: Inventory, ghg_workbook: bool = False, file_
         if ghg_workbook and _calculation_sheet(grid, sheet):
             if _calculation_doubts(grid, sheet, inventory):
                 return True
-        elif not all(_plain_line(line, inventory) for line in lines):
+        elif not all(_plain_line(line, inventory) or (_is_note(line, inventory) and not _signed_by(line))
+                     for line in lines):
             return True
     return False
 
@@ -739,6 +773,9 @@ def read_rows(grid: Grid, document_id: str, file_name: str | None, inventory: In
     names = {f" {_label(f['name'])} " for read in reads.values() for group in read.values() if not isinstance(group, str) for f in group}
     for sheet, rows in sheets.items():
         read = reads[sheet]
+        if read:  # a sheet with a table: a note beside it is no facility row
+            read.update({number: HEADER for number, row in rows.items() if number not in read and len(row) == 1
+                         and _note_line(row[0].text, inventory)})
         for number in list(rows)[1:]:  # "Prepared by Kent" on a list with a Kent Cannery may name the site
             by = f" {_signed_by(rows[number][0].text)} " if len(rows[number]) == 1 and read.get(number) == HEADER else " "
             if by.strip() and any(by in name or name in by for name in names):

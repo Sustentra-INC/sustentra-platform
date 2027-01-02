@@ -39,7 +39,7 @@ from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services.calc_trace import _thermal_ef as ef
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source, row_facts
-from backend.app.services.calc_trace._share import share_input
+from backend.app.services.calc_trace._share import company_share, share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -177,11 +177,13 @@ def line_parts(contribs: list[Any], *, facility: str, heat_content: float | None
             "evidence_code": None, "file_name": c.record.file_name, "record": c.record.label,
             "candidate_id": getattr(main, "candidate_id", None), "review": getattr(main, "status", None),
             "quantity": c.quantity, "unit": c.unit, "share_in_period": c.share, "counted_quantity": c.counted,
-            "counted_in_base": fuel_units.convert_exact(c.counted, c.unit, "klb" if mass else "MMBtu"),
+            # a left-out site's credit is listed and is in no sum
+            "counted_in_base": None if c.aside else fuel_units.convert_exact(c.counted, c.unit,
+                                                                            "klb" if mass else "MMBtu"),
             "kind": MASS if mass else ENERGY, "operator": "−" if c.counted < 0 else "+",
             "date_missing": c.date_missing, "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
-    mass_rows = [r for r in rows if r["kind"] == MASS]
-    energy_rows = [r for r in rows if r["kind"] == ENERGY]
+    mass_rows = [r for r in rows if r["kind"] == MASS and r["counted_in_base"] is not None]
+    energy_rows = [r for r in rows if r["kind"] == ENERGY and r["counted_in_base"] is not None]
     mass_mlb = sum(r["counted_in_base"] for r in mass_rows)
     energy_mmbtu = sum(r["counted_in_base"] for r in energy_rows)
     usable = heat_content is not None and math.isfinite(heat_content) and heat_content > 0
@@ -757,15 +759,15 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
     share = float(line.get("consolidated_share_pct", 100.0))
     inputs["share"] = share_input(line)  # BE-11b
 
-    def total_terms(value: float | None) -> list[Term]:
+    def total_terms(value: float | None, pct: float = share) -> list[Term]:
         return [Term(None, Operand("sum", value, "t CO2e", step_ref="results.sum")),
-                Term("×", Operand("share", share / 100.0, None, input_id="share"))]
+                Term("×", Operand("share", pct / 100.0, None, input_id="share" if pct == share else None))]
 
     total_op = _open(total_terms(None), "total", "t CO2e") if open_sum else ops.make_operation(
         total_terms(_num(summed)), "total", "t CO2e")
     if check_line and not open_sum:
         ops.verify(total_op, float(line["results"]["total_co2e_t"]))
-    their_total = ops.make_operation(total_terms(_num(their_summed)), "total", "t CO2e") \
+    their_total = ops.make_operation(total_terms(_num(their_summed), company_share(line)), "total", "t CO2e") \
         if their_summed is not None else None
     if their_total is not None and not open_sum:
         _annotate(total_op, their_total)

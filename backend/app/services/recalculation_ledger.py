@@ -46,6 +46,8 @@ class Contribution:
     # G1: False for a record shown on its line whose fuel and unit could not be calculated: in no total, so it nets
     # nothing, is not "counted in full", has no outside-period item and adds to no fuel total
     in_total: bool = True
+    # a bill of a site left out that is in no figure at all: a credit, or one on a Setup vehicle group's line
+    aside: bool = False
     crosses_period: bool = False
     outside_period: bool = False
     period_boundary: dict[str, Any] | None = None

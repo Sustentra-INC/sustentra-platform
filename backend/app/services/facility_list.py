@@ -36,7 +36,13 @@ from backend.app.services import facility_identifiers as ids
 from backend.app.services.calc_trace.electricity import facility_region
 from backend.app.services.calculation_lines import facility_anchor_id, slug
 from backend.app.services.facility_tables import KNOWN_REASONS, clean, differing_repeats, key_of, row_of, says_in, says_why_out, unread_row
-from backend.app.services.reviewed_evidence import place_of, same_address, with_address, without_address
+from backend.app.services.reviewed_evidence import (
+    EXCLUDED_SITE,
+    place_of,
+    same_address,
+    with_address,
+    without_address,
+)
 
 LIST_TYPES = ("CT-GHG-FACSRCLIST", "CT-FACILITY-NAME")
 DRAFT_KEY = "facilityDraft"  # the reviewer's edits of the suggested list, saved with Setup's settings
@@ -366,7 +372,8 @@ def suggest(records: Sequence[dict[str, Any]], tables: Sequence[dict[str, Any]],
              for name in _names(f)]
     for key, row in merged.items():  # one the reviewer added is in, whatever a document says
         row["excluded"] = row["excluded"] and not any(_may_be(key, a) for a in added)
-    left_out = [{"name": r["name"], "reason": r["reason"], "source": r["source"]} for r in merged.values() if r["excluded"]]
+    left_out = [{k: r[k] for k in ("name", "reason", "address", "accounts", "meters", "source")}
+                for r in merged.values() if r["excluded"]]
 
     listed = {k: r for k, r in merged.items() if not r["excluded"]}
     matched, gone = _match(listed, [*existing, *earlier], removed)
@@ -423,8 +430,12 @@ def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     shares = ((settings or {}).get(SHARES_KEY) or {}).get("shares") or {}
     agreed = [f for f in current if accepted_of(settings) or facility_anchor_id(f) in shares]
     draft = (settings or {}).get(DRAFT_KEY)
+    # a site left out lends only its id, so one that is listed again is the facility it was
+    were = [{k: s[k] for k in ("facilityId", "name", "address") if s.get(k)}
+            for s in (accepted_of(settings) or {}).get("excluded") or [] if s.get("facilityId")]
+    were = [s for s in were if s["facilityId"] not in {facility_anchor_id(f) for f in current}]
     if not isinstance(draft, Mapping):
-        return {"existing": current, "earlier": [], "accepted": agreed,
+        return {"existing": current, "earlier": were, "accepted": agreed,
                 "removed": (accepted_of(settings) or {}).get("removed") or []}
     edited = [f for f in draft.get("facilities") or [] if isinstance(f, dict)]
     held = {facility_anchor_id(e) for e in edited}
@@ -432,7 +443,8 @@ def reviewer_of(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     taken_out = [r for r in draft.get("removed") or [] if key_of(r) not in before]  # from the waiting list
     kept = {facility_anchor_id(f) for f in agreed} & held  # accepted, and in the edits: they stay when the documents change
     return {"existing": edited, "removed": draft.get("removed") or [],
-            "earlier": [f for f in current if facility_anchor_id(f) not in held],
+            "earlier": [*(f for f in current if facility_anchor_id(f) not in held),
+                        *(s for s in were if s["facilityId"] not in held)],
             "accepted": [*(e for e in edited if facility_anchor_id(e) in kept),
                          *_left([f for f in agreed if facility_anchor_id(f) not in held], taken_out)]}
 
@@ -507,6 +519,70 @@ def state_of(suggestion: Mapping[str, Any], settings: Mapping[str, Any] | None) 
             or accepted.get("signature") == suggestion["signature"]):
         return "accepted"
     return "pending" if suggestion.get("facilities") else "none"
+
+
+# --- the sites left out ------------------------------------------------------------------------------------------------
+def _not_listed(sites: Iterable[Mapping[str, Any]], facilities: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The sites that no facility of the list can be: a site in the list is never left out."""
+
+    held = [list_key(name, _address_of(f)) for f in facilities for name in _names(f)]
+    return [s for s in sites if not any(_may_be(list_key(s["name"], s["address"]), h) for h in held)]
+
+
+def with_excluded(accepted: Mapping[str, Any], suggestion: Mapping[str, Any],
+                  facilities: Iterable[Mapping[str, Any]],
+                  before: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """The Accept's record with the sites the accepted list leaves out, which the recalculation counts nowhere.
+
+    ``before``: the facility list as it was. A site that was in it keeps its id, so a bill a reviewer placed on it, and
+    what was decided on its lines, stay with it."""
+
+    listed = list(facilities)
+    sites = {list_key(s["name"], s["address"]): s
+             for s in _not_listed(suggestion.get("excluded") or [], listed)}
+    held = [f for f in before if isinstance(f, Mapping) and f.get("name")]
+    ids_held = {facility_anchor_id(dict(f)) for f in held}
+    held += [s for s in accepted.get("excluded") or [] if s.get("facilityId") and s["facilityId"] not in ids_held]
+    matched, _ = _match(sites, held)
+    kept = [{**{k: s[k] for k in ("name", "address", "accounts", "meters", "source")},
+             **({"facilityId": facility_anchor_id(dict(matched[key]))} if key in matched else {})}
+            for key, s in sites.items()]
+    return {**{k: v for k, v in accepted.items() if k != "excluded"}, **({"excluded": kept} if kept else {})}
+
+
+def left_out_differs(suggestion: Mapping[str, Any], settings: Mapping[str, Any] | None) -> bool:
+    """True when accepting the accepted list again would change which sites it leaves out: one accepted before they were
+    kept with it. Its Accept is then due again."""
+
+    accepted = accepted_of(settings)
+    if accepted is None or accepted.get("signature") != suggestion["signature"]:
+        return False
+    again = with_excluded(accepted, suggestion, (settings or {}).get("facilities") or [])
+    kept, due = ([list_key(s["name"], s["address"]) for s in r.get("excluded") or []] for r in (accepted, again))
+    return sorted(kept) != sorted(due)
+
+
+def excluded_sites(settings: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """The sites the accepted list left out, shaped as facilities so a bill is matched to one as it is to a listed one.
+
+    Each under the id it had in the list, or the one the list would have made from its name; never one a facility of the
+    list has."""
+
+    listed = [f for f in (settings or {}).get("facilities") or [] if isinstance(f, Mapping) and f.get("name")]
+    taken = {facility_anchor_id(dict(f)) for f in listed}
+    out = []
+    for s in _not_listed((accepted_of(settings) or {}).get("excluded") or [], listed):
+        # at a listed facility's address it is not clearly out: its bills are placed as if it were not there
+        if s["address"] and any(same_address(s["address"], _address_of(f)) for f in listed):
+            continue
+        facility_id = s.get("facilityId") or f"facility-{_slug(key_of(s['name']))}"
+        if facility_id in taken:
+            facility_id = f"excluded-site-{_hash(list_key(s['name'], s['address']))}"
+        taken.add(facility_id)
+        out.append({"facilityId": facility_id, "name": s["name"], "address": s["address"],
+                    ids.KINDS[ids.ACCOUNT][0]: list(s["accounts"]), ids.KINDS[ids.METER][0]: list(s["meters"]),
+                    EXCLUDED_SITE: True})
+    return out
 
 
 # --- saves -----------------------------------------------------------------------------------------------------------

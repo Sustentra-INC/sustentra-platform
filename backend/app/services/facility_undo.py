@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from backend.app.services import facility_choices, facility_list
+from backend.app.services import consolidation_basis, facility_choices, facility_list
 from backend.app.services.calculation_lines import facility_anchor_id
 
 LIST_KEYS = (facility_list.DRAFT_KEY, facility_list.ACCEPTED_KEY)
@@ -65,6 +65,18 @@ def changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
             out.setdefault("inputs", {}).setdefault(field, {})[key] = {
                 "before": _cell(had, key), "after": _cell(has, key), **({"to": to} if to else {})}
     return out
+
+
+def taken_out(settings: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The facilities the Accept kept on record (the latest one and the one before it) as taken out of the list."""
+
+    record = settings.get(consolidation_basis.ACCEPTED_KEY) or {}
+    out: dict[str, dict[str, Any]] = {}
+    for accept in (record, record.get("previous") or {}):
+        for facility_id, entry in ((accept.get("changed") or {}).get("facilities") or {}).items():
+            if entry.get("after") is None and entry.get("before"):
+                out.setdefault(facility_id, dict(entry["before"]))
+    return list(out.values())
 
 
 def _restore_facilities(settings: dict[str, Any], changed: Mapping[str, Any]) -> None:
@@ -127,6 +139,12 @@ def restore(settings: Mapping[str, Any], changed: Mapping[str, Any] | None) -> d
                                                 "removed": list(accepted.get("removed") or [])}
             elif draft is not None:
                 _put(out, facility_list.DRAFT_KEY, draft["before"])
+    elif list_entry is not None:  # removals saved since keep the record: the sites it left out still go back
+        now, after = facility_list.accepted_of(out), list_entry["after"].get("value") or {}
+        if now is not None and now.get("excluded") == after.get("excluded"):
+            before = (list_entry["before"].get("value") or {}).get("excluded")
+            kept = {k: v for k, v in now.items() if k != "excluded"}
+            out[facility_list.ACCEPTED_KEY] = {**kept, **({"excluded": before} if before else {})}
     for field, entries in (changed.get("inputs") or {}).items():
         values = _inputs(out, field)
         found = dict(values)

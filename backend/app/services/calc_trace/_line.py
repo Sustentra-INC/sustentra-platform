@@ -13,7 +13,7 @@ from typing import Any
 
 from backend.app.reference.emission_factor_loader import GWP_DATABASE
 from backend.app.services.calc_trace import ops
-from backend.app.services.calc_trace._share import share_input
+from backend.app.services.calc_trace._share import company_share, share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -329,7 +329,8 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         added = ops.make_operation(terms, "sum", "t CO2e")
         scaled = ops.make_operation([
             Term(None, _operand("sum", added.result.value, "t CO2e", step_ref="sum")),
-            Term("×", _operand("share", share_value / 100.0, None, input_id="share"))], "total", "t CO2e")
+            Term("×", _operand("share", share_value / 100.0, None,
+                               input_id="share" if share_value == share else None))], "total", "t CO2e")
         return added, scaled
 
     mine_sum, mine_total = totals(co2e_terms, share)
@@ -337,7 +338,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     ops.verify(mine_total, float(result["total_co2e_t"]))
     their_sum = their_total = None
     if worked and co2e_company_terms:
-        their_sum, their_total = totals(co2e_company_terms, share)
+        their_sum, their_total = totals(co2e_company_terms, company_share(line))
         ops.verify(their_sum, float(worked["results"]["sum_co2e_t"]))
         ops.verify(their_total, float(worked["results"]["total_co2e_t"]))
         _annotate(mine_sum, their_sum)

@@ -41,6 +41,8 @@ from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service
 from backend.app.services import request_tree_service as rts
+from backend.app.services.calc_trace import fugitive
+from backend.app.services.calc_trace.decisions import MINUS, OPERATOR_SIDE
 from backend.app.services.ask_claims import (
     BASIS_REFUSAL,
     FLAGGED_REFUSAL,
@@ -257,6 +259,49 @@ def _page_rows(r: dict[str, Any]) -> dict[str, dict[Any, dict[str, Any]]] | None
     return out
 
 
+def _counted_step1(line: dict[str, Any]) -> Any:
+    """The line's Step 1 total without the bills of sites left out (``outside_boundary``), which count nowhere: each as
+    a reviewer corrected it, where one did. None where the total is not made of the bills one by one (the screening
+    method)."""
+
+    step1 = line.get("step1") or {}
+    total = step1.get("total")
+    rows = [row for row in step1.get("rows") or [] if row.get("counted_in_base") is not None]
+    outside = [row for row in rows if row.get("outside_boundary")]
+    if not outside or not isinstance(total, dict) or total.get("quantity") is None:
+        return total
+    if len(outside) == len(rows):
+        return {**total, "quantity": 0.0}
+    route = (line.get("method") or {}).get("route")
+    if route == fugitive.MB_ROUTE:  # typed from the company's own inventory: no bill is in it
+        return total
+    if route in (fugitive.SCREENING_ROUTE, fugitive.FIRE_ROUTE):
+        return None
+    return {**total, "quantity": float(total["quantity"]) - sum(_as_corrected(row, line) for row in outside)}
+
+
+def _as_corrected(row: dict[str, Any], line: dict[str, Any]) -> float:
+    """What a Step 1 record adds to its line's total, with the reviewer's own number and sign for it."""
+
+    amount = float(row["counted_in_base"])
+    signed = {"C_N": -1.0, "R_D": -1.0}  # a refrigerant record adds up several terms, each with its own number
+    terms = row.get("terms") or {}
+    names = {f"{row.get('document_id')}/{(row.get('candidates') or {}).get(term) or row.get('candidate_id')}": term
+             for term in terms} or {f"{row.get('document_id')}/{row.get('candidate_id')}": None}
+    sign = None
+    for entry in (line.get("decisions") or {}).get("applied") or []:
+        base, _, name = str(entry.get("id")).partition("/")
+        if entry.get("target") != "input" or name not in names or entry.get("status") not in ("accepted", "edited"):
+            continue
+        if entry.get("side") == OPERATOR_SIDE:
+            sign = entry.get("value")
+        elif names[name] is None:
+            amount = float(entry["value"])
+        elif base in terms:
+            amount += signed.get(base, 1.0) * (float(entry["value"]) - float(terms[base]))
+    return amount if sign is None else -abs(amount) if sign == MINUS else abs(amount)
+
+
 def _page_row(doc: Any, record: Any, rows: dict[Any, dict[str, Any]]) -> dict[str, Any] | None:
     """The page's row for this record, if a line counts it."""
 
@@ -279,9 +324,17 @@ def _record_standing(doc: Any, position: int, record: Any, aside: bool, totals: 
         return "summary"
     lines = targets - cl.FIXED_TARGETS
     if (aside or not lines or lines <= totals.lines_left_out
-            or (doc.document_id, record.label) in totals.records_left_out or _held_back(doc, record, totals)):
+            or (doc.document_id, record.label) in totals.records_left_out or _held_back(doc, record, totals)
+            or _outside(doc, record, totals)):
         return "not_counted"
     return "counted"
+
+
+def _outside(doc: Any, record: Any, totals: _Totals) -> bool:
+    """A bill at a site left out: the page's row for it says so."""
+
+    rows = {key: row for key, row in (totals.rows or {}).get(doc.document_id, {}).items() if row.get("outside_boundary")}
+    return bool(rows) and _page_row(doc, record, rows) is not None
 
 
 def _held_back(doc: Any, record: Any, totals: _Totals) -> bool:
@@ -1174,7 +1227,8 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector,
         tag = _line_tag(ln.get("label"), ln.get("level2"))
         refs.append(Ref(ref, "line", clip(tag, 120) or key, line_key=key))
         results = ln.get("results") or {}
-        total = (ln.get("step1") or {}).get("total")
+        counted = _counted_step1(ln)
+        total = counted
         if isinstance(total, dict):
             total = {**total, **({"quantity": quantity(total["quantity"])} if "quantity" in total else {})}
         by_gas = results.get("gas_co2e_t")
@@ -1182,7 +1236,7 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector,
         source = _line_source(ln)
         node_key = _LINE_NODES.get(source) or (f"purchased_{source}_total" if source else "")
         lacking = _gaps(r, node_key) if ln.get("inputs_incomplete") else ()
-        raw = (ln.get("step1") or {}).get("total")  # unrounded, for calculate
+        raw = counted  # unrounded, for calculate
         step1 = raw if isinstance(raw, dict) else {}
         scope = {"s1": "1", "s2": "2", "scope1": "1", "scope2": "2"}.get(str(ln.get("scope") or ""), "")
         # the key's anchor, or the line's own label where it is a listed facility's name

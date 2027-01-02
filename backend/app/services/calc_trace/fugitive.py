@@ -70,7 +70,7 @@ from backend.app.domain.refrigerants import mass_unit, read_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, outside_scope
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import _annotate, reference_source, row_facts
-from backend.app.services.calc_trace._share import share_input
+from backend.app.services.calc_trace._share import company_share, share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -109,6 +109,7 @@ UNIT_C, UNIT_T = "C.", "T."  # one equipment unit's capacity and its time in use
 DECIDABLE_IDS: tuple[str, ...] = (*TERMS, *FACTORS)
 DECIDABLE_PREFIXES = (UNIT_C, UNIT_T)
 DEFAULT_T = 1.0
+NOT_COUNTED = "not_counted"  # a row kept for its place only: its equipment is not the line's (``decisions``)
 CAPACITY_CONFLICT_FLAG = "equipment_capacity_differs"
 
 # --- the material balance (C6) ------------------------------------------------------------------------------------------
@@ -563,6 +564,8 @@ def screening_units(line: Mapping[str, Any]) -> list[ScreenUnit]:
 
     groups: dict[str, dict[str, Any]] = {}
     for i, r in enumerate(line["step1"]["rows"]):
+        if r.get(NOT_COUNTED):
+            continue
         ident = r.get("equipment_id")
         key = f"id:{_norm(ident)}" if ident else f"record:{r['document_id']}/{r.get('candidate_id') or i}#{i}"
         name = str(ident) if ident else " · ".join(
@@ -1152,17 +1155,17 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
     share = float(line.get("consolidated_share_pct", 100.0))
     inputs["share"] = share_input(line)  # BE-11b
 
-    def total_terms(co2e: float | None) -> list[Term]:
+    def total_terms(co2e: float | None, pct: float = share) -> list[Term]:
         return [Term(None, Operand("co2e", co2e, "t CO2e", step_ref="co2e")),
-                Term("×", Operand("share", share / 100.0, None, input_id="share"))]
+                Term("×", Operand("share", pct / 100.0, None, input_id="share" if pct == share else None))]
 
     co2e_value = co2e_op.result.value if isinstance(co2e_op.result.value, (int, float)) else None
     total_op = ops.make_operation(total_terms(float(co2e_value)), "total", "t CO2e") if co2e_value is not None \
         else _open(total_terms(None), "total", "t CO2e")
     if check and co2e_value is not None:
         ops.verify(total_op, float(line["results"]["total_co2e_t"]))
-    company_total = ops.make_operation(total_terms(float(company_co2e.result.value)),  # type: ignore[arg-type]
-                                       "total", "t CO2e") if company_co2e is not None else None
+    company_total = ops.make_operation(total_terms(float(company_co2e.result.value),  # type: ignore[arg-type]
+                                                   company_share(line)), "total", "t CO2e") if company_co2e is not None else None
     if company_total is not None:
         _annotate(total_op, company_total)
     results = TraceStep("results", None, "Results", [TraceBlock("results.total", "Line total" + (

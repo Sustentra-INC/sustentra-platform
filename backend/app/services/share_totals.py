@@ -35,6 +35,7 @@ from typing import Any
 
 from backend.app.reference.emission_factor_loader import DEFAULT_SOURCE_ID, EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
+from backend.app.services.calc_trace.fugitive import NO_GWP_FLAG
 from backend.app.services.recalculation_lines import Built, DecidedLine
 
 FLAG = "consolidated_share_applied"
@@ -121,6 +122,8 @@ def _source_text(line: Mapping[str, Any]) -> str:
                 + ("every facility counts in full" if source.get("basis") == "control" else "the facility's entered share"))
     if source.get("kind") == "per_bill":
         return f"Methodology review, {source.get('approach')}: each record at its own facility's share"
+    if source.get("kind") == "excluded_site":
+        return "Regions or specific facilities excluded from organizational boundary"
     if source.get("kind") == "entered":
         return "entered by a reviewer for this line"
     if source.get("kind") == "none":
@@ -373,6 +376,27 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], members: 
     return True
 
 
+def drop_left_only(categories: dict[str, calc.CategoryResult | None], built: Built) -> None:
+    """A category of 0 whose lines count nothing but hold bills of sites left out has no figure, as it would have
+    without those bills: never a 0. A line with no figure of its own (its bills add up to 0 or less, or it waits for a
+    GWP) counts nothing."""
+
+    left: set[str] = set()
+    counting: set[str] = set()
+    for line in [*built.lines, *built.unplaced]:
+        family = FAMILY_OF.get(str(line.get("counts_toward")))
+        if family is not None:
+            left.update([ROLLUP_SOURCE[family]] if id(line) in built.with_left else [])
+            figured = line.get("results") is not None and NO_GWP_FLAG not in line["flags"]
+            counting.update([ROLLUP_SOURCE[family]] if id(line) in built.counting and figured else [])
+    for name, category in categories.items():
+        source = name.removesuffix("_location_based").removesuffix("_market_based")
+        source = "purchased_steam" if source == "purchased_heating" else source
+        if category is not None and source in left - counting and not category.total_co2e \
+                and not category.biogenic_co2_t:
+            categories[name] = None
+
+
 def certificate_items(certificates: list[Any], built: Built) -> list[dict[str, Any]]:
     """Certificates are allocated across the facilities' full consumption (coverage = certificates / total MWh), but a
     facility below 100% (or outside the boundary) is counted at its share. Whether certificates are consolidated at
@@ -382,7 +406,8 @@ def certificate_items(certificates: list[Any], built: Built) -> list[dict[str, A
     if not certificates:
         return []
     below = [line for line in [*built.lines, *built.unplaced]
-             if share_of(line) != 100.0 and line.get("counts_toward") == "purchased_energy"]  # electricity facilities
+             if share_of(line) != 100.0 and line.get("counts_toward") == "purchased_energy"  # electricity facilities
+             and id(line) not in built.below_for_left_out]  # sites left out take no certificates
     if not below:
         return []
     names = sorted({str(line.get("label")) for line in below if line.get("label")})

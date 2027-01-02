@@ -14,6 +14,7 @@ from typing import Any
 
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
+from backend.app.services.reviewed_evidence import EXCLUDED_SITE
 
 SOURCE_KIND = "per_bill"
 
@@ -25,6 +26,8 @@ def bill_share(accepted: Mapping[str, Any] | None, placement: cl.RecordPlacement
     facility = placement.facility if placement is not None else None
     if facility is None:
         return basis.resolve(accepted, None, None)
+    if facility.get(EXCLUDED_SITE):
+        return basis.left_out()
     return basis.resolve(accepted, str(facility.get("name")), cl.facility_anchor_id(facility))
 
 

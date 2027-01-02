@@ -1,5 +1,24 @@
 # Changelog
 
+## 2027-01-01: A site the company lists as out of scope counts nowhere once the list is accepted
+
+No migration, no new route, field on screen or wording. **A figure can drop, but only after a new Accept of the facility list.**
+
+- The facility list's Accept keeps the sites left out in `settings.facilityList.excluded` (action-owned). A bill matched to one counts as a facility at 0% does: the line is kept, `consolidated_share_source.kind` is `excluded_site`, and it counts in no total. See `methodology-review.md`.
+- A site keeps the `facilityId` it had in the list (`facility_list.excluded[].facilityId` in settings), so bills placed on it by hand and decisions on its lines stay with it.
+- A left-out bill's Step 1 row has `outside_boundary: true`. It takes no certificates, never lowers the company's side (`company_share_pct` on a line where that differs from `consolidated_share_pct`), raises no open item, and Ask Sustentra adds it to no activity total. A credit there, or a bill of one on a Setup vehicle group's line, is a row in no sum (`counted_in_base: null`).
+- A list accepted before this, whose company list leaves a site out, reads `facility_shares.state: "pending"` while `facility_list.state` stays `accepted`, so the page shows Accept again. Until someone accepts, no figure moves. The Dashboard shows the box as not accepted.
+- `facility_list.excluded` entries gain `address`, `accounts` and `meters`.
+- A list title for the reporting year ("FY25 facility list"), a reporting-year, base-year or boundary-approach line no longer stops exclusions being read. Any other sentence or tab still keeps every site in. A workbook blocked by one offers a changed list to accept.
+- A left-out bill is in no "adds up to 0 or less" test, positive or negative, and one under a counted bill's name at another address is added up apart (shown with its own address), so it takes no certificates.
+- A scope whose counted lines have no figure of their own (a credit that asks, a refrigerant waiting for a GWP) stays empty beside a left-out bill on another line, never 0.
+- The workpaper says 0 under "Quantity counted" for a left-out bill; the Monthly sheet and the schedule's `coverage` have none of it; a line of left-out bills only has no Monthly rows. `documents_considered` and `documents_reviewed` do not count their documents. Nothing is asked about a left-out site's refrigerant or steam.
+- A site left out, listed again and left out again keeps its first `facilityId`, as does one a list accepted before kept no id for, when the Accept's record of the change still has it.
+- A file name that shows doubt ("Draft", "old", a sentence) keeps every site in, as a note that does.
+- A reviewer's corrections on a line holding left-out bills act on the counted bills: a record can be corrected, and a share typed for the line is of the counted bills. A total typed for a line that holds left-out and counted bills (Activity in Step 1, a refrigerant amount, steam by weight or energy) is not applied, whether typed before or after the Accept: the line is worked without it, the decision is kept and is in `decisions.not_applied` with `reason: "line_mixes_shares"`, and typing a new one answers 409 (`mixed_line`) with the same sentence. It applies again once every bill of the line counts, if it still replaces the same total. Electricity is the exception: its line holds one run per facility, the left-out site's too, and takes no correction.
+- A site left out at a listed facility's address is not clearly out, so its bills are placed as if it were not in the list.
+- The calculation rules version is not raised: nothing changes without an Accept, which already marks sign-offs as changed.
+
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 
 No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. The export's Method sheet ("Decided by", "Decided at") gives an accepted answer its accepter, as the page does, and leaves both empty where none was kept and a Revert came last. See [methodology-review.md](methodology-review.md).
