@@ -39,12 +39,15 @@ export function AiValueNote({ value }: { value: Pick<ReviewValue, "ai" | "review
       ) : null}
       {ai.disagrees ? (
         <>
-          <StateIndicator
-            dimension="valueProperty"
-            value="ai_disagrees"
-            label={ai.disagrees.readBy === "rules" ? AI_VALUE.rulesDisagree : AI_VALUE.disagrees}
-            explain={ai.disagrees.readBy === "rules" ? AI_VALUE.rulesDisagreeHelp : AI_VALUE.disagreesHelp}
-          />
+          {/* When the rules read the other value, only that value is shown: no reader is named. */}
+          {ai.disagrees.readBy === "rules" ? null : (
+            <StateIndicator
+              dimension="valueProperty"
+              value="ai_disagrees"
+              label={AI_VALUE.disagrees}
+              explain={AI_VALUE.disagreesHelp}
+            />
+          )}
           <div>
             {ai.disagrees.value}
             {ai.disagrees.unit ? ` ${ai.disagrees.unit}` : ""}
