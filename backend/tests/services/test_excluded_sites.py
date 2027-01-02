@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 from collections import Counter
 from types import SimpleNamespace
 from typing import Any
@@ -495,12 +496,29 @@ def figures_of(docs: list[tuple[str, dict[str, Any]]], *, left: int = 0, recalcu
     }
 
 
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _same_but_the_last_place(one: str, other: str) -> bool:
+    """A figure the workpaper prints to 4 places: one of a shared line is its total x a share worked in floating point,
+    so one that falls on a half can print the other last digit (15.9343 and 15.9344). Nothing else may differ."""
+
+    return _NUMBER.sub("#", one) == _NUMBER.sub("#", other) and all(
+        a == b or "." in a and abs(float(a) - float(b)) < 1.5e-4
+        for a, b in zip(_NUMBER.findall(one), _NUMBER.findall(other), strict=True))
+
+
 def differences(alone: dict[str, Any], both: dict[str, Any]) -> list[str]:
     out = [f"{k}: {alone[k]} != {both[k]}" for k in alone if k != "sheets" and alone[k] != both[k]]
     for name in sorted({*alone["sheets"], *both["sheets"]}):
         one, two = Counter(alone["sheets"].get(name, [])), Counter(both["sheets"].get(name, []))
-        out += [f"{name} alone only: {row}" for row in (one - two).elements()]
-        out += [f"{name} with the left-out bill only: {row}" for row in (two - one).elements()]
+        only, extra = list((one - two).elements()), list((two - one).elements())
+        for row in list(only):
+            if pair := next((other for other in extra if _same_but_the_last_place(row, other)), None):
+                only.remove(row)
+                extra.remove(pair)
+        out += [f"{name} alone only: {row}" for row in only]
+        out += [f"{name} with the left-out bill only: {row}" for row in extra]
     return out
 
 
