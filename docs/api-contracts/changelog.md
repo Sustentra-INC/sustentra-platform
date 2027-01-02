@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027-01-01: Ask Sustentra checks statements against their records
+
+No migration, no new route, and no change to the request, the response or any sentence the server shows.
+
+- `POST …/assistant/ask`: the model now returns short statements with the ids of their records. Code compares their fields with those records, a second reading judges the rest, and a statement that fails is dropped while the others are shown. Before, one failing sentence refused the whole answer. See `assistant.md`.
+- Counts, "all", "the only one" and "none" come from a new read-only lookup, `list_records`. It can appear in `tools_used`.
+- A question the records answer only in part is answered with what is known and what is missing, instead of `no_data`.
+
 ## 2027-01-01: Older accepts, late fuels and signed figures
 
 No migration, no new route. **Recalculated figures can move on deploy** for records accepted in the older form with a typed facility or address, and for lines saved before another fuel joined them.
