@@ -373,8 +373,10 @@ def combined(figures: Collection[Any], operation: str) -> Tags:
     difference is about neither."""
 
     if operation == "difference":  # about either of its two figures, and only ever stated as a difference
+        apart = {(f"{which}:{k}", v) for which, f in zip(("first", "second"), figures, strict=True)  # each side as it is
+                 for k, v in (*f.about, ("value", str(f.value)), ("side", f.side), ("basis", f.basis)) if v}
         return frozenset({("difference", "yes")} | {t for f in figures for t in f.about if t[0] != "side"}
-                         | {("basis", f.basis) for f in figures if f.basis})
+                         | {("basis", f.basis) for f in figures if f.basis} | apart)
     if operation == "share":  # the part's figure, in the whole: the words after "of" name the whole
         part, whole = list(figures)
         kept = {(k, v) for k, v in part.about if k != "side"} | {("basis", f.basis) for f in (part, whole) if f.basis}

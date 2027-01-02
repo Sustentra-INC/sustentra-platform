@@ -4,7 +4,8 @@ A general answer never comes from the call that reads the engagement. That call 
 general; the answer is written by a second call that is given the question and the fixed instructions below and nothing
 else, so it has no engagement data to repeat. The server still refuses to make that call for a question that refers to
 this engagement, and refuses an answer that states a quantity or a factor, or any figure that is not on the fixed list
-below (``CHECKED``), holds a link or names a model or a company that makes one.
+below (``CHECKED``), holds a link or names a model or a company that makes one. An answer that gets through is then read a
+second time against the whole list (``KNOWN``): what the list contradicts or does not cover is refused too.
 """
 
 from __future__ import annotations
@@ -163,12 +164,17 @@ CHECKED = (
     # supplier-specific data through contractual instruments is required to report both (sections 1.5.1 and 7.1): an answer
     # that says it of every company is refused (``_both_for_all``)
     Figure("the two methods of Scope 2", "Scope 2 has two methods, location-based and market-based.",
-           r"\b(two|2)\s+(?:\w+\s+)?(?:methods|ways|approaches|figures|totals|results)\b",
+           r"\b(two|2)\s+(?:scope\s*2\s+)?(?:\w+\s+)?(?:methods|ways|approaches|figures|totals|results)\b",
            r"scope\s*2\b|location-based|market-based", rf"{_NOT_SO}|\bscopes?\s*[13]\b"),
-    # ISO 14064-3:2019 and ISAE 3410: limited and reasonable assurance (the ISO definitions were not opened)
+    # Corporate Standard, chapter 3: the control approach. Of an equity share it is that share, never 100%
+    Figure("100% of the emissions of the operations a company controls, under operational or financial control",
+           "Under operational control, a company accounts for 100% of the emissions from operations it controls.",
+           r"\b(100)\s*(?:%|percent\b|per\s+cent\b)", r"(?=.*\b(?:operational|financial)\s+control\b)(?=.*\bemissions\b)",
+           rf"{_NOT_SO}|\bequity\b|\bowns?\b|\bscopes?\s*[123]\b"),
+    # Scope 3 Standard, 2011, chapter 10; ISO 14064-3:2019 and ISAE 3410 have the same two (the ISO text was not opened)
     Figure("the two levels of assurance", "There are two levels of assurance, limited and reasonable.",
            r"\b(two|2)\s+(?:\w+\s+)?levels\b", r"\bassurance\b", _NOT_SO),
-    # Kyoto Protocol as amended at Doha, 2012, and the GHG Protocol's 2013 amendment: CO2, CH4, N2O, HFCs, PFCs, SF6, NF3
+    # Scope 2 Guidance, glossary (greenhouse gases): CO2, CH4, N2O, HFCs, PFCs, SF6, NF3
     Figure("the seven greenhouse gases", "The GHG Protocol covers seven greenhouse gases.",
            r"\b(seven|7)\s+(?:\w+\s+){0,2}gases\b", "", _NOT_SO),
     Figure("a global warming potential's 100 years", "Global warming potential is usually compared over 100 years.",
@@ -197,6 +203,69 @@ CHECKED = (
 _FIGURES = tuple((re.compile(f.words, re.IGNORECASE), re.compile(f.needs, re.IGNORECASE),
                   re.compile(f.bars, re.IGNORECASE) if f.bars else None) for f in CHECKED)
 
+# What a general answer may say besides those figures, each with the document it is from, opened and read. The call is told
+# these and the second reading holds the answer to them. Add one only with its source.
+DEFINITIONS = tuple(said for said, _ in (
+    ("Scope 1 is direct emissions: from sources the company owns or controls, such as boilers, furnaces, vehicles and "
+     "chemical production in its own equipment.", "Corporate Standard, chapter 4"),
+    ("Scope 2 is indirect emissions from the generation of purchased or acquired electricity, steam, heat or cooling the "
+     "company consumes. They physically occur where the energy is generated.", "Scope 2 Guidance, glossary; Corporate Standard, chapter 4"),
+    ("Scope 3 is all other indirect emissions in the company's value chain, upstream and downstream: a consequence of its "
+     "activities, from sources it does not own or control.", "Corporate Standard, chapter 4; Scope 3 Standard, glossary"),
+    ("Under the Corporate Standard a company reports Scope 1 and Scope 2 at a minimum, and Scope 3 is optional. A company that "
+     "reports under the Scope 3 Standard accounts for all Scope 3 emissions and discloses and justifies what it leaves out.",
+     "Corporate Standard, chapter 4; Scope 3 Standard, chapter 6"),
+    ("Upstream emissions are from goods and services a company buys or acquires; downstream emissions are from goods and "
+     "services it sells.", "Scope 3 Standard, chapter 5"),
+    ("Direct carbon dioxide from burning biomass (biogenic) is not included in Scope 1 and is reported separately.",
+     "Corporate Standard, chapter 4"),
+    ("Stationary combustion is burning fuel in fixed equipment such as boilers and furnaces. Mobile combustion is burning fuel "
+     "in transport such as cars, trucks, trains, ships and aircraft. Process emissions come from making or processing "
+     "materials and chemicals, such as cement. Fugitive emissions are intentional or unintentional releases that are not "
+     "physically controlled, such as leaks from joints and seals, and refrigerant leaks from cooling equipment.",
+     "Corporate Standard, chapter 4 and glossary"),
+    ("The location-based method reflects the average emissions intensity of the grids where the electricity is used, mostly "
+     "with grid-average factors. It can be applied in all locations.", "Scope 2 Guidance, sections 1.5 and 4.1"),
+    ("The market-based method reflects the electricity a company chose to buy, or its lack of choice, with factors from "
+     "contractual instruments that meet the Scope 2 Quality Criteria.", "Scope 2 Guidance, sections 1.5 and 4.1"),
+    ("Contractual instruments are contracts for energy sold with attributes about its generation, or for those attributes "
+     "alone: energy attribute certificates such as renewable energy certificates (RECs) and guarantees of origin, direct "
+     "contracts, and supplier-specific emission rates.", "Scope 2 Guidance, section 1.5 and glossary"),
+    ("The residual mix is what is left of an area's energy generation after contractual instruments have been claimed. It can "
+     "give a factor for a company without such instruments in the market-based method.", "Scope 2 Guidance, glossary"),
+    ("A company with any operations in markets that offer product or supplier-specific data through contractual instruments "
+     "reports Scope 2 both ways, location-based and market-based, and labels each. A company with operations only in markets "
+     "without such data reports one result, the location-based one.", "Scope 2 Guidance, sections 1.5.1 and 7.1"),
+    ("Organizational boundaries set which operations a company counts, by equity share or by control, which is either "
+     "operational or financial. Operational boundaries set which direct and indirect emissions of those operations are counted.",
+     "Corporate Standard, chapters 3 and 4"),
+    ("Equity share: a company accounts for emissions by its share of equity in the operation.", "Corporate Standard, chapter 3"),
+    ("Control approach: a company accounts for all the emissions of operations it controls, and none of those it owns an "
+     "interest in but does not control. Operational control is full authority to introduce and carry out the operating "
+     "policies at the operation. Financial control is the ability to direct its financial and operating policies to gain "
+     "economic benefit from it.", "Corporate Standard, chapter 3"),
+    ("A base year is a past year that emissions are compared with over time. A company chooses one with verifiable data and "
+     "says why it chose it, and recalculates it when the company's structure or the method changes significantly.",
+     "Corporate Standard, chapter 5; Scope 3 Standard, chapter 9"),
+    ("The principles of the accounting are relevance, completeness, consistency, transparency and accuracy.",
+     "Corporate Standard, chapter 1"),
+    ("An emission factor turns a unit of activity data, such as fuel used, into emissions.", "Corporate Standard, glossary"),
+    ("A global warming potential compares the warming effect of one unit of a gas with one unit of carbon dioxide. Carbon "
+     "dioxide equivalent (CO2e) expresses different gases on that common basis.", "Corporate Standard, glossary"),
+    ("The gases are carbon dioxide, methane, nitrous oxide, hydrofluorocarbons, perfluorocarbons, sulfur hexafluoride and "
+     "nitrogen trifluoride.", "Scope 2 Guidance, glossary (greenhouse gases)"),
+    ("Verification is an independent assessment of how reliable, complete and accurate an inventory is. A materiality "
+     "threshold is often used to decide whether an error or omission is a material discrepancy; it is not a size below which "
+     "sources may be left out.", "Corporate Standard, chapter 10 and glossary"),
+    ("Assurance is limited or reasonable. Limited assurance is less rigorous and gives a negative opinion (the assurer is not "
+     "aware of a material change needed); reasonable assurance is more rigorous and gives a positive opinion.",
+     "Scope 3 Standard, chapter 10"),
+))
+# all a general answer is held to, as the second reading gets it
+KNOWN = {"figures and the only senses they are right in": list(dict.fromkeys(f.told for f in CHECKED)),
+         "definitions and requirements, with their conditions": list(DEFINITIONS),
+         "the app's own glossary": [f"{term}: {means}" for term, means in GLOSSARY]}
+
 INSTRUCTIONS = "\n".join([
     "You are Sustentra's AI. Answer one general question about greenhouse-gas accounting or verification: what a term "
     "means, how two methods differ, or which category something belongs to.",
@@ -209,6 +278,9 @@ INSTRUCTIONS = "\n".join([
     "Never say or suggest that every company must report both Scope 2 methods: that is required only of a company with "
     "operations in markets that offer product or supplier-specific data through contractual instruments. If you say who "
     "reports both, say this condition in the same sentence.",
+    "A second reader refuses whatever the lists below do not say, so explain with them, in your own words, and keep every "
+    "condition they give. Say nothing of what is allowed, required, common or best beyond them.",
+    *(f"- {said}" for said in DEFINITIONS),
     "If the question is not about greenhouse-gas accounting or verification, or asks about a particular company's own "
     "records, set answerable to false and leave answer empty.",
     "Where this Glossary of the app has the term, use its meaning:",
@@ -221,9 +293,12 @@ _BOTH = re.compile(r"\bboth\b|\btwo\b|\b2\s+(?:\w+\s+)?(?:methods|figures|totals
                    r"|\blocation[-\s]based\b.*\bmarket[-\s]based\b|\bmarket[-\s]based\b.*\blocation[-\s]based\b", re.IGNORECASE)
 _HAS_TO = re.compile(r"\b(?:must|shall|should|ha(?:s|ve)\s+to|needs?\s+to|required?|requires|requirement|mandatory|obligat\w+|always"
                      r"|(?:every|all|each|any)\s+compan(?:y|ies))\b"
-                     r"|(?<!can )(?<!may )(?<!can be )(?<!may be )\b(?:report|disclos)\w*", re.IGNORECASE)
-_IN_SUCH_MARKETS = re.compile(r"\bmarkets?\b(?![-\s]based)|\bcontractual\b|\bsupplier[-\s]specific\b", re.IGNORECASE)
-_WHATEVER = re.compile(r"\b(?:regardless|whatever|whichever|even|irrespective|whether\s+or\s+not)\b", re.IGNORECASE)
+                     r"|(?<!can )(?<!may )(?<!can be )(?<!may be )\b(?:report|disclos)(?!ed\s+(?:with|using|from)\s+(?!both|two|the\s+two))\w*",
+                     re.IGNORECASE)
+# the condition itself: markets where contractual instruments give such data, never just the word "market"
+_IN_SUCH_MARKETS = re.compile(r"\bcontractual\s+(?:instruments?|data|information)\b"
+                              r"|\bmarkets?\b(?![-\s]based)[^.;]*\b(?:contractual|(?:supplier|product)[-\s]specific)\b", re.IGNORECASE)
+_WHATEVER = re.compile(r"\b(?:regardless|whatever|whichever|even|irrespective|(?:any|all|every|each)\s+markets?|whether\s+or\s+not)\b", re.IGNORECASE)
 _NOT_ALL = re.compile(r"\bnot\s+(?:every|all)\b", re.IGNORECASE)
 _BOTH_SCOPES = re.compile(r"\bboth\s+scopes\b|\btwo\s+scopes\b|\bscopes?\s*1\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -311,6 +386,12 @@ def _unlisted_figure(said: str) -> bool:
             if not any(a <= m.start() and m.end() <= b for a, b in listed):
                 return True
     return False
+
+
+def sentences(said: str) -> list[str]:
+    """Each sentence or line of an answer that says something, for the second reading."""
+
+    return [" ".join(one.split()) for one in _SENTENCE.split(said) if re.search(r"\w", one)]
 
 
 def _both_for_all(said: str) -> bool:

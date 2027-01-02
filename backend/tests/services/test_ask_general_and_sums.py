@@ -33,7 +33,7 @@ def separate(answer: str) -> Any:
 
 def test_a_general_question_gets_an_answer_that_says_it_is_general() -> None:
     out = go(Script(step(general=True)), question=ASKED, isolated=separate(GENERAL))
-    assert out.status == "general" and out.citations == [] and out.model_calls == 2
+    assert out.status == "general" and out.citations == [] and out.model_calls == 3  # with the second reading
     assert out.answer == f"{ask.GENERAL_NOTE}\n\n{GENERAL}"
 
 

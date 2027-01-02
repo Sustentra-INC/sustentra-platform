@@ -230,7 +230,8 @@ def test_a_general_answer_comes_from_a_recorded_call_that_gets_only_the_question
     assert ok.status_code == 200 and ok.json()["status"] == "general", ok.text
     assert ok.json()["answer"].endswith(plain["answer"])
     assert model.systems[1] == ask.GENERAL_INSTRUCTIONS and model.contents[1] == "What is Scope 1?"
-    assert len(usage(eid)) == 2  # both calls are in the usage ledger
+    assert len(model.judged) == 1 and "Scope 1 is fuel" in model.judged[0]
+    assert len(usage(eid)) == 3  # every call is in the usage ledger, the second reading too
     for question in ("What does Tacoma burn in Scope 1?", "Is our Scope 1 complete?"):  # never the separate call
         model = FakeModel({"general": True}, {"general": True}, {"general": True})
         use(monkeypatch, model)

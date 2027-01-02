@@ -14,7 +14,7 @@ work out a sentence's grammar: what cannot be tied to a checked fact is not sent
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -51,6 +51,7 @@ class DocState:
     read: str = ""  # "", "halted", "partly_read" or "not_read"
     tags: frozenset[tuple[str, str]] = frozenset()  # category and fuel of the lines it is filed on
     sites: frozenset[str] = frozenset()
+    by_client: bool | None = None  # uploaded by the client; None: not known, so never said
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,10 @@ class Records:
     setup: frozenset[str] = frozenset()  # casefolded: the accepted approach and GWP set, the client and its contacts
     about: dict[str, Any] = field(default_factory=dict)  # the same, as the second reading gets it
     excluded: dict[str, str] = field(default_factory=dict)  # "meth:KEY" -> what is left out, as written
-    asked: dict[str, tuple[int, int, str]] = field(default_factory=dict)  # "req:ID" -> replies, files, what it asks for
+    # "req:ID" -> the client's own replies and files (never our team's), and what the request asks for
+    asked: dict[str, tuple[int, int, str]] = field(default_factory=dict)
+    # when things happened to a record, as "2025-03-04": {"req:ID": {"sent": …}, "doc:ID": {"received": …}}
+    dates: dict[str, dict[str, str]] = field(default_factory=dict)
     names: list[tuple[str, frozenset[str], re.Pattern[str]]] | None = field(default=None, repr=False, compare=False)
 
 
@@ -157,6 +161,8 @@ STATE_WORDS: tuple[tuple[str, str], ...] = (
     ("requested", r"\b(?:waiting|pending)\s+(?:on|for)\s+the\s+client\b|\bawaiting\s+the\s+client\b|\bwith\s+the\s+client\b"
                   r"|\brequested\b"),
     ("sent", r"\bsent\b|\b(?:went|gone)\s+(?:out\s+)?to\s+(?:the\s+)?client\b"),
+    ("replied", r"\b(?:replied|responded)\b|\b(?:got|gotten|come|came)\s+back\s+to\s+us\b"
+                r"|\b(?:client|they)\s+(?:(?:has|have|had|already|now)\s+)*answered\b"),
     ("resolved", r"\bresolved\b|\bclosed\b|\banswered\b"),
     ("open", r"\bopen\b|\boutstanding\b|\bunresolved\b"),
     ("covered", r"\bfull\s+set\b|\bno\s+gaps\b|\bfully\s+(?:backed|supported|evidenced)\b|\b(?:fully|completely|entirely)\s+covered\b|\bcovers?\s+(?:every|all)\b"),
@@ -164,7 +170,6 @@ STATE_WORDS: tuple[tuple[str, str], ...] = (
                 r"|\b(?:not|never)\s+reached\b|\bmissing\b|\black(?:s|ed|ing)?\b|\bskipp?ed\b|\bno\s+(?:\w+\s+)?bills?\s+covers?\b|\bnot\s+covered\b|\buncovered\b|\bgaps\b|\bgap\s+in\b"),
     ("passed", r"\b(?:passed|cleared)\s+(?:the\s+)?review\b"),
     ("received", r"\b(?:received|arrived|supplied)\b|\b(?:come|came)\s+in\b"),
-    ("replied", r"\b(?:replied|responded)\b"),
     ("signed_off", r"\bvalidated\b|\bsigned\b|\bcleared\b|\bchecked\b|\bvetted\b|\bagreed\b|\breplaced\b|\bsuperseded\b"
                    r"|\bready\s+(?:for|to)\s+(?:issue|sign\w*|submi\w+)\b|\bapproved\b|\bconfirmed\b|\bverified\b|\bsigned[\s-]+off\b|(?<!before )\bsign[\s-]?off\b|\bcertified\b|\bassured\b"),
     ("complete", r"\bfinal\b|\bcomplete\b|\ball\s+clear\b|\bfinished\b|\bdone\b"),
@@ -175,6 +180,9 @@ STATE_WORDS: tuple[tuple[str, str], ...] = (
 )
 # what the client sent has come in; our request that went out is "sent" and says nothing of that
 _GAVE = r"(?:sent|send|provided?|uploaded?|shared?|submitted|submit|forwarded|delivered|attached|given|gave|returned)"
+_CLIENT_NOT = re.compile(
+    rf"\b(?:client|they)\s+(?:(?:(?:has|have|had|did|is|are)\s*(?:not|n['’]t)|never)\s+|(?:has|have)\s+yet\s+to\s+)(?:(?:yet|been|also|even)\s+)*"
+    rf"(?:(?P<reply>repl(?:ied|y)|respond(?:ed)?|answer(?:ed)?|(?:got|gotten|come|get)\s+back)|{_GAVE})\b", re.IGNORECASE)
 _CLIENT_SENT = re.compile(
     rf"\b(?:client|they|supplier|utility)\s+(?:(?:has|have|had|did|already|now|since|just|also)\s+)*{_GAVE}\b"
     rf"|\b{_GAVE}\s+(?:in\s+|over\s+|back\s+)?by\s+(?:the\s+)?(?:client|supplier|utility)\b"
@@ -339,9 +347,11 @@ def tokens(text: str, records: Records) -> tuple[list[Token], str]:
     text = _take(found, text, _WHOLE_YEAR, lambda m: Token("period", m.start(), m.end(), ("whole", frozenset())))
     text = _take(found, text, _BARE_YEAR, lambda m: Token("period", m.start(), m.end(), ("year", frozenset({m[1]}))))
     text = _CONDITION.sub(lambda m: " " * len(m.group(0)), text)  # "once it is accepted" states nothing
+    text = _take(found, text, _CLIENT_NOT, lambda m: Token("state", m.start(), m.end(),
+                                                           "not_replied" if m["reply"] else "not_from_client"))
     text = _take(found, text, _CLIENT_SENT, lambda m: None if m["thing"] and re.search(
         r"\b(?:requests?|asks?|asked)\b[^.;:\n]*$", m.string[:m.start()], re.IGNORECASE)
-        else Token("state", m.start(), m.end(), "received"))
+        else Token("state", m.start(), m.end(), "received" if m["thing"] else "from_client"))
     text = _take(found, text, _SPELLED_GAPS, lambda m: _number_token(m, str(_WORDS.index(m[1].lower()))))  # "gaps" is a state
     for key, pattern in _STATES:
         text = _take(found, text, pattern, lambda m, key=key: Token("state", m.start(), m.end(), key))
@@ -546,6 +556,40 @@ class Place:
 
 
 @dataclass(frozen=True)
+class Side:
+    """One of the two figures of a difference."""
+
+    value: Decimal
+    months: frozenset[str]
+    tags: frozenset[tuple[str, str]]
+
+    def of(self, kind: str) -> set[str]:
+        return {v for k, v in self.tags if k == kind}
+
+
+_THAN = re.compile(r"\b(?:than|against|versus|vs\.?|(?:compared|relative|next)\s+(?:with|to))(?!\w)", re.IGNORECASE)
+_FIRST_THE_OTHER = re.compile(r"^\W*(?:(?:when\s+)?(?:compared|relative|next)\s+(?:with|to)|against|versus)\b[^,]*,", re.IGNORECASE)
+_TAKES_THE_OTHER = re.compile(r"(?:above|below|exceed\w*|beats?|outstrips?|short\s+of)$", re.IGNORECASE)
+
+
+def _zones(place: Place, word: Token) -> Callable[[int], bool]:
+    """For a comparison, whether a position in the text belongs to what is said to be higher or lower (the subject), not
+    to what it is compared with: "than B", "above B", "compared with B, …"."""
+
+    text = place.text
+    end = place.end or len(text)
+    front = _FIRST_THE_OTHER.match(text[place.start:word.start])
+    opening = place.start + front.end() if front else place.start
+    if than := _THAN.search(text, word.end, end):
+        after = than.start()
+    elif not front and _TAKES_THE_OTHER.match(text[word.start:word.end]):
+        after = word.start
+    else:
+        after = end
+    return lambda at: opening <= at < after
+
+
+@dataclass(frozen=True)
 class About:
     """What one stated number is of, as the record says: what a name beside it in the text has to agree with."""
 
@@ -599,6 +643,7 @@ class Checker:
         self.records = records
         self.quotes = {(_base(ref), " ".join(said.split()).casefold()) for ref, said in quotes}
         self.labels = labels or {}  # each ref's source label, as the panel shows it
+        self._read: dict[str, list[Token]] = {}  # each request's and exclusion's own text
         self.held: dict[str, list[ask_claims.Fact]] = {}
         for fact in facts:
             self.held.setdefault(_base(fact.ref), []).append(fact)
@@ -679,6 +724,8 @@ class Checker:
                         and (not fact.get("year") or m[:4] in fact.get("year"))}
             if doc:
                 of_month = {m for v in doc.values if v.number == stated for m in v.months} or of_month
+            if ("difference", "yes") in fact.tags and ref.startswith("calc:worked"):
+                into.held.append(self._sides_record(fact))
             about = About(frozenset(here) | ({ref} if doc else frozenset()), frozenset(tags), frozenset(of_month),
                           bool(doc and doc.tags))
             for one in {stated, abs(stated)}:
@@ -741,13 +788,17 @@ class Checker:
                                ("flagged as a possible duplicate", doc.flagged), ("reading", doc.read)):
                 if true:
                     out[word] = doc.read if word == "reading" else True
-            return out
+            if doc.by_client is not None:
+                out["uploaded by"] = "the client" if doc.by_client else "our own team, not the client"
+            return {**out, **self._when(ref)}
         if ref in records.requests:
             number, states, title = records.requests[ref]
-            return {"request": title, "number": number, "state": sorted(states)}
+            replies, files, text = records.asked.get(ref, (0, 0, ""))
+            return {"request": title, "number": number, "state": sorted(states), "asks for": text,
+                    "replies from the client": replies, "files from the client": files, **self._when(ref)}
         if ref in records.exclusions:
             return {"exclusion": self.labels.get(ref) or ref, "left out": records.excluded.get(ref, ""),
-                    "review": records.exclusions[ref]}
+                    "review": records.exclusions[ref], **self._when(ref)}
         for gap in records.gaps:
             if gap.ref == ref:
                 return {**dict(sorted(gap.tags)), "facility": own_site(records, gap.site),
@@ -760,9 +811,16 @@ class Checker:
         out = {"of": self.labels.get(ref) or ref}
         if ref.startswith("line:"):
             out["left out of the totals"] = ref in records.lines_left_out
-        if values := [{"value": str(f.value), "unit": f.unit, **dict(sorted(f.tags))} for f in self.held.get(ref, [])[:8]]:
+        if values := [{"value": str(f.value), "unit": f.unit, **{
+                k: f.get(k).pop() if len(f.get(k)) == 1 else sorted(f.get(k)) for k in sorted({k for k, _ in f.tags if ":" not in k})}}
+                for f in self.held.get(ref, [])[:8]]:
             out["figures"] = values
         return out
+
+    def _when(self, ref: str) -> dict[str, Any]:
+        """What happened to a record and on which date; a date in its own text is not one of these."""
+
+        return {"dates of what happened to it": self.records.dates.get(ref) or "not known"}
 
     def _same_period(self, period: frozenset[str], fact: ask_claims.Fact) -> bool:
         names = fact.get("month")
@@ -810,14 +868,17 @@ class Checker:
                 "incomplete": not all(accepted),
                 "duplicate_not": not doc.flagged,
                 "received": not doc.withdrawn,
+                "from_client": doc.by_client is True and not doc.withdrawn,
                 "passed": bool(accepted) and all(accepted),
                 "could_read": doc.read not in ("halted", "not_read"),
                 "not_all_accepted": not all(accepted),
             }.get(state, False)
         if ref in records.requests:
             replies, files, _ = records.asked.get(ref, (0, 0, ""))
-            if state in ("received", "replied"):  # what came back from the client, never that our request went out
-                return (files if state == "received" else replies) > 0
+            if state in ("received", "from_client", "replied"):  # from the client, never that our request went out
+                return (replies if state == "replied" else files) > 0
+            if state in ("not_replied", "not_from_client"):  # only of a request that was sent
+                return self.holds("sent", ref, "") and (replies if state == "not_replied" else files) == 0
             return bool(records.requests[ref][1] & set({
                 "not_sent": ("not_yet_sent", "draft"), "requested": ("requested",), "sent": ("requested", "resolved"),
                 "resolved": ("resolved",), "open": ("not_yet_sent", "draft", "requested"), "withdrawn": ("withdrawn",),
@@ -925,6 +986,9 @@ class Checker:
             return self._attention(out, state, claim, sources[0], span_tokens, said)
         if kind == "all" and state and (named := self._of_those_named(out, state, claim, sources, span_tokens, said, place)):
             return named
+        if kind in ("state", "all") and len(sources) == 1 and sources[0][0] in self.records.documents and not any(
+                t.kind == "site" for t in span_tokens) and (rest := _OTHER_MONTHS.search(place.words)):
+            return self._other_months(out, state, sources[0][0], rest, span_tokens)
         if kind in ("state", "all") and state and _THE_OTHERS.search(place.words) and all(
                 ref in self.records.documents for ref, _, _ in sources):
             return self._the_others(out, state, sources, sites, labels, span_tokens, place)
@@ -1005,6 +1069,7 @@ class Checker:
                 self._ranked(out, claim, each, span_tokens)
             elif kind == "comparison":
                 self._comparison(out, claim, each, span_tokens)
+                self._like_for_like(out, each, span_tokens, said, place)
                 if out.direction in ("higher", "lower") and not ranked:
                     self._in_order(each, span_tokens, out.sides)
         if kind in ("figure", "sum") and any(t.kind == "number" and t.value in out.numbers for t in span_tokens):
@@ -1022,16 +1087,20 @@ class Checker:
             out.sites |= {s.casefold() for s in self.records.sites}
         word = next((t for t in span_tokens if t.kind == "compare" and t.value in ("higher", "lower")), None)
         if kind == "figure" and word and len(sources) == 1 and sources[0][0].endswith("_total"):
+            own = {side: f for f in self.held.get(sources[0][0], []) for side in f.get("side")
+                   if side in ("reported", "recalculated") and len(f.get("side")) == 1 and ("difference", "yes") not in f.tags}
             signed = [f.value for f in self.held.get(sources[0][0], []) if f.value and (
                 f.unit == "%" or ("difference", "yes") in f.tags) and any(
                 f.unit in units and n and abs(round(f.value, 1)) == abs(round(n, 1)) for n, units in out.numbers.items())]
-            if signed:  # recalculated minus reported; the other way round where "reported" is said first
-                theirs = next((t.start for t in span_tokens if t.kind == "label" and t.value == ("side", "reported")), None)
-                ours = signed[0] > 0
-                ours = not ours if theirs is not None and theirs < word.start else ours
-                out.direction = "higher" if ours else "lower"
+            if signed:  # recalculated minus reported
+                whose = self._company_side(place, word)
+                if not whose:
+                    raise Wrong("comparison_sides_unknown", "Say which is higher, the recalculated figure or the reported one.")
+                out.direction = "higher" if (signed[0] > 0) == (whose == "recalculated") else "lower"
+                out.held.append({**{f"{side} total": str(f.value) for side, f in sorted(own.items())},
+                                 "the higher of the two": "recalculated" if signed[0] > 0 else "reported (the client's own)"})
         if kind == "figure" and word and len(sources) == 1 and sources[0][0].startswith("calc:worked"):
-            self._which_side(out, sources[0][0], span_tokens, word)
+            self._which_side(out, sources[0][0], span_tokens, said, word, place)
         out.subjects = len(sources)
         out.refs = {ref for ref, _, _ in sources}
         for ref, _, _ in sources:
@@ -1042,8 +1111,8 @@ class Checker:
             if not sources:
                 raise Wrong("state_without_record", f"Which record is {state}?")
             written = {t.value for t in said if t.kind == "number"}
-            months = frozenset(m for t in said if t.kind == "period" and t.value[0] == "months" for m in self.records.months
-                               if m in t.value[1] or "????" + m[4:] in t.value[1])
+            months = frozenset(m for t in ([t for t in span_tokens if t.kind == "period"] or said)
+                               if t.kind == "period" and t.value[0] == "months" for m in self.records.months if _says(t.value[1], m))
             accepted_setup = state == "accepted" and any(t.kind == "setup" for t in said)
             for ref, value, _ in sources:  # a file's state is the whole file's unless the words give the part
                 if not (accepted_setup and ref in ("eng:setup", "meth:gwp")) and not self.holds(
@@ -1070,7 +1139,14 @@ class Checker:
             elif ref in self.records.requests:
                 out.reqs.add(ref)
             elif ref in self.records.duplicate_checks:
-                out.docs |= {f"doc:{d}" for d in self.records.duplicate_checks[ref]}
+                pair = [f"doc:{d}" for d in self.records.duplicate_checks[ref] if f"doc:{d}" in self.records.documents]
+                out.docs |= set(pair)
+                shown = [self.records.documents[d].values for d in pair]
+                if shown:  # what every one of them shows: the same month, the same amount
+                    out.months |= frozenset.intersection(*(frozenset(m for v in values for m in v.months) for values in shown))
+                    for number, measure in set.intersection(*({(v.number, ask_claims.unit_name(v.unit)) for v in values if v.number is not None}
+                                                              for values in shown)):
+                        out.number(number, measure)
         self._own_words(out, [ref for ref, _, _ in sources], span_tokens, sentence, place)
         if period and not out.months >= period and not (period == self.records.months and any(
                 t.kind == "period" and t.start in out.settled for t in span_tokens)):
@@ -1103,8 +1179,17 @@ class Checker:
         if noun and {name for name, pattern in _NOUNS if pattern.search(claim.words)} - {noun}:
             raise Wrong("set_not_of_words", f"That counts {counted}: say so.")
         own = set(_ATTENTION_STATES.get(key, ()))
-        if own and not own & {t.value for t in said if t.kind == "state"}:
+        words = {t.value for t in said if t.kind == "state"}
+        if own and not own & words:
             raise Wrong("state_not_in_words", f"That counts {counted}: say so.")
+        narrow = _ATTENTION_OWN.get(key)
+        if narrow and narrow not in words:  # "2 requests are open": only where no other request is
+            for wider in words & own:
+                there = [r for r in self.records.requests if self.holds(wider, r, "")]
+                if {str(f.value) for f in self.held.get(ref, []) if not f.unit} != {str(len(there))}:
+                    raise Wrong("state_not_in_words", f"That counts {counted}: say so.")
+                out.held.append({f"requests that are {wider.replace('_', ' ')}, in the whole engagement":
+                                 [_member(self.records, r) for r in there]})
         counts = [str(t.value) for t in span_tokens if t.kind == "number"]
         if value := value or claim.value.strip() or (counts[0] if len(counts) == 1 else ""):
             self.figure(ref, value, unit, frozenset(), (), [], out)
@@ -1178,6 +1263,10 @@ class Checker:
             raise Wrong("others_not_known", "Those named before are not all of the same kind: say which documents those are.")
         if any(not self.holds(state, ref, "") for ref in others):
             raise Wrong("all_not_so", f"Not every one of the others is {state.replace('_', ' ')}.")
+        if (many := _OTHERS_COUNTED.search(place.words)) and _count(many[1]) != len(others):
+            raise Wrong("count_wrong", f"There are {len(others)} others, not {many[1]}.")
+        if many:
+            out.number(Decimal(len(others)), "")
         out.held += [self.record(ref) for ref in sorted(others)]
         for doc in (self.records.documents[ref] for ref in others):
             out.sites |= {s.casefold() for s in doc.sites}
@@ -1188,6 +1277,29 @@ class Checker:
         out.states.add(state)
         out.every = out.aggregate = True
         out.refs, out.subjects = set(others), len(others)
+        return out
+
+    def _other_months(self, out: Checked, state: str, ref: str, rest: re.Match[str], span_tokens: Sequence[Token]) -> Checked:
+        """"In that file, January is accepted and the other three months are not": each month of the file is looked at."""
+
+        doc = self.records.documents[ref]
+        held = {m: [v.accepted for v in doc.values if m in v.months] for v in doc.values for m in v.months}
+        given = {m for t in span_tokens if t.kind == "period" and t.value[0] == "months"
+                 for m in held if _says(t.value[1], m)}
+        others = set(held) - given
+        if state not in ("partly_accepted", "accepted") or not given or not others or any(
+                not all(held[m]) for m in given) or any(any(held[m]) for m in others):
+            raise Wrong("others_not_known", "Give the months that are accepted and the months that are not.")
+        if rest[1]:
+            if _count(rest[1]) != len(others):
+                raise Wrong("count_wrong", f"There are {len(others)} other months, not {rest[1]}.")
+            out.number(Decimal(len(others)), "")
+        out.docs, out.refs, out.subjects, out.kind = {ref}, {ref}, 1, "state"
+        out.sites |= {s.casefold() for s in doc.sites}
+        out.tags |= doc.tags
+        out.months |= given
+        out.states |= {"accepted", "partly_accepted"}
+        out.held.append(self.record(ref))
         return out
 
     def _of_checks(self, out: Checked, claim: Any, sources: Sequence[tuple[str, str, str]], span_tokens: Sequence[Token],
@@ -1241,8 +1353,19 @@ class Checker:
                 t.kind in ("state", "quantifier", "negation", "never") or (t.kind == "period" and t.value[0] == "whole")
                 for t in span_tokens):
             return False
+        named = {t.value for t in span_tokens if t.kind == "site"}
+        labels = {t.value for t in span_tokens if t.kind == "label" and t.value[0] in _NAMING}
         held = {m for ref in docs for v in self.records.documents[ref].values for m in v.months}
-        if not period <= held or any(self.records.documents[ref].withdrawn for ref in docs):
+        # of each facility and each fuel the words name, a bill of its own for every month
+        for site in named or {""}:
+            for kind in {k for k, _ in labels} or {""}:
+                for item in [x for x in labels if x[0] == kind] or [None]:
+                    there = {m for ref in docs for doc in [self.records.documents[ref]] if item is None or _labelled(item, doc.tags)
+                             for v in doc.values if not site or site == v.site.casefold()
+                             or (not v.site and {site} == {s.casefold() for s in doc.sites}) for m in v.months}
+                    if not period <= there:
+                        raise Wrong("none_missing_not_so", "Not every one of those months has a bill of that facility and fuel.")
+        if any(self.records.documents[ref].withdrawn for ref in docs):
             raise Wrong("none_missing_not_so", "Months are missing there.")
         out.kind, out.docs, out.subjects = "state", docs, len(docs)
         out.months |= held
@@ -1267,21 +1390,34 @@ class Checker:
             raise Wrong("comparison_shape", "Name the facility whose figure comes first, and what is compared.")
         given = {next(iter(s)): raw for s, (_, _, raw, _) in zip(sites, each, strict=True)}
         every: dict[str, Decimal] = {}
+        once: dict[str, Decimal] = {}  # the same, with only one of each possible duplicate
+        over: dict[str, set[str]] = {}
+        again = {f"doc:{d}" for pair in self.records.duplicate_checks.values()
+                 for d in sorted(d for d in pair if f"doc:{d}" in self.records.documents
+                                 and not self.records.documents[f"doc:{d}"].aside)[1:]}
         for ref, _ in self.universe("documents", (), labels, frozenset()):
             doc = self.records.documents[ref]
             for v in doc.values if not (doc.aside or doc.withdrawn) else ():
                 if ask_claims.unit_name(v.unit) not in units or not v.site or v.number is None:
                     raise Wrong("ranking_not_known", "Not every bill there can be compared: give the figures alone.")
-                every[v.site.casefold()] = every.get(v.site.casefold(), Decimal(0)) + v.number
+                at = v.site.casefold()
+                every[at] = every.get(at, Decimal(0)) + v.number
+                once[at] = once.get(at, Decimal(0)) + (Decimal(0) if ref in again else v.number)
+                over.setdefault(at, set()).update(v.months)
         first = next(iter(sites[0]))
         others = (every if direction == "higher" else given).items()
         right = len(given) == len(each) and set(every) == set(given) and all(
             (given[first] > most if direction == "higher" else every[first] < most) for site, most in others if site != first)
+        if right and any(not (once[first] > every[at] if direction == "higher" else every[first] < once[at])
+                         for at in every if at != first):
+            raise Wrong("ranking_not_known", "It turns on bills that may be duplicates: say so and give the figures alone.")
         if not right:
             raise Wrong("comparison_wrong", f"The bills do not show that the first facility's is the {direction[:-2]}est.")
         out.direction = direction
-        out.held.append({"total of every bill of each facility": {own_site(self.records, s): str(n) for s, n in every.items()},
-                         "unit": next(iter(units))})
+        out.held.append({"total of every bill of each facility": {
+            own_site(self.records, s): {"total": str(n), "months with a bill": sorted(over[s]),
+                                        **({"total with each possible duplicate once": str(once[s])} if once[s] != n else {})}
+            for s, n in every.items()}, "unit": next(iter(units))})
 
     def _of_its_months(self, kind: str, sources: Sequence[tuple[str, str, str]], span_tokens: Sequence[Token],
                        out: Checked) -> None:
@@ -1297,23 +1433,149 @@ class Checker:
         if said != own:
             raise Wrong("sum_of_other_months", "That sum is of other months: give the months it is of.")
 
-    def _which_side(self, out: Checked, ref: str, span_tokens: Sequence[Token], word: Token) -> None:
-        """Which of two facilities a worked difference is in favour of: its two figures, found again, say so."""
+    def _sides(self, fact: ask_claims.Fact) -> tuple[Side, Side] | None:
+        """The two figures a worked difference is between, the higher one first: as ``calculate`` kept them, or else the
+        only two figures held that give it. None when they cannot be told."""
 
-        for fact in self.held.get(ref, []):
-            pair = fact.get("site")
-            if ("difference", "yes") not in fact.tags or len(pair) != 2 or abs(fact.value) not in {abs(n) for n in out.numbers}:
-                continue
-            held = [(f.value, next(iter(f.get("site")))) for facts in self.held.values() for f in facts
+        def months(one: ask_claims.Fact | ask_claims.Tags) -> frozenset[str]:
+            tags = one.tags if isinstance(one, ask_claims.Fact) else one
+            names, years = ({v for k, v in tags if k == kind} for kind in ("month", "year"))
+            return frozenset(m for m in self.records.months if _MONTH_NAMES[int(m[5:]) - 1] in names and (
+                not years or m[:4] in years)) if names else self.records.months
+
+        kept = []
+        for which in ("first:", "second:"):
+            tags = frozenset((k.removeprefix(which), v) for k, v in fact.tags if k.startswith(which))
+            if value := next((v for k, v in tags if k == "value"), None):
+                kept.append(Side(Decimal(value), months(tags), tags - {("value", value)}))
+        if len(kept) != 2:
+            held = [(f.value, Side(f.value, months(f), f.tags)) for facts in self.held.values() for f in facts
                     if f.unit == fact.unit and len(f.get("site")) == 1 and ("difference", "yes") not in f.tags]
-            more = {a for x, a in held for y, b in held if {a, b} == pair and x - y == abs(fact.value)}
-            named = [t.value for t in span_tokens if t.kind == "site" and t.start < word.start]
-            if len(more) != 1 or not named or len(set(named)) != 1:
-                continue
-            if (named[0] in more) != (word.value == "higher"):
-                raise Wrong("comparison_wrong", f"It is {own_site(self.records, next(iter(more)))} that is higher.")
-            out.direction = word.value
-            out.held.append({"higher": own_site(self.records, next(iter(more))), "by": str(abs(fact.value)), "unit": fact.unit})
+            pairs = {(a, b) for x, a in held for y, b in held if a.of("site") | b.of("site") == fact.get("site")
+                     and x - y == abs(fact.value) and (a.of("site") != b.of("site") or len(fact.get("site")) == 1)}
+            if len({(frozenset(a.of("site")), a.months, frozenset(b.of("site")), b.months) for a, b in pairs}) != 1:
+                return None
+            kept = list(next(iter(pairs)))
+        return (kept[0], kept[1]) if kept[0].value >= kept[1].value else (kept[1], kept[0])
+
+    def _sides_record(self, fact: ask_claims.Fact) -> dict[str, Any]:
+        sides = self._sides(fact)
+        if sides is None:
+            return {"difference between": "two figures that are not known, so which is higher is not known"}
+        return {"difference between": [
+            {"amount": str(one.value), "unit": fact.unit, "facility": [own_site(self.records, s) for s in sorted(one.of("site"))],
+             "months": sorted(one.months), **{k: sorted(one.of(k)) for k in ("scope", "category", "fuel", "side", "basis") if one.of(k)}}
+            for one in sides], "the higher one": "the first"}
+
+    def _which_side(self, out: Checked, ref: str, span_tokens: Sequence[Token], said: Sequence[Token], word: Token,
+                    place: Place) -> None:
+        """Which of the two figures of a worked difference is the higher: the words must name each on its own side, and
+        two facilities are compared over the same months, which are named when they are not the whole period."""
+
+        facts = [f for f in self.held.get(ref, []) if ("difference", "yes") in f.tags and abs(f.value) in {abs(n) for n in out.numbers}]
+        if not facts:
+            return
+        sides = self._sides(facts[0])
+        if sides is None:
+            raise Wrong("comparison_sides_unknown", "Which of the two is higher is not known: give the two figures instead.")
+        first, second = sides
+        zone = _zones(place, word)
+
+        def told(kind: str, one: Side, subject: bool) -> bool | None:
+            """Whether what the words name there is that figure's; None when they name nothing that tells the two apart."""
+
+            named: set[str] = set()
+            for t in span_tokens:
+                if zone(t.start) != subject:
+                    continue
+                if kind == "month" and t.kind == "period" and t.value[0] == "months":
+                    named |= {m for m in self.records.months if _says(t.value[1], m)}
+                elif kind == "site" and t.kind == "site":
+                    named.add(t.value)
+                elif t.kind == "label" and t.value[0] == kind:
+                    named.add(t.value[1])
+            return None if not named else named == set(one.months if kind == "month" else one.of(kind))
+
+        apart = [k for k in ("site", "scope", "category", "fuel", "refrigerant", "flow", "basis") if first.of(k) != second.of(k)]
+        if self._of_all_held(place, [(one.of("site"), one.months, one.tags) for one in sides]):
+            pass  # "on the bills held": of every bill each has, whatever its months; the second reading gets them
+        elif first.months != second.months and self._gaps_told(place, sides):
+            pass  # both totals stand in the sentence, and the answer says which months the one or the other lacks
+        elif first.months != second.months:
+            if None in (told("month", first, True), told("month", first, False)):
+                raise Wrong("comparison_other_months", "The two figures are of different months: give each with its own months.")
+            apart.append("month")
+        else:
+            own = [t for t in span_tokens if t.kind == "period"] or [t for t in said if t.kind == "period"]
+            whole = any(t.value[0] == "whole" for t in own)
+            given = {m for t in own if t.value[0] == "months" for m in self.records.months if _says(t.value[1], m)}
+            if first.months != self.records.months and (given != first.months or whole):
+                raise Wrong("comparison_months_not_said", "Say which months the two figures are of: " + ", ".join(sorted(first.months)) + ".")
+        ways = []
+        for higher in (True, False):
+            subject, other = (first, second) if higher else (second, first)
+            seen = [x for k in apart for x in (told(k, subject, True), told(k, other, False))]
+            if any(x is not None for x in seen) and not any(x is False for x in seen):
+                ways.append("higher" if higher else "lower")
+        if len(ways) != 1:
+            raise Wrong("comparison_sides_unknown", "The words do not name the two figures each on its own side of the comparison.")
+        if ways[0] != word.value:
+            raise Wrong("comparison_wrong", f"It is the other way round: {first.value} is the higher, {second.value} the lower.")
+        out.direction = word.value
+
+    def _gaps_told(self, place: Place, sides: Sequence[Side]) -> bool:
+        """Whether the answer itself gives both figures beside the difference, and says for each facility every month of
+        the reporting period its figure has no bill for."""
+
+        start, end = place.sentence
+        if not {abs(one.value) for one in sides} <= {abs(t.value) for t in place.found if t.kind == "number" and t.value is not None and start <= t.start < end}:
+            return False
+        for one in sides:
+            lacks = self.records.months - one.months
+            told = {m for a, b in place.sentences if _ABSENT.search(place.text[a:b])
+                    and {t.value for t in place.found if t.kind == "site" and a <= t.start < b} == one.of("site")
+                    for t in place.found if t.kind == "period" and t.value[0] == "months" and a <= t.start < b
+                    for m in self.records.months if _says(t.value[1], m)}
+            if not lacks <= told:
+                return False
+        return True
+
+    def _of_all_held(self, place: Place, sides: Sequence[tuple[Collection[str], frozenset[str], Collection[tuple[str, str]]]]) -> bool:
+        """"On the bills held": each figure is of every month its facility has a bill of that kind for."""
+
+        if not _BILLS_HELD.search(place.text[slice(*place.sentence)]):
+            return False
+        for sites, months, tags in sides:
+            kinds = [t for t in tags if t[0] in _NAMING and t[0] != "scope"]
+            have = {m for ref, _ in self.universe("values", sites, kinds, frozenset()) for doc in [self.records.documents[ref]]
+                    if not (doc.aside or doc.withdrawn) for v in doc.values if v.site.casefold() in sites for m in v.months}
+            if not sites or not have or months != have:
+                return False
+        return True
+
+    def _company_side(self, place: Place, word: Token) -> str:
+        """Whose figure the words say is higher or lower: "reported" (the client's own) or "recalculated"; "" when they
+        do not say, or name one side twice."""
+
+        words = _WHOSE_RECORDS.sub(lambda m: " " * len(m.group(0)), place.words)
+        zone = _zones(place, word)
+        client = str(self.records.about.get("client") or "")
+        theirs = [*_THEIRS.finditer(words), *(re.finditer(rf"(?<!\w){re.escape(client)}(?!\w)", words, re.IGNORECASE) if client else ())]
+        found: dict[bool, set[str]] = {True: set(), False: set()}
+        for side, matches in (("reported", theirs), ("recalculated", _OURS.finditer(words))):
+            for m in matches:
+                found[zone(place.start + m.start())].add(side)
+        subject, other = found[True], found[False]
+        if len(subject) == 1 and not subject & other:
+            return next(iter(subject))
+        if not subject and len(other) == 1:
+            return "recalculated" if other == {"reported"} else "reported"
+        if other or not (which := _WHICH_IS.search(place.text[place.sentence[0]:word.start])):
+            return ""
+        # "it was reported as A and recalculates to B, which is lower": of the one named last, in its own part of the sentence
+        last = re.split(r"[,;:]|\b(?:and|but|while)\b", which[1].rstrip(" ,"))[-1]
+        named = {side for side, pattern in (("reported", _THEIRS), ("recalculated", _OURS)) if pattern.search(last)}
+        return next(iter(named)) if len(named) == 1 and not _THAN.search(last) else ""
 
     def _open_inputs(self, out: Checked, refs: Sequence[str], span_tokens: Sequence[Token], words: str) -> None:
         """A total with inputs open is the recalculated one; the categories named must be ones with values waiting."""
@@ -1341,14 +1603,15 @@ class Checker:
         """What an exclusion, a request or the set-up says itself: its dates, facility and fuel are so as written."""
 
         records = self.records
+        self._its_dates(out, refs, span_tokens, place)
         written: list[Token] = []
         if any(ref in records.requests for ref in refs) and not (_ASKED.search(sentence) or any(
                 t.kind == "state" and all(self.holds(t.value, ref, "") for ref in refs) for t in span_tokens)):
             return  # what was asked for is said of the request, never of a bill that is here
         for ref in refs:
             if said := (records.excluded.get(ref) if ref in records.exclusions else
-                        f"{records.requests[ref][2]}. {records.asked.get(ref, (0, 0, ''))[2]}" if ref in records.requests else ""):
-                written += tokens(said, replace(records, requests={}, names=None))[0]
+                        self._asks_for(ref) if ref in records.requests else ""):
+                written += self._tokens_of(ref, said)
         months = {m for t in written if t.kind == "period" and t.value[0] == "months" for m in t.value[1]}
         dated = {m for m in months if m[:4] != "????"}
         whole = {m for m in records.months if _says(months, m)}
@@ -1356,17 +1619,32 @@ class Checker:
             out.months |= dated | whole
             out.sites |= {t.value for t in written if t.kind == "site"}
             out.tags |= {t.value for t in written if t.kind == "label" and t.value[0] in _NAMING}
+        if dated and records.months and refs and all(ref in records.exclusions for ref in refs) and (
+                side := re.search(r"\b(before|after)\s+(?:the\s+)?(?:reporting\s+)?period\b", place.words, re.IGNORECASE)) and not (
+                max(dated) < min(records.months) if side[1].lower() == "before" else min(dated) > max(records.months)):
+            raise Wrong("period_not_of_records", f"The record's own date is not {side[1].lower()} the reporting period.")
         for t in span_tokens:
             if t.kind != "period" or t.value[0] != "whole" or not dated or not all(ref in records.exclusions for ref in refs):
                 continue
             side = re.search(r"\b(before|after)\s+(?:the\s+)?$", place.text[:t.start], re.IGNORECASE)
-            if side and records.months and (max(dated) < min(records.months) if side[1].lower() == "before"
-                                            else min(dated) > max(records.months)):
+            if side and records.months:
                 out.settled.add(t.start)
+        if refs and all(ref in records.exclusions for ref in refs):  # "it closed in October": the exclusion's own word, no state
+            own_words = " ".join(records.excluded.get(ref, "") for ref in refs).casefold()
+            out.settled |= {t.start for t in span_tokens if t.kind == "state" and t.value in ("resolved", "complete")
+                            and re.search(rf"\b{re.escape(place.text[t.start:t.end].casefold())}\b", own_words)}
         if "eng:setup" in refs and records.months and not any(pattern.search(sentence) for name, pattern in _NOUNS
                                                               if name in ("documents", "values", "requests")):
             given = {m for t in span_tokens if t.kind == "period" and t.value[0] == "months" for m in t.value[1]}
             dates = set(re.findall(r"\b\d\d/\d\d/\d{2,4}\b", place.words)) - set(records.about.get("reporting period") or ())
+            ends = [_year_month(str(day)) for day in records.about.get("reporting period") or ()]
+            if _PERIOD_IS.search(place.words) and given and (dates or given not in (
+                    {min(records.months), max(records.months)}, set(records.months))) and ends:
+                raise Wrong("setup_period", "That is not the reporting period.")
+            for t in span_tokens:  # "three facilities": all the engagement has
+                if t.kind == "number" and t.value == len(records.sites) and re.match(
+                        r"\s+(?:sites?|facilit(?:y|ies))\b(?!\s+(?:with|that|have|has|are|is|lack))", place.text[t.end:], re.IGNORECASE):
+                    out.number(t.value, "")
             if not dates and given in ({min(records.months), max(records.months)}, set(records.months)):
                 out.months |= records.months
         known = (records.requests, records.exclusions, records.documents)
@@ -1376,6 +1654,46 @@ class Checker:
                              if {ref.removeprefix("doc:") for ref in refs} <= pair for d in pair}
             out.states |= {t.value for t in span_tokens if t.kind == "state" and all(self.holds(t.value, ref, "") for ref in refs)}
 
+    def _asks_for(self, ref: str) -> str:
+        return f"{self.records.requests[ref][2]}. {self.records.asked.get(ref, (0, 0, ''))[2]}"
+
+    def _tokens_of(self, ref: str, said: str) -> list[Token]:
+        """What a record's own text says, read once for all the facts about it."""
+
+        if ref not in self._read:
+            self._read[ref] = tokens(said, replace(self.records, requests={}, names=_file_names(self.records)))[0]
+        return self._read[ref]
+
+    def _its_dates(self, out: Checked, refs: Sequence[str], span_tokens: Sequence[Token], place: Place) -> None:
+        """A date in a record's own text or on a bill ("receipts for August") is not when the record was sent, answered,
+        accepted or left out: a date said of such an event has to be that event's own."""
+
+        records = self.records
+        if not refs or not all(any(ref in held for held in (records.requests, records.exclusions, records.documents)) for ref in refs):
+            return
+        for t in span_tokens:
+            if t.kind != "period" or t.value[0] != "months":
+                continue
+            before = place.text[place.sentence[0]:t.start]
+            event = _EVENT_DATE.search(before)
+            if not event:
+                continue
+            if all(ref in records.documents for ref in refs) and not (_A_DAY.fullmatch(place.text[t.start:t.end]) or _ARRIVED.search(event[0])):
+                continue  # "accepted in March": the bills of March
+            if all(ref in records.exclusions and event[1].casefold() in records.excluded.get(ref, "").casefold() for ref in refs):
+                continue  # "closed in October": what the exclusion itself says
+            kind = next((name for name, pattern in _EVENTS if pattern.search(event[0])), "")
+            for ref in refs:
+                real = records.dates.get(ref, {}).get(kind, "")
+                day = _A_DAY.fullmatch(place.text[t.start:t.end])
+                if not real or not _says(t.value[1], real[:7]) or (day and _iso(day[0]) != real):
+                    raise Wrong("date_not_of_event", f"No record gives that as the date of '{kind}': leave the date out.")
+            out.settled.add(t.start)
+        if any(ref in records.exclusions for ref in refs):
+            for t in span_tokens:
+                if t.kind == "period" and t.value[0] == "months" and re.search(r"\bnot\s+(?:in|on|during)\s+$|\b(?:until|from|since)\s+$", place.text[:t.start], re.IGNORECASE):
+                    raise Wrong("date_not_of_event", "The record does not say that of the date: give its own words.")
+
     def _settle(self, out: Checked, span_tokens: Sequence[Token], place: Place) -> None:
         """The small words of a fact that holds: "both", "the one bill", "no reply", and a document's own quoted words."""
 
@@ -1383,7 +1701,10 @@ class Checker:
         docs = [records.documents[ref] for ref in out.docs if ref in records.documents]
         for t in span_tokens:
             after = place.text[t.end:t.end + 60]
-            if t.kind == "quantifier" and t.value == "both" and len(docs) == 1 and out.kind in ("figure", "state"):
+            if t.kind == "quantifier" and t.value in ("every", "each", "all") and "covered" in out.states and re.match(
+                    r"\s+(?:the\s+)?months?\b", after) and out.months >= records.months:
+                out.settled.add(t.start)
+            elif t.kind == "quantifier" and t.value == "both" and len(docs) == 1 and out.kind in ("figure", "state"):
                 held = [v for v in docs[0].values if v.number is not None]
                 named = {x.value for x in span_tokens if x.kind == "site"}
                 noun = re.match(r"\s+(?:the\s+)?([\w-]+)", after)
@@ -1404,8 +1725,14 @@ class Checker:
                     out.settled.add(t.start)
                     out.held.append({"replies to the request": asked[0], "files sent in reply": asked[1]})
         for ref in out.reqs:
-            if (came := _A_REPLY.search(place.words)) and records.asked.get(ref, (1, 1, ""))[0 if came["reply"] else 1] == 0:
-                raise Wrong("state_not_so", "Nothing of that kind came back on that request.")
+            replies, files, _ = records.asked.get(ref, (0, 0, ""))
+            for came in _A_REPLY.finditer(place.words):
+                if (replies if came["reply"] else files) == 0:
+                    raise Wrong("state_not_so", "Nothing of that kind came from the client on that request.")
+            for none in _NO_REPLY.finditer(place.words):
+                if (replies if none["reply"] else files) or (none["reply"] and not self.holds("sent", ref, "") and not
+                                                             self.holds("resolved", ref, "")):
+                    raise Wrong("state_not_so", "That request has a reply, or it was never sent.")
         if quote := _QUOTE.search(place.words):
             said = " ".join(quote[1].split()).casefold()
             for ref in sorted(out.docs & {held for held, _ in self.quotes}):
@@ -1462,6 +1789,32 @@ class Checker:
         out.held.append({"compared": f"{a} {unit} ({called(each[0])}) is {direction} than {b} {unit} ({called(each[1])})",
                          "difference": str(abs(a - b)),
                          **({"percent of the second": str(round(abs(a - b) / abs(b) * 100, 2))} if b else {})})
+
+    def _like_for_like(self, out: Checked, each: Sequence[tuple[Any, ...]], span_tokens: Sequence[Token],
+                       said: Sequence[Token], place: Place) -> None:
+        """Two facilities' figures of different months are compared only where the words give the months or the files of
+        both; and the company's own total is never called ours, whatever the words for it."""
+
+        if out.direction not in ("higher", "lower"):
+            return
+        a, b = (next(iter(out.about.get(shown, [])), About()) for _, shown, *_ in each)
+        word = next((t for t in span_tokens if t.kind == "compare" and t.value in ("higher", "lower")), None)
+        sites = [{o for o in one.owners if not o.startswith("doc:")} for one in (a, b)]
+        if a.months and b.months and a.months != b.months and sites[0] != sites[1]:
+            if self._of_all_held(place, [(owners, one.months, one.tags) for owners, one in zip(sites, (a, b), strict=True)]) or self._gaps_told(
+                    place, [Side(shown, one.months, frozenset(("site", o) for o in owners)) for owners, one, (_, shown, *_) in zip(
+                        sites, (a, b), each, strict=True)]):
+                return
+            files = {ref for t in said if t.kind == "doc" for ref in t.value}
+            given = {m for t in said if t.kind == "period" and t.value[0] == "months" for m in self.records.months if _says(t.value[1], m)}
+            if not {_base(ref) for ref, *_ in each} <= files and not a.months | b.months <= given:
+                raise Wrong("comparison_other_months", "The two figures are of different months: give each with its own months.")
+        if word and set(out.sides) == {"reported", "recalculated"} and self._company_side(place, word) not in ("", out.sides[0]):
+            raise Wrong("comparison_order", "Say it the way round the fact does: the first figure's side first, then the second's.")
+        for (ref, *_), one in zip(each, (a, b), strict=True):
+            if one.months:
+                out.held.append({"of": self.labels.get(_base(ref)) or _base(ref), "months": sorted(one.months),
+                                 "facility": [own_site(self.records, o) for o in sorted(one.owners) if not o.startswith("doc:")]})
 
     def _both(self, out: Checked) -> About:
         """What a sum or a difference of the figures checked so far is of: both sides' files and facilities."""
@@ -1598,6 +1951,10 @@ class Checker:
             if stated is None or stated != len(matching):
                 raise Wrong("count_wrong", f"There are {len(matching)} such {name}, not {value}.")
             out.number(stated, "")
+            if state and (rest := _THE_REST_NOT.search(claim.words)):  # "13 of the 16 are accepted and the other 3 are not"
+                if _count(rest[1]) != len(members) - len(matching):
+                    raise Wrong("count_wrong", f"The others are {len(members) - len(matching)}, not {rest[1]}.")
+                out.number(Decimal(_count(rest[1])), "")
         elif kind == "none":
             out.number(Decimal(0), "")
         if state:
@@ -1631,6 +1988,17 @@ class Checker:
                 if narrowed and not own & told:
                     raise Wrong("narrowed_line", "The fact is narrowed to one line the sentence does not name: name it.")
                 labels = labels | own
+            elif ref in self.records.requests and _ASKED.search(claim.words):  # "…is missing, and ASK-4 asks for it"
+                asks = {m for t in self._tokens_of(ref, self._asks_for(ref)) if t.kind == "period" and t.value[0] == "months"
+                        for m in self.records.months if _says(t.value[1], m)}
+                if not period or not period <= asks or not self.holds("sent", ref, ""):
+                    raise Wrong("request_not_of_that", "That request does not ask for those months, or it was not sent.")
+                out.reqs.add(ref)
+                out.held.append(self.record(ref))
+        if kind == "only" or only:  # "the only month missing at Kent": of every fuel there, unless the words name one
+            fuels = {x for x in told if isinstance(x, tuple) and x[0] in ("fuel", "category")}
+            if not fuels and {g.ref for g in self.gaps(sites, ())} != {g.ref for g in self.gaps(sites, labels)}:
+                raise Wrong("missing_elsewhere_too", "Bills of another kind are missing there too: name the fuel.")
         if narrowed and sites - told_sites:
             raise Wrong("narrowed_facility", "The fact is narrowed to a facility the sentence does not name: name it.")
         if (kind == "only" or only) and not written and {g.site.casefold() for g in self.gaps((), worded)} - told_sites:
@@ -1705,6 +2073,7 @@ class Checker:
 _ATTENTION_STATES: dict[str, tuple[str, ...]] = {
     "review": ("waiting", "not_accepted"), "unsent": ("not_sent", "open"), "reported": ("not_entered",),
     "examine": ("not_examined",), "blocked": ("not_read",), "awaiting": ("requested", "waiting", "sent", "open")}
+_ATTENTION_OWN = {"unsent": "not_sent", "awaiting": "requested"}  # the word for just those: "open" and "sent" are of more
 _ATTENTION_COUNTS = {"review": ("values", "values waiting for review"), "unsent": ("requests", "requests not sent yet"),
                      "blocked": ("documents", "documents that cannot be read"),
                      "unresolved": ("documents", "documents that need a type or facility"),
@@ -1714,13 +2083,23 @@ _ATTENTION_COUNTS = {"review": ("values", "values waiting for review"), "unsent"
 _SOME = re.compile(r"\b(?:some|several|a\s+few)\s+(?:of\s+(?:the|these|those)\s+)?(?:\w+\s+){0,3}$|"
                    r"\b(?:some|several|a\s+few)\s+(?:of\s+(?:the|these|those)\s+)?(?:\w+\s+){0,3}?"
                    r"(?:bills|invoices|documents|files|requests)$", re.IGNORECASE)
+_COUNT_WORD = r"\d{1,2}|" + "|".join(_WORDS[1:])
 _THE_OTHERS = re.compile(r"\b(?:the|all)\s+(?:the\s+)?(?:others?|rest|remaining)\b", re.IGNORECASE)
+_OTHERS_COUNTED = re.compile(rf"\bother\s+({_COUNT_WORD})\b", re.IGNORECASE)
+_OTHER_MONTHS = re.compile(rf"\baccepted\s*,?\s+(?:and|but)\s+the\s+(?:others?|rest|other\s+(?:({_COUNT_WORD})\s+)?months)\s+(?:are|is)\s+not\W*$",
+                          re.IGNORECASE)
+_THE_REST_NOT = re.compile(rf"\bthe\s+other\s+({_COUNT_WORD})\s+(?:are|have|is|has)\s+not(?:\s+yet)?\W*$", re.IGNORECASE)
+
+
+def _count(word: str) -> int:
+    return int(word) if word.isdigit() else _WORDS.index(word.lower())
+
+
 _WHY_OPEN = re.compile(r"\b(?:because|as|since)\s+(?:some|several|a\s+few)\s+(?:\w+\s+){0,3}?(?:bills|invoices|documents|values|inputs)\b",
                        re.IGNORECASE)
 _HOLDS_VALUES = re.compile(r"\b(?:bills?|invoices?|documents?|files?)\s+(?:still\s+)?(?:have|has|holds?|with)\s+(?:\w+\s+)?values?\b",
                            re.IGNORECASE)
 _ABSENT = re.compile(r"\b(?:no|without|missing|lacks?)\b", re.IGNORECASE)
-_COUNT_WORD = r"\d{1,2}|" + "|".join(_WORDS[1:])
 # "all three values are", "both are", "all of them are": of what was just listed, never of every one there is
 _OF_THOSE = re.compile(rf"\b(?:(?P<both>both)|all)\b(?:\s+(?:of\s+)?(?P<them>them|these|those))?(?:\s+(?P<count>{_COUNT_WORD})\b)?"
                        r"(?:\s+(?P<noun>(?!are\b|were\b|is\b|have\b)[a-z]+))?\s+(?:are|were|have)\b", re.IGNORECASE)
@@ -1729,10 +2108,43 @@ _HELD_NOUN = re.compile(r"(?:value|entr(?:y|ie)|reading|quantit(?:y|ie)|amount|t
 _A_THING = re.compile(r"\b(?:thing|issue|problem|point)s?\b", re.IGNORECASE)
 _THE_ONLY = re.compile(r"\bthe\s+(?:only\s+|single\s+)?$", re.IGNORECASE)
 _COUNTED_NOUN = re.compile(r"\s+(?:\w+\s+){0,2}?(?:(?P<bills>bills?|invoices?)|documents?|files?)\b", re.IGNORECASE)
-_NO_REPLY = re.compile(r"no\s+(?:\w+\s+)?(?:(?P<reply>repl(?:y|ies)|responses?)|(?P<file>files?|attachments?))\b", re.IGNORECASE)
+_NO_REPLY = re.compile(r"\b(?:no|without\s+(?:a|an|any))\s+(?:\w+\s+)?(?:(?P<reply>repl(?:y|ies)|responses?)|(?P<file>files?|attachments?))\b", re.IGNORECASE)
 _ASKED = re.compile(r"\b(?:requests?|requested|ask(?:ed|ing)?)\b|\bASK-\d", re.IGNORECASE)
-_A_REPLY = re.compile(r"\b(?:with|has|have|had|is|was|got|and|sent|gave)\s+(?:a|an|one|their|its)\s+(?:\w+\s+)?"
-                      r"(?:(?P<reply>repl(?:y|ies)|response)|(?P<file>file|attachment))\b", re.IGNORECASE)
+_A_REPLY = re.compile(r"\b(?:with|has|have|had|is|was|got|and|sent|gave)\s+(?!no\b|not\b|any\b)(?:(?:a|an|one|two|some|their|its|the)\s+)?"
+                      r"(?:(?!no\b|not\b|to\b)\w+\s+)?(?:(?P<reply>repl(?:y|ies)|responses?)|(?P<file>files?|attachments?|attached))\b",
+                      re.IGNORECASE)
+# a date straight after what happened to a record: "sent in August", "replied to ASK-5 on 08/02/25"
+_EVENTS = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
+    ("the client's last reply", r"\b(?:repl(?:ied|y)|respond\w*|answered|back)\b"), ("resolved", r"\b(?:resolved|closed)\b"),
+    ("received", r"\b(?:received|arrived|came|come|uploaded|provided|supplied|delivered|client\b.*\bsent|sent\s+(?:in|over)?\s*by)\b"),
+    ("raised", r"\b(?:raised|created|opened)\b"), ("sent", r"\b(?:sent|went|asked|requested)\b"), ("withdrawn", r"\bwithdrawn\b"),
+    ("accepted", r"\b(?:accepted|reviewed|approved|excluded|left\s+out|not\s+counted|counted|set\s+aside|decided)\b")))
+_EVENT_DATE = re.compile(
+    r"\b(client\s+(?:(?:has|had|already)\s+)*sent|replied|respond\w*|answered|got\s+back|came\s+back|resolved|closed|received|arrived|came|uploaded|"
+    r"provided|supplied|delivered|raised|created|opened|sent|went|asked|requested|withdrawn|accepted|reviewed|approved|excluded|"
+    r"left\s+out|not\s+counted|set\s+aside|decided)\b(?:(?!\b(?:for|covering|cover\w*|sold|because|asks?(?!-\d)|asking|of)\b)[^.;:,(\n])*?"
+    r"\b(?:in|on|during|since|by|before|after)\s+$", re.IGNORECASE)
+_BILLS_HELD = re.compile(r"\b(?:bills|invoices)\s+(?:(?:that\s+)?(?:are|were)\s+)?(?:held|on\s+file|we\s+(?:have|hold)|received)\b", re.IGNORECASE)
+_ARRIVED = re.compile(r"\b(?:received|arrived|came|uploaded|provided|supplied|delivered|sent)\b", re.IGNORECASE)
+_A_DAY = re.compile(r"\d{4}-\d\d-\d\d|\d\d/\d\d/(?:\d{4}|\d\d)")
+_PERIOD_IS = re.compile(r"\b(?:reporting\s+)?(?:period|engagement)\s+(?:is|runs?|covers?|goes|spans?|lasts?)\b", re.IGNORECASE)
+# whose total it is, in the words people use for it; "our recalculation of the client's Scope 1" is ours
+_WHOSE_RECORDS = re.compile(r"\b(?:of|for)\s+(?:the\s+)?(?:client|company)(?:['’]s)?(?:\s+scope\s*[123])?|"
+                            r"\bwe\s+(?:find|found|see|saw|note)\b", re.IGNORECASE)
+_THEIRS = re.compile(r"(?<![\w-])(?:reported|declared|stated|submitted|disclosed|claimed|published|filed|theirs?|they|them|"
+                     r"client(?:['’]s)?|company(?:['’]s)?|workbook|book|spreadsheet|statement|assertion|inventory(?:['’]s)?)(?!\w)",
+                     re.IGNORECASE)
+_WHICH_IS = re.compile(r"^(.*)\b(?:which|that|this)\s+is\s+[^A-Za-z]*(?:t\s*CO2e|tCO2e|tonnes)?[^A-Za-z]*(?:much\s+|well\s+)?$", re.IGNORECASE | re.DOTALL)
+_OURS = re.compile(r"(?<![\w-])(?:ours?|we|us|sustentra(?:['’]s)?|re-?calculat\w*|re-?comput\w*|bills)(?!\w)", re.IGNORECASE)
+
+
+def _iso(day: str) -> str:
+    if day[4:5] == "-":
+        return day
+    month, date, year = day.split("/")
+    return f"20{year[-2:]}-{month}-{date}"
+
+
 _QUOTE = re.compile(r"[\"“]([^\"“”]{12,})[\"”]")
 
 

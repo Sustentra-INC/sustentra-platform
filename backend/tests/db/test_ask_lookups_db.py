@@ -4,6 +4,7 @@ unit conversions. Real lookups, a scripted model."""
 # ruff: noqa: F811 - the fixtures come from the other Ask tests
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -13,7 +14,8 @@ from backend.app.services import ask_sustentra as ask
 from backend.app.services import ask_tools
 from backend.tests.db.test_ask_sustentra_db import (  # noqa: F401
     ORG_A, FakeModel, FakeStore, ask_it, engagement, fresh_throttle, seeded, store, use, wired)
-from backend.tests.db.test_engagements import BASE, call, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import BASE, _admin, call, pytestmark  # noqa: F401
+from backend.tests.db.test_request_replies import client_reply, raise_and_send
 from backend.tests.services.test_calculation_lines import _elec, _gas
 
 NONE = {name: "" for name in ask.ToolArgs.model_fields}
@@ -397,3 +399,38 @@ def test_a_value_not_accepted_is_never_called_counted(wired: FakeStore, monkeypa
     text = seen(wired, monkeypatch, DOCS, TOTALS, ("get_document_values", {"document_id": "TacElecFeb"}))
     assert "|counted, not accepted" not in text and "|not_counted, not accepted" in text
     assert "no: not accepted yet" in text
+
+
+def test_our_own_messages_and_uploads_are_never_the_clients(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = scenario(wired)
+    wired.documents[0]["uploaded_by_client"] = True
+    for ask_id in ("A1", "A2", "A3"):
+        raise_and_send(eid, ask_id)
+    team = ("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, body) "
+            "SELECT org_id, id, $2, NULL, 'Robin Vale', 'team', 'A reminder.' FROM engagements WHERE id = $1::uuid RETURNING id")
+    for ask_id in ("A1", "A2"):  # a reminder of ours with a file, on both
+        reply = asyncio.run(_admin(team, eid, ask_id))[0]["id"]
+        asyncio.run(_admin("INSERT INTO request_reply_files (org_id, engagement_id, reply_id, position, file_name, content_type, size_bytes, "
+                           "sha256, storage_key) SELECT org_id, engagement_id, id, 1, 'form.pdf', 'application/pdf', 10, repeat('a', 64), "
+                           "'local-data/uploads/x/y' FROM request_replies WHERE id = $1", reply))
+    client_reply(eid, "A2", with_file=True)
+    client_reply(eid, "A3", with_file=False)
+    got: list[Any] = []
+    real = ask_tools.records
+
+    async def records(ctx: Any) -> Any:
+        got.append(await real(ctx))
+        return got[-1]
+
+    monkeypatch.setattr(ask_tools, "records", records)
+    said = {"answer": "The client has replied to request 1 [req:A1].", "facts": [stated("The client has replied to request 1", ("req:A1",), kind="state", state="replied")]}
+    model = FakeModel(calls(("list_requests", {}), ("list_documents", {})), said, said)
+    use(monkeypatch, model)
+    assert ask_it(eid, "Did the client answer?").json()["status"] == "unverified"
+    held = got[0]
+    assert {ref: counts[:2] for ref, counts in held.asked.items()} == {"req:A1": (0, 0), "req:A2": (1, 1), "req:A3": (1, 0)}
+    assert set(held.dates["req:A1"]) == {"raised", "sent"} and "the client's last reply" in held.dates["req:A2"]
+    assert [d.by_client for d in held.documents.values()].count(True) == 1 and held.documents["doc:KentGas"].by_client is True
+    shown = model.contents[1].replace("\\", "")
+    assert shown.count('"replies_from_the_client":1') == 2 and '"replies_from_the_client":0' in shown and "replyCount" not in shown
+    assert shown.count('"uploaded_by_the_client":true') == 1

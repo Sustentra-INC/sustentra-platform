@@ -75,6 +75,8 @@ FACTS = [
                                            "difference": -20, "status": "exceeds_tolerance"}], "tolerance_pct": 5.0}),
     worked(1, "650", "MMBtu", (1, 2, 3), SUM, site(KENT), *GAS), worked(2, "570", "MMBtu", (1, 2, 4), SUM, site(TAC), *GAS),
     worked(3, "80", "MMBtu", ALL4, GAP, site(KENT), site(TAC), *GAS),
+    worked(8, "500", "MMBtu", (1, 2), SUM, site(KENT), *GAS), worked(9, "490", "MMBtu", (1, 2), SUM, site(TAC), *GAS),
+    worked(10, "10", "MMBtu", (1, 2), GAP, site(KENT), site(TAC), *GAS),
     worked(4, "126", "MWh", ALL4, SUM, site(KENT), *POWER), worked(5, "63", "MWh", (1, 3, 4), SUM, site(ELY), *POWER),
     ask_claims.Fact(Decimal(40), "t", "doc:wb", frozenset({("scope", "2"), ("basis", "location"), ("side", "reported")})),
     ask_claims.Fact(Decimal(110), "t", "calc:worked:6", frozenset({SUM, ("scope", "1"), ("scope", "2"), ("inputs open", "yes")})),
@@ -109,11 +111,12 @@ TANK = (f"{TAC} propane has no bill for January 2025 [calc:check:tp].",
         stated(f"{TAC} propane has no bill for January 2025", ("calc:check:tp",), kind="missing", state="missing", period="2025-01"))
 TGAS = (f"{TAC} gas has no bill for March 2025 [calc:check:tg].",
         stated(f"{TAC} gas has no bill for March 2025", ("calc:check:tg",), kind="missing", state="missing", period="2025-03"))
+JF = "January and February 2025"
 USED = "uses the most electricity on the bills held"
 
 
-def compared(text: str) -> tuple[str, list[dict[str, Any]]]:
-    return text + " [calc:worked:3]", [stated(text, ("calc:worked:3", "80", "MMBtu"))]
+def compared(text: str, ref: str = "calc:worked:10") -> tuple[str, list[dict[str, Any]]]:
+    return f"{text} [{ref}]", [stated(text, (ref, "80" if "80" in text else "10" if "10" in text else "11", "MMBtu"))]
 
 
 CASES: dict[str, tuple[tuple[str, list[dict[str, Any]]], list[tuple[str, list[dict[str, Any]]]]]] = {
@@ -255,9 +258,10 @@ CASES: dict[str, tuple[tuple[str, list[dict[str, Any]]], list[tuple[str, list[di
           [stated(f"{ELY} has 63 MWh", ("calc:worked:5", "63", "MWh")),
            stated("with no March 2025 bill", ("site:" + ELY,), kind="missing", state="missing", period="2025-03")])]),
     "which facility a difference favours": (
-        compared(f"On the gas bills, {KENT} is 80 MMBtu higher than {TAC}"),
-        [compared(f"On the gas bills, {TAC} is 80 MMBtu higher than {KENT}"), compared(f"On the gas bills, {KENT} is 80 MMBtu lower than {TAC}"),
-         compared(f"On the gas bills, {KENT} is 81 MMBtu higher than {TAC}"), compared(f"On the gas bills, {KENT} is 80 MMBtu higher than {ELY}")]),
+        compared(f"On the gas bills of {JF}, {KENT} is 10 MMBtu higher than {TAC}"),
+        [compared(f"On the gas bills of {JF}, {TAC} is 10 MMBtu higher than {KENT}"), compared(f"On the gas bills of {JF}, {KENT} is 10 MMBtu lower than {TAC}"),
+         compared(f"On the gas bills of {JF}, {KENT} is 11 MMBtu higher than {TAC}"), compared(f"On the gas bills of {JF}, {KENT} is 10 MMBtu higher than {ELY}"),
+         compared(f"On the gas bills, {KENT} is 80 MMBtu higher than {TAC}", "calc:worked:3")]),  # of different months
     "No before the sentence it opens": (
         (f"No. {TGAS[0]}", [{**TGAS[1], "words": f"No. {TGAS[1]['words']}"}]),
         [(f"No. {TGAS[0]}".replace("March", "April"), [{**TGAS[1], "words": f"No. {TGAS[1]['words']}".replace("March", "April"), "period": "2025-04"}]),

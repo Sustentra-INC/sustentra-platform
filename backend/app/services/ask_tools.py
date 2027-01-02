@@ -39,6 +39,7 @@ from backend.app.services import calculation_lines as cl
 from backend.app.services import ask_claims, ask_facts, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
+from backend.app.services import request_service
 from backend.app.services import request_tree_service as rts
 from backend.app.services.ask_claims import (
     BASIS_REFUSAL,
@@ -512,6 +513,7 @@ async def list_documents(ctx: Context, db: AsyncSession, args: ToolArgs, refs: C
         refs.append(Ref(ref, "document", clip(d.get("file_name"), 120) or "Document", document_id=str(d["document_id"])))
         out.append({"ref": ref, **_pick(d, ("file_name", "document_type", "processing_status", "read_outcome",
                                              "uploaded_by", "uploaded_at")),
+                    "uploaded_by_the_client": bool(d.get("uploaded_by_client")),
                     "halted": bool(d.get("halted")), "partly_read": bool(d.get("partly_read")),
                     "set_aside": d.get("set_aside"), **({"halt_reason": clip(d.get("halt_reason"), 200)}
                                                         if d.get("halted") else {}),
@@ -537,6 +539,27 @@ def _review_of(doc: Any) -> str:
     return "accepted" if done == len(states) else "not accepted" if not done else "partly accepted"
 
 
+@dataclass(frozen=True)
+class _Came:
+    activity: dict[str, Any]  # every request's replies, our team's included, as the request list counts them
+    replies: dict[str, tuple[int, int, str]]  # request id -> the client's own replies, their files, the day of the last
+
+
+# THE one place that says which replies are the client's answer: what the client wrote, never our own team's messages. A
+# client response our team enters for the client is the client's too, once replies can carry that mark: add it here.
+_BY_THE_CLIENT = "r.author_kind = :client"
+
+
+async def _from_the_client(db: AsyncSession, engagement_id: Any) -> _Came:
+    rows = await db.execute(
+        text("SELECT r.ask_id, count(*) AS replies, max(r.created_at) AS last, coalesce(sum("
+             "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id)), 0) AS files "
+             "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND NOT r.opening "
+             f"AND {_BY_THE_CLIENT} GROUP BY r.ask_id"), {"eid": engagement_id, "client": request_service.CLIENT})
+    return _Came(await replies.activity(db, engagement_id), {
+        str(row["ask_id"]): (int(row["replies"]), int(row["files"]), request_service.stamp(row["last"])[:10]) for row in rows.mappings()})
+
+
 async def records(ctx: Context) -> ask_facts.Records:
     """Every record an answer's facts are checked against, read from the engagement itself. Raises when it cannot be."""
 
@@ -549,7 +572,7 @@ async def records(ctx: Context) -> ask_facts.Records:
         loaded = await _loaded(ctx, db)
         totals = await _totals(ctx, db)
         requests = await workpaper_item_service.list_items(db, ctx.engagement["id"], "ask")
-        activity = await replies.activity(db, ctx.engagement["id"])
+        came = await _from_the_client(db, ctx.engagement["id"])
         decided = await workpaper_item_service.list_items(db, ctx.engagement["id"], methodology_review.KIND)
         approach = await consolidation_basis.accepted_approach(db, ctx.engagement["id"])
     if totals is None:
@@ -609,17 +632,24 @@ async def records(ctx: Context) -> ask_facts.Records:
             else "")
         out.documents[f"doc:{item['document_id']}"] = ask_facts.DocState(
             clip(item.get("file_name"), 120) or "Document", tuple(values), tuple(fields), bool(item.get("withdrawn")),
-            bool(item.get("set_aside") or item.get("withdrawn")), flagged, halted, frozenset(tags), frozenset(sites))
+            bool(item.get("set_aside") or item.get("withdrawn")), flagged, halted, frozenset(tags), frozenset(sites),
+            bool(item.get("uploaded_by_client")))
+        if day := str(item.get("uploaded_at") or "")[:10]:
+            out.dates[f"doc:{item['document_id']}"] = {"received": day}
     for row in requests:
         ask_ = row.get("payload")
         if isinstance(ask_, dict) and ask_.get("id"):
-            s = rts.request_summary(ask_, rts.key_of(ask_), None, activity.get(str(ask_.get("id"))))
+            s = rts.request_summary(ask_, rts.key_of(ask_), None, came.activity.get(str(ask_.get("id"))))
             digits = re.search(r"\d+", str(s.get("requestNumber") or s["id"]))
             out.requests[f"req:{safe(s['id'])}"] = (int(digits[0]) if digits else None,
                                                     frozenset({str(s.get("state")), str(s.get("status"))}),
                                                     str(s.get("title") or ""))
-            out.asked[f"req:{safe(s['id'])}"] = (int(s.get("replyCount") or 0), int(s.get("fileCount") or 0),
-                                                 str(s.get("text") or ""))
+            sent_back = came.replies.get(str(ask_["id"]), (0, 0, ""))
+            out.asked[f"req:{safe(s['id'])}"] = (*sent_back[:2], str(s.get("text") or ""))
+            happened = {str(e.get("kind")): str(e.get("at") or "")[:10] for e in ask_.get("history") or [] if isinstance(e, dict)}
+            out.dates[f"req:{safe(s['id'])}"] = {k: v for k, v in (
+                *((kind, happened.get(kind, "")) for kind in ("raised", "sent", "resolved", "withdrawn")),
+                ("the client's last reply", sent_back[2])) if v}
     gwp: Any = next((row["payload"] for row in decided if row["item_key"] == "gwp"), {})
     chosen = (gwp.get("decision") or {}) if isinstance(gwp, dict) else {}
     value = chosen.get("value") if chosen.get("status") == "accepted" else None
@@ -1373,8 +1403,8 @@ def _recalculation(r: dict[str, Any], args: ToolArgs, refs: Collector,
 
 async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
     rows = await workpaper_item_service.list_items(db, ctx.engagement["id"], "ask")
-    activity = await replies.activity(db, ctx.engagement["id"])
-    summaries = [rts.request_summary(r["payload"], rts.key_of(r["payload"]), None, activity.get(str(r["payload"].get("id"))))
+    came = await _from_the_client(db, ctx.engagement["id"])
+    summaries = [rts.request_summary(r["payload"], rts.key_of(r["payload"]), None, came.activity.get(str(r["payload"].get("id"))))
                  for r in rows if isinstance(r.get("payload"), dict) and r["payload"].get("id")]
     status = args.status.strip().lower()
     if status:
@@ -1392,7 +1422,9 @@ async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
         ref = f"req:{safe(s['id'])}"
         refs.append(Ref(ref, "request", clip(s.get("title"), 120) or str(s["id"]), request_id=str(s["id"])))
         out.append({"ref": ref, **_pick(s, ("requestNumber", "title", "type", "state", "status", "category",
-                                            "raisedBy", "raisedAt", "documentId", "replyCount", "fileCount")),
+                                            "raisedBy", "raisedAt", "documentId")),
+                    "replies_from_the_client": came.replies.get(str(s["id"]), (0, 0, ""))[0],
+                    "files_from_the_client": came.replies.get(str(s["id"]), (0, 0, ""))[1],
                     "text": clip(s.get("text"))})
     return {"count": len(summaries), "by_status": counts, "requests": out, **({"more": more} if more else {})}
 
