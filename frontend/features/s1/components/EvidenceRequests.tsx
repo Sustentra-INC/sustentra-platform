@@ -2448,7 +2448,9 @@ function RequestThreadPanel({
     files: thread?.requestFiles ?? [],
   };
   const notSent = ask.state === "not_yet_sent";
-  const firstName = (engagement.clientContact?.name || "the client").split(" ")[0];
+  // Who the request last went to; before that, or on an older one, the engagement's contact.
+  const sentTo = (ask.sentTo ?? []).map((c) => c.name.split(" ")[0]).join(", ");
+  const firstName = sentTo || (engagement.clientContact?.name ?? "").split(" ")[0] || "the client";
 
   return (
     <div

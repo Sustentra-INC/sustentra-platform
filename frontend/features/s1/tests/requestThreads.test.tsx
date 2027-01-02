@@ -173,6 +173,13 @@ describe("Requests: the open request", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it("names the people the request was sent to in the reply box, not the engagement's contact", () => {
+    const sentTo = [{ contactId: "c-sam", name: "Sam Okafor" }, { contactId: "c-lee", name: "Lee Park" }];
+    setup({ asks: seedAsks.map((a) => (a.id === SCAN.id ? { ...a, sentTo } : a)) });
+    openThread("scan_0417.pdf");
+    expect(within(thread("scan_0417.pdf")).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to Sam, Lee");
+  });
+
   it("has no internal-note checkbox or chip: the composer sends a reply, and a request not yet sent explains it can't take one", () => {
     setup();
     openThread("scan_0417.pdf");

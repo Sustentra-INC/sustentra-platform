@@ -3090,6 +3090,8 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-cr-reqs .s1-reqtree tr.s1-req-subrow > td { padding-left: calc(var(--reqtree-title-x) - var(--sp-3)); }
 .s1-reqtree .s1-reqthread__messages { padding-left: 0; }
 .s1-reqthread { display: flex; flex-direction: column; }
+/* In the list it keeps to the card's own width, so its text and buttons are in view while the table scrolls sideways. */
+.s1-reqtree .s1-reqthread { --reqthread-x: calc(var(--reqtree-title-x) - var(--sp-4-5)); position: sticky; left: var(--reqthread-x); width: calc(100cqw - var(--reqthread-x)); box-sizing: border-box; }
 .s1-reqthread__messages { list-style: none; margin: 0; padding: var(--sp-2-5) var(--sp-2-5) var(--sp-1); display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-reqthread__msg { display: flex; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); border-radius: var(--r-card); }
 .s1-reqthread__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1-5); }
