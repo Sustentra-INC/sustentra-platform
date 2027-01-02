@@ -1143,7 +1143,7 @@ export function CalculationPanels({
               </div>
             ) : null}
             <div className={`s1-vw-scroll s1-cp-scroll${panelLines.some((l) => l.key === openLine) ? " is-expanded" : ""}`}>
-              <table className="s1-vw-table s1-cp-lines">
+              <table className={`s1-vw-table s1-cp-lines${claire ? "" : " s1-cp-lines--signoff"}`}>
                 <thead>
                   <tr>
                     <th>{panel.firstColumn}</th>
@@ -1198,8 +1198,10 @@ export function CalculationPanels({
                             )}
                           </td>
                           <td className="s1-cp-notes-col">
-                            <SignOffControl target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} compact />
-                            <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
+                            <div className="s1-cp-signoff">
+                              <SignOffControl target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} compact />
+                              <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
+                            </div>
                           </td>
                             </>
                           )}

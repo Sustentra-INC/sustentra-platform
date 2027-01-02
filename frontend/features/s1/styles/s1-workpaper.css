@@ -4627,7 +4627,30 @@ th .s1-cp-unit { white-space: nowrap; }
 /* The icon sits on the row's centre line without making the row taller. */
 .s1-mr-card__notes, .s1-mb-notes { display: flex; align-items: center; height: 0; margin-inline-start: auto; }
 .s1-cp-notes-col { width: calc(var(--icon-button-size) + var(--sp-3)); text-align: right; white-space: nowrap; }
-.s1-cp-notes-col .s1-signoff { margin-right: var(--sp-2); vertical-align: middle; }
+/* A line's sign-off and its Note button wrap inside their cell, so a signed or stale line never pushes a button out
+   of sight. */
+/* No fixed width here, unlike the Note-only column: the table shares its spare room with the sign-off. */
+.s1-cp-lines--signoff .s1-cp-notes-col { width: auto; }
+.s1-cp-signoff { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-1) var(--sp-2); }
+/* Review and Note always stay side by side. */
+.s1-cp-signoff:has(> .s1-signoff:not(.s1-signoff--signed)) { flex-wrap: nowrap; }
+/* One signature: its parts and the Note button wrap as one run, so Note sits on the same line as the last of them. */
+.s1-cp-signoff > .s1-signoff:not(.s1-signoff--many), .s1-cp-signoff > .s1-signoff:not(.s1-signoff--many) > .s1-signoff__row { display: contents; }
+.s1-cp-signoff > .s1-signoff.s1-signoff--many { flex: 0 1 auto; flex-direction: column; align-items: flex-end; }
+.s1-cp-signoff .s1-signoff__row, .s1-cp-signoff .s1-signoff__confirm { flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1) var(--sp-2); }
+.s1-cp-signoff .s1-state { flex-wrap: wrap; row-gap: 0; }
+/* A stale line: what is said about it first, then Accept, Undo accept and Note together on the next line. */
+.s1-cp-signoff .s1-signoff__row:has(> .s1-signoff__again)::after { content: ""; order: 1; flex-basis: 100%; }
+.s1-cp-signoff:has(.s1-signoff__again) button { order: 2; }
+.s1-cp-signoff:has(.s1-signoff__again) [role="alert"] { order: 3; }
+/* An error message wraps under the control and never widens the column. */
+.s1-cp-signoff .s1-signoff > [role="alert"] { width: 0; min-width: 100%; white-space: normal; }
+/* A narrow calculation box gives the sign-off room by closing up the other columns. */
+@container (max-width: 92rem) {
+  .s1-vw-table.s1-cp-lines--signoff th, .s1-vw-table.s1-cp-lines--signoff td:not([colspan]) { padding-inline: var(--sp-1); }
+  .s1-vw-table.s1-cp-lines--signoff th { letter-spacing: 0; }
+  .s1-vw-table.s1-cp-lines--signoff td:nth-child(2):not([colspan]) { min-width: 8rem; }
+}
 .s1-notebtn { flex: none; color: var(--ink-3); }
 .s1-notebtn.has-notes { width: auto; gap: var(--sp-1); padding-inline: var(--sp-1-5); color: var(--accent); }
 .s1-dd__panel.s1-notepop { width: min(var(--notepop-w), calc(100vw - var(--sp-4-5) * 2)); padding: var(--sp-3-5); gap: var(--sp-3); z-index: calc(var(--z-modal) + 1); }
