@@ -19,7 +19,6 @@ from backend.app.domain import fuel_units
 from backend.app.main import app
 from backend.app.services import electricity_extractor as electricity
 from backend.app.services import reported_totals as totals
-from backend.app.services import document_record as rec
 from backend.app.services.company_column import column
 from backend.app.services.document_record import UNREADABLE_UNIT
 from backend.app.services.review_field import Actor
