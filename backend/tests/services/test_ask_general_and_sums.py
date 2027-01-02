@@ -70,12 +70,18 @@ def test_the_glossary_lookup_is_the_glossary_pages_own_text() -> None:
     "Business travel is Category 6 (Scope 3).",
     "Category 6 (business travel) covers flights and hotels.",
     "Employee commuting belongs to Scope 3 Category 7.",
-    "Scope 2 is reported with two methods: location-based and market-based.",
+    "Scope 2 has two methods: location-based and market-based.",
+    "A company with operations in markets that offer supplier-specific data through contractual instruments must report both "
+    "Scope 2 methods.",
+    "Not every company must report both Scope 2 methods.",
+    "A company must report both Scope 1 and Scope 2.",
     "Limited and reasonable are the two levels of assurance.",
     "GWP compares how much heat a gas traps with carbon dioxide over 100 years.",
     "Carbon dioxide has a GWP of 1.",
-    "Methane's 100-year GWP is about 28.",
-    "Methane has a higher warming effect than carbon dioxide, roughly twenty-eight times over 100 years.",
+    "In AR5, methane's 100-year GWP is 28.",
+    "In the Fifth Assessment Report, methane warms roughly twenty-eight times more than carbon dioxide over 100 years.",
+    "The Fifth Assessment Report gives nitrous oxide a GWP of 265.",
+    "For materiality, 5% is a rule of thumb, not a requirement.",
     "The seven greenhouse gases are CO2, CH4, N2O, HFCs, PFCs, SF6 and NF3.",
     "Verifiers often use a materiality threshold of 5%.",
     "R-410A is a refrigerant; its leaks are fugitive Scope 1 emissions.",
@@ -102,6 +108,24 @@ def test_a_figure_on_the_checked_list_may_be_stated(answer: str) -> None:
     "Business travel is Category 7.",
     "Category 7 (business travel) covers flights.",
     "Methane's GWP is 25.",
+    "Methane's 100-year GWP is about 28.",
+    "Nitrous oxide has a GWP of 265.",
+    "AR5 is an IPCC report. Methane has a GWP of 28.",
+    "In AR6, methane has a GWP of 28.",
+    "In AR6, nitrous oxide has a GWP of 273.",
+    "In AR5, nitrous oxide has a GWP of 273.",
+    "In AR5, fossil methane has a GWP of 28.",
+    "In AR5, methane has a GWP of 28 with climate-carbon feedback.",
+    "In AR5, methane has a GWP of 28 over twenty years.",
+    "In AR5, nitrous oxide has a GWP of 28.",
+    "A material error is usually above 5%, which is a requirement.",
+    "Every company must report both Scope 2 methods.",
+    "Scope 2 has two methods. Companies must report both.",
+    "A company reports a location-based and a market-based figure.",
+    "Scope 2 is reported with both methods.",
+    "Dual reporting of Scope 2 is mandatory.",
+    "All companies calculate both Scope 2 methods.",
+    "All companies must report both Scope 2 methods, whatever market they are in.",
     "Methane's GWP over 20 years is 28.",
     "Nitrous oxide has a GWP of 28.",
     "Methane has a GWP of 1.",
@@ -130,9 +154,33 @@ def test_any_other_figure_in_a_general_answer_is_refused(answer: str) -> None:
     assert len(trail) == 1 and all(rule.startswith("general_") for rule in trail[0])
 
 
-def test_the_call_is_told_only_figures_the_list_allows() -> None:
-    told = ask.GENERAL_INSTRUCTIONS
-    assert "15 categories, 8 upstream and 7 downstream" in told and "number of categories" not in told
+_SPELLED = {"two": "2", "three": "3", "four": "4", "seven": "7"}
+
+
+def _figures_of(text: str) -> set[str]:
+    return {_SPELLED.get(n.lower(), n) for n in re.findall(
+        r"(?<![A-Za-z\d])\d+|\b(?:two|three|four|five|six|seven|eight|nine|ten)\b",
+        re.sub(r"Scope \d", "", text))}
+
+
+def test_the_call_is_told_exactly_the_figures_the_check_lets_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    rules = next(line for line in ask.GENERAL_INSTRUCTIONS.splitlines() if line.startswith("Rules:"))
+    told = rules.split("only in these senses: ", 1)[1].split(". Any other number", 1)[0]
+    assert told == "; ".join(dict.fromkeys(f.told for f in ask_general.CHECKED))
+    allowed = set()
+    for at, (figure, compiled) in enumerate(zip(ask_general.CHECKED, ask_general._FIGURES, strict=True)):
+        found = compiled[0].search(figure.example)
+        assert found, figure.example
+        stated = {_SPELLED.get(n.lower(), n) for n in found.groups() if n}
+        assert stated <= _figures_of(figure.told), figure.example  # what passes is told
+        allowed |= stated
+        assert ask_general.answer_refusal(figure.example) is None, figure.example  # what is told passes
+        with monkeypatch.context() as without:  # and only because of its own entry
+            without.setattr(ask_general, "_FIGURES", ask_general._FIGURES[:at] + ask_general._FIGURES[at + 1:])
+            assert ask_general.answer_refusal(figure.example), figure.example
+    assert _figures_of(told) == allowed
+    elsewhere = ask.GENERAL_INSTRUCTIONS.replace(told, "")  # the rest of the instructions offers no figure
+    assert _figures_of(elsewhere) <= {"900", "1", "3", "2"}, _figures_of(elsewhere)  # its own length, and scopes by name
 
 
 # --- why an answer was refused ------------------------------------------------------------------------------------

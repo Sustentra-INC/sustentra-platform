@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from backend.app.services import ask_claims
 
@@ -28,24 +29,6 @@ GLOSSARY = (
     ("Type review", "The classifier's confidence against the vocabulary threshold"),
     ("Fields extracted", "How many required fields were found inside a typed document"),
 )
-
-INSTRUCTIONS = "\n".join([
-    "You are Sustentra's AI. Answer one general question about greenhouse-gas accounting or verification: what a term "
-    "means, how two methods differ, or which category something belongs to.",
-    "You have no information about any company, engagement, site or document, and the answer must not suggest that you "
-    "do. Write 'a company', never 'the company' or 'your'.",
-    "Rules: plain text, a few short sentences, at most 900 characters. State no number, in digits or in words, other "
-    "than these, and only in these senses: the three scopes; Scope 3's 15 categories, 8 upstream and 7 downstream, and "
-    "a category's own number beside its name; the two methods of Scope 2; the four kinds of Scope 1 source; the two "
-    "levels of assurance; the seven greenhouse gases; a global warming potential over 100 years, 1 for carbon dioxide "
-    "and about 28 for methane. Any other number makes the whole answer unusable, so leave it out: no year, threshold, "
-    "percentage, count, emission factor or quantity. No links or web addresses. Never name a model or the company that "
-    "made you.",
-    "If the question is not about greenhouse-gas accounting or verification, or asks about a particular company's own "
-    "records, set answerable to false and leave answer empty.",
-    "Where this Glossary of the app has the term, use its meaning:",
-    *(f"- {term}: {means}" for term, means in GLOSSARY),
-])
 
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)?")
 
@@ -111,52 +94,138 @@ _NUMBER_OR_WORD = re.compile(
     r"|\b(?:one|single)\b(?=\s+(?:\w+\s+)?(?:categor|scope|method|level|gas\b|gases|approach|type|kind)\w*)", re.IGNORECASE)
 
 # --- the figures a general answer may state --------------------------------------------------------------------------
-# Each: the words, with every number they hold as a group; what the same sentence must also say; what it must not. A
-# figure anywhere else, or beside anything else, is refused. Add one only with its source.
+# One list for both sides: the call is told ``told`` (INSTRUCTIONS is built from it) and the server lets through only what
+# ``words`` holds, each number a group, in a sentence that also has ``needs`` and has none of ``bars``. ``example`` is such
+# a sentence; a test holds the three together. A figure anywhere else, or beside anything else, is refused. Add one only
+# with its source.
+# NOT OPENED by anyone here, so taken on trust: the IPCC assessment reports' own tables, and the definitions of ISO 14064-3.
 
-_CATEGORIES = (  # GHG Protocol, Corporate Value Chain (Scope 3) Standard, 2011, table 5.4: number and name
-    r"purchased\s+goods(?:\s+(?:and|&)\s+services)?", r"capital\s+goods", r"fuel[-\s]+and\s+energy[-\s]+related(?:\s+activities)?",
-    r"upstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?", r"waste(?:\s+generated)?(?:\s+in\s+operations)?",
-    r"business\s+travel", r"employee\s+commuting", r"upstream\s+leased\s+assets",
-    r"downstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?", r"processing\s+of\s+sold\s+products",
-    r"use\s+of\s+sold\s+products", r"end[-\s]of[-\s]life(?:\s+treatment)?(?:\s+of\s+sold\s+products)?",
-    r"downstream\s+leased\s+assets", r"franchises", r"investments")
-_IS = r"\s*(?:,|:|\(|-|–|—)?\s*(?:(?:is|are|covers?|falls?\s+(?:in|under)|belongs?\s+(?:in|to)|counts?\s+(?:as|in|under)|in|under)\s+)?(?:(?:the\s+)?scope\s*3,?\s+)?"
+
+@dataclass(frozen=True)
+class Figure:
+    told: str
+    example: str
+    words: str
+    needs: str = ""
+    bars: str = ""
+
+
+_CATEGORIES = (  # GHG Protocol, Corporate Value Chain (Scope 3) Standard, 2011, table 5.3: number, name, and how it is written
+    ("purchased goods and services", r"purchased\s+goods(?:\s+(?:and|&)\s+services)?"), ("capital goods", r"capital\s+goods"),
+    ("fuel- and energy-related activities", r"fuel[-\s]+and\s+energy[-\s]+related(?:\s+activities)?"),
+    ("upstream transportation and distribution", r"upstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?"),
+    ("waste generated in operations", r"waste(?:\s+generated)?(?:\s+in\s+operations)?"),
+    ("business travel", r"business\s+travel"), ("employee commuting", r"employee\s+commuting"),
+    ("upstream leased assets", r"upstream\s+leased\s+assets"),
+    ("downstream transportation and distribution", r"downstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?"),
+    ("processing of sold products", r"processing\s+of\s+sold\s+products"), ("use of sold products", r"use\s+of\s+sold\s+products"),
+    ("end-of-life treatment of sold products", r"end[-\s]of[-\s]life(?:\s+treatment)?(?:\s+of\s+sold\s+products)?"),
+    ("downstream leased assets", r"downstream\s+leased\s+assets"), ("franchises", r"franchises"), ("investments", r"investments"))
+_IS = (r"\s*(?:,|:|\(|-|–|—)?\s*(?:(?:is|are|covers?|falls?\s+(?:in|under)|belongs?\s+(?:in|to)|counts?\s+(?:as|in|under)|in|under)"
+       r"\s+)?(?:(?:the\s+)?scope\s*3,?\s+)?")
 _OTHER_SCOPE = r"\bscopes?\s*[12]\b"
-_OTHER_GAS = r"\b(?:nitrous|N2O|SF6|NF3|HFCs?|PFCs?|hexafluoride|trifluoride|refrigerants?)\b"
-_NOT_SO = r"\b(?:not|never|no|nor|neither|than|except|unlike|instead|wrong)\b|n['’]t\b|\b(?:over|under)\s+(?:\d|two|three|four|seven|eight|fifteen)"
-_FIGURES = tuple((re.compile(words, re.IGNORECASE), re.compile(needs, re.IGNORECASE), re.compile(bars, re.IGNORECASE))
-                 for words, needs, bars in (
+_OTHER_GAS = r"\b(?:SF6|NF3|HFCs?|PFCs?|hexafluoride|trifluoride|refrigerants?)\b"
+_NITROUS, _METHANE = r"\b(?:nitrous\s+oxide|N2O)\b", r"\b(?:methane|CH4)\b"
+_NOT_SO = (r"\b(?:not|never|no|nor|neither|than|except|unlike|instead|wrong)\b|n['’]t\b"
+           r"|\b(?:over|under)\s+(?:\d|two|three|four|seven|eight|fifteen)")
+_SCOPE_3 = f"{_NOT_SO}|{_OTHER_SCOPE}"
+_AR5 = r"\b(?:AR5|Fifth\s+Assessment\s+Report)\b"
+_OTHER_REPORT = r"\bAR[1-46]\b|\b(?:first|second|third|fourth|sixth)\s+assessment\b"
+# other values of the same report: over 20 years, for fossil methane, or with climate-carbon feedback
+_NOT_THAT_VALUE = (rf"{_OTHER_REPORT}|{_OTHER_GAS}|\b(?:20|twenty)[-\s]years?\b|\bGWP[-\s]?20\b|(?<!non-)(?<!non )\bfossil\b"
+                   r"|\b(?:with|including)\b[^.]*\bfeedbacks?\b|\b(?:not|never|smaller|lower|less)\b|n['’]t\b")
+_TOLD_CATEGORIES = "a Scope 3 category's own number beside its name: " + ", ".join(
+    f"{n} {name}" for n, (name, _) in enumerate(_CATEGORIES, 1))
+_TOLD_SPLIT = "Scope 3's 15 categories, 1 to 8 upstream and 9 to 15 downstream, so 8 upstream and 7 downstream"
+
+CHECKED = (
     # Corporate Accounting and Reporting Standard, revised edition, 2004, chapter 4: three scopes
-    (r"\b(three|3)\s+scopes\b", r"", _NOT_SO),
-    # the same, chapter 4 and appendix D: stationary combustion, mobile combustion, process and fugitive emissions
-    (r"\b(four|4)\s+(?:main\s+|broad\s+)?(?:types?|kinds?|groups?|categories|sources?)\b", r"scope\s*1\b(?=.*fugitive)", rf"{_NOT_SO}|\bscopes?\s*[23]\b"),
-    # Scope 3 Standard, 2011, chapter 5: 15 categories, 1 to 8 upstream and 9 to 15 downstream
-    (r"\b(15|fifteen)\s+(?:\w+\s+){0,2}categories\b", r"scope\s*3\b", f"{_NOT_SO}|{_OTHER_SCOPE}"),
-    (r"\b(8|eight)\s+(?:(?:are|of\s+them|categories)\s+){0,2}upstream\b", r"scope\s*3\b|categories", f"{_NOT_SO}|{_OTHER_SCOPE}"),
-    (r"\b(7|seven)\s+(?:(?:are|of\s+them|categories)\s+){0,2}downstream\b", r"scope\s*3\b|categories", f"{_NOT_SO}|{_OTHER_SCOPE}"),
-    (r"\bcategories\s+(1)\s*(?:to|through|-|–)\s*(8)\s+(?:are\s+|cover\s+)?upstream\b", r"", f"{_NOT_SO}|{_OTHER_SCOPE}"),
-    (r"\b(9)\s*(?:to|through|-|–)\s*(15)\s+(?:are\s+|cover\s+)?downstream\b", r"categories", f"{_NOT_SO}|{_OTHER_SCOPE}"),
-    *((rf"\bcategory\s+({n})(?!\d){_IS}{name}\b|\b{name}{_IS}category\s+({n})(?!\d)", r"", f"{_NOT_SO}|{_OTHER_SCOPE}")
-      for n, name in enumerate(_CATEGORIES, 1)),
-    # Scope 2 Guidance, 2015, chapter 4: the location-based and the market-based method, both reported
-    (r"\b(two|2)\s+(?:\w+\s+)?(?:methods|ways|approaches|figures|totals|results)\b", r"scope\s*2\b|location-based|market-based",
-     rf"{_NOT_SO}|\bscopes?\s*[13]\b"),
-    # ISO 14064-3:2019 and ISAE 3410: limited and reasonable assurance
-    (r"\b(two|2)\s+(?:\w+\s+)?levels\b", r"\bassurance\b", _NOT_SO),
+    Figure("the three scopes", "Emissions are grouped into three scopes.", r"\b(three|3)\s+scopes\b", "", _NOT_SO),
+    # the same, chapter 6 and appendix D: stationary combustion, mobile combustion, process and fugitive emissions
+    Figure("the four types of Scope 1 source, named in the same sentence (stationary combustion, mobile combustion, process, "
+           "fugitive)", "Scope 1 has four types of source: stationary combustion, mobile combustion, process and fugitive.",
+           r"\b(four|4)\s+(?:main\s+|broad\s+)?(?:types?|kinds?|groups?|categories|sources?)\b", r"scope\s*1\b(?=.*fugitive)",
+           rf"{_NOT_SO}|\bscopes?\s*[23]\b"),
+    # Scope 3 Standard, 2011, table 5.3: 15 categories, 1 to 8 upstream and 9 to 15 downstream
+    Figure(_TOLD_SPLIT, "Scope 3 has 15 categories.", r"\b(15|fifteen)\s+(?:\w+\s+){0,2}categories\b", r"scope\s*3\b", _SCOPE_3),
+    Figure(_TOLD_SPLIT, "In Scope 3, 8 categories are upstream.",
+           r"\b(8|eight)\s+(?:(?:are|of\s+them|categories)\s+){0,2}upstream\b", r"scope\s*3\b|categories", _SCOPE_3),
+    Figure(_TOLD_SPLIT, "In Scope 3, 7 categories are downstream.",
+           r"\b(7|seven)\s+(?:(?:are|of\s+them|categories)\s+){0,2}downstream\b", r"scope\s*3\b|categories", _SCOPE_3),
+    Figure(_TOLD_SPLIT, "Categories 1 to 8 are upstream.",
+           r"\bcategories\s+(1)\s*(?:to|through|-|–)\s*(8)\s+(?:are\s+|cover\s+)?upstream\b", "", _SCOPE_3),
+    Figure(_TOLD_SPLIT, "Categories 9 to 15 are downstream.",
+           r"\b(9)\s*(?:to|through|-|–)\s*(15)\s+(?:are\s+|cover\s+)?downstream\b", r"categories", _SCOPE_3),
+    *(Figure(_TOLD_CATEGORIES, f"Category {n} ({name}) is part of Scope 3.",
+             rf"\bcategory\s+({n})(?!\d){_IS}{written}\b|\b{written}{_IS}category\s+({n})(?!\d)", "", _SCOPE_3)
+      for n, (name, written) in enumerate(_CATEGORIES, 1)),
+    # Scope 2 Guidance, 2015: there are two methods. Only a company with operations in markets that offer product or
+    # supplier-specific data through contractual instruments is required to report both (sections 1.5.1 and 7.1): an answer
+    # that says it of every company is refused (``_both_for_all``)
+    Figure("the two methods of Scope 2", "Scope 2 has two methods, location-based and market-based.",
+           r"\b(two|2)\s+(?:\w+\s+)?(?:methods|ways|approaches|figures|totals|results)\b",
+           r"scope\s*2\b|location-based|market-based", rf"{_NOT_SO}|\bscopes?\s*[13]\b"),
+    # ISO 14064-3:2019 and ISAE 3410: limited and reasonable assurance (the ISO definitions were not opened)
+    Figure("the two levels of assurance", "There are two levels of assurance, limited and reasonable.",
+           r"\b(two|2)\s+(?:\w+\s+)?levels\b", r"\bassurance\b", _NOT_SO),
     # Kyoto Protocol as amended at Doha, 2012, and the GHG Protocol's 2013 amendment: CO2, CH4, N2O, HFCs, PFCs, SF6, NF3
-    (r"\b(seven|7)\s+(?:\w+\s+){0,2}gases\b", r"", _NOT_SO),
-    # IPCC Fifth Assessment Report, 2013, working group I, table 8.A.1: 100-year values. Methane 28, nitrous oxide 265;
-    # Sixth, 2021, table 7.15: nitrous oxide 273
-    (r"\b(100|(?:one\s+|a\s+)?hundred)[-\s]years?\b", r"\bGWP|\bwarming\b|\btime\s+horizon\b", r"\b(?:not|never)\b|n['’]t\b"),
-    (r"\b(?:GWP(?:-?100)?|potential)\s+(?:of|is)\s+(1)(?![\d.,]*\d)", r"\bcarbon\s+dioxide\b|\bCO2\b", rf"{_NOT_SO}|{_OTHER_GAS}|\bmethane\b|\bCH4\b"),
-    (r"\b(28|twenty[-\s]eight)(?!\s*%)\b", r"\b(?:methane|CH4)\b", rf"{_OTHER_GAS}|\b20[-\s]year|\bGWP-?20\b|\bAR[46]\b|\bnot\b|\bsmaller\b|\blower\b|\bless\b"),
-    (r"\b(265)(?!\s*%)\b", r"\b(?:nitrous\s+oxide|N2O)\b(?=.*\bAR5\b)|\bAR5\b(?=.*\b(?:nitrous\s+oxide|N2O)\b)", r"\bmethane\b|\bCH4\b|\bAR[46]\b|\bnot\b|\bless\b|\blower\b"),
-    (r"\b(273)(?!\s*%)\b", r"\b(?:nitrous\s+oxide|N2O)\b(?=.*\bAR6\b)|\bAR6\b(?=.*\b(?:nitrous\s+oxide|N2O)\b)", r"\bmethane\b|\bCH4\b|\bAR[45]\b|\bnot\b|\bless\b|\blower\b"),
-    # Corporate Standard, chapter 10: 5% as "a rule of thumb", not a rule
-    (r"\b(5|five)\s*(?:%|percent\b|per\s+cent\b)", r"\bmaterial\w*", r"\b(?:must|requires?|required|always|not|never)\b"),
-))
-_RULE_OF_THUMB = re.compile(r"\b(?:often|common\w*|usual\w*|typical\w*|rule\s+of\s+thumb)\b", re.IGNORECASE)
+    Figure("the seven greenhouse gases", "The GHG Protocol covers seven greenhouse gases.",
+           r"\b(seven|7)\s+(?:\w+\s+){0,2}gases\b", "", _NOT_SO),
+    Figure("a global warming potential's 100 years", "Global warming potential is usually compared over 100 years.",
+           r"\b(100|(?:one\s+|a\s+)?hundred)[-\s]years?\b", r"\bGWP|\bwarm(?:ing|s)\b|\btime\s+horizon\b", r"\b(?:not|never)\b|n['’]t\b"),
+    # by definition: every gas is compared with carbon dioxide
+    Figure("carbon dioxide's global warming potential of 1", "Carbon dioxide has a global warming potential of 1.",
+           r"\b(?:GWP(?:-?100)?|potential)\s+(?:of|is)\s+(1)(?![\d.,]*\d)", r"\bcarbon\s+dioxide\b|\bCO2\b",
+           rf"{_NOT_SO}|{_OTHER_GAS}|{_NITROUS}|{_METHANE}|{_OTHER_REPORT}"),
+    # IPCC Fifth Assessment Report, 2013, working group I, table 8.A.1 (not opened): 100-year values, both without
+    # climate-carbon feedback, methane's for non-fossil methane. No Sixth Assessment Report value is here: a correction of
+    # October 2025 is reported to change nitrous oxide's, and nobody here has opened it.
+    Figure("28 for methane and 265 for nitrous oxide, each in a sentence of its own that names the Fifth Assessment Report or "
+           "AR5", "The Fifth Assessment Report (AR5) gives methane a 100-year global warming potential of 28.",
+           r"\b(28|twenty[-\s]eight)(?!\s*%)\b", rf"(?=.*{_METHANE})(?=.*{_AR5})", rf"{_NOT_THAT_VALUE}|{_NITROUS}"),
+    Figure("28 for methane and 265 for nitrous oxide, each in a sentence of its own that names the Fifth Assessment Report or "
+           "AR5", "In AR5 the 100-year global warming potential of nitrous oxide is 265.",
+           r"\b(265)(?!\s*%)\b", rf"(?=.*{_NITROUS})(?=.*{_AR5})", rf"{_NOT_THAT_VALUE}|{_METHANE}"),
+    # Corporate Standard, chapter 10: a rule of thumb about the part of the organization being verified, not a requirement
+    Figure("5% for materiality, said to be a rule of thumb about the part of the organization being verified, never a "
+           "requirement", "As a rule of thumb, an error above 5% of the total for the part of the organization being verified is "
+           "material.", r"\b(5|five)\s*(?:%|percent\b|per\s+cent\b)",
+           r"(?=.*\bmaterial)(?=.*\b(?:often|common\w*|usual\w*|typical\w*|rule\s+of\s+thumb)\b)",
+           r"\b(?:must|requires|mandatory|always|never|shall)\b|(?<!not )\brequired\b|(?<!not a )\brequirement\b"
+           r"|\bnot\b(?!\s+(?:a\s+requirement|required)\b)"),
+)
+_FIGURES = tuple((re.compile(f.words, re.IGNORECASE), re.compile(f.needs, re.IGNORECASE),
+                  re.compile(f.bars, re.IGNORECASE) if f.bars else None) for f in CHECKED)
+
+INSTRUCTIONS = "\n".join([
+    "You are Sustentra's AI. Answer one general question about greenhouse-gas accounting or verification: what a term "
+    "means, how two methods differ, or which category something belongs to.",
+    "You have no information about any company, engagement, site or document, and the answer must not suggest that you "
+    "do. Write 'a company', never 'the company' or 'your'.",
+    "Rules: plain text, a few short sentences, at most 900 characters. State no number, in digits or in words, other than "
+    "these, and only in these senses: " + "; ".join(dict.fromkeys(f.told for f in CHECKED)) + ". Any other number makes the "
+    "whole answer unusable, so leave it out: no other year, threshold, percentage or count, no value from another assessment "
+    "report, no emission factor and no quantity. No links or web addresses. Never name a model or the company that made you.",
+    "Never say or suggest that every company must report both Scope 2 methods: that is required only of a company with "
+    "operations in markets that offer product or supplier-specific data through contractual instruments. If you say who "
+    "reports both, say this condition in the same sentence.",
+    "If the question is not about greenhouse-gas accounting or verification, or asks about a particular company's own "
+    "records, set answerable to false and leave answer empty.",
+    "Where this Glossary of the app has the term, use its meaning:",
+    *(f"- {term}: {means}" for term, means in GLOSSARY),
+])
+
+# who has to report both Scope 2 methods: said of everybody, or with no word of the markets it is required in
+_SCOPE_2 = re.compile(r"\bscope\s*2\b|\b(?:location|market)[-\s]based\b", re.IGNORECASE)
+_BOTH = re.compile(r"\bboth\b|\btwo\b|\b2\s+(?:\w+\s+)?(?:methods|figures|totals|results)\b|\bdual\b"
+                   r"|\blocation[-\s]based\b.*\bmarket[-\s]based\b|\bmarket[-\s]based\b.*\blocation[-\s]based\b", re.IGNORECASE)
+_HAS_TO = re.compile(r"\b(?:must|shall|should|ha(?:s|ve)\s+to|needs?\s+to|required?|requires|requirement|mandatory|obligat\w+|always"
+                     r"|(?:every|all|each|any)\s+compan(?:y|ies))\b"
+                     r"|(?<!can )(?<!may )(?<!can be )(?<!may be )\b(?:report|disclos)\w*", re.IGNORECASE)
+_IN_SUCH_MARKETS = re.compile(r"\bmarkets?\b(?![-\s]based)|\bcontractual\b|\bsupplier[-\s]specific\b", re.IGNORECASE)
+_WHATEVER = re.compile(r"\b(?:regardless|whatever|whichever|even|irrespective|whether\s+or\s+not)\b", re.IGNORECASE)
+_NOT_ALL = re.compile(r"\bnot\s+(?:every|all)\b", re.IGNORECASE)
+_BOTH_SCOPES = re.compile(r"\bboth\s+scopes\b|\btwo\s+scopes\b|\bscopes?\s*1\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 _NUMBERED = re.compile(r"^\s*(\d{1,2})[.)]\s+", re.MULTILINE)
 LINK = re.compile(r"://|\bwww\.|\S+@\S+\.\S+|\S\[\.\]\S|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
@@ -236,14 +305,22 @@ def _unlisted_figure(said: str) -> bool:
     for sentence in _SENTENCE.split(said):
         bare = _NAMES_WITH_DIGITS.sub(lambda m: " " * len(m.group(0)), sentence)
         listed = [found.span(group)
-                  for words, needs, bars in _FIGURES if needs.search(sentence) and not bars.search(sentence)
+                  for words, needs, bars in _FIGURES if needs.search(sentence) and not (bars and bars.search(sentence))
                   for found in words.finditer(sentence) for group in range(1, (words.groups or 0) + 1) if found[group]]
         for m in _NUMBER_OR_WORD.finditer(bare):
             if not any(a <= m.start() and m.end() <= b for a, b in listed):
                 return True
-            if re.match(r"\s*(?:%|per\s?cent\b)", bare[m.end():]) and not _RULE_OF_THUMB.search(sentence):
-                return True
     return False
+
+
+def _both_for_all(said: str) -> bool:
+    """Whether the answer says both Scope 2 methods have to be reported without saying of whom that is required."""
+
+    if not _SCOPE_2.search(said):
+        return False
+    return any(_BOTH.search(one) and _HAS_TO.search(one) and not _NOT_ALL.search(one)
+               and not (_BOTH_SCOPES.search(one) and not re.search(r"\b(?:location|market)[-\s]based\b|\bmethods?\b", one, re.IGNORECASE))
+               and (_WHATEVER.search(one) or not _IN_SUCH_MARKETS.search(one)) for one in _SENTENCE.split(said))
 
 
 def answer_refusal(answer: str) -> tuple[str, str] | None:
@@ -259,4 +336,6 @@ def answer_refusal(answer: str) -> tuple[str, str] | None:
         return "general_quantity", "it states a quantity or a factor"
     if _unlisted_figure(said):
         return "general_unlisted_figure", "it states a figure that is not on the checked list"
+    if _both_for_all(said):
+        return "general_both_methods_for_all", "it says every company must report both Scope 2 methods"
     return None
