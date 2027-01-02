@@ -27,16 +27,19 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
 from backend.app.domain import fuel_units
+from backend.app.domain.refrigerants import mass_unit
 from backend.app.services import printed_total
 from backend.app.services import printed_values as pv
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
+    THERMAL,
     ELECTRICITY,
     MOBILE,
     REVIEWED,
@@ -949,6 +952,53 @@ def unreadable_value(canonical_type_id: str, field_name: str, value: Any, unit: 
     if field_name == "activity_unit":
         return unreadable_unit(canonical_type_id, value)
     return field_name in ("activity_quantity", ALTERNATE_FIELD) and unreadable_unit(canonical_type_id, unit)
+
+
+_QUANTITY_FIELDS = ("activity_quantity", ALTERNATE_FIELD)
+_MASS_FIELDS = ("refrigerant_added", "refrigerant_recovered", "equipment_capacity")  # read with ``mass_unit``
+_MASS_WORD = re.compile(r"lbs?|pounds?|oz|ounces?|kgs?|kilograms?|g|grams?", re.IGNORECASE)
+
+
+def partly_read_unit(canonical_type_id: str, field_name: str, unit: Any) -> bool:
+    """Whether the unit of this field would be read with part of it dropped (``fuel_units.leaves_words_out``). Only for
+    a unit a person types: what is stored or read keeps the reading it has."""
+
+    if _blank(unit):
+        return False
+    text = " ".join(str(unit).split())
+    if field_name in _QUANTITY_FIELDS or field_name == "activity_unit":
+        return fuel_units.leaves_words_out(text, thermal=canonical_type_id == THERMAL)
+    if field_name in (HEAT_CONTENT, "hhv_value"):
+        return fuel_units.heat_leaves_words_out(text)
+    if field_name in _MASS_FIELDS:
+        return mass_unit(text) is not None and _MASS_WORD.fullmatch(text.strip("(). ")) is None
+    return False
+
+
+def typed_unit_refused(canonical_type_id: str, field_name: str, unit: Any, read: Iterable[Any] = ()) -> bool:
+    """``partly_read_unit`` of a unit a person gave. One of ``read``, the document's own words for it, was not typed."""
+
+    if not partly_read_unit(canonical_type_id, field_name, unit):
+        return False
+    return " ".join(str(unit).split()).casefold() not in {" ".join(str(r).split()).casefold() for r in read if not _blank(r)}
+
+
+def read_units(items: Iterable[dict[str, Any]]) -> list[Any]:
+    """The units the read itself gave these items."""
+
+    return [u for i in items for u in (i.get("unit"), i.get("normalized_value") if i.get("field_name") == "activity_unit" else None)
+            if not _blank(u)]
+
+
+def refused_units(record: dict[str, Any], canonical_type_id: str, read: Iterable[Any]) -> list[str]:
+    """The parts of a record Accept refuses for their unit (``typed_unit_refused``), named as ``missing_fields`` names
+    them."""
+
+    read = list(read)
+    out = [f"{name}.unit" for name in ("quantity", "quantity_second") if record[name] is not None
+           and typed_unit_refused(canonical_type_id, "activity_quantity", record[name]["unit"], read)]
+    return out + [f"other_values.{one['id']}.unit" for one in record["other_values"]
+                  if typed_unit_refused(canonical_type_id, one["type"], one.get("unit"), read)]
 
 
 def missing_fields(record: dict[str, Any], canonical_type_id: str) -> list[str]:

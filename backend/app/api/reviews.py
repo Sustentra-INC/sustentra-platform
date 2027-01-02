@@ -28,7 +28,7 @@ from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import category_lock, engagement_service, workpaper_item_service
 from backend.app.services import document_total as dt
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
-from backend.app.services.document_record import UNREADABLE_UNIT, unreadable_value
+from backend.app.services.document_record import UNREADABLE_UNIT, read_units, typed_unit_refused, unreadable_value
 from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import (
@@ -286,6 +286,12 @@ def review_field(
         value = reviewed_value if reviewed_value is not None else item.get("normalized_value")
         if unreadable_value(str(latest.get("canonical_type_id") or ""), field_name, value,
                             reviewed_unit or item.get("unit")):
+            raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
+    if payload.decision == "edited":  # a unit the person typed: never read with a "'000" or "million" dropped
+        latest = results[-1] if results else {}
+        item = next((i for i in latest.get("items") or [] if i.get("candidate_id") == candidate_id), candidate)
+        typed = reviewed_value if field_name == "activity_unit" else reviewed_unit
+        if typed_unit_refused(str(latest.get("canonical_type_id") or ""), field_name, typed, read_units([item])):
             raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
 
     placing = placing_of(db, document)
