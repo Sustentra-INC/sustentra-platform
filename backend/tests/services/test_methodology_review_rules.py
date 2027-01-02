@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from backend.app.services import methodology_boxes as boxes
 from backend.app.services import methodology_review as m
 from backend.app.services.request_service import Actor
 from backend.app.services.workpaper_item_service import ITEM_KEY
@@ -111,7 +112,9 @@ def test_accept_takes_the_suggestion_then_refuses_a_second_decision() -> None:
     accepted = m.accept(record, f, ACTOR, NOW)
     assert accepted["decision"] == {"status": "accepted", "value": "Yes",
                                     "by": {"name": "Ada Admin", "login": "ada@acme.test"},
-                                    "at": "2026-11-11T09:30:00.000Z"}
+                                    "at": "2026-11-11T09:30:00.000Z",
+                                    "accepted": {"by": {"name": "Ada Admin", "login": "ada@acme.test"},
+                                                 "at": "2026-11-11T09:30:00.000Z"}}
     assert accepted["history"] == [{"at": "2026-11-11T09:30:00.000Z", "by": accepted["decision"]["by"],
                                     "action": "accept", "to": "Yes"}]
     assert record["decision"] is None  # the input is not changed
@@ -717,3 +720,103 @@ def test_a_none_database_is_filled_and_the_old_edition_is_not_joined_onto_a_cata
     assert none["database"].strip()
     old = m.validate_value(factor, {"database": "", "edition": "2024", "source_id": "epa_ghg_hub_2025"})  # type: ignore[arg-type]
     assert old["database"] == none["database"]
+
+
+# --- who accepted stays with the Accept, through Revert and Undo accept (PRO-172) ----------------
+
+ALICE, BOB, CAROL = (Actor(user_id=n, name=f"{n} Person", login=f"{n.lower()}@acme.test") for n in ("Alice", "Bob", "Carol"))
+
+
+def _at(hour: int) -> datetime:
+    return datetime(2026, 12, 30, hour, 0, tzinfo=UTC)
+
+
+def _who(record: dict) -> tuple[str, str] | None:
+    kept = record["decision"].get("accepted")
+    return (kept["by"]["name"], kept["at"]) if kept else None
+
+
+ALICE_AT_9 = ("Alice Person", "2026-12-30T09:00:00.000Z")
+
+
+def _accepted_by_alice() -> tuple[dict, dict]:
+    f = field("calculation:approach")
+    return m.accept({**m.new_record("calculation:approach"), "suggestion": SUGGESTION}, f, ALICE, _at(9)), f
+
+
+def test_a_revert_to_an_accepted_decision_keeps_who_accepted_it() -> None:
+    a, f = _accepted_by_alice()
+    back = m.revert(m.edit(a, f, "Spend-based", BOB, _at(10)), f, BOB, _at(11))
+    assert m.status_of(back) == "accepted" and _who(back) == ALICE_AT_9
+    assert back["decision"]["by"]["name"] == "Bob Person"  # the last change, unchanged
+
+
+def test_two_reverts_bring_back_the_first_accept_not_the_latest_one() -> None:
+    a, f = _accepted_by_alice()
+    c = m.accept(m.edit(a, f, "Spend-based", BOB, _at(10)), f, CAROL, _at(11))
+    assert _who(c) == ("Carol Person", "2026-12-30T11:00:00.000Z")
+    once = m.revert(c, f, BOB, _at(12))
+    assert m.status_of(once) == "edited" and _who(once) is None  # not an accepted state
+    twice = m.revert(once, f, BOB, _at(13))
+    assert m.status_of(twice) == "accepted" and _who(twice) == ALICE_AT_9
+
+
+def test_a_revert_to_a_decision_saved_with_nobody_kept_names_nobody() -> None:
+    a, f = _accepted_by_alice()
+    del a["decision"]["accepted"]  # accepted before the person was kept
+    back = m.revert(m.edit(a, f, "Spend-based", BOB, _at(10)), f, BOB, _at(11))
+    assert m.status_of(back) == "accepted" and _who(back) is None
+
+
+def test_undo_accept_drops_the_person_and_the_next_accept_names_its_own() -> None:
+    f = field("calculation:approach")
+    edited = m.edit(m.new_record("calculation:approach"), f, "Spend-based", ALICE, _at(8))
+    for start in (_accepted_by_alice()[0], m.accept(edited, f, ALICE, _at(9))):
+        undone, _ = boxes.plan_undo("calculation", {"calculation:approach": start}, None)
+        record = undone[0][1]
+        assert record["decision"] is None or "accepted" not in record["decision"]
+        again = m.accept(record, f, CAROL, _at(10))
+        assert _who(again) == ("Carol Person", "2026-12-30T10:00:00.000Z")
+
+
+def _as_saved_before(record: dict) -> dict:
+    """A record as staging holds it today: the same events, no ``accepted`` on any decision."""
+
+    out = copy.deepcopy(record)
+    for decision in [out.get("decision"), *out.get("value_history", [])]:
+        if decision:
+            decision.pop("accepted", None)
+    return out
+
+
+def _read(record: dict) -> tuple[str, str] | None:
+    before = copy.deepcopy(record)
+    out = m.public(record)
+    assert record == before  # read only
+    return _who(out)
+
+
+def test_a_plain_accept_saved_before_the_person_was_kept_is_read_from_its_history() -> None:
+    a, f = _accepted_by_alice()
+    old = _as_saved_before(a)
+    assert "accepted" not in old["decision"] and _read(old) == ALICE_AT_9
+    edited_first = m.accept(m.edit(m.new_record(f["field_id"]), f, "Spend-based", BOB, _at(8)), f, ALICE, _at(9))
+    assert _read(_as_saved_before(edited_first)) == ALICE_AT_9
+
+
+def test_an_old_record_that_was_reverted_names_nobody() -> None:
+    a, f = _accepted_by_alice()
+    once = m.revert(m.edit(a, f, "Spend-based", BOB, _at(10)), f, BOB, _at(11))
+    assert m.status_of(once) == "accepted" and _read(_as_saved_before(once)) is None
+    c = m.accept(m.edit(a, f, "Spend-based", BOB, _at(10)), f, CAROL, _at(11))
+    twice = m.revert(m.revert(c, f, BOB, _at(12)), f, BOB, _at(13))
+    assert m.status_of(twice) == "accepted" and _read(_as_saved_before(twice)) is None
+
+
+def test_an_old_record_whose_history_does_not_show_the_accept_names_nobody() -> None:
+    a = _as_saved_before(_accepted_by_alice()[0])
+    event = a["history"][-1]
+    for history in ([], [{**event, "at": "2026-12-30T09:00:00.001Z"}], [{**event, "by": {"name": "x", "login": "x@y.z"}}],
+                    [{**event, "action": "edit"}]):
+        assert _read({**a, "history": history}) is None
+

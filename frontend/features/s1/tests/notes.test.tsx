@@ -331,7 +331,7 @@ describe("notes on Verification", () => {
     const lineIcons = within(region).getAllByRole("button", { name: /^Add a note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 
-    const head = scope1.parentElement!.querySelector<HTMLButtonElement>(".s1-vw-box__head")!;
+    const head = scope1.closest(".s1-vw-box__headrow")!.querySelector<HTMLButtonElement>(".s1-vp-foldbtn")!;
     const folded = head.getAttribute("aria-expanded");
     act(() => fireEvent.click(scope1));
     expect(head.getAttribute("aria-expanded")).toBe(folded);

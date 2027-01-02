@@ -416,6 +416,17 @@ describe("PRO-98 review: the list's counts, filters and folders", () => {
     expect(screen.queryByText(/No files match/)).toBeNull();
   });
 
+  it("keeps one title and one colour key on the filtered card, which the tab alone does not draw (PRO-170)", async () => {
+    render(<Page items={[item("jan", { arrivedSinceLastVisit: true }), item("feb")]} />);
+    await screen.findByRole("button", { name: "Expand all" });
+    expect(screen.queryByRole("heading", { name: "Supporting evidence" })).toBeNull();
+    expect(document.querySelectorAll(".s1-et-supp__legend")).toHaveLength(1);
+    fireEvent.click(count(/New since last visit/));
+    expect(screen.getAllByRole("heading", { name: "Supporting evidence" })).toHaveLength(1);
+    expect(document.querySelectorAll(".s1-et-supp__legend")).toHaveLength(1);
+    expect(document.querySelector(".s1-et-bar__meta")).toBeNull();
+  });
+
   it("puts the folds back when a count's filter is cleared", async () => {
     render(<Page items={[item("jan", { arrivedSinceLastVisit: true }), item("feb")]} />);
     await screen.findByRole("button", { name: "Expand all" });

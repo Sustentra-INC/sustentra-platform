@@ -134,3 +134,15 @@ def test_carry_over_by_name_an_entered_share_wins_and_neither_flags() -> None:
 
 def test_no_changed_from_next_to_an_empty_share() -> None:
     assert cb.list_view("Equity Share", settings(None))["rows"][0]["changed_from_pct"] is None
+
+
+def test_an_accepted_list_names_who_accepted_it_and_an_older_accept_names_nobody() -> None:
+    kept = cb.accept_record("Equity Share", settings(40.0, 60.0), "user-1", "2026-12-30T10:00:00+00:00")
+    older = cb.list_view("Equity Share", settings(40.0, 60.0, accepted=kept))
+    assert older["state"] == "accepted" and "accepted_by_name" not in older and "accepted_by_login" not in older
+
+    named = {**kept, "by_name": "Sky Cheng", "by_login": "sky@example.com"}
+    view = cb.list_view("Equity Share", settings(40.0, 60.0, accepted=named))
+    assert (view["accepted_by_name"], view["accepted_by_login"]) == ("Sky Cheng", "sky@example.com")
+    # no name once the list waits again
+    assert "accepted_by_name" not in cb.list_view("Equity Share", settings(45.0, 60.0, accepted=named))

@@ -67,12 +67,13 @@ describe("Methodology review rows", () => {
     expect(document.querySelectorAll("[data-provenance]")).toHaveLength(0);
   });
 
-  it("a decision shows no who-and-when line: that is in the box's History", async () => {
+  it("a row shows no who-and-when line: that is in the box's History (the box says who accepted it, PRO-172)", async () => {
     await show(review({ decision: decision("accepted", "company", "Cascade Provisions Co. (stated in report)") }));
-    expect(screen.queryByText(/Stated by client|Accepted by/)).toBeNull();
+    const inRows = () => [...document.querySelectorAll("table")].map((t) => t.textContent).join(" ");
+    expect(inRows()).not.toMatch(/Stated by client|Accepted by/);
     cleanup();
     await show(review({ decision: decision("accepted", "mosei", "M. Osei") }));
-    expect(screen.queryByText(/Accepted by/)).toBeNull();
+    expect(inRows()).not.toMatch(/Accepted by/);
     cleanup();
     await show(review({ decision: decision("edited", "x", "Reviewer") }));
     expect(screen.queryByText(/Corrected by/)).toBeNull();
