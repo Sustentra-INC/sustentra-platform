@@ -190,7 +190,9 @@ import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHist
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import type { RequestTab } from "../requests/requestTree";
-import { SHOW_COVERAGE, SHOW_NEW_GLOSSARY } from "../constants/features";
+import { SHOW_COVERAGE, SHOW_NEW_FINDINGS, SHOW_NEW_GLOSSARY } from "../constants/features";
+import { unsavedFindings } from "../components/findings/drafts";
+import { FindingsPage } from "../components/findings/FindingsPage";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
@@ -443,11 +445,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const setLeaveGuard = useCallback((guard: LeaveGuard | null) => {
     leaveGuard.current = guard;
   }, []);
+  // The screen's own say (Findings and conclusions), under any document open over it.
+  const screenGuard = useRef<LeaveGuard | null>(null);
+  const setScreenGuard = useCallback((guard: LeaveGuard | null) => {
+    screenGuard.current = guard;
+  }, []);
   const leaving = useCallback((go: () => void) => {
-    if (!leaveGuard.current) return go();
-    void leaveGuard.current.ask().then((ok) => {
-      if (ok) go();
-    });
+    const guards = [leaveGuard.current, screenGuard.current].filter((g): g is LeaveGuard => g !== null);
+    if (!guards.length) return go();
+    void (async () => {
+      for (const guard of guards) if (!(await guard.ask())) return;
+      go();
+    })();
   }, []);
   const { navigate } = history;
   const setActiveView = useCallback<typeof navigate>((next) => leaving(() => navigate(next)), [leaving, navigate]);
@@ -792,7 +801,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // Something typed goes with the session: the page says so, and nothing of the client's stays behind.
     // Something sent has no answer yet: it may have been saved.
     const sent = awaitingAnswer();
-    const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false);
+    const unsaved = unanswered.current > 0 || (leaveGuard.current?.unsaved() ?? false) || unsavedFindings();
     clearKeptEdits();
     if (sent || unsaved) setEndedUnsaved({ signIn: path, what: sent ? "unsure" : "notSaved" });
     setSessionEnded(true);
@@ -2232,7 +2241,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // (requests.md "Stale sign-off"): a Methodology decision or a line decision (their screens call refresh), a value
   // accepted or corrected and Accept all (arrivalsKey), a document moved or set aside (documentDecisions, the
   // documents), a Setup save (setupSave.savedAt).
-  const signoffScreen = shownView.name === "methodology" || shownView.name === "results" || shownView.name === "evidence";
+  const signoffScreen =
+    shownView.name === "methodology" || shownView.name === "results" || shownView.name === "evidence" || (SHOW_NEW_FINDINGS && shownView.name === "output");
   useEffect(() => {
     if (!signoffScreen || !engagement.engagementId) return;
     let live = true;
@@ -3004,6 +3014,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onSaveAsk={requests.saveAsk}
             serverRecordsActor={dataMode === "backend"}
             revision={treeNudge}
+          />
+        ) : shownView.name === "output" && SHOW_NEW_FINDINGS && engagement.engagementId ? (
+          <FindingsPage
+            key={engagement.engagementId}
+            engagement={engagement}
+            findings={verification.findings}
+            userId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
+            canWrite={(dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member") && !engagementArchived}
+            onError={handleSessionEnded}
+            onGuard={setScreenGuard}
           />
         ) : shownView.name === "output" ? (
           <BackendOutputScreen

@@ -17,7 +17,7 @@ export interface SignoffTarget {
   key: string;
 }
 
-export type StalePart = "methodology" | "values" | "lines" | "settings" | "documents" | "reading" | "accept";
+export type StalePart = "methodology" | "values" | "lines" | "settings" | "documents" | "reading" | "accept" | "findings" | "conclusions";
 
 /** One person's standing sign-off (PRO-79). */
 export interface Signature {

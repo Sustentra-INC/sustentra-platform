@@ -1,0 +1,117 @@
+"use client";
+
+import { useContext, useState } from "react";
+
+import { FINDINGS_PAGE_KEY, type TrailPage, type TrailPageId, type TrailPerson } from "../../api/findingsPage";
+import { signoffCode, signoffMessage } from "../../api/signoffs";
+import { formatStampTime } from "../../document-panel/stamp";
+import { formatSavedAt } from "../../utils/formatSavedAt";
+import { followSignoffRefusal, SignOffContext, SignOffControl } from "../SignOff";
+
+const PAGES: [TrailPageId, string][] = [
+  ["supporting_documents", "Supporting documents"],
+  ["methodology_review", "Methodology review"],
+  ["verification", "Verification"],
+  ["findings_and_conclusions", "Findings and conclusions"],
+];
+const target = { type: "page" as const, key: FINDINGS_PAGE_KEY };
+
+function People({ people, when }: { people: TrailPerson[]; when: (iso: string) => string }) {
+  if (!people.length) return <span className="s1-muted">—</span>;
+  return (
+    <ul className="s1-fc-people">
+      {people.map((p) => (
+        <li key={p.user_id ?? p.name}>
+          <span>
+            {p.name} · {when(p.at)}
+          </span>
+          {p.stale ? (
+            <span className="s1-state s1-state--open" title={p.stale_reason ? `Changed since it was signed off: ${p.stale_reason}.` : undefined}>
+              Needs review again
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** This page's Accept: one stands at a time, as a summary document's does. */
+function Accept({ accepted, canWrite, before, onChanged }: { accepted: TrailPerson | undefined; canWrite: boolean; before: () => Promise<boolean>; onChanged: () => void }) {
+  const ctx = useContext(SignOffContext);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!ctx || !canWrite || ctx.readOnly) return null;
+  const act = async (action: "sign" | "cancel") => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      // What is typed and not saved yet is sent first: an Accept covers the page as it is saved.
+      if (action === "sign" && !(await before())) return;
+      await ctx.post(target, action, "preparer");
+    } catch (error) {
+      if (!["already_signed", "not_signed"].includes(signoffCode(error) ?? "")) {
+        followSignoffRefusal(ctx, error);
+        setProblem(signoffMessage(error));
+      }
+    } finally {
+      setBusy(false);
+    }
+    ctx.refresh();
+    onChanged();
+  };
+  return (
+    <span className="s1-fc-actions">
+      {!accepted || accepted.stale ? (
+        <button type="button" className="s1-button s1-button--compact" aria-label="Accept Findings and conclusions" disabled={busy} onClick={() => void act("sign")}>
+          Accept
+        </button>
+      ) : null}
+      {accepted ? (
+        <button type="button" className="s1-button s1-button--compact" aria-label="Undo accept on Findings and conclusions" disabled={busy} onClick={() => void act("cancel")}>
+          Undo accept
+        </button>
+      ) : null}
+      {problem ? (
+        <span className="s1-muted" role="alert">
+          {problem}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export function ReviewTrail({ pages, canWrite, before, onChanged }: { pages: TrailPage[]; canWrite: boolean; before: () => Promise<boolean>; onChanged: () => void }) {
+  return (
+    <div className="s1-vw-scroll">
+      <table className="s1-vw-table s1-fc-table s1-fc-trail" aria-label="Review trail">
+        <thead>
+          <tr>
+            <th aria-label="Page" />
+            <th>Accepted by</th>
+            <th>Reviewed by</th>
+          </tr>
+        </thead>
+        <tbody>
+          {PAGES.map(([id, name]) => {
+            const page = pages.find((p) => p.page === id);
+            const own = id === "findings_and_conclusions";
+            return (
+              <tr key={id}>
+                <th scope="row" className="s1-vp-name">
+                  {name}
+                </th>
+                {/* A page with no Accept among its sign-offs has an empty cell: "—" would say nobody accepted. */}
+                <td>
+                  {page?.accepted ? <People people={page.accepted} when={formatStampTime} /> : null}
+                  {own && page ? <Accept accepted={page.accepted?.[0]} canWrite={canWrite} before={before} onChanged={onChanged} /> : null}
+                </td>
+                <td>{own ? <SignOffControl target={target} name={name} /> : page ? <People people={page.reviewed} when={formatSavedAt} /> : null}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

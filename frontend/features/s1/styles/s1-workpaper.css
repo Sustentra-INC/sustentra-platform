@@ -5051,3 +5051,21 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-vp-table { width: 100%; }
 .s1-vp-table th.s1-vp-name--1 { min-width: 17rem; } /* the count and the accepted mark stay beside the name */
 .s1-vp-table thead .s1-vw-unit { display: block; }
+
+/* ---- Findings and conclusions (PRO-198) --------------------------------- */
+.s1-fc-box > .s1-mr-card__body[hidden] { display: none; }
+.s1-fc-field { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.s1-fc-field .s1-textarea { overflow-wrap: anywhere; }
+.s1-input.s1-fc-number { min-width: 7rem; text-align: right; font-variant-numeric: tabular-nums; }
+.s1-fc-saved { font-size: var(--text-sm); color: var(--ink-3); overflow-wrap: anywhere; white-space: normal; }
+.s1-fc-problem { font-size: var(--text-sm); color: var(--state-blocking-fg); white-space: normal; }
+.s1-fc-conflict { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+.s1-fc-theirs { margin: 0; max-width: 100%; max-height: 10rem; overflow: auto; padding: var(--sp-2) var(--sp-3); border: var(--border-hairline); border-radius: var(--r-md); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-md); }
+.s1-fc-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.s1-fc-table th.s1-vp-name { text-transform: none; letter-spacing: normal; vertical-align: middle; font-size: var(--text-sm); color: var(--ink); border-bottom: var(--border-hairline); }
+.s1-fc-table .s1-fc-group th.s1-vp-name, .s1-fc-table .s1-vw-total th.s1-vp-name { font-weight: var(--weight-strong); }
+.s1-fc-table .s1-vw-total th.s1-vp-name, .s1-fc-table .s1-vw-total td { background: var(--sf-page); }
+.s1-fc-table td.s1-fc-entry { vertical-align: top; min-width: 9rem; white-space: normal; }
+.s1-fc-findingcell { min-width: 14rem; white-space: normal; overflow-wrap: anywhere; }
+.s1-fc-findings, .s1-fc-people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); overflow-wrap: anywhere; font-size: var(--text-sm); }
+.s1-fc-people li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
