@@ -121,8 +121,8 @@ export const signoffRoutes: DemoRoute[] = [
       if (note === "" || (note && note.length > 500)) demoError(422, "invalid_note");
       const current = stateOf(params.id, type, key);
       if (b.action === "sign") {
-        // A stale sign-off is still the current one: cancel it first, then sign.
-        if (current?.signed) throw new ApiError(409, "already_signed", { detail: "already_signed", current }, null);
+        // A stale sign-off is signed again in one step; a current one is not signed twice.
+        if (current?.signed && !current.stale) throw new ApiError(409, "already_signed", { detail: "already_signed", current }, null);
         if ((type === "calc_line" || type === "evidence_line") && !buildTree(null).lines.some((l) => l.key === key)) demoError(404, "line_not_found");
       } else if (!current?.signed) {
         demoError(409, "not_signed");
@@ -140,7 +140,9 @@ export const signoffRoutes: DemoRoute[] = [
         note,
         at: new Date().toISOString(),
       };
-      events = [...events, { engagementId: params.id, event, ...(b.action === "sign" ? { parts: { ...demoParts() } } : {}) }];
+      // Signing over a stale sign-off writes its cancel and the new one together, as the server does.
+      const replaced: SignoffEvent[] = b.action === "sign" && current?.signed ? [{ ...event, id: `${event.id}-c`, action: "cancelled" }] : [];
+      events = [...events, ...replaced.map((e) => ({ engagementId: params.id, event: e })), { engagementId: params.id, event, ...(b.action === "sign" ? { parts: { ...demoParts() } } : {}) }];
       return stateOf(params.id, type, key)!;
     },
   },
