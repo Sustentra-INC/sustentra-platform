@@ -22,9 +22,10 @@ import csv
 import re
 import zipfile
 from collections.abc import Iterable, Iterator
+from datetime import date, time
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from backend.app.adapters.parsers.doc_parser import doc_text
 from backend.app.adapters.parsers.doc_reader import DocError
@@ -46,6 +47,7 @@ from backend.app.adapters.parsers.xls_parser import (
     open_xls,
     xls_worksheets,
 )
+from backend.app.services.cell_dates import shown_date
 from backend.app.services.parser_service import ParserService
 
 MAX_SHEETS = 30
@@ -108,7 +110,32 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+class _Dated(NamedTuple):
+    """A date or time cell before it is made text, with the format the sheet gives it."""
+
+    value: date | time
+    number_format: str | None = None
+
+
+def _held(value: Any, number_format: str | None = None) -> Any:
+    """A cell's value as the pane's rows carry it: a date or time stays one until it is drawn."""
+
+    return _Dated(value, number_format) if isinstance(value, (date, time)) else _coerce_cell_value(value)
+
+
+def _row(values: dict[int, Any], cells: list[str | None], first_column: int = 0, **row: Any) -> dict[str, Any]:
+    """A drawn row. ``cells`` is the text as the parsers read it; ``shown`` (only on a row with dates) is what to
+    print instead, by the cell's place in ``cells``."""
+
+    shown = {str(column - first_column): shown_date(value.value, value.number_format)
+             for column, value in sorted(values.items())
+             if isinstance(value, _Dated) and 0 <= column - first_column < len(cells)}
+    return {**row, "cells": cells, **({"shown": shown} if shown else {})}
+
+
 def _cell(value: Any) -> str | None:
+    if isinstance(value, _Dated):
+        value = _coerce_cell_value(value.value)
     if value is None:
         return None
     text = str(value)
@@ -137,7 +164,7 @@ def _sheet_rows(scanned_rows: Iterator[tuple[int | None, dict[int, Any]]], budge
         if not budget.take(cells):
             return rows, width, True, True
         width = max(width, len(cells))
-        rows.append({"number": number, "cells": cells})
+        rows.append(_row(values, cells, number=number))
     return rows, width, False, False
 
 
@@ -207,7 +234,7 @@ def _openpyxl_rows(worksheet: Any) -> Iterator[tuple[int | None, dict[int, Any]]
         number: int | None = None
         values: dict[int, Any] = {}
         for cell in row:
-            value = _coerce_cell_value(cell.value)
+            value = _held(cell.value, getattr(cell, "number_format", None))
             column = getattr(cell, "column", None)
             if _is_blank(value) or not isinstance(column, int):
                 continue
@@ -229,7 +256,7 @@ def _xls_workbook(path: Path, budget: _Budget, all_sheets: bool = False, only: s
     loading = XlsBudget()
     try:
         # Only the columns the pane draws are looked at, and only filled cells converted.
-        sheets = ((name, _xls_rows(rows)) for name, rows in xls_worksheets(book, loading, max_columns=MAX_COLUMNS))
+        sheets = ((name, _xls_rows(rows)) for name, rows in xls_worksheets(book, loading, max_columns=MAX_COLUMNS, keep_dates=True))
         content = _chosen(sheets, book.nsheets, budget, all_sheets, only)
     except FocusError:
         raise
@@ -246,7 +273,7 @@ def _xls_workbook(path: Path, budget: _Budget, all_sheets: bool = False, only: s
 
 def _xls_rows(rows: Iterator[FilledCells]) -> Iterator[tuple[int | None, dict[int, Any]]]:
     for number, cells in enumerate(rows, start=1):
-        yield number, dict(cells)
+        yield number, {column: _held(value) for column, value in cells}
 
 
 def _decoded(path: Path) -> str:
@@ -414,7 +441,7 @@ def _focused(name: str, rows: Iterator[tuple[int | None, dict[int, Any]]], row: 
         cells = [placed.get(i) for i in range(start, max(placed) + 1)] if placed else []
         budget.take(cells)  # at most 201 rows of 60 cells: far under the response budget
         width = max(width, len(cells))
-        drawn.append({"number": number, "cells": cells})
+        drawn.append(_row(values, cells, start, number=number))
     if exact and exhausted:
         declared = (used_row, used_column)
     elif exact and row is not None and column is not None:
@@ -480,7 +507,7 @@ def _openpyxl_rows_in(rows: Iterable[Any]) -> Iterator[tuple[int | None, dict[in
     for cells in rows:
         values: dict[int, Any] = {}
         for cell in cells:
-            value = _coerce_cell_value(cell.value)
+            value = _held(cell.value, getattr(cell, "number_format", None))
             index = getattr(cell, "column", None)
             if not _is_blank(value) and isinstance(index, int):
                 values[index - 1] = value
@@ -496,7 +523,7 @@ def _focus_xls(path: Path, sheet: str, row: int | None, column: int | None) -> d
         raise UnreadableContent(exc.message) from exc
     try:
         wanted = (0 if column is None else max(0, column - MAX_COLUMNS // 2)) + MAX_COLUMNS
-        for name, rows in xls_worksheets(book, XlsBudget(), max_columns=wanted):
+        for name, rows in xls_worksheets(book, XlsBudget(), max_columns=wanted, keep_dates=True):
             if name == sheet:
                 return _focused(name, _xls_rows(rows), row, column, exact=True)
         raise FocusError(404, "sheet_not_found")
