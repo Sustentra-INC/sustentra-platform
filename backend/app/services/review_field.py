@@ -65,6 +65,13 @@ def by(actor: Actor) -> dict[str, str]:
     return {"name": actor.name, "login": actor.login}
 
 
+def _accepted(actor: Actor, now: datetime) -> dict[str, Any]:
+    """Who accepted and when. ``by`` and ``at`` on a decision are its last change, which a Revert moves to the person
+    reverting; this stays with the Accept."""
+
+    return {"by": by(actor), "at": stamp(now)}
+
+
 def status_of(record: Mapping[str, Any]) -> str:
     decision = record.get("decision")
     return str(decision["status"]) if decision else PENDING
@@ -146,7 +153,8 @@ def accept(record: Mapping[str, Any], label: str, validate: Validate, actor: Act
     status = status_of(record)
     if reaccept_edited and status == EDITED:
         value = validate((record.get("decision") or {}).get("value"))
-        return transition(record, "accept", {"status": ACCEPTED, "value": value, "edited": True}, actor, now, to=value,
+        return transition(record, "accept", {"status": ACCEPTED, "value": value, "edited": True,
+                                             "accepted": _accepted(actor, now)}, actor, now, to=value,
                           event_extra=event_extra)
     if status != PENDING:
         raise already(label, status)
@@ -158,6 +166,8 @@ def accept(record: Mapping[str, Any], label: str, validate: Validate, actor: Act
             f"{instead}")
     value = validate(value)
     decision: dict[str, Any] = {"status": ACCEPTED, "value": value}
+    if reaccept_edited:  # Methodology says on screen who accepted (PRO-172)
+        decision["accepted"] = _accepted(actor, now)
     if suggestion:
         decision.update({key: suggestion[key] for key in carry if suggestion.get(key) is not None})
     return transition(record, "accept", decision, actor, now, to=value, event_extra=event_extra)
@@ -203,6 +213,9 @@ def restorable(validate: Validate, entry: Any, extras: Sequence[str] = ()) -> di
     except ReviewInvalid as exc:
         detail = str(exc).split(": ", 1)[-1].rstrip(".")
         raise cannot_restore(f"it no longer fits the field: {detail}") from None
+    kept = entry.get("accepted")  # who accepted it comes back with it; never worked out from the entry's by / at
+    if entry["status"] == ACCEPTED and isinstance(kept, Mapping):
+        restored["accepted"] = copy.deepcopy(dict(kept))
     if entry.get("edited") is True:  # the "edited" marker of an accepted-again edit (Methodology) survives a Revert
         restored["edited"] = True
     for key in extras:

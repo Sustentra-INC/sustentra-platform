@@ -798,7 +798,9 @@ async def _accept_list(db: AsyncSession, request: Request, user: CurrentUser, en
     # A share chosen under another control approach ends here: back under it, the facility is at 100 until one is chosen again.
     settings["facilities"] = [{k: v for k, v in f.items() if k != "controlShare" or (v or {}).get("approach") == approach}
                               for f in settings.get("facilities") or []]
-    settings[consolidation_basis.ACCEPTED_KEY] = {**record, "changed": facility_undo.changes(found, settings)}
+    actor = actor_of(user)
+    settings[consolidation_basis.ACCEPTED_KEY] = {**record, "by_name": actor.name, "by_login": actor.login,
+                                                  "changed": facility_undo.changes(found, settings)}
     row = await engagement_service.update_engagement(db, engagement["id"], {"settings": settings})
     await write_audit_event(
         db, "facility_shares_accepted", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
@@ -1171,8 +1173,9 @@ def _placed(found: list[tuple[str, dict[str, Any]]], path: Path | None, media: s
     source_file = (source_anchors.read_source(path, document_id, mime_type)
                    if found and path is not None and media != "application/pdf" else None)
     items: list[dict[str, Any]] = []
+    pages: dict[int, Any] = {}  # this PDF's words, read once for all its quotes
     for field_id, source in found:
-        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
+        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"], pages)
                   if media == "application/pdf" and path else None)
         anchors = source_anchors.locate(source_file, source["quote"], source["reference"]) if source_file else []
         items.append({"field_id": field_id, "entry": source["entry"],
