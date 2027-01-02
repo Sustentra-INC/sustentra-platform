@@ -477,7 +477,9 @@ def drops_a_typed_unit(value: Any, stored: Any) -> bool:
 
     activity = (value or {}).get("reported_activity") or {}
     before = (stored or {}).get("reported_activity") or {}
-    return any(item != before.get(key) and fuel_units.leaves_words_out(item["unit"], thermal=True) for key, item in activity.items())
+    return any(item != before.get(key)  # read as the line of that key reads it
+               and fuel_units.leaves_words_out(item["unit"], thermal=cl.is_steam_key(key), fuel=cl.fuel_of_key(key))
+               for key, item in activity.items())
 
 
 VEHICLE_GROUP_KEYS = {"fuel", "vehicle_type", "factor_fuel_type", "on_road", "model_year", "distance",

@@ -44,7 +44,7 @@ from backend.app.services.calc_trace import parts as calc_parts
 from backend.app.services import calc_line_review as rules
 from backend.app.services import category_lock, comment_service, ef_source, line_gwp, recalculation_lines
 from backend.app.services.audit_log import write_audit_event
-from backend.app.services.calculation_lines import LINE_KEY
+from backend.app.services.calculation_lines import LINE_KEY, fuel_of_key
 from backend.app.services.request_service import actor_of
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid, status_of
 
@@ -138,7 +138,8 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
 
 
 def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs: dict[str, Any],
-           record: dict[str, Any], actor: Any, now: datetime, switched: bool) -> Callable[..., dict[str, Any]]:
+           record: dict[str, Any], actor: Any, now: datetime, switched: bool,
+           line_key: str = "") -> Callable[..., dict[str, Any]]:
     """The move on a stream, as ``make(trace, record)`` for ``rules.Proposal``: the stream's new record, made from
     the line's automatic trace and the stream's current record (``record``, or the one passed in). Shared by the
     decision POSTs and the preview (BE-11n), so both make exactly the same record."""
@@ -173,7 +174,8 @@ def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs
             item = {**item, "id": name.split("/", 1)[0]}
         kept = (rules.kept_changes(record, trace.get("saved_changes") or {})
                 if name == "hhv" and side == "recomputed" and action in ("accept", "edit") else None)
-        value, unit = rules.from_printed(trace, target_id, side, action, inputs.get("value"), inputs.get("unit"))
+        value, unit = rules.from_printed(trace, target_id, side, action, inputs.get("value"), inputs.get("unit"),
+                                         fuel_of_key(line_key) if line_key else None)
         made = rules.decide_input(record, item, row, side, action, value=value,
                                   unit=unit, reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
@@ -226,7 +228,7 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
     record = stored["record"] if stored else rules.new_record(stream)
     now, actor = datetime.now(UTC), actor_of(user)
     make = _mover(target=target, target_id=target_id, side=side, action=action, inputs=inputs, record=record,
-                  actor=actor, now=now, switched=_switched(events, line_key, target_id))
+                  actor=actor, now=now, switched=_switched(events, line_key, target_id), line_key=line_key)
 
     proposal = rules.Proposal(line_key, stream, make, stored=stored["record"] if stored else None)
     others = [e for e in events if not (e.get("line_key") == line_key and e.get("stream") == stream)]
@@ -471,7 +473,7 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
                   "reason": change.reason, "document_id": change.document_id}
         make = _mover(target=change.target, target_id=target_id, side=side, action=change.action, inputs=inputs,
                       record=record, actor=actor, now=now,
-                      switched=_switched(list(current.values()), line_key, target_id))
+                      switched=_switched(list(current.values()), line_key, target_id), line_key=line_key)
         proposal = rules.Proposal(line_key, stream, make, stored=stored["record"] if stored else None)
         others = [e for k, e in current.items() if k != (line_key, stream)]
         result = await recalculation_api.run_recalculation(db, engagement, user, line_decisions=others,

@@ -61,7 +61,7 @@ from backend.app.services.document_content_service import (
     document_content_at,
     parse_cell,
 )
-from backend.app.services.document_record import UNREADABLE_UNIT, read_units, typed_unit_refused, unreadable_value
+from backend.app.services.document_record import UNREADABLE_UNIT, fuel_of, partly_read_unit, unreadable_value
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.note_text import NoteInvalid, clean_note, has_forbidden_control
 from backend.app.services.parser_service import ParserService
@@ -659,9 +659,11 @@ def add_value(
             raise HTTPException(status_code=422, detail="note_invalid") from None
         if unit and has_forbidden_control(unit):
             raise HTTPException(status_code=422, detail="unit_invalid")
-        typed = value if spec.field_name == "activity_unit" else unit
+        before = item or target.candidate or {}  # a unit not sent again stays: one added earlier is checked too
+        saved = value if spec.field_name == "activity_unit" else unit or before.get("unit")
         if unreadable_value(str(canonical), spec.field_name, value, unit or (item or {}).get("unit")) \
-                or typed_unit_refused(str(canonical), spec.field_name, typed, read_units([item or {}])):
+                or partly_read_unit(str(canonical), spec.field_name, saved,
+                                    fuel_of(items, before.get("record_index", target.read_index))):
             raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
         if not note and _replaces_a_value(target, standing):
             raise HTTPException(status_code=422, detail="reason_required")  # a correction says why

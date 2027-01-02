@@ -1240,7 +1240,7 @@ async def accept_record(
                                                       "fields": rec.turned_names(names) if loaded.turned else names})
     shown_record = loaded.as_shown(record)
     missing = rec.missing_fields(shown_record, loaded.canonical)
-    missing += [m for m in rec.refused_units(shown_record, loaded.canonical, rec.read_units(loaded.record_items))
+    missing += [m for m in rec.refused_units(shown_record, loaded.canonical)
                 if m not in missing]
     if missing:
         return JSONResponse(status_code=422, content={"detail": "record_incomplete", "missing": missing})

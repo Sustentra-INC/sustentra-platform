@@ -25,6 +25,7 @@ from typing import Any
 from backend.app.domain import fuel_units
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import review_field
+from backend.app.services.calculation_lines import fuel_of_key, is_steam_key
 from backend.app.services.calc_trace import ops
 from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.grid import number_of, parse_a1
@@ -607,15 +608,16 @@ def check_cell(label: str, value: Any, read: str | None, text: bool) -> None:
                             "the value, or enter the value without a cell.")
 
 
-def _drops_words(value_id: str, unit: str, suggestion: Any) -> bool:
-    """Whether a typed unit of an activity or heat content would be read with its "'000" or "million" dropped. The
-    workbook's own words for it were not typed."""
+def _drops_words(value_id: str, unit: str, line_key: str) -> bool:
+    """Whether a unit given for an activity or heat content would be read with its "'000" or "million" dropped, by the
+    reading of the line it is for."""
 
-    if isinstance(suggestion, Mapping) and unit == str(suggestion.get("unit") or "").strip():
-        return False
+    fuel = fuel_of_key(line_key) if line_key else None
     if value_id.startswith("activity."):
-        return fuel_units.leaves_words_out(unit)
-    return value_id.startswith(("hhv.", "lhv.")) and fuel_units.heat_leaves_words_out(unit.removesuffix(" (LHV)"))
+        return fuel_units.leaves_words_out(unit, thermal=is_steam_key(line_key), fuel=fuel)
+    if value_id.startswith("lhv."):  # the basis the input itself is on
+        unit = unit.removesuffix(" (LHV)")
+    return value_id.startswith(("hhv.", "lhv.")) and fuel_units.heat_leaves_words_out(unit, thermal_energy=True, fuel=fuel)
 
 
 CellReader = Callable[[str, str, str], str | None]  # (document id, sheet, cell) -> the cell's text as saved
@@ -623,7 +625,7 @@ CellReader = Callable[[str, str, str], str | None]  # (document id, sheet, cell)
 
 def decide(record: Mapping[str, Any], spec: cv.Spec, action: str, *, value: Any = None, unit: Any = None,
            document_id: Any = None, sheet: Any = None, cell: Any = None, reason: Any = None,
-           read_cell: CellReader, actor: Actor, now: datetime) -> dict[str, Any]:
+           read_cell: CellReader, actor: Actor, now: datetime, line_key: str = "") -> dict[str, Any]:
     """accept (the located suggestion, its cell read again) | edit (a value, linked to a cell when a sheet and cell are
     given, the cell read again; else entered by the reviewer) | reject | revert. The stream's new record."""
 
@@ -654,7 +656,7 @@ def decide(record: Mapping[str, Any], spec: cv.Spec, action: str, *, value: Any 
             if not isinstance(unit, str) or len(unit.strip()) > 40 or any(ord(ch) < 32 for ch in unit):
                 raise ReviewInvalid(f"'{label}': the unit is not valid.")
             if unit.strip():
-                if _drops_words(spec.id, unit.strip(), record.get("suggestion")):
+                if _drops_words(spec.id, unit.strip(), line_key):
                     raise ReviewInvalid(f"'{label}': the unit is not valid.")
                 extra["unit"] = unit.strip()
         linked = sheet is not None or cell is not None

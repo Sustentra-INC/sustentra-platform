@@ -474,7 +474,8 @@ def find_input(trace: Mapping[str, Any], input_id: str) -> tuple[Mapping[str, An
     return (item, row) if row is not None else None
 
 
-def from_printed(trace: Mapping[str, Any], input_id: str, side: str | None, action: str, value: Any, unit: Any) -> tuple[Any, Any]:
+def from_printed(trace: Mapping[str, Any], input_id: str, side: str | None, action: str, value: Any, unit: Any,
+                 fuel: str | None = None) -> tuple[Any, Any]:
     """PRO-161: a Step 1 figure entered in the unit the panel shows it in (``as_printed``: "43,070" therm), as the line's own
     unit holds it (4,307 MMBtu), and a Step 2 factor entered from that unit ("0.1" MMBtu/therm) as the line's (1). The number
     shown, saved unchanged, is the stored one to the last digit. Everything else as given, to be checked against the
@@ -489,7 +490,7 @@ def from_printed(trace: Mapping[str, Any], input_id: str, side: str | None, acti
     item, row = found
     own = str((item.get("recomputed") or {}).get("unit"))
     to, _, per = unit.partition("/") if step2 else (own, "", unit)
-    if fuel_units.leaves_words_out(per) or fuel_units.leaves_words_out(to):  # "'000 therm": refused, never taken as therm
+    if fuel_units.leaves_words_out(per, fuel=fuel) or fuel_units.leaves_words_out(to, fuel=fuel):  # "'000 therm": refused, never taken as therm
         return value, unit
     if fuel_units.unit_named(per) != shown["unit_id"] or fuel_units.unit_named(to) != fuel_units.unit_named(own.split("/")[0]):
         return value, unit

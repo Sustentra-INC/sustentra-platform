@@ -959,46 +959,40 @@ _MASS_FIELDS = ("refrigerant_added", "refrigerant_recovered", "equipment_capacit
 _MASS_WORD = re.compile(r"lbs?|pounds?|oz|ounces?|kgs?|kilograms?|g|grams?", re.IGNORECASE)
 
 
-def partly_read_unit(canonical_type_id: str, field_name: str, unit: Any) -> bool:
-    """Whether the unit of this field would be read with part of it dropped (``fuel_units.leaves_words_out``). Only for
-    a unit a person types: what is stored or read keeps the reading it has."""
+def partly_read_unit(canonical_type_id: str, field_name: str, unit: Any, fuel: str | None = None) -> bool:
+    """Whether the unit of this field would be read with wording dropped that can change the figure
+    (``fuel_units.leaves_words_out``). For a unit a person gives: what is stored or read keeps the reading it has."""
 
     if _blank(unit):
         return False
     text = " ".join(str(unit).split())
+    fuel = {ELECTRICITY: "electricity", THERMAL: "steam"}.get(canonical_type_id, fuel)
     if field_name in _QUANTITY_FIELDS or field_name == "activity_unit":
-        return fuel_units.leaves_words_out(text, thermal=canonical_type_id == THERMAL)
+        return fuel_units.leaves_words_out(text, thermal=canonical_type_id == THERMAL, fuel=fuel)
     if field_name in (HEAT_CONTENT, "hhv_value"):
-        return fuel_units.heat_leaves_words_out(text)
+        return fuel_units.heat_leaves_words_out(text, fuel=fuel)
     if field_name in _MASS_FIELDS:
-        return mass_unit(text) is not None and _MASS_WORD.fullmatch(text.strip("(). ")) is None
+        plain = " ".join(w for w in text.split() if w.strip("(),.").lower() not in fuel_units.HARMLESS_WORDS)
+        return mass_unit(text) is not None and _MASS_WORD.fullmatch(plain.strip("(). ")) is None
     return False
 
 
-def typed_unit_refused(canonical_type_id: str, field_name: str, unit: Any, read: Iterable[Any] = ()) -> bool:
-    """``partly_read_unit`` of a unit a person gave. One of ``read``, the document's own words for it, was not typed."""
+def fuel_of(items: Iterable[dict[str, Any]], record_index: Any) -> str | None:
+    """The fuel the read names for the record at ``record_index``, or None."""
 
-    if not partly_read_unit(canonical_type_id, field_name, unit):
-        return False
-    return " ".join(str(unit).split()).casefold() not in {" ".join(str(r).split()).casefold() for r in read if not _blank(r)}
-
-
-def read_units(items: Iterable[dict[str, Any]]) -> list[Any]:
-    """The units the read itself gave these items."""
-
-    return [u for i in items for u in (i.get("unit"), i.get("normalized_value") if i.get("field_name") == "activity_unit" else None)
-            if not _blank(u)]
+    return next((str(i["normalized_value"]) for i in items if i.get("field_name") == "fuel_type"
+                 and i.get("record_index") == record_index and not _blank(i.get("normalized_value"))), None)
 
 
-def refused_units(record: dict[str, Any], canonical_type_id: str, read: Iterable[Any]) -> list[str]:
-    """The parts of a record Accept refuses for their unit (``typed_unit_refused``), named as ``missing_fields`` names
+def refused_units(record: dict[str, Any], canonical_type_id: str) -> list[str]:
+    """The parts of a record Accept refuses for their unit (``partly_read_unit``), named as ``missing_fields`` names
     them."""
 
-    read = list(read)
+    fuel = None if _blank(record.get("fuel")) else str(record["fuel"])
     out = [f"{name}.unit" for name in ("quantity", "quantity_second") if record[name] is not None
-           and typed_unit_refused(canonical_type_id, "activity_quantity", record[name]["unit"], read)]
+           and partly_read_unit(canonical_type_id, "activity_quantity", record[name]["unit"], fuel)]
     return out + [f"other_values.{one['id']}.unit" for one in record["other_values"]
-                  if typed_unit_refused(canonical_type_id, one["type"], one.get("unit"), read)]
+                  if partly_read_unit(canonical_type_id, one["type"], one.get("unit"), fuel)]
 
 
 def missing_fields(record: dict[str, Any], canonical_type_id: str) -> list[str]:

@@ -197,7 +197,6 @@ def unit_named(text: str | None, thermal: bool = False) -> str | None:
 
 
 _UNIT_AND_UNIT = re.compile(r"^(.+?)\s*\((.+)\)$")  # "Therms (thm)"
-_HIGHER_HEATING = re.compile(r"\(\s*(?:hhv|higher heating value)\s*\)", re.IGNORECASE)  # the basis every heat content is on
 _PER = re.compile(r"\s*/\s*|\s+per\s+", re.IGNORECASE)
 
 
@@ -213,18 +212,63 @@ def whole_unit(text: str, thermal: bool = False) -> str | None:
     return unit
 
 
-def leaves_words_out(text: str, thermal: bool = False) -> bool:
-    """Whether ``unit_named`` would read a unit in ``text`` by dropping the rest of it: "'000 kWh", "thousand therms",
-    "MM gal", "hundreds of cubic feet" or "kWh per day" read as the bare unit, a figure 1,000 times too low."""
+# The only wording that may stand beside a unit and change nothing about it. Anything else (a digit, "thousand", "net",
+# "imperial", "per month", "$", another unit) is wording the calculation would drop and that can change the figure.
+HARMLESS_WORDS = frozenset({"used", "usage", "use", "consumed", "consumption", "billed", "metered", "delivered",
+                             "purchased", "received", "total", "actual", "estimated", "us", "of"})
+_FUEL_WORDS = frozenset({"gas", "natural", "diesel", "propane", "gasoline", "fuel", "oil", "coal", "lpg"})
+_PEAK = re.compile(r"(?<![a-z])(?:on\s*/\s*off|on|off)[\s-]*peak(?![a-z])")
+_HHV_WORDS = re.compile(r"\(\s*higher heating value\s*\)|(?<![a-z])hhv(?![a-z])", re.IGNORECASE)
+_PUNCTUATION = re.compile(r"[\s()\[\].,:;\-\u2013\u2014_/'\u2019\"]*")
 
-    return unit_named(text, thermal) is not None and whole_unit(text, thermal) is None
+
+def _fuel_fits(word: str, fuel: str) -> bool:
+    """Whether a fuel word typed beside a unit can be said of ``fuel`` ("natural_gas", "Diesel", "electricity")."""
+
+    named = set(re.findall(r"[a-z]+", fuel.lower()))
+    propane = bool(named & {"propane", "lpg", "liquefied"})
+    return {"fuel": True,
+            "natural": "natural" in named,
+            "gas": propane or "gasoline" in named or ("gas" in named and "oil" not in named),
+            "oil": bool(named & {"oil", "diesel"}),
+            "diesel": bool(named & {"diesel", "distillate"}),
+            "gasoline": "gasoline" in named,
+            "propane": propane, "lpg": propane,
+            "coal": bool(named & {"coal", "bituminous", "anthracite", "lignite"})}[word]
 
 
-def heat_leaves_words_out(text: str) -> bool:
+def _only_harmless_wording(text: str, thermal: bool, fuel: str | None) -> bool:
+    """Whether ``text`` is one unit, written once or more, with nothing beside it but punctuation and harmless words.
+    A fuel word must fit ``fuel`` where the caller knows it."""
+
+    pattern = _THERMAL_TOKEN_RE if thermal else _UNIT_TOKEN_RE
+    words = _PEAK.sub(" ", re.sub(r"\bu\.s\.", "us ", " ".join(text.split()).lower()))
+    units = {_ALIASES.get(m.group(1).lower()) or _THERMAL_ALIASES[m.group(1).lower()] for m in pattern.finditer(words)}
+    if units != {unit_named(text, thermal)}:
+        return False
+    rest = re.sub(rf"(?:{pattern.pattern})(?:\(s\)|['\u2019]s(?![a-z]))?", " ", words, flags=re.IGNORECASE)
+    for word in re.findall(r"[a-z]+", rest):
+        if word not in HARMLESS_WORDS and not (word in _FUEL_WORDS and (fuel is None or _fuel_fits(word, fuel))):
+            return False
+    return _PUNCTUATION.fullmatch(re.sub(r"[a-z]+", "", rest)) is not None
+
+
+def leaves_words_out(text: str, thermal: bool = False, fuel: str | None = None) -> bool:
+    """Whether ``unit_named`` would read a unit in ``text`` by dropping words that can change the figure: "'000 kWh",
+    "thousand therms", "MM gal", "hundreds of cubic feet" or "kWh per day" read as the bare unit. ``thermal`` and
+    ``fuel``: those of whatever will read the value."""
+
+    return (unit_named(text, thermal) is not None and whole_unit(text, thermal) is None
+            and not _only_harmless_wording(text, thermal, fuel))
+
+
+def heat_leaves_words_out(text: str, thermal_energy: bool = False, fuel: str | None = None) -> bool:
     """``leaves_words_out`` of a heat content's unit, each side of "<energy>/<unit>" by itself: in "MMBtu/'000 scf" the
-    marker is on the side it is per."""
+    marker is on the side it is per. Every heat content is on the higher heating value, so "HHV" says nothing more.
+    No reader knows "thousand lbs" on the side it is per; ``thermal_energy``: the reader knows kBtu."""
 
-    return any(leaves_words_out(part, thermal=True) for part in _PER.split(_HIGHER_HEATING.sub(" ", str(text)).strip()))
+    parts = _PER.split(_PEAK.sub(" ", _HHV_WORDS.sub(" ", str(text)).lower()).replace("( )", " ").strip())
+    return any(leaves_words_out(part.strip(), thermal_energy and at == 0, fuel) for at, part in enumerate(parts))
 
 
 def dimension_of(unit: str) -> str:
