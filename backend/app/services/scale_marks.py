@@ -75,6 +75,7 @@ _TOKEN = re.compile(
     r"|(?P<power>(?<![\w.,])(?:10\s?(?:\^|\*\*)\s?(?P<exp>[36])|10(?P<sup>[\u00b3\u2076])|1e\+?0?(?P<exp2>[36]))(?!\d))"
     r"|(?P<many>(?<![\d.,])1[, ]?000(?P<many2>[, ]?000)?'?s(?![a-z0-9]))"
     r"|(?P<one>(?<![\d.,])1[, ]?000(?P<one2>[, ]?000)?(?![\d%])(?![.,]\d)"
+    r"|(?<![\d.,])(?P<round>100?[, ]?000)(?![\d%])(?![.,]\d)"
     r"|(?<![\w.,/\-])(?P<hundred>100)(?![\w%/\-])(?![.,]\d))"
     r"|(?P<zeros>(?<![\w.,'#\-])(?:(?<!\d )|(?<=,\d{3} )|(?=000'?s))000(?P<zeros2>[, ]?000)?(?P<zerosmany>'?s)?(?![\w\-])(?![.,]\d)(?! \d{3}))"
     rf"|(?P<letter>(?<![\w.,'/&\-])(?:k|mm|m)(?=[ \-](?:{_UNIT})|\s?[)\]]|[ ]?[l](?:[)\]]|$)|\.?\s*$))"
@@ -137,6 +138,8 @@ def _factor(token: re.Match[str]) -> int | None:
         if token.group(kind):
             letter = token.group(kind).strip().lower()
             return _THOUSAND if letter == "k" else _MILLION if letter in ("mn", "mln") else None
+    if token.group("round"):
+        return None  # "(10,000 therms)"
     if token.group("hundred"):
         return 100
     return _MILLION if any(token.group(k) for k in ("tick2", "many2", "one2", "zeros2")) else _THOUSAND
@@ -155,7 +158,8 @@ def marks_in(printed: str, thermal: bool = False) -> list[Mark]:
             continue
         if found and not found[-1].name and not text[found[-1].end:mark.start].strip(" -,"):
             # "hundred thousand", "000 000s": two beside each other are one, and what it comes to is not certain
-            found[-1] = replace(mark, factor=None, start=found[-1].start, beside=found[-1].beside or mark.beside)
+            found[-1] = replace(mark, factor=None, start=found[-1].start, beside=found[-1].beside or mark.beside,
+                                name=False, natural=False)
         else:
             found.append(mark)
     return found
@@ -189,8 +193,12 @@ def _judged(text: str, token: re.Match[str], thermal: bool) -> Mark | None:
     stated = re.search(r"\bin\s*[(\[]?\s*$", before, re.I) is not None and _REACHES.search(before) is not None  # "Figures in M"
     beside = near.group("n") if near and not _YEAR.fullmatch(near.group("n")) else None
 
-    if (alone or stated) and not ahead and factor != 100 and kind in ("letter", "zeros", "one") and not token.groupdict().get("zerosmany"):
+    if (alone or stated) and not ahead and factor != 100 and not token.group("round") and kind in ("letter", "zeros", "one") and not token.groupdict().get("zerosmany"):
         return Mark(factor, start, end, heading_only=alone)
+    if token.group("round"):
+        whole = ahead is not None and re.match(r"\s*(?:[)\]]|\.?\s*$)", after[ahead.end(1):]) is not None
+        fits = whole and _UNIT_BEFORE.search(before) is None and (re.search(r"[(\[]\s*$", before) is not None or not before.strip())
+        return Mark(None, start, end, of, heading_only=True) if fits else None  # not "Therms (100,000 Btu)"
     if kind == "one":
         return _plain_thousand(text, start, end, factor, of, ahead, beside, before, after)
     if kind in ("letter", "glued", "suffix"):
@@ -201,6 +209,8 @@ def _judged(text: str, token: re.Match[str], thermal: bool) -> Mark | None:
                 word == "MN" or not (bracketed or alone or re.search(r"\bin\s+$", before, re.I))):
             return None  # Minnesota, a name
         if beside is None and (counted := _COUNTED_BEFORE.search(before)) is not None and not _DEFINES.search(before):
+            if ahead and not before[:counted.start()].strip() and not after[ahead.end(1):].strip(" ."):
+                return Mark(None, counted.start(), end, of, heading_only=True)  # "ten thousand lb" as a unit
             if not re.search(r"(?:[(\[]|\bin|\bof|\bby)\s*$", before[:counted.start()], re.I) \
                     or re.search(r"\b(?:over|about|several|few|many)\s*-?\s*$", before, re.I):
                 return None  # "one hundred gallons", "over a million"
@@ -669,7 +679,8 @@ def _find_headings(scales: Scales) -> None:
             elif line.label:
                 fits = True
             elif whole:
-                fits = _under_a_unit_heading(scales, line, n, head) or _after_a_labelled_figure(plain, n, head)
+                fits = _under_a_unit_heading(scales, line, n, head) or (
+                    any(m.factor is not None for m in line.marks[n]) and _after_a_labelled_figure(plain, n, head))
             else:
                 fits = re.search(rf"{_USED}\W*$", line.cells[n].text.split("(")[0], re.I) is not None and not _A_SIZE.search(
                     line.cells[n].text) and any(_PURE.fullmatch(t) for k, t in enumerate(plain) if k != n)

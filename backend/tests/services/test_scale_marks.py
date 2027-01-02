@@ -171,7 +171,7 @@ def test_a_held_figure_is_never_accepted_in_bulk(tmp_path: Path, reader: str, in
 # --- the words -----------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("text", [
     "Ticket 1,000", "Delivered 1,000 gal", "2,000 lb tons", "125 000 therms", "Meter 000 123", "800-555-0000", "K-1 kerosene", "Plant M",
-    "M & K Foods", "MMBtu", "MMcf", "1 therm = 100,000 Btu", "$/1,000 gal", "one thousand gallons", "Multiplier 1000", "MM/DD/YYYY",
+    "M & K Foods", "MMBtu", "MMcf", "1 therm = 100,000 Btu", "$/1,000 gal", "over one thousand gallons", "Therms (100,000 Btu)", "10,000 gal tank", "Multiplier 1000", "MM/DD/YYYY",
     "Minneapolis, MN 55401", "Cost ($000)", "Thousand Oaks", "over a million homes", "Building K gallons", "1,000 gal tank"])
 def test_what_only_looks_like_a_mark_is_none(text: str) -> None:
     assert marks_in(text) == []
@@ -239,3 +239,17 @@ def test_a_second_table_in_thousands_is_not_taken_for_the_first_again(tmp_path: 
     items = _items(tmp_path, "stationary", rows)
     assert _figures(items) == [(pytest.approx(77.7), False)]
     assert all("period_rows_not_read" in i["validation_flags"] for i in items if i["field_name"] == "activity_quantity")
+
+
+def test_a_row_in_hundred_thousands_is_held_not_lost(tmp_path: Path) -> None:
+    rows = [[READERS["thermal"][2]], [*PERIOD, "Steam used", "Unit"], ["S-7", "01/01/2025", "01/31/2025", "1,250", "hundred thousand lb"],
+            ["S-7", "02/01/2025", "02/28/2025", "2,310", "lb"]]
+    assert _figures(_items(tmp_path, "thermal", rows)) == [(1250, True), (2310, False)]
+
+
+@pytest.mark.parametrize("unit", ["10,000 therms", "100,000 therms", "ten thousand therms", "hundred thousand therms"])
+def test_ten_and_hundred_thousands_are_held(tmp_path: Path, unit: str) -> None:
+    lines = [["M-7", "01/01/2025", "01/31/2025", "1,250"], ["M-7", "02/01/2025", "02/28/2025", "10,000"]]
+    for head, last in ((f"Usage ({unit})", []), ("Usage", [unit])):
+        rows = [[READERS["stationary"][2]], [*PERIOD, head, *(["Unit"] if last else [])], *[[*line, *last] for line in lines]]
+        assert _figures(_items(tmp_path, "stationary", rows)) == [(125, True), (1000, True)], head
