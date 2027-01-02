@@ -3,8 +3,12 @@ unit of the figure it comes to. Everything else is asked about. Every fixture is
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import fitz
 import pytest
 
+from backend.app.adapters.parsers.pdf_parser import PdfParser
 from backend.app.services import bill_notes
 from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
 from backend.tests.services.test_silent_errors import _by_field, _text_output, fuel_targets  # noqa: F401 - a fixture
@@ -64,3 +68,23 @@ def test_both_units_and_a_working_that_comes_out_are_trusted(fuel_targets: list[
 ])
 def test_anything_less_is_asked_about(fuel_targets: list[dict], body: str, read: str) -> None:  # noqa: F811
     assert flagged(body, fuel_targets) == (read, True, True)
+
+
+@pytest.mark.parametrize(("factor", "asked"), [("1.0370", False), ("1.1370", True)])
+def test_a_meter_table_with_the_working_printed_under_it(
+        tmp_path: Path, fuel_targets: list[dict], factor: str, asked: bool) -> None:  # noqa: F811
+    pdf = fitz.open()
+    page = pdf.new_page()
+    for row, cells in enumerate((
+            ["Harbor Gas - Natural gas bill"], ["Service period: 01/03/2025 - 02/02/2025"],
+            ["Meter", "CCF used", "Heat factor", "Therms billed"], ["G-7741", "9,432", factor, "9,781"],
+            [f"9,432 CCF x {factor} therms per CCF = 9,781 therms, rounded to the nearest whole therm."],
+            ["Current charges $6,664.94"])):
+        for column, text in enumerate(cells):
+            page.insert_text((50 + 120 * column, 60 + 16 * row), text, fontsize=9)
+    pdf.save(tmp_path / "gas.pdf")
+    parsed = PdfParser().parse(tmp_path / "gas.pdf", "DOC-1", "RUN-1")
+    fields = _by_field(StationaryCombustionExtractor().extract(parsed, fuel_targets, "EV-1").candidates)
+    assert fields["activity_quantity"]["raw_value"] == "9,781"
+    for name in ("activity_quantity", "activity_unit"):
+        assert (bill_notes.UNIT_AMBIGUOUS_FLAG in fields[name]["validation_flags"]) is asked

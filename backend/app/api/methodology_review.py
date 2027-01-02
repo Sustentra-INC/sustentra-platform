@@ -1165,8 +1165,9 @@ def _placed(found: list[tuple[str, dict[str, Any]]], path: Path | None, media: s
     source_file = (source_anchors.read_source(path, document_id, mime_type)
                    if found and path is not None and media != "application/pdf" else None)
     items: list[dict[str, Any]] = []
+    pages: dict[int, Any] = {}  # this PDF's words, read once for all its quotes
     for field_id, source in found:
-        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"])
+        placed = (quote_locator.locate_on_pdf(path, source["quote"], source["page"], pages)
                   if media == "application/pdf" and path else None)
         anchors = source_anchors.locate(source_file, source["quote"], source["reference"]) if source_file else []
         items.append({"field_id": field_id, "entry": source["entry"],
