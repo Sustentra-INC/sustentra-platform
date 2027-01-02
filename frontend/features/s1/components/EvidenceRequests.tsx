@@ -837,6 +837,7 @@ function RequestsView({
         <td className="s1-reqtree-actions">
           {menu.length ? (
             <ActionMenu
+              panelClassName="s1-req-menu"
               label={`Actions for ${n.label}`}
               entries={menu}
               isOpen={menuFor === n.key}
@@ -1002,6 +1003,7 @@ function RequestsView({
         </td>
         <td className="s1-reqtree-actions">
           <ActionMenu
+            panelClassName="s1-req-menu"
             label={`Actions for ${ask.source.itemLabel}`}
             entries={menu}
             isOpen={menuFor === ask.id}
@@ -1016,6 +1018,7 @@ function RequestsView({
           <td colSpan={7}>
             <RequestThreadPanel
               ask={ask}
+              sentToNames={row?.sentTo}
               thread={thread}
               status={status}
               engagement={engagement}
@@ -2235,7 +2238,7 @@ function SendPanel({
                 orderedIds,
                 lineNumbers,
                 contacts.length && !recordOnly ? { subject, body, recipients: chosen.map((contactId) => ({ contactId })) } : undefined,
-                recordOnly ? chosen : undefined
+                recordOnly && contacts.length ? chosen : undefined
               )
             }
           >
@@ -2421,8 +2424,11 @@ function RequestThreadPanel({
   onClose,
   onReopen,
   reopenProblem,
+  sentToNames,
 }: {
   ask: Ask;
+  /** The names the request's row shows under Sent to, where the server gave them. */
+  sentToNames?: string[];
   thread: RequestThread | undefined;
   status: AskStatus;
   engagement: EngagementConfig;
@@ -2455,7 +2461,7 @@ function RequestThreadPanel({
   };
   const notSent = ask.state === "not_yet_sent";
   // Who the request last went to. A draft names the engagement's contact; one sent to nobody recorded names nobody.
-  const sentTo = firstNames((ask.sentTo ?? []).map((c) => c.name));
+  const sentTo = firstNames(sentToNames?.length ? sentToNames : (ask.sentTo ?? []).map((c) => c.name));
   const firstName = sentTo || (notSent && (engagement.clientContact?.name ?? "").split(" ")[0]) || "the client";
 
   return (

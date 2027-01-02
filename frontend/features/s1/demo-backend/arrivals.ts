@@ -36,6 +36,7 @@ export function demoArrivals(since: string | null): ArrivalsResponse {
     if (!row || demoArrivalsOpened().includes(documentId)) continue;
     const reading = READING.has(row.processing_status);
     const waiting = reading ? null : (row.valuesToAccept ?? 0);
+    if (waiting === 0 && !from.listedUntilOpened) continue;
     if (since && from.at <= since) continue;
     if (dismissed && from.at <= dismissed) continue;
     arrivals.push({

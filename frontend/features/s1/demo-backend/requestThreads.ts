@@ -60,6 +60,7 @@ function publishPlaced(): void {
     out.set(p.answer.document_id, {
       by: p.by ?? DEMO_ACTOR.name, at: p.at ?? new Date(0).toISOString(), action: p.answer.action, askId, replyId, fileId,
       replacedDocumentId: p.answer.replaced_document_id ?? null,
+      listedUntilOpened: true,
       fileName: p.answer.document.file_name ?? file?.name ?? p.answer.document_id, folderPath: p.answer.folder_path, byUserId: DEMO_USER_ID,
     });
   }

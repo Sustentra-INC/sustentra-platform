@@ -36,12 +36,12 @@ const AT = "2025-09-17T10:20:00.000Z";
 const values = (state: ReviewValue["reviewState"] = "to_review") => fixture.values(NEW_ID, SEED_FILE).map((v) => ({ ...v, reviewState: state }));
 
 /** The seeded reply's file replaced scan_0417.pdf (the demo backend's record of it: the tree's `fromRequest`). */
-function replaced(state: ReviewValue["reviewState"] = "to_review") {
+function replaced(state: ReviewValue["reviewState"] = "to_review", listedUntilOpened = true) {
   const added = { ...manufacturerEvidence[0], relationships: [{ kind: "supersedes" as const, otherDocumentId: OLD_ID }], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1" } as EvidenceItem;
   setDemoAddedDocuments([added], values(state));
   setDemoFromRequests(
     new Map([
-      [NEW_ID, { by: "M. Osei", at: AT, action: "replaced" as const, askId: "ASK-SEED-1", replyId: "MSG-SEED-1", fileId: "FILE-SEED-1", replacedDocumentId: OLD_ID, fileName: SEED_FILE, folderPath: MODESTO_ELECTRIC, byUserId: "demo-user-mosei" }],
+      [NEW_ID, { by: "M. Osei", at: AT, action: "replaced" as const, askId: "ASK-SEED-1", replyId: "MSG-SEED-1", fileId: "FILE-SEED-1", replacedDocumentId: OLD_ID, listedUntilOpened, fileName: SEED_FILE, folderPath: MODESTO_ELECTRIC, byUserId: "demo-user-mosei" }],
     ])
   );
   return buildTree(null);
@@ -228,6 +228,17 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
     expect(within(row).queryByText(/to accept/)).toBeNull();
     expect(within(row).queryByRole("button", { name: "Review values" })).toBeNull();
     expect(row.querySelector(".s1-et-doc__vals")).not.toBeNull();
+  });
+
+  it("leaves a document saved before the mark as it was: listed and marked only while values wait", async () => {
+    mocks.tree = replaced("accepted", false);
+    expect(demoArrivals(null).count).toBe(0);
+    renderTree(openFolders(mocks.tree as TreeData));
+    const row = (await screen.findByText(SEED_FILE)).closest(".s1-et-doc") as HTMLElement;
+    expect(row).not.toHaveClass("s1-et-doc--new");
+    expect(within(row).queryByText("New from request")).toBeNull();
+    replaced("to_review", false);
+    expect(demoArrivals(null).count).toBe(1);
   });
 
   it("returns the row to normal once it has been opened and nothing waits", async () => {

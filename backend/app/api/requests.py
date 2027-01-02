@@ -729,12 +729,12 @@ async def send_requests(
             tagged = list(dict.fromkeys([*notifications.contacts_of(ask), *(r.contact_id for r in message_to)]))
             sent[ask_id] = {**ask, "client_contacts": tagged,
                             "sentMessage": (ask.get("sentMessage") if body.again else None) or message}
-    # Who gets the later emails: only the contacts last written to, or named by "Record as sent". An empty ``sentTo``
-    # on a first send says nobody was ticked, so nobody tagged is emailed later either.
+    # Who gets the later emails: only the contacts last written to, or named by "Record as sent". Nobody ticked (an
+    # empty ``sentTo`` on a first send, or any send again that names nobody) means nobody is emailed later.
     named = [r.contact_id for r in sent_to]
-    if named or (body.sentTo is not None and not body.again):
+    if named or body.again or body.sentTo is not None:
         sent = {ask_id: {**ask, "emailContacts": named} for ask_id, ask in sent.items()}
-    elif not body.again:
+    else:
         sent = {ask_id: {k: v for k, v in ask.items() if k != "emailContacts"} for ask_id, ask in sent.items()}
     if sent_to:
         kept_names = [{"contactId": r.contact_id, "name": r.name} for r in sent_to]

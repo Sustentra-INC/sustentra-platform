@@ -754,7 +754,8 @@ class EvidenceTreeService:
             return None
         return {"by": found.get("saved_by_name"), "at": found["saved_at"], "action": found["action"],
                 "askId": found["ask_id"], "replyId": found["reply_id"], "fileId": found["file_id"],
-                "replacedDocumentId": found.get("replaced_document_id")}
+                "replacedDocumentId": found.get("replaced_document_id"),
+                "listedUntilOpened": request_origin.listed_until_opened(found)}
 
     def _superseded_rows(self, loaded: Loaded, decisions: dict[str, dict[str, Any]],
                          facility_names: dict[str, str], facility_id: str | None) -> dict[str, list[dict[str, Any]]]:

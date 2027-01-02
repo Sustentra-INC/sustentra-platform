@@ -30,12 +30,15 @@ export function ActionMenu({
   entries,
   isOpen,
   onOpenChange,
+  panelClassName,
 }: {
   /** The trigger's accessible name, e.g. "Actions for kent_gas_sep_2025.pdf". */
   label: string;
   entries: ActionMenuEntry[];
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
+  /** An extra class on the floating panel, for one screen's own menu styling. */
+  panelClassName?: string;
 }) {
   const hintId = useId();
   // The open menu's id: the trigger points at it (aria-controls), so a dialog opened from an entry can find its way back.
@@ -123,7 +126,7 @@ export function ActionMenu({
       {isOpen && place
         ? createPortal(
             <div
-              className="s1-menu__panel s1-menu__panel--float"
+              className={`s1-menu__panel s1-menu__panel--float${panelClassName ? ` ${panelClassName}` : ""}`}
               role="menu"
               id={menuId}
               ref={menuRef}

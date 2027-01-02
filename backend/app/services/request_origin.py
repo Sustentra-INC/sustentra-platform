@@ -3,7 +3,9 @@
 The provenance is kept on the document's own decision (its ``workpaper_items`` item, kind ``document``) under ``origin``:
 
     {"kind": "request_reply", "action": "saved" | "replaced", "ask_id", "reply_id", "file_id",
-     "saved_by" (user id), "saved_by_name", "saved_at" (ISO 8601 UTC), "replaced_document_id" (replaced only)}
+     "saved_by" (user id), "saved_by_name", "saved_at" (ISO 8601 UTC), "replaced_document_id" (replaced only),
+     "listed_until_opened" (true: listed and marked until each user opens it; absent on earlier saves, which are
+     only while their values wait)}
 
 It is written only by the save and replace actions and kept by the generic document save (``PUT /workpaper-items``),
 so a stale tab cannot drop it. Pure functions: the Evidence tree reads them from the decisions it already holds.
@@ -20,6 +22,7 @@ ORIGIN_KEY = "origin"
 ORIGIN_KIND = "request_reply"
 SAVED = "saved"
 REPLACED = "replaced"
+LISTED_UNTIL_OPENED = "listed_until_opened"
 # A relationship the replace action adds to the NEW document's decision (``supersedes`` the old one). The marker lets
 # the generic save keep it: the other relationships stay the reviewers' to edit.
 RELATIONSHIP_ORIGIN = ORIGIN_KIND
@@ -41,6 +44,10 @@ def origin_of(decision: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if not all(isinstance(value.get(k), str) and value[k] for k in ("ask_id", "reply_id", "file_id", "saved_at")):
         return None
     return value
+
+
+def listed_until_opened(origin: Mapping[str, Any]) -> bool:
+    return origin.get(LISTED_UNTIL_OPENED) is True
 
 
 def origins(decisions: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:

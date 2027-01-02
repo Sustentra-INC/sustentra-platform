@@ -728,6 +728,28 @@ def test_arrivals_list_every_document_until_this_user_opens_it_with_or_without_v
     assert set(tree(engagement, tail="evidence/arrivals")["opened_document_ids"]) == {saved["photo"], saved["summary"]}
 
 
+def test_a_document_saved_before_the_mark_is_listed_only_while_its_values_wait(world: FakeStore, second_member: None) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    saved: dict[str, str] = {}
+    for name in ("old_done", "old_waiting", "new_done"):
+        reply, file_id = reply_file(engagement, name=f"{name}.pdf", data=PDF + name.encode())
+        saved[name] = save(engagement, reply, file_id, {"folder_key": GAS_KENT}).json()["document_id"]
+    for name, decision in (("old_done", "accepted"), ("old_waiting", None), ("new_done", "accepted")):
+        give_values(world, saved[name], engagement, decision)
+    for name in ("old_done", "old_waiting"):  # as a file saved before the deploy left it
+        asyncio.run(_admin("UPDATE workpaper_items SET payload = payload #- '{origin,listed_until_opened}' "
+                           "WHERE engagement_id = $1::uuid AND item_key = $2", engagement, saved[name]))
+
+    add_member(engagement)  # joins after the files arrived: the same rule
+    for token in ("a_member", "a_member_2"):
+        found = tree(engagement, token, tail="evidence/arrivals")["arrivals"]
+        assert {a["document_id"] for a in found} == {saved["old_waiting"], saved["new_done"]}
+    rows_of = {d["document_id"]: d["fromRequest"] for d in kent_line(tree(engagement))["documents"] if d["fromRequest"]}
+    assert {i: r["listedUntilOpened"] for i, r in rows_of.items()} == {
+        saved["old_done"]: False, saved["old_waiting"]: False, saved["new_done"]: True}
+
+
 def test_a_replace_arrival_names_the_document_it_replaced(world: FakeStore) -> None:
     engagement = engagement_with_gas(world)
     raise_request(engagement)

@@ -129,8 +129,6 @@ def test_record_as_sent_emails_nobody_and_the_contacts_it_names_are_the_last_rec
     assert mailed() == [] and first["emails_queued"] == 0 and first["email_results"][0]["queued"] is False
     again = send(engagement, sentTo=[sam], again=True)
     assert mailed() == [] and again["emails_queued"] == 0
-    send(engagement, again=True)  # recorded with nobody checked: the last recipients stay
-    assert mailed() == []
     team_reply(engagement)
     assert mailed() == [SAM["email"]]
 
@@ -147,6 +145,22 @@ def test_recorded_as_sent_with_nobody_ticked_emails_nobody_later() -> None:
     send(engagement, **MESSAGE, recipients=to(sam), again=True)  # a later send names who is emailed from then on
     team_reply(engagement)
     assert mailed() == [SAM["email"], SAM["email"]]
+
+
+@pytest.mark.parametrize("nobody", [{"sentTo": []}, {}])
+def test_recorded_as_sent_again_with_nobody_ticked_emails_nobody_later(nobody: dict[str, Any]) -> None:
+    engagement, dana, sam, _, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    mailed()
+    send(engagement, **nobody, again=True)
+    team_reply(engagement)
+    post(engagement, "/ASK-1/follow-up")
+    assert mailed() == []
+    assert ask_of(engagement)["sentTo"] == [{"contactId": dana, "name": DANA["name"]}]  # who it did go to stays
+
+    send(engagement, sentTo=[sam], again=True)  # ticked again: exactly those
+    team_reply(engagement)
+    assert mailed() == [SAM["email"]]
 
 
 def test_a_request_with_no_recorded_recipients_emails_its_tagged_contacts_as_before() -> None:

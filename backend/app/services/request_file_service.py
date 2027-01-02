@@ -439,6 +439,7 @@ def origin_record(action: str, *, ask_id: str, reply_id: str, file_id: str, user
                   folder_key: str, folder_name: str | None = None, replaced_document_id: str | None = None,
                   old_accepted_values_set_aside: int | None = None) -> dict[str, Any]:
     return {"kind": ro.ORIGIN_KIND, "action": action, "ask_id": ask_id, "reply_id": reply_id, "file_id": file_id,
+            ro.LISTED_UNTIL_OPENED: True,
             "saved_by": user_id, "saved_by_name": user_name, "saved_at": at, "folder_key": folder_key,
             **({"folder_name": folder_name} if folder_name else {}),
             **({"replaced_document_id": replaced_document_id} if replaced_document_id else {}),
@@ -516,7 +517,8 @@ def parse_time(value: Any) -> datetime | None:
 def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapping[str, Mapping[str, Any]], *,
              since: datetime | None, dismissed_at: datetime | None,
              opened: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
-    """Documents saved or replaced from requests that still have values waiting for a decision, newest first. The banner
+    """Documents saved or replaced from requests that the user has not opened, newest first; one saved without the
+    ``listed_until_opened`` mark (before it existed) is listed only while values wait or it is being read. The banner
     hides what the user dismissed (``dismissed_at``) and what is not after ``since``; the red dots do not follow it.
     A document the user has opened (``opened``) is no longer new to them."""
 
@@ -533,6 +535,8 @@ def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapp
         # Just saved and not read yet: it is an arrival already (its values are not known), so the banner appears now.
         still_reading = not doc.records and str(doc.document.get("processing_status") or "").lower() in READING_STATES
         waiting = None if still_reading else (0 if cl.in_summary_block(doc.slots) else cl.tally(doc.records)["to_review"])
+        if waiting == 0 and not ro.listed_until_opened(origin):
+            continue
         if (since and at <= since) or (dismissed_at and at <= dismissed_at):
             continue
         old_id = origin.get("replaced_document_id")

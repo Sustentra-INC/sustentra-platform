@@ -29,12 +29,24 @@ const again: Ask = {
   ],
 };
 
-function draw(ask: Ask = again) {
+/** `rowSentTo`: names the server's row shows under Sent to, whatever the request itself kept. */
+function draw(ask: Ask = again, { rowSentTo, contacts = engagement.clientContacts }: { rowSentTo?: string[]; contacts?: typeof engagement.clientContacts } = {}) {
   const onSend = vi.fn(() => 1);
+  const api = demoTreeApi(() => ({ asks: [ask] })).api;
+  const treeApi: typeof api = rowSentTo
+    ? {
+        ...api,
+        load: async (tab) => {
+          const tree = await api.load(tab);
+          return JSON.parse(JSON.stringify(tree), (key, value) => (value && value.id === ask.id ? { ...value, sentTo: rowSentTo } : value));
+        },
+        loadNow: (tab) => JSON.parse(JSON.stringify(api.loadNow!(tab)), (key, value) => (value && value.id === ask.id ? { ...value, sentTo: rowSentTo } : value)),
+      }
+    : api;
   render(
     <EvidenceRequests
-      treeApi={demoTreeApi(() => ({ asks: [ask] })).api}
-      engagement={engagement}
+      treeApi={treeApi}
+      engagement={{ ...engagement, clientContacts: contacts }}
       asks={[ask]}
       coverage={{ rules: coverageRules }}
       onOpenSource={vi.fn()}
@@ -83,6 +95,22 @@ describe("sending a request again", () => {
     expect(screen.getByRole("region", { name: `Thread: ${SCAN}` })).not.toHaveTextContent("Reply to Dana");
     expect(screen.queryByLabelText("Reply to Dana")).toBeNull();
     expect(screen.queryByPlaceholderText(/Reply to Dana/)).toBeNull();
+  });
+
+  it("names in the reply box the people the row shows under Sent to", async () => {
+    draw({ ...again, sentTo: undefined }, { rowSentTo: ["Sam Made Up"] });
+    expect(await screen.findByRole("cell", { name: "Sam Made Up" })).toBeInTheDocument();
+    fireEvent.click(document.querySelector(`[data-thread-for="${again.id}"]`)!);
+    expect(within(screen.getByRole("region", { name: `Thread: ${SCAN}` })).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to Sam");
+  });
+
+  it("sends no list of who was ticked when there is nobody to tick", () => {
+    const draft: Ask = { ...seedAsks[0], state: "not_yet_sent", sentTo: undefined, sends: undefined };
+    const onSend = draw(draft, { contacts: [] });
+    fireEvent.click(screen.getByRole("button", { name: `Actions for ${SCAN}` }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Send to client" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Record as sent" }));
+    expect(onSend).toHaveBeenCalledWith([draft.id], expect.anything());
   });
 
   it("shows every message sent, the first one too", () => {
