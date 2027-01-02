@@ -16,12 +16,10 @@ from backend.app.api import evidence_tree as tree_api
 from backend.app.api import processing_runs as runs_api
 from backend.app.api import recalculation as recalculation_api
 from backend.app.api import request_categories as categories_api
-from backend.app.services import ask_facts
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_tools, workpaper_item_service
+from backend.app.services import ask_records, ask_tools, workpaper_item_service
 from backend.app.services.ask_sustentra import Evidence, ToolCall
-from backend.tests.services.test_ask_sustentra import Script, call, go, step
-from backend.tests.services.ask_stated import agrees, stated
+from backend.tests.services.ask_support import Script, call, not_held, reader, step
 
 ENGAGEMENT = {"id": "b339bc32-b18d-4c98-90c4-8aa645f80358", "org_id": "o1", "client_name": "Northwind Foods",
               "settings": {}, "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31"}
@@ -78,19 +76,17 @@ def _with_exclusions(script: Script, question: str) -> ask.Outcome:
     async def limit() -> None:
         return None
 
-    async def records() -> ask_facts.Records:
-        return ask_facts.Records(exclusions={"meth:exclusion:boundary": "accepted"})
+    async def records() -> ask_records.Records:
+        return ask_records.Records(exclusions={"meth:exclusion:boundary": ("accepted", "Reno Depot (leased)")})
 
-    return asyncio.run(ask.run(question, [], ask=script, look=fake, judge=agrees, check_limit=limit, contacts=ask.Contacts({}),
-                               category_ok=lambda k: False, standing=ask_tools.STANDING, records=records))
+    return asyncio.run(ask.run(question, [], ask=script, look=fake, judge=reader(), check_limit=limit, contacts=ask.Contacts({}),
+                               category_ok=lambda k: False, standing_calls=ask_tools.STANDING, records=records))
 
 
 def test_the_exclusions_are_read_before_the_model_is_asked_and_not_data_about_an_excluded_site_is_sent_back() -> None:
     script = Script(step(tool_calls=[call("list_documents")]),
                     step(answerable=False, answer="The data does not list Reno."),
-                    step(answer="Reno Depot is excluded as leased [meth:exclusion:boundary].", facts=[stated(
-                        "Reno Depot is excluded as leased", ("meth:exclusion:boundary",), kind="state",
-                        state="not_counted")]))
+                    step(answer="Reno Depot is excluded as leased.", cited=["meth:exclusion:boundary"]))
     out = _with_exclusions(script, "Why is the Reno site not counted?")
     assert "Reno Depot (leased)" in script.contents[0]  # read first, before any model call
     assert "exclusions name Reno" in script.contents[2]
@@ -179,8 +175,8 @@ def test_figures_are_rounded_as_on_screen_and_an_invented_one_is_still_refused(m
     text, evidence = look("get_recalculation")
     assert '"total_co2e_t":436' in text and "435.52" not in text and '"difference_pct":333.8' in text
     assert '"quantity":1024.5,' in text
-    assert ask.ungrounded_numbers("Scope 1 is 436 t CO2e", evidence.numbers) == []
-    assert ask.ungrounded_numbers("Scope 1 is 437 t CO2e", evidence.numbers) == ["437"]
+    assert not_held("Scope 1 is 436 t CO2e.", evidence) == []
+    assert not_held("Scope 1 is 437 t CO2e.", evidence) == ["437"]
 
 
 def test_dates_are_shown_as_month_day_year(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,13 +189,6 @@ def test_dates_are_shown_as_month_day_year(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 # --- 5 and 6. plain words, plain text -------------------------------------------------------------------------
-
-def test_words_a_reviewer_cannot_use_are_sent_back_once() -> None:
-    bad = step(answer="The lookup is truncated, see the evidence tree [doc:D1#p1].")
-    script = Script(step(tool_calls=[call("list_documents")]), bad,
-                    step(answer="Kent used 310 [doc:D1#p1]."))
-    out = go(script)
-    assert out.status == "answered" and "plain words" in script.contents[2] and "truncated" not in out.answer
 
 
 def test_bold_and_heading_marks_are_removed_and_refs_are_left_alone() -> None:

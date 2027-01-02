@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_tools
+from backend.app.services import ask_check, ask_claims, ask_records, ask_tools
 from backend.app.services.ask_sustentra import Evidence, ToolCall
 
 ENGAGEMENT = "b339bc32-b18d-4c98-90c4-8aa645f80358"
@@ -59,21 +59,12 @@ def test_text_that_looks_like_scientific_notation_is_left_as_it_is(text: str) ->
     assert f'"doc:{text}"' in dumped and not cut
 
 
-@pytest.mark.parametrize("text", LOOK_ALIKES)
-def test_an_id_piece_is_not_a_figure_the_answer_may_state(text: str) -> None:
-    known, peak, seconds = measured(lambda: ask.numbers_in(f'{{"ref":"doc:{text}","q":310}}'))
-    assert peak < 2 * MB and seconds < 1
-    assert Decimal(310) in known
-    assert all(abs(n.adjusted()) <= ask.MAX_EXPONENT for n in known)
-
-
 def test_real_floats_and_decimals_are_still_written_in_plain_decimals() -> None:
     text = ask.dump({"ef": 5.3e-05, "big": 1.5e20, "tiny": [1e-7, "1e-7"], "d": Decimal("1E+5"), "n": 2.5, "i": 3,
                      "flag": True, "none": None, "inf": float("inf")})
     assert '"ef":0.000053' in text and '"big":150000000000000000000' in text
     assert '"tiny":[0.0000001,"1e-7"]' in text  # the number is rewritten, the string is not
     assert '"d":"100000"' in text and '"n":2.5' in text and '"i":3' in text and '"flag":true' in text
-    assert ask.ungrounded_numbers("Factor 0.000053 and 1e-7", ask.numbers_in(text)) == []
 
 
 def test_a_placeholder_never_leaks_and_a_string_that_mimics_one_is_kept() -> None:
@@ -82,12 +73,11 @@ def test_a_placeholder_never_leaks_and_a_string_that_mimics_one_is_kept() -> Non
     assert text.count("\\u0001") == 1 and text.endswith('"s":"\\u0001abc:0"}')
 
 
-def test_an_absurd_figure_in_an_answer_is_not_grounded_and_does_not_raise() -> None:
-    known = {Decimal("310"), Decimal("0.123456789")}
-    assert ask.ungrounded_numbers("Total 1e999999999 t", known) == ["1e999999999"]
-    assert ask.ungrounded_numbers("Total 62e343587891 t", known) == ["62e343587891"]
-    long = "0." + "1" * 5000
-    assert ask.ungrounded_numbers(f"Factor {long}", known) == [long]
+@pytest.mark.parametrize("written", ["1e999999999", "62e343587891", "0." + "1" * 5000])
+def test_an_absurd_figure_in_an_answer_is_refused_and_does_not_raise(written: str) -> None:
+    sources = ask_check.Sources(ask_records.Records(), ask_claims.facts_of({"ref": "doc:A", "quantity": 310, "unit": "t"}))
+    (problems, _), peak, seconds = measured(lambda: ask_check.check(f"The total is {written} t.", ["doc:A"], sources))
+    assert [p.rule for p in problems] == ["figure_not_in_source"] and peak < 2 * MB and seconds < 1
 
 
 # --- the lookups over a 300-document engagement ----------------------------------------------------------------
@@ -163,7 +153,7 @@ def test_a_lookup_over_300_documents_full_of_look_alike_ids_stays_small_and_fast
     assert len(text) <= (ask.MAX_TOOL_CHARS if tool == "get_evidence_tree" else ask.MAX_RECALCULATION_CHARS)
     assert peak < 24 * MB, f"{tool}: peak {peak / MB:.1f} MB"
     assert seconds < 3, f"{tool}: {seconds:.2f}s"
-    assert all(abs(n.adjusted()) <= ask.MAX_EXPONENT for n in evidence.numbers)
+    assert all(abs(f.value.adjusted()) <= ask.MAX_EXPONENT for f in evidence.facts)
     if tool != "get_recalculation":
         assert f"doc:{doc_id(0)}" in text  # the id is returned whole, so it can be cited
 

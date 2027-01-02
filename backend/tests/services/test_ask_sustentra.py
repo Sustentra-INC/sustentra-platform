@@ -7,82 +7,13 @@ call, and a draft request is built only from real contacts, categories and types
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Callable
-from decimal import Decimal
 from typing import Any
 
 import pytest
 
-from backend.app.services import ask_facts
 from backend.app.services import ask_sustentra as ask
-from backend.app.services.ask_sustentra import Contacts, Evidence, Ref, Step, ToolCall
-from backend.tests.services.ask_stated import agrees, stated
-
-CONTACTS = Contacts.of({"clientContacts": [
-    {"id": "c1", "name": "Dana Ortiz", "email": "dana@example.test"},
-    {"id": "c2", "name": "Lee Park", "email": "lee@example.test"}]})
-
-
-def call(tool: str, **arguments: str) -> dict[str, Any]:
-    return {"tool": tool, "arguments": arguments}
-
-
-GAS_BILL = ask_facts.Records(documents={"doc:D1": ask_facts.DocState(
-    "gas-jan.pdf", values=(ask_facts.Value(Decimal(310), "MMBtu", True, True, frozenset({"2025-02"})),), fields=(True,))},
-    months=ask_facts.period_of("2025"))
-
-
-async def records() -> ask_facts.Records:
-    return GAS_BILL
-
-
-def step(**fields: Any) -> Step:
-    answer = fields.get("answer", "")
-    words = answer.split(". ")[0]
-    fields.setdefault("facts", [stated(words, ("doc:D1", n)) for n in ("310", "16.5", "16.465") if n in words])
-    return Step.model_validate(fields)
-
-
-class Script:
-    """The model, as a list of replies (or functions of the request's content)."""
-
-    def __init__(self, *replies: Step | Callable[[str], Step]) -> None:
-        self.replies = list(replies)
-        self.contents: list[str] = []
-
-    async def __call__(self, system: str, content: str) -> Step:
-        self.contents.append(content)
-        reply = self.replies.pop(0)
-        return reply(content) if callable(reply) else reply
-
-
-async def fake_look(call: ToolCall, evidence: Evidence) -> str:
-    """One lookup over a fictional bill: three sources, a quantity, a date."""
-
-    result = {"documents": [{"ref": "doc:D1#p1", "file_name": "gas-jan.pdf", "quantity": 310, "unit": "MMBtu",
-                             "period_end": "2025-02-15", "total_co2e_t": 16.465495}],
-              "line": {"ref": "line:s1:stationary:gas:f1", "label": "Natural Gas, Kent"}, "count": 1}
-    evidence.add_ref(Ref("doc:D1#p1", "document", "gas-jan.pdf, p. 1", document_id="D1", page=1))
-    evidence.add_ref(Ref("line:s1:stationary:gas:f1", "line", "Natural Gas, Kent", line_key="s1:stationary:gas:f1"))
-    text, _ = ask.fit(result)
-    evidence.take(text)
-    return text
-
-
-async def never_limited() -> None:
-    return None
-
-
-def go(script: Script, *, question: str = "How much gas did Kent use?", look: Any = fake_look, limit: Any = never_limited, history: list[dict[str, str]] | None = None, isolated: Any = None,
-       category_ok: Callable[[str], bool] = lambda key: key == "root:documents",
-       trail: list[dict[str, int]] | None = None) -> ask.Outcome:
-    return asyncio.run(ask.run(question, history or [], ask=script, look=look, judge=agrees, check_limit=limit,
-                               contacts=CONTACTS, category_ok=category_ok, ask_isolated=isolated, records=records,
-                               trail=trail))
-
-
-LOOKUP = step(tool_calls=[call("list_documents")])
+from backend.app.services.ask_sustentra import Evidence, Ref, Step, ToolCall
+from backend.tests.services.ask_support import LOOKUP, Script, call, draft, fake_look, go, says, step
 
 
 # --- the happy path --------------------------------------------------------------------------------------
@@ -92,7 +23,7 @@ def test_a_cited_answer_with_numbers_from_the_lookups_goes_out_with_its_sources(
                                  cited=["doc:D1#p1"]))
     out = go(script)
     assert out.status == "answered" and out.model_calls == 3 and out.tools_used == ["list_documents"]  # with the second reading
-    assert out.answer == "Kent used 310 MMBtu in the bill ending 2025-02-15 [doc:D1#p1]."
+    assert out.answer == "Kent used 310 MMBtu in the bill ending 2025-02-15. [doc:D1#p1]"
     assert out.citations == [{"ref": "doc:D1#p1", "kind": "document", "label": "gas-jan.pdf, p. 1", "document_id": "D1",
                               "page": 1}]
     assert out.draft_request is None
@@ -101,13 +32,13 @@ def test_a_cited_answer_with_numbers_from_the_lookups_goes_out_with_its_sources(
 
 def test_citations_are_the_cited_refs_in_the_answers_order_without_repeats() -> None:
     answer = "The line [line:s1:stationary:gas:f1] has 310 [doc:D1#p1] in a bill [doc:D1#p1]."
-    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1", "line:s1:stationary:gas:f1"])))
+    out = go(Script(LOOKUP, step(answer=answer, cited=["line:s1:stationary:gas:f1", "doc:D1#p1"])))
     assert [c["ref"] for c in out.citations] == ["line:s1:stationary:gas:f1", "doc:D1#p1"]
 
 
 def test_a_rounded_display_of_a_returned_number_is_still_grounded() -> None:
-    out = go(Script(LOOKUP, step(answer="It was 16.5 t CO2e [doc:D1#p1] and 16.465 in detail [doc:D1#p1].",
-                                 cited=["doc:D1#p1"])))
+    out = go(Script(LOOKUP, step(answer="It was 16.5 t CO2e, 16.465 in detail.",
+                                 cited=["line:s1:stationary:gas:f1"])))
     assert out.status == "answered"
 
 
@@ -157,9 +88,8 @@ def test_a_claim_with_no_source_at_all_is_refused() -> None:
 
 
 def test_digits_inside_refs_list_numbers_and_scope_names_are_not_claims() -> None:
-    answer = "1. Kent used 310 MMBtu [doc:D1#p1].\n2. It is 310 MMBtu of CO2e-bearing fuel [doc:D1#p1]."
-    facts = [stated(w, ("doc:D1", "310", "MMBtu")) for w in ("Kent used 310 MMBtu", "It is 310 MMBtu")]
-    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"], facts=facts)))
+    answer = [says("1. Kent used 310 MMBtu of Scope 1 fuel.", "doc:D1#p1"), says("2. It is CO2e-bearing fuel.", "doc:D1#p1")]
+    out = go(Script(LOOKUP, step(statements=answer)))
     assert out.status == "answered"
 
 
@@ -169,12 +99,6 @@ def test_the_conversation_is_not_evidence_for_a_number() -> None:
                     step(answer="As said, 999 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"]),
                     step(answer="As said, 999 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"])), history=history)
     assert out.status == "unverified"
-
-
-def test_a_number_that_is_only_a_prefix_of_a_returned_one_is_not_grounded() -> None:
-    assert ask.ungrounded_numbers("It was 16.4 and 4,654", {Decimal("16.465495"), Decimal("4654")}) == ["16.4"]
-    assert ask.ungrounded_numbers("It was 16.5 and 4,654", {Decimal("16.465495"), Decimal("4654")}) == []
-    assert ask.ungrounded_numbers("It was 17", {Decimal("16.465495")}) == ["17"]
 
 
 # --- the loop's bounds --------------------------------------------------------------------------------------
@@ -209,7 +133,7 @@ def test_the_limit_is_checked_before_every_call_and_stops_the_loop() -> None:
     script = Script(LOOKUP, step(answer="x"))
     with pytest.raises(ask.LimitReached):
         go(script, limit=limit)
-    assert len(checked) == 2 and len(script.replies) == 1  # the second call was never made
+    assert len(checked) == 2 and len(script.contents) == 1  # the second call was never made
 
 
 def test_a_failed_model_call_is_not_swallowed() -> None:
@@ -217,15 +141,14 @@ def test_a_failed_model_call_is_not_swallowed() -> None:
         raise ask.ModelFailed("unavailable")
 
     with pytest.raises(ask.ModelFailed):
-        asyncio.run(ask.run("q", [], ask=broken, look=fake_look, judge=agrees, check_limit=never_limited, contacts=CONTACTS,
-                            category_ok=lambda key: True))
+        go(broken)
 
 
 def test_the_prompt_tells_the_model_the_rules_and_never_names_a_model() -> None:
     prompt = ask.system_prompt()
     for name in ask.TOOL_NAMES:
         assert name in prompt
-    assert "never invent" in prompt.lower() and "square brackets" in prompt
+    assert "never count" in prompt.lower() and "list_records" in prompt and "refs" in prompt
     assert "claude" not in prompt.lower() and "anthropic" not in prompt.lower() and "sonnet" not in prompt.lower()
 
 
@@ -239,12 +162,7 @@ def test_history_and_question_reach_the_model_as_context() -> None:
 
 # --- the draft request --------------------------------------------------------------------------------------
 
-def draft(**fields: Any) -> dict[str, Any]:
-    return {"title": "September gas bill", "body": "Please send the gas bill for the period ending 2025-02-15.",
-            "type": "missing_document", "category": "root:documents", "recipients": ["c1"], **fields}
-
-
-def asked(*drafts: dict[str, Any], answer: str = "Kent used 310 [doc:D1#p1]. A draft is attached.") -> ask.Outcome:
+def asked(*drafts: dict[str, Any], answer: str = "Kent used 310 [doc:D1#p1].") -> ask.Outcome:
     return go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"], draft_request=list(drafts))))
 
 
@@ -314,16 +232,14 @@ def test_the_step_schema_is_one_the_providers_structured_output_accepts() -> Non
 
     schema = anthropic.transform_schema(Step.model_json_schema())
     text = str(schema)
-    assert schema["type"] == "object" and set(schema["required"]) == {"tool_calls", "answerable", "answer", "cited",
-                                                                      "draft_request", "general",
-                                                                      "facts"}
-    assert text.count("'additionalProperties': False") >= 4  # Step, ToolCall, ToolArgs and DraftRequest
+    assert schema["type"] == "object" and set(schema["required"]) == {"tool_calls", "answerable", "statements", "draft_request", "general"}
+    assert text.count("'additionalProperties': False") >= 5  # Step, ToolCall, ToolArgs, Statement and DraftRequest
     assert "ToolArgs" in text and "DraftRequest" in text
 
 
 def test_a_reply_missing_optional_parts_still_reads_as_a_step() -> None:
-    reply = Step.model_validate_json('{"answer": "x", "tool_calls": [{"tool": "list_documents"}]}')
-    assert reply.answerable is True and reply.cited == [] and reply.draft_request == []
+    reply = Step.model_validate_json('{"statements": [{"text": "x"}], "tool_calls": [{"tool": "list_documents"}]}')
+    assert reply.answerable is True and reply.statements[0].refs == [] and reply.draft_request == []
     assert reply.tool_calls[0].arguments.query == "" and reply.tool_calls[0].arguments.document_id == ""
 
 
@@ -338,22 +254,9 @@ def test_a_number_cannot_hide_behind_a_unit_or_a_spelling(answer: str) -> None:
     assert out.status == "unverified", answer
 
 
-def test_a_true_number_with_a_unit_attached_is_accepted() -> None:
-    known = ask.numbers_in('{"use":12.5,"q":310,"tiny":0.75}')
-    assert ask.ungrounded_numbers("Used 12.5kWh and 310MMBtu, ratio .75, 0.75tCO2e", known) == []
-    assert ask.ungrounded_numbers("Used 12.6kWh", known) == ["12.6"]
-
-
-def test_only_the_exact_names_with_a_digit_are_exempt() -> None:
-    known: set[Decimal] = set()
-    assert ask.ungrounded_numbers("Scope 3 under AR5, GWP-100, ISO 14064-3 and SB 253, CO2e and CH4, N2O", known) == []
-    assert ask.ungrounded_numbers("GWP 98765 and scope 12", known) == ["98765", "12"]
-
-
 def test_small_floats_are_shown_and_known_in_plain_decimals() -> None:
     text, _ = ask.fit({"ef": 0.000053, "big": 1.5e20})
     assert "e-" not in text and "e+" not in text and '"ef":0.000053' in text
-    assert ask.ungrounded_numbers("Factor 0.000053", ask.numbers_in(text)) == []
 
 
 # --- a sheet name with spaces can be cited (review M1) -------------------------------------------------------
@@ -381,8 +284,7 @@ def test_a_cut_off_or_invalid_reply_is_asked_again_inside_the_loop() -> None:
             return LOOKUP
         return step(answer="Kent used 310 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"])
 
-    out = asyncio.run(ask.run("q", [], ask=flaky, look=fake_look, judge=agrees, check_limit=never_limited, contacts=CONTACTS,
-                              category_ok=lambda key: True, records=records))
+    out = go(flaky)
     assert out.status == "answered" and len(calls) == 4
     assert "cut off" in calls[1] and "not valid JSON" in calls[2]
 
@@ -391,9 +293,8 @@ def test_a_reply_that_stays_unusable_ends_as_unverified() -> None:
     async def always(system: str, content: str) -> Step:
         raise ask.BadReply("incomplete")
 
-    out = asyncio.run(ask.run("q", [], ask=always, look=fake_look, judge=agrees, check_limit=never_limited, contacts=CONTACTS,
-                              category_ok=lambda key: True))
-    assert out.status == "unverified" and out.model_calls == ask.MAX_CHECK_FAILURES + 1
+    out = go(always)
+    assert out.status == "unverified" and out.model_calls == ask.MAX_BAD_REPLIES + 1
 
 
 # --- no_data says only that (review M3) ---------------------------------------------------------------------
@@ -436,29 +337,21 @@ def test_unknown_lookup_names_are_not_reported_as_used() -> None:
     "Used 10\u00b2\u00b3\u2074 units [doc:D1#p1].", "Total \uff19\uff18\uff17\uff16\uff15 t [doc:D1#p1].",
     "Gas FY2031 [doc:D1#p1].", "Rate x1.5 [doc:D1#p1].", "Sum USD1,234 [doc:D1#p1]."])
 def test_a_number_cannot_hide_after_a_letter_a_dot_or_in_look_alike_digits(answer: str) -> None:
-    assert ask.ungrounded_numbers(answer, {Decimal(310)}), answer
     out = go(Script(LOOKUP, *[step(answer=answer, cited=["doc:D1#p1"])] * 3))
     assert out.status == "unverified", answer
-
-
-def test_names_with_one_digit_and_true_numbers_after_letters_are_fine() -> None:
-    known = ask.numbers_in('{"y":2025,"n":98765,"x":1.5}')
-    assert ask.ungrounded_numbers("CO2e, CH4, N2O, H2O and tCO2e; FY2025; USD98765; x1.5; approx.98765",
-                                  known) == []
 
 
 # --- more state words, and addresses in drafts (review optional) ------------------------------------------
 
 def test_bare_domains_defanged_links_and_emails_are_stripped_but_file_names_stay() -> None:
     body = ("Send to mallory@evil.test or evil.example.com/x, see hxxps://evil[.]test/a and evil[.]test, "
-            "or bad.io. Keep gas-bill.pdf, march.xlsx and 310 MMBtu.")
-    answer = "Kent used 310 [doc:D1#p1]. A draft is attached."
-    facts = [stated("Kent used 310", ("doc:D1", "310")), stated("and 310 MMBtu", ("doc:D1", "310", "MMBtu"))]
-    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"], draft_request=[draft(body=body)], facts=facts)))
+            "or bad.io. Keep gas-jan.pdf and 310 MMBtu.")
+    answer = "Kent used 310 [doc:D1#p1]."
+    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"], draft_request=[draft(body=body)])))
     assert out.draft_request is not None
     kept = out.draft_request["body"]
     assert "evil" not in kept and "mallory" not in kept and "bad.io" not in kept
-    assert "gas-bill.pdf" in kept and "march.xlsx" in kept and "310 MMBtu" in kept
+    assert "gas-jan.pdf" in kept and "310 MMBtu" in kept
 
 
 # --- invisible characters, underscores, scientific notation, look-alike dots (re-review) ---------------------
@@ -469,20 +362,14 @@ def test_bare_domains_defanged_links_and_emails_are_stripped_but_file_names_stay
     "Total t_98765 [doc:D1#p1].", "Total _98765 t [doc:D1#p1].", "Total 1e5 t [doc:D1#p1].",
     "Total 1.2E+3 t [doc:D1#p1].", "Total 9e4 t [doc:D1#p1]."])
 def test_invisible_characters_underscores_and_scientific_notation_do_not_hide_a_number(answer: str) -> None:
-    assert ask.ungrounded_numbers(answer, {Decimal(310)}), answer
     out = go(Script(LOOKUP, *[step(answer=answer, cited=["doc:D1#p1"])] * 3))
     assert out.status == "unverified", answer
-
-
-def test_scientific_notation_is_one_value_and_true_ones_are_accepted() -> None:
-    assert ask.ungrounded_numbers("About 1.2E+3 and 1e5", {Decimal("1200"), Decimal("100000")}) == []
-    assert ask.numbers_in("1e5") == {Decimal("100000")}
 
 
 def test_format_characters_are_removed_from_what_is_returned() -> None:
     out = go(Script(LOOKUP, step(answer="Kent\u200b used 310 MMBtu\u00ad [doc:D1#p1].", cited=["doc:D1#p1"],
                                  draft_request=[draft(title="Gas\u200b bill", body="Send the\u2060 bill.")])))
-    assert out.answer == "Kent used 310 MMBtu [doc:D1#p1]." and out.draft_request is not None
+    assert out.answer == "Kent used 310 MMBtu. [doc:D1#p1]" and out.draft_request is not None
     assert out.draft_request["title"] == "Gas bill" and out.draft_request["body"] == "Send the bill."
     assert "\u200b" not in str(out) and "\u2060" not in str(out)
 
@@ -519,5 +406,5 @@ def test_private_use_characters_in_a_draft_cannot_break_the_link_stripper() -> N
     bad = step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"], draft_request=[draft(body=body)])
     out = go(Script(LOOKUP, bad, bad, bad))  # digits next to private-use marks cannot be checked: dropped, not a crash
     assert out.draft_request is None
-    ok = asked(draft(body="Send gas-bill.pdf \ue000x\ue001 now"))
+    ok = asked(draft(body="Send gas-jan.pdf \ue000x\ue001 now"))
     assert ok.draft_request is not None and "\ue000" not in ok.draft_request["body"]

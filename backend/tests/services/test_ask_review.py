@@ -11,11 +11,10 @@ import pytest
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api import recalculation as recalculation_api
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_tools
+from backend.app.services import ask_general, ask_tools
 from backend.app.services.ask_sustentra import Evidence, ToolCall
 from backend.tests.services.test_ask_faults import ENGAGEMENT, Offline, answers, methodology
-from backend.tests.services.test_ask_sustentra import call, step
-from backend.tests.services.ask_stated import agrees
+from backend.tests.services.ask_support import call, not_held, reader, says, step
 
 SITES = {**ENGAGEMENT, "settings": {"facilities": [{"facilityId": "F1", "name": "Kent Cannery"}]}}
 RENO = {"exclusion:boundary": {"field_id": "exclusion:boundary", "suggestion": None, "decision": {
@@ -185,22 +184,21 @@ def test_two_lines_named_company_wide_get_different_tags(monkeypatch: pytest.Mon
 
 # --- 5. rounding: once, from the unrounded figure --------------------------------------------------------------
 
-@pytest.mark.parametrize("token", ["100", "100.4", "4", "4.5", "4.46", "96", "60", "2.5", "2.45", "0.3", "1024.5"])
+@pytest.mark.parametrize("token", ["100", "100.4", "4", "4.5", "96", "60", "2.5", "2.45", "0.3", "1024.5"])
 def test_a_figure_rounded_once_is_accepted(monkeypatch: pytest.MonkeyPatch, token: str) -> None:
-    assert ask.ungrounded_numbers(token, looked(monkeypatch).numbers, looked(monkeypatch).shown) == []
+    assert not_held(f"It is {token}.", looked(monkeypatch)) == []
 
 
-@pytest.mark.parametrize("token", ["100.0", "100.000", "5", "101", "999", "0.2"])
+@pytest.mark.parametrize("token", ["4.46", "100.0", "100.000", "5", "101", "999", "0.2"])
 def test_a_figure_rounded_twice_or_with_made_up_places_is_refused(monkeypatch: pytest.MonkeyPatch,
                                                                   token: str) -> None:
-    evidence = looked(monkeypatch)
-    assert ask.ungrounded_numbers(token, evidence.numbers, evidence.shown) == [token]
+    assert not_held(f"It is {token}.", looked(monkeypatch)) == [token]
 
 
 def test_a_screen_figure_is_not_rounded_again(monkeypatch: pytest.MonkeyPatch) -> None:
     evidence = looked(monkeypatch, {"comparisons": [point("scope1_ch4", "Scope 1 CH4", None, 2.45, unit="t")]})
-    assert ask.ungrounded_numbers("2.5, 2.45, 2", evidence.numbers, evidence.shown) == []
-    assert ask.ungrounded_numbers("3", evidence.numbers, evidence.shown) == ["3"]  # 2.45, shown 2.5, is not 3
+    assert not_held("It is 2.5, 2.45 or 2.", evidence) == []
+    assert not_held("It is 3.", evidence) == ["3"]  # 2.45, shown 2.5, is not 3
 
 
 def test_ties_round_as_the_screens_do(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -254,13 +252,13 @@ def general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str = "A pla
     sent: list[tuple[str, str]] = []
 
     async def model(*_: str) -> ask.Step:
-        return step(general=True, answer=MAIN_TEXT)
+        return step(MAIN_TEXT, general=True)
 
     async def isolated(system: str, content: str) -> ask.GeneralReply:
         sent.append((system, content))
         if fail:
             raise fail
-        return ask.GeneralReply(answerable=answerable, answer=answer)
+        return ask.GeneralReply.model_validate({"answerable": answerable, "statements": [says(answer)]})
 
     async def look_(c: ToolCall, evidence: Evidence) -> str:
         return await ask_tools.look(ctx, c, evidence)
@@ -272,8 +270,8 @@ def general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str = "A pla
         return NAMES
 
     out = asyncio.run(ask.run(question, [{"role": "user", "text": "Kent used 310"}], ask=model, look=look_,
-                              judge=agrees, check_limit=limit, contacts=ask.Contacts({}), category_ok=lambda k: False,
-                              standing=ask_tools.STANDING, own_names=names, ask_isolated=isolated))
+                              judge=reader(), check_limit=limit, contacts=ask.Contacts({}), category_ok=lambda k: False,
+                              standing_calls=ask_tools.STANDING, own_names=names, ask_isolated=isolated))
     return out, sent
 
 
@@ -286,7 +284,7 @@ def general(monkeypatch: pytest.MonkeyPatch, question: str, answer: str = "A pla
 def test_a_general_question_is_answered_by_a_call_that_gets_only_the_question(monkeypatch: pytest.MonkeyPatch,
                                                                              question: str) -> None:
     out, sent = general(monkeypatch, question)
-    assert sent == [(ask.GENERAL_INSTRUCTIONS, question)]  # nothing else: no names, files, results or earlier turns
+    assert sent == [(ask_general.INSTRUCTIONS, question)]  # nothing else: no names, files, results or earlier turns
     assert out.status == "general" and out.answer == f"{ask.GENERAL_NOTE}\n\nA plain explanation."
     assert out.model_calls == 3 and MAIN_TEXT not in out.answer
 
@@ -490,7 +488,7 @@ def _run(monkeypatch: pytest.MonkeyPatch, question: str, *replies: ask.Step, rec
     queue = list(replies)
 
     async def model(*_: str) -> ask.Step:
-        return queue.pop(0)
+        return queue.pop(0) if len(queue) > 1 else queue[0]
 
     async def look_(c: ToolCall, evidence: Evidence) -> str:
         if c.tool == "get_engagement":
@@ -501,8 +499,8 @@ def _run(monkeypatch: pytest.MonkeyPatch, question: str, *replies: ask.Step, rec
     async def limit() -> None:
         return None
 
-    return asyncio.run(ask.run(question, [], ask=model, look=look_, judge=agrees, check_limit=limit, contacts=ask.Contacts({}),
-                               category_ok=lambda k: False, standing=ask_tools.STANDING))
+    return asyncio.run(ask.run(question, [], ask=model, look=look_, judge=reader(), check_limit=limit, contacts=ask.Contacts({}),
+                               category_ok=lambda k: False, standing_calls=ask_tools.STANDING))
 
 
 @pytest.mark.parametrize("question", ["Why is Reno not counted?", "why is reno not counted?",
@@ -529,3 +527,52 @@ def test_ordinary_words_do_not_count_as_an_excluded_name(monkeypatch: pytest.Mon
     no = step(answerable=False, answer="I cannot help with that; I only answer about this engagement.")
     out = _run(monkeypatch, "Is the Protocol weather nice?", no, records=RENO)
     assert out.status == "no_data" and out.model_calls == 1
+
+
+# --- more sums, and what is read once ---------------------------------------------------------------------------
+
+def test_two_uncounted_values_are_not_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    held, _ = documents(monkeypatch, ("u", BILL, "block:unassigned", 70), ("v", BILL, "block:unassigned", 80))
+    assert "error" in work(monkeypatch, held, "sum", value("u"), value("v"))
+
+
+def test_bills_with_an_open_overlap_check_are_not_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    def overlap(resolved: Any) -> list[dict[str, Any]]:
+        return [{"id": "q", "trigger": "overlapping_period", "severity": "review", "message": "Overlap",
+                 "record_pairs": [["a:0", "b:0"]], "resolved": resolved, "open": resolved is None,
+                 "record_refs": [{"record_key": k, "document_id": k[0], "label": k} for k in ("a:0", "b:0")]}]
+
+    held, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 305), quality_checks=overlap(None))
+    assert "error" in work(monkeypatch, held, "sum", value("a"), value("b"))
+    held, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 305),
+                        quality_checks=overlap({"resolution": "not_duplicate"}))
+    assert work(monkeypatch, held, "sum", value("a"), value("b"))["result"] == 615
+
+
+def test_the_totals_and_documents_are_read_once_a_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    held, _ = documents(monkeypatch, ("a", BILL, LINE, 1))
+    seen = {"totals": 0, "loaded": 0}
+    loaded = tree_api.loaded_for
+
+    async def totals_(*_: Any, **__: Any) -> dict[str, Any]:
+        seen["totals"] += 1
+        return {"calculation_lines": []}
+
+    async def loaded_(*a: Any) -> Any:
+        seen["loaded"] += 1
+        return await loaded(*a)
+
+    monkeypatch.setattr(recalculation_api, "get_recalculation", totals_)
+    monkeypatch.setattr(tree_api, "loaded_for", loaded_)
+    ctx = Offline(SITES, None, None)  # type: ignore[arg-type]
+    for _ in range(4):
+        call = ask.ToolCall.model_validate({"tool": "get_document_values", "arguments": {"document_id": "a"}})
+        asyncio.run(ask_tools.look(ctx, call, held))
+    assert seen == {"totals": 1, "loaded": 1}
+
+
+@pytest.mark.parametrize("whole", ["calc:worked:1|result", "line:b|total_co2e_t"])
+def test_a_share_of_a_sum_of_lines_or_of_another_line_is_not_worked_out(monkeypatch: pytest.MonkeyPatch, whole: str) -> None:
+    evidence = looked(monkeypatch)
+    work(monkeypatch, evidence, "sum", "line:a|total_co2e_t", "line:b|total_co2e_t")
+    assert "error" in work(monkeypatch, evidence, "share", "line:a|total_co2e_t", whole)
