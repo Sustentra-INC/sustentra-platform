@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -160,3 +160,25 @@ def test_a_scopes_value_with_a_stored_scope_2_fits_after_it_is_read_as_two_optio
     assert [e["option"] for e in value] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
     record = m.edit(m.edit(m.new_record(m.SCOPES_ID), f, value, ACTOR, NOW), f, value, ACTOR, NOW)
     assert payload_size(record) <= MAX_PAYLOAD_BYTES
+
+
+# --- PRO-199: a replaced value (``from``) never costs an event ---------------------------------------------------
+@pytest.mark.parametrize("size", [100, 300, 600, 1000, 1900])
+def test_replaced_values_give_way_before_an_event_does(size: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    def run() -> list[dict]:
+        f = field("boundary:acquisitions")
+        record = {**m.new_record("boundary:acquisitions"), "suggestion": {"value": "Alpha", "confidence": 1}}
+        steps = []
+        for i in range(25):
+            record = m.edit(record, f, f"{i:03d} " + "x" * size, ACTOR, NOW + timedelta(minutes=2 * i))
+            steps.append(record)
+            record = m.accept(record, f, ACTOR, NOW + timedelta(minutes=2 * i + 1))
+            steps.append(record)
+        return steps
+
+    here = run()
+    monkeypatch.setattr(m, "_replaced_value", lambda record: None)  # a history with no replaced values in it
+    without = run()
+    for mine, plain in zip(here, without):
+        assert payload_size(mine) <= MAX_PAYLOAD_BYTES
+        assert [{k: v for k, v in e.items() if k != "from"} for e in mine["history"]] == plain["history"]

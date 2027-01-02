@@ -114,9 +114,14 @@ def trim_value_history(record: dict[str, Any]) -> None:
 
 def fit(history: list[dict[str, Any]], record: dict[str, Any]) -> list[dict[str, Any]]:
     """The newest MAX_HISTORY events, fewer if the record would not fit MAX_PAYLOAD_BYTES. The
-    audit log keeps the full trail."""
+    audit log keeps the full trail. Replaced values (``from``, PRO-199) go first, oldest first: they never cost an
+    event."""
 
     kept = history[-MAX_HISTORY:]
+    for i, event in enumerate(kept):
+        if payload_size({**record, "history": kept}) <= MAX_PAYLOAD_BYTES:
+            break
+        kept[i] = {k: v for k, v in event.items() if k != "from"}
     while kept and payload_size({**record, "history": kept}) > MAX_PAYLOAD_BYTES:
         kept = kept[1:]
     return kept
