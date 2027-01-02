@@ -42,7 +42,8 @@ def test_sources_are_in_the_answers_order_without_repeats() -> None:
 
 def test_a_list_stands_on_lines_of_its_own_with_its_members_sources() -> None:
     out = go(Script(LOOKUP, step(fact("calc:list:1"), fact(LINE))))
-    assert out.answer.startswith("There is 1 natural gas document: [calc:list:1]\n\n- gas-jan.pdf: 310 MMBtu")
+    assert out.answer.startswith("There is 1 natural gas document. Not counted here: 1 document whose facility, fuel or month is not known. "
+                                 "[calc:list:1]\n\n- gas-jan.pdf: 310 MMBtu")
     assert "[doc:D1]" not in out.answer or "doc:D1" in [c["ref"] for c in out.citations]
     assert out.answer.split("\n\n")[-1].startswith("Natural Gas, Kent")
 

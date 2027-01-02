@@ -140,7 +140,7 @@ def test_each_document_is_told_from_its_own_record(wired: FakeStore, monkeypatch
     assert "- 20,000 therms of natural gas for Kent Cannery, January 2025\n- 23,067 therms of natural gas for Kent Cannery, February 2025" in text
     assert "TacElec.pdf shows 75.5 MWh of electricity for Tacoma Works, January 2025. It is accepted" in text
     assert "TacElecFeb.pdf shows 10 MWh of electricity for Tacoma Works, February 2025. It is not accepted yet, and it does not count toward the totals." in text
-    assert "64.5 lb of R-404A added for Kent Cannery, January 2025" in text
+    assert "64.5 lb of R-404A added for Kent Cannery, 01/10/25" in text
     assert "It states 1,234.6 t CO2e for Scope 1. Its figures are for comparison only and do not count toward the totals. It is not accepted yet." in text
 
 

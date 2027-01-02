@@ -179,7 +179,7 @@ def untrue(seen: Seen, text: str) -> list[str]:
         count = len(real) + (0 if kind or site or m[4] else 1)  # the company's own statement
         is_so((0 if m[1] == "no" else int(m[1])) == count, m[0])
     waits = [x for x in w.bills if not x.accepted]
-    predicates = {"accepted": len(w.bills) + 1 - len(waits), "not accepted yet": len(waits), "a quantity that counts toward the totals": len(w.bills) - len(waits),
+    predicates = {"values that are not accepted yet": len(waits), "accepted": len(w.bills) + 1 - len(waits), "a quantity that counts toward the totals": len(w.bills) - len(waits),
                   "outside the reporting period": 1}
     for m in re.finditer(r"(None|All|The one|\d+)(?: of the)? (\d+ )?(?:(natural gas|electricity|diesel|steam) )?documents?(?: for ([^,.:\n]+?))? ((?:is|are|has|have) [^.:\n]+)", text):
         if m[1] == "The one" or m[2] is None:
@@ -192,7 +192,7 @@ def untrue(seen: Seen, text: str) -> list[str]:
         if "no quantity that counts toward" in m[5]:
             count = len(waits) + 1
         else:
-            count = next((c if not kind else sum(1 for x in real if not x.accepted) if key == "not accepted yet" else -1
+            count = next((c if not kind else sum(1 for x in real if not x.accepted) if key == "values that are not accepted yet" else -1
                           for key, c in predicates.items() if key in m[5]), 0)
         is_so(said == count, m[0])
     states = {"open": ("sent", "replied", "draft"), "closed": ("closed",), "waiting on the client": ("sent",), "no reply from the client": ("sent", "draft"),

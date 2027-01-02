@@ -341,7 +341,7 @@ def wrong(picks: list[Pick], w: World, R: dict[str, str]) -> list[Pick] | None:
 
     first = picks[0]
     if first[0] == "eng:setup":
-        return [("eng:setup", "record", settings[first[2]])]
+        return [("eng:setup", "record", settings.get(first[2], "client"))]
     if isinstance(first[0], list):
         keep, swap = first[0]
         moved = other(swap)

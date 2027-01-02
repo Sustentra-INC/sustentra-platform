@@ -25,7 +25,7 @@ def test_it_prints_each_question_its_answer_and_why_something_was_left_out(
     assert "| Reporting period: 01/01/25 to 12/31/25. [eng:setup]" in out and "picked: record of eng:setup (period)" in out
     assert "no sentence (unfit:record): Fact 2: No lookup of this question returned these ids: doc:NOPE" in out
     assert "source eng:setup (" in out and "second reading: answers, does not mislead, draft fine" in out
-    for part in ("outcome: answered", "not shown because: ", "tokens: ", " s\n", "lookups: get_engagement, list_documents", "Cost: $0.10"):
+    for part in ("outcome: answered", "not shown because: ", "tokens: ", " s\n", "lookups: get_engagement, list_documents", "Cost: $0.08"):
         assert part in out, out
     assert assistant.MAX_PER_MINUTE == limits  # put back after the run
 

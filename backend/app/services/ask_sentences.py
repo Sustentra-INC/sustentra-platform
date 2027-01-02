@@ -314,7 +314,7 @@ def _list(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
 
 
 def _in_order(of: Listed) -> list[str]:
-    first = {}
+    first: dict[str, tuple[str, str, str]] = {}
     for ref, v in of.values:
         first.setdefault(ref, (v.site, v.what, v.start))
     return sorted(of.members, key=lambda m: first.get(m, ("~", "", "")))
@@ -531,7 +531,7 @@ def _total(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
     if used := figures.get(f"{ref}|activity_total"):
         text += f" Quantity: {used.shown}."
     if row.get("excluded_from_boundary"):
-        text += " It is left out of the boundary, so it is not in the totals."
+        text += " It is left out of the boundary, so it does not count toward the totals."
     if theirs:
         text += f" {plain(theirs.told)}: {theirs.shown}."
     elif "data_point" in row:

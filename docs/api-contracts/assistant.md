@@ -30,7 +30,7 @@ Ask Sustentra's AI a question about this engagement. It answers **only** from th
 ```json
 {
   "status": "answered",
-  "answer": "No natural gas bill covers March 2025 at Kent Cannery: 1 of the 3 months of the reporting period. Months with a bill: January and February 2025. [calc:check:7fc34ace1f6cb40e0773] gas-bill-0.pdf shows 310 MMBtu of natural gas for Kent Cannery, January and February 2025 together. It is accepted, and it counts toward the totals. [doc:D0#p1]",
+  "answer": "No natural gas bill covers March 2025 at Kent Cannery: 1 of the 3 months of the reporting period. Months with a bill: January and February 2025. [calc:check:7fc34ace1f6cb40e0773] gas-bill-0.pdf shows 310 MMBtu of natural gas for Kent Cannery, 01/16/25 to 02/15/25. It is accepted, and it counts toward the totals. [doc:D0#p1]",
   "citations": [
     { "ref": "calc:check:7fc34ace1f6cb40e0773", "kind": "calculation", "label": "Quality check: No bill covers Mar 2025 for Kent Cannery." },
     { "ref": "doc:D0#p1", "kind": "document", "label": "gas-bill-0.pdf, p. 1", "document_id": "D0", "page": 1 }

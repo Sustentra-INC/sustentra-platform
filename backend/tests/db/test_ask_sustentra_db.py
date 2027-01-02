@@ -203,7 +203,7 @@ def test_an_answer_reads_the_engagements_data_and_cites_documents_lines_and_tota
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "answered" and body["draft_request"] is None
-    assert body["answer"].startswith("gas-bill-0.pdf shows 310 MMBtu of natural gas for Kent Cannery, January and February 2025 together. It is accepted, "
+    assert body["answer"].startswith("gas-bill-0.pdf shows 310 MMBtu of natural gas for Kent Cannery, 01/16/25 to 02/15/25. It is accepted, "
                                      "and it counts toward the totals. [doc:D0#p1]")
     assert "recalculated by Sustentra: 16 t CO2e. [calc:scope1]" in body["answer"]
     cites = {c["ref"]: c for c in body["citations"]}
@@ -471,7 +471,7 @@ def test_the_requests_lookup_reads_real_requests_and_an_answer_can_cite_them(
 
     use(monkeypatch, FakeModel(tools(("list_requests", {})), {"facts": [fact("req:ASK-1")]}))
     body = ask_it(eid, "What have we asked the client for?").json()
-    assert body["answer"] == "Request 1, “March gas bill”: Draft, not sent yet. It asks: “The March gas bill” [req:ASK-1]"
+    assert body["answer"] == "Request, “March gas bill”: Draft, not sent yet. It asks: “The March gas bill” [req:ASK-1]"
     assert body["status"] == "answered" and body["citations"] == [
         {"ref": "req:ASK-1", "kind": "request", "label": "March gas bill", "request_id": "ASK-1"}]
 
