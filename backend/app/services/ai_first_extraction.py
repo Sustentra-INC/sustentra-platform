@@ -61,6 +61,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, create_model
@@ -144,6 +145,8 @@ from backend.app.services.ai_locator import (
     value_in_quote,
 )
 from backend.app.services.ai_routing import UNAVAILABLE, DbLedger
+from backend.app.services.ai_scales import PageScales, multiplied
+from backend.app.services.bill_notes import UNIT_AMBIGUOUS_FLAG
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +164,7 @@ POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # a record one reader found may
 HELD = "ai_first_held"
 SUMMARY = "ai_first"
 
-VERSION = 3  # 3: a name or address quoted over two lines is placed; 2: ``fuel_of`` matches whole words (task 6)
+VERSION = 4  # 4: the scale of a quantity (``ai_scales``); 3: a name or address quoted over two lines is placed; 2: ``fuel_of`` matches whole words (task 6)
 MAX_OUTPUT_TOKENS = 16_000  # a 12-month statement: 12 records of 8 values, each with its quote
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS
 UNLOCATED_CONFIDENCE = 0.3
@@ -579,6 +582,12 @@ class Value:
     printed_unit: str | None = None  # activity_quantity: the unit as printed (the activity unit's raw value)
     converted: bool = False
     flags: tuple[str, ...] = ()  # validation flags the reading carries (a fuel the catalog does not list)
+    figure: str | None = None  # a quantity stated in thousands: the figure as printed (``raw`` is the multiplied one)
+    scale_seen: bool = False  # the document says thousands or millions somewhere
+
+    @property
+    def as_printed(self) -> str:
+        return str(self.raw) if self.figure is None else self.figure
 
 
 def _place(reading: Any, lines: Sequence[DocumentLine]) -> Located | NotLocated:
@@ -628,12 +637,6 @@ def _allowed_unit(unit: str, allowed: Sequence[str]) -> str | None:
     return next((str(a) for a in allowed if fuel_units.canonical_unit(str(a), True) == canonical), None)
 
 
-# A unit printed in thousands ("'000 kWh", "(000) therms", "thousand kWh", "kWh x 1000"): a figure under it is not in kWh.
-_SCALED = re.compile(r"(?:['’(]\s*000\s*\)?\s*(?:kwh|mwh|therms?|ccf|mcf|dth|mmbtu|cubic))|"
-                     r"(?:thousands?\s+(?:of\s+)?(?:kwh|therms?|cubic))|(?:(?:kwh|therms?)\s*[x×]\s*1,?000)",
-                     re.IGNORECASE)
-
-
 def _unit_key(unit: str) -> str:
     return fuel_units.canonical_unit(unit, True) or norm(unit)
 
@@ -650,10 +653,6 @@ def units_on(text: str) -> set[str]:
         if canonical:
             found.add(canonical)
     return found
-
-
-def scaled_units(lines: Sequence[DocumentLine]) -> bool:
-    return any(_SCALED.search(line.text) for line in lines)
 
 
 def _clean(number: float) -> int | float:
@@ -1044,14 +1043,14 @@ _WRAPPING_FIELDS = frozenset({"service_address", "facility_name", "supplier_name
 def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
                 all_lines: Sequence[DocumentLine], confidence_of: Callable[[DocumentLine], float],
                 decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
-                scaled: bool = False, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None,
+                scales: PageScales | None = None, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None,
                 wrapped: WrappedLines | None = None) -> Value | str:
     """``_checked_value``, and a name or address whose quote no single line holds is placed where it is printed over
     lines one under the other (``WrappedLines``; ``wrapped``: the one made for ``all_lines``). Only the place changes:
     what was read, and what drops it, stay as they were."""
 
     value = _checked_value(reading, target, part_lines, all_lines, confidence_of, decimal_comma, document_id,
-                           canonical_type_id, serial, scaled, spec, record)
+                           canonical_type_id, serial, scales, spec, record)
     if not isinstance(value, Value) or value.located or value.field not in _WRAPPING_FIELDS \
             or len(str(reading.quote).strip()) < MIN_QUOTE \
             or not value_in_quote(str(reading.value), str(reading.quote)):
@@ -1066,15 +1065,20 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
 def _checked_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
                 all_lines: Sequence[DocumentLine], confidence_of: Callable[[DocumentLine], float],
                 decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
-                scaled: bool = False, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None
+                scales: PageScales | None = None, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None
                 ) -> Value | str:
-    """The reading as a checked value, or the code it is dropped under. ``scaled``: the document prints a unit in
-    thousands somewhere ("'000 kWh"), so a quantity not on that very line is not trusted as plain units."""
+    """The reading as a checked value, or the code it is dropped under. ``scales``: the
+    document's "in thousands" marks; a quantity is multiplied, once, or held, by the readers' own rule (``ai_scales``)."""
 
     name = str(reading.field_name)
     raw = " ".join(str(reading.value).split())
     if not raw:
         return "empty_value"
+    quantity = name in (spec.quantity_fields if spec is not None else ("activity_quantity",))
+    said = scales.said(raw, str(reading.unit), str(reading.quote), decimal_comma) if quantity and scales is not None else None
+    if said is not None and said.value != raw:  # the figure as it is printed, where the AI gave it multiplied
+        raw = said.value
+        reading = SimpleNamespace(field_name=name, value=raw, unit=reading.unit, quote=reading.quote, line=reading.line)
     found = _place(reading, part_lines)
     if isinstance(found, NotLocated) and found.reason in LOCATE_MISSES:
         found = _place(reading, all_lines)  # cited on a line of another part (an overlap, a repeated header)
@@ -1087,16 +1091,17 @@ def _checked_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence
     confidence = min(MAX_CONFIDENCE, confidence_of(line)) if line is not None else UNLOCATED_CONFIDENCE
     value_type = str(target.get("value_type") or "")
     allowed = [str(a) for a in (target.get("normalization") or {}).get("allowed_values") or []]
-    if name in (spec.quantity_fields if spec is not None else ("activity_quantity",)):
-        unit = _allowed_unit(str(reading.unit), [str(u) for u in target.get("expected_units") or ()])
+    if quantity:
+        units = [str(u) for u in target.get("expected_units") or ()]
+        unit = _allowed_unit(str(reading.unit), units)
+        if unit is None and said is not None:
+            unit = _allowed_unit(said.unit, units)  # "'000 therms" is therms, and its mark is settled below
         if unit is None:
             return "unit_not_allowed"
         if line is not None:
             printed_units = units_on(line.text)
             if printed_units and _unit_key(unit) not in printed_units:
                 return "unit_not_as_printed"  # the line prints "12,450 kWh"; the AI said MWh
-        if scaled and not (line is not None and _SCALED.search(line.text)):
-            return "unit_scale_unclear"  # a "'000 kWh" column on the page: is this figure in thousands? A person reads it
         if line is not None:
             printed = printed_number(raw, line.text, decimal_comma)
             if isinstance(printed, str):
@@ -1107,15 +1112,26 @@ def _checked_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence
             if (usage := usage_column_line(line, number, unit, all_lines, decimal_comma)) is not None:
                 reference = copy.deepcopy(usage.source_reference)
         else:
+            usage = None
             parsed = parse_number(raw, decimal_comma)
             if parsed is None:
                 return "invalid_value"
             number = parsed
+        figure, flags = None, ()
+        if said is not None and scales is not None:
+            places = [x for x in (line, usage) if x is not None] or scales.cited(str(reading.line), raw, all_lines)
+            factor = scales.factor(replace(said, value=raw), _unit_key(unit), places)
+            if factor is None:
+                flags = (UNIT_AMBIGUOUS_FLAG,)
+            elif factor != 1:
+                figure = raw
+                raw, number = multiplied(number, factor)
         try:
             normalized, canonical, converted = canonical_quantity(canonical_type_id, number, unit, record, spec)
         except (fuel_units.UnitError, ValueError):
             return "unit_not_allowed"
-        return Value(name, raw, normalized, canonical, reference, confidence, located, unit, converted)
+        return Value(name, raw, normalized, canonical, reference, confidence, located, unit, converted, flags,
+                     figure, scales is not None and scales.speaks)
     if value_type == "date":
         day = parse_day(raw)
         if day is None:
@@ -1286,7 +1302,7 @@ def _unpack(entry: Mapping[str, Any]) -> _PartRead:
     def value(raw: Mapping[str, Any]) -> Value:
         return Value(str(raw["field"]), raw["raw"], raw["normalized"], raw["unit"], dict(raw["source_reference"]),
                      float(raw["confidence"]), bool(raw["located"]), raw["printed_unit"], bool(raw["converted"]),
-                     tuple(str(f) for f in raw.get("flags") or ()))
+                     tuple(str(f) for f in raw.get("flags") or ()), raw.get("figure"), bool(raw.get("scale_seen")))
 
     return _PartRead([(str(kind[0]), str(kind[1]), str(kind[2]))], [value(v) for v in document],
                      [[value(v) for v in values] for values in records],
@@ -1607,7 +1623,7 @@ class AiFirstExtraction:
         header = document_header(canonical_type_id, file_name, [], hints=False)
         confidence_of = _confidence_of(parser_output)
         decimal_comma = pn.convention_of(line.text for line in lines).decimal_comma
-        scaled = scaled_units(lines)
+        scales = PageScales(parser_output, thermal=canonical_type_id == THERMAL_TYPE)
         wrapped = WrappedLines(lines)
         deadline = dp.deadline_for(settings, started, self._ai.clock)
         # Saved progress (RD-1): the parts an earlier pass of this run read are replayed, not asked again. The digest
@@ -1712,7 +1728,7 @@ class AiFirstExtraction:
                     return None
                 numbered += 1
                 verdict = check_value(reading, target, part.lines, lines, confidence_of, decimal_comma, document_id,
-                                      canonical_type_id, numbered, scaled, spec, record, wrapped)
+                                      canonical_type_id, numbered, scales, spec, record, wrapped)
                 if isinstance(verdict, str):
                     dropped_here[verdict] += 1
                     return None
@@ -1996,7 +2012,11 @@ class AiFirstExtraction:
         item = {**base, "raw_value": value.raw, "normalized_value": value.normalized, "unit": value.unit,
                 "confidence": round(value.confidence, 4), "source_reference": copy.deepcopy(value.source_reference)}
         if rule_item is not None and _has_value(rule_item):
-            if _agrees(name, target, rule_item, value):
+            # Equal numbers of two scales are no agreement: one reader knows the scale, the other waits for a person
+            if value.scale_seen and (UNIT_AMBIGUOUS_FLAG in carried) != (UNIT_AMBIGUOUS_FLAG in value.flags) \
+                    and _agrees(name, target, rule_item, value):
+                counts.disagree += 1
+            elif _agrees(name, target, rule_item, value):
                 counts.agree += 1
                 if value.located:
                     item["confidence"] = round(max(value.confidence, float(rule_item.get("confidence") or 0)), 4)
@@ -2053,7 +2073,7 @@ def _printed_as_table_total(value: Value, printed: Sequence[str]) -> bool:
     """Every line that prints this figure has nothing else beside it, or a total's label."""
 
     decimal_comma = pn.document_convention(printed)
-    figure = pn.read_number(str(value.raw), decimal_comma)
+    figure = pn.read_number(value.as_printed, decimal_comma)
     found = [f"{line[:match.start()]} {line[match.end():]}" for line in printed for match in pn.TOKEN.finditer(line)
              if figure is not None and pn.read_number(match.group(0), decimal_comma) == figure]
     return bool(found) and all(not re.search(r"[^\W_]", rest) or is_sum_label(rest) for rest in found)
@@ -2065,7 +2085,7 @@ def _figure(ai: AiRecord | None, spec: TypeSpec) -> str:
     assert ai is not None
     value = ai.values["activity_quantity"]
     site = ai.get(spec.facility_field)
-    return f"{value.raw} ({value.normalized} {value.unit})" + (f", {site}" if site else "")
+    return f"{value.as_printed} ({value.normalized} {value.unit})" + (f", {site}" if site else "")
 
 
 def _words(text: str) -> list[str]:
@@ -2095,7 +2115,7 @@ def _printed_as_total(value: Value, own: Sequence[str], others: Sequence[str], p
     with its usage. Any other word, another site's name (``others``), a percent or another number: not proof."""
 
     decimal_comma = pn.document_convention(printed)
-    figure = pn.read_number(str(value.raw), decimal_comma)
+    figure = pn.read_number(value.as_printed, decimal_comma)
     if figure is None:
         return False
     stored, unit = Decimal(str(value.normalized)), _code(value.unit)
@@ -2111,7 +2131,7 @@ def _printed_as_total(value: Value, own: Sequence[str], others: Sequence[str], p
             number = pn.read_number(token, decimal_comma)
             # as the AI copied it (the same decimals: "30.00" is not the usage "30"), or in the stored unit where the
             # line names that unit
-            copied = number == figure and places(token) == places(str(value.raw))
+            copied = number == figure and places(token) == places(value.as_printed)
             if not (copied or (number == stored and unit and unit in _code(text))):
                 continue
             words, named = _words(f"{text[:match.start()]} {text[match.end():]}"), False

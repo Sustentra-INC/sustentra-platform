@@ -211,10 +211,17 @@ def test_unit_not_printed_on_the_quoted_line_is_dropped() -> None:
     assert north["normalized_value"] == 12.45 and af.AI_DID_NOT_READ in north["validation_flags"]  # the rules' value
 
 
-def test_a_thousands_unit_on_the_page_drops_a_plain_unit_reading() -> None:
+def test_a_thousands_unit_on_another_line_leaves_the_plain_readings_alone() -> None:
     rows = gas_statement() + [(1, "Prior year usage ('000 therms) | 21")]
+    plain, _ = run(GAS, gas_statement(), FakeAI(gas_reply(gas_statement())))
     outcome, _ = run(GAS, rows, FakeAI(gas_reply(rows)))
-    assert outcome.outcome.dropped.get("unit_scale_unclear") == 12
+    assert "unit_scale_unclear" not in outcome.outcome.dropped
+
+    def figures(read: af.AiFirstOutcome) -> list[Any]:
+        found = by(read.outcome.result["items"], "activity_quantity")
+        return [found[i]["normalized_value"] for i in range(1, 13)]
+
+    assert figures(outcome) == figures(plain)
 
 
 # --- S3: an agreeing value keeps the rules' highlight ----------------------------------------------------------------

@@ -407,6 +407,12 @@ def settle(own: Iterable[Mark], loose: Iterable[Mark], unit: str | None) -> int 
     return mark.factor
 
 
+def about_another_subject(text: str) -> bool:
+    """Whether a text is plainly of money or people, and names no unit, fuel or energy word."""
+
+    return _OTHER_SUBJECT.search(text) is not None and not _RELEVANT.search(text)
+
+
 def grid_marks(texts: Iterable[str]) -> list[Mark]:
     """The marks of a heading or unit cell of a workbook, where a plain "1,000" is a multiplier."""
 
@@ -430,7 +436,7 @@ def note_reaches(text: str, thermal: bool = False) -> list[Mark]:
     """The marks of a line of text that may speak of figures printed elsewhere."""
 
     marks = [m for m in marks_in(text, thermal) if not m.weak and not m.heading_only and not m.defines]
-    if marks and _OTHER_SUBJECT.search(text) and not _RELEVANT.search(text):
+    if marks and about_another_subject(text):
         return []  # plainly of money or people
     return marks
 
