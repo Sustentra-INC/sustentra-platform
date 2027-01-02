@@ -48,7 +48,7 @@ class Shown(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     basis: str  # GET .../review-basis, read before the page's figures
-    fields: dict[str, int] = Field(default_factory=dict)  # each typed field's version
+    fields: dict[str, int] = Field(default_factory=dict)  # each typed field's version; no other name
     overview: dict[str, str]
     findings: list[ShownFinding]
     accepted: list[str]  # the calculation lines shown as accepted
@@ -63,7 +63,7 @@ class SignoffRequest(BaseModel):
     action: str
     note: str | None = None
     role: str = "reviewer"  # "preparer": a summary document's Accept (PRO-62)
-    shown: Shown | None = None  # the Findings page only; without it nothing is compared
+    shown: Shown | None = None  # a sign of Findings and conclusions needs it (422 ``shown_required``); ignored elsewhere
 
 
 class Signer(BaseModel):

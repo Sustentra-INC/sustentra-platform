@@ -643,7 +643,8 @@ async def _stored_findings(db: AsyncSession, engagement_id: uuid.UUID) -> list[l
                   for p in payloads)
 
 
-async def _accepted_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[str]:
+async def _accepted_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                          the_run: _Run) -> list[str]:
     """The calculation lines whose recalculated figure the page shows: those of the run with an Accept that holds."""
 
     streams = await _events(db, engagement["id"])
@@ -652,7 +653,7 @@ async def _accepted_lines(db: AsyncSession, engagement: Mapping[str, Any], user:
     if not held:
         return []
     now = await compute_basis(db, engagement)
-    run, figures, inputs = await _lines_now(db, engagement, user, list(held.values()), always=True)
+    run, figures, inputs = await _lines_now(db, engagement, user, list(held.values()), the_run, always=True)
     in_run = None if run is None else {str(line["key"]) for line in run.get("calculation_lines") or []}
     return sorted(key for key, event in held.items()
                   if (in_run is None or key in in_run)
@@ -664,7 +665,7 @@ async def _shown_documents(db: AsyncSession, engagement_id: uuid.UUID) -> str:
 
 
 async def target_basis(db: AsyncSession, engagement: Mapping[str, Any], target_type: str, target_key: str,
-                       user: CurrentUser, basis: Mapping[str, str] | None = None) -> dict[str, str]:
+                       user: CurrentUser, the_run: _Run, basis: Mapping[str, str] | None = None) -> dict[str, str]:
     """``compute_basis``, and for Findings and conclusions what that page shows: its setup overview, accepted lines,
     findings and typed fields, and its documents without their notes."""
 
@@ -674,31 +675,27 @@ async def target_basis(db: AsyncSession, engagement: Mapping[str, Any], target_t
     fields = await findings_page.list_fields(db, engagement["id"])
     found["documents"] = await _shown_documents(db, engagement["id"])
     found["settings"] = evidence_cache.digest([found["settings"], shown_overview(engagement)])
-    found["lines"] = f"{found['lines']}:{evidence_cache.digest(await _accepted_lines(db, engagement, user))}"
+    found["lines"] = f"{found['lines']}:{evidence_cache.digest(await _accepted_lines(db, engagement, user, the_run))}"
     found["findings"] = evidence_cache.digest(await _stored_findings(db, engagement["id"]))
     found["conclusions"] = evidence_cache.digest([[f["field"], f["value"]] for f in fields if f["value"]])
     return found
 
 
-async def page_token(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> str:
+async def page_token(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                     the_run: _Run | None = None) -> str:
     """One fingerprint of what Findings and conclusions works its figures from, and of the figures themselves. The
     page reads it before its figures and sends it back with Accept and Review."""
 
-    from backend.app.api import recalculation  # lazy: the api package imports services
-
-    try:
-        async with db.begin_nested():
-            run = await recalculation.run_recalculation(db, dict(engagement), user)
-    except Exception:  # nothing is signed on a figure that cannot be checked
-        logger.exception("page figures not worked out (engagement %s)", engagement["id"])
-        raise SignoffError(503, "figure_unavailable") from None
+    run = await (the_run or _Run(db, engagement, user)).get()
+    if run is None:  # nothing is signed on a figure that cannot be checked
+        raise SignoffError(503, "figure_unavailable")
     basis = await compute_basis(db, engagement)
     basis["documents"] = await _shown_documents(db, engagement["id"])
     return evidence_cache.digest([basis, {key: run.get(key) for key in SHOWN_FIGURES}])
 
 
 async def _check_shown(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
-                       shown: Mapping[str, Any]) -> None:
+                       shown: Mapping[str, Any], the_run: _Run) -> None:
     """409 ``page_changed`` when what the signer's page showed is not what would be signed. ``fields`` names the typed
     fields whose version differs."""
 
@@ -710,8 +707,8 @@ async def _check_shown(db: AsyncSession, engagement: Mapping[str, Any], user: Cu
                       for f in shown["findings"])
     if (changed or overview != shown_overview(engagement) or not _same_materiality(materiality, engagement)
             or findings != await _stored_findings(db, engagement["id"])
-            or sorted(set(shown["accepted"])) != await _accepted_lines(db, engagement, user)
-            or shown["basis"] != await page_token(db, engagement, user)):
+            or sorted(set(shown["accepted"])) != await _accepted_lines(db, engagement, user, the_run)
+            or shown["basis"] != await page_token(db, engagement, user, the_run)):
         raise SignoffError(409, "page_changed", {"fields": changed})
 
 
@@ -831,21 +828,30 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
     return [_event(dict(r)) for r in rows]
 
 
-async def _run_or_none(db: AsyncSession, engagement: Mapping[str, Any],
-                       user: CurrentUser) -> dict[str, Any] | None:
-    """The recalculation for reading the signatures: a run that fails never takes the list of sign-offs with it, and
-    the signatures that rest on it then read changed."""
+class _Run:
+    """One request's recalculation: worked out when first asked for, then the same answer (read-only) for all it is
+    compared with. None where it failed: a failed run never takes the list of sign-offs with it, the signatures that
+    rest on it then read changed, and Findings and conclusions is not signed."""
 
-    try:
-        async with db.begin_nested():
-            return await _line_run(db, engagement, user)
-    except Exception:
-        logger.exception("signed lines not compared with their figures (engagement %s)", engagement["id"])
-        return None
+    def __init__(self, db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> None:
+        self._for = (db, engagement, user)
+        self._asked = False
+        self._answer: dict[str, Any] | None = None
+
+    async def get(self) -> dict[str, Any] | None:
+        if not self._asked:
+            self._asked = True
+            db, engagement, user = self._for
+            try:
+                async with db.begin_nested():
+                    self._answer = await _line_run(db, engagement, user)
+            except Exception:
+                logger.exception("signatures not compared with the figures (engagement %s)", engagement["id"])
+        return self._answer
 
 
 async def _lines_now(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, signed: list[dict[str, Any]],
-                     *, always: bool = False,
+                     the_run: _Run, *, always: bool = False,
                      ) -> tuple[dict[str, Any] | None, dict[str, str] | None, line_signoff_basis.LineInputs | None]:
     """What these calculation lines' signatures are compared with now (``_for_line``): the recalculation, each line's
     total and each line's own inputs, None for what could not be read. The recalculation runs where a signature rests on
@@ -855,7 +861,7 @@ async def _lines_now(db: AsyncSession, engagement: Mapping[str, Any], user: Curr
     own = any(basis.get("scope") == LINE_SCOPE for basis in bases)
     if not (always or own or any(FIGURE in basis for basis in bases)):
         return None, None, None
-    run = await _run_or_none(db, engagement, user)
+    run = await the_run.get()
     inputs: line_signoff_basis.LineInputs | None = None
     if own:
         try:
@@ -866,7 +872,9 @@ async def _lines_now(db: AsyncSession, engagement: Mapping[str, Any], user: Curr
     return run, None if run is None else line_figures(run), inputs
 
 
-async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[dict[str, Any]]:
+async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                         the_run: _Run | None = None) -> list[dict[str, Any]]:
+    the_run = the_run or _Run(db, engagement, user)
     streams = await _events(db, engagement["id"])
     # a document's Accept is not a sign-off
     signoffs = {(kind, key): events for (kind, key, role), events in streams.items() if role == DEFAULT_ROLE}
@@ -881,10 +889,10 @@ async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: 
     lines = (await evidence_lines(db, engagement, user)
              if any(kind == EVIDENCE_LINE and held[(kind, key)] for kind, key in signoffs) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
-    page_now = (await target_basis(db, engagement, "page", FINDINGS_PAGE, user, now_basis)
+    page_now = (await target_basis(db, engagement, "page", FINDINGS_PAGE, user, the_run, now_basis)
                 if ("page", FINDINGS_PAGE) in signoffs else now_basis)
     _, figures, inputs = await _lines_now(
-        db, engagement, user, [e for kind, key in signoffs if kind == "calc_line" for e in held[(kind, key)]])
+        db, engagement, user, [e for kind, key in signoffs if kind == "calc_line" for e in held[(kind, key)]], the_run)
 
     def basis_of(kind: str, key: str) -> Mapping[str, Any]:
         if kind == EVIDENCE_LINE:
@@ -929,7 +937,8 @@ async def review_trail(db: AsyncSession, engagement: Mapping[str, Any], user: Cu
     def add(into: dict[str, Any], page: str, signatures: list[Mapping[str, Any]]) -> None:
         into[page].extend(signatures)
 
-    for state in await current_states(db, engagement, user):
+    the_run = _Run(db, engagement, user)
+    for state in await current_states(db, engagement, user, the_run):
         kind, key, signatures = state["target_type"], state["target_key"], state["signatures"]
         if kind == "calc_line":  # a calculation line is accepted, not reviewed
             add(accepted, "verification", signatures)
@@ -950,7 +959,7 @@ async def review_trail(db: AsyncSession, engagement: Mapping[str, Any], user: Cu
             if _holding(event, documents.get(event["target_key"])):
                 add(accepted, "supporting_documents", [{**signature, "stale_parts": []}])
         elif (event["target_type"], event["target_key"]) == ("page", FINDINGS_PAGE):
-            now = await target_basis(db, engagement, "page", FINDINGS_PAGE, user)
+            now = await target_basis(db, engagement, "page", FINDINGS_PAGE, user, the_run)
             add(accepted, FINDINGS_PAGE, [{**signature, **_stale(event, now)}])
 
     return [{"page": page, "reviewed": _people(reviewed[page]),
@@ -1005,6 +1014,11 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
     page_accept = role == ACCEPT_ROLE and (kind, key) == ("page", FINDINGS_PAGE)
     if role != DEFAULT_ROLE and not (role == ACCEPT_ROLE and (kind == SUMMARY_DOCUMENT or page_accept)):
         raise SignoffError(422, "invalid_role")
+    signs_page = verb == "sign" and (kind, key) == ("page", FINDINGS_PAGE)
+    if signs_page and shown is None:
+        raise SignoffError(422, "shown_required")
+    if signs_page and shown is not None and not set(shown["fields"]) <= set(findings_page.FIELDS):
+        raise SignoffError(422, "invalid_shown")
 
     locked = await engagement_service.lock_engagement(db, str(engagement["id"]))
     if locked is None:  # pragma: no cover
@@ -1034,6 +1048,7 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
             raise SignoffError(404, "document_not_found")
     name, initials = signer_of(locked, user)
     page_seen: dict[str, str] | None = None
+    the_run = _Run(db, locked, user)  # of Findings and conclusions; a line's sign-off works out its own
 
     async def basis_now() -> dict[str, Any]:
         if page_seen is not None:
@@ -1062,14 +1077,14 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                 raise SignoffError(503, "figure_unavailable")
             return compared
         if kind != EVIDENCE_LINE:
-            return await target_basis(db, locked, kind, key, user)
+            return await target_basis(db, locked, kind, key, user, the_run)
         found = (await evidence_lines(db, locked, user)).get(key)
         return found["basis"] if found else {"values": evidence_cache.digest([])}
 
-    if shown is not None and verb == "sign" and (kind, key) == ("page", FINDINGS_PAGE):
+    if signs_page and shown is not None:
         # The basis is read first and then checked: a change that lands between the two is refused, never signed.
         page_seen = await basis_now()
-        await _check_shown(db, locked, user, shown)
+        await _check_shown(db, locked, user, shown, the_run)
 
     async def stream() -> list[dict[str, Any]]:
         found = await _events(db, locked["id"], target_type=kind, target_key=key)

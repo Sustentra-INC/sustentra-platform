@@ -64,8 +64,43 @@ def trail(engagement: str, token: str = "a_member") -> dict[str, dict[str, Any]]
     return {p["page"]: p for p in response.json()["items"]}
 
 
+def get(engagement: str, path: str = "", token: str = "a_member") -> Any:
+    response = call("GET", f"{BASE}/{engagement}{path}", token)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def seen(engagement: str, token: str = "a_member") -> dict[str, Any]:
+    """What the page shows, read over the API as the page reads it (the basis before everything else)."""
+
+    basis = get(engagement, "/review-basis", token)["basis"]
+    row = get(engagement, token=token)
+    settings = row["settings"] or {}
+    fields = {f["field"]: f["version"] for f in get(engagement, "/findings-fields", token)["items"]}
+    findings = [i["payload"] for i in get(engagement, "/workpaper-items?kind=finding", token)["items"]]
+    accepted = [s["target_key"] for s in get(engagement, "/signoffs", token)["items"]
+                if s["target_type"] == "calc_line" and any(not p["stale"] for p in s["signatures"])]
+    overview = {
+        "company_name": row["client_name"] or "", "engagement_name": row["name"],
+        "period_start": row["reporting_period_start"] or "", "period_end": row["reporting_period_end"] or "",
+        "regulation": settings.get("regulation", ""),
+        "methodology": settings.get("methodology", "GHG Protocol Corporate Standard"),
+        "assurance_standard": settings.get("assuranceStandard", "ISO 14064-3"),
+        "data_scope": settings.get("dataScope", "Scope 1 & 2"),
+        "assurance_level": settings.get("assuranceLevel", ""), "materiality": "5",
+    }
+    return {"basis": basis, "fields": fields, "overview": overview, "accepted": accepted,
+            "findings": [{"data_point_id": f["dataPointId"], "label": f["dataPointLabel"],
+                          "sentence": f["sentence"], "status": f["status"]} for f in findings]}
+
+
 def accept(engagement: str, action: str = "sign", token: str = "a_member") -> Any:
-    return post(engagement, "page", PAGE, action, token, role="preparer")
+    what = {"shown": seen(engagement)} if action == "sign" else {}
+    return post(engagement, "page", PAGE, action, token, role="preparer", **what)
+
+
+def review(engagement: str, token: str = "a_member") -> Any:
+    return post(engagement, "page", PAGE, "sign", token, shown=seen(engagement))
 
 
 def names(people: list[dict[str, Any]] | None) -> list[str]:
@@ -223,7 +258,7 @@ def test_accept_and_review_of_the_page(lines: list[str]) -> None:
     assert first.status_code == 201 and first.json()["role"] == "preparer", first.text
     assert states(engagement) == {}  # an Accept is not a sign-off
     assert accept(engagement, token="a_member_2").json()["detail"] == "already_signed"
-    assert post(engagement, "page", PAGE, token="a_member_2").status_code == 201
+    assert review(engagement, token="a_member_2").status_code == 201
     page = trail(engagement)[PAGE]
     assert names(page["accepted"]) == ["member@acme.test"] and names(page["reviewed"]) == ["Taylor Quinn"]
     assert page["accepted"][0]["mine"] is True and page["reviewed"][0]["mine"] is False
@@ -244,7 +279,7 @@ def test_accept_and_review_of_the_page(lines: list[str]) -> None:
 def test_a_registered_finding_makes_the_page_outdated_and_not_verification() -> None:
     engagement = create()["id"]
     post(engagement)
-    post(engagement, "page", PAGE)
+    review(engagement)
     set_item(engagement, "finding", "FND-1", {"id": "FND-1", "sentence": "x"})
     assert states(engagement)[("page", PAGE)]["stale_parts"] == ["findings"]
     assert states(engagement)[("page", "verification")]["stale"] is False

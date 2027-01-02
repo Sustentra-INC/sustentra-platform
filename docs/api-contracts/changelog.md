@@ -5,7 +5,7 @@
 **Migration 0067**: `workpaper_items` takes the kind `findings_field` (no new table). Its downgrade is refused while such rows exist. The page is behind `SHOW_NEW_FINDINGS`, off. See `findings-page.md`.
 
 - New: `GET` and `PUT /v1/engagements/{id}/findings-fields`, `GET /v1/engagements/{id}/review-trail`.
-- New: `GET /v1/engagements/{id}/review-basis`. A `sign` of the page may send `shown`; `409 page_changed` when the page showed something else. Calls without it are unchanged.
+- New: `GET /v1/engagements/{id}/review-basis`. A `sign` of the page sends `shown` (`422 shown_required` without it, `422 invalid_shown` for an unknown field name); `409 page_changed` when the page showed something else. Other targets are unchanged.
 - Sign-offs take the page `findings_and_conclusions`, which also has an Accept (`role: "preparer"`) and the stale parts `findings` and `conclusions`.
 - The Sign-offs sheet of the export and the activity log name the page.
 

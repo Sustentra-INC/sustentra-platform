@@ -24,42 +24,21 @@ from backend.tests.db.test_engagement_signoffs import (  # noqa: F401
     states,
 )
 from backend.tests.db.test_engagements import BASE, _admin, call, pytestmark  # noqa: F401
-from backend.tests.db.test_findings_page_db import PAGE, accept, no_rows_left, save, trail  # noqa: F401
+from backend.tests.db.test_findings_page_db import (  # noqa: F401
+    PAGE,
+    accept,
+    get,
+    no_rows_left,
+    review,
+    save,
+    seen,
+    trail,
+)
 from backend.tests.db.test_record_facility_lines_review_db import FACILITIES, bill
 from backend.tests.db.test_signoff_figure_db import shown  # noqa: F401
 
 FINDING = {"id": "F1", "dataPointId": "vr:s1-stationary", "dataPointLabel": "Stationary combustion",
            "sentence": "Gas is overstated.", "cause": "meter", "magnitude": "3", "status": "Open"}
-
-
-def get(engagement: str, path: str = "", token: str = "a_member") -> Any:
-    response = call("GET", f"{BASE}/{engagement}{path}", token)
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def seen(engagement: str, token: str = "a_member") -> dict[str, Any]:
-    """What the page shows, read over the API as the page reads it (the basis before everything else)."""
-
-    basis = get(engagement, "/review-basis", token)["basis"]
-    row = get(engagement, token=token)
-    settings = row["settings"] or {}
-    fields = {f["field"]: f["version"] for f in get(engagement, "/findings-fields", token)["items"]}
-    findings = [i["payload"] for i in get(engagement, "/workpaper-items?kind=finding", token)["items"]]
-    accepted = [s["target_key"] for s in get(engagement, "/signoffs", token)["items"]
-                if s["target_type"] == "calc_line" and any(not p["stale"] for p in s["signatures"])]
-    overview = {
-        "company_name": row["client_name"] or "", "engagement_name": row["name"],
-        "period_start": row["reporting_period_start"] or "", "period_end": row["reporting_period_end"] or "",
-        "regulation": settings.get("regulation", ""),
-        "methodology": settings.get("methodology", "GHG Protocol Corporate Standard"),
-        "assurance_standard": settings.get("assuranceStandard", "ISO 14064-3"),
-        "data_scope": settings.get("dataScope", "Scope 1 & 2"),
-        "assurance_level": settings.get("assuranceLevel", ""), "materiality": "5",
-    }
-    return {"basis": basis, "fields": fields, "overview": overview, "accepted": accepted,
-            "findings": [{"data_point_id": f["dataPointId"], "label": f["dataPointLabel"],
-                          "sentence": f["sentence"], "status": f["status"]} for f in findings]}
 
 
 def sign(engagement: str, role: str, what: dict[str, Any], token: str = "a_member") -> Any:
@@ -95,12 +74,72 @@ def test_what_another_person_saved_since_is_never_signed(role: str) -> None:
     assert actions(engagement) == ["signed"]
 
 
-def test_a_caller_that_sends_nothing_is_answered_as_before() -> None:
+@pytest.mark.parametrize("role", ["preparer", "reviewer"])
+def test_a_sign_off_of_this_page_must_say_what_was_on_screen(role: str) -> None:
     engagement = create()["id"]
     save(engagement)
-    assert accept(engagement).status_code == 201
-    assert post(engagement, "page", PAGE).status_code == 201
-    assert post(engagement, "page", "verification").status_code == 201
+    nothing = post(engagement, "page", PAGE, role=role)
+    assert (nothing.status_code, nothing.json()) == (422, {"detail": "shown_required"})
+    what = seen(engagement)
+    unknown = sign(engagement, role, {**what, "fields": {**what["fields"], "conclusion": 1}})
+    assert (unknown.status_code, unknown.json()) == (422, {"detail": "invalid_shown"})
+    assert actions(engagement) == []
+    assert sign(engagement, role, what).status_code == 201
+    assert post(engagement, "page", PAGE, "cancel", role=role).status_code == 201  # taking it back names nothing
+
+
+def test_the_other_targets_need_no_shown_and_ignore_one(lines: list[str], shown: dict) -> None:
+    engagement = create()["id"]
+    for target in (("page", "verification"), ("page", "methodology_review"), ("verification_block", "scope1"),
+                   ("calc_line", LINE)):
+        assert post(engagement, *target).status_code == 201
+        assert post(engagement, *target, "cancel").status_code == 201
+        other = {"basis": "", "fields": {"nothing": 1}, "overview": {}, "findings": [], "accepted": []}
+        assert post(engagement, *target, shown=other).status_code == 201
+
+
+def test_one_recalculation_answers_a_whole_request(lines: list[str], shown: dict,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement = create()["id"]
+    assert post(engagement, "calc_line", LINE).status_code == 201
+    run, asked = recalculation.run_recalculation, []
+
+    async def counted(*args: Any, **kwargs: Any) -> Any:
+        asked.append(1)
+        return await run(*args, **kwargs)
+
+    for role in ("preparer", "reviewer"):
+        what = seen(engagement)
+        with monkeypatch.context() as counting:
+            counting.setattr(recalculation, "run_recalculation", counted)
+            assert sign(engagement, role, what).status_code == 201
+            assert len(asked) == 1
+            asked.clear()
+    with monkeypatch.context() as counting:
+        counting.setattr(recalculation, "run_recalculation", counted)
+        page = trail(engagement)[PAGE]
+        assert [page["accepted"][0]["stale"], page["reviewed"][0]["stale"]] == [False, False]
+        assert len(asked) == 1
+        asked.clear()
+        shown[LINE] = 28.818  # the next request works it out again
+        assert trail(engagement)[PAGE]["accepted"][0]["stale_parts"] == ["lines"]
+        assert len(asked) == 1
+
+
+def test_an_accepted_line_stays_accepted_here_when_only_another_line_changes(lines: list[str], shown: dict) -> None:
+    """A line is signed on its own inputs (PR 724): this page counts it as accepted by the same rule as the list of
+    sign-offs it is drawn from, and a change of another line outdates the page for that change alone."""
+
+    engagement = create()["id"]
+    assert post(engagement, "calc_line", LINE).status_code == 201
+    set_item(engagement, "calc_line", "other-1", {"line_key": "s2:electricity:F1", "target": "x", "target_id": "y"})
+    what = seen(engagement)
+    assert what["accepted"] == [LINE]
+    assert sign(engagement, "preparer", what).status_code == 201
+    set_item(engagement, "calc_line", "own-1", {"line_key": LINE, "target": "x", "target_id": "y"})
+    what = seen(engagement)
+    assert what["accepted"] == []
+    assert sign(engagement, "reviewer", what).status_code == 201
 
 
 def test_setup_findings_and_values_changed_since_the_page_was_read_are_refused() -> None:
@@ -141,7 +180,7 @@ def signed_both() -> str:
     engagement = create()["id"]
     put_finding(engagement)
     assert accept(engagement).status_code == 201
-    assert post(engagement, "page", PAGE).status_code == 201
+    assert review(engagement).status_code == 201
     assert outdated(engagement) == [[], []]
     return str(engagement)
 
@@ -180,7 +219,7 @@ def test_an_accepted_line_outdates_accept_and_review_and_so_does_its_undo(lines:
     engagement = signed_both()
     assert post(engagement, "calc_line", LINE).status_code == 201
     assert outdated(engagement) == [["lines"], ["lines"]]
-    assert accept(engagement).status_code == 201 and post(engagement, "page", PAGE).status_code == 201
+    assert accept(engagement).status_code == 201 and review(engagement).status_code == 201
     assert outdated(engagement) == [[], []]
     assert post(engagement, "calc_line", LINE, "cancel").status_code == 201
     assert outdated(engagement) == [["lines"], ["lines"]]

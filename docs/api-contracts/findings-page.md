@@ -84,4 +84,5 @@ The page sends `shown` with both Accept and Review:
 
 A field left out of `fields` counts as version 0. When any of it is not what would be signed:
 `409 { "detail": "page_changed", "fields": ["conclusions"] }` (`fields`: the typed fields whose version differs) and
-nothing is written. A `sign` without `shown` compares nothing, as before.
+nothing is written. A `sign` of this page without `shown` is `422 shown_required`, and a name in `fields` that is not a
+typed field is `422 invalid_shown`. A `cancel` needs no `shown`, and the other targets ignore it.
