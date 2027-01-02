@@ -35,7 +35,7 @@ _REVIEW = {"accepted": "accepted", "edited": "corrected and accepted", "rejected
 _STATES: dict[str, dict[str, tuple[str, str, str]]] = {
     "documents": {
         "accepted": ("is accepted", "are accepted", "is not accepted in full"),
-        "not_accepted": ("has values waiting for review", "have values waiting for review", "has no values waiting for review"),
+        "not_accepted": ("has values that are not accepted yet", "have values that are not accepted yet", "has no values that are not accepted yet"),
         "in_totals": ("has a quantity that counts toward the totals", "have a quantity that counts toward the totals",
                       "has no quantity that counts toward the totals"),
         "not_in_totals": ("has no quantity that counts toward the totals", "have no quantity that counts toward the totals",
@@ -224,12 +224,17 @@ def _frozen(row: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
                  if isinstance(row.get(k), (str, int, float)))
 
 
+def _read(value: Any, unit: Any) -> str:
+    if unit and isinstance(value, (int, float)):
+        return amount(value, plain(unit))
+    return f"{plain(str(value).replace('_', ' '))}{f' {plain(unit)}' if unit else ''}"
+
+
 def _value(row: dict[str, Any]) -> str:
-    unit = f" {plain(row['unit'])}" if row.get("unit") else ""
-    out = f"{plain(str(row.get('value', 'empty')).replace('_', ' '))}{unit} ({_REVIEW.get(str(row['review_state']), 'not accepted yet')}"
+    out = f"{_read(row.get('value', 'empty'), row.get('unit'))} ({_REVIEW.get(str(row['review_state']), 'not accepted yet')}"
     out += f"; read as {plain(row['as_read'])}" if row.get("as_read") else ""
     if row.get("ai_check") == "disagree" and "ai_read" in row:
-        out += f"; a second reading by Sustentra's AI read {plain(row['ai_read'])}{' ' + plain(row['ai_read_unit']) if row.get('ai_read_unit') else ''}"
+        out += f"; a second reading by Sustentra's AI read {_read(row['ai_read'], row.get('ai_read_unit'))}"
     elif row.get("ai_check") == "agree":
         out += "; a second reading by Sustentra's AI read the same"
     return out + ")"
@@ -333,14 +338,15 @@ def _member(ref: str, of: Listed, records: Records) -> str:
 def _gap(gap: Gap, records: Records) -> str:
     """The months without a bill of one facility and fuel, and the months with one."""
 
+    as_worded = f"Quality check: {plain(gap.message)}"
     fuels = sorted(v for k, v in gap.tags if k == "fuel") or sorted(v for k, v in gap.tags if k == "category")
     if not gap.whole or len(fuels) != 1 or not gap.site:  # of one account or meter: as the quality check words it
-        return f"Quality check: {plain(gap.message)}"
+        return as_worded
     shown = {m for doc in records.documents.values() if not doc.summary for v in doc.values
              if ask_records.fits(v, doc, gap.site, fuels[0], frozenset()) for m in v.months}
     have = records.months - gap.months
     if gap.months & shown or not have <= shown:  # a document the check does not count, or counts otherwise
-        return f"Quality check: {plain(gap.message)}"
+        return as_worded
     return (f"No {fuels[0]} bill covers {stretch(gap.months, 'or')} at {plain(gap.site)}: {len(gap.months)} of the "
             f"{len(records.months)} months of the reporting period." + (f" Months with a bill: {stretch(have)}." if have else ""))
 
@@ -619,7 +625,7 @@ def _open(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
     elif records.gaps:
         lines.append(f"{len(records.gaps)} quality checks name months without a bill")
     if not lines:
-        return Said("No value is waiting for review, the quality checks name no missing months and Verification needs no input.", [ref])
+        return Said("No document has values that are not accepted yet, the quality checks name no missing months and Verification needs no input.", [ref])
     return Said(listed("Still open:", lines), [ref], also=[r for r in also if r in evidence.refs])
 
 

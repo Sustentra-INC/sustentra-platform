@@ -44,7 +44,7 @@ RECORDS = Records(
               "req:c": Asked(3, frozenset({"awaiting_review"}), "Meter", "Please explain.", 2, 1), "req:d": Asked(4, frozenset({"closed"}), "Log", "", 1),
               "req:e": Asked(None, frozenset({"withdrawn"}), "Old")},
     exclusions={"meth:exclusion:a": ("accepted", "Forklifts are left out."), "meth:exclusion:b": ("waiting", "Reno is left out.")},
-    gaps=(Gap("calc:check:1", "Kent", GAS, YEAR - ask_records.months_between("2025-01", "2025-02")), Gap("calc:check:2", "Reno", GAS, YEAR - {"2025-06"}),
+    gaps=(Gap("calc:check:1", "Kent", GAS, frozenset({"2025-02", "2025-11", "2025-12"}), "x"), Gap("calc:check:2", "Reno", GAS, YEAR, "x"),
           Gap("calc:check:3", "Kent", POWER, frozenset({"2025-04"}), "No bill covers Apr 2025 for account 77.", whole=False)),
     sites=("Kent", "Reno"), months=YEAR, setup={"client": "Northwind", "approach": "", "contacts": "Dana Ortiz (dana@client.test)"})
 
@@ -118,7 +118,7 @@ def test_one_value_of_a_document() -> None:
                                     "ai_read": 3042, "ai_read_unit": "MMBtu", "as_read": "3.042,25"}]
     assert told("doc:one", "value", "supplier", evidence) == "Supplier in one.pdf: Acme (x) (accepted)."
     assert told("doc:one", "value", "Activity quantity", evidence) == (
-        "Activity quantity in one.pdf: 3042.25 MMBtu (not accepted yet; read as 3.042,25; a second reading by Sustentra's AI read 3042 MMBtu).")
+        "Activity quantity in one.pdf: 3,042.25 MMBtu (not accepted yet; read as 3.042,25; a second reading by Sustentra's AI read 3,042 MMBtu).")
     assert told("doc:one", "value", "Cost", evidence) == "No cost was read from one.pdf."
     with pytest.raises(Unfit, match="Activity quantity, Supplier"):
         told("doc:one", "value", "Colour", evidence)
@@ -183,14 +183,16 @@ def test_a_long_list_gives_its_count_alone(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_months_without_a_bill() -> None:
-    kent = "No natural gas bill covers March to December 2025 at Kent: 10 of the 12 months of the reporting period. Months with a bill: January and February 2025."
+    kent = ("No natural gas bill covers February, November or December 2025 at Kent: 3 of the 12 months of the reporting period. "
+            "Months with a bill: January and March to October 2025.")
     one = held({"what": "missing_months", "facility": "Kent", "fuel": "natural gas"})
     assert told("calc:list:1", "list", evidence=one) == told("calc:list:1", "count", evidence=one) == told("calc:check:1") == kent
     assert told("calc:check:3") == "Quality check: No bill covers Apr 2025 for account 77."  # of one account: never said of the facility
     most = told("calc:list:1", "highest", evidence=held({"what": "missing_months", "fuel": "natural gas"}))
-    assert most.startswith("The most months without a bill:\n\n- No natural gas bill covers January to May or July to December 2025 at Reno: 11 of the 12")
+    assert most.startswith("The most months without a bill:\n\n- No natural gas bill covers January to December 2025 at Reno: 12 of the 12 months of the reporting period. [calc:check:2]")
     none = told("calc:list:1", "list", evidence=held({"what": "missing_months", "facility": "Reno", "fuel": "diesel"}))
-    assert none == "The quality checks name no missing months of diesel at Reno. There are no diesel documents for Reno."
+    assert none == "The quality checks name no missing months of diesel at Reno. There are no diesel documents for Reno. " \
+                   "Not counted here: 2 documents whose facility, fuel or month is not known."
 
 
 def test_what_a_list_adds_up_to_and_what_is_left_out_of_it() -> None:
@@ -312,7 +314,7 @@ def test_open_items_the_tolerance_and_what_needs_attention() -> None:
                       "req:attention:draft": [{"order": 2, "what": "request not sent yet"}]}
     assert told("calc:summary", "tolerance", evidence=evidence) == "The tolerance is ±5%."
     assert told("calc:summary", "open", evidence=evidence) == (
-        "Still open:\n\n- 2 of the 13 documents have values waiting for review: waits.pdf and half.pdf\n- Enter the factor. [calc:input:1]\n"
+        "Still open:\n\n- 2 of the 13 documents have values that are not accepted yet: waits.pdf and half.pdf\n- Enter the factor. [calc:input:1]\n"
         "- 2 more open items on Verification\n" + "\n".join(f"- {told(g.ref)} [{g.ref}]" for g in RECORDS.gaps))
     assert told("calc:input:1", evidence=evidence) == "Needs input: Enter the factor."
     assert told("calc:excluded:1", evidence=evidence) == "Left out of the totals: aside.pdf. Set aside by a reviewer."

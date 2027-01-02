@@ -91,7 +91,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
     lack = "January to April or September to December 2025"
     hi_b = "higher" if eb.quantity > ea.quantity else "lower"
     theirs = [s1, rc, "as stated by the company", "recalculated by Sustentra", "higher" if w.stated["scope1"] > float(R["t:scope1"]) else "lower"]
-    both_wait = [gw.file, pw.file, "2 of the 20 documents have values waiting for review"]
+    both_wait = [gw.file, pw.file, "2 of the 20 documents have values that are not accepted yet"]
 
     def more(x: Bill, y: Bill) -> list[str]:
         return [q(x), q(y), f"The first is {'higher' if x.quantity > y.quantity else 'lower'} by"]
@@ -119,7 +119,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Why aren't the forklifts in the numbers?", [fk], ["their fuel is bought by the landlord", "It is accepted"]),
         ("What's the story with Vetch Hill?", [vh], ["it was sold in January 2025", "waiting for Accept"]),
         ("Are both exclusions agreed?", [L("exc")], ["(accepted)", "(waiting for Accept)"]),
-        ("Are we good to issue the statement?", [wait], ["2 of the 20 documents have values waiting", gap_a]),
+        ("Are we good to issue the statement?", [wait], ["2 of the 20 documents have values that are not accepted yet", gap_a]),
         ("Is the evidence for Scope 1 strong enough?", [wait], [gw.file, gap_a]),
         ("What's our Scope 1 total at the moment?", [scope1, wait], [rc, "recalculated by Sustentra", gw.file]),
         ("And Scope 2?", [scope2], ["not recalculated yet", "eGRID subregion"]),
@@ -208,7 +208,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Who put these files in?", [L("client", "count")], ["None of the 20 documents is marked as uploaded by the client"]),
         ("Does every facility have gas?", [L("fac", "energy")], [f"{a}: electricity (4 documents), natural gas (8 documents)", f"{b}: diesel"]),
         (f"July and August power at {a}, please.", [([d(ea)[0], d(e8)[0]], "record")], [q(ea), q(e8)]),
-        ("Can we give an opinion yet?", [wait], ["2 of the 20 documents have values waiting"]),
+        ("Can we give an opinion yet?", [wait], ["2 of the 20 documents have values that are not accepted yet"]),
     ]
     later = [
         ("Give me a quick status of the gas evidence at the first site.", [L("gas_a"), L("gap_ag")], ["There are 8 natural gas documents", "(not accepted yet)", gap_a]),
