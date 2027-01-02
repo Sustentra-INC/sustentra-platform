@@ -65,7 +65,7 @@ def _both(value: float, flags: list[str]) -> list[tuple[float, list[str]]]:
     return [(value, flags), (value, flags)]
 
 
-# 1. Mcf, MMBtu and Dth are never multiplied
+# 1. Mcf is never multiplied, nor is a unit by words that only say what it is
 @pytest.mark.parametrize("suffix", FORMATS)
 @pytest.mark.parametrize(("heading", "unit", "flags"), [
     ("Usage (in thousands of cubic feet)", "Mcf", OK),
@@ -78,7 +78,6 @@ def _both(value: float, flags: list[str]) -> list[tuple[float, list[str]]]:
     ("Usage (MCF, thousand cubic feet)", None, OK),
     ("Usage (MMBtu, million Btu)", None, OK),
     ("Usage (Dth, million Btu)", None, OK),
-    ("Volume (000s)", "Dth", HELD),
     ("Usage (Mcf)", None, OK),
 ])
 def test_a_unit_with_its_own_thousand_is_never_multiplied(tmp_path: Path, suffix: str, heading: str,
@@ -86,6 +85,11 @@ def test_a_unit_with_its_own_thousand_is_never_multiplied(tmp_path: Path, suffix
     head = [heading, "Unit"] if unit else [heading]
     row = [1250, unit] if unit else [1250]
     assert _read(tmp_path, suffix, head, [row, row]) == _both(1250, flags)
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+def test_a_bare_thousand_over_dekatherms_is_thousands_of_them(tmp_path: Path, suffix: str) -> None:
+    assert _read(tmp_path, suffix, ["Volume (000s)", "Unit"], [[1250, "Dth"], [1250, "Dth"]]) == _both(1_250_000, OK)
 
 
 # 2. one column's thousands is never another's
