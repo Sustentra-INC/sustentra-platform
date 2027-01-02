@@ -151,6 +151,29 @@ describe("Requests page", () => {
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Move", "Request", "Sent to", "Status", "Dates", "Last activity", "Actions"]);
   });
 
+  it("every row of the list has the header's number of columns: one more would squeeze the Request column", async () => {
+    setup();
+    await loaded();
+    const columns = screen.getAllByRole("columnheader").length;
+    const rows = [...document.querySelectorAll<HTMLTableRowElement>(".s1-reqtree tbody tr")];
+    expect(rows.some((r) => r.classList.contains("s1-reqtree-heading"))).toBe(true);
+    for (const r of rows) expect([...r.cells].reduce((n, c) => n + c.colSpan, 0)).toBe(columns);
+  });
+
+  it("Escape in the category list closes the list and keeps the New request window; a second one closes the window", async () => {
+    setup();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "New request" }));
+    const dialog = await screen.findByRole("dialog", { name: "New request" });
+    fireEvent.click(within(dialog).getByText("Category").parentElement!.querySelector("button")!);
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(screen.getByPlaceholderText("Search…"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(screen.getByRole("dialog", { name: "New request" })).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New request" })).toBeNull());
+  });
+
   it("lists every request once, on the server's node, with its status and sub-line", async () => {
     setup();
     await loaded();

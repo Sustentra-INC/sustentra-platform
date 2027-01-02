@@ -755,7 +755,7 @@ function RequestsView({
       return [
         <tr key={n.key} className="s1-reqtree-heading">
           <td />
-          <td colSpan={7}>
+          <td colSpan={6}>
             <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
               {n.label}
             </span>

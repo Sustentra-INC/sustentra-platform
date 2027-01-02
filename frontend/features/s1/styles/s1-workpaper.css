@@ -3103,6 +3103,8 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-reqthread__composer { display: flex; flex-direction: column; gap: var(--sp-2-5); padding: var(--sp-3-5) var(--sp-4-5) var(--sp-4-5); border-top: var(--hairline-width) solid var(--line); }
 .s1-reqthread__pending { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1-5); }
 .s1-reqthread__hint { margin: 0; font-size: var(--text-sm); }
+/* On its own under the messages, it lines up with their text. */
+.s1-reqthread > .s1-reqthread__hint { padding: 0 var(--sp-4-5) var(--sp-3-5) calc(var(--sp-4-5) + var(--avatar-md) + var(--sp-3-5)); }
 .s1-reqthread__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2-5); }
 .s1-reqthread__bar-left, .s1-reqthread__bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2-5) var(--sp-3-5); }
 .s1-reqthread__closed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2-5); padding: var(--sp-3-5) var(--sp-4-5); border-top: var(--hairline-width) solid var(--line); font-size: var(--text-base); }
