@@ -850,9 +850,12 @@ async def resolve_request(
 async def reopen_request(
     ask_id: str,
     request: Request,
+    background: BackgroundTasks,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
     # Lock order is the same as "mark for follow-up": the row's lock first, then the request. A methodology request's
     # row is read unlocked here only to know which lock to take; the locked read below is the one that decides.
@@ -884,8 +887,9 @@ async def reopen_request(
         "ask_id": ask_id,
         "request_number": request_service.request_number(reopened),
     })
-    # Notifications in the app only, from the menu and the thread alike: reopening never emails anyone.
-    await notifications.notify_reopened(db, engagement, saved, user)
+    # From the menu and the thread alike: the client is told in the app only, the assignees in the app and by email.
+    emails = await notifications.notify_reopened(db, engagement, saved, user)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     return saved
 
 

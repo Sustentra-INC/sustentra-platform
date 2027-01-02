@@ -688,7 +688,7 @@ def test_reopening_a_resolved_request_tells_the_tagged_client_and_the_assignee_b
     assert portal_kinds(dana) == ["request_reopened"]
     assert kinds("colleague") == ["request_reopened"]
     assert "request_reopened" not in kinds("a_member")  # the person who reopened it
-    assert MAILS == []  # reopening emails nobody
+    assert emails_to(DANA["email"]) == [] and len(MAILS) == 1  # the assignee is emailed, the client is not
     assert req("GET", f"{BASE}/{engagement}/requests/activity?kind=request_reopened", "a_member").json()["total"] == 2
 
 

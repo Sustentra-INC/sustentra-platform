@@ -29,6 +29,7 @@ from backend.tests.db.test_client_portal import (  # noqa: F401 - the autouse fi
     seeded,
     uploads,
 )
+from backend.tests.db.test_request_notifications import COLLEAGUE, seed_people
 
 MESSAGE = {"subject": "FIRST SUBJECT", "body": "FIRST TEXT"}
 
@@ -127,15 +128,21 @@ def test_a_request_with_no_recorded_recipients_emails_its_tagged_contacts_as_bef
 
 
 @pytest.mark.parametrize("end", ["resolve", "withdraw"])
-def test_reopening_emails_nobody(end: str) -> None:
+def test_reopening_emails_the_assignee_and_not_the_client(end: str) -> None:
+    seed_people()
     engagement, dana, _, _, _ = two_clients()
+    assert req("POST", f"{BASE}/{engagement}/members", "a_member",
+               body={"user_id": str(COLLEAGUE)}).status_code == 201
+    assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",
+               body={"assignees": [str(COLLEAGUE)], "client_contacts": [dana]}).status_code == 200
     send(engagement, **MESSAGE, recipients=to(dana))
     post(engagement, f"/ASK-1/{end}", **({"reason": "no longer needed"} if end == "withdraw" else {}))
     MAILS.clear()
     post(engagement, "/ASK-1/reopen")
-    assert mailed() == []
-    kinds = rows("SELECT email_status FROM notifications WHERE kind = 'request_reopened'")
-    assert kinds and {r["email_status"] for r in kinds} == {"not_sent"}  # the notice in the app stays
+    (assignee,) = rows("SELECT email FROM users WHERE id = $1::uuid", str(COLLEAGUE))
+    assert mailed() == [assignee["email"]]
+    notices = rows("SELECT email_status FROM notifications WHERE kind = 'request_reopened'")
+    assert sorted(r["email_status"] == "not_sent" for r in notices) == [False, True]  # the client's is in the app only
 
 
 def test_send_again_keeps_the_first_message_and_the_reminder() -> None:

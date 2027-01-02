@@ -602,19 +602,22 @@ async def notify_team_reply(db: AsyncSession, engagement: Mapping[str, Any], ask
 async def notify_reopened(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
                           actor: CurrentUser) -> list[PendingEmail]:
     """A closed or withdrawn request was reopened: a notification in the app for the tagged contacts with portal access
-    (not for a request the client cannot see) and for the assignees, never the person who reopened it. Reopening
-    emails nobody: decided 1 January 2027."""
+    (not for a request the client cannot see), and a notification and email for the assignees, never the person who
+    reopened it. Reopening never emails the client: decided 1 January 2027."""
 
-    ask_id = str(ask["id"])
+    ask_id, pending = str(ask["id"]), []
     if was_open_to_clients(ask):
         clients = [p for p in await client_users(db, engagement, contacts_of(ask)) if p["id"] != actor.id]
         await _notify(db, engagement, clients, kind=REOPENED, ask_id=ask_id, title=f"Request reopened: {title_of(ask)}",
                       link=client_link(engagement["id"], ask_id), mail=None)
     team = [p for p in await _team_users(db, engagement, assignees_of(ask)) if p["id"] != actor.id]
-    await _notify(db, engagement, team, kind=REOPENED, ask_id=ask_id,
-                  title=f"{name_of(actor)} reopened a request: {title_of(ask)}",
-                  link=team_link(engagement["id"], ask_id), mail=None)
-    return []
+    if team:
+        who = name_of(actor)
+        pending += await _notify(
+            db, engagement, team, kind=REOPENED, ask_id=ask_id, title=f"{who} reopened a request: {title_of(ask)}",
+            link=team_link(engagement["id"], ask_id),
+            mail=Mail(headline=f"{who} reopened a request in Sustentra.", link_path=team_link(engagement["id"], ask_id)))
+    return pending
 
 
 async def notify_client_reply(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
