@@ -19,6 +19,7 @@ import { requestRowsOf, type CalculationLine, type EvidenceTree, type TreeDocRow
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import type { EvidenceItem } from "../types";
+import { decisionFromEdit } from "../utils/documentView";
 import { choose } from "./dropdown";
 
 const ENG = "eng-1";
@@ -208,25 +209,22 @@ const lineHead = (label: string) => screen.getByRole("button", { name: label }).
 const items = () => [item("jan"), item("feb"), item("old", { disposition: "withdrawn" })];
 
 describe("PRO-98: the tree only", () => {
-  it("has no view switch, and a document's menu holds every action the other view had", async () => {
+  it("has no view switch, and a document's menu holds the five actions", async () => {
     render(<Page items={items()} />);
     await expandAll();
     expect(screen.queryByRole("button", { name: /By calculation line|By document type/ })).toBeNull();
     openMenu("jan.pdf");
-    for (const label of ["Move to…", "Set type", "Set facility", "Add note", "Mark duplicate of…", "Mark supersedes…", "Answers request", "History", "Withdraw"]) {
-      expect(await screen.findByRole("menuitem", { name: label })).toBeInTheDocument();
-    }
+    await screen.findByRole("menu");
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["Add note", "Move to…", "Mark duplicate of…", "History", "Withdraw"]);
   });
 
-  it("shows a row's type, status and issues, and sets its type from the menu", async () => {
-    render(<Page items={[item("jan", { processingState: "blocked", haltReason: "Password protected" }), item("feb")]} />);
+  it("shows a row's type, status and issues, and sets a type still to be decided on the row", async () => {
+    render(<Page items={[item("jan", { processingState: "blocked", haltReason: "Password protected", typeConfirmed: false, typeReviewBand: "needs_review" }), item("feb")]} />);
     await expandAll();
     const jan = screen.getByRole("button", { name: "jan.pdf" }).closest(".s1-et-doc") as HTMLElement;
     expect(within(jan).getByText("Natural gas bill")).toBeInTheDocument();
     expect(within(jan).getByText("Blocked")).toBeInTheDocument();
     expect(within(jan).getByText("Password protected")).toBeInTheDocument();
-    openMenu("jan.pdf");
-    await pick("Set type");
     choose(within(jan).getByLabelText("Set document type"), "Electricity bill");
     expect(within(jan).getByText("Electricity bill")).toBeInTheDocument();
   });
@@ -243,14 +241,19 @@ describe("PRO-98: the tree only", () => {
     expect(screen.getByText("Checked the meter")).toBeInTheDocument();
   });
 
-  it("marks a duplicate from the row", async () => {
-    render(<Page items={items()} />);
+  it("marks a duplicate through the menu and saves the relationship on that document only", async () => {
+    const before = items();
+    render(<Page items={before} />);
     await expandAll();
     openMenu("jan.pdf");
     await pick("Mark duplicate of…");
     choose(screen.getByLabelText("Mark jan.pdf as a duplicate of"), "feb");
     fireEvent.click(screen.getByRole("button", { name: "Mark" }));
     expect(screen.getByText("Duplicate of feb.pdf")).toBeInTheDocument();
+    expect(changes).toHaveBeenCalledTimes(1);
+    const after = changes.mock.calls[0][0] as EvidenceItem[];
+    const saved = after.flatMap((next, at) => decisionFromEdit(before[at], next) ?? []);
+    expect(saved).toEqual([{ documentId: "jan", relationships: [{ kind: "duplicate", otherDocumentId: "feb" }] }]);
   });
 
   it("withdraws from a row after a yes, and reinstates from Excluded documents", async () => {

@@ -39,3 +39,10 @@ export const SHOW_FACILITY_ADDRESS_AND_NUMBERS: boolean = false;
  * 14 Dec). The data, its API calls and the Verification biogenic box stay; true brings the box back as it was.
  */
 export const SHOW_METHODOLOGY_BIOGENIC: boolean = false;
+
+/**
+ * SHOW_NEW_GLOSSARY: the Glossary page of the 29 Dec design sheet (colour key, status grid, word lists, search), reading
+ * its words and marks from constants/statusWords.ts. Off: today's Glossary page stays exactly as it is. true replaces it
+ * at the same address and menu place.
+ */
+export const SHOW_NEW_GLOSSARY: boolean = false;
