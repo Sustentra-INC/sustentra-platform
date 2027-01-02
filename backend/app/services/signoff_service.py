@@ -21,6 +21,8 @@ under the engagement lock in the same transaction. ``stale`` is "a part the targ
 reason names the parts. The methodology page depends on the methodology decisions only; the verification page,
 its blocks and the calculation lines depend on the value review decisions, calc-line decisions, methodology
 decisions (the GWP choice lives there), ``settings.recalculation`` and the document items (placements, set-aside).
+A calculation line also keeps the total it was signed on (open flag 356): a deploy can move a figure with no input
+changing, and the signature then reads changed as well. One signed before totals were kept is read by its parts only.
 An ``evidence_line`` depends on its own line's values only (which values its documents give it, and what was decided
 on each), and is signed only once the line has values and none are left to review.
 Comments and request items do not count. Blocks and lines are engagement-wide: which inputs feed one block or
@@ -33,6 +35,8 @@ role, never the note.
 from __future__ import annotations
 
 import json
+import logging
+import math
 import re
 import uuid
 from collections.abc import Mapping
@@ -49,6 +53,12 @@ from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.methodology_review import META_KEY
 from backend.app.services.request_service import actor_of
+
+logger = logging.getLogger(__name__)
+
+# a signed calculation line's total, kept in its basis (open flag 356), and the decimals its working shows it with
+FIGURE = "figure"
+FIGURE_DECIMALS = 2
 
 EVIDENCE_LINE = "evidence_line"
 SUMMARY_DOCUMENT = "summary_document"
@@ -261,6 +271,39 @@ async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> di
         db, engagement["id"], stored, None, await set_aside(db, dict(engagement))))
     return {key: [dict(m.equations), m.heat.value if m.heat else None, m.heat.unit if m.heat else None]
             for key, m in sorted(found.items())}
+
+
+async def line_figures(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
+    """Every calculation line's total as Results answers it, by line key ("" where it shows none). None where the run
+    as a whole shows no figures (no reporting period, no GWP set): that says nothing about any one line."""
+
+    from backend.app.api import recalculation  # lazy: the api package imports services
+
+    run = await recalculation.run_recalculation(db, dict(engagement), user)
+    if run.get("period_blocked") or run.get("gwp_blocked"):
+        return None
+    out: dict[str, str] = {}
+    for line in run.get("calculation_lines") or []:
+        total = (line.get("results") or {}).get("total_co2e_t")
+        out[str(line["key"])] = "" if total is None else repr(float(total))
+    return out
+
+
+def _with_figure(basis: Mapping[str, str], figures: Mapping[str, str] | None, key: str) -> dict[str, str]:
+    """``basis`` with the line's total; a line no longer in the run has none."""
+
+    return dict(basis) if figures is None else {**basis, FIGURE: figures.get(key, "")}
+
+
+def _figure_moved(signed: str, now: str) -> bool:
+    """The line no longer shows the total it was signed on. Never by rounding alone: two totals a float's error apart
+    are one, on whichever side of a rounding step they fall."""
+
+    if not signed or not now:
+        return signed != now
+    then, today = float(signed), float(now)
+    return (f"{then:.{FIGURE_DECIMALS}f}" != f"{today:.{FIGURE_DECIMALS}f}"
+            and not math.isclose(then, today, rel_tol=1e-9, abs_tol=1e-9))
 
 
 async def evidence_lines(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, dict[str, Any]]:
@@ -505,6 +548,9 @@ def _stale(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, 
         stored = event["basis"]
         changed = [p for p in parts_of(event["target_type"], event["target_key"])
                    if (p in stored or p == "rules") and stored.get(p, "") != now_basis.get(p)]
+        if FIGURE in stored and FIGURE in now_basis and "lines" not in changed \
+                and _figure_moved(stored[FIGURE], now_basis[FIGURE]):
+            changed.append("lines")  # the calculation line no longer shows what was signed
     return {"stale": bool(changed), "stale_reason": ", ".join(PART_NAMES[p] for p in changed) or None,
             "stale_parts": changed}
 
@@ -560,6 +606,17 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
     return [_event(dict(r)) for r in rows]
 
 
+async def _figures_or_none(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
+    """``line_figures`` for reading the signatures: a run that fails never takes the list of sign-offs with it."""
+
+    try:
+        async with db.begin_nested():
+            return await line_figures(db, engagement, user)
+    except Exception:
+        logger.exception("signed lines not compared with their figures (engagement %s)", engagement["id"])
+        return None
+
+
 async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> list[dict[str, Any]]:
     streams = await _events(db, engagement["id"])
     # a document's Accept is not a sign-off
@@ -575,11 +632,17 @@ async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: 
     lines = (await evidence_lines(db, engagement, user)
              if any(kind == EVIDENCE_LINE and held[(kind, key)] for kind, key in signoffs) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
+    figures: dict[str, str] | None = None
+    if any(kind == "calc_line" and any(FIGURE in (e.get("basis") or {}) for e in held[(kind, key)])
+           for kind, key in signoffs):
+        figures = await _figures_or_none(db, engagement, user)
     def basis_of(kind: str, key: str) -> Mapping[str, str]:
         if kind == EVIDENCE_LINE:
             return lines.get(key, {}).get("basis", gone)
         if kind == SUMMARY_DOCUMENT:
             return _document_basis(documents.get(key), accepts.get(key))
+        if kind == "calc_line":
+            return _with_figure(now_basis, figures, key)
         return now_basis
 
     # a summary document's state carries its file name, for the workbook's Sign-offs sheet
@@ -669,6 +732,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
                 return ({"reading": document["reading"], "edits": document["edits"]} if document
                         else {"reading": "", "edits": ""})
             return _document_basis(document, accept)
+        if kind == "calc_line":
+            return _with_figure(await compute_basis(db, locked), await line_figures(db, locked, user), key)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
         found = (await evidence_lines(db, locked, user)).get(key)
@@ -722,7 +787,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         basis = None
         if signing:
             basis = (line["basis"] if line is not None
-                     else await basis_now() if kind == SUMMARY_DOCUMENT else await compute_basis(db, locked))
+                     else await basis_now() if kind in (SUMMARY_DOCUMENT, "calc_line")
+                     else await compute_basis(db, locked))
         seq_no = (await db.execute(
             text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
                  "AND target_type = :tt AND target_key = :tk AND role = :role"),
