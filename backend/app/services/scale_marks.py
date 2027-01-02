@@ -442,9 +442,9 @@ def without(printed: str, marks: Sequence[Mark]) -> str:
     return " ".join(re.sub(r"[\s,;\-]+$", "", text).split())
 
 
-# Units that carry a multiplier of their own. A mark beside one of them counts only when it names it, and not when it may
-# just be saying the unit's own multiplier again ("Mcf (000s)", "MMBtu (millions)").
-KEEPS_ITS_OWN = {"ccf": 100, "Mcf": 1000, "MMcf": 10**6, "MMBtu": 10**6, "kBtu": 1000, "klb": 1000, "MWh": None, "Dth": None, "GJ": None}
+# Units that carry a multiplier of their own: a mark beside one that may just be saying it again ("Mcf (000s)", "MMBtu
+# (millions)") never multiplies. "Usage (000)" over CCF or MMBtu can only be thousands of them.
+SAID_BY_THE_UNIT = {"ccf": 100, "Mcf": 1000, "MMcf": 10**6, "MMBtu": 10**6, "kBtu": 1000, "klb": 1000}
 
 
 def settle(own: Iterable[Mark], loose: Iterable[Mark], unit: str | None) -> int | None:
@@ -460,8 +460,7 @@ def settle(own: Iterable[Mark], loose: Iterable[Mark], unit: str | None) -> int 
     if len(mine) != 1 or unit is None or any(m.factor != mine[0].factor or m.weak for m in others):
         return None  # a note that only says the same again ("All values in thousands" over "Usage (000 therms)") is no doubt
     mark = mine[0]
-    if mark.factor is None or mark.of not in (None, unit) or (
-            unit in KEEPS_ITS_OWN and (mark.of != unit or mark.factor == KEEPS_ITS_OWN[unit])):
+    if mark.factor is None or mark.of not in (None, unit) or mark.factor == SAID_BY_THE_UNIT.get(unit):
         return None
     return mark.factor
 
@@ -600,6 +599,21 @@ class Scales:
 
     def _column(self, line: _Line, cell: Any, cells: Sequence[Any]) -> int | None:
         return next((n for n, c in self.assign(_Cells(line.cells), cells).items() if _same_place(c, cell)), None)
+
+    def unit_beside(self, at: int, cell: Any, is_unit: Callable[[str], bool]) -> Any:
+        """The one cell of a figure's line that is a unit under a heading "Unit", where the figure's own heading is
+        scaled: a fleet reader takes "Unit" for the vehicle's number and leaves the figure without its unit."""
+
+        line = self.lines[at]
+        if line.head is None:
+            return None
+        head = self.lines[line.head]
+        column = self._column(line, cell, head.cells)
+        if column is None or not head.marks[column]:
+            return None
+        found = [c for c in line.cells if not _same_place(c, cell) and is_unit(c.text)]
+        over = self._column(line, found[0], head.cells) if len(found) == 1 else None
+        return found[0] if over is not None and re.fullmatch(r"units?|uom|units? of measure", _key(head.plain[over])) else None
 
     def of(self, at: int, cell: Any, others: Sequence[Any], heading: str | None, figure: str | None,
            unit: str | None) -> tuple[list[Mark], list[Mark]]:
@@ -775,6 +789,14 @@ def _same_place(a: Any, b: Any) -> bool:
     return a is b or _where(a) == _where(b)
 
 
+def _is_note(cells: Sequence[Any]) -> bool:
+    """"Note | Usage is in thousands": a note, whatever cells it is in, never a row of headings."""
+
+    filled = [c.text for c in cells if c.text.strip()]
+    return len(filled) == 2 and len(filled[1].split()) > 2 and re.fullmatch(
+        r"(?:foot)?notes?|n\.?b\.?|remarks?|comments?|important", _key(filled[0])) is not None
+
+
 def _is_label(plain: Sequence[str]) -> bool:
     """A row of headings: two or more texts, none of them a figure, a figure with its unit or a date."""
 
@@ -828,7 +850,8 @@ def _find_headings(scales: Scales) -> None:
         plain = [without(c.text, m) for c, m in zip(line.cells, line.marks, strict=True)]
         if head is not None and lines[head].row.sheet != line.row.sheet:
             head = None
-        line.label = _is_label(plain)
+        note = _is_note(line.cells)
+        line.label = not note and _is_label(plain)
         for n in [n for n, marks in enumerate(line.marks) if marks and _is_no_amount(scales, at, n, head)]:
             line.kept[n], line.marks[n], plain[n] = line.marks[n], [], line.cells[n].text
         sizes = [n for n, marks in enumerate(line.marks) if any(m.heading_only for m in marks)]
@@ -859,7 +882,7 @@ def _find_headings(scales: Scales) -> None:
             line.marks[n] = [replace(m, heading_only=False, factor=None if unclear else m.factor) if m.heading_only else m
                              for m in line.marks[n] if fits or not m.heading_only]
         line.plain = [without(c.text, m) for c, m in zip(line.cells, line.marks, strict=True)]
-        line.label = _is_label(line.plain)
+        line.label = not note and _is_label(line.plain)
         if line.label:
             head = at
         else:

@@ -1709,6 +1709,12 @@ def apply_scales(records: Sequence["UsageRecord"], unit_in: Callable[[str | None
         named = next((u for u in map(unit_in, [
             record.unit_raw, record.quantity_header, *(c.raw for c in located if c is not None),
             quantity.label_cell.text if quantity.label_cell else None]) if u is not None), None) or unit or None
+        if named is None and len(quantity.cells) == 1:
+            beside = scales.unit_beside(at, quantity.cells[0], lambda text: unit_in(text) is not None)
+            if beside is not None:
+                record.unit_raw, named = beside.text, unit_in(beside.text)
+                record.unit_located = Located(beside.text, [beside], quantity.row, CONF_TABLE)
+                located.append(record.unit_located)
         said: set[int | None] = set()
         noted: set[int | None] = set()
         figures: list[Cell | None] = [c for c in quantity.cells if re.search(r"\d", c.text)]

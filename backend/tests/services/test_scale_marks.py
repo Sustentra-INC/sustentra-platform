@@ -121,10 +121,10 @@ def test_a_note_that_says_the_heading_again_changes_nothing_and_another_one_wait
 @pytest.mark.parametrize(("reader", "unit"), [("stationary", "Mcf"), ("stationary", "MMBtu"), ("stationary", "CCF"), ("stationary", "Dth"),
                                               ("thermal", "MMBtu"), ("thermal", "klb")])
 @pytest.mark.parametrize("heading", ["{} (000s)", "{} ('000 [u])", "{} (1,000)"])
-def test_a_unit_with_a_scale_of_its_own_is_scaled_only_by_a_mark_that_names_it(tmp_path: Path, reader: str, unit: str, heading: str) -> None:
+def test_a_mark_over_a_unit_that_is_itself_a_thousand_waits(tmp_path: Path, reader: str, unit: str, heading: str) -> None:
     head = heading.format(READERS[reader][4]).replace("[u]", unit)
     got = _figures(_items(tmp_path, reader, _table(reader, [head, "Unit"], ["1,250", unit])))
-    clear = "[u]" in heading and unit not in ("Mcf", "klb")  # those are a thousand themselves: it may only say so again
+    clear = unit not in ("Mcf", "klb")  # those are a thousand themselves: it may only say so again
     assert got == [(1_250_000, False) if clear else (1250, True)]
 
 
@@ -366,3 +366,17 @@ def test_a_figure_the_ai_had_found_is_dropped_when_it_may_be_in_thousands() -> N
         fresh = {"found": {}, "not_found": ["activity.total", "share"], "ambiguous": {}}
         assert set(column.with_ai_answers(fresh, before, scaled=located.scaled_at)["found"]) == kept, heading
     assert column.READER == 8 and column.HEAT_READER == 7
+
+
+@pytest.mark.parametrize("note", ["Quantities are stated in thousand kWh", "Usage is in thousands"])
+def test_a_note_in_two_cells_is_a_note(tmp_path: Path, note: str) -> None:
+    rows = _table("electricity", ["Usage (kWh)"], ["1,250"])
+    assert _figures(_items(tmp_path, "electricity", [rows[0], ["Note", note], *rows[1:]])) == [(1_250, True)]
+
+
+def test_a_fleet_log_with_its_unit_under_unit_is_scaled_and_keeps_its_vehicles(tmp_path: Path) -> None:
+    rows = [["Quarry Lane fleet diesel fuel log 2025"], ["Vehicle", "Date", "Fuel type", "Quantity (000)", "Unit"],
+            ["TRK-1", "01/05/2025", "Diesel", "1,250", "gallons"], ["TRK-2", "01/06/2025", "Diesel", "310", "gallons"]]
+    items = _items(tmp_path, "mobile", rows)
+    assert _figures(items) == [(1_250_000, False), (310_000, False)]
+    assert [i["normalized_value"] for i in items if i["field_name"] == "vehicle_or_equipment_id"] == ["TRK-1", "TRK-2"]
