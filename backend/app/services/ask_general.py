@@ -3,7 +3,8 @@
 A general answer never comes from the call that reads the engagement. That call may only say that the question is
 general; the answer is written by a second call that is given the question and the fixed instructions below and nothing
 else, so it has no engagement data to repeat. The server still refuses to make that call for a question that refers to
-this engagement, and refuses an answer that states a quantity or a factor, holds a link or names a model or a company that makes one.
+this engagement, and refuses an answer that states a quantity or a factor, or any figure that is not on the fixed list
+below (``CHECKED``), holds a link or names a model or a company that makes one.
 """
 
 from __future__ import annotations
@@ -33,10 +34,13 @@ INSTRUCTIONS = "\n".join([
     "means, how two methods differ, or which category something belongs to.",
     "You have no information about any company, engagement, site or document, and the answer must not suggest that you "
     "do. Write 'a company', never 'the company' or 'your'.",
-    "Rules: plain text, a few short sentences, at most 900 characters. State a figure only when it is well established "
-    "in the standards, such as a global warming potential's time horizon or a number of categories. Never state an "
-    "emission factor or a quantity of fuel, energy or emissions. No links or web addresses. Never name a model or the "
-    "company that made you.",
+    "Rules: plain text, a few short sentences, at most 900 characters. State no number, in digits or in words, other "
+    "than these, and only in these senses: the three scopes; Scope 3's 15 categories, 8 upstream and 7 downstream, and "
+    "a category's own number beside its name; the two methods of Scope 2; the four kinds of Scope 1 source; the two "
+    "levels of assurance; the seven greenhouse gases; a global warming potential over 100 years, 1 for carbon dioxide "
+    "and about 28 for methane. Any other number makes the whole answer unusable, so leave it out: no year, threshold, "
+    "percentage, count, emission factor or quantity. No links or web addresses. Never name a model or the company that "
+    "made you.",
     "If the question is not about greenhouse-gas accounting or verification, or asks about a particular company's own "
     "records, set answerable to false and leave answer empty.",
     "Where this Glossary of the app has the term, use its meaning:",
@@ -90,13 +94,71 @@ _ASKS_ABOUT_US = re.compile(
     r"|\b(?:19|20)\d\d\b|\b(?:last|next)\s+(?:year|month|quarter)\b"
     r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b", re.IGNORECASE)
 _NAMES_WITH_DIGITS = re.compile(
-    r"\bscopes?\s*[123](?:\s*(?:/|,|and|or|&)\s*[123](?![\d.,]))*|\bAR[4-6]\b|\bGWP[-\s]?(?:100\b|20\b)?"
-    r"|\bISO\s*14064(?:-[123])?\b|\b(?:CO2e?|CH4|N2O|H2O|SF6|NF3)\b", re.IGNORECASE)
+    r"\bscopes?\s*[123](?:\s*(?:/|,\s*(?:and|or)\b|,|and\b|or\b|&)\s*[123](?![\d.,]*\d))*|\bAR[4-6]\b"
+    r"|\bGWP[-\s]?(?:100\b|20\b)?|\bISO\s*14064(?:-[123])?\b|\bISO\s*1406[57]\b|\bISAE\s*3(?:000|410)\b|\bSB\s*(?:253|219)\b"
+    r"|\b(?:CO2e?|CH4|N2O|H2O|SF6|NF3)\b|\b(?:HFC|HCFC|CFC|R)-?\d+[a-z]*\b", re.IGNORECASE)
 # what no general answer states: a decimal (a factor), or a share or multiple put in words
-_A_FINDING = re.compile(r"\d\.\d|\b(?:half|halves|quarter|twice|double|triple)\b|‰", re.IGNORECASE)
+_A_FINDING = re.compile(
+    r"\d\.\d|\b(?:half|halves|quarter|twice|double|triple)\b|‰|\bthirds?\s+of\b|\b(?:two|three|four|five|ten|hundred|thousand)-?fold\b",
+    re.IGNORECASE)
+_TEENS = ("two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
+          "nineteen")
+_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+# "one" counts something only before a word for a thing that is counted ("one of the", "one company" say no figure)
 _NUMBER_OR_WORD = re.compile(
-    r"\d[\d,]*(?:\.\d+)?|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|"
-    r"fifty|hundred|thousand|million|billion)\b", re.IGNORECASE)
+    rf"\d[\d,]*(?:\.\d+)?|\b(?:(?:{_TENS})(?:[-\s](?:one|two|three|four|five|six|seven|eight|nine))?|{_TEENS}|hundreds?|"
+    r"thousands?|millions?|billions?|dozens?|(?<!net )(?<!net-)zero)\b"
+    r"|\b(?:one|single)\b(?=\s+(?:\w+\s+)?(?:categor|scope|method|level|gas\b|gases|approach|type|kind)\w*)", re.IGNORECASE)
+
+# --- the figures a general answer may state --------------------------------------------------------------------------
+# Each: the words, with every number they hold as a group; what the same sentence must also say; what it must not. A
+# figure anywhere else, or beside anything else, is refused. Add one only with its source.
+
+_CATEGORIES = (  # GHG Protocol, Corporate Value Chain (Scope 3) Standard, 2011, table 5.4: number and name
+    r"purchased\s+goods(?:\s+(?:and|&)\s+services)?", r"capital\s+goods", r"fuel[-\s]+and\s+energy[-\s]+related(?:\s+activities)?",
+    r"upstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?", r"waste(?:\s+generated)?(?:\s+in\s+operations)?",
+    r"business\s+travel", r"employee\s+commuting", r"upstream\s+leased\s+assets",
+    r"downstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?", r"processing\s+of\s+sold\s+products",
+    r"use\s+of\s+sold\s+products", r"end[-\s]of[-\s]life(?:\s+treatment)?(?:\s+of\s+sold\s+products)?",
+    r"downstream\s+leased\s+assets", r"franchises", r"investments")
+_IS = r"\s*(?:,|:|\(|-|–|—)?\s*(?:(?:is|are|covers?|falls?\s+(?:in|under)|belongs?\s+(?:in|to)|counts?\s+(?:as|in|under)|in|under)\s+)?(?:(?:the\s+)?scope\s*3,?\s+)?"
+_OTHER_SCOPE = r"\bscopes?\s*[12]\b"
+_OTHER_GAS = r"\b(?:nitrous|N2O|SF6|NF3|HFCs?|PFCs?|hexafluoride|trifluoride|refrigerants?)\b"
+_NOT_SO = r"\b(?:not|never|no|nor|neither|than|except|unlike|instead|wrong)\b|n['’]t\b|\b(?:over|under)\s+(?:\d|two|three|four|seven|eight|fifteen)"
+_FIGURES = tuple((re.compile(words, re.IGNORECASE), re.compile(needs, re.IGNORECASE), re.compile(bars, re.IGNORECASE))
+                 for words, needs, bars in (
+    # Corporate Accounting and Reporting Standard, revised edition, 2004, chapter 4: three scopes
+    (r"\b(three|3)\s+scopes\b", r"", _NOT_SO),
+    # the same, chapter 4 and appendix D: stationary combustion, mobile combustion, process and fugitive emissions
+    (r"\b(four|4)\s+(?:main\s+|broad\s+)?(?:types?|kinds?|groups?|categories|sources?)\b", r"scope\s*1\b(?=.*fugitive)", rf"{_NOT_SO}|\bscopes?\s*[23]\b"),
+    # Scope 3 Standard, 2011, chapter 5: 15 categories, 1 to 8 upstream and 9 to 15 downstream
+    (r"\b(15|fifteen)\s+(?:\w+\s+){0,2}categories\b", r"scope\s*3\b", f"{_NOT_SO}|{_OTHER_SCOPE}"),
+    (r"\b(8|eight)\s+(?:(?:are|of\s+them|categories)\s+){0,2}upstream\b", r"scope\s*3\b|categories", f"{_NOT_SO}|{_OTHER_SCOPE}"),
+    (r"\b(7|seven)\s+(?:(?:are|of\s+them|categories)\s+){0,2}downstream\b", r"scope\s*3\b|categories", f"{_NOT_SO}|{_OTHER_SCOPE}"),
+    (r"\bcategories\s+(1)\s*(?:to|through|-|–)\s*(8)\s+(?:are\s+|cover\s+)?upstream\b", r"", f"{_NOT_SO}|{_OTHER_SCOPE}"),
+    (r"\b(9)\s*(?:to|through|-|–)\s*(15)\s+(?:are\s+|cover\s+)?downstream\b", r"categories", f"{_NOT_SO}|{_OTHER_SCOPE}"),
+    *((rf"\bcategory\s+({n})(?!\d){_IS}{name}\b|\b{name}{_IS}category\s+({n})(?!\d)", r"", f"{_NOT_SO}|{_OTHER_SCOPE}")
+      for n, name in enumerate(_CATEGORIES, 1)),
+    # Scope 2 Guidance, 2015, chapter 4: the location-based and the market-based method, both reported
+    (r"\b(two|2)\s+(?:\w+\s+)?(?:methods|ways|approaches|figures|totals|results)\b", r"scope\s*2\b|location-based|market-based",
+     rf"{_NOT_SO}|\bscopes?\s*[13]\b"),
+    # ISO 14064-3:2019 and ISAE 3410: limited and reasonable assurance
+    (r"\b(two|2)\s+(?:\w+\s+)?levels\b", r"\bassurance\b", _NOT_SO),
+    # Kyoto Protocol as amended at Doha, 2012, and the GHG Protocol's 2013 amendment: CO2, CH4, N2O, HFCs, PFCs, SF6, NF3
+    (r"\b(seven|7)\s+(?:\w+\s+){0,2}gases\b", r"", _NOT_SO),
+    # IPCC Fifth Assessment Report, 2013, working group I, table 8.A.1: 100-year values. Methane 28, nitrous oxide 265;
+    # Sixth, 2021, table 7.15: nitrous oxide 273
+    (r"\b(100|(?:one\s+|a\s+)?hundred)[-\s]years?\b", r"\bGWP|\bwarming\b|\btime\s+horizon\b", r"\b(?:not|never)\b|n['’]t\b"),
+    (r"\b(?:GWP(?:-?100)?|potential)\s+(?:of|is)\s+(1)(?![\d.,]*\d)", r"\bcarbon\s+dioxide\b|\bCO2\b", rf"{_NOT_SO}|{_OTHER_GAS}|\bmethane\b|\bCH4\b"),
+    (r"\b(28|twenty[-\s]eight)(?!\s*%)\b", r"\b(?:methane|CH4)\b", rf"{_OTHER_GAS}|\b20[-\s]year|\bGWP-?20\b|\bAR[46]\b|\bnot\b|\bsmaller\b|\blower\b|\bless\b"),
+    (r"\b(265)(?!\s*%)\b", r"\b(?:nitrous\s+oxide|N2O)\b(?=.*\bAR5\b)|\bAR5\b(?=.*\b(?:nitrous\s+oxide|N2O)\b)", r"\bmethane\b|\bCH4\b|\bAR[46]\b|\bnot\b|\bless\b|\blower\b"),
+    (r"\b(273)(?!\s*%)\b", r"\b(?:nitrous\s+oxide|N2O)\b(?=.*\bAR6\b)|\bAR6\b(?=.*\b(?:nitrous\s+oxide|N2O)\b)", r"\bmethane\b|\bCH4\b|\bAR[45]\b|\bnot\b|\bless\b|\blower\b"),
+    # Corporate Standard, chapter 10: 5% as "a rule of thumb", not a rule
+    (r"\b(5|five)\s*(?:%|percent\b|per\s+cent\b)", r"\bmaterial\w*", r"\b(?:must|requires?|required|always|not|never)\b"),
+))
+_RULE_OF_THUMB = re.compile(r"\b(?:often|common\w*|usual\w*|typical\w*|rule\s+of\s+thumb)\b", re.IGNORECASE)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+_NUMBERED = re.compile(r"^\s*(\d{1,2})[.)]\s+", re.MULTILINE)
 LINK = re.compile(r"://|\bwww\.|\S+@\S+\.\S+|\S\[\.\]\S|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
 MODEL_TALK = re.compile(
     r"\b(?:claude|anthropic|open ?ai|chat ?gpt|gpt(?:-?\d\w*)?|gemini|llama|mistral|language model|llm)\b",
@@ -154,26 +216,47 @@ def _named(text: str, names: Collection[str]) -> str | None:
     return None
 
 
-def question_refusal(question: str, names: Collection[str]) -> str | None:
-    """Why this question may not go to the separate call; None when it may."""
+def question_refusal(question: str, names: Collection[str]) -> tuple[str, str] | None:
+    """Why this question may not go to the separate call, as (the rule's short name, why); None when it may."""
 
     asked = unicodedata.normalize("NFKC", question)
     if not _TOPIC.search(asked):
-        return "The question is not about greenhouse-gas accounting in general."
+        return "general_other_subject", "The question is not about greenhouse-gas accounting in general."
     if _ASKS_ABOUT_US.search(asked) or _named(asked, names):
-        return "The question is about this engagement."
+        return "general_about_engagement", "The question is about this engagement."
     return None
 
 
-def answer_refusal(answer: str) -> str | None:
-    """Why this answer of the separate call may not be shown; None when it may."""
+def _unlisted_figure(said: str) -> bool:
+    """Whether the answer states a figure that is not on the list, or not in the sense listed."""
+
+    numbered = [int(m[1]) for m in _NUMBERED.finditer(said)]
+    if numbered and numbered == list(range(1, len(numbered) + 1)):  # a list's own numbering
+        said = _NUMBERED.sub("", said)
+    for sentence in _SENTENCE.split(said):
+        bare = _NAMES_WITH_DIGITS.sub(lambda m: " " * len(m.group(0)), sentence)
+        listed = [found.span(group)
+                  for words, needs, bars in _FIGURES if needs.search(sentence) and not bars.search(sentence)
+                  for found in words.finditer(sentence) for group in range(1, (words.groups or 0) + 1) if found[group]]
+        for m in _NUMBER_OR_WORD.finditer(bare):
+            if not any(a <= m.start() and m.end() <= b for a, b in listed):
+                return True
+            if re.match(r"\s*(?:%|per\s?cent\b)", bare[m.end():]) and not _RULE_OF_THUMB.search(sentence):
+                return True
+    return False
+
+
+def answer_refusal(answer: str) -> tuple[str, str] | None:
+    """Why this answer of the separate call may not be shown, as (the rule's short name, why); None when it may."""
 
     said = unicodedata.normalize("NFKC", answer)
     if LINK.search(said):
-        return "it holds a link"
+        return "general_link", "it holds a link"
     if MODEL_TALK.search(said) or _WHO_MADE.search(said):
-        return "it says who or what is behind the assistant"
+        return "general_names_a_model", "it says who or what is behind the assistant"
     bare = _NAMES_WITH_DIGITS.sub(" ", said)
     if _A_FINDING.search(bare) or any(ask_claims.unit_after(bare, m.end()) not in ("", "%") for m in _NUMBER_OR_WORD.finditer(bare)):
-        return "it states a quantity or a factor"
+        return "general_quantity", "it states a quantity or a factor"
+    if _unlisted_figure(said):
+        return "general_unlisted_figure", "it states a figure that is not on the checked list"
     return None

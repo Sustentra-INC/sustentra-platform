@@ -28,6 +28,7 @@ import math
 import re
 import secrets
 import unicodedata
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -36,6 +37,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 from backend.app.services import ask_claims, ask_facts, ask_general
+from backend.app.services.ask_facts import Problem
 from backend.app.services.ask_general import INSTRUCTIONS as GENERAL_INSTRUCTIONS
 
 FEATURE = "ask_sustentra"
@@ -690,7 +692,7 @@ _DENIES = re.compile(
     r"|\b(?:data|engagement) (?:does not|doesn't) (?:mention|include|list|have|say)\b", re.IGNORECASE)
 
 
-def _denial_problems(step: Step, answer: str, evidence: Evidence, question: str) -> list[str]:
+def _denial_problems(step: Step, answer: str, evidence: Evidence, question: str) -> list[Problem]:
     """"Not in the data" about something the Methodology exclusions name. Never goes out, however often it comes back."""
 
     if step.answerable and not _DENIES.search(answer):
@@ -699,45 +701,58 @@ def _denial_problems(step: Step, answer: str, evidence: Evidence, question: str)
     for ref, value in evidence.excluded.items():
         names = ask_general.excluded_names(question, value)
         if names and ref not in cited:
-            return [f"The Methodology exclusions name {names[0]}. Set answerable to true and answer from them, "
-                    f"citing [{ref}]."]
+            return [Problem("denies_an_exclusion", f"The Methodology exclusions name {names[0]}. Set answerable to true "
+                            f"and answer from them, citing [{ref}].")]
     return []
 
 
-def _wording_problems(answer: str) -> list[str]:
+def _wording_problems(answer: str) -> list[Problem]:
     """Words a reviewer cannot use: sent back once, never twice."""
 
     found = _JARGON.search(MARKER.sub(" ", answer))
-    return [f"Use plain words a reviewer knows, not '{found.group(0)}'."] if found else []
+    return [Problem("machine_words", f"Use plain words a reviewer knows, not '{found.group(0)}'.")] if found else []
 
 
 async def _general_refusal(question: str, evidence: Evidence,
-                           own_names: Callable[[], Awaitable[set[str]]] | None) -> str | None:
+                           own_names: Callable[[], Awaitable[set[str]]] | None) -> tuple[str, str] | None:
     """Why the question may not be answered as general; None when the separate call may be made."""
 
     try:
         names = set(await own_names()) if own_names else set()
     except Exception:  # noqa: BLE001 - names that cannot be read: the question is not treated as general
-        return "A general question cannot be checked now."
+        return "general_names_unread", "A general question cannot be checked now."
     for value in evidence.excluded.values():
         names |= ask_general.proper_words(value)
     return ask_general.question_refusal(question, names)
 
 
-async def _general_answer(question: str, isolated: Isolated | None) -> str | None:
-    """The separate call's answer to the question alone, or None when there is none to show."""
+async def _general_answer(question: str, isolated: Isolated | None) -> tuple[str | None, str]:
+    """(the separate call's answer to the question alone, or None when there is none to show; the rule it broke)."""
 
     if isolated is None:
-        return None
+        return None, "general_no_call"
     try:
         reply = await isolated(GENERAL_INSTRUCTIONS, question)
     except (ModelFailed, BadReply, TimeoutError):
-        return None
+        return None, "general_call_failed"
     answer = clean_answer(reply.answer)
-    if (not reply.answerable or not answer or len(answer) > MAX_GENERAL or MARKER.findall(answer)
-            or hides_digits(reply.answer) or ask_general.answer_refusal(answer)):
-        return None
-    return answer
+    if not reply.answerable or not answer:
+        return None, "general_declined"
+    if len(answer) > MAX_GENERAL:
+        return None, "general_too_long"
+    if MARKER.findall(answer) or hides_digits(reply.answer):
+        return None, "general_ref_or_hidden_digits"
+    refused = ask_general.answer_refusal(answer)
+    return (None, refused[0]) if refused else (answer, "")
+
+
+def _note(trail: list[dict[str, int]], problems: Sequence[Problem]) -> None:
+    """Keep why an answer was refused: each rule's fixed name and how often it was broken, in order of first use. Never
+    the problem's text, which can hold words, names and figures of the answer."""
+
+    counts = dict(Counter(p.rule for p in problems))
+    trail.append(counts)
+    logger.warning("ask_sustentra: answer refused (%s)", ", ".join(f"{rule}={n}" for rule, n in counts.items()))
 
 
 def _not_complete(answer: str, cited: Sequence[str], evidence: Evidence) -> str:
@@ -754,53 +769,53 @@ _ATTENTION = re.compile(r"\b(?:attention|urgent|to[\s-]do)\b", re.IGNORECASE)
 
 
 def check_answer(step: Step, evidence: Evidence, records: ask_facts.Records | None, *,
-                 looked_up: bool, reading: ask_facts.Reading | None = None) -> tuple[list[str], list[str]]:
+                 looked_up: bool, reading: ask_facts.Reading | None = None) -> tuple[list[str], list[Problem]]:
     """(the refs the answer cites that are valid, the problems). No problems: the answer may go out. A drafted request
     that may not is taken out of ``step``, with what the answer says of it."""
 
     reading = reading if reading is not None else ask_facts.Reading()
-    problems: list[str] = []
+    problems: list[Problem] = []
     answer = clean_answer(step.answer)
     if not answer:
-        return [], ["The answer is empty."]
+        return [], [Problem("empty", "The answer is empty.")]
     cited = list(dict.fromkeys([*MARKER.findall(answer), *step.cited]))
     unknown = [r for r in cited if r not in evidence.refs]
     if unknown and step.answerable:
-        problems.append("These refs were not returned by any lookup of this question: "
-                        + ", ".join(unknown[:8]) + ". Cite only refs the lookups gave you.")
+        problems.append(Problem("unknown_ref", "These refs were not returned by any lookup of this question: "
+                        + ", ".join(unknown[:8]) + ". Cite only refs the lookups gave you."))
     valid = [r for r in cited if r in evidence.refs]
     if step.answerable and ask_general.MODEL_TALK.search(answer):
-        problems.append("Say Sustentra's AI, never the name of a model or a company that made it.")
+        problems.append(Problem("names_a_model", "Say Sustentra's AI, never the name of a model or a company that made it."))
     if step.answerable:
         if not looked_up:
-            problems.append("You answered without looking anything up. Use the lookups first.")
+            problems.append(Problem("nothing_looked_up", "You answered without looking anything up. Use the lookups first."))
         elif not valid:
-            problems.append("The answer cites no source. Cite each claim with a ref from a lookup, or set answerable "
-                            "to false if the lookups do not answer the question.")
+            problems.append(Problem("no_source", "The answer cites no source. Cite each claim with a ref from a lookup, or set answerable "
+                            "to false if the lookups do not answer the question."))
     if step.answerable and not step.draft_request and records is not None:
         without = ask_facts.without_draft_talk(step.answer, records)  # no request is shown: none is announced
         if re.search(r"\w", MARKER.sub(" ", without)):
             step.answer, answer = without, clean_answer(without)
     said = answer if step.answerable else ""  # a no-data reply's own words are not shown
     if "dashboard" in said.casefold() and (_ATTENTION.search(said) or any(":attention:" in r for r in valid)):
-        problems.append("The Dashboard shows no list of what needs attention: say what needs doing and leave the "
-                        "Dashboard out.")
+        problems.append(Problem("dashboard", "The Dashboard shows no list of what needs attention: say what needs doing and leave the "
+                        "Dashboard out."))
     drafted = " ".join(_draft_text(d) for d in step.draft_request)
     for text, raw, into in ((said, step.answer if step.answerable else "", problems),
                             (drafted, drafted, reading.draft)):
         if ask_claims.repeats_refusal(text, MARKER):
-            into.append("Do not repeat a lookup's refusal sentence. Say what could not be done in your own words, "
-                        "and cite the source.")
+            into.append(Problem("repeats_refusal", "Do not repeat a lookup's refusal sentence. Say what could not be done in your own words, "
+                        "and cite the source."))
         if hides_digits(raw):
-            into.append("The text has invisible characters next to digits, so its numbers cannot be checked. Write "
-                        "numbers plainly.")
+            into.append(Problem("hidden_digits", "The text has invisible characters next to digits, so its numbers cannot be checked. Write "
+                        "numbers plainly."))
         if bad := ungrounded_numbers(text, evidence.numbers, evidence.shown):
-            into.append("These numbers are not in any lookup result: " + ", ".join(bad[:8])
-                        + ". State only numbers the lookups returned, exactly as returned; do not compute.")
+            into.append(Problem("number_in_no_lookup", "These numbers are not in any lookup result: " + ", ".join(bad[:8])
+                        + ". State only numbers the lookups returned, exactly as returned; do not compute."))
     unsendable = bool(reading.draft)
     texts = ([answer] if step.answerable else []) + ([drafted] if step.draft_request else [])
     if texts and records is None:
-        problems.append("The records cannot be read to check what is said now: say that the data cannot be read.")
+        problems.append(Problem("records_unread", "The records cannot be read to check what is said now: say that the data cannot be read."))
     elif texts and records is not None:
         facts = [*evidence.facts, *ask_claims.facts_of_figures(evidence.figures)]
         answered = [normal(answer)] if step.answerable else []
@@ -814,7 +829,7 @@ def check_answer(step: Step, evidence: Evidence, records: ask_facts.Records | No
     return valid, problems
 
 
-def _drop_draft(step: Step, reading: ask_facts.Reading, records: ask_facts.Records | None) -> list[str]:
+def _drop_draft(step: Step, reading: ask_facts.Reading, records: ask_facts.Records | None) -> list[Problem]:
     """Problems only when nothing is left to answer with."""
 
     logger.warning("ask_sustentra: drafted request dropped, it did not pass the check")
@@ -827,8 +842,8 @@ def _drop_draft(step: Step, reading: ask_facts.Reading, records: ask_facts.Recor
                 kept.append((text, held, drafted))
         reading.sentences = kept
     if step.answerable and not re.search(r"\w", MARKER.sub(" ", step.answer)):
-        return ["The drafted request did not pass the check and the answer says nothing else: answer the question. "
-                + " ".join(reading.draft)]
+        return [Problem("only_a_bad_draft", "The drafted request did not pass the check and the answer says nothing else: answer the question. "
+                        + " ".join(reading.draft))]
     return []
 
 
@@ -970,11 +985,11 @@ NOT_BACKED = "A second reading did not find these sentences in the records. Say 
 
 
 async def _second_reading(judge: Judge | None, question: str, reading: ask_facts.Reading,
-                          records: ask_facts.Records) -> tuple[list[str], bool]:
+                          records: ask_facts.Records) -> tuple[list[Problem], bool]:
     """(the problems, whether the draft stands). No problems only when every sentence of the answer follows; the draft
     stands only when every sentence of it does. Anything else, a failed call included, is no."""
 
-    unread = [NOT_BACKED + "(it could not be read)"], False
+    unread = [Problem("second_reading_failed", NOT_BACKED + "(it could not be read)")], False
     if judge is None:
         return unread
     listed: dict[str, int] = {}
@@ -999,8 +1014,12 @@ async def _second_reading(judge: Judge | None, question: str, reading: ask_facts
         said[verdict.sentence] = verdict.follows and said.get(verdict.sentence, True)
     wrong = [(text, drafted) for n, (text, _, drafted) in enumerate(reading.sentences, 1) if said.get(n) is not True]
     answer = [text[:200] for text, drafted in wrong if not drafted]
-    return ([NOT_BACKED + " | ".join(answer[:8])] if answer else [],
+    return ([Problem("second_reading_no", NOT_BACKED + " | ".join(answer[:8]))] if answer else [],
             not any(drafted for _, drafted in wrong))
+
+
+def _of_draft(reading: ask_facts.Reading) -> list[Problem]:
+    return [Problem(f"draft:{p.rule}", p) for p in reading.draft]
 
 
 async def _records(read: Callable[[], Awaitable[ask_facts.Records]] | None) -> ask_facts.Records | None:
@@ -1017,8 +1036,9 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
               contacts: Contacts, category_ok: Callable[[str], bool], standing: Sequence[ToolCall] = (),
               own_names: Callable[[], Awaitable[set[str]]] | None = None,
               ask_isolated: Isolated | None = None, own_sentences: Collection[str] = (),
-              records: Callable[[], Awaitable[ask_facts.Records]] | None = None, judge: Judge | None = None) -> Outcome:
-    """The loop. Raises ``LimitReached`` before a call the limit forbids and ``ModelFailed`` when the model cannot be
+              records: Callable[[], Awaitable[ask_facts.Records]] | None = None, judge: Judge | None = None,
+              trail: list[dict[str, int]] | None = None) -> Outcome:
+    """The loop. ``trail`` is filled as it runs, one entry for each refused answer: rule names and counts only. Raises ``LimitReached`` before a call the limit forbids and ``ModelFailed`` when the model cannot be
     used; neither loses the calls already made (the route records each as it returns)."""
 
     system = system_prompt()
@@ -1027,6 +1047,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
     used: list[str] = []
     for first in standing:  # read for every question before the model is asked (the Methodology exclusions)
         done.append((first, await look(first, evidence)))
+    trail = trail if trail is not None else []
     feedback: str | None = None
     failures = 0  # replies that were unusable or failed the check
     rejected = 0  # answers that failed the check: the next reply must be an answer
@@ -1041,6 +1062,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
                                                    feedback=feedback, must_answer=must_answer))
         except BadReply as bad:
             failures += 1
+            _note(trail, [Problem(f"reply_{bad.kind}", "")])
             if failures > MAX_CHECK_FAILURES or calls >= MAX_MODEL_CALLS:
                 return Outcome(status="unverified", answer=UNVERIFIED, tools_used=used, model_calls=calls,
                                tool_calls=len(done) - len(standing))
@@ -1059,17 +1081,21 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         looked_up = len(done) > len(standing) or any(
             r in evidence.excluded for r in [*step.cited, *MARKER.findall(step.answer)])
         general = step.general and step.answerable
+        drafted = bool(step.draft_request)
         valid: list[str]
         if general:  # nothing this call wrote is shown: the answer comes from a call that sees only the question
             why = await _general_refusal(question, evidence, own_names)
             if why is None:
                 await check_limit()
                 calls += 1
-                answer = await _general_answer(question, ask_isolated)
+                answer, broken = await _general_answer(question, ask_isolated)
+                if answer is None:
+                    _note(trail, [Problem(broken, "")])
                 return Outcome(status="general" if answer else "unverified",
                                answer=f"{GENERAL_NOTE}\n\n{answer}" if answer else UNVERIFIED, tools_used=used,
                                model_calls=calls, tool_calls=len(done) - len(standing))
-            valid, problems = [], [f"{why} Set general to false and answer from lookups with their refs."]
+            reading = ask_facts.Reading()
+            valid, problems = [], [Problem(why[0], f"{why[1]} Set general to false and answer from lookups with their refs.")]
         else:
             # off the event loop: a long answer over a large engagement takes a while to check
             held = await _records(records) if step.answerable or step.draft_request else None
@@ -1099,6 +1125,8 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
             if not stands:
                 step.draft_request = []
         if not problems:
+            if drafted and not step.draft_request:
+                _note(trail, [Problem("draft_dropped", ""), *_of_draft(reading)])
             if step.answerable:
                 answer = clean_answer(step.answer)
                 if not MARKER.search(answer):  # the panel names a source only where the text holds its ref
@@ -1112,6 +1140,8 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
                 status="answered" if step.answerable else "no_data", answer=answer,
                 citations=[evidence.refs[r].public() for r in valid], draft_request=draft, tools_used=used,
                 model_calls=calls + judged, tool_calls=len(done) - len(standing))
+        sent_back = set(reading.found[:8])
+        _note(trail, [*(p for p in problems if p not in sent_back), *reading.found, *_of_draft(reading)])
         failures += 1
         rejected += 0 if general else 1  # a refused general answer may still be answered from lookups
         if rejected > 1 or failures > MAX_CHECK_FAILURES or calls >= MAX_MODEL_CALLS:  # one more try, no further

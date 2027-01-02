@@ -288,6 +288,9 @@ def test_an_answer_that_invents_a_number_or_a_source_is_never_returned(
     use(monkeypatch, model)
     body = ask_it(eid).json()
     assert body["status"] == "unverified" and "777" not in body["answer"] and body["citations"] == []
+    for rules in audit_events(eid)[0]["metadata"]["refused_for"]:  # why, by rule name and count: never what was said
+        assert rules["unknown_ref"] == 1 and rules["number_in_no_lookup"] == 1
+        assert all(re.fullmatch(r"[a-z_:]+", rule) and isinstance(n, int) for rule, n in rules.items())
     assert len(usage(eid)) == 3  # one more try, and the sent-back answers were paid for and are recorded
 
 
