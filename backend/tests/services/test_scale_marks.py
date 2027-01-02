@@ -93,7 +93,7 @@ def test_an_unclear_mark_keeps_the_printed_figure_and_waits(tmp_path: Path, read
 def test_a_note_is_never_silent_and_scales_only_electricity(tmp_path: Path, reader: str, note: str) -> None:
     word, unit, stored = READERS[reader][4:]
     got = _figures(_items(tmp_path, reader, _table(reader, [f"{word} ({unit})"], ["1,250"], note.format(unit))))
-    by_note = reader == "electricity" and note in ("Production use, in thousands", "All quantities in thousands of {}")
+    by_note = reader == "electricity" and ("{}" in note or note == "Production use, in thousands")
     assert got == [(pytest.approx(1250 * stored * (1000 if by_note else 1)), True)]
 
 
@@ -132,6 +132,12 @@ def test_a_unit_with_a_scale_of_its_own_is_scaled_only_by_a_mark_that_names_it(t
 def test_a_line_that_is_not_clear_waits(tmp_path: Path, line: str) -> None:
     rows = [["Quarry Lane district steam usage 2025"], ["Service period 01/01/2025 to 01/31/2025"], [line]]
     assert _figures(_items(tmp_path, "thermal", rows)) == [(410, True)]
+
+
+def test_a_thousand_pounds_as_the_unit_cell_is_the_steam_trades_unit(tmp_path: Path) -> None:
+    for line in (["Steam used", "410", "1,000 lbs"], ["Steam used", "410", "1000 lb"]):
+        rows = [["Quarry Lane district steam usage 2025"], ["Service period 01/01/2025 to 01/31/2025"], line]
+        assert _figures(_items(tmp_path, "thermal", rows), klb=1_000) == [(410_000, False)]
 
 
 def test_a_figure_scaled_in_its_own_cell_leaves_no_other_row_silent(tmp_path: Path) -> None:

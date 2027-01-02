@@ -679,7 +679,7 @@ class Scales:
                      for m in of_figures(c.text, [m for m in marks if not m.weak and not m.defines and not m.heading_only])]
             if found:
                 text = " ".join(c.text for c in above.cells)
-                fits = len(found) == 1 and found[0].of in (None, figure_unit) and _USED_RE.search(text) is not None \
+                fits = len(found) == 1 and found[0].of in (None, figure_unit) and (found[0].of or _USED_RE.search(text)) \
                     and re.search(r"\breadings?\b|\brates?\b|\bper\b", text, re.I) is None
                 return found[0] if fits else None
         return None
@@ -853,7 +853,9 @@ def _find_headings(scales: Scales) -> None:
                     [without(c.text, m) for c, m in zip(k.cells, k.marks, strict=True)]) for k in near)
             if len(line.cells) == 2 and re.fullmatch(r"scale(?: factor)?|units?|figures|amounts", _key(line.cells[1 - n].text)):
                 fits = True  # "Scale | 1,000"
-            unclear = fits and whole and not line.label and not _under_a_unit_heading(scales, line, n, head)
+            # "Usage | 410 | 1,000 therms" may be two figures; "1,000 lbs" is how the steam trade prints its own unit
+            trade = scales.thermal and all(m.of == "lb" and m.factor == 1000 for m in line.marks[n])
+            unclear = fits and whole and not trade and not line.label and not _under_a_unit_heading(scales, line, n, head)
             line.marks[n] = [replace(m, heading_only=False, factor=None if unclear else m.factor) if m.heading_only else m
                              for m in line.marks[n] if fits or not m.heading_only]
         line.plain = [without(c.text, m) for c, m in zip(line.cells, line.marks, strict=True)]
