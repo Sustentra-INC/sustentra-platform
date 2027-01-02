@@ -71,6 +71,16 @@ def test_the_share_column_follows_the_approach_and_one_accept_covers_the_list() 
     assert shares_of(eid)["state"] == "accepted"  # under control the entered shares are not read
 
 
+def test_the_accept_route_keeps_the_name_of_who_accepted_the_list() -> None:
+    eid = create(settings={"facilities": FACILITIES})["id"]
+    approach(eid, "Operational Control")
+    done = accept(eid).json()
+    who = call("GET", f"{BASE}/{eid}/methodology-review", "a_member").json()
+    by = next(f["decision"]["by"] for f in who["fields"] if f["field_id"] == "consolidation_approach")
+    for view in (done, who["facility_shares"]):
+        assert (view["accepted_by_name"], view["accepted_by_login"]) == (by["name"], by["login"])
+
+
 def test_equity_share_needs_every_share_then_shows_changed_and_corrected() -> None:
     eid = create(settings={"facilities": FACILITIES})["id"]
     approach(eid, "Operational Control")
