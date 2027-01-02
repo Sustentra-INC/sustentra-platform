@@ -521,6 +521,8 @@ export function VerificationPage({
             <div className="s1-vw-box__lines">
               {bioLive.state ? <StateChip state={bioLive.state} /> : null}
               <ExcludesLockedNote names={bioLive.excludesLocked} />
+              {bioLive.notes?.map((text) => <span key={text}>{text}</span>)}
+              <CountedAsZeroNote labels={bioLive.countedAsZero} />
             </div>
           ) : null}
         </Box>
