@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
@@ -91,10 +92,7 @@ def test_a_signature_stored_without_a_figure_reads_as_it_did(lines: list[str], s
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     engagement = create()["id"]
     with monkeypatch.context() as before:  # as signed before the figure was kept
-        async def none(*args: Any, **kwargs: Any) -> None:
-            return None
-
-        before.setattr(signoff_service, "line_figures", none)
+        before.setattr(signoff_service, "_with_figure", lambda basis, figures, key: dict(basis))
         post(engagement, "calc_line", LINE)
     stored = asyncio.run(_admin("SELECT basis ? 'figure' AS kept FROM engagement_signoffs WHERE target_type = 'calc_line'"))
     assert [row["kept"] for row in stored] == [False]
@@ -146,6 +144,22 @@ def test_a_run_that_shows_no_figures_calls_no_signed_line_current(
 
     monkeypatch.setattr(recalculation_api, "run_recalculation", nothing)
     assert read(engagement)["stale_parts"] == ["lines"]
+
+
+@pytest.mark.parametrize(("signed", "now", "changed"), [
+    # the panel writes two decimals by toFixed (105.125 reads 105.13), the list one (105.75 reads 105.8)
+    (105.125, 105.1246, True), (105.7499999, 105.75, True), (105.755, 105.7556, True), (105.755, 105.7546, False),
+    (3.255, 3.2546, False), (1.005, 1.0046, False),
+    # below 1 t the browser's number format: 0.0012345 reads 0.001235
+    (0.0012345, 0.001235, False), (0.0012345, 0.0012344, True),
+])
+def test_a_figure_on_half_a_step_is_read_as_the_screen_writes_it(lines: list[str], shown: dict, signed: float,
+                                                                 now: float, changed: bool) -> None:
+    engagement = create()["id"]
+    shown[LINE] = signed
+    assert post(engagement, "calc_line", LINE).status_code == 201
+    shown[LINE] = now
+    assert read(engagement)["stale"] is changed
 
 
 @pytest.mark.parametrize(("signed", "now"), [
@@ -253,3 +267,19 @@ def test_results_the_list_and_the_export_share_one_run_and_never_an_older_one(
     runs.clear()
     asyncio.run(together())
     assert len(runs) == 1
+
+
+def test_a_line_cannot_be_signed_while_the_run_shows_no_figures(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A signature then would hold no figure, and read current once one appeared."""
+
+    monkeypatch.setattr(shared, "FACILITIES", FACILITIES)
+    engagement = shared.set_up(store, bill("Toledo Plant"))
+    shared.accept(engagement)
+    results = call("GET", f"{BASE}/{engagement}/recalculation", "a_member")
+    (line,) = [ln for ln in results.json()["calculation_lines"] if (ln["results"] or {}).get("total_co2e_t")]
+    period = "UPDATE engagements SET reporting_period_start = $2, reporting_period_end = $3 WHERE id = $1::uuid"
+    asyncio.run(_admin(period, engagement, None, None))  # an engagement stored without a period
+    refused = post(engagement, "calc_line", line["key"])
+    assert (refused.status_code, refused.json()) == (503, {"detail": "figure_unavailable"})
+    asyncio.run(_admin(period, engagement, date(2025, 1, 1), date(2025, 12, 31)))
+    assert post(engagement, "calc_line", line["key"]).status_code == 201

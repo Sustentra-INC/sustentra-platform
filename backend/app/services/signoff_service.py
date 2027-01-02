@@ -24,8 +24,8 @@ decisions (the GWP choice lives there), ``settings.recalculation`` and the docum
 A calculation line also keeps the total it was signed on (open flag 356): a deploy can move a figure with no input
 changing, and the signature then reads changed as well. One signed before totals were kept is read by its parts only.
 Where that total cannot be checked now (the recalculation fails, or shows no figures at all) the signature reads
-changed: it is never called current unchecked. A line cannot be signed while the recalculation fails; cancelling
-does not run it.
+changed: it is never called current unchecked. A line cannot be signed while the recalculation fails or shows no
+figures; cancelling does not run it.
 An ``evidence_line`` depends on its own line's values only (which values its documents give it, and what was decided
 on each), and is signed only once the line has values and none are left to review.
 Comments and request items do not count. Blocks and lines are engagement-wide: which inputs feed one block or
@@ -43,6 +43,7 @@ import re
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import text
@@ -278,7 +279,7 @@ async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> di
 
 async def line_figures(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
     """Every calculation line's total as Results answers it, by line key ("" where it shows none). None where the run
-    as a whole shows no figures (no reporting period, no GWP set): a signature given then keeps no figure."""
+    as a whole shows no figures (no reporting period, no GWP set)."""
 
     from backend.app.api import recalculation  # lazy: the api package imports services
 
@@ -299,9 +300,16 @@ def _with_figure(basis: Mapping[str, str], figures: Mapping[str, str] | None, ke
 
 
 def _as_shown(total: float) -> str:
-    """The total to the precision the screen shows it with: below 1 t four significant digits, else two decimals."""
+    """The total as the screens write it, each with its own rounding of a half. Below 1 t: four significant digits, as
+    the browser's number format has it (the shortest decimal that reads back, a half going up). Else a line's panel,
+    two decimals by ``toFixed`` (the binary value itself, a half going up), and the list of lines, one decimal by the
+    browser's number format."""
 
-    return f"{total:.4g}" if abs(total) < 1 else f"{total:.2f}"
+    shortest = Decimal(repr(total))
+    if abs(total) < 1:
+        return str(shortest.quantize(Decimal(1).scaleb(shortest.adjusted() - 3), ROUND_HALF_UP))
+    return (f"{Decimal(total).quantize(Decimal('0.01'), ROUND_HALF_UP)} "
+            f"{shortest.quantize(Decimal('0.1'), ROUND_HALF_UP)}")
 
 
 def _figure_moved(signed: str, now: str) -> bool:
@@ -752,6 +760,8 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
             except Exception:  # nothing is signed on a figure that cannot be checked
                 logger.exception("line not signed: its figure was not worked out (engagement %s)", locked["id"])
                 raise SignoffError(503, "figure_unavailable") from None
+            if figures is None:  # the run shows no figures: a signature now would hold none to compare later
+                raise SignoffError(503, "figure_unavailable")
             return _with_figure(now, figures, key)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
