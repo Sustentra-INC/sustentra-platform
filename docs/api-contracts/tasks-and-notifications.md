@@ -231,7 +231,7 @@ A notification is **never sent to the person who caused it**. A client is told o
 | `request_reply` | a **client** replies | the request's assignees and the person who raised it | yes, one per ten minutes per request and person |
 | `request_reply` | the **team** replies | the tagged contacts with portal access (not for a draft or a withdrawn request) | yes, one per ten minutes per request and person |
 | `request_follow_up` | `POST .../requests/{ask_id}/follow-up` | the tagged contacts with portal access | yes |
-| `request_reopened` | `POST .../requests/{ask_id}/reopen` | the tagged contacts with portal access, and the assignees (never the person who reopened it) | yes |
+| `request_reopened` | `POST .../requests/{ask_id}/reopen` | the tagged contacts with portal access, and the assignees (never the person who reopened it) | no: in the app only |
 | `client_upload` | a client uploads files (`POST /portal/.../uploads`) | the engagement's team | yes, one per ten minutes |
 | `client_done` | a client presses "Done" (BE-8b, when it lands) | the engagement's team | yes |
 

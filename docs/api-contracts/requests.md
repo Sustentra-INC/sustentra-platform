@@ -161,7 +161,7 @@ Send drafts together as one numbered request. All or nothing.
 - Response `200`: the request (`state: "requested"`, `resolution: null`, `history` gains `{ "kind": "reopened", ... }`; the earlier `resolved` event stays). `requestNumber`, `lineNumber`, replies and files are unchanged.
 - A withdrawn request reopens to what it was before: `requested` if it had been sent, else `not_yet_sent`. `withdrawReason` is cleared. The status then follows the rule under "Statuses and dates".
 - Errors (sentences, like the other request actions): `404 Request not found.`; `409` not resolved: `Request 3 is already open.` (requested), `... hasn't been sent yet, so there is nothing to reopen.` (draft), `409` a Methodology-row request whose row already has a newer open request: `... can't be reopened: this Methodology row already has an open request. Close or withdraw that one first.`; `404 That Methodology row is not on this engagement.` when the request's Methodology row was removed. Reopen and "mark for follow-up" on one row are serialised by a per-row lock, so a row never has two open requests
-- Side effects: audit `request_reopened` (`ask_id`, `request_number`); notifications of kind `request_reopened` (new, migration 0050; also a valid `kind` filter on `GET .../requests/activity`) after the commit: each tagged contact with portal access gets an in-app notification ("Request reopened: <title>", link to the portal request) and one email ("Your audit team has reopened a request.", no title), and each assignee gets an in-app notification and email ("<Name> reopened a request in Sustentra."); never the person who reopened it; an email failure never fails the call; the activity feed shows "<name> reopened the request for '<label>'". The row is locked, so two reopens at once: one `200`, one `409`. Idempotency: a repeat is `409` (already open). Resolve works again afterwards.
+- Side effects: audit `request_reopened` (`ask_id`, `request_number`); notifications of kind `request_reopened` (migration 0050; also a valid `kind` filter on `GET .../requests/activity`): each tagged contact with portal access gets an in-app notification ("Request reopened: <title>", link to the portal request) and each assignee one ("<Name> reopened a request: <title>"), never the person who reopened it. **Reopening emails nobody**, from the menu or the thread, closed or withdrawn. The activity feed shows "<name> reopened the request for '<label>'". The row is locked, so two reopens at once: one `200`, one `409`. Idempotency: a repeat is `409` (already open). Resolve works again afterwards.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/withdraw  `[live on staging]`
 
@@ -191,13 +191,17 @@ One rule, worked out by the server from the request's history and replies whenev
 | `closed` | Closed | resolved |
 | `withdrawn` | Withdrawn | withdrawn |
 
-What was written while a request was closed or withdrawn does not move it, so a reopen restores the status it had before. Requests closed or withdrawn before this change reopen the same way.
+What the team wrote while a request was closed or withdrawn does not move it, so a reopen restores the status it had before. A client reply to a closed request does: once reopened it shows Response received. Requests closed or withdrawn before this change reopen the same way.
 
 Request summaries (tree, thread) also carry: `sentTo` (names of the client contacts it was last sent to; `[]` on a draft, and on an old request whose send stored no recipients), `sentOn` (first send, ISO 8601), `pendingSince` (when it last became Sent; only while `awaiting_client`), `closedOn`, `withdrawnOn`. Each is `null` where the stored history does not hold it. "Pending N days" is calendar days from `pendingSince` in the viewer's time zone.
 
-Sending: `POST .../requests/send` also takes `sentTo` (contact ids, used when no message is sent, to record who it was given to; validated like recipients, never emailed) and `again: true` to send one `requested` request again to other people (keeps its number; `422 one_request_at_a_time` for more than one).
+Sending: `POST .../requests/send` also takes `sentTo` (contact ids, used when no message is sent, to record who it was given to; validated like recipients) and `again: true` to send one `requested` request again (keeps its number; `422 one_request_at_a_time` for more than one).
 
-A response received outside the portal: `POST .../requests/{ask_id}/replies` takes the form field `clientResponse=true` (writers, on a `requested` request; else `409 request_not_open`). The reply carries `clientResponse: true`, keeps who added it as its author, emails nobody, and is not shown on the client portal.
+**Who is emailed.** A send with no `recipients` ("Record as sent") emails nobody, first time or again; tagged contacts with portal access get the in-app notification only. A send with `again` and `recipients` emails only those picked. After a send again, or a "Record as sent" that names contacts, the request keeps `emailContacts` (contact ids) and its later emails (team replies, follow-ups, newly tagged contacts) go only to them; other tagged contacts keep the in-app notification and their portal access. A request without `emailContacts` emails every tagged contact with portal access.
+
+**Send again** keeps the first `sentMessage` and the request's `reminder` (unless `reminderDays` is given), and adds `sends: [{ sentAt, subject?, body?, recipients? }]`, one per send, oldest first. With `seenActivityAt` (the request's `lastActivityAt` as the page shows it) it is refused `409 "Reload the page to see the current requests."` when the client has replied since.
+
+A response received outside the portal: `POST .../requests/{ask_id}/replies` takes the form field `clientResponse=true` (writers, on a `requested` request; else `409 request_not_open`). The reply carries `clientResponse: true`, keeps who added it as its author, emails nobody, and is not shown on the client portal: it does not move the status or last activity the client sees, and neither does saving one of its files.
 
 ## The Requests page: list, reminder, conclusion
 
@@ -348,7 +352,7 @@ Add a user category.
 
 ### DELETE /api/v1/engagements/{engagement_id}/request-categories/{key}  `[live on staging]`
 
-Delete a user category and the user categories under it. Its requests are not deleted: they move to Unassigned supporting evidence (documents tab) or the tab's top.
+Delete a user category and the user categories under it. Its requests are not deleted: they move to Unassigned supporting evidence (documents tab) or the tab's top (the message then names the sub-tab).
 
 - Who: writers. Response `200`: `{ "deleted": ["cat-…", "cat-…"], "movedRequests": 2, "movedTo": "root:documents", "message": "2 requests were moved to Unassigned supporting evidence." }`
 - Errors: `404 Engagement not found.`, `409 Engagement is archived.` (sentences), then codes: `404 category_not_found`, `409 system_category`, `422 request_too_large`.
