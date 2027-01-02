@@ -854,6 +854,12 @@ class Row:
         return "  ".join(cell.text for cell in self.cells)
 
     @property
+    def scale_words(self) -> tuple[str, ...]:
+        """Its cells as printed when one holds a scale mark: two headings that differ only in one are two headings."""
+
+        return self.scales[0].printed(self.scales[1]) if self.scales is not None else ()
+
+    @property
     def top(self) -> float:
         return min((c.box["top"] for c in self.cells if c.box), default=0.0)
 
@@ -2839,7 +2845,8 @@ class StationaryCombustionExtractor:
             return found
 
         read_rows: set[int] = set()
-        read_headers = [[_norm(c.text) for c in rows[r.table_header].cells] for r in records if r.table_header is not None]
+        read_headers = [([_norm(c.text) for c in rows[r.table_header].cells], rows[r.table_header].scale_words)
+                        for r in records if r.table_header is not None]
         read_fuels: set[str] = set()
         for record in records:
             for line in (record, *record.blank_before):
@@ -2878,7 +2885,7 @@ class StationaryCombustionExtractor:
             if not named_fuels.isdisjoint(read_fuels):
                 # the same fuel family: held only under the same name ("Diesel" twice; never "Distillate" under it), and
                 # never for the read table's own header repeated
-                if self._not_usage(around) or [_norm(c.text) for c in header.cells] in read_headers:
+                if self._not_usage(around) or ([_norm(c.text) for c in header.cells], header.scale_words) in read_headers:
                     continue
                 # heating oil beside diesel is further use whatever it adds up to: said, never a silently low total
                 read_text = [r.quantity_header or "" for r in records] + [r.fuel.raw for r in records if r.fuel]
@@ -5378,6 +5385,11 @@ class StationaryCombustionExtractor:
         document_year = self._document_year(rows) if "label_period" in columns else None
         last_top = header_row.top
         header_texts = [_norm(c.text) for c in header_cells]
+        scale_words = header_row.scale_words
+
+        def repeats(row: Row) -> bool:
+            return [_norm(c.text) for c in row.cells] == header_texts and row.scale_words == scale_words
+
         month_table = header_texts[0].strip(" :#") in ("month", "period", "billing month", "billing period")
         current_page = header_row.page
         position = header_row.index + 1
@@ -5388,12 +5400,12 @@ class StationaryCombustionExtractor:
                 row.cells[0].box and header_cells[0].box
                 and row.top - last_top > 4 * max(header_cells[0].height, 1e-6)
                 # the line just above is this table's own header repeated (a section's header): not a page break
-                and not [_norm(c.text) for c in rows[row.index - 1].cells] == header_texts
+                and not repeats(rows[row.index - 1])
             ):
                 # The table may continue under a repeated header (next page, or after a page footer).
                 repeat = next(
                     (r for r in rows[row.index:row.index + 12]
-                     if [_norm(c.text) for c in r.cells] == header_texts and r.index != header_row.index),
+                     if repeats(r) and r.index != header_row.index),
                     None,
                 )
                 if repeat is None or not records:
@@ -5424,7 +5436,7 @@ class StationaryCombustionExtractor:
                 continue
             if words_first is not None:
                 break
-            if after_total and records and [_norm(c.text) for c in row.cells] == header_texts:
+            if after_total and records and repeats(row):
                 self._more_to_read = True
                 if self._reads_on:
                     after_total = False  # another block under its own header

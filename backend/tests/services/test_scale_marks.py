@@ -99,7 +99,10 @@ def test_a_note_never_scales_and_is_never_silent(tmp_path: Path, reader: str, no
 @pytest.mark.parametrize("reader", READERS)
 @pytest.mark.parametrize("note", ["Costs in thousands of dollars", "Number of customers (000s)", "Serving thousands of homes",
                                   "Thousand Oaks, CA", "Account 4411000", "Price per 1,000 {}", "Tank size 1,000 gal", "Building K",
-                                  "5 x 1,000 lb bags", "Date format MM/DD/YYYY", "Meter M-1000", "CCF = hundred cubic feet"])
+                                  "5 x 1,000 lb bags", "Date format MM/DD/YYYY", "Meter M-1000", "CCF = hundred cubic feet",
+                                  "Our customers saved 5 million kWh last year", "Gas is measured in hundreds of cubic feet",
+                                  "MCF = 1,000 cubic feet", "Meter multiplier x 1000", "Gas rate (M)", "First 1,000 kWh @ 0.11",
+                                  "Tank capacity 10 thousand gallons", "Boiler 2.5 million Btu/hr"])
 def test_words_about_something_else_change_nothing(tmp_path: Path, reader: str, note: str) -> None:
     word, unit, stored = READERS[reader][4:]
     got = _figures(_items(tmp_path, reader, _table(reader, [f"{word} ({unit})"], ["1,250"], note.format(unit))))
@@ -215,3 +218,24 @@ def test_company_emissions_in_thousands_of_tonnes_are_left_empty() -> None:
     assert any(v == (5.0, "t CO2e") for v in _company(book("t CO2e")).values())
     got = _company(book("'000 t CO2e"))
     assert got.get("activity.total") == (505.0, "gal") and not any(v[0] == 5.0 for v in got.values())
+
+
+# --- a round quantity is a quantity ----------------------------------------------------------------------------------
+@pytest.mark.parametrize("reader", ["stationary", "electricity", "thermal"])
+@pytest.mark.parametrize("figure", ["1,000", "1000"])
+def test_a_reading_of_one_thousand_is_read_wherever_it_stands(tmp_path: Path, reader: str, figure: str) -> None:
+    title, (word, unit, stored) = READERS[reader][2], READERS[reader][4:]
+    for heading, cells in (([f"{word} ({unit})"], [figure]), ([word], [f"{figure} {unit}"]), ([word, "Unit"], [figure, unit])):
+        rows = [[title], ["Site", "Month", *heading], ["North", "Jan 2025", "3,000" if cells[0] == figure else f"3,000 {unit}", *cells[1:]],
+                ["North", "Feb 2025", *cells], ["North", "Mar 2025", "2,000" if cells[0] == figure else f"2,000 {unit}", *cells[1:]]]
+        got = _items(tmp_path, reader, rows)
+        assert _figures(got) == [(pytest.approx(n * stored), False) for n in (3000, 1000, 2000)], heading
+        assert "klb" not in {i["unit"] for i in got}
+
+
+def test_a_second_table_in_thousands_is_not_taken_for_the_first_again(tmp_path: Path) -> None:
+    head, line = [*PERIOD, "Usage (therms)"], ["M-7", "01/01/2025", "01/31/2025", "777"]
+    rows = [[READERS["stationary"][2]], head, line, [""], [*PERIOD, "Usage ('000 therms)"], ["M-8", "02/01/2025", "02/28/2025", "1,250"]]
+    items = _items(tmp_path, "stationary", rows)
+    assert _figures(items) == [(pytest.approx(77.7), False)]
+    assert all("period_rows_not_read" in i["validation_flags"] for i in items if i["field_name"] == "activity_quantity")
