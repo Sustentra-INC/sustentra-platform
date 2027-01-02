@@ -2409,9 +2409,10 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                 c.in_total and id(c.record) not in builder.left_bills and (c.family != "steam" or c.terms)
                 for c in bucket.contribs):
             built.counting.add(id(item))
-        if any(id(c.record) in builder.left_bills for c in bucket.contribs) and all(
-                builder.bill_shares.get(id(c.record), 100.0) == 100.0 for c in bucket.contribs
-                if id(c.record) not in builder.left_bills):
+        kept = [c for c in bucket.contribs if id(c.record) not in builder.left_bills]
+        # a line with no figure has no share either, with or without those bills: it is still said
+        if len(kept) < len(bucket.contribs) and (not kept or item.get("results") is not None and all(
+                builder.bill_shares.get(id(c.record), 100.0) == 100.0 for c in kept)):
             built.below_for_left_out.add(id(item))
         if pending_unmapped is not None:  # only a line that was built says "counts 0 here"
             unmapped_seen.add(pending_unmapped[0])

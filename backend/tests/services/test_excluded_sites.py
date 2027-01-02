@@ -802,3 +802,15 @@ def test_a_site_left_out_at_a_listed_address_is_not_clearly_out(placed: dict[str
     without = elec(one, excluded=[], facilities=[KENT, terminal])
     with_left = elec(one, facilities=[KENT, terminal])
     assert scope2(with_left) == scope2(without) and asks(with_left) == asks(without)
+
+
+def test_the_certificates_note_stays_beside_a_left_out_bill() -> None:
+    troy = {"facilityId": "F2", "name": "Troy Mill", "address": "4 Mill St, Troy, NY 12180", "gridRegion": "NYUP"}
+    held = engagement(facilities=[KENT, troy], excluded=[RENO])
+    held["settings"]["recalculation"] = {"grid_regions": {}, "certificates": [{"label": "REC", "mwh": 400}]}
+    held[consolidation_basis.ATTACHED]["control_shares"] = {"F2": 0.0}
+    kept = [("CT-S2-ELEC", bill(100, "Kent Cannery")), ("CT-S2-ELEC", bill(-100))]
+    theirs = [("CT-S2-ELEC", bill(-100, "Reno Depot"))]
+    alone, both = (worked(docs, held, n) for docs, n in ((kept, 0), ([*kept, *theirs], 1)))
+    assert "certificates_vs_boundary" in asks(alone)
+    assert "certificates_vs_boundary" in asks(both)
