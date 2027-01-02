@@ -50,6 +50,67 @@ No migration, no new route, field or wording. **A "Reported" figure or unit can 
 - Category totals typed on their Verification row still win.
 - The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 
+## Ask Sustentra: every stated fact is checked against the records (31 Dec 2026)
+
+No migration, no new route or response field, no new wording on screen. **No number changes**. See `assistant.md`.
+
+- The model lists the facts its answer states; the server checks each against the records, and an answer with a file, number, month, facility or state word outside every checked fact is not given. This replaces the checks that read the sentence.
+- A failed answer gets one more try (it was two).
+- Every sentence needs a fact; the set a claim covers, and any narrowing, come from the words; a draft must ask for a facility there is, a month of the period and a bill that is not here.
+- A second model call reads each answer that passes those checks against the looked-up records and can only refuse it: one more call per answered question (two when the answer is retried).
+- The limit per model call is 8,000 tokens (it was 4,000).
+- A drafted request that does not pass is dropped and the answer stays. The second reading now gets, per sentence, only what the server looked up for it, and is no longer lost when under 30 seconds remain.
+- The second reading is given both counts of a narrowed set, every member with its state, and the right two files of a comparison; a `no_data` reply's draft is read too. A share of one scope said to be of the whole footprint, and a "$" on a quantity, are refused.
+- A conversion's source is labelled by its two units only.
+- File names and document text are never evidence for a figure.
+- A source's label for a document figure is the file name, without internal names or field lists.
+
+## Ask Sustentra: counted records, typed units, named sources (31 Dec 2026)
+
+No migration, no new route or response field. **No number changes** on any screen. See `assistant.md`.
+
+- Quantities in the documents list are what the recalculation page counts; records flagged as duplicates or overlaps are never added.
+- A typed quantity is converted only with the unit it was typed with, and is not called the company's.
+- A difference never mixes both the basis and reported against recalculated.
+- Recovered is not said of refrigerant that was added, one site's bills are not called all sites', and a share of one scope is not a share of the total.
+- An answer's sources are always shown in its text, and a conversion's citation names the file.
+- A false "accepted", "waiting", "withdrawn" or "duplicate" statement is not given, and nothing is rounded to 0.
+- Ask no longer calls its attention list the Dashboard's. The recalculation lookup is faster with very many checks.
+
+## Ask Sustentra: fuels, months and company figures in the answer check (30 Dec 2026)
+
+No migration, no new route or response field, no new wording. **No number changes**. See `assistant.md`.
+
+- Every fuel of the product is recognised in an answer, and the month named with a bill's figure is checked.
+- "The company's Scope 1" means the reported figure.
+- `calculate`'s refusal sentences no longer appear in any reply: one that holds them is reworded or not given.
+- Two similar fuels are told apart, and a share of one scope is not accepted as a share of all emissions.
+- Per-facility usage, accept states and company-stated totals come from the documents list; `calculate` converts units; long decimals are rounded; a general answer may state a well-known figure, never a quantity or a factor.
+
+## Ask Sustentra: faults found on staging (29 Dec 2026)
+
+No migration, no new route or response field. **No number changes** on any screen. See `assistant.md`.
+
+- The Methodology exclusions are read for every question, so an excluded site is not answered as missing data.
+- "What needs my attention" reads the Dashboard's own list, in its order.
+- The recalculation is no longer cut to a few lines: every line and comparison, open items by kind with counts.
+- Figures are rounded as on screen, dates are MM/DD/YY, answers carry no bold or heading marks.
+- Citation `label`s of recalculation items now name the item (`Needs input: …`, `Quality check: …`). Chips sit in the line of text.
+
+PRO-165, same day:
+
+- New `status` value `general`: a general accounting question, answered without engagement data; the answer says so.
+- Sums, differences and shares are worked out by the server from looked-up figures; incomplete inputs are named in the answer.
+
+After review, same day:
+
+- Figures that overlap, mix bases or have no known identity are not combined; "Not complete" comes from the total's own status.
+- The server decides whether an answer is general, and refuses when in doubt. A false "not in the data" reply never goes out.
+- A general answer comes from a separate call that is sent only the question. Summary documents and workbooks, values left out of the totals and flagged duplicates are not added to other values.
+- A figure must fit its unit, its cited source and the words around it. A `no_data` answer is the server's own sentence.
+- A figure must also be about the site, gas, category, scope or basis the sentence names. Only values in the totals are added, and none with an open duplicate or overlap check. Documents and totals are read once a question.
+- Rounding is once, from the unrounded figure; ties round away from zero; times of day are left out; company-wide line labels name the fuel.
+
 ## Company workbook: a moved file counts, and a company-wide line's one facility (30 Dec 2026)
 
 No migration, no new route or field, no new wording.
@@ -863,7 +924,6 @@ No migration, no new route. **This changes numbers on purpose**: nothing is calc
 - A mobile line with nothing calculated because the accepted source has no factor for it serves `null` figures, not 0 (`failed_runs[].no_factor`, additive).
 - A facility whose electricity or steam lines pick different sources is not calculated, and `needs_input` `ef_source_not_picked` says why. Its `category` is the roll-up source (`purchased_electricity`, `purchased_steam`, …).
 
-
 ## Assigning a document or a line no longer answers 500 (27 Dec 2026, PRO-60)
 
 No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `document` or `line` target now reads the engagement's stores in the caller's organization. Before, no S1 scope was bound on the task routes, so with the Postgres stores the request failed with 500.
@@ -896,7 +956,6 @@ No migration, no route or shape change. `POST /orgs/{org_id}/tasks` with a `docu
 ## Supporting documents: row buttons and small fixes (27 Dec 2026, PRO-57, 60, 61, 65, 66, 67, 81, 89, 106, 110)
 
 Frontend only: no route, field or number changes. The data point review's **Add to request** sends the existing `source.origin: "calculation_line"` with `lineKey` (see `requests.md`); **Assign to…** is gone from that header only; document menus keep it. The tree's "Set aside" fold is called "Excluded documents".
-
 
 ## Methodology mismatch compares the workbook's factor values (24 Dec 2026, PRO-26)
 
