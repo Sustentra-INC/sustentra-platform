@@ -19,6 +19,7 @@ import { requestRowsOf, type CalculationLine, type EvidenceTree, type TreeDocRow
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import type { EvidenceItem } from "../types";
+import { decisionFromEdit } from "../utils/documentView";
 import { choose } from "./dropdown";
 
 const ENG = "eng-1";
@@ -208,13 +209,13 @@ const lineHead = (label: string) => screen.getByRole("button", { name: label }).
 const items = () => [item("jan"), item("feb"), item("old", { disposition: "withdrawn" })];
 
 describe("PRO-98: the tree only", () => {
-  it("has no view switch, and a document's menu holds the four actions", async () => {
+  it("has no view switch, and a document's menu holds the five actions", async () => {
     render(<Page items={items()} />);
     await expandAll();
     expect(screen.queryByRole("button", { name: /By calculation line|By document type/ })).toBeNull();
     openMenu("jan.pdf");
     await screen.findByRole("menu");
-    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["Add note", "Move to…", "History", "Withdraw"]);
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["Add note", "Move to…", "Mark duplicate of…", "History", "Withdraw"]);
   });
 
   it("shows a row's type, status and issues, and sets a type still to be decided on the row", async () => {
@@ -238,6 +239,21 @@ describe("PRO-98: the tree only", () => {
     fireEvent.click(screen.getByRole("button", { name: "1 note" }));
     expect(screen.getByText("History")).toBeInTheDocument();
     expect(screen.getByText("Checked the meter")).toBeInTheDocument();
+  });
+
+  it("marks a duplicate through the menu and saves the relationship on that document only", async () => {
+    const before = items();
+    render(<Page items={before} />);
+    await expandAll();
+    openMenu("jan.pdf");
+    await pick("Mark duplicate of…");
+    choose(screen.getByLabelText("Mark jan.pdf as a duplicate of"), "feb");
+    fireEvent.click(screen.getByRole("button", { name: "Mark" }));
+    expect(screen.getByText("Duplicate of feb.pdf")).toBeInTheDocument();
+    expect(changes).toHaveBeenCalledTimes(1);
+    const after = changes.mock.calls[0][0] as EvidenceItem[];
+    const saved = after.flatMap((next, at) => decisionFromEdit(before[at], next) ?? []);
+    expect(saved).toEqual([{ documentId: "jan", relationships: [{ kind: "duplicate", otherDocumentId: "feb" }] }]);
   });
 
   it("withdraws from a row after a yes, and reinstates from Excluded documents", async () => {
@@ -421,7 +437,7 @@ describe("PRO-98 review: the list's counts, filters and folders", () => {
     expect(screen.getByText("History")).toBeInTheDocument();
   });
 
-  it("keeps a half-typed note while History opens on another row", async () => {
+  it("keeps a half-typed note while History and Mark open on another row", async () => {
     render(<Page items={items()} />);
     await expandAll();
     openMenu("jan.pdf");
@@ -429,6 +445,8 @@ describe("PRO-98 review: the list's counts, filters and folders", () => {
     fireEvent.change(screen.getByLabelText("Note on jan.pdf"), { target: { value: "half" } });
     openMenu("feb.pdf");
     await pick("History");
+    openMenu("feb.pdf");
+    await pick("Mark duplicate of…");
     expect(screen.getByLabelText("Note on jan.pdf")).toHaveValue("half");
   });
 

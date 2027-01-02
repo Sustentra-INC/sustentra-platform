@@ -432,8 +432,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
   function docMenu(id: string, documentId: string, fileName: string, moves: ActionMenuEntry[]) {
     const own = props.docDetails?.menu(documentId, id) ?? [];
-    // "Move to" sits above History; the rest is the document's own record.
-    const at = own.findIndex((entry) => entry.label === "History");
+    // "Move to" sits under "Add note"; the rest is the document's own record.
+    const at = own.findIndex((entry) => entry.label === "Mark duplicate of…");
     const split = at < 0 ? own.length : at;
     return (
       <ActionMenu

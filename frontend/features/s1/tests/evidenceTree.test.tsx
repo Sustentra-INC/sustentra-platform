@@ -1752,7 +1752,7 @@ describe("row actions on documents and the data point review", () => {
 
   const menuNames = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((entry) => entry.textContent);
 
-  it("PRO-186: a document's menu is Add note, Move to, History and Withdraw, even where tasks and requests exist", async () => {
+  it("PRO-186: a document's menu is Add note, Move to, Mark duplicate of, History and Withdraw, even where tasks and requests exist", async () => {
     render(
       inAssign(
         <EvidenceWorkspace
@@ -1780,7 +1780,7 @@ describe("row actions on documents and the data point review", () => {
     expect(within(row).getByRole("button", { name: "Add to request for feb.pdf" })).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
     await screen.findByRole("menu");
-    expect(menuNames()).toEqual(["Add note", "Move to…", "History", "Withdraw"]);
+    expect(menuNames()).toEqual(["Add note", "Move to…", "Mark duplicate of…", "History", "Withdraw"]);
   });
 
   it("disables Add to request where nothing can be written", async () => {
@@ -1834,7 +1834,7 @@ describe("row actions on documents and the data point review", () => {
     const first = few[0];
     fireEvent.click(screen.getAllByRole("button", { name: `Actions for ${first.filename}` })[0]);
     await screen.findByRole("menu");
-    expect(menuNames()).toEqual(["Add note", "History", "Withdraw"]);
+    expect(menuNames()).toEqual(["Add note", "Mark duplicate of…", "History", "Withdraw"]);
     fireEvent.click(screen.getAllByRole("button", { name: `Add to request for ${first.filename}` })[0]);
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent(first.filename);
   });

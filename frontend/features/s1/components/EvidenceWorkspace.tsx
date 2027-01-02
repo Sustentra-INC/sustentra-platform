@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight, Send, StickyNote, Upload } from "lucide-react";
-import { IconActivity, IconDocument, IconNote, IconSend, IconTrash } from "./icons";
+import { IconActivity, IconCopy, IconDocument, IconNote, IconSend, IconTrash } from "./icons";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 
 import { createAuditIntent, type AuditIntentAction, type SessionAuditEntry } from "../utils/auditIntent";
@@ -184,9 +184,10 @@ export function EvidenceWorkspace({
   const blockTab = tree?.tab ?? ownTab;
   const setBlockTab = tree?.onTabChange ?? setOwnTab;
   const showTree = Boolean(tree);
-  // The tree's row that opened the note and each history: a document on two lines shows each once,
+  // The tree's row that opened the note, the relationship and each history: a document on two lines shows each once,
   // and opening one leaves the others, and what is typed in them, where they are.
   const [noteRow, setNoteRow] = useState<string | null>(null);
+  const [relateRow, setRelateRow] = useState<string | null>(null);
   const [historyRows, setHistoryRows] = useState<Record<string, string>>({});
   // The documents the tree on screen lists (excluded ones are not among them; a facility's tree has its own only).
   const [treeIds, setTreeIds] = useState<ReadonlySet<string> | null>(null);
@@ -205,6 +206,9 @@ export function EvidenceWorkspace({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [noteFor, setNoteFor] = useState<string | null>(null);
+  // "Mark duplicate of…": the document being related, and to which file.
+  const [relateFor, setRelateFor] = useState<string | null>(null);
+  const [relateTarget, setRelateTarget] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
   // The facilities Methodology review shows, once the tree has read them: its accepted list, or the one waiting.
   const [offered, setOffered] = useState<FacilityOption[] | null>(null);
@@ -374,6 +378,28 @@ export function EvidenceWorkspace({
     flash("Note added");
   }
 
+  function markRelationship(documentId: string) {
+    setRelateFor(documentId);
+    setRelateTarget("");
+  }
+
+  function saveRelationship() {
+    if (!relateFor) return;
+    const documentId = relateFor;
+    const target = items.find((i) => i.documentId === relateTarget);
+    if (!target) return;
+    setRelateFor(null);
+    onEvidenceChange((cur) =>
+      cur.map((i) =>
+        i.documentId === documentId
+          ? { ...i, relationships: [...i.relationships, { kind: "duplicate", otherDocumentId: target.documentId }] }
+          : i
+      )
+    );
+    record("mark_duplicate", documentId, null, target.filename);
+    flash(`Marked duplicate of ${target.filename}`);
+  }
+
   function withdraw(documentId: string) {
     if (items.some((i) => i.documentId === documentId)) setWithdrawing(documentId);
   }
@@ -419,6 +445,28 @@ export function EvidenceWorkspace({
       onSave={() => addNote(item.documentId)}
       onCancel={() => setNoteFor(null)}
     />
+  );
+  const relateEditor = (item: EvidenceItem) => (
+    <div className="s1-relate" role="group" aria-label={`Relate ${item.filename}`}>
+      <label>
+        <span>Mark {item.filename} as a duplicate of</span>
+        <Dropdown
+          ariaLabel={`Mark ${item.filename} as a duplicate of`}
+          value={relateTarget}
+          onChange={setRelateTarget}
+          options={[
+            { value: "", label: "Choose a file" },
+            ...items.filter((i) => i.documentId !== item.documentId && i.disposition === "active").map((i) => ({ value: i.documentId, label: i.filename })),
+          ]}
+        />
+      </label>
+      <button className="s1-button s1-button--pri" type="button" disabled={!relateTarget} onClick={saveRelationship}>
+        Mark
+      </button>
+      <button className="s1-linklike" type="button" onClick={() => setRelateFor(null)}>
+        Cancel
+      </button>
+    </div>
   );
   const historyOf = (item: EvidenceItem) => <RowRecord item={item} intents={auditIntents.filter((a) => a.documentId === item.documentId)} />;
 
@@ -466,6 +514,7 @@ export function EvidenceWorkspace({
       return documentEntries(item, {
         writesEnabled,
         onAddNote: at(setNoteRow, () => startNote(documentId)),
+        onMarkDuplicate: at(setRelateRow, () => markRelationship(documentId)),
         onWithdraw: () => withdraw(documentId),
         onReinstate: () => reinstate(documentId),
         onHistory: () => openHistory(documentId, rowId),
@@ -475,11 +524,13 @@ export function EvidenceWorkspace({
       const item = items.find((i) => i.documentId === documentId);
       if (!item) return null;
       const note = noteFor === documentId && noteRow === rowId;
+      const relate = relateFor === documentId && relateRow === rowId;
       const history = expandedIds.includes(documentId) && historyRows[documentId] === rowId;
-      if (!note && !history) return null;
+      if (!note && !relate && !history) return null;
       return (
         <div className="s1-et-docpanel">
           {note ? noteEditor(item) : null}
+          {relate ? relateEditor(item) : null}
           {history ? historyOf(item) : null}
         </div>
       );
@@ -728,6 +779,7 @@ export function EvidenceWorkspace({
                                   onMenu={(open) => setOpenMenuId(open ? item.documentId : null)}
                                   onToggleExpand={() => toggleHistory(item.documentId)}
                                   onAddToRequests={() => setModalDoc(item)}
+                                  onMarkDuplicate={() => markRelationship(item.documentId)}
                                   onWithdraw={() => withdraw(item.documentId)}
                                   onReinstate={() => reinstate(item.documentId)}
                                 />
@@ -742,6 +794,12 @@ export function EvidenceWorkspace({
                                 {noteFor === item.documentId ? (
                                   <tr className="s1-history-row">
                                     <td colSpan={5}>{noteEditor(item)}
+                                    </td>
+                                  </tr>
+                                ) : null}
+                                {relateFor === item.documentId ? (
+                                  <tr className="s1-history-row">
+                                    <td colSpan={5}>{relateEditor(item)}
                                     </td>
                                   </tr>
                                 ) : null}
@@ -925,6 +983,7 @@ function WorkspaceRow(props: {
   onMenu: (open: boolean) => void;
   onToggleExpand: () => void;
   onAddToRequests: () => void;
+  onMarkDuplicate: () => void;
   onWithdraw: () => void;
   onReinstate: () => void;
 }) {
@@ -1054,6 +1113,7 @@ function WorkspaceRow(props: {
           isOpen={props.menuOpen}
           onOpenChange={props.onMenu}
           onAddNote={props.onStartNote}
+          onMarkDuplicate={props.onMarkDuplicate}
           onWithdraw={props.onWithdraw}
           onReinstate={props.onReinstate}
           onHistory={props.onToggleExpand}
@@ -1175,6 +1235,7 @@ function RowMenu({
   isOpen,
   onOpenChange,
   onAddNote,
+  onMarkDuplicate,
   onWithdraw,
   onReinstate,
   onHistory,
@@ -1183,11 +1244,12 @@ function RowMenu({
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onAddNote: () => void;
+  onMarkDuplicate: () => void;
   onWithdraw: () => void;
   onReinstate: () => void;
   onHistory: () => void;
 }) {
-  const entries = documentEntries(item, { writesEnabled: true, onAddNote, onWithdraw, onReinstate, onHistory });
+  const entries = documentEntries(item, { writesEnabled: true, onAddNote, onMarkDuplicate, onWithdraw, onReinstate, onHistory });
   return <ActionMenu label={`Actions for ${item.filename}`} entries={entries} isOpen={isOpen} onOpenChange={onOpenChange} />;
 }
 
@@ -1197,6 +1259,7 @@ function documentEntries(
   on: {
     writesEnabled: boolean;
     onAddNote: () => void;
+    onMarkDuplicate: () => void;
     onWithdraw: () => void;
     onReinstate: () => void;
     onHistory: () => void;
@@ -1210,6 +1273,7 @@ function documentEntries(
       ]
     : [
         { label: "Add note", action: on.onAddNote, icon: <IconNote size={16} />, disabled },
+        { label: "Mark duplicate of…", action: on.onMarkDuplicate, icon: <IconCopy size={16} />, separator: true, disabled },
         { label: "History", action: on.onHistory, icon: <IconActivity size={16} />, separator: true },
         { label: "Withdraw", action: on.onWithdraw, icon: <IconTrash size={16} />, danger: true, separator: true, disabled },
       ];
