@@ -70,7 +70,7 @@ ALL4, SUM, GAP = (1, 2, 3, 4), ("sum", "yes"), ("difference", "yes")
 FACTS = [
     *ask_claims.facts_of({"needs_attention": [
         {"order": 1, "ref": "line:attention:review", "count": 30}, {"order": 2, "ref": "req:attention:unsent", "count": 1},
-        {"order": 3, "ref": "calc:attention:examine", "count": 9}, {"order": 4, "ref": "req:attention:awaiting", "count": 1}]}),
+        {"order": 3, "ref": "calc:attention:examine", "count": 9}, {"order": 5, "ref": "calc:attention:reported", "count": 1}, {"order": 4, "ref": "req:attention:awaiting", "count": 1}]}),
     *ask_claims.facts_of({"comparisons": [{"ref": "calc:scope1_total", "unit": "t CO2e", "reported": 70, "recalculated": 50,
                                            "difference": -20, "status": "exceeds_tolerance"}], "tolerance_pct": 5.0}),
     worked(1, "650", "MMBtu", (1, 2, 3), SUM, site(KENT), *GAS), worked(2, "570", "MMBtu", (1, 2, 4), SUM, site(TAC), *GAS),
@@ -272,6 +272,74 @@ CASES: dict[str, tuple[tuple[str, list[dict[str, Any]]], list[tuple[str, list[di
          [stated("Scope 1 is 50 t CO2e, a difference of -20 t CO2e", ("calc:scope1_total", "50", "t CO2e"), ("calc:scope1_total", "-20", "t CO2e"))]),
         [("Scope 1 is 50 t CO2e, a difference of -21 t CO2e [calc:scope1_total].",
           [stated("Scope 1 is 50 t CO2e, a difference of -21 t CO2e", ("calc:scope1_total", "50", "t CO2e"), ("calc:scope1_total", "-21", "t CO2e"))])]),
+    "the size of a difference, with its direction": (
+        ("Scope 1 recalculates to 50 t CO2e, which is 20 t CO2e lower than reported [calc:scope1_total].",
+         [stated("Scope 1 recalculates to 50 t CO2e", ("calc:scope1_total", "50", "t CO2e")),
+          stated("20 t CO2e lower than reported", ("calc:scope1_total", "20", "t CO2e"))]),
+        [(f"Scope 1 recalculates to 50 t CO2e, which is {n} t CO2e {way} [calc:scope1_total].",
+          [stated("Scope 1 recalculates to 50 t CO2e", ("calc:scope1_total", "50", "t CO2e")),
+           stated(f"{n} t CO2e {way}", ("calc:scope1_total", v, "t CO2e"))])
+         for n, way, v in (("20", "higher than reported", "20"), ("20", "higher than reported", "-20"), ("21", "lower than reported", "21"))]
+        + [("Scope 1 is 20 t CO2e [calc:scope1_total].", [stated("Scope 1 is 20 t CO2e", ("calc:scope1_total", "20", "t CO2e"))])]),
+    "a tolerance that is exceeded": (
+        ("Scope 1 is 50 t CO2e, so the tolerance is exceeded [calc:scope1_total].",
+         [stated("Scope 1 is 50 t CO2e", ("calc:scope1_total", "50", "t CO2e")), state("the tolerance is exceeded", "exceeds_tolerance", "calc:scope1_total")]),
+        [("Scope 1 is 50 t CO2e, so the tolerance is not exceeded [calc:scope1_total].",
+          [stated("Scope 1 is 50 t CO2e", ("calc:scope1_total", "50", "t CO2e")), state("the tolerance is not exceeded", what, "calc:scope1_total")])
+         for what in ("exceeds_tolerance", "within_tolerance")]),
+    "a total still to be entered": (
+        ("1 reported total still has to be entered [calc:attention:reported]",
+         [state("1 reported total still has to be entered", "not_entered", "calc:attention:reported")]),
+        [("1 reported total was entered [calc:attention:reported]", [state("1 reported total was entered", "not_entered", "calc:attention:reported")])]),
+    "the others": (
+        (f"k-gas-4.pdf is not accepted {K4}. The other {KENT} gas bills are accepted.",
+         [state("k-gas-4.pdf is not accepted", "not_accepted", "doc:k4"),
+          stated(f"The other {KENT} gas bills are accepted", ("documents",), kind="state", state="accepted")]),
+        [  # one of the others is not; the one named is none of them; nothing was named before
+            (f"k-gas-4.pdf is not accepted {K4}. The other gas bills are accepted.",
+             [state("k-gas-4.pdf is not accepted", "not_accepted", "doc:k4"),
+              stated("The other gas bills are accepted", ("documents",), kind="state", state="accepted")]),
+            (f"k-gas-4.pdf is not accepted {K4}. The other {ELY} bills are accepted.",
+             [state("k-gas-4.pdf is not accepted", "not_accepted", "doc:k4"),
+              stated(f"The other {ELY} bills are accepted", ("documents",), kind="state", state="accepted")]),
+            (f"k-gas-1.pdf is accepted {K1}. The other {KENT} gas bills are accepted.",
+             [state("k-gas-1.pdf is accepted", "accepted", "doc:k1"),
+              stated(f"The other {KENT} gas bills are accepted", ("documents",), kind="state", state="accepted")]),
+            (f"The other {KENT} gas bills are accepted.", [stated(f"The other {KENT} gas bills are accepted", ("documents",), kind="state", state="accepted")])]),
+    "some of them": (
+        ("Some gas bills are still waiting for review [doc:k4].", [state("Some gas bills are still waiting for review", "waiting", "doc:k4", "doc:t2b")]),
+        [("The gas bills are still waiting for review [doc:k4].", [state("The gas bills are still waiting for review", "waiting", "doc:k4", "doc:t2b")]),
+         ("Some gas bills are still waiting for review [doc:k1].", [state("Some gas bills are still waiting for review", "waiting", "doc:k1")])]),
+    "a bill for one month only": (
+        (f"{TAC} has a propane bill for February only [calc:check:tp].",
+         [stated(f"{TAC} has a propane bill for February only", ("calc:check:tp",), kind="missing", period="2025-01,2025-03..2025-04")]),
+        [(f"{TAC} has a propane bill for March only [calc:check:tp].",
+          [stated(f"{TAC} has a propane bill for March only", ("calc:check:tp",), kind="missing", period=p)])
+         for p in ("2025-01,2025-03..2025-04", "2025-01..2025-02,2025-04", "2025-03")]),
+    "why a total is provisional": (
+        ("Scope 1 is 50 t CO2e [calc:scope1_total]. This is provisional because some bills have not been accepted yet.",
+         [stated("Scope 1 is 50 t CO2e", ("calc:scope1_total", "50", "t CO2e")),
+          state("This is provisional because some bills have not been accepted yet", "incomplete", "calc:scope1_total")]),
+        [(f"Scope 1 is 50 t CO2e [calc:scope1_total]. This is {why}.",
+          [stated("Scope 1 is 50 t CO2e", ("calc:scope1_total", "50", "t CO2e")), state(f"This is {why}", "incomplete", "calc:scope1_total")])
+         for why in ("provisional because the bills have not been accepted yet", "provisional because some bills have been rejected",
+                     "provisional because no bills have been accepted")]),
+    "bills that have values waiting": (
+        ("Three bills have values waiting for review [doc:k4][doc:t2b][doc:kp].",
+         [stated("Three bills have values waiting for review", ("doc:k4",), ("doc:t2b",), ("doc:kp",), kind="count", value="3", state="waiting")]),
+        [("Two bills have values waiting for review [doc:k4][doc:t2b].",
+          [stated("Two bills have values waiting for review", ("doc:k4",), ("doc:t2b",), kind="count", value="2", state="waiting")]),
+         ("Three bills have values waiting for review [doc:k4][doc:k1][doc:kp].",
+          [stated("Three bills have values waiting for review", ("doc:k4",), ("doc:k1",), ("doc:kp",), kind="count", value="3", state="waiting")])]),
+    "how many gaps": (
+        (f"Three gaps: {TAC} has no natural gas bill for March 2025 [calc:check:tg], {ELY} has no electricity bill for February 2025 "
+         f"[calc:check:ep] and {TAC} has no propane bill for January 2025 [calc:check:tp].",
+         GAPS := [stated(f"{s} has no {f} bill for {m} 2025", (f"calc:check:{r}",), kind="missing", state="missing", period=p) for s, f, m, r, p in (
+             (TAC, "natural gas", "March", "tg", "2025-03"), (ELY, "electricity", "February", "ep", "2025-02"), (TAC, "propane", "January", "tp", "2025-01"))]),
+        [(f"Four gaps: {TAC} has no natural gas bill for March 2025 [calc:check:tg], {ELY} has no electricity bill for February 2025 "
+          f"[calc:check:ep] and {TAC} has no propane bill for January 2025 [calc:check:tp].", GAPS),
+         (f"Two gaps: {TAC} has no natural gas bill for March 2025 [calc:check:tg] and {ELY} has no electricity bill for February 2025 "
+          "[calc:check:ep].", GAPS[:2])]),
     "the set the words name": (
         ("Three bills are not accepted [doc:k4].",
          [stated("Three bills are not accepted", ("doc:k4",), ("doc:t2b",), ("doc:kp",), kind="count", value="3", state="not_accepted")]),
