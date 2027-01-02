@@ -258,3 +258,218 @@ def test_parts_that_replace_each_other_with_no_identical_file_are_read_as_before
     decide(engagement, first, ("superseded_by", parts[1]))
     decide(engagement, second, ("superseded_by", parts[0]))
     assert total(engagement) == co2e(OLD, CORRECTED)
+
+
+def uploads(engagement: str, order: str) -> tuple[str, str, str]:
+    """The old bill and two files of its correction, the old one uploaded first or last."""
+
+    if order == "old-first":
+        old = bill(engagement, "old")
+        return old, bill(engagement, "corrected"), bill(engagement, "corrected")
+    first, second = bill(engagement, "corrected"), bill(engagement, "corrected")
+    return bill(engagement, "old"), first, second
+
+
+@pytest.mark.parametrize("order", ["old-first", "correction-first"])
+@pytest.mark.parametrize("marked", [0, 1], ids=["named", "copy"])
+@pytest.mark.parametrize("accepted", [False, True], ids=["copy-not-accepted", "copy-accepted"])
+def test_a_correction_marked_a_duplicate_of_the_bill_it_replaced_brings_the_old_bill_back_once(
+        order: str, marked: int, accepted: bool) -> None:
+    engagement, _ = setup()
+    old, *new = uploads(engagement, order)
+    values(engagement, old, OLD)
+    decide(engagement, new[0], ("supersedes", old))
+    if accepted:
+        values(engagement, new[1], CORRECTED)
+    before = total(engagement)
+    assert before == (co2e(CORRECTED) if accepted else None)
+    claim = [("supersedes", old)] if marked == 0 else []
+    decide(engagement, new[marked], *claim, ("duplicate", old))
+    assert total(engagement) == co2e(OLD)
+    decide(engagement, new[marked], *claim)  # taken back
+    assert total(engagement) == before
+
+
+def test_the_mark_cancels_a_replacement_written_on_the_old_bill() -> None:
+    engagement, _ = setup()
+    old, new, copy = uploads(engagement, "old-first")
+    values(engagement, old, OLD)
+    values(engagement, copy, CORRECTED)
+    decide(engagement, old, ("superseded_by", new))
+    decide(engagement, new, ("duplicate", old))
+    assert total(engagement) == co2e(OLD)
+
+
+@pytest.mark.parametrize("copies_of", ["the-correction", "none"])
+def test_in_a_chain_the_mark_cancels_only_the_last_replacement(copies_of: str) -> None:
+    engagement, _ = setup()
+    old, middle, last = bill(engagement, "old"), bill(engagement, "corrected"), bill(engagement, "third")
+    values(engagement, old, OLD)
+    values(engagement, middle, CORRECTED)
+    if copies_of == "the-correction":
+        values(engagement, bill(engagement, "third"), THIRD)
+    else:
+        values(engagement, last, THIRD)
+    decide(engagement, middle, ("supersedes", old))
+    decide(engagement, last, ("supersedes", middle))
+    assert total(engagement) == co2e(THIRD)
+    decide(engagement, last, ("supersedes", middle), ("duplicate", middle))
+    assert total(engagement) == co2e(CORRECTED)
+
+
+def test_marks_all_the_way_down_a_chain_count_the_first_bill_once() -> None:
+    engagement, _ = setup()
+    old = bill(engagement, "old")
+    middle = [bill(engagement, "corrected") for _ in range(2)]
+    last = [bill(engagement, "third") for _ in range(2)]
+    for document, therms in ((old, OLD), (middle[1], CORRECTED), (last[1], THIRD)):
+        values(engagement, document, therms)
+    decide(engagement, middle[0], ("supersedes", old), ("duplicate", old))
+    decide(engagement, last[0], ("supersedes", middle[0]), ("duplicate", middle[0]))
+    assert total(engagement) == co2e(OLD)
+
+
+def test_a_mark_on_a_correction_that_was_corrected_again_brings_nothing_back_beside_it() -> None:
+    engagement, _ = setup()
+    old = bill(engagement, "old")
+    middle = [bill(engagement, "corrected") for _ in range(2)]
+    last = bill(engagement, "third")
+    values(engagement, old, OLD)
+    values(engagement, last, THIRD)
+    decide(engagement, middle[0], ("supersedes", old), ("duplicate", old))
+    decide(engagement, last, ("supersedes", middle[0]))
+    assert total(engagement) == co2e(THIRD)
+
+
+def test_a_mark_naming_an_old_bill_that_was_withdrawn_leaves_the_correction_to_its_copy() -> None:
+    engagement, _ = setup()
+    old, new, copy = uploads(engagement, "old-first")
+    values(engagement, copy, CORRECTED)
+    decide(engagement, old, disposition="withdrawn")
+    decide(engagement, new, ("supersedes", old), ("duplicate", old))
+    assert total(engagement) == co2e(CORRECTED)
+
+
+def test_a_mark_on_one_part_of_a_split_correction_is_a_mark_on_that_part_alone() -> None:
+    engagement, _ = setup()
+    old, new = bill(engagement, "old"), bill(engagement, "corrected")
+    bill(engagement, "corrected")
+    values(engagement, old, OLD)
+    parts = [part_of(engagement, new) for _ in range(2)]
+    for part in parts:
+        values(engagement, part, CORRECTED)
+    decide(engagement, new, ("supersedes", old))
+    assert total(engagement) == co2e(CORRECTED, CORRECTED)
+    decide(engagement, parts[0], ("duplicate", old))
+    assert total(engagement) == co2e(CORRECTED)
+
+
+def test_a_correction_marked_as_two_old_bills_goes_by_the_one_that_is_left() -> None:
+    engagement, _ = setup()
+    gone, old = bill(engagement, "old"), bill(engagement, "third")
+    new = [bill(engagement, "corrected") for _ in range(3)]
+    values(engagement, old, THIRD)
+    values(engagement, new[2], CORRECTED)
+    decide(engagement, gone, disposition="withdrawn")
+    decide(engagement, new[0], ("supersedes", gone), ("duplicate", gone))
+    decide(engagement, new[1], ("supersedes", old), ("duplicate", old))
+    assert total(engagement) == co2e(THIRD)
+
+
+def test_a_mark_that_names_a_withdrawn_bill_does_not_undo_the_mark_made_on_its_correction() -> None:
+    engagement, _ = setup()
+    gone = bill(engagement, "old")
+    middle = [bill(engagement, "corrected") for _ in range(2)]
+    last = [bill(engagement, "third") for _ in range(2)]
+    values(engagement, middle[1], CORRECTED)
+    values(engagement, last[1], THIRD)
+    decide(engagement, gone, disposition="withdrawn")
+    decide(engagement, middle[0], ("supersedes", gone), ("duplicate", gone))
+    decide(engagement, last[0], ("supersedes", middle[0]), ("duplicate", middle[0]))
+    assert total(engagement) == co2e(CORRECTED)
+
+
+def test_a_correction_of_the_correction_made_by_a_part_and_then_marked_a_duplicate_does_not_block_the_mark() -> None:
+    engagement, _ = setup()
+    old = bill(engagement, "old")
+    middle = [bill(engagement, "corrected") for _ in range(2)]
+    last = bill(engagement, "third")
+    part = part_of(engagement, last)
+    values(engagement, old, OLD)
+    values(engagement, middle[1], CORRECTED)
+    decide(engagement, part, ("supersedes", middle[0]))
+    decide(engagement, last, ("duplicate", middle[0]))
+    decide(engagement, middle[0], ("supersedes", old), ("duplicate", old))
+    assert total(engagement) == co2e(OLD)
+
+
+def test_two_bills_that_replace_each_other_through_a_part_of_a_split_file_still_count_once() -> None:
+    engagement, _ = setup()
+    old, new, copy = bill(engagement, "old"), bill(engagement, "corrected"), bill(engagement, "old")
+    _third = bill(engagement, "old")
+    mine, theirs = part_of(engagement, old), part_of(engagement, new)
+    values(engagement, mine, OLD)
+    values(engagement, theirs, CORRECTED)
+    decide(engagement, old, ("supersedes", new))
+    decide(engagement, theirs, ("supersedes", copy))
+    assert total(engagement) == co2e(OLD)
+
+
+def test_a_loop_through_identical_files_never_replaces_the_file_chosen_to_count() -> None:
+    engagement, _ = setup()
+    other = bill(engagement, "corrected")
+    same = [bill(engagement, "old") for _ in range(3)]
+    values(engagement, other, CORRECTED)
+    for document in same:
+        values(engagement, document, OLD)
+    decide(engagement, same[0], ("superseded_by", other))
+    decide(engagement, same[1], ("supersedes", other))
+    decide(engagement, same[2], ("superseded_by", same[0]), ("supersedes", other))
+    assert total(engagement) == co2e(OLD)
+
+
+# --- one test for each limit of the rule ----------------------------------------------------------
+
+
+def test_a_withdrawn_identical_file_named_as_the_replacement_replaces_nothing_though_another_is_left() -> None:
+    engagement, _ = setup()
+    first, second, _third = (bill(engagement, "old") for _ in range(3))
+    values(engagement, first, OLD)
+    decide(engagement, first, ("superseded_by", second))
+    decide(engagement, second, disposition="withdrawn")
+    assert total(engagement) == co2e(OLD)
+
+
+def test_a_part_of_a_withdrawn_identical_file_named_as_the_replacement_replaces_nothing() -> None:
+    engagement, _ = setup()
+    first, second, _third = (bill(engagement, "old") for _ in range(3))
+    values(engagement, first, OLD)
+    decide(engagement, part_of(engagement, second), ("supersedes", first))
+    decide(engagement, second, disposition="withdrawn")
+    assert total(engagement) == co2e(OLD)
+
+
+def test_the_parts_of_a_replaced_bill_stay_out_when_the_correction_was_withdrawn_and_corrected() -> None:
+    engagement, _ = setup()
+    old = bill(engagement, "old")
+    values(engagement, part_of(engagement, old), OLD)
+    middle, _copy = bill(engagement, "corrected"), bill(engagement, "corrected")
+    decide(engagement, middle, ("supersedes", old), disposition="withdrawn")
+    last = bill(engagement, "third")
+    values(engagement, last, THIRD)
+    decide(engagement, last, ("supersedes", middle))
+    assert total(engagement) == co2e(THIRD)
+
+
+def test_a_contradiction_among_bills_with_no_identical_file_is_read_as_before_whatever_else_is_uploaded() -> None:
+    engagement, _ = setup()
+    first, second = bill(engagement, "old"), bill(engagement, "corrected")
+    mine, part = part_of(engagement, first), part_of(engagement, second)
+    values(engagement, mine, OLD)
+    values(engagement, part, CORRECTED)
+    decide(engagement, first, ("superseded_by", part))
+    decide(engagement, second, ("superseded_by", first))
+    before = total(engagement)
+    assert before == co2e(CORRECTED)
+    bill(engagement, "third"), bill(engagement, "third")  # identical files that have nothing to do with it
+    assert total(engagement) == before
