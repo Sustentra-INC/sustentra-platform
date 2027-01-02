@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.api import added_values as added_values_api
 from backend.app.api import reviews as reviews_api
@@ -281,23 +282,24 @@ def test_the_record_does_not_excuse_the_unit_of_a_value_added_before(page: Memor
                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     parsed = {**text_bill(f"Facility: {KENT}\n{HEAD}Meter\tPeriod\tUsage (kWh)\nM-1\tJan\t1,260\n"), "document_id": DOC}
     items = electricity.ElectricityExtractor().extract(parsed, TARGETS, EVIDENCE).candidates
-    store(page, [i for i in items if i["field_name"] not in ("activity_quantity", "activity_unit")], POWER)
+    dates = [{**i, "normalized_value": day} for i in items for name, day in
+             (("service_period_start", "2025-01-01"), ("service_period_end", "2025-01-31")) if i["field_name"] == name]
+    store(page, [i for i in items if i["field_name"] not in ("activity_quantity", "activity_unit", "service_period_start",
+                                                            "service_period_end")] + dates, POWER)
 
-    def typed(number: str) -> None:
-        answer = page.show()
-        record = {**answer["record"], "date_kind": "period", "period_start": "2025-01-01", "period_end": "2025-01-31",
-                  "quantity": {**answer["record"]["quantity"], "number": number, "unit": "'000 kWh"}}
-        status, saved = page.save(record, answer["version"])
-        assert status == 200, saved
+    with monkeypatch.context() as patch:  # added with the highlighter before the fix
+        before_the_fix(patch)
+        body = added_values_api.AddedValueRequest(field_name="activity_quantity", value="1260", unit="'000 kWh",
+                                                  note="Bill page 1")
 
-    typed("1260")
-    with monkeypatch.context() as patch:
-        patch.setattr(rec, "refused_units", lambda *a: [])
-        status, accepted = page.accept()
-    assert status == 200, accepted
-    assert page.undo()[0] == 200
-    typed("1300")
-    status, refused = page.accept()
+        async def route() -> Any:
+            return await run_in_threadpool(added_values_api.add_value, DOC, body, page.request, page.user, None)
+
+        status, added = page.run(route)
+    assert status == 200, added  # called as a function: no status of its own
+    answer = page.show()
+    assert answer["record"]["quantity"]["unit"] == "'000 kWh", answer["record"]
+    status, refused = page.accept()  # Accept as it stands: the words on it are the reviewer's, not the document's
     assert status == 422 and "quantity.unit" in refused["missing"], refused
 
 
