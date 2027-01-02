@@ -61,6 +61,9 @@ DELETED = "(deleted)"
 AI = "Sustentra's AI"
 
 # --- the list of events ------------------------------------------------------------------------------
+# The Activity log page's own event (PRO-199): a document's values saved with another figure. Only that page shows it:
+# today's log and the admin's audit log leave it out, so neither changes while the page is off.
+VALUES_EDITED = "document_values_edited"
 # event_type -> the short label (what kind of event it is). The summary sentence is built by ``_summary``.
 EVENT_LABELS: dict[str, str] = {
     # the engagement and its Setup
@@ -78,6 +81,7 @@ EVENT_LABELS: dict[str, str] = {
     "document_partial_accepted": "Partly read document accepted as is",  # C-1
     "document_record_accepted": "Document record accepted",  # PRO-101
     "document_record_accept_undone": "Document record Accept undone",  # PRO-101
+    VALUES_EDITED: "Document values edited",  # PRO-199
     # value review
     "review_value_accepted": "Value accepted",
     "review_value_edited": "Value edited",
@@ -345,6 +349,7 @@ async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: F
     if filters.to_ts is not None:
         where.append("a.created_at < :to_ts")
         params["to_ts"] = filters.to_ts
+    where.append(f"a.event_type <> '{VALUES_EDITED}'")
     if as_listed:
         where.append(_PART_OF_AN_UNDO)
     target = _target_sql(filters, params)
