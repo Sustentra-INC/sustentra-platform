@@ -18,7 +18,7 @@ import asyncio
 import logging
 import time
 from collections import deque
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -37,6 +37,7 @@ from backend.app.services import ask_sustentra as ask
 from backend.app.services import ask_tools, engagement_setup
 from backend.app.services.audit_log import write_audit_event
 
+Reply = TypeVar("Reply", bound=BaseModel)
 logger = logging.getLogger("sustentra.ask")
 
 router = APIRouter(prefix="/v1", tags=["assistant"])
@@ -193,13 +194,14 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
 
     deadline = time.monotonic() + ask.MAX_SECONDS
 
-    async def call_and_record(system: str, content: str, left: float) -> StructuredReply[ask.Step]:
+    async def call_and_record(system: str, content: str, left: float,
+                              output_type: type[Reply]) -> StructuredReply[Reply]:
         """One model call and its ledger row, as one task that is shielded from the question's timeout: a call that
         has started is always recorded, even after the 504 went back."""
 
         sized = new_client(settings, timeout_s=left) or client  # this call may take at most the time left
         reply = await asyncio.to_thread(sized.structured, system=system, content=content,
-                                        output_type=ask.Step, max_tokens=ask.MAX_STEP_TOKENS)
+                                        output_type=output_type, max_tokens=ask.MAX_STEP_TOKENS)
         totals["input"] += reply.usage.prompt_tokens
         totals["output"] += reply.usage.output_tokens
         async with sessions() as session, session.begin():  # whatever its outcome
@@ -208,15 +210,17 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
                                   provider=client.provider, reply=reply, user_id=user.id)
         return reply
 
-    async def ask_model(system: str, content: str) -> ask.Step:
+    async def call_model(system: str, content: str, output_type: type[Reply]) -> Reply:
         left = deadline - time.monotonic()
-        if left < ask.CALL_SECONDS:  # not enough time left for a call to finish in
+        judge = output_type is ask.Judgement
+        if left < (ask.JUDGE_MIN_SECONDS if judge else ask.CALL_SECONDS):  # not enough time for a call to finish in
             raise TimeoutError
         totals["calls"] += 1
-        task = asyncio.ensure_future(call_and_record(system, content, left))
+        task = asyncio.ensure_future(call_and_record(
+            system, content, left if judge else max(left - ask.JUDGE_RESERVE, left / 2), output_type))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # never an unretrieved exception
         calls.append(task)
-        reply: StructuredReply[ask.Step] | None = None
+        reply: StructuredReply[Reply] | None = None
         try:
             reply = await asyncio.shield(task)
         except LlmRequestRejected as exc:
@@ -233,6 +237,15 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
             raise ask.ModelFailed("unavailable")
         return reply.output
 
+    async def ask_model(system: str, content: str) -> ask.Step:
+        return await call_model(system, content, ask.Step)
+
+    async def ask_judge(system: str, content: str) -> ask.Judgement:
+        return await call_model(system, content, ask.Judgement)
+
+    async def ask_isolated(system: str, content: str) -> ask.GeneralReply:
+        return await call_model(system, content, ask.GeneralReply)
+
     context = ask_tools.Context(engagement, user, sessions)
 
     async def look(call: ask.ToolCall, evidence: ask.Evidence) -> str:
@@ -243,7 +256,9 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
     try:
         outcome = await asyncio.wait_for(ask.run(
             body.question, history, ask=ask_model, look=look, check_limit=check_limit, contacts=contacts,
-            category_ok=ask_tools.category_checker(engagement)), timeout=ask.MAX_SECONDS)
+            category_ok=ask_tools.category_checker(engagement), standing=ask_tools.STANDING,
+            own_names=lambda: ask_tools.own_names(context), records=lambda: ask_tools.records(context),
+            ask_isolated=ask_isolated, judge=ask_judge, own_sentences=ask_tools.OWN_SENTENCES), timeout=ask.MAX_SECONDS)
     except TimeoutError:
         await _audit(sessions, request, user, engagement, _meta(meta, "ask_timeout", [], totals["calls"], totals))
         return _refuse(504, "ask_timeout", ask.TIMEOUT)

@@ -7,7 +7,7 @@ import type { RequestType } from "../types/requests";
  * assistant.md. The route is live for the real engagement only; the demo's assistant stays on its own fixture route.
  */
 
-export type AskStatus = "answered" | "no_data" | "unverified";
+export type AskStatus = "answered" | "no_data" | "unverified" | "general";
 
 export interface Citation {
   ref: string;

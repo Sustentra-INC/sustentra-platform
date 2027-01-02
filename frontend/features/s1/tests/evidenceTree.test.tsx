@@ -183,6 +183,23 @@ const expandAll = async () => {
 };
 
 describe("the Evidence tree", () => {
+  it("closes everything and opens it again with arrows pointing the way they fold", async () => {
+    render(<Harness />);
+    await expandAll();
+    const open = () => [...document.querySelectorAll("[aria-expanded]")].map((el) => el.getAttribute("aria-expanded"));
+    // React numbers the icon masks anew on each draw.
+    const rows = () => document.querySelector('[role="tabpanel"]')!.innerHTML.replace(/m_r_\w+_/g, "mask");
+    const before = [open(), rows()];
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.queryByText("Stationary combustion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect([open(), rows()]).toEqual(before);
+    // The top arrow starts at the top edge: "M8 8" points up, away from the middle; "M8 4" points down, into it.
+    const drawn = (name: string) => screen.getByRole("button", { name }).querySelector("path")!.getAttribute("d");
+    expect(drawn("Expand all")).toBe("M8 8l4-4 4 4M8 16l4 4 4-4");
+    expect(drawn("Collapse all")).toBe("M8 4l4 4 4-4M8 20l4-4 4 4");
+  });
+
   it("shows the three blocks, the scopes, document counts and % accepted", async () => {
     render(<Harness />);
     // two tabs; Supporting evidence is selected, with Block 2 above its scopes
