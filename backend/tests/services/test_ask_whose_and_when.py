@@ -378,6 +378,7 @@ def test_the_writer_and_the_second_reader_have_the_same_list() -> None:
     ("Transmission and distribution losses are in category 4 of Scope 3.", False), ("T&D losses fall under category 9.", False),
     ("Equity share and control are the two ways to draw the boundary.", True), ("Equity share and control are the four ways to draw the boundary.", False),
     ("T&D losses of purchased electricity are in category 3.", True), ("T&D losses of purchased electricity are in category 2.", False),
+    ("T&D losses are in category 3, fuel- and energy-related activities.", True), ("T&D losses are in category 3,5 of them.", False),
     ("Commuting by staff is in category 7.", True), ("Commuting by staff is in category 8.", False),
     ("Commuting is category 7 of Scope 3.", True), ("Commuting is category 6 of Scope 3.", False),
     ("Waste a company sends to landfill is reported in category 5.", True), ("Waste a company sends to landfill is reported in category 12.", False),

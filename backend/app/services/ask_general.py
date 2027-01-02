@@ -90,7 +90,7 @@ _TEENS = ("two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|f
 _TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
 # "one" counts something only before a word for a thing that is counted ("one of the", "one company" say no figure)
 _NUMBER_OR_WORD = re.compile(
-    rf"\d[\d,]*(?:\.\d+)?|\b(?:(?:{_TENS})(?:[-\s](?:one|two|three|four|five|six|seven|eight|nine))?|{_TEENS}|hundreds?|"
+    rf"\d+(?:,\d+)*(?:\.\d+)?|\b(?:(?:{_TENS})(?:[-\s](?:one|two|three|four|five|six|seven|eight|nine))?|{_TEENS}|hundreds?|"
     r"thousands?|millions?|billions?|dozens?|(?<!net )(?<!net-)zero)\b"
     r"|\b(?:one|single)\b(?=\s+(?:\w+\s+)?(?:categor|scope|method|level|gas\b|gases|approach|type|kind)\w*)", re.IGNORECASE)
 
