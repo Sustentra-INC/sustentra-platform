@@ -261,8 +261,8 @@ export function lineTarget(line: NamedLine, year: string | null, engagement: Eng
     period,
     headerLine: name,
     defaultType: "clarify",
-    // The title is the person's own sentence; the line, facility and period show under it.
-    prefill: "",
+    // As every Add to requests window: what it is about, then a colon. The request line shows nothing else under it.
+    prefill: `${name}: `,
   };
 }
 

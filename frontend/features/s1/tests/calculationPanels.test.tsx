@@ -321,8 +321,8 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add to request" }));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Natural gas");
-    // The title is the person's own sentence: nothing is added until it is written (R1).
-    expect((within(dialog).getByLabelText("What is needed") as HTMLTextAreaElement).value).toBe("");
+    // Starts with the line's name and a colon, as every Add to requests window does.
+    expect((within(dialog).getByLabelText("What is needed") as HTMLTextAreaElement).value).toMatch(/^.+: $/);
     fireEvent.change(within(dialog).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests?$/ }));
     await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));

@@ -1891,8 +1891,8 @@ describe("row actions on documents and the data point review", () => {
     expect(screen.queryByRole("button", { name: "Assign to…" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add to request" }));
     const dialog = await screen.findByRole("dialog", { name: "Add to requests" });
-    // The title is the person's own sentence: nothing is added until it is written (R1).
-    expect(within(dialog).getByLabelText("What is needed")).toHaveValue("");
+    // Starts with the line's name and a colon, as every Add to requests window does.
+    expect((within(dialog).getByLabelText("What is needed") as HTMLTextAreaElement).value).toBe("Kent · Natural gas: ");
     fireEvent.change(within(dialog).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add to requests" }));
     expect(onSaveAsk).toHaveBeenCalledWith(expect.objectContaining({ origin: "calculation_line", lineKey: KENT.key, itemLabel: "Kent · Natural gas", whatIsNeeded: "Please send the March bill." }));
