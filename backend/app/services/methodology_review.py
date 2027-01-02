@@ -390,6 +390,10 @@ def row_field(field_id: str) -> dict[str, Any] | None:
         allowed = {"set": list(GWP_SETS), "horizon": list(GWP_HORIZONS)}
     field = _field(field_id, group, label, kind, allowed)
     field["box"] = ROW_GROUP_BOX[next(name for name, spec in ROW_GROUPS.items() if spec[0] == prefix)]
+    if prefix == "factor:scope1":  # fuels: the sources of the spec's row 13, never one of electricity alone
+        from backend.app.services import ef_source  # late, as below
+
+        next(p for p in field["parts"] if p["key"] == "source_id")["allowed"] = list(ef_source.STATIONARY_SOURCE_IDS)
     if kind == "gwp":
         field["allowed_labels"] = {"set": dict(GWP_SET_LABELS)}
     field["user_added"] = True

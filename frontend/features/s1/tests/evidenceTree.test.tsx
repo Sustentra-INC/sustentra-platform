@@ -183,6 +183,23 @@ const expandAll = async () => {
 };
 
 describe("the Evidence tree", () => {
+  it("closes everything and opens it again with arrows pointing the way they fold", async () => {
+    render(<Harness />);
+    await expandAll();
+    const open = () => [...document.querySelectorAll("[aria-expanded]")].map((el) => el.getAttribute("aria-expanded"));
+    // React numbers the icon masks anew on each draw.
+    const rows = () => document.querySelector('[role="tabpanel"]')!.innerHTML.replace(/m_r_\w+_/g, "mask");
+    const before = [open(), rows()];
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.queryByText("Stationary combustion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect([open(), rows()]).toEqual(before);
+    // The top arrow starts at the top edge: "M8 8" points up, away from the middle; "M8 4" points down, into it.
+    const drawn = (name: string) => screen.getByRole("button", { name }).querySelector("path")!.getAttribute("d");
+    expect(drawn("Expand all")).toBe("M8 8l4-4 4 4M8 16l4 4 4-4");
+    expect(drawn("Collapse all")).toBe("M8 4l4 4 4-4M8 20l4-4 4 4");
+  });
+
   it("shows the three blocks, the scopes, document counts and % accepted", async () => {
     render(<Harness />);
     // two tabs; Supporting evidence is selected, with Block 2 above its scopes
@@ -1363,8 +1380,9 @@ describe("the data point review", () => {
     expect(within(jan).getAllByRole("cell")[0]).toHaveTextContent("01/01/25 – 01/31/25");
     expect(within(jan).getAllByRole("cell")[1]).toHaveTextContent("120 therm");
     expect(jan).not.toHaveTextContent("days");
-    // Who accepted it is behind the clock: initials, never a name or an email in the table.
-    expect(within(jan).getByRole("img", { name: /^Accepted by MO · 03\/02\/25, / })).toBeInTheDocument();
+    // Who accepted it is behind the clock, never a name or an email written in the table. To screen readers and on
+    // hover the person is named in full.
+    expect(within(jan).getByRole("img", { name: /^Accepted by M\. Osei · 03\/02\/25, / })).toBeInTheDocument();
     // The unreviewed (Feb) and rejected (Mar) values are not on the page at all.
     expect(within(table).queryByText(/99 therm/)).toBeNull();
     expect(within(table).queryByText(/1\.03 MMBtu/)).toBeNull();
@@ -1578,7 +1596,7 @@ describe("the data point review", () => {
     renderSchedule();
     const d = new Date(at);
     const day = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}/25`;
-    expect(await screen.findByRole("img", { name: new RegExp(`^Accepted by ZÅ · ${day}, `) })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: new RegExp(`^Accepted by Zoë Ångström · ${day}, `) })).toBeInTheDocument();
     fireEvent.click(screen.getByText(/Line history/));
     expect(screen.getByText(new RegExp(`^${day}, \\d{2}:\\d{2}$`))).toBeInTheDocument();
   });

@@ -506,8 +506,11 @@ function TeamRows({
   errorAt: (place: SetupErrorPlace) => string | null;
 }) {
   const [ids, setIds] = useState<string[]>(() => team.map(() => newTeamRowId()));
+  // Rows whose name, initials or login were typed in here: typing never locks the row it is in.
+  const [typed, setTyped] = useState<ReadonlySet<string>>(() => new Set());
   const patchMember = (index: number, patch: Partial<TeamMember>) => {
     onEditMember(index);
+    if ("name" in patch || "initials" in patch || "login" in patch) setTyped(new Set(typed).add(ids[index]));
     setTeam(team.map((m, i) => (i === index ? { ...m, ...patch } : m)));
   };
   // The directory could not be read: members are typed in, as before, with a short line saying why.
@@ -516,10 +519,22 @@ function TeamRows({
   const row = `s1-people__row s1-people__row--team${picking ? " s1-people__row--picked" : ""}`;
   const invited = (m: TeamMember) =>
     directory?.members.find((p) => p.email.toLowerCase() === m.login.toLowerCase())?.status === "invited";
-  // A person picked from the list keeps their name, so no one's sign-off shows another's initials: remove the row and
-  // pick again to change the person. Someone invited has no userId yet: their sign-in is their email.
-  const picked = (m: TeamMember) =>
-    Boolean(m.userId) || Boolean(picking && isEmail(m.login) && m.email?.toLowerCase() === m.login.toLowerCase());
+  // A person picked from the list keeps their name and initials, so no one's sign-off shows another's initials: remove the row and
+  // pick again to change the person. Someone invited has no userId yet: their sign-in is their email. The lock reads
+  // the row, never the loaded list, which a search replaces. With no list, only a row whose name is still that email says
+  // it was invited (an older typed member has their own name).
+  const picked = (m: TeamMember, id: string) => {
+    if (m.userId) return true;
+    const login = m.login.toLowerCase();
+    if (!directory || !isEmail(login) || m.email?.toLowerCase() !== login) return false;
+    return Boolean(picking) || (m.name.toLowerCase() === login && !typed.has(id));
+  };
+  // A refused name can be an account renamed since the list was read: it is read again.
+  const nameRefused = errorAt("member-name") !== null;
+  const reload = directory?.reload;
+  useEffect(() => {
+    if (nameRefused) reload?.();
+  }, [nameRefused, reload]);
   return (
     <div className="s1-people">
       {team.length > 0 && (
@@ -541,7 +556,7 @@ function TeamRows({
             placeholder="Name"
             title={invited(m) ? "Invited. Joins the team's sign-ins once they accept." : m.name || undefined}
             value={m.name}
-            readOnly={picked(m)}
+            readOnly={picked(m, ids[i])}
             onChange={(e) => patchMember(i, { name: e.target.value })}
           />
           <input
@@ -550,6 +565,7 @@ function TeamRows({
             placeholder={initials(m.name)}
             maxLength={INITIAL_MAX}
             value={m.initials ?? initials(m.name)}
+            readOnly={picked(m, ids[i])}
             onChange={(e) => patchMember(i, typedInitials(e.target.value))}
           />
           <input
@@ -568,7 +584,7 @@ function TeamRows({
               placeholder="login"
               title={m.login || undefined}
               value={m.login}
-              readOnly={Boolean(m.userId)}
+              readOnly={picked(m, ids[i])}
               onChange={(e) => patchMember(i, { login: e.target.value })}
             />
           )}
@@ -674,6 +690,7 @@ function PersonAvatar({ name, initial }: { name: string; initial?: string }) {
     <span
       className={`s1-team-avatar s1-team-avatar--lg s1-people__avatar s1-team-avatar--${name.trim() ? avatarTone(name) : 3}`}
       aria-hidden="true"
+      title={name.trim() || undefined}
     >
       {shown}
     </span>

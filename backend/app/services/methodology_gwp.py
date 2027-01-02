@@ -9,9 +9,10 @@ Product rulings (Claire, C-M6 and after): the GWP set chosen on Methodology revi
   shown as information. Two different general sets block ("keep one").
 - There is no default set (product owner, 24 Dec 2026). With nothing accepted the set is None, ``accepted`` is False
   and no recomputed number that depends on a GWP is calculated (``methodology_gate``).
-- A horizon of "Not stated" is taken as 100-year (the GHG Protocol requires it) and labelled as assumed. The
-  reference data holds 100-year values only (AR4, AR5 and AR6): a stated 20-year or 500-year horizon is
-  blocked, never replaced by another set or horizon.
+- No horizon is assumed ("No defaults", 29 Dec 2026). A general set whose horizon is "Not stated", with no row of
+  the same set that states one, reads as no set accepted: nothing that depends on a GWP is calculated. The stored
+  decision is left as it is. The reference data holds 100-year values only (AR4, AR5 and AR6): a stated 20-year or
+  500-year horizon is blocked, never replaced by another set or horizon.
 """
 
 from __future__ import annotations
@@ -119,8 +120,6 @@ def _problem(value: Mapping[str, Any], row: str) -> GwpChoice | None:
 
 def _label(value: Mapping[str, Any], position: int) -> str:
     row = f"GWP set row {position}"
-    if value.get("horizon") == NOT_STATED:
-        return f"{value['set']} · {SUPPORTED_HORIZON} (assumed — horizon not stated{'; ' + row if position > 1 else ''})"
     return f"{value['set']} · {SUPPORTED_HORIZON} (Methodology review{', ' + row if position > 1 else ''})"
 
 
@@ -163,6 +162,9 @@ def choice_from_records(records: Mapping[str, Mapping[str, Any]]) -> GwpChoice:
     if main is None:  # only information rows
         return choice
     position, row, value = main
+    if value.get("horizon") == NOT_STATED:  # ``_one`` takes a stated row first, so no general row states one
+        choice["horizon"] = NOT_STATED
+        return choice
     choice["set"], choice["source"], choice["row"] = str(value["set"]), "methodology", row
     choice["label"], choice["refrigerant_set"], choice["refrigerant_row"] = _label(value, position), str(value["set"]), row
     return choice

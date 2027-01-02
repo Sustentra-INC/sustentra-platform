@@ -412,3 +412,18 @@ def test_naming_egrid_beside_40_cfr_98_still_reads_as_40_cfr_98(database: str) -
 
 def test_egrid_alone_reads_as_egrid() -> None:
     assert ef_source.normalise("eGRID2023") == ef_source.EGRID
+
+
+def test_a_scope_1_row_offers_the_spec_sources_only_and_keeps_what_is_saved() -> None:
+    def offered(group: str) -> list[str]:
+        field = m.row_field(f"{group}:abcd1234")
+        assert field is not None
+        return next(p for p in field["parts"] if p["key"] == "source_id")["allowed"]
+
+    assert offered("factor:scope1") == ["epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"]
+    assert offered("factor:scope2") == list(ef_source.OFFERED_IDS)
+    # a Scope 1 row that already names another source still validates, so saving it changes nothing
+    field = m.row_field("factor:scope1:abcd1234")
+    assert field is not None
+    saved = {"database": "eGRID2023", "source_id": EGRID}
+    assert m.validate_value(field, saved) == saved

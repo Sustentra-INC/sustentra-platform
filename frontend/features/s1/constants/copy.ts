@@ -62,7 +62,7 @@ export const ACCEPT_ALL = {
     ai_reading: "suggested by Sustentra's AI",
     ai_disagrees: "where the two readers read different values",
     date_missing: "on a bill with no accepted service dates",
-    empty: "not found on the document",
+    empty: "not found",
     invalid: "that can't be read as a value",
     category_locked: "in a locked category",
     partly_read: "from a read that stopped partway",

@@ -151,7 +151,8 @@ def test_a_cell_the_viewer_does_not_draw_is_not_located(tmp_path: Path) -> None:
     source = lines_of(path)
     assert sa.locate(source, "Drawn cell", ref("Wide", "A2")) == [cell("Wide", "A2")]
     assert sa.locate(source, "Past the last column", ref("Wide", "BI1")) == []
-    assert sa.locate(source, "Tab number 30 only", ref("S30", "A1")) == []
+    # A sheet past the ones sent with the file is drawn when its tab or source is opened.
+    assert sa.locate(source, "Tab number 30 only", ref("S30", "A1")) == [cell("S30", "A1")]
 
 
 def test_a_search_does_not_read_every_line_for_every_quote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,3 +163,82 @@ def test_a_search_does_not_read_every_line_for_every_quote(tmp_path: Path, monke
     assert [a["line"] for a in sa.locate(source, "organizational boundary", None)] == [501, 502]
     assert sa.locate(source, "nowhere to be found", None) == []
     assert len(calls) < 10
+
+
+def facilities(tmp_path: Path) -> sa.SourceFile:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Facilities"
+    for row in (["No.", "Facility", "Ownership"], [1, "Alder Mill", "100 %"], [60, "Birch Yard", "60 %"],
+                [5.3, "Cedar Depot", "5.3 %"], [200, "Dale Works", 0.4], [5, "Elm Shed", "5%"], [0.05, "Fir Barn", 0.5]):
+        sheet.append(row)
+    rates = book.create_sheet("Rates")
+    for row in (["Biodiesel share", 0.053], ["Other share", 0.0531], ["Ten and", 10.053], ["Typed", "15.3%"],
+                ["Renewable share", 0.125], ["Loss", 0.07], ["Twice", 0.08, 0.08]):
+        rates.append(row)
+    path = tmp_path / "facilities.xlsx"
+    book.save(path)
+    return lines_of(path)
+
+
+@pytest.mark.parametrize(("quote", "reference", "cells"), [
+    # printed as text: the text wins, spaced or not, with or without a reference
+    ("Alder Mill ... 100 %", ref("Facilities", "B2"), ["B2", "C2"]),
+    ("Alder Mill ... 100%", ref("Facilities", "B2"), ["B2", "C2"]),
+    ("60 %", None, ["C3"]),
+    ("60%", None, ["C3"]),
+    ("Cedar Depot ... 5.3 %", ref("Facilities", "B4"), ["B4", "C4"]),
+    ("5%", None, ["C6"]),
+    ("5 %", ref("Facilities", "C6"), ["C6"]),
+    # printed nowhere: nothing is guessed from a number that happens to fit
+    ("200%", None, []),
+    ("40%", None, []),
+])
+def test_a_quoted_percentage_is_found_as_printed_first(
+        tmp_path: Path, quote: str, reference: dict[str, str] | None, cells: list[str]) -> None:
+    assert sa.locate(facilities(tmp_path), quote, reference) == [cell("Facilities", c) for c in cells]
+
+
+@pytest.mark.parametrize(("quote", "reference", "cells"), [
+    ("12.5 %", ("Rates", "B5"), ["B5"]),
+    ("7%", ("Rates", "B6"), ["B6"]),
+    ("Renewable share ... 12.5%", ("Rates", "A5"), ["A5", "B5"]),  # a later piece: the named cell's row
+    ("Dale Works ... 40 %", ("Facilities", "B5"), ["B5", "C5"]),
+    ("Twice ... 8%", ("Rates", "A7"), ["A7"]),  # two cells of the row hold it: neither
+    ("Renewable share ... 7%", ("Rates", "A5"), ["A5"]),  # another row's fraction
+    ("Biodiesel share ... 40%", ("Rates", "A1"), ["A1"]),  # another sheet's
+    ("12.5%", ("Rates", "A5"), []),  # not the named cell
+    ("5.31%", ("Rates", "B1"), []),
+    ("53%", None, []),
+    ("12.5%", None, []),
+])
+def test_a_stored_fraction_is_marked_only_where_the_reference_points(
+        tmp_path: Path, quote: str, reference: tuple[str, str] | None, cells: list[str]) -> None:
+    found = sa.locate(facilities(tmp_path), quote, ref(*reference) if reference else None)
+    assert found == [cell(reference[0], c) for c in cells] if reference else found == []
+
+
+def test_a_percentage_is_not_the_tail_of_a_longer_one(tmp_path: Path) -> None:
+    assert sa.locate(facilities(tmp_path), "5.3%", ref("Rates", "B4")) == []
+
+
+@pytest.mark.parametrize(("printed", "quoted"), [("100 %", "100%"), ("100%", "100 %")])
+def test_a_percentage_spaced_another_way_is_found_in_a_csv_and_a_text_file(
+        tmp_path: Path, printed: str, quoted: str) -> None:
+    (tmp_path / "a.csv").write_text(f"Alder Mill,{printed}\nBirch Yard,60\n")
+    (tmp_path / "a.txt").write_text(f"Alder Mill is {printed} owned\n")
+    assert sa.locate(lines_of(tmp_path / "a.csv"), quoted, None) == [{"kind": "row", "row": 1, "column": 1}]
+    found = sa.locate(lines_of(tmp_path / "a.txt"), quoted, None)
+    assert [a["line"] for a in found] == [1]
+
+
+@pytest.mark.parametrize("separator", ["---------- Forwarded message ---------", "-----Original Message-----", "----------"])
+def test_a_quote_running_across_an_emails_forwarding_line_is_located(tmp_path: Path, separator: str) -> None:
+    path = tmp_path / "forward.eml"
+    path.write_bytes(("From: marcus@quillfern.example\r\nSubject: Fwd: June\r\nContent-Type: text/plain\r\n\r\n"
+                      f"Can you send this to Priya?\r\n\r\n{separator}\r\nFrom: Lakeshore Billing\r\n"
+                      "Your June statement is ready\r\n").encode())
+    source = lines_of(path)
+    quote = f"Can you send this to Priya? {separator} From: Lakeshore Billing"
+    first = next(i for i, line in enumerate(source.lines, start=1) if line.text == "Can you send this to Priya?")
+    assert [a["line"] for a in sa.locate(source, quote, None)] == [first, first + 1, first + 2]  # whole lines

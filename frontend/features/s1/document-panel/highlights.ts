@@ -106,7 +106,9 @@ function innerDates(starts: ReviewValue[], ends: ReviewValue[]): Set<string> | u
     const best = dated.reduce<string>((found, d) => (!found || d.iso!.localeCompare(found) * sign < 0 ? d.iso! : found), "");
     return dated.filter((d) => d.iso === best).map((d) => placeKey(d.v));
   };
-  const [first, last] = [outer(starts, 1), outer(ends, -1)];
+  // A table of one date per row reads them all as starts (or all as ends): the period ends at the other extreme of those.
+  const either = (read: ReviewValue[], other: ReviewValue[]) => (read.some((v) => !v.missing && (v.span || v.anchor)) ? read : other);
+  const [first, last] = [outer(either(starts, ends), 1), outer(either(ends, starts), -1)];
   if (!first || !last) return undefined;
   const kept = new Set([...first, ...last]);
   return new Set([...starts, ...ends].map(placeKey).filter((key) => !kept.has(key)));
@@ -183,7 +185,8 @@ export function markDrawer(): (form: RecordForm, fields: RecordFields, readings:
     });
     if (form.dateKind === "period") add("period", "value", `${form.start} – ${form.end}`, form.periodLocation, ["service_period_start", "service_period_end"], "record",
       totalled ? innerDatesOf(readings) : undefined);
-    else add("period", "value", form.date, form.dateLocation, ["transaction_date"], "record");
+    // A bill or ticket with one printed date has no transaction date: its date was read as the period's (PRO-176).
+    else add("period", "value", form.date, form.dateLocation, [byField.has("transaction_date") ? "transaction_date" : "service_period_start"], "record");
     // The read's unit field is its first quantity's, whichever box holds that one.
     if (form.secondInMain) pair("quantity", form.quantity, ["alternate_quantity"], []);
     else pair("quantity", form.quantity, ["activity_quantity"], ["activity_unit"]);

@@ -435,6 +435,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     bill_lost = False  # a reviewer chose the bills' heat content and it is no longer there (a re-read voided it)
     if panel == "stationary":
         theirs = stationary.begin(out, context)
+        heat_said = "hhv" in values or any(i == stationary.hhv_source.CHOICE_ID and str(d.get("status")) in DECIDED
+                                           for i, d in chosen)  # a reviewer's own: the company's would change nothing
         for target_id, decision in [c for c in chosen if c[0] == stationary.hhv_source.CHOICE_ID]:
             # first: the equations below are worked with the heat content it picks
             bill_lost = _hhv_source(out, decision, outcome) or bill_lost
@@ -443,11 +445,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             used_hhv = stationary.line_hhv(out, context, theirs)
             if used_hhv is not None:
                 site = {**site, "hhv": used_hhv[0]}
-        explicit = {i for i, d in chosen if str(d.get("status")) in DECIDED}
-        stationary.company_defaults(out, theirs, site, explicit, outcome.routes)
+        # a pick that is not worked (reported once, here) leaves the gas to its default, as if none had been made
+        chosen = [(i, d) for i, d in chosen if not _eq2_not_standing(out, i, d, outcome, site, context, bill_lost)]
+        explicit = {i for i, d in chosen if str(d.get("status")) in DECIDED and not _pick_refused(out, i, d, site)}
+        on_eq2 = set() if heat_said else {i for i, d in chosen if i in explicit and d.get("value") == stationary.EQ2}
+        stationary.company_defaults(out, theirs, site, explicit, outcome.routes, on_eq2)
     for target_id, decision in chosen:
-        if panel == "stationary" and _eq2_not_standing(out, target_id, decision, outcome, site, context, bill_lost):
-            continue
         picked = _choice(out, target_id, decision, outcome, panel, site, context)
         if picked is not None:  # a grid-region pick: never a route (``outcome.routes``), worked as factors below
             region_pick = (picked, decision, records.get(f"choice|{target_id}|") or {})
@@ -1005,6 +1008,18 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
 
 RECONFIRM = "needs_reconfirm"
 EQ2_TYPICAL_HHV = "eq2_typical_hhv"  # in the basis of a pick made once Eq. 2 could use the typical heat content
+
+
+def _pick_refused(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], site: Mapping[str, float]) -> bool:
+    """An equation pick the line cannot be worked on (``_choice`` says why): the gas keeps its default."""
+
+    if not choice_id.startswith("equation:") or str(decision.get("status")) == "rejected":
+        return False
+    picked = decision.get("value")
+    option = next((o for c in trace.choices if c.id == choice_id for o in c.options if o.id == picked), None)
+    gas = choice_id.split(":", 1)[1]
+    return option is None or not option.available or (
+        option.id != stationary.EQ1 and stationary.route_refusal(trace, gas, option.id, site) is not None)
 
 
 def _eq2_not_standing(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outcome: Outcome,

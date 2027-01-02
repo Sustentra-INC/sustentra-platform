@@ -185,7 +185,7 @@ def test_the_workpaper_lists_each_lines_company_figure_and_where_it_came_from() 
     rows = workpaper_export_service._company_rows(result)  # noqa: SLF001
     by_source = {r[-2]: r for r in rows}
     assert by_source["Company workbook (confirmed)"][2] == pytest.approx(1234.5)
-    assert by_source["Typed in Setup"][2] == 5.0
+    assert by_source["Typed on Verification"][2] == 5.0
     assert workpaper_export_service._company_rows(_run([])) == []  # noqa: SLF001 - no sheet for none
 
 
@@ -224,7 +224,7 @@ def test_ask_sustentra_reads_the_company_figure_and_its_source(monkeypatch: pyte
                                       Evidence()))
     lines = {ln["line_key"]: ln for ln in json.loads(text)["lines"]}
     assert lines[GAS_KC]["company_source"] == "workbook"
-    assert lines[GAS_KC]["reported_total_co2e_t"] == pytest.approx(1234.5)
+    assert lines[GAS_KC]["reported_total_co2e_t"] == 1235  # whole tonnes, as the screens show it
     assert "co2e_t_computed_by_sustentra_from_company_activity" in lines[GAS_KC]
     assert lines[GAS_STL]["company_source"] == "typed"
 

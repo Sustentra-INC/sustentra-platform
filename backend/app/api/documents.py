@@ -735,9 +735,13 @@ def document_page_image(document_id: str, page: int, user: CurrentUser = Depends
 
 @router.get("/documents/{document_id}/content")
 def document_content_view(document_id: str, response: Response, sheet: str | None = None,
-                          cell: str | None = None, user: CurrentUser = Depends(s1_reader)) -> dict:
+                          cell: str | None = None, whole: bool = False,
+                          user: CurrentUser = Depends(s1_reader)) -> dict:
     """A spreadsheet, CSV or Word/text file's content (sheets or lines), so the source pane
     can show where a value was read: these files have no page to outline it on.
+
+    A workbook lists every sheet; one whose cells were not sent says ``loaded: false``, and
+    ``sheet`` with ``whole`` reads it.
 
     With ``sheet`` (exact name) and optionally ``cell`` (A1), a workbook opens at that cell: only
     that sheet, a bounded window of rows around the cell, and ``focus`` marking the cell."""
@@ -745,7 +749,9 @@ def document_content_view(document_id: str, response: Response, sheet: str | Non
     document, path = _stored_file(document_id, user)
     try:
         if sheet is None and cell is None:
-            content = document_content(path, document.get("mime_type"))
+            content = document_content(path, document.get("mime_type"), all_sheets=True)
+        elif whole and sheet is not None and cell is None:
+            content = document_content(path, document.get("mime_type"), only_sheet=sheet)
         else:
             content = document_content_at(path, document.get("mime_type"), sheet, cell)
     except FocusError as exc:

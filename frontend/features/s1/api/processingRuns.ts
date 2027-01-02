@@ -60,7 +60,8 @@ export function requestRead(documentId: string, canonicalTypeIdOverride?: string
  *  without a list of runs counts as no runs. */
 export async function listProcessingRuns(engagementId: string): Promise<ProcessingRunView[]> {
   const result = await api<{ items?: ProcessingRunView[] } | null>(
-    `/engagements/${encodeURIComponent(engagementId)}/processing-runs`
+    `/engagements/${encodeURIComponent(engagementId)}/processing-runs`,
+    { background: true }
   );
   return Array.isArray(result?.items) ? result.items : [];
 }

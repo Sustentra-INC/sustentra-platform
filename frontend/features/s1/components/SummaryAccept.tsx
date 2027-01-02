@@ -6,6 +6,7 @@ import { signoffCode, signoffMessage } from "../api/signoffs";
 import type { TreeDocRow } from "../api/evidenceTree";
 import { formatStampTime, stampInitials } from "../document-panel/stamp";
 import { followSignoffRefusal, SignOffContext, SignOffControl } from "./SignOff";
+import { Initials } from "./Initials";
 
 /** PRO-62: a summary document's Accept (the preparer checked it; no value is accepted) and, once accepted, the reviewer
  *  sign-off. */
@@ -37,7 +38,7 @@ export function SummaryAccept({ doc, canWrite, onChanged }: { doc: TreeDocRow; c
     <span className="s1-et-doc__accept">
       {accepted ? (
         <span className="s1-dp-stamp">
-          Accepted by {accepted.initials || stampInitials(accepted.by)} · {formatStampTime(accepted.at)}
+          Accepted by <Initials name={accepted.by}>{accepted.initials || stampInitials(accepted.by)}</Initials> · {formatStampTime(accepted.at)}
         </span>
       ) : null}
       <SignOffControl

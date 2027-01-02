@@ -119,6 +119,8 @@ def _workbook_value(state: Mapping[str, Any] | None, value_id: str) -> tuple[Any
     decision = record.get("decision") if isinstance(record, Mapping) else None
     # a unit with a part the workbook does not print is no unit; accepting a value does not print it either
     unit = None if found.get("unit_assumed") else found.get("unit")
+    if isinstance(decision, Mapping) and decision.get("set_aside"):
+        return None, None  # read in a workbook that was withdrawn or replaced since
     if isinstance(decision, Mapping):
         status = decision.get("status")
         if status == review_field.EDITED:

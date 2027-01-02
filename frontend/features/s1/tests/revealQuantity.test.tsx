@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const content = vi.hoisted(() => ({ body: {} as unknown }));
@@ -67,6 +67,17 @@ describe("the marked quantity is kept in sight", () => {
     Object.assign(scroller(), { scrollLeft: 0, scrollTop: 0 });
     shown.rerender(view("total", {}));
     expect(scroller().scrollLeft).toBe(200);
+  });
+
+  it("leaves a reviewer who scrolled before the total was known where they are", async () => {
+    const shown = render(view(null, null, []));
+    await waitFor(() => expect(document.querySelector("table")).toBeTruthy());
+    fireEvent.wheel(scroller(), { deltaY: 40 });
+    shown.rerender(view(null, null, ["total"]));
+    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Summary");
+    expect([scroller().scrollLeft, scroller().scrollTop]).toEqual([0, 0]);
+    shown.rerender(view("total", {})); // asked for: shown as before
+    expect([scroller().scrollLeft, scroller().scrollTop]).toEqual([200, 220]);
   });
 
   it("does not scroll when there is no quantity to show", async () => {

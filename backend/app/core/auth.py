@@ -107,7 +107,10 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db_s
     if row is None:
         raise _UNAUTHENTICATED
 
-    await touch_session(db, resolved, now)
+    # A read a timer makes by itself (the bell, a progress poll) is not the person being there: it does not put off
+    # the idle sign-out.
+    if request.headers.get("x-background-poll") is None:
+        await touch_session(db, resolved, now)
 
     user = CurrentUser(
         id=row["id"],

@@ -122,14 +122,14 @@ async def revoke_user_sessions(session: AsyncSession, user_id: uuid.UUID) -> int
     return int(getattr(result, "rowcount", 0) or 0)
 
 
-def set_session_cookie(response: Response, token: str, *, keep_signed_in: bool = True) -> None:
-    """``keep_signed_in`` False leaves out Max-Age, so the cookie ends when the browser closes. It changes only how long
-    the browser holds the cookie: the session's own absolute and idle limits are the same either way."""
+def set_session_cookie(response: Response, token: str) -> None:
+    """The cookie outlives the browser: the session ends after ``IDLE_TIMEOUT`` away or ``ABSOLUTE_LIFETIME``, which
+    the server enforces."""
 
     response.set_cookie(
         SESSION_COOKIE,
         token,
-        max_age=int(ABSOLUTE_LIFETIME.total_seconds()) if keep_signed_in else None,
+        max_age=int(ABSOLUTE_LIFETIME.total_seconds()),
         path="/",
         secure=True,
         httponly=True,
