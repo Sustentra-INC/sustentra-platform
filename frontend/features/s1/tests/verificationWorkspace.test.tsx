@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { summaryKey } from "../api/comments";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
+import { PageHarness } from "./pageHarness";
 import { PanelHarness } from "./panelHarness";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { FacilityResult, ResultLine, SourceRef } from "../types/verificationResults";
@@ -294,5 +295,33 @@ describe("the calculation panel", () => {
     expect(within(calc).getByRole("button", { name: "Add a note on Kent Cannery · Natural gas" })).toBeTruthy();
     fireEvent.click(within(calc).getByRole("button", { name: /Tualatin Plant/ }));
     expect(within(calc).getByRole("button", { name: "2 notes on Tualatin Plant · Natural gas" })).toBeTruthy();
+  });
+});
+
+describe("the Scope 2 boxes on the page", () => {
+  function Harness() {
+    return <PageHarness lines={verificationLines} store={useVerificationStore()} />;
+  }
+
+  it("folds to the summary line and opens a line's calculation in a panel that Esc closes", () => {
+    render(<Harness />);
+    const boxHead = (name: RegExp) =>
+      screen.getAllByRole("button", { name }).find((b) => b.hasAttribute("aria-expanded")) as HTMLElement;
+    const location = boxHead(/Scope 2, location-based/);
+    expect(location.getAttribute("aria-expanded")).toBe("false");
+    expect(location.textContent).toContain("+0.8% material");
+    expect(screen.queryByRole("button", { name: "Steam" })).toBeNull();
+    fireEvent.click(location);
+    expect(location.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Steam" })).toBeTruthy();
+
+    fireEvent.click(boxHead(/Scope 2, market-based/));
+    const market = boxHead(/Scope 2, market-based/).closest(".s1-vw-box") as HTMLElement;
+    fireEvent.click(within(market).getByRole("button", { name: "Electricity" }));
+    expect(within(screen.getByRole("region", { name: "Calculation" })).getByRole("heading", { level: 2 }).textContent).toBe(
+      "Scope 2, market-based › Electricity"
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Calculation" })).toBeNull();
   });
 });
