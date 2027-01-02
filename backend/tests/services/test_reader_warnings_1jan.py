@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import openpyxl
+import pymupdf
 import pytest
 
 from backend.app.services import stationary_combustion_extractor as stationary
@@ -72,3 +73,20 @@ def test_the_same_note_is_said_once(tmp_path: Path) -> None:
             ["Month", "Propane gallons"], ["Jan 2025", 40], ["Feb 2025", 42]]
     notes = _read(tmp_path, rows).notes
     assert notes and len(notes) == len(set(notes))
+
+
+def test_a_second_load_under_a_heading_of_a_pdf_table_is_said(tmp_path: Path) -> None:
+    document = pymupdf.open()
+    page = document.new_page()
+    lines = [("Made Up Minerals",), ("Delivery date: 2025-06-03",), ("Product: Bituminous coal",), ("Load", "Net tons"),
+             ("A", "24.1"), ("B", "22.9"), ("Total", "47.0")]
+    for i, cells in enumerate(lines):
+        for j, text in enumerate(cells):
+            page.insert_text((50 + 160 * j, 50 + 16 * i), text, fontsize=9)
+    path = tmp_path / "loads.pdf"
+    document.save(path)
+    targets = ExtractionTargetService().get_targets_for_canonical_type(stationary.CANONICAL_TYPE_ID)
+    parsed = ParserService().parse_document(path, document_id="D", processing_run_id="R")
+    outcome = stationary.StationaryCombustionExtractor().extract(parsed, targets, "E")
+    assert _quantities(outcome) == [(24.1, "short_ton", ["period_rows_not_read"])]
+    assert "B (22.9)" in outcome.notes[0]

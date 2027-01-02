@@ -602,7 +602,7 @@ _END_HEADERS = ("to", "end", "current read date", "pres read date", "end date", 
                 "service to", "service to date", "through date", "usage end date")
 _RANGE_HEADERS = ("service period", "period", "billing period", "service dates")
 _DATE_HEADERS = ("date", "delivery date", "read date", "invoice date", "date posted", "posting date",
-                 "transaction date", "date delivered")
+                 "transaction date", "date delivered", "ship date", "date shipped")
 # A usage table ends at its summary row: "Total", or a yearly roll-up such as "Annual quantity" /
 # "Year to date", which would double count the rows above it if read as one more record.
 _QUANTITY_WORDS = ("usage", "consumption", "consumed", "delivered", "billed", "used", "issued", "dispensed",
@@ -2715,7 +2715,7 @@ class StationaryCombustionExtractor:
                               notes: list[str]) -> None:
         """Every quantity read is kept, flagged for a person, when the file has a fuel table that was not read."""
 
-        unread = self._unread_table_of_another_fuel(rows, records)
+        unread = self._unread_table_of_another_fuel(rows, records) or self._unread_under_a_heading(rows, records)
         if not unread:
             return
         for candidate in candidates:
@@ -2724,6 +2724,28 @@ class StationaryCombustionExtractor:
         notes.append(
             f"{len(unread)} of {len(records) + len(unread)} period rows were not read as records: {', '.join(unread)}. "
             "Check them against the document before accepting.")
+
+    def _unread_under_a_heading(self, rows: Sequence[Row], records: Sequence[UsageRecord]) -> list[str]:
+        """The further rows ("B (22.9)") of a column whose heading was read as a label for the figure right under it:
+        a two-column PDF table ("Load | Net tons") gives its first line only."""
+
+        if len(records) != 1:
+            return []
+        head_cell, line = records[0].quantity.label_cell, records[0].quantity.row
+        if head_cell is None or line is None or not line.index:
+            return []
+        head = rows[line.index - 1]
+        at = next((i for i, cell in enumerate(head.cells) if cell is head_cell), None)
+        if at is None or len(head.cells) != 2 or len(line.cells) != 2:  # wider tables are read as tables
+            return []
+        found: list[str] = []
+        for row in rows[line.index + 1:]:
+            if len(row.cells) != len(head.cells) or row.sheet != head.sheet:
+                break
+            figure = row.cells[at].text.strip()
+            if not row.hidden and self._total_label_at(row) is None and _FIGURE_RE.fullmatch(figure):
+                found.append(f"{row.cells[0].text.strip()} ({figure})")
+        return found
 
     def _unread_table_of_another_fuel(self, rows: Sequence[Row], records: Sequence[UsageRecord]) -> list[str]:
         """The rows ("2024-01-05 (300)") of a table of the file that holds a usage table whose quantity column (or title) names a fuel, with figures that were not
@@ -4670,8 +4692,11 @@ class StationaryCombustionExtractor:
             if (texts[header["quantity"]].strip(" :#") in ("quantity", "qty") and "unit" not in header
                     and not any(t.strip(" :#") in ("unit", "units", "uom") for t in texts)
                     and len(weights := self._weight_columns(texts, {header["quantity"]})) == 1
+                    # the title, the header, or a line of this table ("Propane cylinder 33 lb"), never a footnote
                     and any(re.search(r"(?<!\bno )\bcylinders?\b(?! (?:are )?not\b)", _norm(c.text))
-                            for r in rows[: row.index + 1] for c in r.cells)):
+                            for r in [*rows[: row.index + 1],
+                                      *(r for r in rows[row.index + 1:] if len(r.cells) == len(row.cells))]
+                            for c in r.cells)):
                 header["quantity"] = weights[0]  # "Quantity" of a cylinder table is how many: the weight is the fuel
             records = self._table_records(rows, row, header)
             if records and self._table_fits(records):

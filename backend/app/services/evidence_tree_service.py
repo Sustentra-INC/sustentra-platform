@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -221,6 +221,10 @@ class EvidenceTreeService:
                                       vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
                                       company=engagement.get("client_name"),
                                       plan=line_plan.read_plan(settings)) for r in records]
+        by_record = {id(r): p for r, p in zip(records, placements)}
+        self._file_with_its_document(records, by_record, facilities, decisions, inputs, engagement.get("client_name"),
+                                     line_plan.read_plan(settings))
+        placements = [by_record[id(r)] for r in records]
         not_evidence = False
         if not canonical:  # an untyped document the pipeline recognised as not evidence is filed as supporting evidence
             try:
@@ -305,6 +309,9 @@ class EvidenceTreeService:
                                         company=engagement.get("client_name"), plan=plan)
             for doc in docs for record in doc.records
         }
+        for doc in docs:
+            self._file_with_its_document(doc.records, placements, facilities, decisions, inputs,
+                                         engagement.get("client_name"), plan)
         system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan)
         lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
         known = {line.key for line in lines}
@@ -341,6 +348,27 @@ class EvidenceTreeService:
         period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
         return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
                       company=engagement.get("client_name"), aside=aside)
+
+    def _file_with_its_document(self, records: list[Any], placements: dict[int, cl.RecordPlacement],
+                                facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], inputs: Any,
+                                company: str | None, plan: line_plan.LinePlan | None) -> None:
+        """A fuel only Sustentra's AI read stays out of every figure until accepted, but a record is not shown as
+        Unassigned for that alone: where the AI suggests the fuel line that all the document's other fuel records are
+        on, it is shown on that line (flag 373). Another fuel, or none, stays Unassigned."""
+
+        peers = {(p.category, p.level2) for record in records if (p := placements[id(record)]).level2}
+        if len(peers) != 1:
+            return
+        for record in records:
+            suggested = record.fields.get("fuel_type")
+            if placements[id(record)].level2 or suggested is None or suggested.ai_value is None:
+                continue
+            read = replace(record, fields={**record.fields, "fuel_type": replace(suggested, extracted=suggested.ai_value)})
+            found = cl.place_record(read, ref=self.reference, facilities=facilities, decisions=decisions,
+                                    vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                    company=company, plan=plan)
+            if (found.category, found.level2) in peers:
+                placements[id(record)] = found
 
     @staticmethod
     def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any],

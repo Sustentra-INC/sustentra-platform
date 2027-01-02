@@ -80,6 +80,12 @@ NOT_AN_ELECTRICITY_BILL_RE = re.compile(
     r"\bsteam\b|\bchilled water\b|\bhot water\b|\bmmbtu\b|\bcertificates?\b|\brecs?\b|\bpropane\b|\bdiesel\b|\bgasoline\b")
 # A run log that also names a craft, a trailer unit, a welder or a refrigerant is left for the reviewer.
 NOT_A_GENERATOR_LOG_RE = re.compile(r"\b(?:welders?|boats?|vessels?|ships?|tugs?|trailers?|reefers?|bus(?:es)?|refrigerants?)\b")
+# A document that calls itself natural gas usage or supply, with a gas or MMBtu quantity and no word of electricity,
+# steam or a vehicle. A bare "Natural gas (therm)" column says nothing of what the document is.
+NATURAL_GAS_QUANTITY_RE = re.compile(
+    r"\d[\d,.]*\s*(?:therms|ccf|mcf|dekatherms|dth|mmbtu)\b|\((?:therms?|ccf|mcf|dth|mmbtu)\)")
+NATURAL_GAS_DOCUMENT_RE = re.compile(r"\bnatural gas (?:usage|use|consumption|supply|invoice|bill|statement)\b")
+NOT_GAS_SUPPLY_RE = re.compile(r"\bsteam\b|\bchilled water\b|\bhot water\b|\bco[2\u2082]\b|\bco2e\b|\bemissions?\b")
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
 # (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
@@ -603,6 +609,10 @@ class ClassificationService:
         if (FUEL_REGISTER_RE.search(search_text) and STATIONARY_FUEL_RE.search(search_text)
                 and not ROAD_FUEL_RE.search(search_text)):
             return "cue: fuel register (fuel, quantity, unit) of a combusted fuel"
+        if (NATURAL_GAS_DOCUMENT_RE.search(search_text) and NATURAL_GAS_QUANTITY_RE.search(search_text)
+                and not ROAD_FUEL_RE.search(search_text) and not WATER_WORD_RE.search(search_text)
+                and not NOT_GAS_SUPPLY_RE.search(search_text)):
+            return "cue: natural gas quantity, no electricity or vehicle words"
         if DELIVERY_TICKET_LOG_RE.search(search_text) and not TICKET_EQUIPMENT_RE.search(search_text):
             return "cue: fuel delivery ticket log (tickets with gallons, no vehicle)"
         return None
