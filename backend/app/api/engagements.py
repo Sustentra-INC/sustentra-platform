@@ -39,9 +39,11 @@ from backend.app.services.engagement_recalculation_service import (
     setup_facilities,
     validate_facilities,
     validate_out_of_scope,
+    drops_a_typed_unit,
     validate_recalculation_settings,
 )
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.document_record import UNREADABLE_UNIT
 from backend.app.services.engagement_setup import SetupSettingsError, prepare_setup_settings, present_settings
 
 router = APIRouter(prefix="/v1", tags=["engagements"])
@@ -138,6 +140,11 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
     if "outOfScopeDataPoints" in value:
         validate_out_of_scope(value["outOfScopeDataPoints"])
     return value
+
+
+def _check_typed_units(settings: dict[str, Any], stored: dict[str, Any] | None) -> None:
+    if drops_a_typed_unit(settings.get("recalculation"), (stored or {}).get("recalculation")):
+        raise HTTPException(status_code=422, detail=UNREADABLE_UNIT)
 
 
 def _check_period(start: date | None, end: date | None) -> None:
@@ -446,6 +453,7 @@ async def create_engagement(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
     assert user.org_id is not None  # s1_writer excludes provider_admin
+    _check_typed_units(payload.settings, None)
     settings = await _prepare_settings(
         db, {k: v for k, v in payload.settings.items() if k != facility_list.ACCEPTED_KEY}, user.org_id)
     _give_group_ids(settings, None)
@@ -514,6 +522,7 @@ async def update_engagement(
         return await _out_with_portal(db, current)
     not_saved = False
     if "settings" in changes:
+        _check_typed_units(changes["settings"], current.get("settings"))
         changes["settings"], not_saved = facility_list.merge_save(changes["settings"], current.get("settings"), made_from)
         changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
                                                       current.get("settings"), current["id"])

@@ -607,6 +607,17 @@ def check_cell(label: str, value: Any, read: str | None, text: bool) -> None:
                             "the value, or enter the value without a cell.")
 
 
+def _drops_words(value_id: str, unit: str, suggestion: Any) -> bool:
+    """Whether a typed unit of an activity or heat content would be read with its "'000" or "million" dropped. The
+    workbook's own words for it were not typed."""
+
+    if isinstance(suggestion, Mapping) and unit == str(suggestion.get("unit") or "").strip():
+        return False
+    if value_id.startswith("activity."):
+        return fuel_units.leaves_words_out(unit)
+    return value_id.startswith(("hhv.", "lhv.")) and fuel_units.heat_leaves_words_out(unit.removesuffix(" (LHV)"))
+
+
 CellReader = Callable[[str, str, str], str | None]  # (document id, sheet, cell) -> the cell's text as saved
 
 
@@ -643,6 +654,8 @@ def decide(record: Mapping[str, Any], spec: cv.Spec, action: str, *, value: Any 
             if not isinstance(unit, str) or len(unit.strip()) > 40 or any(ord(ch) < 32 for ch in unit):
                 raise ReviewInvalid(f"'{label}': the unit is not valid.")
             if unit.strip():
+                if _drops_words(spec.id, unit.strip(), record.get("suggestion")):
+                    raise ReviewInvalid(f"'{label}': the unit is not valid.")
                 extra["unit"] = unit.strip()
         linked = sheet is not None or cell is not None
         if linked:

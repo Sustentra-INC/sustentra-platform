@@ -489,6 +489,8 @@ def from_printed(trace: Mapping[str, Any], input_id: str, side: str | None, acti
     item, row = found
     own = str((item.get("recomputed") or {}).get("unit"))
     to, _, per = unit.partition("/") if step2 else (own, "", unit)
+    if fuel_units.leaves_words_out(per) or fuel_units.leaves_words_out(to):  # "'000 therm": refused, never taken as therm
+        return value, unit
     if fuel_units.unit_named(per) != shown["unit_id"] or fuel_units.unit_named(to) != fuel_units.unit_named(own.split("/")[0]):
         return value, unit
     number = _input_value(str(item.get("label") or input_id), value, True)
@@ -769,6 +771,8 @@ def _unit(label: str, given: Any, expected: str | None, numeric: bool) -> str | 
     if not isinstance(given, str) or len(given.strip()) > MAX_UNIT or _CONTROL.search(given):
         raise ReviewInvalid(f"'{label}': the unit is not valid.")
     given = given.strip()
+    if not expected and fuel_units.leaves_words_out(given):
+        raise ReviewInvalid(f"'{label}': the unit is not valid.")
     if expected and normalise_unit(given) != normalise_unit(expected):
         raise ReviewInvalid(f"'{label}' is in {expected}: enter the value in {expected} (it was {given}).")
     return given
