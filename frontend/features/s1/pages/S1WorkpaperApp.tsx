@@ -3222,7 +3222,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : null}
         {activityOpen ? (
           <ActivityDrawer
-            key={engagement.engagementId}
+            key={`activity:${engagement.engagementId}`} // never the page's own key: with one key for both, the old page stays
             api={activityApi}
             onClose={() => setActivityOpen(false)}
             onEngagementGone={() => {
