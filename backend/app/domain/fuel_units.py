@@ -196,6 +196,37 @@ def unit_named(text: str | None, thermal: bool = False) -> str | None:
     return canonical_unit(text, thermal) or find_unit(text, thermal)
 
 
+_UNIT_AND_UNIT = re.compile(r"^(.+?)\s*\((.+)\)$")  # "Therms (thm)"
+_HIGHER_HEATING = re.compile(r"\(\s*(?:hhv|higher heating value)\s*\)", re.IGNORECASE)  # the basis every heat content is on
+_PER = re.compile(r"\s*/\s*|\s+per\s+", re.IGNORECASE)
+
+
+def whole_unit(text: str, thermal: bool = False) -> str | None:
+    """The unit the WHOLE of a label stands for, with no word or marker left over ("kWh", "(kWh)", "Therms (thm)",
+    "hundred cubic feet"); None otherwise."""
+
+    words = re.sub(r"(?i)\bu\.s\.", "US", " ".join(str(text).split())).rstrip(".")
+    unit = _ALIASES.get(words.lower()) or canonical_unit(words, thermal)
+    if unit is None and (pair := _UNIT_AND_UNIT.match(words)):
+        first, second = canonical_unit(pair.group(1), thermal), canonical_unit(pair.group(2), thermal)
+        unit = first if first == second else None
+    return unit
+
+
+def leaves_words_out(text: str, thermal: bool = False) -> bool:
+    """Whether ``unit_named`` would read a unit in ``text`` by dropping the rest of it: "'000 kWh", "thousand therms",
+    "MM gal", "hundreds of cubic feet" or "kWh per day" read as the bare unit, a figure 1,000 times too low."""
+
+    return unit_named(text, thermal) is not None and whole_unit(text, thermal) is None
+
+
+def heat_leaves_words_out(text: str) -> bool:
+    """``leaves_words_out`` of a heat content's unit, each side of "<energy>/<unit>" by itself: in "MMBtu/'000 scf" the
+    marker is on the side it is per."""
+
+    return any(leaves_words_out(part, thermal=True) for part in _PER.split(_HIGHER_HEATING.sub(" ", str(text)).strip()))
+
+
 def dimension_of(unit: str) -> str:
     try:
         return _UNITS[unit][0]
