@@ -67,7 +67,8 @@ const emptyField = (names: string[]) => (names.length ? `A required field is emp
 const UNREADABLE_UNIT = "The calculation can't read this unit. Correct the unit first.";
 /** Whether a field the server refused is a unit box that holds text: not empty, but a unit nobody can read. */
 const unreadUnit = (form: RecordForm, key: string) =>
-  Boolean((key === "quantity.unit" ? form.quantity.unit : key === "quantity_second.unit" ? form.second?.unit : "")?.trim());
+  Boolean((key === "quantity.unit" ? form.quantity.unit : key === "quantity_second.unit" ? form.second?.unit
+    : form.others.find((o) => key === `other_values.${o.id}.unit`)?.unit)?.trim());
 
 const START: Model = {
   status: "loading", message: null, answer: null, base: null, form: null, past: [], future: [], lastEdit: null, showMissing: false, refused: [],
