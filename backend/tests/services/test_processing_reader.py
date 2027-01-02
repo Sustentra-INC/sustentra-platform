@@ -142,9 +142,10 @@ class World:
     alive: Path
 
     def add_document(self) -> dict:
-        return self.uploads.upload_document(engagement_id="ENG-1", file_name="bill.txt", content=b"Total: 120 therms",
-                                            mime_type="text/plain", document_role="source_evidence",
-                                            uploaded_by="reader@example.com", org_id=ORG)
+        with scoped(S1Scope.tenant(ORG)):  # as the upload route does: a repeated file is looked up again
+            return self.uploads.upload_document(
+                engagement_id="ENG-1", file_name="bill.txt", content=b"Total: 120 therms", mime_type="text/plain",
+                document_role="source_evidence", uploaded_by="reader@example.com", org_id=ORG)
 
     def queue(self, document: dict | None = None) -> ProcessingRun:
         """A run asked for in queued mode: the run is queued, and so is its document."""
