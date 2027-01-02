@@ -263,7 +263,7 @@ describe("what a corrected card says the value was", () => {
 
   it("is the value as printed where the untouched card shows it as printed", () => {
     const printed = [
-      { ...QUANTITY, normalized_value: 103.7, raw_value: "1,037", validation_flags: ["unit_converted"] },
+      { ...QUANTITY, normalized_value: 103.7, raw_value: "1,037", validation_flags: ["unit_converted"], printed_unit: "therms" },
       { ...candidate("activity_unit", "MMBtu"), raw_value: "therms" },
     ] as unknown as BackendExtractionCandidateLike[];
     card(printed, [edited("therms")]);
