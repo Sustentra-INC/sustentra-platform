@@ -99,6 +99,7 @@ MAX_APPLIES_TO = 200  # a GWP set's use note, in the company's words
 MAX_FACILITIES = 20
 MAX_FACILITY = 100
 MAX_ADDED_ROWS = 200
+MAX_FROM_BYTES = 4 * 1024  # an edit's old value kept on its history event; larger, it is not kept
 MAX_SUGGESTION_BYTES = 8 * 1024  # the value and its quote; the per-entry quotes have their own room
 MAX_ENTRIES = 10  # entries in an entry_list value
 MAX_SOURCE_TYPE = 60
@@ -898,7 +899,26 @@ def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor:
 
     value = _carry_edition(record, field, value)
     return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now,
-                                                extra={"edited": True}))
+                                                extra={"edited": True}, event_extra=_replaced_value(record)))
+
+
+def _replaced_value(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """``{"from": value}``, the value an edit replaces, for its history event (PRO-199, the activity log's "old → new"):
+    the decision's, else the suggestion's. None where there is none (nothing decided or suggested, or after a Set aside),
+    where the move before already says it (``activity_changes`` reads it from there, so the record does not hold it
+    twice), and for a value too large to keep again."""
+
+    decision, suggestion = record.get("decision"), record.get("suggestion")
+    if decision:
+        value = decision.get("value")
+    else:
+        value = suggestion.get("value") if isinstance(suggestion, Mapping) else None
+    moves = [m for m in record.get("history") or [] if m.get("action") in ("edit", "accept", "revert", "reject")]
+    before = moves[-1] if moves else {}
+    said = before.get("action") == "edit" or before.get("restored") == "previous"
+    if value is None or (said and before.get("to") == value):
+        return None
+    return {"from": value} if workpaper_item_service.payload_size({"from": value}) <= MAX_FROM_BYTES else None
 
 
 def _carry_edition(record: Mapping[str, Any], field: Mapping[str, Any], value: Any) -> Any:
@@ -1323,7 +1343,9 @@ def public(record: Mapping[str, Any]) -> dict[str, Any]:
     """A stored record as the API returns it."""
 
     out = {"field_id": record["field_id"], "suggestion": _without_model(record.get("suggestion")),
-           "decision": _with_accepted(record), "history": record.get("history", []),
+           "decision": _with_accepted(record),
+           # ``from`` is the activity log's own (an edit's old value): not part of this answer
+           "history": [{k: v for k, v in e.items() if k != "from"} for e in record.get("history", [])],
            "value_history": record.get("value_history", []),
            "user_added": bool(record.get("user_added"))}
     field_id = str(record["field_id"])

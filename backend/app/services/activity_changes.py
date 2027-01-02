@@ -4,7 +4,8 @@ and no value is ever put in the audit log.
 * A value on a document: the add-only review decisions (``review_decision_id`` names the edit). Only for a document the
   reader can open: the caller passes decisions already filtered as every review route filters them.
 * A calculation line or company value: the add-only decision rows, written in the same transaction as the event.
-* A Methodology answer: the answer's own history. Its entries are matched to the edit events newest first.
+* A Methodology answer: the answer's own history. Its entries are matched to the edit events newest first. The old value
+  is the one the edit stored (``from``); for an older edit, only what the move before it left standing for certain.
 
 An edit whose old value cannot be established shows no values at all, never a guess.
 """
@@ -34,6 +35,9 @@ def shown(value: Any, unit: Any = None) -> str | None:
         out = f"{int(value):,}"  # 650000.0 as stored reads "650,000"
     elif isinstance(value, int | float):
         out = f"{value:,}" if abs(value) < 1e15 else str(value)
+    elif isinstance(value, Mapping) and isinstance(value.get("start"), str) and isinstance(value.get("end"), str):
+        basis = value.get("basis")
+        out = f"{value['start']} to {value['end']}" + (f" ({basis})" if basis and basis != "Not stated" else "")
     elif isinstance(value, str):
         out = " ".join(value.split())
     elif isinstance(value, list):
@@ -128,24 +132,25 @@ async def line_changes(db: AsyncSession, engagement_id: uuid.UUID,
 
 
 def _field_edits(record: Mapping[str, Any]) -> list[str | None]:
-    """``old → new`` of each edit in an answer's history, oldest first (None where the old value is not known)."""
+    """``old → new`` of each edit in an answer's history, oldest first (None where the history does not hold the old
+    value). Today's suggestion is never used: a later read can replace it."""
 
     history = [h for h in record.get("history") or [] if isinstance(h, Mapping)]
-    earlier = {d.get("at"): d.get("value") for d in record.get("value_history") or [] if isinstance(d, Mapping)}
-    known = not record.get("history_trimmed") and not record.get("user_added")
-    current = (record.get("suggestion") or {}).get("value") if known else None
+    replaced = {d.get("at") for d in record.get("value_history") or [] if isinstance(d, Mapping)}
+    standing: Any = None  # the value the moves so far certainly left on the answer
     out: list[str | None] = []
     for move in history:
         action = move.get("action")
         if action == "edit":
-            out.append(_pair(shown(current), shown(move.get("to"))))
-            current = move.get("to")
+            out.append(_pair(shown(move["from"] if "from" in move else standing), shown(move.get("to"))))
+            standing = move.get("to")
         elif action == "accept":
-            current = earlier.get(move.get("at"), current)
+            # A box's Undo accept writes nothing here, so an Accept counts only if the next decision replaced it.
+            standing = move.get("to") if move.get("at") in replaced else None
         elif action == "revert":
-            current = move.get("to")
+            standing = move.get("to") if move.get("restored") == "previous" else None
         elif action == "reject":
-            current = None
+            standing = None
     return out
 
 

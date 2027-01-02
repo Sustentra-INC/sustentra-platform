@@ -174,11 +174,13 @@ def accept(record: Mapping[str, Any], label: str, validate: Validate, actor: Act
 
 
 def edit(record: Mapping[str, Any], validate: Validate, value: Any, actor: Actor, now: datetime, *,
-         extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Decide on ``value`` whatever the state was. ``extra`` keys (a reason, a unit) go on the decision."""
+         extra: Mapping[str, Any] | None = None, event_extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Decide on ``value`` whatever the state was. ``extra`` keys (a reason, a unit) go on the decision, ``event_extra``
+    keys on the history event."""
 
     value = validate(value)
-    return transition(record, "edit", {"status": EDITED, "value": value, **(extra or {})}, actor, now, to=value)
+    return transition(record, "edit", {"status": EDITED, "value": value, **(extra or {})}, actor, now, to=value,
+                      event_extra=event_extra)
 
 
 def reject(record: Mapping[str, Any], label: str, reason: Any, actor: Actor, now: datetime) -> dict[str, Any]:
