@@ -134,6 +134,7 @@ from backend.app.services.ai_locator import (
     locate,
     locate_cell,
     locate_quote,
+    locate_wrapped,
     norm,
     row_lines,
     value_in_quote,
@@ -977,6 +978,31 @@ def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[Do
                 decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
                 scaled: bool = False, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None
                 ) -> Value | str:
+    """``_checked_value``, and a value whose quote no single line holds is placed where it is printed over lines one
+    under the other (``locate_wrapped``). Only the place changes: what was read, and what drops it, stay as they were."""
+
+    value = _checked_value(reading, target, part_lines, all_lines, confidence_of, decimal_comma, document_id,
+                           canonical_type_id, serial, scaled, spec, record)
+    if not isinstance(value, Value) or value.located or len(str(reading.quote).strip()) < MIN_QUOTE \
+            or not value_in_quote(str(reading.value), str(reading.quote)):
+        return value
+    line = locate_wrapped(str(reading.quote), reading.line, str(reading.value), all_lines)
+    if isinstance(line, NotLocated):
+        return value
+    if value.printed_unit is not None:  # a quantity: the lines must print it, and its unit, as the reading gives them
+        printed = printed_number(value.raw, line.text, decimal_comma)
+        units = units_on(line.text)
+        if isinstance(printed, str) or printed[0] != value.raw or (units and _unit_key(value.printed_unit) not in units):
+            return value
+    return replace(value, source_reference=copy.deepcopy(line.source_reference), located=True,
+                   confidence=min(MAX_CONFIDENCE, confidence_of(line)))
+
+
+def _checked_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
+                all_lines: Sequence[DocumentLine], confidence_of: Callable[[DocumentLine], float],
+                decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
+                scaled: bool = False, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None
+                ) -> Value | str:
     """The reading as a checked value, or the code it is dropped under. ``scaled``: the document prints a unit in
     thousands somewhere ("'000 kWh"), so a quantity not on that very line is not trusted as plain units."""
 
@@ -1779,6 +1805,8 @@ class AiFirstExtraction:
             if kind not in spec.kinds:
                 continue
             found = locate_quote(quote, line_alias or None, lines) if quote.strip() else NotLocated("quote_not_on_document")
+            if isinstance(found, NotLocated) and found.reason == "quote_not_on_document" and len(quote.strip()) >= MIN_QUOTE:
+                found = locate_wrapped(quote, line_alias or None, "", lines)
             if isinstance(found, DocumentLine):
                 return Value(spec.kind_field, quote.strip(), value, None, copy.deepcopy(found.source_reference), 0.6,
                              True)
