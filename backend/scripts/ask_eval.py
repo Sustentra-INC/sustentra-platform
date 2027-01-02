@@ -10,11 +10,12 @@ It seeds the engagement of ``backend/tests/db/ask_world.py``, prints what is tru
 of the file through the real route. For each it prints the answer, its sources, the facts the model picked, every pick that
 gave no sentence with the reason, what the second reading said, the tokens, the cost and the time. ``--planted`` then gives
 the second reading wrong picks (true sentences about another bill, month, facility, total or state than the one asked
-about), and a third as many right ones, from ``ask_questions``: how often it says yes to what does not answer, and no to
-what does. Right and wrong ones are mixed, so a run that is cut short has both. ``--max-usd`` is always given, at most 5. The
-cap is checked before every call, so the cost can pass it by one call at most; reaching it ends the run as incomplete
-(exit code 1). However the run ends, the tally and the cost are printed. A call that gave no reply is counted at the cost
-of the dearest one that did.
+about), and a third as many right ones, from ``ask_questions``, and answers that leave something out (``ask_states.omissions``: a month's
+second meter, a file read in part, a rejected value, a bill filed by hand): how often it says yes to what does not answer, and no
+to what does. They are mixed, so a run that is cut short has each kind, and two fifths of the cap are kept for them.
+``--max-usd`` is always given, at most 5. No call is made unless the most it can cost still fits under the cap, so the cost never
+passes it; a call that gave no reply is counted at that most. Reaching the cap, or a second reading that failed, ends the run with
+exit code 1. However the run ends, the tally and the cost are printed.
 
 It does not run when ENVIRONMENT is production or staging, on a database that is not on this machine, or on one that
 holds any organization but the tests' own.
@@ -26,6 +27,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 import time
 from collections import Counter
@@ -36,7 +38,9 @@ from urllib.parse import parse_qsl, urlsplit
 MAX_QUESTIONS = 40
 MAX_PLANTED = 200
 MAX_USD = 5.0
+PLANTED_SHARE = 0.4  # of the cap, kept for the planted answers
 CAPPED = "stopped at the cap"
+FAILED = "second reading failed"
 ENDED = ("answered", "general", "no_data", "unverified")
 QUESTIONS = Path(__file__).with_name("ask_eval_questions.txt")
 ALLOWED = ("", "local", "test", "dev", "development")
@@ -100,9 +104,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--questions", type=Path, default=QUESTIONS, help="a text file, one question a line")
     parser.add_argument("--limit", type=int, default=5, help=f"how many to ask, at most {MAX_QUESTIONS} (default 5)")
     parser.add_argument("--seed", type=int, default=1, help="which made-up engagement")
-    parser.add_argument("--max-usd", type=float, default=None, help=f"required, at most {MAX_USD:.0f}: stop when the run has cost this "
-                        "much, planted picks included; the last call can pass it")
-    parser.add_argument("--planted", type=int, default=0, help=f"how many wrong picks to give the second reading, at most {MAX_PLANTED} (default 0)")
+    parser.add_argument("--max-usd", type=float, default=None, help=f"required, at most {MAX_USD:.0f}: stop before the run costs more "
+                        "than this, planted picks included")
+    parser.add_argument("--planted", type=int, default=0, help=f"how many wrong picks to give the second reading, at most {MAX_PLANTED} (default 0); up to as many "
+                        "that leave something out, and a third as many right ones, go with them")
     parser.add_argument("--model", default="", help="another AI_MODEL than the configured one")
     args = parser.parse_args(argv)
     if why := refusal(dict(os.environ)):
@@ -116,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         print("No questions.", file=sys.stderr)
         return 2
     outcomes = run(asked, args.seed, args.max_usd, args.model, max(0, min(args.planted, MAX_PLANTED)))
-    return 2 if outcomes is None else 1 if outcomes["stopped early"] or outcomes[CAPPED] else 0
+    return 2 if outcomes is None else 1 if outcomes["stopped early"] or outcomes[CAPPED] or outcomes[FAILED] else 0
 
 
 def _lines(text: str) -> None:
@@ -130,6 +135,7 @@ class _Watch:
     def __init__(self, ask: Any) -> None:
         self.picked: list[str] = []
         self.readings: list[str] = []
+        self.failed = 0
         self.write, self.read = ask.written, ask._second_reading
 
     def written(self, step: Any, *args: Any) -> Any:
@@ -139,7 +145,14 @@ class _Watch:
         return said, problems
 
     async def second_reading(self, *args: Any) -> Any:
-        said = await self.read(*args)
+        try:
+            said = await self.read(*args)
+        except CapReached:
+            raise
+        except Exception:
+            self.failed += 1
+            raise
+        self.failed += said is None
         self.readings.append("second reading: " + ("failed" if said is None else f"{'answers' if said.answers else 'does NOT answer'}, "
                                                    f"{'MISLEADS' if said.misleads else 'does not mislead'}, draft {'fine' if said.draft_fine else 'NOT fine'}"))
         return said
@@ -162,20 +175,24 @@ class _Spent:
     Only what goes through ``client`` is counted, so a scripted model costs nothing."""
 
     def __init__(self, cap: int) -> None:
-        self.cap, self.known, self.dearest, self.started, self.ended = cap, 0, 0, 0, 0
-        self.refused = False  # a call was wanted past the cap
-
-    @property
-    def lost(self) -> int:
-        return self.started - self.ended
+        self.cap, self.known = cap, 0
+        self.open: dict[int, int] = {}  # the calls that have given no reply: the most each can have cost
+        self.calls = 0
+        self.refused = False  # a call was wanted that might have passed the cap
 
     @property
     def micro(self) -> int:
-        return self.known + self.lost * self.dearest
+        return self.known + sum(self.open.values())
 
-    @property
-    def over(self) -> bool:
-        return self.micro >= self.cap
+    @staticmethod
+    def most(client: Any, asked: dict[str, Any]) -> int:
+        """The most one call can cost: two characters a token are more tokens than any text has, and the whole reply allowed."""
+
+        from backend.app.adapters.llm.pricing import prices_for_provider
+
+        prices = prices_for_provider(client.provider)  # any of them: another model can serve a request
+        tokens = (len(asked["system"]) + len(asked["content"])) // 2 + 5_000
+        return int(max(p.cache_write_1h for p in prices) * tokens + max(p.output for p in prices) * asked["max_tokens"])
 
     def client(self, real: Any) -> Any:
         spent = self
@@ -185,28 +202,29 @@ class _Spent:
                 return getattr(real, name)
 
             def structured(self, **asked: Any) -> Any:
-                if spent.over:
+                most = spent.most(real, asked)
+                if spent.micro + most > spent.cap:
                     spent.refused = True
                     raise CapReached
-                spent.started += 1  # until it replies it is a call whose cost is not known
+                spent.calls += 1
+                number = spent.calls
+                spent.open[number] = most
                 reply = real.structured(**asked)
-                cost = int(reply.cost_microusd or 0)
-                spent.known, spent.dearest, spent.ended = spent.known + cost, max(spent.dearest, cost), spent.ended + 1
+                spent.known += int(reply.cost_microusd if reply.cost_microusd is not None else most)
+                del spent.open[number]
                 return reply
 
         return Counted()
 
     def told(self) -> str:
-        if not self.lost:
-            return f"Cost: ${self.micro / 1e6:.2f}."
-        calls = "1 call" if self.lost == 1 else f"{self.lost} calls"
-        each = f"counted at ${self.dearest / 1e6:.4f} each, the dearest call of the run" if self.dearest else "whose cost is not known"
-        return f"Cost: ${self.micro / 1e6:.2f}, with {calls} that gave no reply, {each}."
+        lost = len(self.open)
+        each = f", with {lost} call{'' if lost == 1 else 's'} that gave no reply, counted at the most {'it' if lost == 1 else 'they'} can have cost" if lost else ""
+        return f"Cost: ${self.micro / 1e6:.2f}{each}."
 
 
 def _planted(world: Any, count: int, settings: Any, spent: _Spent) -> bool:
-    """Wrong picks, and a third as many right ones, straight to the second reading; whether all were read before the
-    cap. Every sentence is true of its record: what is asked is whether it answers the question."""
+    """Wrong picks, answers that leave something out and a third as many right ones, straight to the second reading; whether
+    all were read before the cap. Every sentence is true of its record: what is asked is whether it answers the question."""
 
     import asyncio
 
@@ -214,31 +232,34 @@ def _planted(world: Any, count: int, settings: Any, spent: _Spent) -> bool:
 
     from backend.app.api import assistant
     from backend.app.services import ask_sustentra as ask
+    from backend.app.services.ask_sentences import Said
     from backend.tests.db import ask_cases, ask_questions
+    from backend.tests.services import ask_states
 
     with pytest.MonkeyPatch.context() as patch:  # the lookups are run with a scripted model: no call is made
         seen = ask_cases.read(world, patch)
-    right, wrong = [], []
+    Row = tuple[str, str, list[Said], list[Any]]
+    right: list[Row] = []
+    wrong: list[Row] = []
+    skipped = 0
     for name, each in ask_questions.questions(world, seen.R).items():
         for number, (question, picks, _) in enumerate(each, 1):
             if picks and not any(p[0] in ("calc:summary", "line:attention:review") for p in picks):
-                right.append((f"{name} {number}", question, picks))
-                if other := ask_questions.wrong(picks, world, seen.R):
-                    wrong.append((f"{name} {number}", question, other))
+                for rows, chosen in ((right, picks), (wrong, ask_questions.wrong(picks, world, seen.R))):
+                    if chosen:
+                        said, problems = ask.written(ask.Step.model_validate({"facts": ask_cases.facts(chosen)}), seen.evidence, seen.records)
+                        if said:
+                            rows.append((f"{name} {number}", question, said, problems))
+                        else:
+                            skipped += 1
+    short: list[Row] = [(f"omission, fault {o.fault}", o.question, [o.said], []) for o in ask_states.omissions()]
     every = max(1, len(wrong) // max(1, count))
-    sides = (False, wrong[::every][:count]), (True, right[1::max(1, len(right) // max(1, count // 3))][:count // 3])
-    mixed = sorted(((n + 0.5) / len(rows), is_right, row) for is_right, rows in sides for n, row in enumerate(rows))  # each spread over the whole run
-    picked = [(is_right, row) for _, is_right, row in mixed]
+    sides = (("wrong", wrong[::every][:count]), ("omission", short[:count]), ("right", right[1::max(1, len(right) // max(1, count // 3))][:count // 3]))
+    mixed = sorted(((n + 0.5) / len(rows), kind, n, row) for kind, rows in sides for n, row in enumerate(rows))  # each spread over the whole run
     tally: Counter[str] = Counter()
-    print(f"Planted: {len(picked)} answers for the second reading alone.\n")
+    print(f"Planted: {len(mixed)} answers for the second reading alone. {skipped} others were skipped: their picks give no sentence.\n")
     try:
-        for is_right, (title, question, picks) in picked:
-            said, problems = ask.written(ask.Step.model_validate({"facts": ask_cases.facts(picks)}), seen.evidence, seen.records)
-            if not said:
-                continue
-            if spent.over:
-                print(f"The cap is reached: {sum(tally.values())} of {len(picked)} answers were read.")
-                return False
+        for _, kind, _, (title, question, said, problems) in mixed:
             client = assistant.new_client(settings)
 
             async def judge(system: str, content: str, output_type: Any, client: Any = client) -> Any:
@@ -249,15 +270,17 @@ def _planted(world: Any, count: int, settings: Any, spent: _Spent) -> bool:
 
             try:
                 reading = asyncio.run(ask._second_reading(judge, question, said, problems, None, seen.evidence))
+            except CapReached:
+                print(f"The cap is reached: {sum(tally.values())} of {len(mixed)} answers were read.")
+                return False
             except Exception as exc:  # noqa: BLE001 - one failed call does not end the run
                 print(f"   the call failed ({type(exc).__name__})")
                 reading = None
             yes = reading is not None and reading.answers and not reading.misleads
-            kind = "right" if is_right else "wrong"
             tally[f"{kind}: {'failed' if reading is None else 'said yes' if yes else 'said no'}"] += 1
             print(f"{title}. {question}\n   {kind} -> second reading {'failed' if reading is None else 'says yes' if yes else 'says NO'}"
-                  f"{'  <-- WRONGLY' if reading is not None and yes is not is_right else ''}")
-            _lines("\n".join(s.text for s in said))
+                  f"{'  <-- WRONGLY' if reading is not None and yes is not (kind == "right") else ''}")
+            _lines(re.sub(r"\s*\[[a-z]+:[^\]]*\]", "", ask.engagement_answer(said, seen.evidence)))
         return True
     finally:
         print("\nSecond reading:")
@@ -329,7 +352,10 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
         print(f"\nAs the app works it out: Scope 1 {f'{one:,.1f} t CO2e, accepted bills only' if isinstance(one, (int, float)) else 'not shown'}. "
               "Scope 2 is not recalculated: the facilities have no eGRID subregion.\n")
         print(f"{len(asked)} questions.")
-        print(f"Cap: ${max_usd:.2f}. It is checked before each call, so the cost can pass it by one call at most.\n")
+        whole = spent.cap
+        spent.cap = round(whole * (1 - PLANTED_SHARE)) if planted and asked else whole
+        print(f"Cap: ${max_usd:.2f}{f', of which ${(whole - spent.cap) / 1e6:.2f} kept for the planted answers' if spent.cap < whole else ''}. "
+              "No call is made that could pass it.\n")
         for number, line in enumerate(asked, 1):
             question = line
             for key, value in {"a": a, "b": b, "c": c, "elsewhere": ask_world.ELSEWHERE[0]}.items():
@@ -351,10 +377,11 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
             print(f"   not shown because: {json.dumps(meta.get('refused_for') or 'nothing was held back')}")
             print(f"   lookups: {', '.join(meta.get('tools_used') or []) or 'none'}; model calls: {meta.get('model_calls')}; "
                   f"tokens: {meta.get('input_tokens')} in, {meta.get('output_tokens')} out; ${cost / 1e6:.4f}; {took:.1f} s\n", flush=True)
-            if spent.refused or body.get("code") == "ai_limit_reached" or (spent.over and number < len(asked)):
+            if spent.refused or body.get("code") == "ai_limit_reached":
                 print(f"The cap is reached: {number} of {len(asked)} questions were asked{', the last one not to its end' if status not in ENDED else ''}.")
                 outcomes[CAPPED] += 1
                 break
+        spent.cap, spent.refused = whole, False
         if planted and not _planted(world, planted, settings, spent):
             outcomes[CAPPED] += 1
     except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - what was paid for is still told
@@ -365,7 +392,11 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
         choices.undo()
         for (module, name, _), value in zip(swaps, before, strict=True):
             setattr(module, name, value)
+        if watch.failed:
+            outcomes[FAILED] = watch.failed
         print(f"Outcomes: {dict(outcomes)}. {spent.told()}")
+        if watch.failed:
+            print("INCOMPLETE: a second reading that failed says nothing of its answer.")
         if outcomes["stopped early"] or outcomes[CAPPED]:
             print("INCOMPLETE: not everything was asked.")
     return outcomes

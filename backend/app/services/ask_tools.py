@@ -1984,10 +1984,11 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
         return {"error": "These are not figures a lookup of this question returned: " + clip("; ".join(unknown), 300)
                          + ". Name each as ref|key; typed numbers are not accepted."}
     figures = alike([evidence.figures[n] for n in names])
+    ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"
     if why := refusal(operation, figures):
         if operation != "sum":
             return {"error": why}
-        ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"  # a sum that is refused can be shown with its reason
+        # a sum that is refused can be shown with its reason
         evidence.add_ref(Ref(ref, "calculation", "No sum"))
         evidence.worked[ref] = Worked("refused", [(f.told or quoted(f.label), f.shown) for f in figures], why)
         return {"ref": ref, "error": why}
@@ -1995,7 +1996,6 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
     number, unit, missing = done.number, done.unit, done.missing
     shown = percent(number) if unit == "%" else tonnes(number) if "co2e" in _unit_key(unit) else quantity(number)
     pending = frozenset().union(*(f.pending for f in figures))
-    ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"
     words = {"sum": "Sum", "difference": "Difference", "share": "Share"}[operation]
     evidence.add_ref(Ref(ref, "calculation", clip(f"{words}: " + ", ".join(_apart([f.label for f in figures])), 120)))
     # only a sum is still a part of the inventory that can be combined again

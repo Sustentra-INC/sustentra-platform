@@ -47,7 +47,7 @@ def test_a_list_stands_on_lines_of_its_own_with_its_members_sources() -> None:
     assert "[doc:D1]" not in out.answer or "doc:D1" in [c["ref"] for c in out.citations]
     *_, line, last = out.answer.split("\n\n")
     assert line.startswith("“Natural Gas, Kent”")
-    assert last == "Not counted above, though it may belong there: “scan.pdf” (can't be read)."  # once, at the end
+    assert last == "Could change this answer: 1 file that can't be read."  # once, at the end
 
 
 # --- what does not fit ------------------------------------------------------------------------------------------
@@ -56,7 +56,7 @@ def test_a_pick_that_does_not_fit_is_sent_back_once_and_then_left_out() -> None:
     trail: list[dict[str, int]] = []
     script = Script(LOOKUP, step(fact(), UNKNOWN))
     out = go(script, trail=trail)
-    assert out.status == "answered" and out.answer == f"{SHOWN} [{GAS}]\n\n{LOST}" and out.model_calls == 4
+    assert out.status == "answered" and out.answer == f"{SHOWN} [{GAS}]\n{LOST}" and out.model_calls == 4
     assert "Fact 2" in script.contents[2] and "doc:D9" in script.contents[2]
     assert trail == [{"unfit:record": 1}, {"unfit:record": 1}]
 
@@ -124,7 +124,7 @@ def test_the_second_reading_gets_what_each_list_covers_and_what_it_leaves_out() 
     assert one["lists"][0]["fuel"] == "natural gas" and {"facility", "months", "status"} <= set(one["lists"][0])
     assert "scan.pdf" in str(one["not_counted"]) and "can't be read" in str(one["not_counted"])
     assert "doc:D9" in str(told["left_out"]) and LOST in told["notes"]
-    assert "No request is drafted. This may already be here: “scan.pdf” (can't be read)." in told["notes"] and not told["draft"]
+    assert "“scan.pdf” can't be read and may be this bill. Check it before sending." in told["notes"] and "scan.pdf" not in told["draft"] and told["draft"]
 
 
 @pytest.mark.parametrize("error", [TimeoutError(), ask.BadReply("invalid"), ask.ModelFailed("unavailable")])

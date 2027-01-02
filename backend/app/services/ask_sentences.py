@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -61,7 +61,7 @@ _STATES: dict[str, dict[str, tuple[str, str, str]]] = {
     "exclusions": {
         "accepted": ("is accepted", "are accepted", "is not accepted yet"),
         "not_accepted": ("is waiting for Accept", "are waiting for Accept", "is accepted")}}
-_QUIET = ("not_read", "possible_duplicate")  # a question about reading or repeats: what is set aside or rejected is not its matter
+_QUIET = ("not_read", "possible_duplicate", "set_aside", "rejected")  # a question about one of these: the others are not its matter
 _NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _EARLIER = {"partly_read": "Only partly read", "stopped": "The latest read stopped", "again": "The latest read has not finished"}
 _ALL = {"not_in_totals": "count toward the totals", "not_read": "are read in full"}  # none of a "no": said as all of its opposite
@@ -135,11 +135,13 @@ def write(show: str, refs: Sequence[str], name: str, evidence: Evidence, records
             raise Unfit(f"show \"{show}\" does not fit {ref}. Use one of: {', '.join(_WRITERS[kind])}"
                         + (", compare." if kind in ("document", "total") else "."))
         said = how(ref, name, evidence, records)
-        behind = [base(ref)]
+        behind, site = [base(ref)], ""
         if of := evidence.lists.get(ref):
             said.covers = ({**of.covers, **({"facility": quoted(of.of["facility"], 120)} if of.of.get("facility") else {})},)
-            behind = [*of.members, *dict(of.others)]
-        said.known = _known([r for r in behind if r in records.documents], records)
+            behind, site = [*of.members, *dict(of.others)], str(of.of.get("facility") or "")
+        elif how is _open:
+            behind = [r for r, d in records.documents.items() if not d.aside]
+        said.known = _known([r for r in behind if r in records.documents], records, site)
         if said.text not in {s.text for s in out}:
             out.append(said)
     return out
@@ -266,21 +268,23 @@ def _against(doc: DocState, records: Records) -> list[str]:
     return out
 
 
-def _known(refs: Sequence[str], records: Records) -> dict[str, list[str]]:
-    """What stands against the documents behind a fact, named as the text names them."""
+def _known(refs: Sequence[str], records: Records, site: str = "") -> dict[str, list[str]]:
+    """What stands against the documents behind a fact, and against its figures, named as the text names them. ``site``: the
+    facility the fact is of, which a bill filed elsewhere may name."""
 
-    docs = {r: records.documents[r] for r in dict.fromkeys(refs)}
+    docs = [records.documents[r] for r in dict.fromkeys(refs)]
+    filed = [*docs, *(d for d in records.documents.values() if d not in docs and site and any(called == site for _, called in _filed(d)))]
+    here = {(v.site, v.what, m) for d in docs if not d.aside and not d.summary for v in d.values if len(v.months) == 1 for m in v.months}
     many: dict[tuple[str, str, str], int] = {}
-    for doc in docs.values():
-        for v in doc.values:
-            if v.number is not None and not doc.summary and not doc.aside and len(v.months) == 1:
-                key = (v.site, v.what, next(iter(v.months)))
+    for doc in records.documents.values():  # the other bill of a month may be in no list of this question
+        for v in () if doc.aside or doc.summary else doc.values:
+            if v.number is not None and len(v.months) == 1 and (key := (v.site, v.what, next(iter(v.months)))) in here:
                 many[key] = many.get(key, 0) + 1
-    out = {"only_partly_read": [_file(d) for d in docs.values() if d.read == "partly_read"],
-           "rejected_values": [f"{_file(d)}: {_rejected(d) or 'all'}" for d in docs.values() if d.rejected],
-           "filed_elsewhere_than_named": [f"{_file(d)}: filed at {quoted(site, 120)}, the bill names {quoted(called, 120)}" for d in docs.values() for site, called in _filed(d)],
-           "several_figures_in_a_month": [f"{n} figures of {plain(what) or 'fuel not known'}, {quoted(site, 120) if site else 'facility not known'}, {stretch([month])}"
-                                          for (site, what, month), n in many.items() if n > 1]}
+    out = {"only_partly_read": [_file(d) for d in docs if d.read in _EARLIER],
+           "rejected_values": [f"{_file(d)}: {_rejected(d) or 'all'}" for d in docs if d.rejected],
+           "filed_elsewhere_than_named": [f"{_file(d)}: filed at {quoted(at, 120)}, the bill names {quoted(called, 120)}" for d in filed for at, called in _filed(d)],
+           "several_figures_in_a_month": [f"{n} figures of {plain(what) or 'fuel not known'}, {quoted(at, 120) if at else 'facility not known'}, {stretch([month])}"
+                                          for (at, what, month), n in many.items() if n > 1]}
     return {k: v[:20] for k, v in out.items() if v}
 
 
@@ -383,20 +387,22 @@ def _rejected(doc: DocState) -> str:
     return joined(f"{v.shown}, {_when(v)}" for v in doc.dropped) if 0 < len(doc.dropped) <= 2 else counted(doc.rejected, "value")
 
 
-def _standing(refs: Iterable[str], of: Listed, records: Records, named_: bool = False) -> list[Note]:
+def _standing(refs: Iterable[str], of: Listed, records: Records, named_: bool = False, by_site: bool = False,
+              told: Collection[str] = ()) -> list[Note]:
     """What stands against the documents a fact is of, a line for each kind. ``named_``: each is on a line of its own, which
-    says it already."""
+    says it already. ``by_site``: the fact says which facility each is of. ``told``: those whose rejected values it names."""
 
-    docs, state = [records.documents[r] for r in dict.fromkeys(refs) if r in records.documents], str(of.of.get("status") or "")
+    held = {r: records.documents[r] for r in refs if r in records.documents}
+    docs, state = list(held.values()), str(of.of.get("status") or "")
     site, fuel, months = str(of.of.get("facility") or ""), str(of.of.get("fuel") or ""), frozenset(of.of.get("months") or ())
     lines: list[tuple[str, list[tuple[str, str, str]]]] = []
     if state not in _QUIET:
-        lines += [("Set aside", [(d.name, "", "") for d in docs if d.aside and state != "set_aside"]),
-                  ("Rejected", [(d.name, "", "") for d in docs if d.refused and state != "rejected"])]
-        if not named_ and state not in ("rejected", "accepted"):
-            lines.append(("With rejected values", [(d.name, _rejected(d), "") for d in docs if _rejected(d)]))
-    if not named_ and state not in _QUIET:
-        lines += [(word, [(d.name, "", "") for d in docs if d.read == read]) for read, word in _EARLIER.items()]
+        lines += [("Set aside", [(d.name, "", "") for d in docs if d.aside]), ("Rejected", [(d.name, "", "") for d in docs if d.refused])]
+        if not named_:
+            lines.append(("With rejected values", [(d.name, _rejected(d), "") for r, d in held.items() if r not in told and _rejected(d)]))
+        if not named_:
+            lines += [(word, [(d.name, "", "") for d in docs if d.read == read]) for read, word in _EARLIER.items()]
+    if not named_ and (site or by_site):
         lines.append(("Filed by a reviewer, though the bill names another facility", [(d.name, quoted(called, 120), "") for d in docs for _, called in _filed(d)]))
     if site:
         lines.append((f"The bill names {quoted(site, 120)}, but a reviewer filed it elsewhere", [
@@ -439,11 +445,13 @@ def could_change(apart: Sequence[tuple[str, str]]) -> str:
     counted when nothing was read from them."""
 
     held = dict(apart)
+    files = False
     known = [f"{quoted(name, 120)} ({why})" for name, why in held.items() if why not in _UNREAD]
-    parts = known if len(known) <= MAX_NAMED else [f"{len(known)} documents whose facility, fuel or month is not certain"]
+    parts = list(known) if len(known) <= MAX_NAMED else [f"{len(known)} documents whose facility, fuel or month is not certain"]
     for why, words in _UNREAD.items():
         if n := sum(w == why for w in held.values()):
-            parts.append(f"{counted(n, 'file')} {words}")
+            parts.append(f"{counted(n, 'file') if not files else n} {words}")
+            files = True
     return f"Could change this answer: {joined(parts)}." if parts else ""
 
 
@@ -451,7 +459,8 @@ def _count(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
     of = evidence.lists[ref]
     if of.what == "missing_months":
         return _gaps(ref, name, evidence, records)
-    notes = [*_standing((*of.members, *dict(of.others)), of, records), *_aside_from(of, records)]
+    told = of.members if of.of.get("status") == "accepted" else ()
+    notes = [*_standing((*of.members, *dict(of.others)), of, records, told=told), *_aside_from(of, records)]
     return _of_list(of, records, f"{_count_text(of, _but_rejected(of, records))}.", [ref], notes)
 
 
@@ -605,7 +614,7 @@ def _energy(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
         lines.append(f"{quoted(site, 120)}: " + (", ".join(f"{what} ({counted(len(refs), 'document')})" for what, refs in sorted(kinds.items())) or "no documents"))
         apart |= dict(_of_list(there[1], records, "", [], []).apart)
         inside |= dict.fromkeys(there[1].members)
-    return Said(listed("Documents by facility:", lines), [ref], notes=_standing(inside, of, records), apart=tuple(apart.items()),
+    return Said(listed("Documents by facility:", lines), [ref], notes=_standing(inside, of, records, by_site=True), apart=tuple(apart.items()),
                 inside=frozenset(records.documents[r].name for r in inside))
 
 
@@ -708,10 +717,10 @@ def _added_with(used: Sequence[tuple[str, Value]], unit: str, of: Listed, record
     return [Note(head, tuple((records.documents[r].name, "", "") for r in dict.fromkeys(refs))) for head, refs in found if refs]
 
 
-def _against_used(used: Iterable[str], of: Listed, records: Records) -> list[Note]:
+def _against_used(used: Iterable[str], of: Listed, records: Records, by_site: bool = False) -> list[Note]:
     """What stands against the documents a figure is made of; what was left out of it has its own line."""
 
-    return [n for n in _standing(used, of, records) if n.head not in ("Set aside", "Rejected")]
+    return [n for n in _standing(used, of, records, by_site=by_site) if n.head not in ("Set aside", "Rejected")]
 
 
 def _nothing(ref: str, of: Listed, records: Records) -> Said | None:
@@ -794,7 +803,7 @@ def _extreme(high: bool) -> Callable[[str, str, Evidence, Records], Said]:
         refs = [r for r, _ in fit]
         if not fit:
             text = f"No {word} month: none of the {_those(of, 2)}{',' if of.of.get('months') else ''} has a figure of one month."
-            return _of_list(of, records, text, [ref], [*_left_out(left, unit, records), *_without(of, used, left, records)])
+            return _of_list(of, records, text, [ref], [*_left_out(left, unit, records), *_against_used(of.members, of, records, True), *_without(of, used, left, records)])
         totals: dict[Month, Decimal] = {}
         held: dict[Month, list[tuple[str, Value]]] = {}
         for r, v in fit:
@@ -822,8 +831,8 @@ def _extreme(high: bool) -> Callable[[str, str, Evidence, Records], Said]:
         rest = [n for n in _flags(refs, of, records) if n not in asked]
         waits = [r for k in top for r, v in held[k] if not v.accepted]
         notes = [*([Note("Not accepted yet", tuple((records.documents[r].name, "", "") for r in dict.fromkeys(waits)))] if waits else []),
-                 *_left_out([x for x in left if x not in doubt], unit, records), *rest, *_added_with(fit, unit, of, records)[:1],
-                 *(n for n in _against_used(refs, of, records) if n.head not in _EARLIER.values()), *_without(of, used, left, records)]
+                 *_left_out([x for x in left if x not in doubt], unit, records), *rest, *(n for n in _added_with(fit, unit, of, records) if n.head == "Converted"),
+                 *(n for n in _against_used(refs, of, records, True) if n.head not in _EARLIER.values()), *_without(of, used, left, records)]
         lines = [x for x in (*(str(n) for n in asked), first) if x]
         return _of_list(of, records, "\n".join([*lines, text]), [ref, *dict.fromkeys(r for k in top for r, _ in held[k])], notes, first=True)
     return one
@@ -1218,24 +1227,22 @@ def _missing_bill(facility: str, fuel: str, start: str, records: Records) -> Dra
     maybe: dict[str, str] = {}
     check: list[DocState] = []
     free = set(wanted)
-    for doc in (d for d in records.documents.values() if not d.summary):
-        for month in map(lambda m: frozenset([m]), sorted(wanted)):
-            why = ask_records.unsure(doc, site, what, month)
-            if any(ask_records.fits(v, doc, site, what, month) for v in ask_records.held_by(doc)):
-                here[_file(doc)] = joined(_marks(doc))
-            elif doc.unread and why and not (site in doc.sites or ask_records.is_of(doc.tags, what) or _mentions(doc.name, site, what, month, records)) or why == ask_records.IN_PART:
-                check += [doc] if doc not in check else []
-                continue
-            elif why:
-                maybe[_file(doc)] = why
-            else:
-                continue
-            free -= month
+    bills = [d for d in records.documents.values() if not d.summary]
+    for month in (frozenset([m]) for m in sorted(wanted)):
+        kept = [d for d in bills if any(ask_records.fits(v, d, site, what, month) for v in ask_records.held_by(d))]
+        doubt = {d.name: (d, why) for d in bills if d not in kept and (why := ask_records.unsure(d, site, what, month))}
+        loose = [name for name, (d, why) in doubt.items() if why == ask_records.IN_PART or d.unread and not (
+            site in d.sites or ask_records.is_of(d.tags, what) or _mentions(name, site, what, month, records))]
+        check += [doubt[name][0] for name in loose if doubt[name][0] not in check]
+        named_ = {_file(d): why for name, (d, why) in doubt.items() if name not in loose}
+        here |= {_file(d): joined(_marks(d)) for d in kept}
+        maybe |= {} if kept else named_
+        free -= month if kept or named_ else frozenset()
     if not free:
         raise Unfit(_already(here, maybe))
-    bills = "bill" if len(free) == 1 else "bills"
+    word = "bill" if len(free) == 1 else "bills"
     when = stretch(free)
     left = f"The draft leaves out {stretch(wanted - free)}. {_already(here, maybe)}" if wanted - free else ""
-    return Draft(f"{what[0].upper()}{what[1:]} {bills} for {quoted(site, 120)}, {when}",
-                 f"Please send the {what} {bills} for {quoted(site, 120)} for {when}.", "missing_document",
+    return Draft(f"{what[0].upper()}{what[1:]} {word} for {quoted(site, 120)}, {when}",
+                 f"Please send the {what} {word} for {quoted(site, 120)} for {when}.", "missing_document",
                  "\n".join(x for x in (left, _to_check(check, "bill")) if x))

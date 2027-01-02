@@ -392,16 +392,18 @@ def duplicates(*keys: str, resolved: Any = None) -> list[dict[str, Any]]:
              "record_refs": [{"record_key": k, "document_id": k.split(":")[0], "label": k} for k in keys]}]
 
 
-def test_two_records_flagged_as_duplicates_are_not_added(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_two_records_flagged_as_duplicates_are_added_and_the_flag_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
     evidence, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 310),
                             quality_checks=duplicates("a:0", "b:0"))
-    assert "duplicate" in work(monkeypatch, evidence, "sum", value("a"), value("b"))["error"]
+    out = work(monkeypatch, evidence, "sum", value("a"), value("b"))  # Verification counts both until somebody decides
+    assert out["result"] == 620 and any("count the same days twice" in w.note for w in evidence.worked.values())
     evidence, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 310),
                             quality_checks=duplicates("a:0", "b:0", resolved={"resolution": "not_duplicate"}))
-    assert work(monkeypatch, evidence, "sum", value("a"), value("b"))["result"] == 620
+    out = work(monkeypatch, evidence, "sum", value("a"), value("b"))
+    assert out["result"] == 620 and not any(w.note for w in evidence.worked.values())
 
 
-def test_two_schedule_rows_flagged_as_duplicates_are_not_added(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_two_schedule_rows_flagged_as_duplicates_are_added_and_the_flag_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = schedule("accepted")
     for row, other in zip(rows["values"], ("D2:0", "D1:0"), strict=True):
         row["record_key"] = f"{row['document_id']}:0"
@@ -411,7 +413,7 @@ def test_two_schedule_rows_flagged_as_duplicates_are_not_added(monkeypatch: pyte
     evidence = Evidence()
     read(monkeypatch, evidence, "get_line_schedule", line_key="s1:stationary:natural-gas:company")
     out = work(monkeypatch, evidence, "sum", "doc:D1#p1|quantity|01/01/25", "doc:D2#p1|quantity|02/01/25")
-    assert "duplicate" in out["error"]
+    assert "result" in out and any("count the same days twice" in w.note for w in evidence.worked.values())
 
 
 # --- "Not complete" only when something is really open --------------------------------------------------------
@@ -513,14 +515,15 @@ def test_two_uncounted_values_are_not_added(monkeypatch: pytest.MonkeyPatch) -> 
     assert "error" in work(monkeypatch, held, "sum", value("u"), value("v"))
 
 
-def test_bills_with_an_open_overlap_check_are_not_added(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bills_with_an_open_overlap_check_are_added_and_the_flag_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
     def overlap(resolved: Any) -> list[dict[str, Any]]:
         return [{"id": "q", "trigger": "overlapping_period", "severity": "review", "message": "Overlap",
                  "record_pairs": [["a:0", "b:0"]], "resolved": resolved, "open": resolved is None,
                  "record_refs": [{"record_key": k, "document_id": k[0], "label": k} for k in ("a:0", "b:0")]}]
 
     held, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 305), quality_checks=overlap(None))
-    assert "error" in work(monkeypatch, held, "sum", value("a"), value("b"))
+    assert work(monkeypatch, held, "sum", value("a"), value("b"))["result"] == 615
+    assert "count the same days twice" in held.worked["calc:worked:1"].note
     held, _ = documents(monkeypatch, ("a", BILL, LINE, 310), ("b", BILL, LINE, 305),
                         quality_checks=overlap({"resolution": "not_duplicate"}))
     assert work(monkeypatch, held, "sum", value("a"), value("b"))["result"] == 615
