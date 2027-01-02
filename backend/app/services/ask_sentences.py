@@ -400,7 +400,6 @@ def _standing(refs: Iterable[str], of: Listed, records: Records, named_: bool = 
         lines += [("Set aside", [(d.name, "", "") for d in docs if d.aside]), ("Rejected", [(d.name, "", "") for d in docs if d.refused])]
         if not named_:
             lines.append(("With rejected values", [(d.name, _rejected(d), "") for r, d in held.items() if r not in told and _rejected(d)]))
-        if not named_:
             lines += [(word, [(d.name, "", "") for d in docs if d.read == read]) for read, word in _EARLIER.items()]
     if not named_ and (site or by_site):
         lines.append(("Filed by a reviewer, though the bill names another facility", [(d.name, quoted(called, 120), "") for d in docs for _, called in _filed(d)]))
@@ -698,7 +697,7 @@ def _without(of: Listed, used: Sequence[tuple[str, Value]], left: Sequence[Left]
 
     wanted = frozenset(of.of.get("months") or records.months)
     values = [v for _, v in used] + [v for _, v, why in left if v is not None and why not in _DECIDED]
-    here = [v for v in (*values, *(v for _, v, _ in left if v is not None))]
+    here = [*values, *(v for _, v, _ in left if v is not None)]
     sites = [s for s in records.sites if s == of.of.get("facility") or (not of.of.get("facility") and any(v.site == s for v in here))]
     gone = [(s, months) for s in sites if (months := wanted - {m for v in values if v.site == s for m in v.months})]
     if len(gone) > MAX_NAMED:

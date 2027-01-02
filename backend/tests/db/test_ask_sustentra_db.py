@@ -28,7 +28,7 @@ from backend.app.api import recalculation as recalculation_api
 from backend.app.core.config import Settings
 from backend.app.core.security_primitives import hash_token
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_general, ask_tools
+from backend.app.services import ask_general
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.db.test_engagements import ADMIN_URL, _call, ORG_A, ORG_B, ORIGIN, _admin, call, pytestmark  # noqa: F401
 from backend.tests.db.test_evidence_actions import BASE, add_gas, path, seeded, store  # noqa: F401
@@ -268,7 +268,8 @@ def test_a_summary_workbook_is_never_added_to_the_bills(wired: FakeStore, monkey
     assert ask_it(eid, "What did the bills and the workbook add up to?").status_code == 200
     refused, summed = (content.split("### Lookup")[-1] for content in seen[:2])
     assert "reference only" in seen[0] and "summary document" in refused and '"result"' not in refused
-    assert ask_tools.FLAGGED_REFUSAL in summed  # the two bills cover one period: the overlap check is open
+    # the two bills cover one period: they are added, as on Verification, and the open check is said
+    assert '"result"' in summed and "count the same days twice. Verification counts them all." in summed
 
 
 def test_a_question_the_data_cannot_answer_is_answered_plainly_without_inventing(
@@ -638,10 +639,10 @@ def test_each_call_is_given_the_time_left_as_its_timeout(wired: FakeStore, monke
 
 def test_the_second_reading_runs_in_what_is_left_of_the_time(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
-    monkeypatch.setattr(ask, "MAX_SECONDS", 4)
-    monkeypatch.setattr(ask, "CALL_SECONDS", 3)  # after two calls of 0.7 s no lookup call could start
+    monkeypatch.setattr(ask, "MAX_SECONDS", 8)
+    monkeypatch.setattr(ask, "CALL_SECONDS", 6)  # after two calls of 1.1 s no lookup call could start
     good = {"facts": [fact("doc:D0#p1")]}
-    model = FakeModel(tools(("get_document_values", {"document_id": "D0"})), good, delay=0.7)
+    model = FakeModel(tools(("get_document_values", {"document_id": "D0"})), good, delay=1.1)
     use(monkeypatch, model)
     response = ask_it(eid)
     assert response.status_code == 200 and response.json()["status"] == "answered", response.text

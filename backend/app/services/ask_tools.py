@@ -2011,9 +2011,7 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
     evidence.worked[ref] = done
     return {"ref": ref, "operation": operation, "of": [{"figure": n, "name": f.label, "value": float(f.value), "unit": f.unit,
                                                         **({"side": f.side} if f.side else {})} for n, f in zip(names, figures)],
-            "result": shown, "unit": unit,
-            **({"missing": list(missing), "note": "Worked out from incomplete inputs: say what is missing."}
-               if missing else {})}
+            "result": shown, "unit": unit, **({"note": done.note} if done.note else {}), **({"missing": list(missing)} if missing else {})}
 
 
 async def list_request_categories(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:

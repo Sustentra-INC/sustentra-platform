@@ -92,6 +92,13 @@ def test_no_document_that_belongs_or_may_belong_goes_unsaid(seed: int, monkeypat
                     assert named, why
                 if how != "list" and held.read == "partly_read" and (how == "count" or used and member):
                     assert name in lines.get("Only partly read", "") + lines.get("Could change this answer", ""), why
+                single = how in ("count", "sum") or any(len(v.months) == 1 for v in used)
+                if site and any(v.named for v in (*held.values, *held.dropped)) and single and (how == "count" or figure and used and member):
+                    assert name in lines.get("Filed by a reviewer, though the bill names another facility", ""), why
+                if how == "sum" and not month and any(not v.months for v in used) and member:
+                    assert name in lines.get("Added with no dates given", ""), why
+                if how == "sum" and not site and any(not v.site for v in used) and member:
+                    assert name in lines.get("Added with no facility known", ""), why
             if how == "sum" and not state:
                 every = [v for d in records.documents.values() if not d.aside for v in d.values
                          if not v.left and ask_records.fits(v, d, site, fuel, months) is True and (not months or v.months <= months)]
