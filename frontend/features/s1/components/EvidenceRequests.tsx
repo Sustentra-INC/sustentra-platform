@@ -2118,20 +2118,18 @@ function SendPanel({
   const year = engagement.reportingPeriod.start.slice(0, 4);
   // "2025 emissions", or just "emissions" while the reporting period has no start date.
   const emissions = year ? `${year} emissions` : "emissions";
-  const contactFirst = (engagement.clientContact?.name ?? "there").split(" ")[0];
   const verifierName =
     (engagement.engagementTeam ?? []).find((m) => m.login === engagement.signedInLogin)?.name ??
     engagement.signedInName ??
     "the verification team";
   const built = useMemo(() => buildLines(asks), [asks]);
   const [subject, setSubject] = useState(`${engagement.clientName}: ${emissions} verification`);
-  const [body, setBody] = useState(() =>
+  const message = (names: string[]) =>
     assembleMessage(
-      `Hi ${contactFirst},\n\nThanks for the materials so far. To finish verifying ${engagement.clientName}'s ${emissions}, could you help with the items below?`,
+      `Hi ${names.length ? names.map((n) => n.split(" ")[0]).join(", ") : "there"},\n\nThanks for the materials so far. To finish verifying ${engagement.clientName}'s ${emissions}, could you help with the items below?`,
       `Send these whenever you can, and tell me if anything's unclear.\n\nBest,\n${verifierName}`,
       built
-    )
-  );
+    );
   // Only a contact the server knows (it has an id) can be written to.
   const contacts = (engagement.clientContacts ?? []).filter((c) => c.id);
   // Sending one request again: who it last went to. Otherwise the first Setup contact.
@@ -2140,6 +2138,16 @@ function SendPanel({
     if (last.length) return contacts.flatMap((c) => (c.id && last.includes(c.id) ? [c.id] : []));
     return contacts[0]?.id ? [contacts[0].id] : [];
   });
+  // The title and the greeting name who is ticked; without contacts in Setup, the one client contact it has.
+  const namesOf = (ids: string[]) =>
+    contacts.length ? contacts.filter((c) => ids.includes(c.id!)).map((c) => c.name) : engagement.clientContact?.name ? [engagement.clientContact.name] : [];
+  const [body, setBody] = useState(() => message(namesOf(chosen)));
+  const tick = (id: string) => {
+    const next = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id];
+    // A message somebody has edited is theirs: only the one we wrote follows the ticks.
+    if (body === message(namesOf(chosen))) setBody(message(namesOf(next)));
+    setChosen(next);
+  };
   // Mailed by hand: recording that must not email the client a second time.
   const [mailed, setMailed] = useState(false);
   const recordOnly = contacts.length === 0 || chosen.length === 0 || mailed;
@@ -2155,7 +2163,7 @@ function SendPanel({
       <aside className="s1-req-panel" role="dialog" aria-modal="true" aria-label="Send requests" onClick={(e) => e.stopPropagation()}>
         <div className="s1-req-panel__head">
           <strong>
-            Send {asks.length} {asks.length === 1 ? "request" : "requests"} to {engagement.clientContact?.name ?? "the client"}
+            Send {asks.length} {asks.length === 1 ? "request" : "requests"} to {namesOf(chosen).join(", ") || "the client"}
           </strong>
         </div>
         {contacts.length ? (
@@ -2167,7 +2175,7 @@ function SendPanel({
                   className="s1-checkbox"
                   type="checkbox"
                   checked={chosen.includes(c.id!)}
-                  onChange={() => setChosen((cur) => (cur.includes(c.id!) ? cur.filter((x) => x !== c.id) : [...cur, c.id!]))}
+                  onChange={() => tick(c.id!)}
                 />
                 <span>{c.name}</span>
                 <span className="s1-muted">{c.email}</span>

@@ -1037,6 +1037,8 @@ select:focus-visible,
 .s1-modal__field > span { font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-2); }
 .s1-modal__note { font-size: var(--text-sm); margin: 0; }
 .s1-modal .s1-modal__actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+.s1-req-panel .s1-modal__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.s1-req-panel .s1-modal__actions a.s1-button { font-size: var(--text-md); text-decoration: none; }
 .s1-modal .s1-modal__actions .s1-button { height: var(--button-h-md); }
 
 /* ===================================================================

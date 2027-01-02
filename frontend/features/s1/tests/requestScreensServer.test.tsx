@@ -255,6 +255,28 @@ describe("sending what is not yet sent", () => {
     expect(openSend(OCTOBER)).toHaveTextContent("Send 1 request to Dana Whitfield");
   });
 
+  it("the title and the greeting name who is ticked, and an edited message is left alone", () => {
+    const contact = (id: string, name: string) => ({ id, name, email: `${id}@juniper.test` });
+    const engagement = { ...engagementConfig, clientContacts: [contact("dana", "Dana Whitlow"), contact("sam", "Sam Okafor")] } as typeof engagementConfig;
+    const view = renderRequests({ engagement }, [seedAsks[1]]);
+    fireEvent.click(screen.getByRole("button", { name: "Send (1)" }));
+    const panel = screen.getByRole("dialog", { name: "Send requests" });
+    const message = () => (within(panel).getByLabelText("Message") as HTMLTextAreaElement).value;
+    expect(panel).toHaveTextContent("Send 1 request to Dana Whitlow");
+    expect(message()).toMatch(/^Hi Dana,/);
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /Dana Whitlow/ }));
+    expect(panel).toHaveTextContent("Send 1 request to the client");
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /Sam Okafor/ }));
+    expect(panel).toHaveTextContent("Send 1 request to Sam Okafor");
+    expect(message()).toMatch(/^Hi Sam,/);
+    fireEvent.change(within(panel).getByLabelText("Message"), { target: { value: "My own words" } });
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /Dana Whitlow/ }));
+    expect(message()).toBe("My own words");
+    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
+    expect(view.onSend).toHaveBeenCalledWith(["ASK-SEED-2"], expect.anything(), expect.objectContaining({
+      body: "My own words", recipients: expect.arrayContaining([{ contactId: "dana" }, { contactId: "sam" }]) }));
+  });
+
   it("says Message copied only when the copy worked", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
