@@ -166,7 +166,7 @@ function printedPairs(readings: ReviewValue[], given: PrintedFigure[] = []): Pri
     if (!slot || v.missing || !Number.isFinite(value)) return [];
     const raw = (v.rawText ?? "").trim();
     // One printed in a way a box cannot take back ("(1,284)") shows as it is used.
-    if (v.asPrinted?.converted && Number.isFinite(toNumber(v.asPrinted.value))) return [{ slot, value, unit: v.unit, number: v.asPrinted.value, printedUnit: v.asPrinted.unit }];
+    if (v.asPrinted?.converted && !v.asPrinted.unitGuessed && Number.isFinite(toNumber(v.asPrinted.value))) return [{ slot, value, unit: v.unit, number: v.asPrinted.value, printedUnit: v.asPrinted.unit }];
     const as = v.asPrinted && !v.asPrinted.converted ? v.asPrinted : null;
     const number = sameNumber(toNumber(raw), value) ? raw : as && Number.isFinite(toNumber(as.value)) ? as.value : grouped(v.value);
     return [{ slot, value, unit: v.unit, number, printedUnit: as?.unit ?? v.unit }];

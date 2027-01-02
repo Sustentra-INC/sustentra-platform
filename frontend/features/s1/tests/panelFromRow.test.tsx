@@ -1,5 +1,6 @@
 /* @vitest-environment jsdom */
 import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { openScope1 } from "./scope1";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const server = vi.hoisted(() => ({ result: null as unknown }));
@@ -67,7 +68,7 @@ describe("the calculation is in the right-hand panel only (V1)", () => {
 
   it("opens fugitive and steam lines from their rows, also when nothing is reported or calculated yet", async () => {
     const { boxes, openBox } = await show([FUGITIVE, STEAM], { empty: true });
-    fireEvent.click(within(boxes).getByRole("button", { name: "Fugitive emissions" }));
+    openScope1(boxes, "Fugitive emissions");
     expect(within(drawer()).getByRole("button", { name: /^Cold store/ })).toBeTruthy();
     openBox(/Scope 2.*location-based/i);
     fireEvent.click(within(boxes).getAllByRole("button", { name: "Steam" })[0]);
@@ -161,8 +162,7 @@ describe("the calculation is in the right-hand panel only (V1)", () => {
   it("gives the keyboard focus back to the row when the panel closes", async () => {
     const { boxes } = await show([FUGITIVE, STEAM], { empty: true });
     for (const close of [() => fireEvent.click(within(drawer()).getByRole("button", { name: "Close calculation" })), () => fireEvent.keyDown(window, { key: "Escape" })]) {
-      const row = within(boxes).getByRole("button", { name: "Fugitive emissions" });
-      fireEvent.click(row);
+      const row = openScope1(boxes, "Fugitive emissions");
       within(drawer()).getByRole("button", { name: "Close calculation" }).focus();
       close();
       expect(drawer()).toBeNull();
@@ -172,7 +172,7 @@ describe("the calculation is in the right-hand panel only (V1)", () => {
 
   it("says a figure that is not there is not calculated", async () => {
     const { boxes } = await show([FUGITIVE], { empty: true });
-    fireEvent.click(within(boxes).getByRole("button", { name: "Fugitive emissions" }));
+    openScope1(boxes, "Fugitive emissions");
     expect(drawer().querySelector(".s1-vw-summary")!.textContent).toContain("Recomputed Not calculated");
   });
 });
