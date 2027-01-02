@@ -243,6 +243,7 @@ export function S1Chrome({
       </section>
       {/* A signed-in user means live data: the assistant explains methods, not demo figures. */}
       <AssistantWidget
+        key={engagement.engagementId} // its answers are about one engagement
         page={current}
         live={Boolean(user)}
         assistant={assistant}
