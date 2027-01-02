@@ -264,7 +264,7 @@ export function SetupScreen({
                 value={engagement.assuranceLevel ?? ""}
                 onChange={(v) => set({ assuranceLevel: v })}
               />
-              <MaterialityField
+              <MaterialityField key={engagement.engagementId}
                 stored={engagement.materialityThreshold ?? DEFAULT_MATERIALITY}
                 onSave={(v) => set({ materialityThreshold: v })}
                 serverError={errorAt("materiality")}

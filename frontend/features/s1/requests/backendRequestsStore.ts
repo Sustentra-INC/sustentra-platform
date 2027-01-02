@@ -106,7 +106,7 @@ export function useBackendRequestsStore({
   // "already added" instead of making a second request.
   const unanswered = useRef<{ key: string; id: string } | null>(null);
 
-  /** One action on the server. It acts on the engagement open when it was called, adds the asks the
+  /** One action on the server. It acts on the engagement of the screen it was called from, adds the asks the
    *  server returned (only while that engagement is still the open one), and turns a failure into
    *  a RequestActionError whose message is the sentence to show. */
   const perform = useCallback(
@@ -115,7 +115,7 @@ export function useBackendRequestsStore({
       call: (engagementId: string, signal: AbortSignal) => Promise<T>,
       asksIn: (result: T) => Ask[]
     ): Promise<T> => {
-      const captured = currentEngagement.current;
+      const captured = engagementId;
       if (!captured) throw new RequestActionError(NO_ENGAGEMENT, null);
       const stillOpen = () => currentEngagement.current === captured;
 
@@ -142,7 +142,7 @@ export function useBackendRequestsStore({
       }
       return result;
     },
-    []
+    [engagementId]
   );
 
   const saveAsk = useCallback(
@@ -150,7 +150,7 @@ export function useBackendRequestsStore({
       const files = attached?.files ?? [];
       // The same draft (and files) in the same engagement, as it would be sent.
       const sent = files.map((f) => `${f.name}:${f.size}`).join("/");
-      const key = `${currentEngagement.current}|${JSON.stringify(requestBodyFromDraft("", draft))}|${sent}`;
+      const key = `${engagementId}|${JSON.stringify(requestBodyFromDraft("", draft))}|${sent}`;
       const id = unanswered.current?.key === key ? unanswered.current.id : newId();
       const body = requestBodyFromDraft(id, draft);
       // With files: multipart with this submit's Idempotency-Key (DA-2). Without: the plain JSON create.
@@ -170,7 +170,7 @@ export function useBackendRequestsStore({
         }
       );
     },
-    [perform]
+    [engagementId, perform]
   );
 
   const editAsk = useCallback(
