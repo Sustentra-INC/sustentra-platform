@@ -28,6 +28,7 @@ from backend.app.repositories.document_repository import PostgresDocumentReposit
 from backend.app.repositories.extraction_result_repository import PostgresExtractionResultRepository
 from backend.app.repositories.pipeline_repository import PostgresPipelineRunRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
+from backend.app.services import line_signoff_basis
 from backend.app.services.document_upload_service import DocumentUploadService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
 from backend.app.services.postgres_file_store import PostgresFileStore
@@ -283,5 +284,27 @@ def test_a_line_cannot_be_signed_with_no_gwp_set_and_no_total() -> None:
         assert line["results"]["total_co2e_t"] is None
         refused = await s.sign(PROPANE)
         assert (refused.status_code, refused.json()) == (503, {"detail": "figure_unavailable"})
+
+    in_the_app(work)
+
+
+def test_one_line_that_cannot_be_compared_fails_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def work(s: Screens) -> None:
+        await s.sign_both()
+        real = line_signoff_basis._working
+
+        def fails_on_gas(line: Any) -> Any:
+            if line["key"] == s.keys[GAS]:
+                raise ValueError("a record nothing can read")
+            return real(line)
+
+        monkeypatch.setattr(line_signoff_basis, "_working", fails_on_gas)
+        assert await s.stale() == {GAS}
+        refused = await s.sign(GAS)
+        assert (refused.status_code, refused.json()) == (503, {"detail": "figure_unavailable"})
+        assert (await s.state(GAS))["signed"]
+        assert (await s.sign(PROPANE, "cancel")).status_code == 201
+        assert (await s.sign(PROPANE)).status_code == 201
+        assert await s.stale() == {GAS}
 
     in_the_app(work)

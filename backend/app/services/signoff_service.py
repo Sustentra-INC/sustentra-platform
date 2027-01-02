@@ -325,7 +325,10 @@ def _for_line(basis: Mapping[str, Any], inputs: line_signoff_basis.LineInputs | 
 
     out: dict[str, Any] = dict(basis)
     if inputs is not None:
-        out[LINE_SCOPE] = inputs.of(key)
+        try:
+            out[LINE_SCOPE] = inputs.of(key)
+        except Exception:  # this line only: without its inputs it reads changed, and it alone cannot be signed
+            logger.exception("signed line not compared with its inputs (line %s)", key)
     if figures is not None:
         out[FIGURE] = figures.get(key, "")
     return out
@@ -829,7 +832,10 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
             # hold none to compare later
             if figures is None or (not run.get("gwp_set") and not figures.get(key)):
                 raise SignoffError(503, "figure_unavailable")
-            return _for_line(now, inputs, figures, key)
+            compared = _for_line(now, inputs, figures, key)
+            if LINE_SCOPE not in compared:
+                raise SignoffError(503, "figure_unavailable")
+            return compared
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
         found = (await evidence_lines(db, locked, user)).get(key)
