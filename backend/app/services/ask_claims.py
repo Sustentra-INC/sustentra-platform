@@ -1,13 +1,12 @@
 """What each figure a lookup returned is: its value, unit, source and what it is about. No I/O.
 
-A file's name is never a figure: what is written in it is not read. What an answer says is checked against these in
-``ask_facts``.
+A file's name is never a figure: what is written in it is not read. What an answer says is compared with these in
+``ask_check``.
 """
 
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -96,10 +95,6 @@ PART_REFUSAL = "The first figure is not a part of the second, so it has no share
 OVERLAP_REFUSAL = "These overlap (the same figure, or a total and one of its parts), so adding them counts twice."
 WHOLE_REFUSAL = "A share is only of one looked-up line, category or scope total, or of both scopes together."
 BOTH_REFUSAL = ("Reported against recalculated is compared on one basis: location with location, market with market.")
-REFUSALS = (BOTH_REFUSAL, WHOLE_REFUSAL, SUMMARY_REFUSAL, UNCOUNTED_REFUSAL, FLAGGED_REFUSAL, MEASURE_REFUSAL, SIDE_REFUSAL, BASIS_REFUSAL,
-            ZERO_REFUSAL, PART_REFUSAL, OVERLAP_REFUSAL)
-
-
 def stated_with_unit(text: str, number: Decimal, unit: str) -> bool:
     """Whether ``number`` stands in ``text`` right before ``unit`` (by any of the unit's names)."""
 
@@ -119,21 +114,6 @@ def stated_with_unit(text: str, number: Decimal, unit: str) -> bool:
                     return True
                 break
     return False
-
-
-def _plain_words(text: str) -> str:
-    """The words alone: no case, punctuation, quotes, markup or invisible characters."""
-
-    text = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
-    text = re.sub(r"<[^<>]{0,80}>", " ", text).replace("&", " and ").casefold()
-    return " " + " ".join(re.findall(r"[^\W_]+", text)) + " "
-
-
-def repeats_refusal(text: str, marker: re.Pattern[str]) -> bool:
-    """Whether the text holds one of the refusal sentences, however it is dressed or whatever sentence it is in."""
-
-    held = _plain_words(marker.sub(" ", text))
-    return any(_plain_words(refusal) in held for refusal in REFUSALS)
 
 
 # --- what the lookups hold ------------------------------------------------------------------------------------
@@ -192,7 +172,7 @@ def row_tags(row: Mapping[str, Any]) -> Tags:
     return frozenset(out) | _months_of(row)
 
 
-def _year_month(date: str) -> tuple[int, int] | None:
+def year_month(date: str) -> tuple[int, int] | None:
     """(year, month) of a date as stored ("2025-01-31", "2025-01") or as shown ("01/31/25", "01/2025")."""
 
     if iso := re.match(r"(\d{4})-(\d\d)", date):
@@ -210,7 +190,9 @@ def _months_of(row: Mapping[str, Any]) -> Tags:
     ends = [row.get("service_period_start"), row.get("service_period_end")]
     if isinstance(row.get("month"), str):
         ends = [row["month"]]
-    found = [month for value in ends if isinstance(value, str) if (month := _year_month(value))]
+    elif isinstance(row.get("months"), list):
+        ends = row["months"]
+    found = [month for value in ends if isinstance(value, str) if (month := year_month(value))]
     if not found:
         return _NONE
     first, last = min(found), max(found)
@@ -231,6 +213,7 @@ def without_file_names(text: str, names: Collection[str] = ()) -> str:
     return FILE_NAME.sub(" ", text)
 
 
+_DATE = re.compile(r"(?<![\d/-])(?:\d{4}-\d\d(?:-\d\d)?|\d\d/\d\d/\d\d(?:\d\d)?)(?![\d/-])")
 _NUMBER_TEXT = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?|(?<![\w.])\.\d+")
 
 
@@ -242,6 +225,9 @@ def _decimal(value: Any) -> Decimal | None:
     return number if number.is_finite() else None
 
 
+_NO_FIGURE = frozenset({"result", "ref", "file_name", "order", "document_id", "document_ids", "line_key", "on_line",
+                        "figure", "rest", "id", "candidate_id", "field_key"})
+_NOT_COUNTS = frozenset({"page", "record", "number", "requestNumber", "start", "next_start"})
 _VALUE_KEYS = ("quantity", "value", "as_read", "ai_read")
 
 
@@ -287,6 +273,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
                 tags = tags | tags_of_ref(f"calc:{node['total_of']}")
             if "coverage_percent" in node:
                 tags = tags | check_tags(node)
+            if node.get("side") in ("reported", "recalculated"):  # one part of a worked figure
+                tags = tags | {("side", node["side"])}
             if node.get("scope") in ("s1", "s2"):
                 tags = tags | {("scope", node["scope"][1])}
             if node.get("status") in ("within_tolerance", "exceeds_tolerance"):
@@ -300,22 +288,24 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
                             about = about | {("gas", gas.lower())}
                         add(number, unit="t", ref=ref, tags=about)
                 # a worked result is held by evidence.figures, with its identity; an item's place in a list is no figure
-                elif k not in ("result", "ref", "file_name", "order"):
+                elif k not in _NO_FIGURE:
                     walk(v, ref, unit, tags, str(k))
             return
         if isinstance(node, list):
+            if key != "members":  # a list's own count is its "count"
+                add(len(node), ref=ref, tags=tags | {("count", key)})
             for item in node:
                 walk(item, ref, unit, tags, key)
             return
         if isinstance(node, str) and not (key in _VALUE_KEYS and _decimal(node) is not None):
-            node = without_file_names(node)
+            node = _DATE.sub(lambda m: " " * len(m[0]), without_file_names(node))
             for m in _NUMBER_TEXT.finditer(node):
                 add(m.group(0), unit=unit_after(node, m.end()), ref=ref, tags=tags)
             return
         if isinstance(node, bool) or not isinstance(node, (int, float, str)):
             return
         own = ""
-        if key.endswith("_pct"):
+        if key.endswith(("_pct", "_percent")):
             own = "%"
         elif key.endswith("_t") or key.startswith("total_co2e"):
             own = "t"
@@ -333,8 +323,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
                 tags = tags | {("basis", "location")}
         elif key.startswith("difference"):
             tags = tags | {("difference", "yes")}
-        elif key == "tolerance_pct":
-            tags = tags | {("setting", "tolerance")}
+        elif isinstance(node, int) and not own and key not in _NOT_COUNTS:
+            tags = tags | {("count", key)}
         add(node, unit=own, ref=ref, tags=tags)
 
     walk(result, "", "", _NONE, "")
@@ -370,20 +360,9 @@ def facts_of_figures(figures: Mapping[str, Any]) -> list[Fact]:
 
 
 def combined(figures: Collection[Any], operation: str) -> Tags:
-    """What a worked sum or share is about: every part's, and only where every part says (a basis: where any does). A
-    difference is about neither."""
+    """What a worked figure is about: what all its parts are about together. A share or a difference is of no one side."""
 
-    if operation == "difference":  # about either of its two figures, and only ever stated as a difference
-        apart = {(f"{which}:{k}", v) for which, f in zip(("first", "second"), figures, strict=True)  # each side as it is
-                 for k, v in (*f.about, ("value", str(f.value)), ("side", f.side), ("basis", f.basis)) if v}
-        return frozenset({("difference", "yes")} | {t for f in figures for t in f.about if t[0] != "side"}
-                         | {("basis", f.basis) for f in figures if f.basis} | apart)
-    if operation == "share":  # the part's figure, in the whole: the words after "of" name the whole
-        part, whole = list(figures)
-        kept = {(k, v) for k, v in part.about if k != "side"} | {("basis", f.basis) for f in (part, whole) if f.basis}
-        named = [*whole.about, ("basis", whole.basis), ("side", whole.side), ("label", whole.label.casefold())]
-        return frozenset({("share", "yes")} | kept | {("whole:" + k, v) for k, v in named if v})
-    out: set[tuple[str, str]] = {("sum", "yes")} if operation == "sum" else set()
+    out: set[tuple[str, str]] = {(operation, "yes")}
     for kind in ("scope", "category", "fuel", "gas", "refrigerant", "flow", "site", "month", "year", "basis"):
         held = [{v for k, v in f.about if k == kind} | ({f.basis} - {""} if kind == "basis" else set()) for f in figures]
         if all(held) or (kind == "basis" and any(held)):
@@ -391,32 +370,6 @@ def combined(figures: Collection[Any], operation: str) -> Tags:
     return frozenset(out)
 
 
-# --- the words that say what a figure is about -----------------------------------------------------------------
-
-# "the company's Scope 1": whose it is, so the reported one, unless the clause says it was recalculated
-_OWNED = r"\bcompany(?:'s)?\s+(?:own\s+)?(?=scope[\s-]*[12]\b)"
-LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
-    kind: tuple((value, re.compile(pattern, re.IGNORECASE)) for value, pattern in found)
-    for kind, found in {
-        "basis": (("location", r"\blocation(?:[\s-]+based|\s+basis)\b"), ("market", r"\bmarket(?:[\s-]+based|\s+basis)\b")),
-        "side": (("workbook", r"\bworkbook\b"), ("reported", r"(?<![\w-])reported\b|\btheirs\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
-                              r"\bcompany(?:'s)?\s+(?=\d)|\b(?:statement|assertion)\b|"
-                              r"\bcompany\s+(?:put|puts|states?|stated|says?|said|gives?|gave|shows?|showed|lists?|listed|has|had)\b"),
-                 ("reported", _OWNED),
-                 ("recalculated", r"\bre-?calculat\w+|\bre-?comput\w+|\bours\b|\bour\s+(?:figure|total|number|calculation)\b|"
-                                  r"\bwe\s+(?:get|got|calculated?|computed?|work(?:ed)?\s+(?:it\s+)?out|make\s+it)\b|"
-                                  r"\bsustentra(?:'s)?\s+(?:figure|total|number|is|works|scope[\s-]*[12])\b|"
-                              r"\bfrom\s+the\s+bills\b|\bthe\s+bills\s+(?:give|gives|show|shows|add)\b")),
-        "scope": (("1", r"\bscope[\s-]*1\b"), ("2", r"\bscope[\s-]*2\b"), ("3", r"\bscope[\s-]*3\b")),
-        "flow": (("recovered", r"\brecover(?:ed|y|ies)?\b"), ("added", r"\badded\b|\btopped[\s-]up\b|\brecharged\b")),
-        "category": (("stationary", r"\bstationary\b"), ("mobile", r"\bmobile\b"),
-                     ("fugitive", r"\bfugitive\b|\brefrigerants?\b"), ("process", r"\bprocess\s+emissions?\b"),
-                     ("electricity", r"\belectricity\b|\bpower\b"), ("steam", r"\bsteam\b"),
-                     ("heating", r"\bpurchased\s+heating\b"), ("cooling", r"\bcooling\b")),
-        "gas": (("co2", r"\bCO2\b(?!\s*-?\s*e)|\bcarbon\s+dioxide\b(?!\s+equivalent)"), ("ch4", r"\bCH4\b|\bmethane\b"),
-                ("n2o", r"\bN2O\b|\bnitrous\s+oxide\b"), ("hfcs", r"\bHFCs?\b"), ("pfcs", r"\bPFCs?\b"), ("sf6", r"\bSF6\b"),
-                ("nf3", r"\bNF3\b"), ("biogenic", r"\bbiogenic\b")),
-    }.items()}
 _GENERIC_SITE = frozenset("company facility site depot plant office warehouse yard centre center building works "
                           "north south east west the main new old".split())
 

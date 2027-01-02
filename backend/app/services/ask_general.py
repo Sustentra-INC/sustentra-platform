@@ -3,9 +3,9 @@
 A general answer never comes from the call that reads the engagement. That call may only say that the question is
 general; the answer is written by a second call that is given the question and the fixed instructions below and nothing
 else, so it has no engagement data to repeat. The server still refuses to make that call for a question that refers to
-this engagement, and refuses an answer that states a quantity or a factor, or any figure that is not on the fixed list
-below (``CHECKED``), holds a link or names a model or a company that makes one. An answer that gets through is then read a
-second time against the whole list (``KNOWN``): what the list contradicts or does not cover is refused too.
+this engagement. The answer comes as statements, like any other: one that states a figure that is not on the fixed list
+below (``FIGURES``) for the thing it names, holds a link, or names a model or a company that makes one is left out, and a
+second reading holds the rest to the whole list (``LISTED``).
 """
 
 from __future__ import annotations
@@ -66,49 +66,34 @@ _TOPIC = re.compile(
     r"equity share|inventory|baseline|base year|recs?|renewable|residual mix|electricity|steam|evidence|sampling|"
     r"uncertainty|finding|gap|request|main evidence|supportive evidence|document typing|classification|type review|"
     r"fields extracted|commuting|landfill|leas(?:e|es|ed|ing)|transmission|egrid|therms?)\b", re.IGNORECASE)
-_THINGS = (r"(?:company|bills?|values?|requests?|documents?|records?|invoices?|files?|facility|facilities|sites?|"
-           r"findings?|figures?|data)\b")
-# A question that refers to this engagement: our own words for it, a particular thing, what happened, or its state.
-_ASKS_ABOUT_US = re.compile(
-    r"\b(?:our|ours|we|us|my|mine|their|theirs|its|this|these|those|here|client|engagement|depot|totals?|did)\b"
-    r"|\b(?:the|all|any|each|every)\s+(?:[\w-]+\s+){0,3}?(?:" + _THINGS + r"|\blines?\b)"
-    r"|\bhow (?:much|many)\b"
-    r"|\b(?:is|are|was|were|has|have)\b[^?.]*\b(?:complete|incomplete|missing|accepted|ready|reviewed|verified|approved|"
-    r"overstated|understated|misstated|correct|wrong|right|outstanding|higher|lower|done|open)\b"
-    r"|\b(?:19|20)\d\d\b|\b(?:last|next)\s+(?:year|month|quarter)\b"
-    r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b", re.IGNORECASE)
+# a question in our own words for this engagement; its names are looked for apart (``_named``)
+_ASKS_ABOUT_US = re.compile(r"\b(?:our|ours|we|us|my|mine|engagement)\b|\b(?:the|this|our)\s+client\b|\bthis\s+(?:company|site|"
+                            r"facility|document|bill|record|request)\b", re.IGNORECASE)
 _NAMES_WITH_DIGITS = re.compile(
     r"\bscopes?\s*[123](?:\s*(?:/|,\s*(?:and|or)\b|,|and\b|or\b|&)\s*[123](?![\d.,]*\d))*|\bAR[4-6]\b"
     r"|\bGWP[-\s]?(?:100\b|20\b)?|\bISO\s*14064(?:-[123])?\b|\bISO\s*1406[57]\b|\bISAE\s*3(?:000|410)\b|\bSB\s*(?:253|219)\b"
     r"|\b(?:CO2e?|CH4|N2O|H2O|SF6|NF3)\b|\b(?:HFC|HCFC|CFC|R)-?\d+[a-z]*\b", re.IGNORECASE)
-# what no general answer states: a decimal (a factor), or a share or multiple put in words
-_A_FINDING = re.compile(
-    r"\d\.\d|\b(?:half|halves|quarter|twice|double|triple)\b|‰|\bthirds?\s+of\b|\b(?:two|three|four|five|ten|hundred|thousand)-?fold\b",
-    re.IGNORECASE)
-_TEENS = ("two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
-          "nineteen")
-_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
-# "one" counts something only before a word for a thing that is counted ("one of the", "one company" say no figure)
-_NUMBER_OR_WORD = re.compile(
-    rf"\d+(?:,\d+)*(?:\.\d+)?|\b(?:(?:{_TENS})(?:[-\s](?:one|two|three|four|five|six|seven|eight|nine))?|{_TEENS}|hundreds?|"
-    r"thousands?|millions?|billions?|dozens?|(?<!net )(?<!net-)zero)\b"
-    r"|\b(?:one|single)\b(?=\s+(?:\w+\s+)?(?:categor|scope|method|level|gas\b|gases|approach|type|kind)\w*)", re.IGNORECASE)
+_SHARES = re.compile(r"‰|\b(?:half|halves|twice|triple|double(?![-\s]count))\b|\bthirds?\s+of\b|fold\b(?<!manifold)", re.IGNORECASE)
+_WORDS = {w: n for n, w in enumerate("two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+                                     "seventeen eighteen nineteen twenty".split(), 2)}
+_WORDS |= {w: n * 10 for n, w in enumerate("thirty forty fifty sixty seventy eighty ninety hundred".split(), 3)}
+_WORDS |= {"dozen": 12, "thousand": 1000, "million": 10**6, "billion": 10**9}
+_NUMBER_OR_WORD = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?|\b(?:twenty[-\s]eight|" + "|".join(_WORDS) + r")s?\b", re.IGNORECASE)
 
 # --- the figures a general answer may state --------------------------------------------------------------------------
-# One list for both sides: the call is told ``told`` (INSTRUCTIONS is built from it) and the server lets through only what
-# ``words`` holds, each number a group, in a sentence that also has ``needs`` and has none of ``bars``. ``example`` is such
-# a sentence; a test holds the three together. A figure anywhere else, or beside anything else, is refused. Add one only
-# with its source.
+# One list for the call, the server and the second reading. A number in a general answer is let through only when an entry
+# holds it and ``of`` (what the figure is of) is named in the same statement or one before it, and ``never`` is not in the
+# same statement. In which sense it is right is in ``told``, which the second reading holds it to. Add one only with its
+# source.
 # NOT OPENED by anyone here, so taken on trust: the IPCC assessment reports' own tables, and the text of ISO 14064-3.
 
 
 @dataclass(frozen=True)
 class Figure:
     told: str
-    example: str
-    words: str
-    needs: str = ""
-    bars: str = ""
+    numbers: frozenset[int]
+    of: str
+    never: str = ""
 
 
 _CATEGORIES = (  # GHG Protocol, Corporate Value Chain (Scope 3) Standard, 2011, table 5.3: number, name, and how it is written
@@ -125,30 +110,8 @@ _CATEGORIES = (  # GHG Protocol, Corporate Value Chain (Scope 3) Standard, 2011,
     ("processing of sold products", r"processing\s+of\s+sold\s+products"), ("use of sold products", r"use\s+of\s+sold\s+products"),
     ("end-of-life treatment of sold products", r"end[-\s]of[-\s]life(?:\s+treatment)?(?:\s+of\s+sold\s+products)?"),
     ("downstream leased assets", r"downstream\s+leased\s+assets"), ("franchises", r"franchises"), ("investments", r"investments"))
-_IS = (r"\s*(?:,|:|\(|-|–|—)?\s*(?:(?:(?:is|are)\s+(?:(?:reported\s+|counted\s+|included\s+)?(?:in|under)|part\s+of)|is|are|covers?"
-       r"|falls?\s+(?:in|under)|belongs?\s+(?:in|to)|counts?\s+(?:as|in|under)|in|under)\s+)?(?:(?:the\s+)?scope\s*3,?\s+)?")
-_OTHER_SCOPE = r"\bscopes?\s*[12]\b"
-_OTHER_GAS = r"\b(?:SF6|NF3|HFCs?|PFCs?|hexafluoride|trifluoride|refrigerants?)\b"
-_NITROUS, _METHANE = r"\b(?:nitrous\s+oxide|N2O)\b", r"\b(?:methane|CH4)\b"
-_NOT_SO = (r"\b(?:not|never|no|nor|neither|than|except|unlike|instead|wrong)\b|n['’]t\b"
-           r"|\b(?:over|under)\s+(?:\d|two|three|four|seven|eight|fifteen)")
-_SCOPE_3 = f"{_NOT_SO}|{_OTHER_SCOPE}"
-_AR5 = r"\b(?:AR5|Fifth\s+Assessment\s+Report)\b"
+_AR5 = r"(?=.*\b(?:AR5|Fifth\s+Assessment\s+Report)\b)"
 _OTHER_REPORT = r"\bAR[1-46]\b|\b(?:first|second|third|fourth|sixth)\s+assessment\b"
-# other values of the same report: over 20 years, for fossil methane, or with climate-carbon feedback; and what the value
-# is not: the newest, one that has to be used, or a span of years
-_NOT_THAT_VALUE = (rf"{_OTHER_REPORT}|{_OTHER_GAS}|\b(?:20|twenty)[-\s]years?\b|\bGWP[-\s]?20\b|(?<!non-)(?<!non )\bfossil\b"
-                   r"|\b(?:with|includ\w+)\b[^.]*\bfeedbacks?\b|\b(?:not|never|smaller|lower|less)\b|n['’]t\b"
-                   r"|\b(?:whatever|regardless|irrespective|whichever|any|all|every|each)\b|\bshort[-\s]term\b|\bdecades?\b"
-                   r"|\b(?:must|shall|ha(?:s|ve)\s+to|requires?|required|mandatory)\b|\b(?:latest|newest|current|most\s+recent)\b")
-# methane that gets the other value: of fossil origin, released and not burned (the GWP table, page 1)
-_FOSSIL_METHANE = (r"\b(?:leak\w*|fugitive|vent(?:ed|ing|s)?|escap\w+|pipelines?|natural\s+gas|(?:oil|petroleum|gas)\s+(?:and\s+gas\s+)?"
-                   r"(?:systems?|wells?|fields?|networks?|industry)|coal|min(?:es?|ing))\b")
-_A_GWP = r"(?=.*(?:\bGWP|\bpotentials?\b|\bwarm|\bvalues?\b|\btimes\b|\bCO2|\bcarbon\s+dioxide\b))"
-_TOLD_CATEGORIES = "a Scope 3 category's own number beside its name: " + ", ".join(
-    f"{n} {name}" for n, (name, _) in enumerate(_CATEGORIES, 1)) + (
-    ". The number may also stand beside transmission and distribution losses, commuting, or waste sent to a landfill, which "
-    "are part of the category the definitions put them in")
 _TOLD_GWPS = (
     "28 for methane and 265 for nitrous oxide, each in a sentence of its own that names the Fifth Assessment Report or AR5. "
     "Their limits: both are that report's values over 100 years, without climate-carbon feedback, and not values of any other "
@@ -158,78 +121,47 @@ _TOLD_GWPS = (
     "has the one value whatever its source. Neither is a value a company has to use")
 _TOLD_SPLIT = "Scope 3's 15 categories, 1 to 8 upstream and 9 to 15 downstream, so 8 upstream and 7 downstream"
 
-CHECKED = (
+FIGURES = (
     # Corporate Accounting and Reporting Standard, revised edition, 2004, chapter 4: three scopes
-    Figure("the three scopes", "Emissions are grouped into three scopes.", r"\b(three|3)\s+scopes\b", "", _NOT_SO),
-    # the same, chapter 6 and appendix D: stationary combustion, mobile combustion, process and fugitive emissions
-    Figure("the four types of Scope 1 source, named in the same sentence (stationary combustion, mobile combustion, process, "
-           "fugitive)", "Scope 1 has four types of source: stationary combustion, mobile combustion, process and fugitive.",
-           r"\b(four|4)\s+(?:main\s+|broad\s+)?(?:types?|kinds?|groups?|categories|sources?)\b", r"scope\s*1\b(?=.*fugitive)",
-           rf"{_NOT_SO}|\bscopes?\s*[23]\b"),
+    Figure("the three scopes", frozenset({3}), r"\bscopes\b"),
+    # the same, chapter 6 and appendix D
+    Figure("the four types of Scope 1 source: stationary combustion, mobile combustion, process, fugitive", frozenset({4}),
+           r"scope\s*1\b"),
     # Scope 3 Standard, 2011, table 5.3: 15 categories, 1 to 8 upstream and 9 to 15 downstream
-    Figure(_TOLD_SPLIT, "Scope 3 has 15 categories.", r"\b(15|fifteen)\s+(?:\w+\s+){0,2}categories\b", r"scope\s*3\b", _SCOPE_3),
-    Figure(_TOLD_SPLIT, "In Scope 3, 8 categories are upstream.",
-           r"\b(8|eight)\s+(?:(?:are|of\s+them|categories)\s+){0,2}upstream\b", r"scope\s*3\b|categories", _SCOPE_3),
-    Figure(_TOLD_SPLIT, "In Scope 3, 7 categories are downstream.",
-           r"\b(7|seven)\s+(?:(?:are|of\s+them|categories)\s+){0,2}downstream\b", r"scope\s*3\b|categories", _SCOPE_3),
-    Figure(_TOLD_SPLIT, "Categories 1 to 8 are upstream.",
-           r"\bcategories\s+(1)\s*(?:to|through|-|–)\s*(8)\s+(?:are\s+|cover\s+)?upstream\b", "", _SCOPE_3),
-    Figure(_TOLD_SPLIT, "Categories 9 to 15 are downstream.",
-           r"\b(9)\s*(?:to|through|-|–)\s*(15)\s+(?:are\s+|cover\s+)?downstream\b", r"categories", _SCOPE_3),
-    *(Figure(_TOLD_CATEGORIES, f"Category {n} ({name}) is part of Scope 3.",
-             rf"\bcategory\s+({n})(?!\d){_IS}{written}\b|\b{written}{_IS}category\s+({n})(?!\d)", "", _SCOPE_3)
-      for n, (name, written) in enumerate(_CATEGORIES, 1)),
-    # Scope 2 Guidance, 2015: there are two methods. Only a company with operations in markets that offer product or
-    # supplier-specific data through contractual instruments is required to report both (sections 1.5.1 and 7.1): an answer
-    # that says it of every company is refused (``_both_for_all``)
-    Figure("the two methods of Scope 2", "Scope 2 has two methods, location-based and market-based.",
-           r"\b(two|2)\s+(?:scope\s*2\s+)?(?:\w+\s+)?(?:methods|ways|approaches|figures|totals|results)\b",
-           r"scope\s*2\b|location-based|market-based", rf"{_NOT_SO}|\bscopes?\s*[13]\b"),
+    Figure(_TOLD_SPLIT, frozenset({15}), r"scope\s*3\b"),
+    Figure(_TOLD_SPLIT, frozenset({1, 7, 8, 9, 15}), r"(?=.*(?:scope\s*3\b|categor))(?=.*stream)"),
+    *(Figure(f"Scope 3 category {n} is {name}" + (", which the definitions say includes transmission and distribution (T&D) losses"
+             if n == 3 else ", which the definitions say includes waste sent to a landfill" if n == 5 else ""), frozenset({n}),
+             rf"(?=.*categor)(?=.*\b{written})") for n, (name, written) in enumerate(_CATEGORIES, 1)),
+    # Scope 2 Guidance, 2015: there are two methods. Who has to report both is in the definitions, with its condition
+    Figure("the two methods of Scope 2, location-based and market-based", frozenset({2}), r"scope\s*2\b|location-based|market-based"),
     # Corporate Standard, chapter 3: the control approach. Of an equity share it is that share, never 100%
-    Figure("100% of the emissions of the operations a company controls, under operational or financial control",
-           "Under operational control, a company accounts for 100% of the emissions from operations it controls.",
-           r"\b(100)\s*(?:%|percent\b|per\s+cent\b)", r"(?=.*\b(?:operational|financial)\s+control\b)(?=.*\bemissions\b)",
-           rf"{_NOT_SO}|\bequity\b|\bowns?\b|\bscopes?\s*[123]\b"),
+    Figure("100% of the emissions of the operations a company controls, under operational or financial control", frozenset({100}),
+           r"\bcontrol"),
     # Scope 3 Standard, 2011, chapter 10; ISO 14064-3:2019 and ISAE 3410 have the same two (the ISO text was not opened)
-    Figure("the two levels of assurance", "There are two levels of assurance, limited and reasonable.",
-           r"\b(two|2)\s+(?:\w+\s+)?levels\b", r"\bassurance\b", _NOT_SO),
+    Figure("the two levels of assurance, limited and reasonable", frozenset({2}), r"\bassurance\b"),
     # Scope 2 Guidance, glossary (greenhouse gases): CO2, CH4, N2O, HFCs, PFCs, SF6, NF3
-    Figure("the seven greenhouse gases", "The GHG Protocol covers seven greenhouse gases.",
-           r"\b(seven|7)\s+(?:\w+\s+){0,2}gases\b", "", _NOT_SO),
-    Figure("a global warming potential's 100 years", "Global warming potential is usually compared over 100 years.",
-           r"\b(100|(?:one\s+|a\s+)?hundred)[-\s]years?\b", r"\bGWP|\bwarm(?:ing|s)\b|\btime\s+horizon\b", r"\b(?:not|never)\b|n['’]t\b"),
+    Figure("the seven greenhouse gases", frozenset({7}), r"\bgases\b"),
+    Figure("a global warming potential's usual span of 100 years", frozenset({100}), r"\bGWP|\bwarm|\btime\s+horizon\b"),
     # by definition: every gas is compared with carbon dioxide
-    Figure("carbon dioxide's global warming potential of 1", "Carbon dioxide has a global warming potential of 1.",
-           r"\b(?:GWP(?:-?100)?|potential)\s+(?:of|is)\s+(1)(?![\d.,]*\d)", r"\bcarbon\s+dioxide\b|\bCO2\b",
-           rf"{_NOT_SO}|{_OTHER_GAS}|{_NITROUS}|{_METHANE}|{_OTHER_REPORT}"),
+    Figure("carbon dioxide's global warming potential of 1", frozenset({1}), r"(?=.*(?:\bcarbon\s+dioxide\b|\bCO2\b))(?=.*(?:GWP|warming))"),
     # GHG Protocol, IPCC Global Warming Potential Values, version 2.0, August 2024, page 2 (opened): over 100 years AR5 has 28
     # for non-fossil methane, a higher value for fossil methane, and 265 for nitrous oxide; page 1 says which methane is
     # which. That both are without climate-carbon feedback is from the IPCC's own table 8.A.1, which nobody here opened. No
     # Sixth Assessment Report value is here: a correction of October 2025 is reported to change nitrous oxide's.
-    Figure(_TOLD_GWPS, "The Fifth Assessment Report (AR5) gives non-fossil methane a 100-year global warming potential of 28.",
-           r"\b(28|twenty[-\s]eight)(?!\s*(?:%|years?\b))\b", rf"(?=.*{_METHANE})(?=.*{_AR5}){_A_GWP}",
-           rf"{_NOT_THAT_VALUE}|{_NITROUS}|{_FOSSIL_METHANE}"),
-    Figure(_TOLD_GWPS, "In AR5 the 100-year global warming potential of nitrous oxide is 265.",
-           r"\b(265)(?!\s*(?:%|years?\b))\b", rf"(?=.*{_NITROUS})(?=.*{_AR5}){_A_GWP}", rf"{_NOT_THAT_VALUE}|{_METHANE}"),
+    Figure(_TOLD_GWPS, frozenset({28}), rf"{_AR5}(?=.*\b(?:methane|CH4)\b)",
+           rf"{_OTHER_REPORT}|^(?!.*\bnon-?\s?fossil).*(?:\bfossil\b|\bleak)"),
+    Figure(_TOLD_GWPS, frozenset({265}), rf"{_AR5}(?=.*\b(?:nitrous\s+oxide|N2O)\b)", _OTHER_REPORT),
     # Corporate Standard, chapter 3, page 17: "two distinct approaches", the equity share and the control approaches
-    Figure("the two approaches to consolidation, both named in the same sentence (equity share and control)",
-           "There are two consolidation approaches, equity share and control.",
-           r"\b(two|2)\s+(?:\w+\s+){0,2}(?:approaches|ways)\b", r"(?=.*\bequity\s+share\b)(?=.*\bcontrol\b)",
-           rf"{_NOT_SO}|\bscopes?\s*[123]\b|-based\b"),
+    Figure("the two approaches to consolidation, equity share and control", frozenset({2}), r"(?=.*\bequity)(?=.*\bcontrol)"),
     # U.S. Energy Information Administration, Glossary, "Therm" (opened): one hundred thousand (100,000) Btu
-    Figure("a therm of 100,000 British thermal units (Btu)", "A therm is 100,000 Btu.",
-           r"\btherm\s+(?:is|equals|means)\s+(?:a\s+unit\s+of\s+(?:heat\s+)?energy\s+(?:equal\s+to|of)\s+)?(100,000)\s+"
-           r"(?:Btu|British\s+thermal\s+units)\b", "", _NOT_SO),
+    Figure("a therm of 100,000 British thermal units (Btu)", frozenset({100_000}), r"\btherms?\b"),
     # Corporate Standard, chapter 10: a rule of thumb about the part of the organization being verified, not a requirement
     Figure("5% for materiality, said to be a rule of thumb about the part of the organization being verified, never a "
-           "requirement", "As a rule of thumb, an error above 5% of the total for the part of the organization being verified is "
-           "material.", r"\b(5|five)\s*(?:%|percent\b|per\s+cent\b)",
-           r"(?=.*\bmaterial)(?=.*\b(?:often|common\w*|usual\w*|typical\w*|rule\s+of\s+thumb)\b)",
-           r"\b(?:must|requires|mandatory|always|never|shall)\b|(?<!not )\brequired\b|(?<!not a )\brequirement\b"
-           r"|\bnot\b(?!\s+(?:a\s+requirement|required)\b)"),
+           "requirement", frozenset({5}), r"(?=.*\bmaterial)(?=.*\b(?:often|common\w*|usual\w*|typical\w*|rule\s+of\s+thumb)\b)"),
 )
-_FIGURES = tuple((re.compile(f.words, re.IGNORECASE), re.compile(f.needs, re.IGNORECASE),
-                  re.compile(f.bars, re.IGNORECASE) if f.bars else None) for f in CHECKED)
+_OF = tuple((f.numbers, re.compile(f.of, re.IGNORECASE | re.DOTALL), re.compile(f.never, re.IGNORECASE | re.DOTALL) if f.never else None)
+            for f in FIGURES)
 
 # What a general answer may say besides those figures, each with the document it is from, opened and read. The call is told
 # these and the second reading holds the answer to them. Add one only with its source.
@@ -312,48 +244,31 @@ DEFINITIONS = tuple(said for said, _ in (
      "aware of a material change needed); reasonable assurance is more rigorous and gives a positive opinion.",
      "Scope 3 Standard, chapter 10"),
 ))
-# all a general answer is held to, as the second reading gets it
-KNOWN = {"figures and the only senses they are right in": list(dict.fromkeys(f.told for f in CHECKED)),
-         "definitions and requirements, with their conditions": list(DEFINITIONS),
-         "the app's own glossary": [f"{term}: {means}" for term, means in GLOSSARY]}
+# all a general answer is held to, by the id a statement names: as the call and the second reading get it
+LISTED = {**{f"figure:{n}": told for n, told in enumerate(dict.fromkeys(f.told for f in FIGURES), 1)},
+          **{f"definition:{n}": said for n, said in enumerate(DEFINITIONS, 1)},
+          **{f"glossary:{n}": f"{term}: {means}" for n, (term, means) in enumerate(GLOSSARY, 1)}}
 
 INSTRUCTIONS = "\n".join([
     "You are Sustentra's AI. Answer one general question about greenhouse-gas accounting or verification: what a term "
     "means, how two methods differ, or which category something belongs to.",
     "You have no information about any company, engagement, site or document, and the answer must not suggest that you "
     "do. Write 'a company', never 'the company' or 'your'.",
-    "Rules: plain text, a few short sentences, at most 900 characters. State no number, in digits or in words, other than "
-    "these, and only in these senses: " + "; ".join(dict.fromkeys(f.told for f in CHECKED)) + ". Any other number makes the "
-    "whole answer unusable, so leave it out: no other year, threshold, percentage or count, no value from another assessment "
-    "report, no emission factor and no quantity. No links or web addresses. Never name a model or the company that made you.",
-    "Never say or suggest that every company must report both Scope 2 methods: that is required only of a company with "
-    "operations in markets that offer product or supplier-specific data through contractual instruments. If you say who "
-    "reports both, say this condition in the same sentence.",
-    "A second reader refuses whatever the lists below do not say, so explain with them, in your own words, and keep every "
-    "condition they give. Say nothing of what is allowed, required, common or best beyond them.",
-    *(f"- {said}" for said in DEFINITIONS),
+    "Answer in a few short statements, one sentence each, the direct reply first. text: the sentence, in plain words, without "
+    "ids. refs: the ids of the entries below it uses. needs: the numbers (from 1) of the statements without which it would "
+    "give a wrong idea, otherwise empty. At most 900 characters in all.",
+    "State no number, in digits or in words, other than the figures below, each only in the sense its entry gives and with "
+    "what it is of named in the same sentence. Leave every other number out: no other year, threshold, percentage or "
+    "count, no value from another assessment report, no emission factor and no quantity. If the question asks for a figure "
+    "that is not below, set answerable to false.",
+    "You may explain in your own words, but say nothing of what is required, and of whom, beyond the entries, and keep every "
+    "condition they give. Where the Glossary of the app has the term, use its meaning.",
+    "No links. Never name a model or the company that made you.",
     "If the question is not about greenhouse-gas accounting or verification, or asks about a particular company's own "
-    "records, set answerable to false and leave answer empty.",
-    "Where this Glossary of the app has the term, use its meaning:",
-    *(f"- {term}: {means}" for term, means in GLOSSARY),
+    "records, set answerable to false and leave statements empty.",
+    *(f"- {ref}: {said}" for ref, said in LISTED.items()),
 ])
 
-# who has to report both Scope 2 methods: said of everybody, or with no word of the markets it is required in
-_SCOPE_2 = re.compile(r"\bscope\s*2\b|\b(?:location|market)[-\s]based\b", re.IGNORECASE)
-_BOTH = re.compile(r"\bboth\b|\btwo\b|\b2\s+(?:\w+\s+)?(?:methods|figures|totals|results)\b|\bdual\b"
-                   r"|\blocation[-\s]based\b.*\bmarket[-\s]based\b|\bmarket[-\s]based\b.*\blocation[-\s]based\b", re.IGNORECASE)
-_HAS_TO = re.compile(r"\b(?:must|shall|should|ha(?:s|ve)\s+to|needs?\s+to|required?|requires|requirement|mandatory|obligat\w+|always"
-                     r"|(?:every|all|each|any)\s+compan(?:y|ies))\b"
-                     r"|(?<!can )(?<!may )(?<!can be )(?<!may be )\b(?:report|disclos)(?!ed\s+(?:with|using|from)\s+(?!both|two|the\s+two))\w*",
-                     re.IGNORECASE)
-# the condition itself: markets where contractual instruments give such data, never just the word "market"
-_IN_SUCH_MARKETS = re.compile(r"\bcontractual\s+(?:instruments?|data|information)\b"
-                              r"|\bmarkets?\b(?![-\s]based)[^.;]*\b(?:contractual|(?:supplier|product)[-\s]specific)\b", re.IGNORECASE)
-_WHATEVER = re.compile(r"\b(?:regardless|whatever|whichever|even|irrespective|(?:any|all|every|each)\s+markets?|whether\s+or\s+not)\b", re.IGNORECASE)
-_NOT_ALL = re.compile(r"\bnot\s+(?:every|all)\b", re.IGNORECASE)
-_BOTH_SCOPES = re.compile(r"\bboth\s+scopes\b|\btwo\s+scopes\b|\bscopes?\s*1\b", re.IGNORECASE)
-_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
-_NUMBERED = re.compile(r"^\s*(\d{1,2})[.)]\s+", re.MULTILINE)
 LINK = re.compile(r"://|\bwww\.|\S+@\S+\.\S+|\S\[\.\]\S|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
 MODEL_TALK = re.compile(
     r"\b(?:claude|anthropic|open ?ai|chat ?gpt|gpt(?:-?\d\w*)?|gemini|llama|mistral|language model|llm)\b",
@@ -393,22 +308,19 @@ def proper_words(text: str) -> set[str]:
             and (w := found.casefold()) not in VOCABULARY and w not in _GENERIC}
 
 
-_FILE_NAME = re.compile(r"\.[a-z0-9]{2,5}$")
-
-
-def _named(text: str, names: Collection[str]) -> str | None:
-    """A name of the engagement's that ``text`` holds, whole or by one of its own words, in any case. A file is named
-    only by its whole name: the words in it are ordinary ones."""
+def _named(text: str, names: Collection[str]) -> bool:
+    """Whether ``text`` holds a name of the engagement's: whole, or one of its own words written as a name."""
 
     held = _folded(text)
+    words = {w.casefold() for w in _WORD.findall(text)[1:] if w[0].isupper()}
     for name in names:
         whole = _folded(name)
-        parts = [] if _FILE_NAME.search(whole) else _WORD.findall(whole)
-        for wanted in [whole, *parts]:
-            if len(wanted) >= 3 and not wanted.isdigit() and wanted not in VOCABULARY and wanted not in _GENERIC \
-                    and re.search(rf"(?<!\w){re.escape(wanted)}(?!\w)", held):
-                return wanted
-    return None
+        if len(whole) >= 3 and whole not in VOCABULARY | _GENERIC and not whole.isdigit() \
+                and re.search(rf"(?<!\w){re.escape(whole)}(?!\w)", held):
+            return True
+        if words & {w.casefold() for w in _WORD.findall(name) if len(w) >= 3} - VOCABULARY - _GENERIC:
+            return True
+    return False
 
 
 def question_refusal(question: str, names: Collection[str]) -> tuple[str, str] | None:
@@ -422,52 +334,26 @@ def question_refusal(question: str, names: Collection[str]) -> tuple[str, str] |
     return None
 
 
-def _unlisted_figure(said: str) -> bool:
-    """Whether the answer states a figure that is not on the list, or not in the sense listed."""
-
-    numbered = [int(m[1]) for m in _NUMBERED.finditer(said)]
-    if numbered and numbered == list(range(1, len(numbered) + 1)):  # a list's own numbering
-        said = _NUMBERED.sub("", said)
-    for sentence in _SENTENCE.split(said):
-        bare = _NAMES_WITH_DIGITS.sub(lambda m: " " * len(m.group(0)), sentence)
-        listed = [found.span(group)
-                  for words, needs, bars in _FIGURES if needs.search(sentence) and not (bars and bars.search(sentence))
-                  for found in words.finditer(sentence) for group in range(1, (words.groups or 0) + 1) if found[group]]
-        for m in _NUMBER_OR_WORD.finditer(bare):
-            if not any(a <= m.start() and m.end() <= b for a, b in listed):
-                return True
-    return False
+def _value(token: str) -> float:
+    word = token.lower().replace(",", "")
+    if word[0].isdigit():
+        return float(word)
+    return 28 if word.startswith("twenty") and word != "twenty" else _WORDS[word.removesuffix("s") if word not in _WORDS else word]
 
 
-def sentences(said: str) -> list[str]:
-    """Each sentence or line of an answer that says something, for the second reading."""
+def problems(text: str, before: str) -> list[str]:
+    """The rules one statement of a general answer breaks. ``before``: the statements before it."""
 
-    return [" ".join(one.split()) for one in _SENTENCE.split(said) if re.search(r"\w", one)]
-
-
-def _both_for_all(said: str) -> bool:
-    """Whether the answer says both Scope 2 methods have to be reported without saying of whom that is required."""
-
-    if not _SCOPE_2.search(said):
-        return False
-    return any(_BOTH.search(one) and _HAS_TO.search(one) and not _NOT_ALL.search(one)
-               and not (_BOTH_SCOPES.search(one) and not re.search(r"\b(?:location|market)[-\s]based\b|\bmethods?\b", one, re.IGNORECASE))
-               and (_WHATEVER.search(one) or not _IN_SUCH_MARKETS.search(one)) for one in _SENTENCE.split(said))
-
-
-def answer_refusal(answer: str) -> tuple[str, str] | None:
-    """Why this answer of the separate call may not be shown, as (the rule's short name, why); None when it may."""
-
-    said = unicodedata.normalize("NFKC", answer)
+    said = unicodedata.normalize("NFKC", text)
+    out = []
     if LINK.search(said):
-        return "general_link", "it holds a link"
+        out.append("general_link")
     if MODEL_TALK.search(said) or _WHO_MADE.search(said):
-        return "general_names_a_model", "it says who or what is behind the assistant"
-    bare = _NAMES_WITH_DIGITS.sub(" ", said)
-    if _A_FINDING.search(bare) or any(ask_claims.unit_after(bare, m.end()) not in ("", "%") for m in _NUMBER_OR_WORD.finditer(bare)):
-        return "general_quantity", "it states a quantity or a factor"
-    if _unlisted_figure(said):
-        return "general_unlisted_figure", "it states a figure that is not on the checked list"
-    if _both_for_all(said):
-        return "general_both_methods_for_all", "it says every company must report both Scope 2 methods"
-    return None
+        out.append("general_names_a_model")
+    bare = _NAMES_WITH_DIGITS.sub(lambda m: " " * len(m[0]), said)
+    if _SHARES.search(bare) or any(ask_claims.unit_after(bare, m.end()) not in ("", "%") for m in _NUMBER_OR_WORD.finditer(bare)):
+        out.append("general_quantity")
+    elif any(not any(_value(m[0]) in numbers and of.search(f"{before} {said}") and not (never and never.search(said))
+                     for numbers, of, never in _OF) for m in _NUMBER_OR_WORD.finditer(bare)):
+        out.append("general_unlisted_figure")
+    return out
