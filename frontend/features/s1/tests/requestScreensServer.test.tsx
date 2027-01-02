@@ -774,12 +774,6 @@ describe("whoActed", () => {
 
 describe("Evidence waits for the server", () => {
   const bill = manufacturerEvidence.find((e) => e.detectedType === "Electricity bill" && e.disposition === "active")!;
-  const answered: Ask = {
-    ...seedAsks[0],
-    id: "ASK-EVIDENCE",
-    requestNumber: 4,
-    source: { ...seedAsks[0].source, documentId: bill.documentId, itemLabel: bill.filename },
-  };
 
   function renderEvidence(props: Partial<ComponentProps<typeof EvidenceWorkspace>> = {}, asks: Ask[] = []) {
     render(
@@ -804,52 +798,6 @@ describe("Evidence waits for the server", () => {
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${filename}` }));
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name }));
   };
-
-  it("says why a request could not be resolved, and does not toast that it was", async () => {
-    const onAuditIntent = vi.fn();
-    const onResolveAsk = vi.fn(() => Promise.reject(new Error("Request 4 is already resolved.")));
-    renderEvidence({ onResolveAsk, onAuditIntent }, [answered]);
-    menuAction("Answers request");
-
-    expect(onResolveAsk).toHaveBeenCalledWith("ASK-EVIDENCE");
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(NOT_SAVED);
-    expect(alert).toHaveTextContent("Request 4 is already resolved.");
-    expect(screen.queryByText("Status changed.")).toBeNull();
-    expect(onAuditIntent).not.toHaveBeenCalled();
-  });
-
-  it("toasts and records the resolve once the server has answered", async () => {
-    const saving = deferred();
-    const onAuditIntent = vi.fn();
-    renderEvidence({ onResolveAsk: vi.fn(() => saving.promise), onAuditIntent }, [answered]);
-    menuAction("Answers request");
-    expect(screen.queryByText("Status changed.")).toBeNull();
-    expect(onAuditIntent).not.toHaveBeenCalled();
-
-    await act(async () => saving.resolve());
-    expect(screen.getByText("Status changed.")).toBeInTheDocument();
-    expect(onAuditIntent).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("toasts at once when the callback answers at once", () => {
-    const onResolveAsk = vi.fn();
-    renderEvidence({ onResolveAsk }, [answered]);
-    menuAction("Answers request");
-    expect(screen.getByText("Status changed.")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("clears an earlier failure when the next try starts", async () => {
-    const onResolveAsk = vi.fn().mockRejectedValueOnce(new Error("Try later.")).mockResolvedValueOnce(undefined);
-    renderEvidence({ onResolveAsk }, [answered]);
-    menuAction("Answers request");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try later.");
-    menuAction("Answers request");
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(await screen.findByText("Status changed.")).toBeInTheDocument();
-  });
 
   it("keeps the Add to requests window open with the message when the save fails", async () => {
     renderEvidence({ onSaveAsk: vi.fn(() => Promise.reject(new Error("Your role can view requests but not change them."))) });

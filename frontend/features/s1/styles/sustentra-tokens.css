@@ -366,6 +366,13 @@
   --glossary-card-min:   260px; /* glossary term card minimum width (2 fit at 900px) */
   --glossary-title-basis: 420px; /* glossary title block before the tabs wrap under it */
   --glossary-dot:          8px; /* glossary term group dot */
+  --mark-box:             14px; /* status marks, in px so a larger text size never squeezes a shape */
+  --mark-size:            10px; /* status mark: square, circle, dash length */
+  --mark-ring:            12px; /* status mark: ring */
+  --mark-diamond:          8px; /* status mark: diamond side */
+  --gl-key-min:          120px; /* Glossary colour key: narrowest column (5 fit at 1085) */
+  --gl-grid-min:         740px; /* Glossary status grid: below this it scrolls inside its card */
+  --who-client-bg: var(--scope2-chip-fg);  /* the client's initials: the blue behind white text (Glossary sheet, rule 11) */
   --glossary-state-col-name:    210px; /* glossary states: enumeration column */
   --glossary-state-col-applies: 190px; /* glossary states: attaches-to column */
   --field-value-max-height: 8rem;

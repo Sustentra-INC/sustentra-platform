@@ -1750,33 +1750,37 @@ describe("row actions on documents and the data point review", () => {
     </AssignTaskProvider>
   );
 
-  it("has an Add to request button on a document, and a menu with Assign to and no Open", async () => {
-    render(inAssign(<Harness />));
-    await expandAll();
-    const row = screen.getByRole("button", { name: "feb.pdf" }).closest(".s1-et-doc") as HTMLElement;
+  const menuNames = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((entry) => entry.textContent);
+
+  it("PRO-186: a document's menu is Add note, Move to, Mark duplicate of, History and Withdraw, even where tasks and requests exist", async () => {
+    render(
+      inAssign(
+        <EvidenceWorkspace
+          engagement={{ ...engagementConfig, engagementId: ENG }}
+          evidence={[{ ...manufacturerEvidence[0], documentId: "feb", filename: "feb.pdf", disposition: "active" }]}
+          asks={[]}
+          onSaveAsk={vi.fn()}
+          onEvidenceChange={vi.fn()}
+          onOpenExtraction={vi.fn()}
+          tree={{
+            openIds: ["b:supporting", "scope:s1", "cat:s1:stationary", "l2:stationary:natural-gas", `line:${KENT.key}`],
+            onOpenIdsChange: vi.fn(),
+            facilityId: null,
+            onFacilityChange: vi.fn(),
+            onOpenSchedule: vi.fn(),
+            onMovePlacement: vi.fn(),
+            onCreateLine: vi.fn(),
+            onRenameLine: vi.fn(),
+            onDeleteLine: vi.fn(),
+          }}
+        />,
+      ),
+    );
+    const row = (await screen.findByRole("button", { name: "feb.pdf" })).closest(".s1-et-doc") as HTMLElement;
     expect(within(row).getByRole("button", { name: "Add to request for feb.pdf" })).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Assign to…" }));
-    const window = await screen.findByRole("dialog", { name: "Assign to…" });
-    expect(window).toHaveTextContent("feb.pdf");
-    expect(screen.getByLabelText("Task")).toHaveValue("Review feb.pdf");
-  });
-
-  it("offers no Assign to where assigning is not available, and no View in requests for a document in none", async () => {
-    render(<Harness />);
-    await expandAll();
-    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
-    await screen.findByRole("menuitem", { name: "Move to…" });
-    expect(screen.queryByRole("menuitem", { name: /Open|Assign|View in requests/ })).toBeNull();
-  });
-
-  it("says in the tree menu that a document is already in a request", async () => {
-    const onOpenRequests = vi.fn();
-    render(<Harness hasRequest={(id) => id === "feb"} onOpenRequests={onOpenRequests} />);
-    await expandAll();
-    fireEvent.click(screen.getByRole("button", { name: "Actions for feb.pdf" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "View in requests" }));
-    expect(onOpenRequests).toHaveBeenCalled();
+    await screen.findByRole("menu");
+    expect(menuNames()).toEqual(["Add note", "Move to…", "Mark duplicate of…", "History", "Withdraw"]);
   });
 
   it("disables Add to request where nothing can be written", async () => {
@@ -1811,7 +1815,7 @@ describe("row actions on documents and the data point review", () => {
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent("feb.pdf");
   });
 
-  it("has the button on a document row of the plain table, and Assign to in its menu but no Open", async () => {
+  it("has the button on a document row of the plain table, and the short menu there too", async () => {
     // a few documents: all 160 make every query by role walk 5,000 elements, several seconds on a CI runner
     const few = manufacturerEvidence.filter((item) => item.disposition !== "withdrawn").slice(0, 4);
     const view = render(
@@ -1829,8 +1833,8 @@ describe("row actions on documents and the data point review", () => {
     for (const head of view.container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(head);
     const first = few[0];
     fireEvent.click(screen.getAllByRole("button", { name: `Actions for ${first.filename}` })[0]);
-    await screen.findByRole("menuitem", { name: "Assign to…" });
-    expect(screen.queryByRole("menuitem", { name: /^Open|Add to request/ })).toBeNull();
+    await screen.findByRole("menu");
+    expect(menuNames()).toEqual(["Add note", "Mark duplicate of…", "History", "Withdraw"]);
     fireEvent.click(screen.getAllByRole("button", { name: `Add to request for ${first.filename}` })[0]);
     expect(await screen.findByRole("dialog", { name: "Add to requests" })).toHaveTextContent(first.filename);
   });
@@ -1915,7 +1919,6 @@ describe("Block 1 folders", () => {
     onCreateFolder: vi.fn().mockResolvedValue(undefined),
     onRenameFolder: vi.fn().mockResolvedValue(undefined),
     onDeleteFolder: vi.fn().mockResolvedValue(1),
-    onSetDocumentFolder: vi.fn().mockResolvedValue(undefined),
     ...over,
   });
 
@@ -1979,28 +1982,6 @@ describe("Block 1 folders", () => {
     fireEvent.change(within(dialog).getByLabelText("Folder name"), { target: { value: "Nouveau" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
     await waitFor(() => expect(props.onRenameFolder).toHaveBeenCalledWith(expect.objectContaining({ folder_id: "fld-2" }), "Nouveau"));
-  });
-
-  it("moves a document into a folder and back out to the top of Block 1", async () => {
-    mocks.byPath = { [TREE_PATH]: FOLDER_TREE };
-    const props = withFolders();
-    render(<Harness tab="summary" {...props} />);
-    await expandAll();
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Facility list.xlsx" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
-    let dialog = screen.getByRole("dialog");
-    pickOption(within(dialog).getByLabelText("Folder"), "fld-2");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
-    await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("loose", "fld-2"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Actions for GHG workbook.xlsx" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
-    dialog = screen.getByRole("dialog");
-    // PRO-67: the block is named by its plain name.
-    expect(optionsOf(within(dialog).getByLabelText("Folder"))).toContainEqual(expect.objectContaining({ value: "", label: "Summary documents and workbook" }));
-    pickOption(within(dialog).getByLabelText("Folder"), "");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
-    await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("workbook", null));
   });
 
   it("stays flat, with no folder controls, on a server that sends no folders", async () => {

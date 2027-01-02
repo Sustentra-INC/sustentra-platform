@@ -42,7 +42,6 @@ import { userFacingApiError } from "../api/s1Backend";
 import type { EngagementConfig, FacilityOption } from "../types";
 import { addedByText, createdByText, formatPeriod } from "../utils/formatPeriod";
 import { rowClick } from "../utils/rowClick";
-import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { shownFacilities } from "./FacilitiesEditor";
 import { treeOrder, type ListedDocument } from "../document-panel/order";
@@ -117,9 +116,6 @@ export interface EvidenceTreeProps {
   onAddToRequest: (documentId: string) => void;
   /** Documents from requests this user has opened: no red dot on their line. */
   openedArrivals?: string[];
-  /** Whether a document is already in a request; its menu then offers "View in requests". */
-  hasRequest?: (documentId: string) => boolean;
-  onOpenRequests?: () => void;
   onOpenSchedule: (lineKey: string) => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
   onOpenMethodology?: () => void;
@@ -148,8 +144,6 @@ export interface EvidenceTreeProps {
   onRenameFolder?: (folder: TreeFolder, name: string) => Promise<void>;
   /** Resolves with how many documents went to the top of Block 1. */
   onDeleteFolder?: (folder: TreeFolder) => Promise<number>;
-  /** Puts a Block 1 document in a folder, or out of it (null). */
-  onSetDocumentFolder?: (documentId: string, folderId: string | null) => Promise<void>;
   /** Gives the app a chance to handle an ended session; true when it did. */
   onError?: (error: unknown) => boolean;
   writesEnabled: boolean;
@@ -166,7 +160,6 @@ type Dialog =
   | { kind: "newFolder" }
   | { kind: "renameFolder"; folder: TreeFolder }
   | { kind: "deleteFolder"; folder: TreeFolder }
-  | { kind: "folderOf"; doc: TreeDocRow }
   /** `documents` is how many documents are on the line in the whole tree; null when that is not known. */
   | { kind: "delete"; line: CalculationLine; documents: number | null };
 
@@ -227,7 +220,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   const setTab = props.onTabChange ?? setOwnTab;
   // The facility filter applies to Supporting evidence only: Block 1 is never filtered.
   const facilityId = tab === "supporting" ? props.facilityId : null;
-  const assign = useAssignTask();
   const [tree, setTree] = useState<EvidenceTreeData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -441,31 +433,15 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
   function docMenu(id: string, documentId: string, fileName: string, moves: ActionMenuEntry[]) {
     const own = props.docDetails?.menu(documentId, id) ?? [];
+    // "Move to" sits under "Add note"; the rest is the document's own record.
+    const at = own.findIndex((entry) => entry.label === "Mark duplicate of…");
+    const split = at < 0 ? own.length : at;
     return (
       <ActionMenu
         label={`Actions for ${fileName}`}
         isOpen={menuId === id}
         onOpenChange={(o) => setMenuId(o ? id : null)}
-        entries={[
-          // Nobody raises a second request by accident: a document already in one says so here.
-          ...(props.hasRequest?.(documentId)
-            ? [{ label: "View in requests", action: () => props.onOpenRequests?.(), icon: <IconSend size={16} /> }]
-            : []),
-          ...(assign
-            ? [{
-                label: "Assign to…",
-                action: () =>
-                  assign({
-                    kind: "Document",
-                    label: fileName,
-                    target: { kind: "document", item_id: documentId },
-                    title: `Review ${fileName}`,
-                  }),
-              }]
-            : []),
-          ...moves,
-          ...own.map((entry, at) => (at === 0 ? { ...entry, separator: true } : entry)),
-        ]}
+        entries={[...own.slice(0, split), ...moves, ...own.slice(split)]}
       />
     );
   }
@@ -508,9 +484,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       local ?? (kept ? { typeId: kept.canonical_type_id, typeName: kept.type_name, status: kept.status === "failed" ? "failed" : "reading", message: kept.error ?? undefined } : null);
     const menu = docMenu(id, doc.document_id, doc.file_name, [
       { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
-      ...(section === BLOCK_SUMMARY && folderList.length > 0 && props.onSetDocumentFolder
-        ? [{ label: "Move to folder…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "folderOf", doc }) }]
-        : []),
     ]);
 
     // A from-request document whose values still wait (the row's own fields: fromRequest, valuesToAccept).
@@ -1276,18 +1249,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         />
       ) : null}
 
-      {dialog?.kind === "folderOf" ? (
-        <FolderMoveDialog
-          doc={dialog.doc}
-          folders={folderList}
-          onError={onError}
-          onCancel={() => setDialog(null)}
-          onMove={async (folderId) => {
-            await guard(() => props.onSetDocumentFolder!(dialog.doc.document_id, folderId));
-            done();
-          }}
-        />
-      ) : null}
 
       {dialog?.kind === "delete" ? (
         <ConfirmDialog
@@ -1683,54 +1644,6 @@ function MoveDialog({
         )}
         <button className="s1-button" type="button" onClick={confirming ? () => setConfirming(false) : onCancel}>
           {confirming ? "Back" : "Cancel"}
-        </button>
-      </div>
-    </Dialog>
-  );
-}
-
-function FolderMoveDialog({
-  doc,
-  folders,
-  onError,
-  onCancel,
-  onMove,
-}: {
-  doc: TreeDocRow;
-  folders: TreeFolder[];
-  onError: OnError;
-  onCancel: () => void;
-  onMove: (folderId: string | null) => Promise<void>;
-}) {
-  const current = doc.folder_id ?? "";
-  const [to, setTo] = useState(current);
-  const { busy, error, run } = useSubmit(onError);
-  return (
-    <Dialog title="Move to folder…" onClose={onCancel} closeDisabled={busy}>
-      <label className="s1-modal__field">
-        <span>Move {doc.file_name} to</span>
-        <Dropdown
-          ariaLabel="Folder"
-          value={to}
-          disabled={busy}
-          onChange={setTo}
-          options={[
-            { value: "", label: "Summary documents and workbook" },
-            ...[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((f) => ({ value: f.folder_id, label: f.name })),
-          ]}
-        />
-      </label>
-      {error ? (
-        <p className="s1-modal__note" role="alert">
-          Not moved. {error}
-        </p>
-      ) : null}
-      <div className="s1-modal__actions">
-        <button className="s1-button s1-button--pri" type="button" disabled={busy || to === current} onClick={() => void run(() => onMove(to || null))}>
-          Move
-        </button>
-        <button className="s1-button" type="button" disabled={busy} onClick={onCancel}>
-          Cancel
         </button>
       </div>
     </Dialog>

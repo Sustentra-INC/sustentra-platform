@@ -32,14 +32,14 @@ const cardOf = (c: BackendExtractionCandidateLike) =>
   reviewValuesFromFields([mapBackendCandidateToExtractedField(c, "CT-S1-FUELQTY")], [pdf])[0];
 
 describe("AI-first wording", () => {
-  it("names the existing reader as the one that read the other value, with its place on the page", () => {
+  it("shows only the other value and its place on the page when the rules read it, naming no reader", () => {
     const card = cardOf(candidate({
       ai_alternative: { value: 141, unit: "MMBtu", read_by: "rules",
         source_reference: { text_snippet: "1,410", page_number: 2 } },
     }));
     expect(card.ai?.disagrees).toEqual({ value: "141", unit: "MMBtu", quote: "1,410", page: 2, readBy: "rules" });
     const html = renderToStaticMarkup(<AiValueNote value={card} />);
-    expect(html).toContain("The existing reader read a different value here");
+    expect(html).not.toContain("reader");
     expect(html).toContain("141 MMBtu");
     expect(html).toContain("1,410");
     expect(html).toContain("page 2");
@@ -53,9 +53,9 @@ describe("AI-first wording", () => {
     expect(html).toContain("Sustentra&#x27;s AI read a different value here");
   });
 
-  it("Accept all names who read the other value", () => {
+  it("Accept all shows the other value, and names only the AI as its reader", () => {
     expect(aiDisagreesText({ ai_alternative: { value: 141, unit: "MMBtu", read_by: "rules" } }))
-      .toBe("The existing reader read 141 MMBtu here: check it");
+      .toBe("141 MMBtu here: check it");
     expect(aiDisagreesText({ ai_alternative: { value: 141, unit: "MMBtu" } }))
       .toBe("Sustentra's AI read 141 MMBtu here: check it");
   });
@@ -66,10 +66,12 @@ describe("AI-first wording", () => {
     expect(warningWords(flags)).toEqual([
       "the two readers disagree on the facility, fuel or kind of bill",
       "not found on the page",
-      "only the existing reader read this",
       "the two readers read different values",
     ]);
     expect(warningWords(flags)).not.toContain("flagged by the reading");
+    // Only the rules read it: still held back, with nothing written about it.
+    expect(warningFlags(["ai_did_not_read"])).toEqual(["ai_did_not_read"]);
+    expect(warningWords(["ai_did_not_read"])).toEqual([]);
   });
 
   it("shows why a document is held", () => {

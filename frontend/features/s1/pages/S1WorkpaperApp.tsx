@@ -51,7 +51,7 @@ import { expandUploads, type UploadItem } from "../utils/expandUploads";
 import { ZipError } from "../utils/zipReader";
 import { newUploadId, runUploadQueue } from "../utils/uploadRunner";
 import type { UploadPick } from "../utils/uploadSources";
-import { SetupScreen } from "../components/SetupScreen";
+import { ASSURANCE_STANDARD_OPTIONS, SetupScreen } from "../components/SetupScreen";
 import { DemoDocument } from "../components/demo/DemoDocument";
 import {
   preparedInvoiceEvidence,
@@ -87,6 +87,7 @@ import { useVerificationStore } from "../verification/verificationStore";
 import { useWorkpaperSync } from "../verification/useWorkpaperSync";
 import { AI_TYPE } from "../constants/copy";
 import { GlossaryPage } from "../components/GlossaryPage";
+import { ReferenceGlossaryPage } from "../components/ReferenceGlossaryPage";
 import { uploadProblemTitle } from "../constants/uploads";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { inScopeFieldPlaceholders } from "../fixtures/scope/inScopeFields";
@@ -175,7 +176,6 @@ import {
   setRereadState,
   renameEvidenceFolder,
   renameEvidenceLine,
-  setDocumentFolder,
   type CalculationLine,
   type EvidenceActivityItem,
   type EvidenceLineSetting,
@@ -190,7 +190,7 @@ import { type WorkpaperView, useViewHistory, viewLabel } from "../utils/viewHist
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileFiled } from "../components/EvidenceRequests";
 import type { RequestTab } from "../requests/requestTree";
-import { SHOW_COVERAGE } from "../constants/features";
+import { SHOW_COVERAGE, SHOW_NEW_GLOSSARY } from "../constants/features";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
@@ -1450,17 +1450,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     adoptFolders(id, answer);
     if (answer.documents) adoptDocuments(id, answer.documents);
     return answer.documents_moved ?? 0;
-  }
-
-  async function setFolderOfDocument(documentId: string, folderId: string | null) {
-    const id = engagement.engagementId;
-    if (dataMode === "backend") {
-      if (!workpaper.loaded) throw new Error("Your saved work is still loading. Try again in a moment.");
-      await workpaper.whenSaved("document", documentId);
-    }
-    const { payload } = await setDocumentFolder(id, documentId, folderId);
-    adoptDocuments(id, { [documentId]: payload });
-    void refreshEvidenceActivity(id);
   }
 
   /** What the server recorded on the Evidence page, newest first (the Activity log reads it): the newest page. */
@@ -3051,7 +3040,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             evidence={evidenceView}
             asks={requests.asks}
             onSaveAsk={requests.saveAsk}
-            onResolveAsk={requests.resolveAsk}
             onEvidenceChange={changeEvidence}
             onOpenRequests={() => setActiveView({ name: "requests" })}
             auditIntents={auditIntents}
@@ -3093,7 +3081,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                     onCreateFolder: createFolder,
                     onRenameFolder: renameFolder,
                     onDeleteFolder: deleteFolder,
-                    onSetDocumentFolder: setFolderOfDocument,
                     onError: handleSessionEnded,
                   }
                 : undefined
@@ -3131,6 +3118,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onOpenCalculationLine={(key) => setActiveView(resultsViewForLine(key))}
             onError={handleSessionEnded}
           />
+        ) : SHOW_NEW_GLOSSARY ? (
+          <ReferenceGlossaryPage standard={engagement.assuranceStandard || ASSURANCE_STANDARD_OPTIONS[0]} />
         ) : (
           <GlossaryPage onBack={() => goBack(shownView.name === "glossary" ? shownView.previous : { name: "dashboard" })} />
         )}
