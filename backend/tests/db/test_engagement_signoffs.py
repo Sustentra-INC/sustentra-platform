@@ -385,6 +385,22 @@ def test_a_calc_line_decision_makes_every_verification_target_stale(lines: list[
     assert stale_of(engagement, "calc_line", LINE)["stale"] is True
 
 
+def test_sign_offs_made_before_identical_files_counted_once_read_as_changed(
+        lines: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Figures moved with no new save (identical files count once), so the rules version before it is out of date."""
+
+    engagement = create()["id"]
+    targets = (("calc_line", LINE), ("verification_block", "scope1"), ("page", "verification"))
+    with monkeypatch.context() as before:
+        before.setattr(signoff_service, "CALCULATION_RULES_VERSION", "2027-01-01-older-accepts")
+        for target in targets:
+            assert post(engagement, *target).status_code == 201
+            assert stale_of(engagement, *target)["stale"] is False
+    for target in targets:
+        got = stale_of(engagement, *target)
+        assert got["signed"] is True and got["stale"] is True and "rules" in got["stale_parts"], target
+
+
 def test_gwp_ar5_to_ar6_after_the_sign_off_is_stale_with_reason_methodology() -> None:
     engagement = create()["id"]
     add_methodology_field(engagement, "gwp:version", NOW, value="AR5")

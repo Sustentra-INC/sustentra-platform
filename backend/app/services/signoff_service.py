@@ -193,7 +193,9 @@ PART_NAMES = {
 # "older-accepts" (1 Jan): an older accept counts under the facility or address the reviewer typed, a save no longer drops
 # a fuel that joined the line, an edit leaves no old figure counting, and an edited bill of a 0 kWh site asks for its
 # region, so figures can move with no new save. It comes after "decided-figures".
-CALCULATION_RULES_VERSION = "2027-01-01-older-accepts"
+# "identical-files" (2 Jan): identical files count once and are replaced together, so a figure can move with no new
+# save. It comes after "older-accepts".
+CALCULATION_RULES_VERSION = "2027-01-02-identical-files"
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
