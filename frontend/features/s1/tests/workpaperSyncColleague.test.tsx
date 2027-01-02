@@ -295,6 +295,51 @@ describe.each(KINDS.map((k): [string, Kind] => [k.kind, k]))("a %s", (_kind, k) 
     expect(server.get(at)?.[k.field]).toBe("second");
   });
 
+  it.each([["one newer text", ["second"]], ["several newer texts", ["second", "third", "fourth"]]])("whose save never gets an answer does not hold back %s: sent after the wait, the last one stands", async (_what, newer) => {
+    const app = start();
+    await land("ENG-1");
+    waits = () => "before";
+    act(() => k.enter(app.now(), "X", "first"));
+    await settled();
+    waits = () => "no";
+    vi.useFakeTimers();
+    try {
+      for (const v of newer) await act(async () => k.enter(app.now(), "X", v));
+      await act(() => vi.advanceTimersByTimeAsync(4999));
+      expect(puts.map((p) => p.payload[k.field])).toEqual(["first"]);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(puts.map((p) => p.payload[k.field])).toEqual(["first", ...newer]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(server.get(at)?.[k.field]).toBe(newer.at(-1));
+    expect(k.shown(app.now(), "X")).toBe(newer.at(-1));
+    expect(said).toEqual([]);
+  });
+
+  it("whose save is answered within the wait is followed at once by the newer one, and no timer is left", async () => {
+    const app = start();
+    await land("ENG-1");
+    waits = () => "before";
+    act(() => k.enter(app.now(), "X", "first"));
+    await settled();
+    waits = () => "no";
+    vi.useFakeTimers();
+    try {
+      await act(async () => k.enter(app.now(), "X", "second"));
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(puts).toHaveLength(1);
+      await act(async () => held.splice(0).forEach((go) => go()));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(puts.map((p) => p.payload[k.field])).toEqual(["first", "second"]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(server.get(at)?.[k.field]).toBe("second");
+  });
+
   it("whose save hangs does not keep its engagement shut: it loads after a few seconds", async () => {
     const app = start();
     await land("ENG-1");

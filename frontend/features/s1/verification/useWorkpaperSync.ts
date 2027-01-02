@@ -136,7 +136,8 @@ export function useWorkpaperSync({
     known.set(key, [...(known.get(key) ?? []), copy]);
     const put = () => saveWorkpaperItem(engagement, kind, id, payload);
     const before = inflight.current.get(place);
-    const request = (before ? before.then(put) : put()).then(
+    // A save that hangs for longer than the wait can still land after the newer one: accepted, as waiting for good would lose the newer.
+    const request = (before ? atMost(before, OWN_SAVES_MS).then(put) : put()).then(
       (item) => {
         nowHolds(engagement, key, { json: item?.payload ? signature(kind, item.payload) : sent, stored: sent }, copy);
         const waiting = unsaved.current.get(engagement);
@@ -298,6 +299,13 @@ export function useWorkpaperSync({
   const save = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => send(engagementId, [kind, id, payload, payload]);
 
   return { loaded: !enabled || readyFor === engagementId, markSaved, whenSaved, save };
+}
+
+/** Resolves when `save` has finished, or after `ms` if it has not. */
+function atMost(save: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  return Promise.race([save, limit]).finally(() => clearTimeout(timer));
 }
 
 /** What the server keeps on a document whatever a save sends: its place, where it came from and its record. */
