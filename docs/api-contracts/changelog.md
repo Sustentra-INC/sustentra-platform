@@ -8,7 +8,8 @@ No migration, no new route, and no change to the shape of the request or the res
 - Counts, "all" and "none" come from a new read-only lookup, `list_records`. It can appear in `tools_used`; `get_glossary` no longer does.
 - A question the records answer only in part is answered with what they hold, instead of `no_data`.
 - The second reading now says whether the facts answer the question and whether something misleading is left out.
-- `draft_request`: title and body are the server's words too. `type` is `missing_document`, `replace_document` or `confirm_or_restate`. A draft is dropped when it asks for a bill that is already here, or for a month outside the reporting period.
+- An answer says what it covers and what it leaves out: the filters of each list, the documents that were not counted and why, and a part that could not be shown. Names stand in quotation marks. `list_records` has two more states: `rejected` (documents) and `withdrawn` (requests; `closed` no longer includes them).
+- `draft_request`: title and body are the server's words too. `type` is `missing_document`, `replace_document` or `confirm_or_restate`. It is `null` when it would ask for something already here in any state, for a fuel the facility has no record of or a month outside the reporting period, and on an archived engagement; `answer` then says why where there is a reason to tell.
 
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 
