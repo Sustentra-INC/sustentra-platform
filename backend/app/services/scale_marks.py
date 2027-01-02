@@ -467,6 +467,7 @@ def settle(own: Iterable[Mark], loose: Iterable[Mark], unit: str | None) -> int 
 
 _EXCEPT = re.compile(r"\b(?:except(?:ing|ion)?(?: (?:for|of))?|exclud(?:es|ing)|excl\.?|other than|apart from|but not|not including)\b", re.I)
 _CLAUSE = re.compile(r"[.;!?](?=\s)|\n|\s[|/]\s")
+_GENERIC = re.compile(r"figures?|amounts?|quantities|values?|numbers|volumes|everything|data|else|rest|others?", re.I)
 _FILLER = re.compile(r"\b(?:in|as|by|to|are|is|were|was|all|the|a|of|shown|stated|reported|expressed|presented|given|rounded|nearest|listed|x)\b", re.I)
 
 
@@ -487,7 +488,8 @@ def about_other(text: str, start: int, end: int) -> bool:
         if _RELEVANT.match(words[0]) and words[0].lower() != "pounds":  # "Turnover in thousands of pounds" is money
             return False
     head = _CLAUSE.split(low[:start])[-1]
-    head = _EXCEPT.split(head)[-1]
+    head = re.sub(r"[,(]\s*(?:incl(?:uding|\.)?|such as|like|e\.g\.)\b[^,)]*(?:[,)]|$)", " ", head, flags=re.I)
+    head = re.sub(rf"(?:{_EXCEPT.pattern})[^,)]*(?:[,)]|$)", " ", head, flags=re.I)  # "Figures, except prices, are in thousands"
     subject = ""
     for part in reversed(re.split(r",|:| - ", head)):
         subject = f"{part} {subject}"
@@ -496,6 +498,8 @@ def about_other(text: str, start: int, end: int) -> bool:
     if _OTHER_SUBJECT.search(subject) is None:
         return False
     words = re.findall(r"[a-z$\u20ac\u00a3][\w'\-]*", _FILLER.sub(" ", subject), re.I)
+    if len(words) > 1 and _GENERIC.fullmatch(words[-1]) and not _OTHER_SUBJECT.search(words[-2]):
+        return False  # "Customers should note that values are in thousands"; "Revenue figures" are revenue
     fuel_only = _RELEVANT.search(subject) is not None and _USED_ONLY.search(subject) is None
     return _RELEVANT.search(subject) is None or (fuel_only and bool(words) and _OTHER_SUBJECT.search(words[-1]) is not None)
 
@@ -876,6 +880,8 @@ def _is_no_amount(scales: Scales, at: int, n: int, head: int | None) -> bool:
             if _named_by(over):
                 return True  # "Boiler 10^6 Btu" under "Site"
             return not says_use and all(m.weak for m in line.marks[n]) and bool(over.strip()) and not _RELEVANT.search(over) and not _AMOUNT_RE.search(over)
+        elif all(m.weak for m in line.marks[n]):
+            return True  # under no heading
     if says_use:
         return False  # "Usage ('000)"
     before = line.cells[n - 1].text if n else ""

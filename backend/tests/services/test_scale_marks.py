@@ -307,7 +307,8 @@ def test_a_number_or_a_name_keeps_every_letter_and_holds_nothing(tmp_path: Path,
 
 
 @pytest.mark.parametrize("note", ["Values in thousands, excluding visitors", "Figures in thousands other than payroll", "Sent to all tenants. Numbers are in thousands",
-                                  "Income in dollars; volumes in thousands", "Except for fees, amounts are in thousands"])
+                                  "Income in dollars; volumes in thousands", "Except for fees, amounts are in thousands", "Values, except payroll, are in thousands",
+                                  "All numbers, including staff, are in thousands", "Visitors will see that values are in thousands"])
 @pytest.mark.parametrize("reader", READERS)
 def test_another_subject_on_the_line_does_not_cancel_the_scale(tmp_path: Path, reader: str, note: str) -> None:
     word, unit, _ = READERS[reader][4:]
