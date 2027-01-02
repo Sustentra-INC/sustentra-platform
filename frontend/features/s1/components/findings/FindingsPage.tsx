@@ -74,6 +74,12 @@ function useRead<T>(key: string, read: () => Promise<T>, onError: (error: unknow
   return { ...current, retry, reread };
 }
 
+/** The server's reason where it is words; its code alone (figure_unavailable) is not for the screen. */
+function reasonOf(error: unknown): string {
+  const text = userFacingApiError(error);
+  return /^[a-z]+(_[a-z]+)+$/.test(text) ? "" : text;
+}
+
 function Failed({ lead, error, retry }: { lead: string; error: string; retry: () => void }) {
   return (
     <p className="s1-vw-red" role="alert">
@@ -157,6 +163,8 @@ export function FindingsPage({
   onGuard,
   onChangedElsewhere,
   findingsUnread = false,
+  findingsProblem = null,
+  onReadFindings,
 }: {
   engagement: EngagementConfig;
   /** The findings registered on Verification. */
@@ -171,6 +179,9 @@ export function FindingsPage({
   onChangedElsewhere?: () => void;
   /** `findings` is not what is registered: still being read, or the read failed. */
   findingsUnread?: boolean;
+  /** Why they could not be read, and another try. */
+  findingsProblem?: unknown;
+  onReadFindings?: () => void;
 }) {
   const engagementId = engagement.engagementId;
   const scope = `${userId ?? ""}|${engagementId}`;
@@ -189,26 +200,31 @@ export function FindingsPage({
     signOffs?.refresh();
   };
 
-  const figuresRead = useRead<{ result: Recalculation; tree: EvidenceTree | null; basis: string }>(
+  const figuresRead = useRead<{ result: Recalculation; tree: EvidenceTree | null; basis: string; problem: string | null }>(
     engagementId,
     async () => {
+      // Why the basis or the tree could not be read: the figures still show, and the page says so beside them.
+      let problem: string | null = null;
+      const missing = (error: unknown) => {
+        if (!onError(error)) problem ??= reasonOf(error);
+      };
       // Read before the figures, so a change between the two is refused at signing. Without it nothing can be signed.
       const basis = await getReviewBasis(engagementId).then(
         (r) => r.basis,
         (error: unknown) => {
-          onError(error);
+          missing(error);
           return "";
         }
       );
       // The tree is read on its own, as on Verification: without it the page still shows, with what it has.
       const tree = getEvidenceTree(engagementId).catch((error: unknown) => {
-        onError(error);
+        missing(error);
         return null;
       });
       const [result, rows] = await Promise.all([getRecalculation(engagementId), tree]);
       if (result.engagement_id !== engagementId) throw new Error("");
       // Without the tree the totals show dashes: an empty basis is refused, and the page is read again.
-      return { result, tree: rows, basis: rows ? basis : "" };
+      return { result, tree: rows, basis: rows ? basis : "", problem };
     },
     onError,
     null
@@ -266,9 +282,12 @@ export function FindingsPage({
     if (figuresRead.error !== undefined) return <Failed lead="Could not load the results." error={figuresRead.error} retry={figuresRead.retry} />;
     if (!data) return <p className="s1-muted">Assembling the results…</p>;
     return (
-      <Boundary of={data} onRetry={figuresRead.reread}>
-        <Results data={data} states={states} findings={findings} onShown={onShown} />
-      </Boundary>
+      <>
+        {data.problem !== null ? <Failed lead="Could not load." error={data.problem} retry={figuresRead.reread} /> : null}
+        <Boundary of={data} onRetry={figuresRead.reread}>
+          <Results data={data} states={states} findings={findings} onShown={onShown} />
+        </Boundary>
+      </>
     );
   };
 
@@ -391,6 +410,7 @@ export function FindingsPage({
         <Box title="Summary of verification">
           {() => (
             <>
+              {findingsProblem && onReadFindings ? <Failed lead="Could not load." error={reasonOf(findingsProblem)} retry={onReadFindings} /> : null}
               {verification()}
               <FieldInput field="verification_observations" label="Observations" />
             </>

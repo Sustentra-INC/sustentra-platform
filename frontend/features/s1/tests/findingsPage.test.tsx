@@ -622,6 +622,52 @@ describe("what an independent review found", () => {
     expect(sent.map((s) => s.basis)).toEqual(["", "", "B1"]);
   });
 
+  it.each(["evidence-tree", "review-basis"])("C2: a failed %s read says so beside the figures and can be tried again", async (read) => {
+    const good = server.get[read]!;
+    server.get[read] = () => {
+      throw read === "review-basis" ? new ApiError(503, "figure_unavailable", { detail: "figure_unavailable" }, null) : new Error("down");
+    };
+    draw();
+    await summary();
+    const verification = await box("Summary of verification");
+    const line = within(verification).getByRole("alert");
+    expect(line.textContent).toBe(read === "review-basis" ? "Could not load.  Try again" : "Could not load. down Try again");
+    server.get[read] = good;
+    await act(async () => void fireEvent.click(within(line).getByRole("button", { name: "Try again" })));
+    await waitFor(() => expect(within(verification).queryByText(/Could not load\./)).toBeNull());
+    expect(await summary()).toBeTruthy();
+  });
+
+  it("C2: a refusal because only the figures changed says what it said, with no such line", async () => {
+    drawSigning(async () => {
+      server.get["review-basis"] = () => ({ basis: "B2" });
+      throw pageChanged([]);
+    });
+    await summary();
+    await press(ACCEPT);
+    expect((await trailRow()).textContent).toContain("The sign-off wasn't saved. Try again.");
+    expect(screen.queryByText(/Could not load/)).toBeNull();
+  });
+
+  it("C1: says the registered findings could not be read, and reads them again", async () => {
+    const again = vi.fn();
+    const page = (extra: object) => (
+      <SignOffContext.Provider value={context()}>
+        <FindingsPage engagement={{ ...engagementConfig, engagementId: "ENG-1" }} findings={[]} userId="u1" canWrite onError={() => false} onReadFindings={again} {...extra} />
+      </SignOffContext.Provider>
+    );
+    const { rerender } = render(page({ findingsUnread: true }));
+    await summary();
+    expect(screen.queryByText(/Could not load/)).toBeNull(); // still on its way
+    rerender(page({ findingsUnread: true, findingsProblem: new Error("down") }));
+    const line = within(await box("Summary of verification")).getByRole("alert");
+    expect(line.textContent).toBe("Could not load. down Try again");
+    fireEvent.click(within(line).getByRole("button", { name: "Try again" }));
+    expect(again).toHaveBeenCalledTimes(1);
+    rerender(page({}));
+    expect(screen.queryByText(/Could not load/)).toBeNull();
+  });
+
   describe("B2: no other read of the page may fail and still allow a sign-off", () => {
     const signed = async () => {
       const sent: { basis: string }[] = [];

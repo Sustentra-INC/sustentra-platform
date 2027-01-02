@@ -3027,6 +3027,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onError={handleSessionEnded}
             onGuard={setScreenGuard}
             findingsUnread={!workpaper.loaded}
+            findingsProblem={workpaper.loadProblem}
+            onReadFindings={workpaper.reloadFindings}
             onChangedElsewhere={() => {
               setReadAgain((n) => n + 1);
               workpaper.reloadFindings();

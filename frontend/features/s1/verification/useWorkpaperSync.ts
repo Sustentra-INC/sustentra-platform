@@ -41,6 +41,8 @@ export function useWorkpaperSync({
   onError: (error: unknown) => void;
 }): {
   loaded: boolean;
+  /** Why this engagement's load failed; null while it is on its way or once it has landed. */
+  loadProblem: unknown;
   markSaved: (kind: WorkpaperKind, id: string, payload: object) => void;
   whenSaved: (kind: WorkpaperKind, id: string) => Promise<void>;
   save: (kind: WorkpaperKind, id: string, payload: object) => Promise<void>;
@@ -51,6 +53,10 @@ export function useWorkpaperSync({
   // Saves on their way, per item: a caller that saves an item itself waits for its own item's first.
   const inflight = useRef<Map<string, Promise<void>>>(new Map());
   const [readyFor, setReadyFor] = useState<string | null>(null);
+  const [loadProblem, setLoadProblem] = useState<unknown>(null);
+  // A failed load is tried again (reloadFindings): which try this is, and what the screen held when the first began.
+  const [attempt, setAttempt] = useState(0);
+  const first = useRef<{ engagementId: string; attempt: number; before: Map<string, string> } | null>(null);
   const onErrorRef = useRef(onError);
   const onSavedRef = useRef(onSaved);
   // The items as they are now, for the load to read when it lands.
@@ -66,10 +72,15 @@ export function useWorkpaperSync({
     let live = true;
     // What the screen held when this engagement's load began (another engagement's items, or nothing).
     // Anything that differs from it when the load lands was entered meanwhile, for this engagement.
-    const before = new Map<string, string>();
-    for (const [kind, id, payload] of entries(current.current.findings, current.current.examinations, current.current.documents)) {
-      before.set(`${kind}|${id}`, signature(kind, payload));
+    // Another try keeps the first one's: what was entered since then is still not the server's.
+    const again = first.current?.engagementId === engagementId && first.current.attempt !== attempt;
+    const before = again ? first.current!.before : new Map<string, string>();
+    if (!again) {
+      for (const [kind, id, payload] of entries(current.current.findings, current.current.examinations, current.current.documents)) {
+        before.set(`${kind}|${id}`, signature(kind, payload));
+      }
     }
+    first.current = { engagementId, attempt, before };
     loadWorkpaper(engagementId)
       .then((loaded) => {
         if (!live) return;
@@ -95,12 +106,15 @@ export function useWorkpaperSync({
         setReadyFor(engagementId);
       })
       .catch((error: unknown) => {
-        if (live) onErrorRef.current(error);
+        if (!live) return;
+        setLoadProblem(error);
+        onErrorRef.current(error);
       });
     return () => {
       live = false;
+      setLoadProblem(null);
     };
-  }, [enabled, engagementId, replaceAsks, replaceVerification, replaceDocuments]);
+  }, [enabled, engagementId, attempt, replaceAsks, replaceVerification, replaceDocuments]);
 
   /** One item's PUT: a failure goes to onError and the item is tried again on its next change. Rejects on failure. */
   const put = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => {
@@ -148,9 +162,10 @@ export function useWorkpaperSync({
   const save = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => put(kind, id, payload);
 
   /** Reads the findings again (someone else registered or changed one). One with an edit the server does not have
-   *  stays as it is on the screen. */
+   *  stays as it is on the screen. Where the engagement's first load has not landed, that is what is tried again. */
   const reloadFindings = () => {
-    if (!enabled || readyFor !== engagementId) return;
+    if (!enabled) return;
+    if (readyFor !== engagementId) return setAttempt((n) => n + 1);
     loadWorkpaper(engagementId).then(
       ({ findings: stored }) => {
         const now = current.current;
@@ -164,7 +179,7 @@ export function useWorkpaperSync({
     );
   };
 
-  return { loaded: !enabled || readyFor === engagementId, markSaved, whenSaved, save, reloadFindings };
+  return { loaded: !enabled || readyFor === engagementId, loadProblem, markSaved, whenSaved, save, reloadFindings };
 }
 
 /** An item as a save would send it: what the server sets (who and when) is not part of it, so taking those from an answer
