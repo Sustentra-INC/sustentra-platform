@@ -5,6 +5,7 @@ counts, the summary, old and new values of an edit, paging, the export, and who 
 from __future__ import annotations
 
 import asyncio
+import copy
 import csv
 import io
 import json
@@ -12,7 +13,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
+from backend.app.api import recalculation as recalculation_api
 from backend.app.core.security_primitives import hash_token
+from backend.tests.db.test_calc_line_review_db import LINE, TRACE
 from backend.tests.db.test_document_record_db import (  # noqa: F401 - the fixtures
     DOC,
     accept,
@@ -24,7 +29,7 @@ from backend.tests.db.test_document_record_db import (  # noqa: F401 - the fixtu
     undo,
     url,
 )
-from backend.tests.db.test_engagements import A_ADMIN, A_MEMBER, BASE, ORG_A, _admin, call, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import A_ADMIN, A_MEMBER, BASE, ORG_A, _admin, call, create, pytestmark  # noqa: F401
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
 T0 = datetime(2030, 8, 20, 12, 0, tzinfo=UTC)
@@ -265,3 +270,28 @@ def test_who_may_not_see_the_log(store: FakeStore) -> None:  # noqa: F811
     for query, code in (("?who=x", "invalid_who"), ("?step=x", "invalid_step"), ("?from=x", "invalid_date"),
                         ("?limit=0", "invalid_limit"), ("?cursor=x", "invalid_cursor")):
         assert call("GET", f"{BASE}/{engagement_id}/activity-log{query}", "a_member").json() == {"detail": code}, query
+
+
+def test_a_calculation_line_edit_and_a_methodology_edit_show_old_and_new(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def traced(db: Any, engagement: dict, user: Any, **kw: Any) -> dict:
+        if kw.get("proposal") is not None:
+            kw["proposal"].offer(LINE, copy.deepcopy(TRACE))
+        return {"calculation_lines": [{"key": LINE, "trace": copy.deepcopy(TRACE)}]}
+
+    monkeypatch.setattr(recalculation_api, "traced_recalculation", traced)
+    monkeypatch.setattr(recalculation_api, "run_recalculation", traced)
+    engagement_id = create()["id"]
+    side = f"{BASE}/{engagement_id}/calculation-lines/{LINE}/inputs/activity.total/recomputed"
+    for value in (640000, 641000):
+        answer = call("POST", side, "a_member", {"action": "edit", "value": value, "unit": "therm", "reason": "r"})
+        assert answer.status_code == 200, answer.text
+    details = [r["detail"] for r in page(engagement_id)["items"]]
+    assert "640,000 → 641,000 therm" in details[0], details
+    assert "650,000 → 640,000 therm" in details[1], details  # the first edit: what the automatic value was
+
+    field = f"{BASE}/{engagement_id}/methodology-review/boundary:acquisitions/edit"
+    for value in ("None this year", "One plant sold"):
+        answer = call("POST", field, "a_member", {"value": value})
+        assert answer.status_code == 200, answer.text
+    details = [r["detail"] for r in page(engagement_id)["items"]]
+    assert "None this year → One plant sold" in details[0], details

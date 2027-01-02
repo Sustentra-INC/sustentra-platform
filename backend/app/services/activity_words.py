@@ -235,8 +235,8 @@ class Words:
             case "request_sent":
                 ids = meta.get("ask_ids") if isinstance(meta.get("ask_ids"), list) else []
                 titles = _listed([self._title(i) or "" for i in ids])
-                count = _int(meta.get("count")) or len(ids)
-                return f"Sent {ask}", join(titles, plural(count, "request") if count > 1 else None)
+                sent = _int(meta.get("count")) or len(ids)
+                return f"Sent {ask}", join(titles, plural(sent, "request") if sent > 1 else None)
             case "request_message_sent" | "request_message_failed":
                 ids = meta.get("ask_ids") if isinstance(meta.get("ask_ids"), list) else []
                 detail = join(_listed([self._title(i) or "" for i in ids]),

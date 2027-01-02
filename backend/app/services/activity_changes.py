@@ -30,6 +30,8 @@ def shown(value: Any, unit: Any = None) -> str | None:
 
     if isinstance(value, bool):
         out = "Yes" if value else "No"
+    elif isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        out = f"{int(value):,}"  # 650000.0 as stored reads "650,000"
     elif isinstance(value, int | float):
         out = f"{value:,}" if abs(value) < 1e15 else str(value)
     elif isinstance(value, str):

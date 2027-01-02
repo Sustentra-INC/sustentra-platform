@@ -291,9 +291,9 @@ async def _words(db: AsyncSession, engagement: dict[str, Any], events: list[dict
                  names: dict[str, str] | None) -> Words:
     """Names and values for ``events``, resolved in batch."""
 
-    if names is None:
-        needed = log.needs_documents(events) or any(e["metadata"].get("document_ids") for e in events)
-        names = await run_in_threadpool(_document_names(str(engagement["id"]))) if needed else {}
+    documents: dict[str, str] = names or {}
+    if names is None and (log.needs_documents(events) or any(e["metadata"].get("document_ids") for e in events)):
+        documents = await run_in_threadpool(_document_names(str(engagement["id"])))
     asked: set[str] = set()
     for e in events:
         meta = e["metadata"]
@@ -315,9 +315,9 @@ async def _words(db: AsyncSession, engagement: dict[str, Any], events: list[dict
                 numbers[str(found["item_key"])] = number
     ctx = await log.build_context(db, engagement, [{**e, "metadata": {k: v for k, v in e["metadata"].items()
                                                                      if k not in ("ask_id", "item_key")}}
-                                                   for e in events], names)
+                                                   for e in events], documents)
     ctx.requests.update(labels)
-    return Words(ctx, numbers, await _changes(db, engagement, events, user, names))
+    return Words(ctx, numbers, await _changes(db, engagement, events, user, documents))
 
 
 def _who(row: dict[str, Any], company: str | None) -> Who:
@@ -428,7 +428,7 @@ async def export_activity_log(
                 rows, more = await rows_service.fetch(session, query, after=position, limit=log.EXPORT_PAGE,
                                                       listed=False)
                 words = await _words(session, engagement, rows, user, names)
-                out = []
+                out: list[tuple[str, ...]] = []
                 for row in rows:
                     action, detail = words.row(row, export=True)
                     out.append((row["created_at"].astimezone(UTC).isoformat(),
