@@ -361,7 +361,7 @@ describe("never a partial difference, and nothing compared with an incomplete to
     ["a missing reported total says first", { label: "Reported total not entered", detail: "Accept the client's reported total." }],
     ["the box is Incomplete", { label: "Incomplete", detail: "Open work on process sources." }],
   ])("shows an incomplete total without comparing it, and the server's sentence under the table (%s)", (_, state) => {
-    const partialNote = "Partial: at least 185 tCO₂e while process sources is open.";
+    const partialNote = "Partial: at least 185 tCO₂e while process sources are open.";
     render(
       <Page
         calcLines={[calc("a", 100, 105), calc("b", 100, 80)]}

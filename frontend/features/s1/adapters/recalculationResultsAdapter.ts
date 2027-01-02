@@ -183,6 +183,9 @@ const SOURCE_WORDS: Record<RollupSourceKey, string> = {
   purchased_cooling: "purchased cooling",
 };
 
+/** Names that take "are" on their own. */
+const PLURAL_SOURCES = new Set<RollupSourceKey>(["process_sources", "fugitive_refrigerants", "fugitive_purchased_gases", "agricultural_sources"]);
+
 /** The document type each source is read from, for "every record is left out". */
 const SOURCE_TYPE: Partial<Record<RollupSourceKey, string>> = {
   stationary_combustion: "CT-S1-FUELQTY",
@@ -881,7 +884,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
   const partialNote =
     node.status === "partial" && open.length && node.co2e !== null
-      ? `Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 ? "is" : "are"} open.`
+      ? `Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 && !PLURAL_SOURCES.has(open[0]) ? "is" : "are"} open.`
       : undefined;
   let state: ResultState | undefined;
   let held: ResultState | null;
