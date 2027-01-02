@@ -151,7 +151,7 @@ describe.each(KINDS)("a %s", (kind, enter, shown) => {
     expect(held("ENG-2")).toEqual([]);
   });
 
-  it("whose save in 1 failed is sent to 1 again after the switch to 2, and is still there on the way back when that fails too", async () => {
+  it("whose save in 1 failed is not sent unseen after the switch to 2: it is back, and sent, when 1 opens again", async () => {
     const { now, open } = start();
     await land("ENG-1");
     refuses = (id) => id === "ENG-1";
@@ -161,15 +161,14 @@ describe.each(KINDS)("a %s", (kind, enter, shown) => {
     await open("ENG-2");
     await land("ENG-2");
     await settled();
-    expect(sent).toHaveLength(2);
-    expect(sent.every((s) => s.startsWith("ENG-1 "))).toBe(true);
+    expect(sent).toHaveLength(1);
     expect(shown(now())).toBe(false);
     refuses = () => false;
     await open("ENG-1");
     await land("ENG-1");
     await settled();
-    expect(sent).toHaveLength(3);
-    expect(sent[2]).toMatch(/^ENG-1 /);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/^ENG-1 /);
     expect(held("ENG-1")).toHaveLength(1);
     expect(held("ENG-2")).toEqual([]);
     expect(shown(now())).toBe(true);
