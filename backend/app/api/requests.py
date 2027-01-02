@@ -306,9 +306,13 @@ async def _locked(db: AsyncSession, engagement: dict[str, Any], ask_id: str) -> 
 
 
 async def _save(
-    db: AsyncSession, engagement: dict[str, Any], ask_id: str, ask: dict[str, Any], user: CurrentUser
+    db: AsyncSession, engagement: dict[str, Any], ask_id: str, ask: dict[str, Any], user: CurrentUser, *,
+    status_only: bool = False,
 ) -> dict[str, Any]:
-    if workpaper_item_service.payload_size(ask) > MAX_PAYLOAD_BYTES:
+    """``status_only``: Close, Withdraw and Reopen are saved whatever the request's size, so that messages kept on it
+    can never stop it being ended. What they add is bounded by their own fields."""
+
+    if not status_only and workpaper_item_service.payload_size(ask) > MAX_PAYLOAD_BYTES:
         raise HTTPException(
             status_code=422,
             detail="This request's history is too long to record another change. "
@@ -843,7 +847,7 @@ async def resolve_request(
     ask = await _locked(db, engagement, ask_id)
     with _rules():
         resolved = request_service.resolve(ask, body.link, body.note, request_service.actor_of(user), _now())
-    saved = await _save(db, engagement, ask_id, resolved, user)
+    saved = await _save(db, engagement, ask_id, resolved, user, status_only=True)
     await _audit(db, request, user, engagement, "request_resolved", {
         "ask_id": ask_id,
         "request_number": request_service.request_number(resolved),
@@ -887,7 +891,7 @@ async def reopen_request(
                     raise RequestConflict(
                         f"{request_service.display_name(ask)} can't be reopened: this Methodology row already has an "
                         "open request. Close or withdraw that one first.")
-    saved = await _save(db, engagement, ask_id, reopened, user)
+    saved = await _save(db, engagement, ask_id, reopened, user, status_only=True)
     await _audit(db, request, user, engagement, "request_reopened", {
         "ask_id": ask_id,
         "request_number": request_service.request_number(reopened),
@@ -910,7 +914,7 @@ async def withdraw_request(
     ask = await _locked(db, engagement, ask_id)
     with _rules():
         withdrawn = request_service.withdraw(ask, body.reason, request_service.actor_of(user), _now())
-    saved = await _save(db, engagement, ask_id, withdrawn, user)
+    saved = await _save(db, engagement, ask_id, withdrawn, user, status_only=True)
     await _audit(db, request, user, engagement, "request_withdrawn", {
         "ask_id": ask_id,
         "request_number": request_service.request_number(withdrawn),  # None if it was never sent

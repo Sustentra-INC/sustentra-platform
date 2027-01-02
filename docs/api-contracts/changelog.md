@@ -9,6 +9,7 @@
 - Reopen works on closed and withdrawn requests and no longer emails the client. Assignees are still emailed.
 - A send emails only the contacts picked in the send window, and only they get the request's later emails. Anyone else tagged is told in the app on a first send. "Record as sent" emails nobody.
 - Request summaries gain `sentTo`, `sentOn`, `pendingSince`, `closedOn`, `withdrawnOn`. Send gains `sentTo` and `again`. A reply can be `clientResponse`.
+- Close, Withdraw and Reopen are no longer refused for a request whose kept messages fill its size limit. A client reply still uploading when the request is withdrawn is refused (`409 request_withdrawn`). The list gives a calculation-line request the same category as the tree.
 - Tree nodes changed: Unassigned documents, Unassigned supporting evidence, methodology sections and boxes, verification fuels. No "Uncategorised".
 - New route `POST .../evidence/arrivals/{document_id}/opened`; arrivals gains `opened_document_ids`.
 

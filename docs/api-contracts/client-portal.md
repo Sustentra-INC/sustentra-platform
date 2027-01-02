@@ -87,7 +87,7 @@ Who may call: a `client` user with a live membership of the engagement in the pa
 
 ### GET /api/v1/portal/engagements/{engagement_id}/requests
 
-Requests that were **sent**, grouped by category. A draft (`not_yet_sent`) is never listed. A request sent and later withdrawn is listed with status `withdrawn`; a draft withdrawn before it was sent is never listed.
+Requests that were **sent**, grouped by category. A draft (`not_yet_sent`) is never listed. A request sent and later withdrawn is listed with status `closed`; a draft withdrawn before it was sent is never listed.
 
 ```json
 { "engagementId": "7a1e...", "groups": [ { "key": "s1:stationary:natural-gas", "label": "Natural gas", "requests": [ {
@@ -96,7 +96,7 @@ Requests that were **sent**, grouped by category. A draft (`not_yet_sent`) is ne
   "lastActivityAt": "2026-11-28T11:02:00.000Z", "replyCount": 2, "fileCount": 1 } ] } ] }
 ```
 
-`status` values are those of [requests.md](requests.md) minus the draft state (`requested`, `replied`, `resolved`, `withdrawn`, as derived there). Errors: `404 engagement_not_found`.
+`status` values are those of [requests.md](requests.md) minus the draft state (`requested`, `replied`, `resolved`, as derived there; never `withdrawn`). Errors: `404 engagement_not_found`.
 
 ### GET /api/v1/portal/engagements/{engagement_id}/requests/{ask_id}/thread
 

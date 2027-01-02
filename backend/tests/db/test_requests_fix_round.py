@@ -259,3 +259,42 @@ def test_a_hidden_client_response_moves_nothing_the_client_sees() -> None:
     assert (after["status"], after["lastActivityAt"]) == (before["status"], before["lastActivityAt"])
     thread = req("GET", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/thread", dana_token).json()
     assert thread["request"]["lastActivityAt"] == before["lastActivityAt"]
+
+
+def test_a_client_reply_still_uploading_when_the_request_is_withdrawn_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement, dana, _, dana_token, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    store = rr._store
+
+    def slow(*args: Any) -> Any:
+        time.sleep(2)
+        return store(*args)
+
+    monkeypatch.setattr(rr, "_store", slow)
+
+    async def both() -> tuple[Any, Any]:
+        reply = asyncio.create_task(_send("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies",
+                                          dana_token, data={"body": "here"}, files=[pdf_file()]))
+        await asyncio.sleep(0.8)
+        withdrawn = await _send("POST", f"{BASE}/{engagement}/requests/ASK-1/withdraw", "a_member",
+                                body={"reason": "no longer needed"})
+        return await reply, withdrawn
+
+    reply, withdrawn = asyncio.run(both())
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert (reply.status_code, reply.json()) == (409, {"detail": "request_withdrawn"})
+    assert rows("SELECT count(*) AS n FROM request_replies")[0]["n"] == 0
+    post(engagement, "/ASK-1/reopen")
+    assert status_of(engagement) == "awaiting_client"
+
+
+@pytest.mark.parametrize("end", ["resolve", "withdraw"])
+def test_a_request_full_of_kept_messages_can_still_be_ended_and_reopened(end: str) -> None:
+    engagement, dana, _, _, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    rows("UPDATE workpaper_items SET payload = jsonb_set(payload, '{padding}', to_jsonb(repeat('x', $1::int))) "
+         "WHERE engagement_id = $2::uuid AND item_key = 'ASK-1'", 32 * 1024, engagement)
+    refused = req("POST", f"{BASE}/{engagement}/requests/send", "a_member", body={"askIds": ["ASK-1"], "again": True})
+    assert refused.status_code == 422, refused.text
+    post(engagement, f"/ASK-1/{end}", **({"reason": "no longer needed"} if end == "withdraw" else {}))
+    post(engagement, "/ASK-1/reopen")

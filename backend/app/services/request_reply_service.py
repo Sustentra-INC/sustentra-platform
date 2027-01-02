@@ -299,6 +299,8 @@ async def add_reply(
             raise ReplyError(409, "request_not_sent")
         if client_response and state != rs.REQUESTED:
             raise ReplyError(409, "request_not_open")
+        if author.kind == rs.CLIENT and state == rs.WITHDRAWN:  # withdrawn while the reply's files were on their way
+            raise ReplyError(409, "request_withdrawn")
     reply = (await db.execute(
         text("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, "
              "body, idempotency_key, opening, client_response, created_at) "

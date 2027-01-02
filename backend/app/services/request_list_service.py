@@ -120,12 +120,15 @@ def needs_documents(asks: Iterable[Mapping[str, Any]], settings: Mapping[str, An
 
     user_tabs = {e["key"]: e["tab"] for e in rts.stored_categories(settings)}
     for ask in asks:
-        if rts.home_tab(ask, user_tabs) != "documents":
-            continue
         key = rts.key_of(ask)
         if key in user_tabs or key in rts.STATIC_KEYS:
             continue
-        if rts.source_of(ask).get("documentId") or (key and rts.looks_like_fuel_key(key)):
+        if key and rts.looks_like_verification_fuel_key(key):
+            return True
+        if rts.home_tab(ask, user_tabs) != "documents":
+            continue
+        source = rts.source_of(ask)
+        if source.get("documentId") or source.get("lineKey") or (key and rts.looks_like_fuel_key(key)):
             return True
     return False
 

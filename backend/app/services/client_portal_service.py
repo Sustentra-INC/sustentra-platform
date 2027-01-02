@@ -438,7 +438,8 @@ def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None) -> dict[
         "title": source.get("itemLabel"),
         "text": ask.get("whatIsNeeded"),
         "type": ask.get("type"),
-        "status": rs.status_of(ask, act),
+        # A client sees a withdrawn request as closed, as before: "Withdrawn" is the audit team's word.
+        "status": rs.CLOSED if rs.status_of(ask, act) == rs.WITHDRAWN else rs.status_of(ask, act),
         "createdAt": ask.get("raisedAt"),
         "sentAt": _sent_at(ask),
         "lastActivityAt": rs.last_activity_at(ask, act),
