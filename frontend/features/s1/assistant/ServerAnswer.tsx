@@ -11,6 +11,7 @@ import type { Citation } from "../api/assistantAsk";
  * citations; a ref with no citation is dropped, never shown as a raw token.
  */
 const REF = /\[([a-z]+:[^\]\s]+)\]/g;
+const TRAILING_MARK = /^[.,;:!?)]+/;
 
 const ICON: Record<Citation["kind"], ReactNode> = {
   document: <FileText aria-hidden />,
@@ -39,11 +40,17 @@ export function ServerAnswer({ text, citations, onOpen }: { text: string; citati
     if (!citation || shown.has(citation.ref)) continue;
     shown.add(citation.ref);
     afterChip = true;
+    // The mark that follows a chip is kept with it, so a ":" or "." is never left alone on a line.
+    const mark = TRAILING_MARK.exec(text.slice(last))?.[0] ?? "";
+    last += mark.length;
     out.push(
-      <button key={key++} type="button" className={`s1-ai__ref s1-ai__ref--${citation.kind}`} title={citation.label} onClick={() => onOpen(citation)}>
-        {ICON[citation.kind]}
-        <span>{citation.label}</span>
-      </button>
+      <span key={key++} className="s1-ai__cite">
+        <button type="button" className={`s1-ai__ref s1-ai__ref--${citation.kind}`} title={citation.label} onClick={() => onOpen(citation)}>
+          {ICON[citation.kind]}
+          <span>{citation.label}</span>
+        </button>
+        {mark}
+      </span>
     );
   }
   out.push(<Fragment key={key++}>{plain(text.slice(last))}</Fragment>);

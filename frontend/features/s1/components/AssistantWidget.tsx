@@ -342,6 +342,8 @@ type ChatItem =
       /** Set for a server answer: its citations (the text is plain, with `[ref]` tokens). */
       citations?: Citation[];
       draft?: DraftRequest | null;
+      /** A general answer has no sources, so nothing under it asks the reader to check them. */
+      general?: boolean;
     };
 
 /** ``live``: the app is on the engagement's real data, so canned answers explain methods, not demo figures.
@@ -516,7 +518,7 @@ export function AssistantWidget({
     try {
       const answer = await askSustentra(server.engagementId, t, turns.current, controller.signal);
       turns.current = [...turns.current, { role: "user", text: t }, { role: "assistant", text: answer.answer }];
-      patch({ text: answer.answer, citations: answer.citations, draft: answer.draft_request, streaming: false, status: undefined });
+      patch({ text: answer.answer, citations: answer.citations, draft: answer.draft_request, general: answer.status === "general", streaming: false, status: undefined });
     } catch (error) {
       if (controller.signal.aborted) return;
       patch({ text: "", error: askErrorMessage(error), streaming: false, status: undefined });
@@ -618,7 +620,7 @@ export function AssistantWidget({
                           ) : null}
                         </>
                       ) : null}
-                      {!m.streaming && !m.error && !m.canned && m.text ? <span className="s1-ai__disclaimer">AI answer · check the linked sources</span> : null}
+                      {!m.streaming && !m.error && !m.canned && !m.general && m.text ? <span className="s1-ai__disclaimer">AI answer · check the linked sources</span> : null}
                     </div>
                   )
                 )}
