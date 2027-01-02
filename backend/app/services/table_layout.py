@@ -718,7 +718,9 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
     several = len(use) >= 2 or table.kind == "pivot" or (
         stream_col is not None and len({_norm(r[stream_col.key].text).lower() for r in table.cells if stream_col.key in r}) >= 2)
     title_place = _title_facility(table, table.sheet) if facility_col is None else None
-    if len(use) == 1 and table.kind == "wide" and facility_col is None and not title_place and not (
+    # beside a UK gallon column, which is never used, the other column is still the table's to read
+    if len(use) == 1 and table.kind == "wide" and facility_col is None and not title_place \
+            and not any(fuel_units.is_imperial_gallon(c.header) for c in measures) and not (
             named_by_header and use[0].label and not _GENERIC_MEASURE.match(_without_unit(use[0].label))
             and not _ENERGY_WORD.search(_without_unit(use[0].label)) and not _YEAR_ONLY.match(_without_unit(use[0].label))
             and not _EQUIPMENT.search(use[0].label)):

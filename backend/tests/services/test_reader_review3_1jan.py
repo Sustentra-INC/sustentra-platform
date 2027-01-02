@@ -100,3 +100,17 @@ def test_an_edited_count_with_no_unit_gains_none_from_a_later_read() -> None:
 def test_a_fleet_sheet_the_classifier_is_unsure_of_is_still_read(tmp_path: Path) -> None:
     kind, _, items = _run(_sheet(tmp_path, ("Fleet diesel",), ("Month", "Gallons"), ("Jan 2025", 412), ("Feb 2025", 388)))
     assert kind == "CT-S1-MOBFUEL" and [q for q, _ in _quantities(items)] == [412, 388]
+
+
+def test_litres_beside_a_uk_gallon_column_are_still_typed_and_read(tmp_path: Path) -> None:
+    path = tmp_path / "generator.csv"
+    path.write_text("Generator diesel\nDate,Litres,UK gal\n2025-01-06,454.6,100\n2025-02-06,545.5,120\n")
+    kind, _, items = _run(path)
+    assert kind == "CT-S1-FUELQTY" and [q for q, _ in _quantities(items)] == [454.6, 545.5]
+
+
+def test_a_uk_gallon_only_table_is_read_and_never_fails(tmp_path: Path) -> None:
+    path = tmp_path / "generator.csv"
+    path.write_text("Generator diesel\nDate,Imp gal\n2025-01-06,100\n2025-02-06,120\n")
+    kind, _, items = _run(path)
+    assert kind is None and not items  # held for a person to set the type

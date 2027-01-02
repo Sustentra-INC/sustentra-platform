@@ -1224,7 +1224,9 @@ class PipelineOrchestrationService:
 
         vehicle = bool(_VEHICLE_WORDS.search(folded))
         equipment = bool(_EQUIPMENT_WORDS.search(folded))
-        gas_only = all(fuel_units.dimension_of(u) in (fuel_units.GAS_VOLUME, fuel_units.ENERGY) for u in units)
+        # a unit we do not hold ("Imp gal") is no gas unit
+        gas_only = all(fuel_units.canonical_unit(u) is not None
+                       and fuel_units.dimension_of(u) in (fuel_units.GAS_VOLUME, fuel_units.ENERGY) for u in units)
         if vehicle and not equipment:
             return MOBFUEL_TYPE_ID
         if (equipment or gas_only) and not vehicle:

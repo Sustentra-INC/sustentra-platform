@@ -21,6 +21,12 @@ No migration, no new route, field or screen text. Calculation rules version `202
 - Fuel columns that each name their fuel keep it, whichever of them the title names. A quarter row after a blank month no longer stops the reading.
 - A bare "ton" stays a short ton. Where the document says its own weights are metric, it is also flagged `unit_ambiguous`. A figure that itself says "tons (metric)" has its unit left empty in that case.
 - A "Dry" column beside an "As received" one is not added to it. Metallurgical, foundry and coke-oven coke are left with no fuel.
+- A weight beside a cylinder or item count is unflagged only where its heading says total or the count is 1. Every other one is flagged `unit_ambiguous`, which "Accept all" never takes. Figures are not changed.
+- The natural gas typing rule on its own types nothing: such a document is held with no type (`unsupported_document`) until a person sets it.
+- Petroleum coke that is calcined, or for anodes or electrodes, is left with no fuel, flagged `not_fuel_use`. A figure read only from a line of text is flagged `read_from_a_line` and moves no document off another type.
+- An edited count with no unit gains none when the document is read again.
+- A figure stated in thousands of its unit ("thousand therms", "'000 kg", "k gal") is multiplied by 1,000, once. Mcf's and MMBtu's own thousand is not applied again, and a cost in thousands scales nothing. Where only a note says thousands, the value is also flagged `unit_ambiguous`; where the note does not name the usage and its unit, it is not multiplied. Documents already read keep what is stored until read again.
+- A "UK gal" column beside another no longer stops a table being read, and a table with only UK gallons is held rather than failing.
 
 ## A table's own total row is never usage (29 Dec 2026, PRO-137)
 

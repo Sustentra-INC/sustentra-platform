@@ -1439,6 +1439,28 @@ _NEVER_ITEM_WEIGHT = re.compile(r"\b(?:gross|tare|empty|full|size|capacity|shipp
 _MATERIAL_COKE_RE = re.compile(
     r"\bcalcined (?:pet(?:roleum)?[ -]?)?coke\b|\bcoke\b[ ,(\-]{1,4}calcined\b|\b(?:grade|type|form) ?:? ?calcined\b"
     r"|\banodes?\b|\belectrodes?\b")
+# a figure stated in thousands of its unit ("thousand therms", "'000 kg", "therms (000)", "k gal", "in thousands").
+# "Thousand cubic feet" and the M of Mcf or MMBtu are the unit's own and match none of these.
+_K_UNIT = (r"(therms?|thm|ccf|mcf|mscf|mmbtu|dth|dekatherms?|(?:us )?gall?ons?|gals?|lit(?:er|re)s?|lbs?|pounds?|kgs?"
+           r"|kwh)\b")
+_K_MARK = r"(?:['\u2019`]\s?000(?:['\u2019]?s)?|(?<![\d.,])000['\u2019]?s)"
+_THOUSANDS_OF_RES = tuple(re.compile(p, re.I) for p in (
+    rf"\bthousands?(?: of)? {_K_UNIT}",
+    rf"(?<![\d.,]){_K_MARK}\s*(?:of )?{_K_UNIT}",
+    rf"\b{_K_UNIT}\s*[(\[]\s*(?:in )?(?:thousands?|['\u2019`]?\s?000(?:['\u2019]?s)?)\s*[)\]]",
+    rf"[(\[]\s*(?:thousands?|['\u2019`]?\s?000(?:['\u2019]?s)?)\s*[)\]]\s*{_K_UNIT}",
+    r"\bk[ -]?(therms?|gals?|gall?ons?|dth|ccf|lit(?:er|re)s?|kgs?)\b",
+    rf"\b{_K_UNIT},? in thousands\b",
+    rf"\b{_K_UNIT}\W{{0,3}}[x\u00d7]\s?1[, ]?000\b"))
+# thousands with no unit named: of the column it heads, or of whatever a note is about
+_IN_THOUSANDS_RE = re.compile(
+    rf"\bin thousands\b|[(\[]\s*(?:thousands?|['\u2019`]?\s?000(?:['\u2019]?s)?)\s*[)\]]|(?<![\d.,]){_K_MARK}(?![\d.,])", re.I)
+_OF_MONEY_RE = re.compile(r"[$\u00a3\u20ac]|\b(?:costs?|amounts?|prices?|charges?|dollars?|usd|spend|payments?)\b", re.I)
+# a note that says outright that the usage of the document is in thousands of a unit
+_ALL_IN_THOUSANDS_RE = re.compile(
+    rf"\b(?:usage|quantit(?:y|ies)|volumes?|consumption)\b[^.;]{{0,30}}\bin thousands of {_K_UNIT}", re.I)
+_PURE_NUMBER_RE = re.compile(r"\(?[-+]?[$\u00a3\u20ac]?\s*\d[\d.,' ]*\)?")
+
 # flags with no words of their own on screen ("flagged by the reading"), which "Accept all" leaves for a person
 PLAIN_LINE_FLAG = "read_from_a_line"
 MATERIAL_COKE_FLAG = "not_fuel_use"
@@ -5070,12 +5092,12 @@ class StationaryCombustionExtractor:
         size: nothing is multiplied and no figure is changed."""
 
         headers: list[tuple[Row, list[int]]] = []
-        for row in rows:
-            texts = [_norm(c.text) for c in row.cells]
+        for line in rows:
+            texts = [_norm(c.text) for c in line.cells]
             counts = [i for i, t in enumerate(texts)
                       if _counts_cylinders(t) or _COUNT_COLUMN_RE.fullmatch(t.strip(" :#."))]
-            if counts and len(texts) > 1 and not any(parse_number(c.text, quantity=True) for c in row.cells):
-                headers.append((row, counts))
+            if counts and len(texts) > 1 and not any(parse_number(c.text, quantity=True) for c in line.cells):
+                headers.append((line, counts))
         stated = [int(m.group(1) or m.group(2)) for r in rows for m in _COUNT_LINE_RE.finditer(_norm(r.text))]
         for record in records:
             row, quantity = record.quantity.row, record.quantity
@@ -5948,6 +5970,8 @@ class StationaryCombustionExtractor:
 
     def _finish_records(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
         records = self._without_dry_columns(self._without_gas_lines(records))
+        if self.CANONICAL_TYPE_ID in (CANONICAL_TYPE_ID, "CT-S1-MOBFUEL"):  # the electricity reader has its own scales
+            self._apply_thousands(records, rows)
         for record in records:
             if record.quantity.row is not None and _OTHER_COKE_RE.search(_norm(record.quantity.row.text)):
                 # never read as petroleum coke: left with no fuel, which a person says
@@ -5955,6 +5979,69 @@ class StationaryCombustionExtractor:
         self._hold_material_coke(records, rows)
         return self._without_days_and_usage(
             self._without_context_conflicts(self._without_purchased_thermal(self._without_quarter_subtotals(records)), rows), rows)
+
+    def _apply_thousands(self, records: list[UsageRecord], rows: Sequence[Row]) -> None:
+        """A figure stated in thousands of its unit. Said by the quantity's own column heading, its unit cell or the
+        words after the figure, it is multiplied by 1,000 (once). Said by a note, the record waits for a person; it is
+        multiplied too only where the note says the usage is in thousands of that unit and the file has one table."""
+
+        if not any(_IN_THOUSANDS_RE.search(r.text) or any(p.search(r.text) for p in _THOUSANDS_OF_RES) for r in rows):
+            return
+
+        def unit_of(text: str | None) -> str | None:
+            return (self._canonical_unit(text) or self._find_unit(text)) if text else None
+
+        def said(text: str, unit: str | None) -> bool:
+            if any(unit_of(m.group(1)) == unit for p in _THOUSANDS_OF_RES for m in p.finditer(text)):
+                return True
+            # no unit named with it: "Usage (000s)", unless it is money or another unit's thousands
+            return (_IN_THOUSANDS_RE.search(text) is not None and _OF_MONEY_RE.search(text) is None
+                    and not any(p.search(text) for p in _THOUSANDS_OF_RES))
+
+        def is_labels(row: Row) -> bool:
+            filled = [c.text.strip() for c in row.cells if c.text.strip()]
+            return len(filled) > 1 and not any(_PURE_NUMBER_RE.fullmatch(t) for t in filled)
+
+        labels = {i for i, r in enumerate(rows) if is_labels(r)}
+        tables = sum(1 for i in labels if i + 1 < len(rows) and i + 1 not in labels and len(rows[i + 1].cells) > 1)
+        at_row = {r.index: i for i, r in enumerate(rows)}
+        notes = [r.text for r in rows if sum(bool(c.text.strip()) for c in r.cells) == 1]
+        # the "000" of a "(000s therms)" heading is no quantity
+        records[:] = [r for r in records if r.quantity.raw.strip("()'\u2019s ") != "000"]
+        for record in records:
+            row, quantity = record.quantity.row, record.quantity
+            number = record_number(record)
+            if row is None or number is None:
+                continue
+            printed = quantity.cells[0].text if quantity.cells else quantity.raw
+            own = [record.unit_raw or "", record.quantity_header or "",
+                   record.unit_located.raw if record.unit_located is not None else ""]
+            above = [i for i in labels if i < at_row.get(row.index, 0) and rows[i].sheet == row.sheet]
+            if above:
+                head = rows[max(above)]
+                cells = self._assign_columns(row, head.cells)
+                column = next((i for i, c in cells.items() if c.text == printed), None)
+                i = max(above)
+                while column is not None and i in labels:
+                    cell = self._assign_columns(rows[i], head.cells).get(column)
+                    own.append(cell.text if cell is not None else "")
+                    i -= 1
+            unit = next((u for u in map(unit_of, own) if u is not None), None)
+            if unit is None or unit == "klb":
+                continue  # no unit to multiply, or one that is a thousand already
+            first = parse_number(printed, quantity=True)
+            if first is not None and abs(number[0] - 1000 * first[0]) < 1e-6 * max(1.0, abs(number[0])):
+                continue  # multiplied where it was read
+            after = row.text.split(printed, 1)[1] if printed in row.text else ""
+            stated = any(said(t, unit) for t in own if t) or any(
+                (m := p.match(after.lstrip())) is not None and unit_of(m.group(1)) == unit for p in _THOUSANDS_OF_RES)
+            noted = not stated and any(said(t, unit) for t in notes)
+            if noted:
+                record.holds = (*record.holds, bill_notes.UNIT_AMBIGUOUS_FLAG)
+                stated = tables <= 1 and any(unit_of(m.group(1)) == unit
+                                             for t in notes for m in _ALL_IN_THOUSANDS_RE.finditer(t))
+            if stated:
+                record.quantity, record.quantity_cell = replace(quantity, raw=f"{number[0] * 1000:.10g}"), True
 
     def _hold_material_coke(self, records: list[UsageRecord], rows: Sequence[Row]) -> None:
         """Calcined petroleum coke, or coke for anodes or electrodes, is a material: its record has no fuel and waits
