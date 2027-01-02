@@ -110,6 +110,36 @@ describe("a first load that failed, tried again (PRO-198)", () => {
     await waitFor(() => expect(sent()).toHaveLength(2));
   });
 
+  it("a finding saved on its own after the failed try is the server's from then on: a colleague's later change to it wins", async () => {
+    vi.mocked(loadWorkpaper).mockRejectedValueOnce(new Error("down"));
+    const { result } = renderHook(() => useSynced("ENG-1"));
+    await waitFor(() => expect(result.current.sync.loadProblem).toBeTruthy());
+    let id = "";
+    await act(async () => {
+      const made = result.current.store.registerFinding(typed as never);
+      id = made.id;
+      await result.current.sync.save("finding", made.id, made);
+    });
+    vi.mocked(loadWorkpaper).mockResolvedValue(saved([finding(id, "Changed by a colleague")]));
+    await act(async () => result.current.sync.reloadFindings());
+    expect(sentences(result)).toEqual(["Changed by a colleague"]);
+    expect(sent()).toEqual([["ENG-1", "Registered meanwhile"]]); // the older text is not sent over it
+  });
+
+  it("a finding saved on its own while a try is on its way stays, when that try was read before the save", async () => {
+    let land!: (loaded: SavedWorkpaper) => void;
+    vi.mocked(loadWorkpaper).mockRejectedValueOnce(new Error("down")).mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+    const { result } = renderHook(() => useSynced("ENG-1"));
+    await waitFor(() => expect(result.current.sync.loadProblem).toBeTruthy());
+    await act(async () => result.current.sync.reloadFindings());
+    await act(async () => {
+      const made = result.current.store.registerFinding(typed as never);
+      await result.current.sync.save("finding", made.id, made);
+    });
+    await act(async () => land(saved([finding("F1", "Stored")])));
+    expect(sentences(result)).toEqual(["Registered meanwhile", "Stored"]);
+  });
+
   it("another engagement's findings on the screen never come along, and its failure is not this one's", async () => {
     vi.mocked(loadWorkpaper).mockResolvedValueOnce(saved([finding("A1", "Of the first")])).mockRejectedValueOnce(new Error("down"));
     const { result, rerender } = renderHook(({ id }) => useSynced(id), { initialProps: { id: "ENG-1" } });

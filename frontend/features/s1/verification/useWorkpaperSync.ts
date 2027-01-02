@@ -54,9 +54,11 @@ export function useWorkpaperSync({
   const inflight = useRef<Map<string, Promise<void>>>(new Map());
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const [loadProblem, setLoadProblem] = useState<unknown>(null);
-  // A failed load is tried again (reloadFindings): which try this is, and what the screen held when the first began.
+  // A failed load is tried again (reloadFindings): which try this is, what the screen held when the first began, and
+  // what was saved on its own since. The next try can answer with a later change to that, which then wins; the one on
+  // its way may have been read before the save, so it is not counted there.
   const [attempt, setAttempt] = useState(0);
-  const first = useRef<{ engagementId: string; attempt: number; before: Map<string, string> } | null>(null);
+  const first = useRef<{ engagementId: string; attempt: number; before: Map<string, string>; savedSince: Map<string, string> } | null>(null);
   const onErrorRef = useRef(onError);
   const onSavedRef = useRef(onSaved);
   // The items as they are now, for the load to read when it lands.
@@ -74,13 +76,13 @@ export function useWorkpaperSync({
     // Anything that differs from it when the load lands was entered meanwhile, for this engagement.
     // Another try keeps the first one's: what was entered since then is still not the server's.
     const again = first.current?.engagementId === engagementId && first.current.attempt !== attempt;
-    const before = again ? first.current!.before : new Map<string, string>();
+    const before = new Map<string, string>(again ? [...first.current!.before, ...first.current!.savedSince] : []);
     if (!again) {
       for (const [kind, id, payload] of entries(current.current.findings, current.current.examinations, current.current.documents)) {
         before.set(`${kind}|${id}`, signature(kind, payload));
       }
     }
-    first.current = { engagementId, attempt, before };
+    first.current = { engagementId, attempt, before, savedSince: new Map() };
     loadWorkpaper(engagementId)
       .then((loaded) => {
         if (!live) return;
@@ -122,6 +124,7 @@ export function useWorkpaperSync({
     saved.current.set(key, signature(kind, payload));
     const request = saveWorkpaperItem(engagementId, kind, id, payload).then(
       (item) => {
+        if (first.current?.engagementId === engagementId) first.current.savedSince.set(key, signature(kind, payload));
         if (item?.payload) onSavedRef.current?.(kind, id, item.payload);
       },
       (error: unknown) => {
@@ -168,6 +171,7 @@ export function useWorkpaperSync({
     if (readyFor !== engagementId) return setAttempt((n) => n + 1);
     loadWorkpaper(engagementId).then(
       ({ findings: stored }) => {
+        setLoadProblem(null);
         const now = current.current;
         const mine = now.findings.filter((f) => saved.current.get(`finding|${f.id}`) !== signature("finding", f));
         const kept = new Set(mine.map((f) => f.id));
