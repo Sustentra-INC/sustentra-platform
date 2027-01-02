@@ -285,6 +285,7 @@ _KG = r"(?:kgs?\.?|kilograms?)"
 _G = r"(?:g|grams?)"
 _LB_OZ = re.compile(rf"(?<![\d.]){_NUM}\s*{_LB}\s*,?\s*(?:and\s+)?{_NUM}\s*{_OZ}(?![a-z])", re.I)
 _SINGLE = re.compile(rf"(?<![\d.]){_NUM}\s*(?:({_LB})|({_OZ})|({_KG})|({_G}))(?![a-z0-9])", re.I)
+_SPACE_GROUPED = re.compile(rf"\s*[1-9]\d{{0,2}}(?:[ \u00a0\u202f]\d{{3}})+(?:\.\d+)?\s*(?:{_LB}|{_OZ}|{_KG}|{_G})\.?\s*", re.I)
 _BARE = re.compile(rf"^\s*{_NUM}\s*$")
 
 
@@ -305,6 +306,8 @@ def parse_mass(text: str, default_unit: str | None = None) -> Mass | None:
     column header such as "Added (lb)"); without one it is not a mass."""
 
     raw = str(text)
+    if _SPACE_GROUPED.fullmatch(raw):  # "1 250 lb" is 1,250 lb, not 250
+        raw = re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d{3})", "", raw)
     match = _LB_OZ.search(raw)
     if match:
         return Mass(_num(match.group(1)) + _num(match.group(2)) / 16, "lb", match.group(0), converted=True)

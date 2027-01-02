@@ -1763,7 +1763,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             self._hold_note = self.PLAIN_RUN
             records = [r for r in records if r not in plain]
         # only now: a figure printed "186 420" is one number first
-        apply_scales(records, self._unit_in, self._record_unit_of_hint(unit_hint))
+        apply_scales(records, self._unit_in, self._record_unit_of_hint(unit_hint), by_note=self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID)
         records, notes = self._collapse_time_of_use(records, rows, unit_hint)
         return self._bill_total_of_meters(records, rows), notes
 
@@ -1863,7 +1863,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             probe = UsageRecord(quantity=Located(number[1], [cell], under, parts[-1].quantity.confidence),
                                 unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located, hint=None,
                                 quantity_cell=True)
-            apply_scales([probe], self._unit_in, self._record_unit_of_hint(unit_hint))
+            apply_scales([probe], self._unit_in, self._record_unit_of_hint(unit_hint), by_note=self.CANONICAL_TYPE_ID == CANONICAL_TYPE_ID)
             value = self._mwh(probe, unit_hint)
             if value is not None and (best is None or abs(value - wanted) < best[0]):
                 best = (abs(value - wanted), probe)

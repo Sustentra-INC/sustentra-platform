@@ -10,7 +10,7 @@ from typing import Any
 import openpyxl
 import pytest
 
-from backend.app.services.company_column import locate, rules
+from backend.app.services.company_column import column, locate, rules
 from backend.app.services.electricity_extractor import ElectricityExtractor
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.mobile_combustion_extractor import MobileCombustionExtractor
@@ -90,10 +90,11 @@ def test_an_unclear_mark_keeps_the_printed_figure_and_waits(tmp_path: Path, read
 @pytest.mark.parametrize("reader", READERS)
 @pytest.mark.parametrize("note", ["All figures in thousands", "Figures are in 1,000s", "Amounts in 000", "Production use, in thousands",
                                   "Figures in M", "All quantities in thousands of {}", "Multiply {} by 1,000", "Customer {} in thousands"])
-def test_a_note_never_scales_and_is_never_silent(tmp_path: Path, reader: str, note: str) -> None:
+def test_a_note_is_never_silent_and_scales_only_electricity(tmp_path: Path, reader: str, note: str) -> None:
     word, unit, stored = READERS[reader][4:]
     got = _figures(_items(tmp_path, reader, _table(reader, [f"{word} ({unit})"], ["1,250"], note.format(unit))))
-    assert got == [(pytest.approx(1250 * stored), True)]
+    by_note = reader == "electricity" and note in ("Production use, in thousands", "All quantities in thousands of {}")
+    assert got == [(pytest.approx(1250 * stored * (1000 if by_note else 1)), True)]
 
 
 @pytest.mark.parametrize("reader", READERS)
@@ -110,22 +111,24 @@ def test_words_about_something_else_change_nothing(tmp_path: Path, reader: str, 
 
 
 @pytest.mark.parametrize("reader", READERS)
-def test_a_mark_said_twice_waits(tmp_path: Path, reader: str) -> None:
+def test_a_note_that_says_the_heading_again_changes_nothing_and_another_one_waits(tmp_path: Path, reader: str) -> None:
     word, unit, stored = READERS[reader][4:]
-    rows = _table(reader, [f"{word} ('000 {unit})"], ["1,250"], f"All figures in thousands of {unit}")
-    assert _figures(_items(tmp_path, reader, rows)) == [(pytest.approx(1250 * stored), True)]
+    for note, times, waits in (("thousands", 1000, False), ("millions", 1, True)):
+        rows = _table(reader, [f"{word} ('000 {unit})"], ["1,250"], f"All figures in {note} of {unit}")
+        assert _figures(_items(tmp_path, reader, rows)) == [(pytest.approx(1250 * stored * times), waits)], note
 
 
 @pytest.mark.parametrize(("reader", "unit"), [("stationary", "Mcf"), ("stationary", "MMBtu"), ("stationary", "CCF"), ("stationary", "Dth"),
                                               ("thermal", "MMBtu"), ("thermal", "klb")])
 @pytest.mark.parametrize("heading", ["{} (000s)", "{} ('000 [u])", "{} (1,000)"])
-def test_a_unit_with_a_scale_of_its_own_is_never_scaled(tmp_path: Path, reader: str, unit: str, heading: str) -> None:
+def test_a_unit_with_a_scale_of_its_own_is_scaled_only_by_a_mark_that_names_it(tmp_path: Path, reader: str, unit: str, heading: str) -> None:
     head = heading.format(READERS[reader][4]).replace("[u]", unit)
     got = _figures(_items(tmp_path, reader, _table(reader, [head, "Unit"], ["1,250", unit])))
-    assert got == [(1250, True)]
+    clear = "[u]" in heading and unit not in ("Mcf", "klb")  # those are a thousand themselves: it may only say so again
+    assert got == [(1_250_000, False) if clear else (1250, True)]
 
 
-@pytest.mark.parametrize("line", ["Steam used: 410 1,000 lbs", "Steam used: 410 thousand MMBtu"])
+@pytest.mark.parametrize("line", ["Steam used: 410 1,000 lbs", "Steam used: 410 thousand klb"])
 def test_a_line_that_is_not_clear_waits(tmp_path: Path, line: str) -> None:
     rows = [["Quarry Lane district steam usage 2025"], ["Service period 01/01/2025 to 01/31/2025"], [line]]
     assert _figures(_items(tmp_path, "thermal", rows)) == [(410, True)]
@@ -263,3 +266,96 @@ def test_a_note_in_ten_or_hundred_thousands_is_never_silent(tmp_path: Path, note
 @pytest.mark.parametrize("line", ["Gas used Jan 31 10,000 therms", "Total usage 10,000 therms", "Total usage: 100,000 therms"])
 def test_ten_thousand_used_is_a_quantity(line: str) -> None:
     assert marks_in(line) == []
+
+
+# --- what the review of the first version found, as rules ------------------------------------------------------------------
+def _bill(reader: str, *lines: str) -> list[list[Any]]:
+    return [[READERS[reader][2]], ["Service period 01/01/2025 to 01/31/2025"], *[[line] for line in lines]]
+
+
+@pytest.mark.parametrize("suffix", ["xlsx", "csv"])
+@pytest.mark.parametrize("reader", ["stationary", "electricity", "thermal"])
+def test_a_scale_in_brackets_before_the_figure_on_one_line_is_applied(tmp_path: Path, reader: str, suffix: str) -> None:
+    word, unit, stored = READERS[reader][4:]
+    for form in ("{w} (1,000 {u}): 640", "{w} (1000 {u}): 640", "{w} ('000 {u}): 640", "{w} (thousand {u}): 640"):
+        got = _figures(_items(tmp_path, reader, _bill(reader, form.format(w=word, u=unit)), suffix), klb=1_000)
+        assert got == [(pytest.approx(640_000 * stored), False)], form
+    for form in ("{w} (1,000 {u}) 640", "{w}, 1,000 {u}: 640"):  # not read, as without the scale; never 1,000 of them
+        assert _figures(_items(tmp_path, reader, _bill(reader, form.format(w=word, u=unit)), suffix)) == [], form
+
+
+def test_a_trade_unit_on_a_bill_line_is_itself(tmp_path: Path) -> None:
+    for unit in ("M lb", "M lbs", "Mlb", "klb"):
+        items = _items(tmp_path, "thermal", _bill("thermal", f"Steam delivered: 935 {unit}"))
+        assert [(i["normalized_value"], i["unit"], i["validation_flags"]) for i in items if i["field_name"] == "activity_quantity"] == [
+            (935, "klb", [])], unit
+
+
+@pytest.mark.parametrize("account", ["61207K", "61207MM", "0061207M", "9000K"])
+def test_a_number_or_a_name_keeps_every_letter_and_holds_nothing(tmp_path: Path, account: str) -> None:
+    for place in ("Foundry 4K", "Unit 3000s", "Boiler 10^6 Btu", "Paint Shop (MM)", "Hall (K)"):
+        table = [[READERS["stationary"][2]], ["Account", "Meter number", "Site", "Start date", "End date", "Usage (therms)"],
+                 [account, f"8{account}", place, "01/01/2025", "01/31/2025", "9,000"]]
+        bill = _bill("stationary", f"Account number: {account}", f"Meter number: 8{account}", f"Service address: 12 Mill Rd {place}",
+                     "Total usage: 9,000 therms")
+        for rows, names, said_place in ((table, ("account_number", "meter_number", "facility_name"), place),
+                                        (bill, ("account_number", "meter_number", "service_address"), f"12 Mill Rd {place}")):
+            items = _items(tmp_path, "stationary", rows)
+            assert _figures(items) == [(900, False)], (place, rows)
+            said = {i["field_name"]: i["normalized_value"] for i in items}
+            assert [said.get(n) for n in names] == [account, f"8{account}", said_place]
+
+
+@pytest.mark.parametrize("note", ["Values in thousands, excluding visitors", "Figures in thousands other than payroll", "Sent to all tenants. Numbers are in thousands",
+                                  "Income in dollars; volumes in thousands", "Except for fees, amounts are in thousands"])
+@pytest.mark.parametrize("reader", READERS)
+def test_another_subject_on_the_line_does_not_cancel_the_scale(tmp_path: Path, reader: str, note: str) -> None:
+    word, unit, _ = READERS[reader][4:]
+    (_, held), = _figures(_items(tmp_path, reader, _table(reader, [f"{word} ({unit})"], ["1,250"], note)))
+    assert held
+    assert _company(_sheet("Quantity (gal)", None, note)) == {}
+
+
+@pytest.mark.parametrize("note", ["Payroll in thousands", "Visitors (000s)", "Turnover, in thousands of pounds", "Fees and taxes in millions",
+                                  "Number of tenants shown in thousands"])
+def test_a_scale_of_something_else_holds_and_empties_nothing(tmp_path: Path, note: str) -> None:
+    for reader in READERS:
+        word, unit, stored = READERS[reader][4:]
+        assert _figures(_items(tmp_path, reader, _table(reader, [f"{word} ({unit})"], ["1,250"], note))) == [(pytest.approx(1250 * stored), False)]
+    right_above = {"Stationary": [["Stationary combustion 2025"], [note], ["Facility", "Fuel", "Quantity (gal)"], ["Bay Terminal", "Diesel", 1250]]}
+    assert list(_company(right_above).values()) == [(1250.0, "gal")]
+
+
+@pytest.mark.parametrize("note", ["Factors are per thousand gallons", "Default factor: kg per thousand gallons", "Emission factors in kg per thousand gallons"])
+def test_a_note_about_a_factor_leaves_the_amounts(note: str) -> None:
+    book = {"Stationary": [["Stationary combustion 2025"], [note], ["Facility", "Fuel", "Quantity (gal)", "CO2 factor (kg/gal)", "CO2e (t CO2e)"],
+                           ["Bay Terminal", "Diesel", 1250, 10.21, 12.8]]}
+    got = _company(book)
+    assert got["activity.total"] == (1250.0, "gal") and got["sum_co2e"] == (12.8, "t CO2e") and "ef.CO2" not in got
+
+
+def test_a_title_that_ends_with_a_multiplier_waits(tmp_path: Path) -> None:
+    rows = _table("stationary", ["Usage (therms)"], ["1,250"])
+    rows[0][0] = "Quarry Lane natural gas report 2025 x 1,000"
+    assert _figures(_items(tmp_path, "stationary", rows)) == [(125, True)]
+
+
+def test_a_line_under_a_row_of_notes_is_not_scaled_by_them(tmp_path: Path) -> None:
+    rows = [[READERS["thermal"][2]], ["Guests in thousands", "see page 2"], ["Service period 01/01/2025 to 01/31/2025"], ["Steam used (lb): 2,310"]]
+    assert _figures(_items(tmp_path, "thermal", rows)) == [(2310, False)]
+
+
+def test_a_spaced_mass_is_one_number(tmp_path: Path) -> None:
+    assert _figures(_items(tmp_path, "refrigerant", _table("refrigerant", ["Refrigerant added"], ["1 250 lb"]))) == [(1250, False)]
+
+
+def test_a_figure_the_ai_had_found_is_dropped_when_it_may_be_in_thousands() -> None:
+    def item(cell: str, unit: str | None) -> dict[str, Any]:
+        return {"origin": "ai", "value": 1250.0, "unit": unit, "source": {"sheet": "Stationary", "cell": cell}}
+
+    before = {"found": {"activity.total": item("C5", "gal"), "share": item("C5", None)}}
+    for heading, kept in (("Quantity ('000 gal)", {"share"}), ("Quantity (gal)", {"activity.total", "share"})):
+        located = locate.locate(grid_of(_sheet(heading, None, "")), [LINE], year=2025)
+        fresh = {"found": {}, "not_found": ["activity.total", "share"], "ambiguous": {}}
+        assert set(column.with_ai_answers(fresh, before, scaled=located.scaled_at)["found"]) == kept, heading
+    assert column.READER == 8 and column.HEAT_READER == 7

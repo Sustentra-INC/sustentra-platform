@@ -73,9 +73,7 @@ class PageScales:
         on_value = [m for m in scale_marks.marks_in(value, self.thermal) if m.beside is not None]
         on_unit = [m for m in scale_marks.marks_in(unit, self.thermal) if not m.defines]
         plain = scale_marks.without(value, on_value) if on_value else value
-        quoted = _strong(scale_marks.marks_in(quote, self.thermal))
-        if scale_marks.about_another_subject(quote):
-            quoted = []
+        quoted = scale_marks.of_figures(quote, _strong(scale_marks.marks_in(quote, self.thermal)))
         number = pn.read_number(plain, decimal_comma)
         figures = {float(n): token for token in pn.tokens(quote) if (n := pn.read_number(token, decimal_comma)) is not None}
         printed = number is not None and float(number) in figures

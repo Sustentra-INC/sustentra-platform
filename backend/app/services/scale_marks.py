@@ -46,13 +46,15 @@ _FUEL = (r"(?:gas|gasoline|diesel|propane|oil|fuels?|coal|coke|petcoke|biomass|w
          r"chilled water|cooling|electric(?:ity|al)?|power|energy|refrigerants?|lpg|lng|cng|petrol|ethanol|biodiesel|r-?\d{2,3}[a-z]*)")
 _RELEVANT = re.compile(rf"(?<![a-z0-9])(?:{_UNIT}|(?:{_USED}|{_FUEL})(?![a-z0-9]))", re.I)
 _USED_RE = re.compile(rf"(?<![a-z0-9])(?:{_USED}|{_FUEL})(?![a-z0-9])", re.I)
+_USED_ONLY = re.compile(rf"(?<![a-z0-9])(?:{_USED}|{_UNIT})(?![a-z0-9])", re.I)
 _MONEY = r"(?:[$\u20ac\u00a3]|\b(?:us\$|usd|dollars?|eur|euros?|gbp|cad|aud|cents)(?![a-z]))"
 _MONEY_BEFORE = re.compile(rf"{_MONEY}[\s,(\[]*(?:in\s+)?$", re.I)
 _MONEY_AFTER = re.compile(rf"'?\s*(?:of\s+)?(?:u\.?s\.?\s+)?{_MONEY}", re.I)
 _OTHER_SUBJECT = re.compile(
     r"[$\u20ac\u00a3]|\b(?:costs?|prices?|charges?|dollars?|usd|spend|payments?|revenues?|sales|budget|currency|eur|gbp|"
     r"customers?|population|residents?|households?|homes?|families|employees?|staff|headcount|people|persons?|"
-    r"students?|visitors?|patients?|members?|passengers?)\b", re.I)
+    r"students?|visitors?|patients?|members?|passengers?|expenses?|expenditures?|income|profits?|earnings|fees?|tax(?:es)?|guests?|"
+    r"users?|subscribers?|workers?|citizens?|inhabitants?|attendance|footfall|tenants?|number of|counts? of|turnover|payroll|fte|meals|tickets)\b", re.I)
 # the words of a note that speaks of a whole table, wherever it stands
 _REACHES = re.compile(r"\b(?:all|figures?|amounts?|quantities|values?|numbers|volumes|everything|data|stated|shown|reported|"
                       r"expressed|presented|multipl(?:y|ied)|rounded|scale|note)\b", re.I)
@@ -61,6 +63,22 @@ _JOINING = frozenset(("unless", "except", "and", "or", "for", "as", "on", "to", 
                       "usage", "each", "this", "that", "which"))
 _IDENTIFIES = re.compile(r"\b(?:site|building|bldg|plant|unit|meter|tank|boiler|zone|block|area|line|rate|schedule|class|type|"
                          r"service|suite|bay|wing|hall|dock|pump|lot|phase|section|grade|level|room|gate|route|driver|grid)\s*[#:.]?\s*$", re.I)
+# the heading or label of a number, a name or a place ("Meter No.", "Service address"), never of an amount
+_IDENTIFIER = (r"(?:accounts?|accts?|a/c|meters?|premises?|pod|sdp|esi|service points?|sites?|facilit(?:y|ies)|buildings?|bldg|locations?|"
+               r"(?:service |mailing |billing |site )?address(?:es)?|plants?|customers?|clients?|suppliers?|vendors?|provider|utility|compan(?:y|ies)|"
+               r"merchants?|stations?|stores?|depots?|vehicles?|trucks?|units? (?:no\.?|number|id|#)|equipment|assets?|tags?|serial|machines?|"
+               r"drivers?|cards?|invoices?|inv|bills?|statement|receipts?|tickets?|orders?|po|ref(?:erence)?|contracts?|routes?|tanks?|boilers?|"
+               r"generators?|chillers?|systems?|technicians?|names?|ids?|codes?|departments?|dept|cost cent(?:er|re)s?|streets?|cit(?:y|ies)|attn|"
+               r"prepared (?:for|by)|sold to|bill to|ship to|mail to|owner|tenants?|models?|makes?|licen[cs]e|plates?|vin)")
+_IDENTIFIER_RE = re.compile(rf"(?<![a-z0-9]){_IDENTIFIER}(?![a-z0-9])", re.I)
+_AFTER_IDENTIFIER = re.compile(rf"(?<![a-z0-9]){_IDENTIFIER}(?:\s*(?:numbers?|no\.?|nos\.?|ids?|names?|codes?|#))*\s*[:#]\s*(?P<said>[^:]*)$", re.I)
+_LONE_LABEL = re.compile(rf"\s*(?:(?:{_IDENTIFIER}|service|mailing|billing|numbers?|no\.?|#|of|and|&|/)[\s/]*){{1,5}}:?\s*", re.I)
+_BARE_IDENTIFIER = re.compile(rf"(?<![a-z0-9])(?:{_IDENTIFIER}|units?|suite|ste|apt|room|floor|lot|bay|zone|no\.?|number|#)\s*[#:.]?\s*$", re.I)
+_AMOUNT = (r"(?:totals?|sub-?totals?|amounts?|values?|figures?|actuals?|estimated|net|gross|balance|sum|was|is|of|q[1-4]|week|month|year|"
+           r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+           r"(?:19|20)\d{2})")
+_AMOUNT_RE = re.compile(rf"(?<![a-z0-9]){_AMOUNT}(?![a-z0-9])", re.I)
+_LED_BY_AMOUNT = re.compile(rf"(?:^|[(=+]|(?<![a-z0-9])(?:{_UNIT}|(?:{_USED}|{_FUEL}|{_AMOUNT})(?![a-z0-9])))[\s:=(\-+~]*$", re.I)
 _A_SIZE = re.compile(r"\b(?:tanks?|capacity|size|cylinders?|drums?|totes?|bags?|containers?|sacks?|trailers?)\b", re.I)
 _PER_BEFORE = re.compile(r"(?:\bper|\bevery|\beach|(?P<slash>/))\s*[(\[]?\s*(?:one\s+|a\s+)?$", re.I)
 _COUNTED_BEFORE = re.compile(r"\b(?:one|a|an|two|three|four|five|six|seven|eight|nine|ten|several|few|many|half|over|about)\s*-?\s*$", re.I)
@@ -73,11 +91,11 @@ _TOKEN = re.compile(
     r"(?P<word>(?<![a-z0-9])(?:thousands?|thous\.?|thou\.?|thsd\.?|tsd\.?|(?:three |six )?zeros? (?:are )?omitted|millions?|mln|mio|mn|mil|hundreds?)(?![a-z0-9]))"
     r"|(?P<tick>(?<!\d)'\s?000(?P<tick2>[, ]?000)?(?:'?s)?(?![a-z]*\d)(?![.,]\d))"
     r"|(?P<power>(?<![\w.,])(?:10\s?(?:\^|\*\*)\s?(?P<exp>[36])|10(?P<sup>[\u00b3\u2076])|1e\+?0?(?P<exp2>[36]))(?!\d))"
-    r"|(?P<many>(?<![\d.,])1[, ]?000(?P<many2>[, ]?000)?'?s(?![a-z0-9]))"
-    r"|(?P<one>(?<![\d.,])1[, ]?000(?P<one2>[, ]?000)?(?![\d%])(?![.,]\d)"
+    r"|(?P<many>(?<![\d.,])1(?:[, ]?000|(?P<many2>,000,000|[ ]000[ ]000|000000))'?s(?![a-z0-9]))"
+    r"|(?P<one>(?<![\d.,])1(?:[, ]?000(?![, ]?000)|(?P<one2>,000,000|[ ]000[ ]000|000000))(?![\d%])(?![.,]\d)"
     r"|(?<![\d.,])(?P<round>100?[, ]?000)(?![\d%])(?![.,]\d)"
     r"|(?<![\w.,/\-])(?P<hundred>100)(?![\w%/\-])(?![.,]\d))"
-    r"|(?P<zeros>(?<![\w.,'#\-])(?:(?<!\d )|(?<=,\d{3} )|(?=000'?s))000(?P<zeros2>[, ]?000)?(?P<zerosmany>'?s)?(?![\w\-])(?![.,]\d)(?! \d{3}))"
+    r"|(?P<zeros>(?<![\w.,'#\-])(?:(?<!\d )|(?<=,\d{3} )|(?<=\.\d )|(?<=\.\d\d )|(?<=\d{4} )|(?=000'?s))000(?P<zeros2>[, ]?000)?(?P<zerosmany>'?s)?(?![\w\-])(?![.,]\d)(?! \d{3}))"
     rf"|(?P<letter>(?<![\w.,'/&\-])(?:k|mm|m)(?=[ \-](?:{_UNIT})|\s?[)\]]|[ ]?[l](?:[)\]]|$)|\.?\s*$))"
     r"|(?P<glued>(?<![\w'/&\-])(?:k|mm|m)(?=(?:gal(?:lon)?s?|therms?|thms?|lit(?:er|re)s?|ccf|dths?|bbls?|l)(?![a-z0-9])))"
     rf"|(?P<suffix>(?<=\d)\s?(?:k|mm|mn|mln|m)(?![\w/'.]))", re.I)
@@ -87,6 +105,8 @@ _FIGURE = r"(?:\d{1,3}(?:[, ]\d{3})+|\d+)(?:\.\d+)?"
 _FIGURE_BEFORE = re.compile(rf"(?<![\w.,/\-])(?P<n>{_FIGURE})\)?\s*(?:{_UNIT}\s*)?[,(\[\s]*(?:in\s+|x\s*)?$", re.I)
 _FIGURE_AFTER = re.compile(rf"\s*(?:of\s+)?(?:{_BETWEEN}{_UNIT})?\s*[)\]]*\s*(?:[:=\-]|\bis\b|\bwas\b|\bwere\b)?\s*(?P<n>{_FIGURE})(?![\w/\-]|[.,]\d)", re.I)
 _YEAR = re.compile(r"(?:19|20)\d{2}")
+_THIS_YEAR = re.compile(r"20[1-3]\d")
+_TITLE = re.compile(r"\b(?:statements?|reports?|summar(?:y|ies)|logs?|schedules?|tables?|history|registers?|records?|data|overview|annual|monthly)\b", re.I)
 _PURE = re.compile(r"\(?[-+]?\s*[$\u20ac\u00a3]?\s*\d[\d.,' ]*\)?\s*(?:cr)?", re.I)
 _WITH_UNIT = re.compile(rf"\(?[-+]?\s*\d[\d.,' ]*\)?\s*{_UNIT}\.?", re.I)
 _DATE = re.compile(r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{1,2}(?:-\d{1,2})?|\b\d{1,2}[ \-](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", re.I)
@@ -180,6 +200,9 @@ def _judged(text: str, token: re.Match[str], thermal: bool) -> Mark | None:
     of = _unit_of(beside_unit.group(1)) if beside_unit else None
     bracketed = re.search(r"[(\[]\s*(?:in\s+|x\s*)?$", before) is not None and re.match(r"\s*[)\]]", after) is not None
 
+    if (labelled := _AFTER_IDENTIFIER.search(before)) is not None and not _RELEVANT.search(labelled.group("said")) \
+            and not (ahead and bracketed):
+        return None  # "Account number: 44521K", "Service address: 12 Mill Rd Unit 1000s"
     if _MONEY_BEFORE.search(before) or (not ahead and _MONEY_AFTER.match(after)):
         return None  # "$000", "thousands of dollars"
     if (per := _PER_BEFORE.search(before)) is not None:
@@ -199,6 +222,9 @@ def _judged(text: str, token: re.Match[str], thermal: bool) -> Mark | None:
         return None  # "Therms (100,000 Btu)" says what a therm is
     if kind == "one":
         return _plain_thousand(text, start, end, factor, of, ahead, beside, before, after)
+    if kind == "many" and not ahead and re.search(r"[a-z]", before[:-1], re.I) and (led := _BARE_IDENTIFIER.search(before)) \
+            and before[:led.start()].strip():
+        return None  # "12 Mill Rd Unit 1000s"
     if kind in ("letter", "glued", "suffix"):
         return _letter(text, token, kind, factor, of, ahead, beside, bracketed, before, after, thermal)
     if kind == "word":
@@ -288,7 +314,7 @@ def _speaks_of_figures(text: str, before: str, after: str, word: str) -> bool:
 def _about_another_noun(text: str, after: str) -> bool:
     """"'000 customers", "thousands of homes", "Thousand Oaks": of a thing that is no unit, fuel or use."""
 
-    following = None if re.match(r"\s*(?:thousand|million|hundred)", after, re.I) else re.match(r"\s*(?P<of>of\s+)?(?:the\s+)?(?P<noun>[a-z][\w&'.\-]*(?:\s+[a-z][\w&'.\-]*)?)", after, re.I)
+    following = None if _EXCEPT.match(after.lstrip()) or re.match(r"\s*(?:thousand|million|hundred)", after, re.I) else re.match(r"\s*(?P<of>of\s+)?(?:the\s+)?(?P<noun>[a-z][\w&'.\-]*(?:\s+[a-z][\w&'.\-]*)?)", after, re.I)
     if following is None:
         return False
     noun = following.group("noun")
@@ -303,8 +329,19 @@ def _plain_thousand(text: str, start: int, end: int, factor: int | None, of: str
     """A plain "1,000" is a quantity unless what stands around it says it multiplies."""
 
     hundred = factor == 100
+    if re.match(r" '?000(?:'?s)?(?![\w.,])", after):
+        return None  # "1,000 000 therms": the figure of the mark after it
     if re.search(r"\bscale(?: factor)?\s*[:=(]?\s*$", before, re.I) and not ahead:
         return Mark(None, start, end, of)  # "Scale: 1,000"
+    used = re.search(rf"(?:{_USED}|\btotal|\bsteam|(?P<fuel>{_FUEL}))[\s,\-]*(?P<open>[(\[]\s*(?:in\s+|x\s*)?)?$", before, re.I)
+    if used is not None and not hundred and _A_SIZE.search(before) is None:
+        rest = after[ahead.end(1):] if ahead else after
+        closed = re.match(r"\s*[)\]]\s*[:=\-]?\s*", rest) if used.group("open") else re.match(r"\s*[:=]\s*", rest) if ahead else None
+        figure = re.match(rf"({_FIGURE})(?![\w/\-]|[.,]\d)", rest[closed.end():]) if closed else None
+        if closed is not None and figure is not None and not _DATE.match(rest[closed.end():]):
+            # "Steam used (1,000 lbs): 410"; "Usage, 1,000 therms: 1,250" is less plain
+            plain = used.group("open") is not None and used.group("fuel") is None
+            return Mark(factor if plain else None, start, end, of, beside=figure.group(1))
     times = re.search(r"(?:(?<![a-z])x|\*|\btimes|\bby)\s*$", before, re.I)
     mark = Mark(None if hundred and times else factor, start, end, of)
     if times is not None:
@@ -313,6 +350,8 @@ def _plain_thousand(text: str, start: int, end: int, factor: int | None, of: str
         if re.search(r"\b(?:mult(?:iplier)?|constant|ratio|factor)(?![a-z])", led, re.I):
             return None  # a meter's own multiplier, already in the usage a bill prints
         number = re.search(rf"(?<![\w.,/\-])({_FIGURE})\s*$", led)
+        if not ahead and not after.strip(" .)") and (_TITLE.search(led) or (number is not None and _YEAR.fullmatch(number.group(1)))):
+            return replace(mark, factor=None)  # "Gas statement 2025 x 1,000"
         if number is not None:  # "12 x 1000 therms"; "5 x 1,000 lb bags" is five bags
             if ahead is None:
                 return replace(mark, factor=None, beside=number.group(1), weak=True)
@@ -329,9 +368,9 @@ def _plain_thousand(text: str, start: int, end: int, factor: int | None, of: str
         return mark if re.match(r"\s*(?:$|[)\].,;])", after) or (ahead and re.match(r"\s*(?:$|[)\].,;])", after[ahead.end():])) else None
     labelled = re.search(rf"(?:{_USED}|steam|total)\b[^\d]{{0,12}}(?<![\w.,/\-])({_FIGURE})\s*$", before, re.I)
     labelled = labelled or re.match(rf"\s*({_FIGURE})\s*$", before)
-    if labelled is not None and factor is None and len(_of_figure(labelled.group(1)).split(".")[0]) < 3:
+    if labelled is not None and factor is None and "." not in labelled.group(1) and len(_of_figure(labelled.group(1)).split(".")[0]) < 3:
         labelled = None  # "Gas used Jan 31 10,000 therms" is a reading of 10,000
-    if labelled is not None and ahead is not None and not _YEAR.fullmatch(labelled.group(1)):
+    if labelled is not None and ahead is not None and (not _THIS_YEAR.fullmatch(labelled.group(1)) or not before[:labelled.start(1)].strip()):
         return replace(mark, factor=None, beside=labelled.group(1))  # "Steam used 410 1,000 lbs"
     rest = after[ahead.end(1):] if ahead else after
     opened = re.search(r"[(\[]\s*$", before) is not None
@@ -351,12 +390,20 @@ def _letter(text: str, token: re.Match[str], kind: str, factor: int | None, of: 
         if number is None or letter == "m":
             return None
         start += len(token.group(kind)) - len(token.group(kind).lstrip())
-        return Mark(factor, start, end, of if ahead else None, beside=number.group(1), weak=ahead is None)
+        if ahead is None:
+            led, follows = before[:number.start()], re.match(r"\s*([a-z][\w&'.\-]*)", after, re.I)
+            if re.match(r"0\d", number.group(1)) or not _LED_BY_AMOUNT.search(led) or (
+                    follows is not None and follows.group(1).lower() not in _JOINING and not _RELEVANT.match(follows.group(1))):
+                return None  # "0044521M", "Plant 12K", "12K Mill Road": a number or a name of its own
+            return Mark(factor, start, end, beside=number.group(1), weak=True)
+        beside = number.group(1)
     if ahead is not None:
         phrase = text[start:end + ahead.end(1)].lower()
         named = fuel_units.canonical_unit(phrase, thermal=thermal)
         if named is not None:  # "MM Btu", and "M lb" of steam: a unit of its own
             return Mark(_of_named(named, of), start, end, of, beside=beside, name=True, natural=of in ("scf", "Btu"))
+        if kind == "suffix":
+            return Mark(factor, start, end, of, beside=beside)
         if letter.lower() in ("k", "m") and len(letter) == 1 and kind == "letter" and _IDENTIFIES.search(before):
             return None  # "Building K gallons"
         if ahead.group(1) in ("l", "L") and not (beside or bracketed or re.search(r"[(\[]\s*$", before) or not before.strip()):
@@ -364,9 +411,17 @@ def _letter(text: str, token: re.Match[str], kind: str, factor: int | None, of: 
         return Mark(factor, start, end, of, beside=beside,
                     heading_only=ahead.group(1) in ("l", "L") and not beside and not before.strip())
     who = _IDENTIFIES.search(before.rstrip(" ([,"))  # "Gas rate (M)", "Meter (K)"; not "Unit (k)"
-    if bracketed and _RELEVANT.search(before) and (who is None or who.group(0).lower().startswith("unit")):
+    if bracketed and _RELEVANT.search(before) and not _a_name(before) and (who is None or who.group(0).lower().startswith("unit")):
         return Mark(factor, start, end, of, beside=beside)
     return None
+
+
+def _a_name(before: str) -> bool:
+    """Whether the words before a bracketed letter are a name that only holds a fuel word ("Electric Shop (MM)")."""
+
+    words = re.findall(r"[A-Za-z][\w&'.\-]*", before)
+    return len(words) > 1 and _USED_ONLY.search(before) is None and not _RELEVANT.search(words[-1]) \
+        and all(w[0].isupper() and w.lower() not in _JOINING for w in words) and not _AMOUNT_RE.search(words[-1])
 
 
 def without(printed: str, marks: Sequence[Mark]) -> str:
@@ -386,8 +441,9 @@ def without(printed: str, marks: Sequence[Mark]) -> str:
     return " ".join(re.sub(r"[\s,;\-]+$", "", text).split())
 
 
-# Units that carry a thousand, a hundred or a million of their own: never multiplied again.
-KEEPS_ITS_OWN = frozenset(("ccf", "Mcf", "MMcf", "MMBtu", "kBtu", "Dth", "klb", "MWh", "GJ"))
+# Units that carry a multiplier of their own. A mark beside one of them counts only when it names it, and not when it may
+# just be saying the unit's own multiplier again ("Mcf (000s)", "MMBtu (millions)").
+KEEPS_ITS_OWN = {"ccf": 100, "Mcf": 1000, "MMcf": 10**6, "MMBtu": 10**6, "kBtu": 1000, "klb": 1000, "MWh": None, "Dth": None, "GJ": None}
 
 
 def settle(own: Iterable[Mark], loose: Iterable[Mark], unit: str | None) -> int | None:
@@ -396,27 +452,70 @@ def settle(own: Iterable[Mark], loose: Iterable[Mark], unit: str | None) -> int 
     ``loose``: every other one that may be meant for it."""
 
     mine = [m for m in own if not m.restates(unit)]
-    others = [m for m in loose if not m.restates(unit)]
+    named = {m.factor for m in own if m.restates(unit) and not m.natural and not m.defines}  # "k lbs" under "All in 000s"
+    others = [m for m in loose if not m.restates(unit) and (mine or m.weak or m.factor not in named)]
     if not mine and not others:
         return 1
-    if others or len(mine) != 1 or unit is None:
-        return None
+    if len(mine) != 1 or unit is None or any(m.factor != mine[0].factor or m.weak for m in others):
+        return None  # a note that only says the same again ("All values in thousands" over "Usage (000 therms)") is no doubt
     mark = mine[0]
-    if mark.factor is None or mark.of not in (None, unit) or (unit in KEEPS_ITS_OWN and not unit == mark.of == "MWh"):
+    if mark.factor is None or mark.of not in (None, unit) or (
+            unit in KEEPS_ITS_OWN and (mark.of != unit or mark.factor == KEEPS_ITS_OWN[unit])):
         return None
     return mark.factor
 
 
-def about_another_subject(text: str) -> bool:
-    """Whether a text is plainly of money or people, and names no unit, fuel or energy word."""
+_EXCEPT = re.compile(r"\b(?:except(?:ing|ion)?(?: (?:for|of))?|exclud(?:es|ing)|excl\.?|other than|apart from|but not|not including)\b", re.I)
+_CLAUSE = re.compile(r"[.;!?](?=\s)|\n|\s[|/]\s")
+_FILLER = re.compile(r"\b(?:in|as|by|to|are|is|were|was|all|the|a|of|shown|stated|reported|expressed|presented|given|rounded|nearest|listed|x)\b", re.I)
 
-    return _OTHER_SUBJECT.search(text) is not None and not _RELEVANT.search(text)
+
+def about_other(text: str, start: int, end: int) -> bool:
+    """Whether the scale printed at ``start`` to ``end`` is plainly of money, people or another count. Judged on the
+    words the scale itself belongs to, those right before it in its own clause or right after it: "Revenue in
+    thousands" is, "Amounts in thousands, except customers" and "For our customers. All numbers in thousands" are not."""
+
+    low = text.translate(_PLAIN)
+    tail = re.match(r"\W*(?:of\s+)?(?:the\s+|u\.?s\.?\s+)?(?P<first>[a-z][\w'\-]*)?(?:\s+(?P<next>[a-z][\w'\-]*))?", low[end:], re.I)
+    if _MONEY_AFTER.match(low[end:]) or re.match(rf"\s*[,(\[]+\s*(?:in\s+)?{_MONEY}", low[end:], re.I):
+        return True
+    if tail is not None and tail.group("first") and tail.group("first").lower() not in _JOINING and not re.match(r"\s*[),;.]", low[end:]) \
+            and not _EXCEPT.match(tail.group("first")):
+        words = [w for w in (tail.group("first"), tail.group("next")) if w]
+        if _OTHER_SUBJECT.search(" ".join(words)) and not _RELEVANT.search(" ".join(words)):
+            return True
+        if _RELEVANT.match(words[0]) and words[0].lower() != "pounds":  # "Turnover in thousands of pounds" is money
+            return False
+    head = _CLAUSE.split(low[:start])[-1]
+    head = _EXCEPT.split(head)[-1]
+    subject = ""
+    for part in reversed(re.split(r",|:| - ", head)):
+        subject = f"{part} {subject}"
+        if re.search(r"[a-z]{2}", _FILLER.sub(" ", part), re.I):
+            break
+    if _OTHER_SUBJECT.search(subject) is None:
+        return False
+    words = re.findall(r"[a-z$\u20ac\u00a3][\w'\-]*", _FILLER.sub(" ", subject), re.I)
+    fuel_only = _RELEVANT.search(subject) is not None and _USED_ONLY.search(subject) is None
+    return _RELEVANT.search(subject) is None or (fuel_only and bool(words) and _OTHER_SUBJECT.search(words[-1]) is not None)
+
+
+def of_figures(text: str, marks: Sequence[Mark]) -> list[Mark]:
+    """The marks that may be meant for an amount of fuel or energy: all but those plainly about something else."""
+
+    return [m for m in marks if not about_other(text, m.start, m.end)]
 
 
 def grid_marks(texts: Iterable[str]) -> list[Mark]:
     """The marks of a heading or unit cell of a workbook, where a plain "1,000" is a multiplier."""
 
     return [m for text in texts for m in marks_in(text) if not m.weak and not m.defines]
+
+
+def beside_units(text: str) -> str:
+    """What a heading says beside its marks, its units and the words of use ("(000 gal)" says nothing more)."""
+
+    return _RELEVANT.sub(" ", without(text, [replace(m, name=False) for m in marks_in(text)]))
 
 
 def without_zeros(text: str) -> str:
@@ -435,18 +534,17 @@ def reaches(text: str) -> bool:
 def note_reaches(text: str, thermal: bool = False) -> list[Mark]:
     """The marks of a line of text that may speak of figures printed elsewhere."""
 
-    marks = [m for m in marks_in(text, thermal) if not m.weak and not m.heading_only and not m.defines]
-    if marks and about_another_subject(text):
-        return []  # plainly of money or people
-    return marks
+    return of_figures(text, [m for m in marks_in(text, thermal) if not m.weak and not m.heading_only and not m.defines])
 
 
 def sheet_marks(name: str, thermal: bool = False) -> list[Mark]:
     """The marks of a sheet's name ("Gas (000s)", "Usage in thousands"), which speak of all its figures."""
 
-    if not QUICK.search(name) or (_OTHER_SUBJECT.search(name) and not _RELEVANT.search(name)):
+    if not QUICK.search(name):
         return []
-    return [m for m in marks_in(f"Usage {name}", thermal) if not m.weak and not m.defines]
+    lead = len("Usage ")
+    return [m for m in marks_in(f"Usage {name}", thermal)
+            if not m.weak and not m.defines and not about_other(name, max(m.start - lead, 0), m.end - lead)]
 
 
 # --- a document's rows ---------------------------------------------------------------------------------------------
@@ -460,6 +558,8 @@ class _Line:
     plain: list[str]
     label: bool = False
     head: int | None = None  # the nearest row of headings above
+    kept: dict[int, list[Mark]] = field(default_factory=dict)  # a cell that is no amount: it keeps its text, and its
+    #                                                            marks count only when a figure is read from that cell
 
 
 @dataclass
@@ -514,7 +614,7 @@ class Scales:
         mine = self._place(line, cell) if cell is not None else None
         if mine is not None:
             figures = [f for f in re.findall(_FIGURE, line.plain[mine])]
-            for mark in line.marks[mine]:
+            for mark in [*line.marks[mine], *line.kept.get(mine, ())]:
                 if mark.beside is not None and figure is not None and _of_figure(mark.beside) != figure:
                     continue  # another figure of the same line
                 clear = mark.beside is not None or len(figures) <= 1
@@ -532,8 +632,8 @@ class Scales:
             named = any(m.of == unit for m in strong)
             if bare or (named and mine is not None and n < mine):
                 take(strong, own)  # its unit cell, or the words at the start of its line
-            elif not _OTHER_SUBJECT.search(line.plain[n]) or named:
-                take(strong, loose)
+            else:
+                take(strong if named else of_figures(line.cells[n].text, strong), loose)
         self._from_headings(line, cell, mine, heading, take, own, loose)
         for sheet, mark in self.notes:
             if sheet is not None and sheet != line.row.sheet:
@@ -545,6 +645,39 @@ class Scales:
             if self.own_figures.get(figure, set()) - {at}:
                 loose.append(Mark(None, 0, 0))  # the same figure is said in thousands on another line
         return own, loose
+
+    def factor_by_note(self, at: int, own: Sequence[Mark], loose: Sequence[Mark], unit: str) -> int | None:
+        """What a figure would be multiplied by if the note above its table is meant for it: its own mark says the same,
+        or it has none."""
+
+        mine = [m for m in own if not m.restates(unit)]
+        others = {m.factor for m in loose if not m.restates(unit)}
+        if mine:
+            factor = settle(mine, (), unit)
+            return factor if factor is not None and others <= {factor} else None
+        note = self.note_above(at, unit)
+        return None if note is None or note.restates(unit) else note.factor
+
+    def note_above(self, at: int, figure_unit: str | None) -> Mark | None:
+        """The one mark of the nearest note above the table of line ``at``, with no other table between them."""
+
+        line = self.lines[at]
+        alone = len(line.cells) == 1 and _speaks_for_itself(line.plain[0])
+        top = min(self.stack(line.head)) if line.head is not None and not alone else at
+        for n in range(top - 1, max(top - 13, -1), -1):
+            above = self.lines[n]
+            says = any(marks and _REACHES.search(c.text) for c, marks in zip(above.cells, above.marks, strict=True))
+            if above.row.sheet != line.row.sheet or above.row.page != line.row.page or (above.label and not says) or any(
+                    _PURE.fullmatch(t) for t in above.plain if len(above.plain) > 1):
+                return None
+            found = [m for c, marks in zip(above.cells, above.marks, strict=True)
+                     for m in of_figures(c.text, [m for m in marks if not m.weak and not m.defines and not m.heading_only])]
+            if found:
+                text = " ".join(c.text for c in above.cells)
+                fits = len(found) == 1 and found[0].of in (None, figure_unit) and _USED_RE.search(text) is not None \
+                    and re.search(r"\breadings?\b|\brates?\b|\bper\b", text, re.I) is None
+                return found[0] if fits else None
+        return None
 
     def printed(self, at: int) -> tuple[str, ...]:
         """The words of line ``at`` as printed, when it holds a mark."""
@@ -576,15 +709,16 @@ class Scales:
         low = self.lines[stack[0]]
         named = [n for n, text in enumerate(low.plain) if heading and _key(text) == _key(heading)]
         column = named[0] if len(named) == 1 else self._column(line, cell, low.cells) if cell is not None and mine is not None else None
+        labelled = len(line.cells) == 1 and mine is not None and len(low.cells) > 1 and _speaks_for_itself(line.plain[mine])
         for depth, n in enumerate(stack):
             one = self.lines[n]
             places = {c: p for p, cell_ in enumerate(one.cells) for c in [p if depth == 0 else self._under(one, cell_, low)]
                       if c is not None}
             for c, p in places.items():
-                marks = [m for m in one.marks[p] if not m.weak]
+                marks = of_figures(one.cells[p].text, [m for m in one.marks[p] if not m.weak])
                 if not marks:
                     continue
-                if column is None:
+                if column is None or labelled:
                     take(marks, loose)
                 elif c == column or (depth == 0 and _key(one.plain[p]) in _UNIT_HEADS):
                     take(marks, own)
@@ -592,11 +726,11 @@ class Scales:
                     take(marks, loose)  # "x 1,000" in a heading cell of its own beside this one's
                 elif depth and c < column and not any(c < other <= column for other in places):
                     take(marks, loose)  # a heading that may run over several columns
-                elif _REACHES.search(one.plain[p]) and not _OTHER_SUBJECT.search(one.plain[p]):
+                elif _REACHES.search(one.plain[p]):
                     take(marks, loose)
             for p in range(len(one.cells)):
                 if depth and p not in places.values():
-                    take([m for m in one.marks[p] if not m.weak], loose)
+                    take(of_figures(one.cells[p].text, [m for m in one.marks[p] if not m.weak]), loose)
         if column is None:
             return
         if (line.head, column) in self.figure_columns and mine is not None and not line.marks[mine] and not re.search(_UNIT, line.plain[mine], re.I):
@@ -616,6 +750,12 @@ class Scales:
 @dataclass
 class _Cells:
     cells: list[Any]
+
+
+def _speaks_for_itself(text: str) -> bool:
+    """Whether a line says what its figure is ("Steam consumption (lb): 2,310"): no column above it is its heading."""
+
+    return _PURE.fullmatch(text) is None and _WITH_UNIT.fullmatch(text) is None and re.search(rf"[a-z]{{3}}.*{_FIGURE}", text, re.I) is not None
 
 
 def _key(text: str) -> str:
@@ -670,7 +810,7 @@ def reading_rows(rows: list[Any], assign: Callable[[Any, Sequence[Any]], dict[in
     for at, line in enumerate(scales.lines):
         if any(line.marks):
             _place_marks(scales, at, line, at in stacked, with_figures)
-    return _stripped(rows, scales)
+    return _stripped(rows, scales, stacked)
 
 
 def _find_headings(scales: Scales) -> None:
@@ -684,6 +824,8 @@ def _find_headings(scales: Scales) -> None:
         if head is not None and lines[head].row.sheet != line.row.sheet:
             head = None
         line.label = _is_label(plain)
+        for n in [n for n, marks in enumerate(line.marks) if marks and _is_no_amount(scales, at, n, head)]:
+            line.kept[n], line.marks[n], plain[n] = line.marks[n], [], line.cells[n].text
         sizes = [n for n, marks in enumerate(line.marks) if any(m.heading_only for m in marks)]
         for n in sizes:
             whole = not re.search(r"[(\[]", line.cells[n].text)
@@ -715,6 +857,40 @@ def _find_headings(scales: Scales) -> None:
             head = at
         else:
             line.head = head
+
+
+def _is_no_amount(scales: Scales, at: int, n: int, head: int | None) -> bool:
+    """Whether a cell holds a number, a name or a place ("44521K", "Plant 12K", "Boiler 10^6 Btu"), by the heading over
+    it or the label beside or above it. Under a heading that says neither, only a figure with a letter is left as it is."""
+
+    line = scales.lines[at]
+    text = line.cells[n].text
+    alone = not re.sub(r"[\W\d]+", "", _RELEVANT.sub(" ", without(text, line.marks[n]))) and not re.search(_FIGURE, without(text, line.marks[n]))
+    if alone:
+        return False  # "(000 therms)"
+    says_use = _USED_ONLY.search(text.split("(")[0].split(":")[0]) is not None and not line.marks[n][0].weak and not _named_by(text)
+    if head is not None and not line.label and len(line.cells) > 1:
+        column = scales._column(line, line.cells[n], scales.lines[head].cells)
+        if column is not None:
+            over = scales.lines[head].plain[column]
+            if _named_by(over):
+                return True  # "Boiler 10^6 Btu" under "Site"
+            return not says_use and all(m.weak for m in line.marks[n]) and bool(over.strip()) and not _RELEVANT.search(over) and not _AMOUNT_RE.search(over)
+    if says_use:
+        return False  # "Usage ('000)"
+    before = line.cells[n - 1].text if n else ""
+    if n and _named_by(before) and (len(line.cells) == 2 or before.rstrip().endswith(":")) and not re.search(r"\d", before):
+        return True
+    if len(line.cells) == 1 and at:
+        up = scales.lines[at - 1]
+        return len(up.cells) == 1 and up.row.sheet == line.row.sheet and _LONE_LABEL.fullmatch(up.cells[0].text) is not None
+    return False
+
+
+def _named_by(label: str) -> bool:
+    """Whether a heading or label is of a number, a name or a place, and of no amount ("Meter reading", "Site usage")."""
+
+    return _IDENTIFIER_RE.search(label) is not None and _USED_ONLY.search(label) is None
 
 
 def _under_a_unit_heading(scales: Scales, line: _Line, n: int, head: int | None) -> bool:
@@ -761,20 +937,20 @@ def _place_marks(scales: Scales, at: int, line: _Line, stacked: bool, with_figur
             for k in figures:
                 scales.own_figures.setdefault(_of_figure(line.plain[k].strip("()$ ")), set()).add(at)
             continue  # the label or the unit of the figures on its own row
-        if _OTHER_SUBJECT.search(text) and not _RELEVANT.search(text):
-            continue  # plainly of money or people
+        loose = of_figures(text, loose)  # not those plainly of money or people
         sheet = line.row.sheet if line.row.sheet in with_figures else None
         scales.notes += [(sheet, m) for m in loose]
 
 
-def _stripped(rows: list[Any], scales: Scales) -> list[Any]:
+def _stripped(rows: list[Any], scales: Scales, stacked: set[int]) -> list[Any]:
     out: list[Any] = []
     for at, (row, line) in enumerate(zip(rows, scales.lines, strict=True)):
         row.scales = (scales, at)
         if any(line.marks):
             kept = []
             for cell, plain, marks in zip(row.cells, line.plain, line.marks, strict=True):
-                if marks and not (len(line.cells) == 1 and _REACHES.search(cell.text)):  # a note stays as it is
+                if marks and not (len(line.cells) == 1 and (_REACHES.search(cell.text) or (  # a note stays as it is
+                        at not in stacked and not re.search(r"\d", cell.text) and all(m.of is None for m in marks)))):
                     cell.text = plain
                 if plain or not marks:
                     kept.append(cell)
