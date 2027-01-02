@@ -20,6 +20,7 @@ from backend.app.services import accepted_values, ai_facility, ai_value_check
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
+from backend.app.services import printed_values
 from backend.app.services import line_plan
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
@@ -1193,6 +1194,8 @@ class EvidenceTreeService:
                 else:
                     value, unit = found, snapshot.get("unit") or item.unit
                 login = entry.get("reviewer_id")
+                if item.printed is not None and (said := printed_values.shown_as([item.printed], value, unit)) is not None:
+                    value, unit = said.number, said.printed_unit or None  # as the record shows it (PRO-161)
                 out.append({
                     **({"superseded_by_reread": True} if entry.get("superseded_by_reread") else {}),
                     "action": action, "actor_name": name_of(str(login)) if login else None,

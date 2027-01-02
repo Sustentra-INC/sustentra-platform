@@ -301,3 +301,32 @@ def test_a_rejected_body_keeps_the_standard_validation_array_without_entry() -> 
     response = call("PATCH", f"{BASE}/{eng['id']}", "a_member", {"name": 5})
     assert response.status_code == 422
     assert isinstance(response.json()["detail"], list) and "entry" not in response.json()
+
+
+def _member(user_id: uuid.UUID, email: str) -> dict:
+    return {"name": email, "login": email, "email": email, "userId": str(user_id)}
+
+
+def test_the_api_cannot_rename_a_picked_person_by_another_route() -> None:
+    """Open flag 214: dropping userId (and the id and login), a second row with their email, another person's userId."""
+
+    asyncio.run(_admin("UPDATE users SET first_name = 'Dana', last_name = 'Reyes' WHERE id = $1", A_MEMBER))
+    asyncio.run(_admin("UPDATE users SET first_name = 'Ana', last_name = 'Admin' WHERE id = $1", A_ADMIN))
+    eng = create()
+    picked = {**_member(A_MEMBER, "member@acme.test"), "name": "Dana Reyes"}
+    saved = _patch(eng["id"], {"engagementTeam": [picked]}).json()["settings"]["engagementTeam"][0]
+    typed = {"name": "Sam Poe", "email": "Member@acme.test"}
+    for team in ([typed],  # no userId, no id, no login
+                 [typed, saved], [saved, typed], [saved, {**typed, "name": "Dana Reyes"}],
+                 [{**saved, "name": "Ana Admin", "userId": str(A_ADMIN)}]):  # another account on this sign-in
+        response = _patch(eng["id"], {"engagementTeam": team})
+        assert response.status_code == 422, (team, response.text)
+        assert response.json()["detail"] == "team_name_invalid"
+    # the userId dropped with the name kept stays tied, so a second save cannot rename it either
+    dropped = _patch(eng["id"], {"engagementTeam": [{k: v for k, v in saved.items() if k != "userId"}]})
+    assert dropped.status_code == 200, dropped.text
+    assert dropped.json()["settings"]["engagementTeam"][0]["userId"] == str(A_MEMBER)
+    # removing the row and picking someone else is how the person is changed
+    other = {**_member(A_ADMIN, "admin@acme.test"), "name": "Ana Admin"}
+    changed = _patch(eng["id"], {"engagementTeam": [other]})
+    assert changed.status_code == 200, changed.text

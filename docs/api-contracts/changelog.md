@@ -1,8 +1,15 @@
 # Changelog
 
+## 2027-01-01: Older accepts, late fuels and signed figures
+
+No migration, no new route. **Recalculated figures can move on deploy** for records accepted in the older form with a typed facility or address, and for lines saved before another fuel joined them.
+
+- The calculation rules version is raised (`2027-01-01-older-accepts`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+- From now on a signed calculation line also reads as changed when its figure moves, or when the figure cannot be checked. See `comments-and-signoff.md`.
+
 ## Fuel readers: what a later reading may no longer change (31 Dec 2026)
 
-No migration, no new route, field or screen text. Calculation rules version `2026-12-31-uk-gallon`.
+No migration, no new route, field or screen text. Calculation rules version `2027-01-01-older-accepts-uk-gallon` (sign-offs read "changed since signing" once).
 
 - A UK (imperial) gallon is never counted as a US gallon. A figure already accepted with such a unit counts nothing: it is listed under `needs_input` (unit not usable) and under `awaiting_review` (`activity_unit`).
 - A fuel table of the file that was not read no longer goes unsaid: what was read is kept, every quantity is flagged `period_rows_not_read`, and a note names the rows.
@@ -37,6 +44,7 @@ No migration and no new route. One new flag code, `found_on_second_read`, and on
 - An accepted total also stays when a later read finds by its second reading some of the values the total was built from, all unchanged. With more than 8 such rows, only all of them, or all with a figure, are tried.
 - The second reading is not made when the first held the file or read no figure, for the check that splits a mixed table, or for a file of more than 5,000 rows (the read says so as a "Read in part" ending, `ai_read_in_part`, so the document is partly read).
 - A quarter row with months of its quarter listed is also flagged `possible_double_count`, whichever reading found it.
+
 
 ## 2026-12-29: No GWP time horizon is assumed
 
