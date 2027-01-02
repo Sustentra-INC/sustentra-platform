@@ -486,8 +486,9 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
     ]);
 
-    // A from-request document whose values still wait (the row's own fields: fromRequest, valuesToAccept).
-    const arrival = waitingFromRequest(doc) ? doc : null;
+    // A from-request document not opened yet, or with values waiting (the row's own fields: fromRequest, valuesToAccept).
+    const arrival = waitingFromRequest(doc, props.openedArrivals) ? doc : null;
+    const toAccept = arrival?.valuesToAccept ?? 0;
     const panel = props.docDetails?.panel(doc.document_id, id);
     // PRO-62: a summary document is accepted and signed off on its row (an older server sends no Accept).
     const signable = section === BLOCK_SUMMARY && doc.accepted_by_preparer !== undefined;
@@ -554,7 +555,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           ) : null}
           {doc.flags.includes("unknown_line") ? <span>Its line was deleted</span> : null}
           {signable && period ? <span>{period}</span> : null}
-          {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false, placed: Boolean(doc.facility_id) })}
+          {props.docDetails?.meta(doc.document_id, id, { arrived: toAccept > 0, excluded: false, placed: Boolean(doc.facility_id) })}
         </span>
         </span>
         {signable ? (
@@ -562,8 +563,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         ) : (
           <span className="s1-et-doc__date">{period}</span>
         )}
-        {arrival ? (
-          <ArrivalAction waiting={arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(doc.document_id)} />
+        {toAccept > 0 ? (
+          <ArrivalAction waiting={toAccept} onReview={() => props.onOpenExtraction(doc.document_id)} />
         ) : (
           <span className="s1-et-doc__vals">{docValues(doc, section)}</span>
         )}

@@ -419,8 +419,8 @@ async def get_arrivals(
     user: CurrentUser = Depends(s1_reader),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
-    """Documents saved or replaced from requests that still have values to accept, newest first, without what this user
-    dismissed (``dismissed_at``) or has opened. ``opened_document_ids`` are the documents that lose their red dot for
+    """Documents saved or replaced from requests that this user has not opened, newest first, without what they
+    dismissed (``dismissed_at``). ``values_to_accept`` is 0 where there is nothing to accept. ``opened_document_ids`` are the documents that lose their red dot for
     this user; dismissing the banner does not."""
 
     from backend.app.api.engagements import _visible

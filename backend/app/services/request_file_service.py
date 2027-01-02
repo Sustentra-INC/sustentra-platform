@@ -533,7 +533,7 @@ def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapp
         # Just saved and not read yet: it is an arrival already (its values are not known), so the banner appears now.
         still_reading = not doc.records and str(doc.document.get("processing_status") or "").lower() in READING_STATES
         waiting = None if still_reading else (0 if cl.in_summary_block(doc.slots) else cl.tally(doc.records)["to_review"])
-        if waiting == 0 or (since and at <= since) or (dismissed_at and at <= dismissed_at):
+        if (since and at <= since) or (dismissed_at and at <= dismissed_at):
             continue
         old_id = origin.get("replaced_document_id")
         found.append((at, {

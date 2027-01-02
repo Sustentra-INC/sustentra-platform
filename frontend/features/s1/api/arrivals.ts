@@ -2,7 +2,7 @@ import { api } from "../../../lib/api";
 
 /**
  * The "arrived from requests" banner on Supporting documents (requests.md: arrivals, arrivals-dismiss). The server
- * lists documents saved or replaced from requests that still have values to accept, after this user's dismissal.
+ * lists documents saved or replaced from requests that this user has not opened, after their dismissal.
  */
 
 export interface Arrival {

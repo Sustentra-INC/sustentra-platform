@@ -501,7 +501,7 @@ Full path: `POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{
 
 ### GET /api/v1/engagements/{engagement_id}/evidence/arrivals  `[live on staging]`
 
-Documents saved or replaced from requests that still have values to accept: the "arrived from requests" banner on Supporting documents.
+Documents saved or replaced from requests that the signed-in user has not opened yet: the "arrived from requests" banner on Supporting documents. Every such document is listed, also one with nothing to accept (a summary document, a file that could not be read or has no values, values already accepted). Withdrawn, duplicate and superseded documents are not.
 
 - Who: readers. Query: `since` (ISO 8601, max 64, optional): only arrivals after this time. A document the signed-in user has opened is left out, and listed in `opened_document_ids` (it loses its red dot).
 - Response `200`:
@@ -513,7 +513,7 @@ Documents saved or replaced from requests that still have values to accept: the 
   "count": 1, "dismissed_at": null }
 ```
 
-  Newest first, after `since` and after this user's dismissal. A document still being read has `reading: true` and `values_to_accept: null`.
+  Newest first, after `since` and after this user's dismissal. A document still being read has `reading: true` and `values_to_accept: null`; one with nothing to accept has `values_to_accept: 0`. The screen marks a document's row while it is not in `opened_document_ids` or while its values wait, and says "values are waiting" only when that is true of every listed document.
 - **`replaced_document` (documented, DA-7).** `null` when `action` is `"saved"`. When `action` is `"replaced"`: `{ "document_id": "<the old document's id>", "file_name": "<its file name, as uploaded>" }`: exactly these two keys. Show "Replaces <file_name>". `document_id` is always present for a replace. `file_name` is `null` only when the old document is no longer stored or no longer visible to the caller: show "Replaces a document" then. The old document is on record in the Evidence tree as superseded (`supersededDocuments`, `set_aside[]` with `reason: "superseded"`), so the name need not be taken from there. Same value as `fromRequest.replacedDocumentId` on the new document's tree row, which carries the id only.
 - Errors: `422 invalid_since`, `404`. No side effects.
 

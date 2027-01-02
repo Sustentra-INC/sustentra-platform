@@ -15,6 +15,7 @@ import { demoArrivals, arrivalRoutes } from "../demo-backend/arrivals";
 import { buildTree } from "../demo-backend/evidenceTree";
 import { setDemoAddedDocuments, setDemoArrivalsDismissedAt, setDemoFromRequests } from "../demo-backend/state";
 import { EvidenceTree } from "../components/EvidenceTree";
+import { ArrivalBanner } from "../components/RequestArrivals";
 import { requestRowsOf, type EvidenceTree as TreeData } from "../api/evidenceTree";
 import type { ArrivalsResponse } from "../api/arrivals";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
@@ -84,7 +85,7 @@ describe("the demo tree's fields for documents from requests (requests.md, evide
 });
 
 describe("the demo's arrivals and dismiss routes (requests.md)", () => {
-  it("lists a document from a request while values wait, newest first", () => {
+  it("lists a document from a request, newest first", () => {
     replaced();
     const answer = demoArrivals(null);
     expect(answer).toMatchObject({ count: 1, dismissed_at: null });
@@ -93,7 +94,7 @@ describe("the demo's arrivals and dismiss routes (requests.md)", () => {
     expect(demoArrivals("2025-09-18T00:00:00.000Z").count).toBe(0);
   });
 
-  it("hides the banner after Dismiss, not the dots; and lists nothing once the values are accepted", () => {
+  it("hides the banner after Dismiss, not the dots; and keeps listing accepted values nobody has opened", () => {
     replaced();
     const dismiss = arrivalRoutes.find((r) => r.method === "POST" && r.path.test("/engagements/ENG/evidence/arrivals/dismiss"))!;
     const { dismissed_at } = dismiss.handle({ params: { id: "ENG" }, query: new URLSearchParams(), body: null, headers: new Headers() }) as { dismissed_at: string };
@@ -101,7 +102,7 @@ describe("the demo's arrivals and dismiss routes (requests.md)", () => {
     expect(electricLine(buildTree(null)).pendingFromRequests).toBe(3);
     setDemoArrivalsDismissedAt(null);
     replaced("accepted");
-    expect(demoArrivals(null).count).toBe(0);
+    expect(demoArrivals(null).arrivals.map((a) => [a.document_id, a.values_to_accept])).toEqual([[NEW_ID, 0]]);
   });
 
   it("refuses a since it can't read (422 invalid_since)", () => {
@@ -216,12 +217,25 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
     expect(within(row).getByText("3 values to accept")).toBeInTheDocument();
   });
 
-  it("returns the row to normal once the server says nothing waits", async () => {
+  const openFolders = (tree: TreeData) => ["b:supporting", "scope:s2", "cat:s2:purchased_energy", "l2:purchased_energy:electricity", `line:${electricLine(tree).line.key}`];
+
+  it("marks a document nobody has opened even with nothing to accept, with no values to accept or Review values", async () => {
     mocks.tree = replaced("accepted");
-    renderTree(null);
-    expect(await screen.findByText("Supporting evidence")).toBeInTheDocument();
-    expect(screen.queryAllByRole("img", { name: /values waiting/ })).toHaveLength(0);
-    expect(screen.queryByText("New from request")).toBeNull();
+    renderTree(openFolders(mocks.tree as TreeData));
+    const row = (await screen.findByText(SEED_FILE)).closest(".s1-et-doc") as HTMLElement;
+    expect(row).toHaveClass("s1-et-doc--new");
+    expect(within(row).getByText("New from request")).toBeInTheDocument();
+    expect(within(row).queryByText(/to accept/)).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Review values" })).toBeNull();
+    expect(row.querySelector(".s1-et-doc__vals")).not.toBeNull();
+  });
+
+  it("returns the row to normal once it has been opened and nothing waits", async () => {
+    mocks.tree = replaced("accepted");
+    renderTree(openFolders(mocks.tree as TreeData), vi.fn(), [NEW_ID]);
+    const row = (await screen.findByText(SEED_FILE)).closest(".s1-et-doc") as HTMLElement;
+    expect(row).not.toHaveClass("s1-et-doc--new");
+    expect(within(row).queryByText("New from request")).toBeNull();
   });
 });
 
@@ -294,6 +308,45 @@ describe("the banner and the By document type rows", () => {
     const banner = screen.getByRole("region", { name: "Documents from requests" });
     expect(banner).toHaveTextContent(`${SEED_FILE} is being read`);
     expect(within(banner).queryByRole("button", { name: "Review" })).toBeNull();
+  });
+
+  it("says values are waiting only when that is true of every document listed", () => {
+    const one = arrivals().arrivals[0];
+    const other = { ...one, document_id: "DOC-PHOTO", file_name: "meter_photo.png", action: "saved" as const };
+    const banner = (list: ArrivalsResponse["arrivals"]) => {
+      const { unmount } = render(
+        <ArrivalBanner arrivals={list} count={list.length} replacedFile={() => null} onReview={vi.fn()} onDismiss={vi.fn()} />
+      );
+      const title = screen.getByRole("region", { name: "Documents from requests" }).querySelector(".s1-arrivals__title")!.textContent;
+      unmount();
+      return title;
+    };
+    expect(banner([{ ...one, values_to_accept: 0 }])).toBe("1 document arrived from requests.");
+    expect(banner([one, { ...other, values_to_accept: 0 }])).toBe("2 documents arrived from requests.");
+    expect(banner([one, other])).toBe("2 documents arrived from requests. Their values are waiting for you to accept.");
+    expect(banner([{ ...one, reading: true, values_to_accept: null }])).toBe("1 document arrived from requests. Its values are waiting for you to accept.");
+  });
+
+  it("keeps the usual status on a By document type row with nothing to accept", () => {
+    render(
+      <EvidenceWorkspace
+        engagement={engagementConfig}
+        evidence={evidence()}
+        asks={[]}
+        onSaveAsk={vi.fn()}
+        onEvidenceChange={vi.fn()}
+        onOpenExtraction={vi.fn()}
+        arrivals={{ ...arrivals({ values_to_accept: 0 }), opened_document_ids: [] }}
+        requestRows={requestRowsOf(replaced("accepted"))}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Expand Electricity bill" }));
+    const row = screen.getAllByText(SEED_FILE).map((el) => el.closest("tr")).find(Boolean)!;
+    expect(row).toHaveClass("s1-ws-row--new");
+    expect(within(row).getByText("New from request")).toBeInTheDocument();
+    expect(within(row).queryByText(/to accept/)).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Review values" })).toBeNull();
+    expect(row.querySelector(".s1-state:not(.s1-state--blocking)")).not.toBeNull();
   });
 
   it("shows no banner when the server lists no arrivals (dismissed, or nothing waits)", () => {

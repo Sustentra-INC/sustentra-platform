@@ -133,8 +133,9 @@ def raise_request(engagement: str, ask_id: str = "ASK-1", category: str | None =
     assert call("POST", f"{BASE}/{engagement}/requests/send", token, {"askIds": [ask_id]}).status_code == 200
 
 
-def reply_file(engagement: str, ask_id: str = "ASK-1", name: str = "modesto_gas_aug_2025.pdf") -> tuple[dict, str]:
-    made = post_reply(engagement, ask_id, files=[pdf_file(name)])
+def reply_file(engagement: str, ask_id: str = "ASK-1", name: str = "modesto_gas_aug_2025.pdf",
+               data: bytes = PDF) -> tuple[dict, str]:
+    made = post_reply(engagement, ask_id, files=[pdf_file(name, data)])
     assert made.status_code == 201, made.text
     reply = made.json()
     return reply, reply["files"][0]["id"]
@@ -667,11 +668,64 @@ def test_arrivals_dots_dismissal_per_user_and_clearing_after_accept(world: FakeS
     assert call("POST", url_opened, "a_member").status_code == 200
     assert call("POST", url_opened, "a_member").status_code == 200  # a repeat
     assert tree(engagement, tail="evidence/arrivals")["opened_document_ids"] == [new_id]
-    # accepted values clear the dot and the arrival
+    # accepted values clear the dot; the opened document stays out of the banner
     give_values(world, new_id, engagement, "accepted")
     cleared = tree(engagement)
     assert kent_line(cleared)["pendingFromRequests"] == 0 and cleared["facilities"][0]["pendingFromRequests"] == 0
     assert tree(engagement, tail="evidence/arrivals")["arrivals"] == []
+
+
+def test_arrivals_list_every_document_until_this_user_opens_it_with_or_without_values(world: FakeStore) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    saved: dict[str, str] = {}
+    for name, body in (("photo", {"folder_key": GAS_KENT}), ("summary", {"folder_key": "block:summary"}),
+                       ("values", {"folder_key": GAS_KENT}), ("accepted", {"folder_key": GAS_KENT}),
+                       ("gone", {"folder_key": GAS_KENT})):
+        reply, file_id = reply_file(engagement, name=f"{name}.pdf", data=PDF + name.encode())  # not exact copies
+        made = save(engagement, reply, file_id, body)
+        assert made.status_code == 201, made.text
+        saved[name] = made.json()["document_id"]
+    reply, file_id = reply_file(engagement, name="newer.pdf", data=PDF + b"newer")
+    saved["newer"] = replace(engagement, reply, file_id, "D0").json()["document_id"]
+
+    def unread(document_id: str) -> None:  # the read stopped: no values at all
+        world.documents[:] = [d for d in world.documents if d["document_id"] != document_id]
+        world.add_document(document_id, "CT-S1-FUELQTY", [], engagement_id=engagement, org_id=str(ORG_A), decision=None)
+        world.documents[-1]["processing_status"] = "failed"
+
+    unread(saved["photo"])
+    give_values(world, saved["summary"], engagement, None)  # reference only, by where it sits
+    for name in ("values", "gone", "newer"):
+        give_values(world, saved[name], engagement, None)
+    give_values(world, saved["accepted"], engagement, "accepted")
+
+    def listed(token: str = "a_member") -> dict[str, Any]:
+        found = tree(engagement, token, tail="evidence/arrivals")
+        assert found["count"] == len(found["arrivals"])
+        return {a["document_id"]: a["values_to_accept"] for a in found["arrivals"]}
+
+    waiting = len(_gas(plant="Kent Cannery"))
+    everything = {saved["photo"]: 0, saved["summary"]: 0, saved["values"]: waiting, saved["accepted"]: 0,
+                  saved["gone"]: waiting, saved["newer"]: waiting}
+    assert listed() == everything
+    withdrawn = call("PUT", f"{BASE}/{engagement}/workpaper-items/document/{saved['gone']}", "a_member",
+                     {"payload": {"documentId": saved["gone"], "disposition": "withdrawn"}})
+    assert withdrawn.status_code == 200, withdrawn.text
+    del everything[saved["gone"]]
+    assert listed() == everything
+
+    def open_it(document_id: str) -> None:
+        answer = call("POST", f"{BASE}/{engagement}/evidence/arrivals/{document_id}/opened", "a_member")
+        assert answer.status_code == 200, answer.text
+
+    open_it(saved["photo"])  # a document that could not be read can be opened, and then leaves
+    open_it(saved["summary"])
+    del everything[saved["photo"]], everything[saved["summary"]]
+    assert listed() == everything
+    assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", "a_member").status_code == 200
+    assert listed() == {}
+    assert set(tree(engagement, tail="evidence/arrivals")["opened_document_ids"]) == {saved["photo"], saved["summary"]}
 
 
 def test_a_replace_arrival_names_the_document_it_replaced(world: FakeStore) -> None:

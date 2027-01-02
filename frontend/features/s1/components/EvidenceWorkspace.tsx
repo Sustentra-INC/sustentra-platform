@@ -240,7 +240,7 @@ export function EvidenceWorkspace({
   }, [requestRows]);
   const waitingRow = (documentId: string) => {
     const row = requestRows?.rows.get(documentId);
-    return waitingFromRequest(row) ? row : null;
+    return waitingFromRequest(row, arrivals?.opened_document_ids) ? row : null;
   };
   const [dismissing, setDismissing] = useState(false);
   const replacedFile = (documentId: string) => requestRows?.superseded.find((r) => r.supersededBy?.document_id === documentId)?.file_name ?? null;
@@ -1082,7 +1082,7 @@ function WorkspaceRow(props: {
 
       {/* Status: processing state, plus amber "Outside period" pill when extracted but dated outside year */}
       <td>
-        {props.arrival ? (
+        {props.arrival && (props.arrival.valuesToAccept ?? 0) > 0 ? (
           <ArrivalAction waiting={props.arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(item.documentId)} />
         ) : (
           <>

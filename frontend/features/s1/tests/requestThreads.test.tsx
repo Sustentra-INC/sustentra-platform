@@ -186,7 +186,7 @@ describe("Requests: the open request", () => {
     const t = thread("scan_0417.pdf");
     expect(within(t).queryByRole("checkbox", { name: "Internal note" })).toBeNull();
     expect(within(t).queryByRole("button", { name: "Add note" })).toBeNull();
-    expect(within(t).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to Dana");
+    expect(within(t).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to the client"); // sent with nobody recorded
     expect(t).not.toHaveTextContent("Internal note");
     openThread("kent_gas_sep_2025.pdf");
     const kent = thread("kent_gas_sep_2025.pdf");

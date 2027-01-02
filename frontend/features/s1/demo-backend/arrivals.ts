@@ -1,6 +1,6 @@
 /**
  * The "arrived from requests" banner in the demo, answered as staging answers it (requests.md: arrivals,
- * arrivals-dismiss): documents saved or replaced from requests that still have values to accept, newest first, after
+ * arrivals-dismiss): documents saved or replaced from requests that this user has not opened, newest first, after
  * `since` and after this user's dismissal. A dismissal hides the banner only, not the red dots.
  */
 import type { Arrival, ArrivalsResponse } from "../api/arrivals";
@@ -36,7 +36,6 @@ export function demoArrivals(since: string | null): ArrivalsResponse {
     if (!row || demoArrivalsOpened().includes(documentId)) continue;
     const reading = READING.has(row.processing_status);
     const waiting = reading ? null : (row.valuesToAccept ?? 0);
-    if (!reading && !waiting) continue;
     if (since && from.at <= since) continue;
     if (dismissed && from.at <= dismissed) continue;
     arrivals.push({

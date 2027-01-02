@@ -250,7 +250,7 @@ describe("sending what is not yet sent", () => {
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
     fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
-    expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-3"]), expect.anything());
+    expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-3"]), expect.anything(), undefined, { sentTo: [] });
 
     view.unmount();
     renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
@@ -320,8 +320,8 @@ describe("sending what is not yet sent", () => {
     expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
     fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
     expect(view.onSend).toHaveBeenCalledTimes(1);
-    expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-5"]), expect.anything());
-    expect(view.onSend).not.toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-3"]), expect.anything());
+    expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-5"]), expect.anything(), undefined, { sentTo: [] });
+    expect(view.onSend).not.toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-3"]), expect.anything(), undefined, expect.anything());
 
     fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select third_unsent.pdf" }));

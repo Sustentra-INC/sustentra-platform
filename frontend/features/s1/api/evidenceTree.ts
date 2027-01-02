@@ -482,9 +482,14 @@ export function requestRowsOf(tree: EvidenceTree): RequestRows {
   return { rows: new Map(rows.map((d) => [d.document_id, d])), superseded };
 }
 
-/** A from-request document whose values still wait: its row stands out, with "N values to accept" and Review values. */
-export const waitingFromRequest = (row: TreeDocRow | undefined | null): row is TreeDocRow & { fromRequest: TreeFromRequest } =>
-  Boolean(row?.fromRequest) && (row?.valuesToAccept ?? 0) > 0;
+/** A from-request document whose row stands out: this user has not opened it yet, or its values still wait (then with
+ *  "N values to accept" and Review values). `opened` is the arrivals answer's list; while it is unknown, only waiting
+ *  values mark a row. */
+export const waitingFromRequest = (
+  row: TreeDocRow | undefined | null,
+  opened?: readonly string[]
+): row is TreeDocRow & { fromRequest: TreeFromRequest } =>
+  Boolean(row?.fromRequest) && ((row?.valuesToAccept ?? 0) > 0 || (opened !== undefined && !opened.includes(row!.document_id)));
 
 /** A General folder placement ("<category>:general"). The demo's older "general:<scope>:<category>" is read too. */
 export const isGeneralKey = (key: string) => key.startsWith("general:") || key.endsWith(":general");
