@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027-01-01: Activity log page (PRO-199)
+
+No migration. Two new routes, `GET .../activity-log` and `GET .../activity-log/export.csv` (`activity-log.md`). The `/activity` routes are unchanged, and no stored event is changed or deleted. The page is behind `SHOW_NEW_ACTIVITY_LOG`, off.
+
 ## 2027-01-01: Older accepts, late fuels and signed figures
 
 No migration, no new route. **Recalculated figures can move on deploy** for records accepted in the older form with a typed facility or address, and for lines saved before another fuel joined them.
