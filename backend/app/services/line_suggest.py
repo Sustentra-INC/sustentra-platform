@@ -610,6 +610,7 @@ _ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
         **dict.fromkeys(("no. 6 fuel oil", "#6 fuel oil"), ("Residual Fuel Oil No. 6",)),
         **dict.fromkeys(("propane", "lpg"), _PROPANES),
         "coal": _COALS,
+        **dict.fromkeys(("petroleum coke", "pet coke", "petcoke"), ("Petroleum Coke (Solid)",)),
         **dict.fromkeys(("gasoline", "petrol"), ("Motor Gasoline",)),
     },
     "mobile": {

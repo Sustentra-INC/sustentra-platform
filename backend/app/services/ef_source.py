@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -134,8 +134,9 @@ _NO_PARTICULAR_SOURCE = re.compile(
 # mix or "not available" name no source.
 _DASHES = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "®": " ", "™": " ", "©": " "})
 # What counts as mentioning one: also Green-e's own column heading ("Adjusted System Mix") and "residual" beside Green-e.
-_RESIDUAL_MIX = re.compile(r"\bresidual[\s-]*mix|\badjusted[\s-]+system[\s-]+mix"
-                           r"|\bgreen[\s-]*e\b.*\bresidual\b|\bresidual\b.*\bgreen[\s-]*e\b", re.I | re.S)
+_MIX_WORDS = re.compile(r"\bresidual[\s-]*mix|\badjusted[\s-]+system[\s-]+mix", re.I)
+_GREEN_E_WORD = re.compile(r"\bgreen[\s-]*e\b", re.I)
+_RESIDUAL_WORD = re.compile(r"\bresidual\b", re.I)
 _MIX_NAME = re.compile(r"\bgreen[\s-]*e(?:\s+energy(?=[\s-]+residual))?\b|\bresidual[\s-]*mix\b", re.I)
 _MIX_FILLER = re.compile(
     r"\b(?:the|u\.?s\.?|emissions?|rates?|factors?|table|data|edition|published|by|for|market[\s-]*based|"
@@ -149,6 +150,50 @@ _ONE_EDITION = {EGRID: {"2023"}, GREEN_E: {"2025", "2023"}, UK_GOV: {"2026"}}
 _FAMILY_SOURCE = {"egrid": EGRID, "green_e": GREEN_E, "uk": UK_GOV}  # the families that have one source each
 
 
+def _residual_mix_spans(text: str) -> Iterator[tuple[int, int]]:
+    """The stretches of ``text`` that mention a residual mix, left to right: its name, or everything from "Green-e" to
+    the last "residual" after it (or from "residual" to the last "Green-e"). Each word is looked for once over the
+    text: one pattern with ``.*`` between them took seconds on a long text."""
+
+    names = [m.span() for m in _MIX_WORDS.finditer(text)]
+    green = [m.span() for m in _GREEN_E_WORD.finditer(text)]
+    residual = [m.span() for m in _RESIDUAL_WORD.finditer(text)]
+    name = first_green = first_residual = 0
+    position = 0
+    while True:
+        while name < len(names) and names[name][0] < position:
+            name += 1
+        while first_green < len(green) and green[first_green][0] < position:
+            first_green += 1
+        while first_residual < len(residual) and residual[first_residual][0] < position:
+            first_residual += 1
+        found: list[tuple[int, int]] = [names[name]] if name < len(names) else []
+        if first_green < len(green) and residual and residual[-1][0] >= green[first_green][1]:
+            found.append((green[first_green][0], residual[-1][1]))
+        if first_residual < len(residual) and green and green[-1][0] >= residual[first_residual][1]:
+            found.append((residual[first_residual][0], green[-1][1]))
+        if not found:
+            return
+        start, end = min(found, key=lambda span: span[0])  # of two that start together, the name is the one taken
+        yield start, end
+        position = end
+
+
+def _mentions_residual_mix(text: str) -> bool:
+    return next(_residual_mix_spans(text), None) is not None
+
+
+def _without_residual_mix(text: str) -> str:
+    """``text`` with each mention of a residual mix replaced by a space."""
+
+    kept: list[str] = []
+    position = 0
+    for start, end in _residual_mix_spans(text):
+        kept += [text[position:start], " "]
+        position = end
+    return "".join([*kept, text[position:]])
+
+
 def _is_the_residual_mix(text: str) -> bool:
     rest, named = _MIX_NAME.subn(" ", text)
     return bool(named) and not re.search(r"[^\W_]", _MIX_FILLER.sub(" ", rest))
@@ -160,7 +205,7 @@ def _residual_unread(rows: list[dict[str, Any]]) -> str | None:
 
     words = [" ".join(" ".join(str(v.get(k) or "") for k in ("database", "edition")).split()) for v in rows
              if v.get("source_id") not in KNOWN_SOURCE_IDS
-             and _RESIDUAL_MIX.search(f"{v.get('database') or ''} {v.get('edition') or ''}".translate(_DASHES))
+             and _mentions_residual_mix(f"{v.get('database') or ''} {v.get('edition') or ''}".translate(_DASHES))
              and GREEN_E not in sources_named(v.get("database"), v.get("edition")).taken]
     if not words:
         return None
@@ -225,7 +270,7 @@ def _without_look_alikes(text: str) -> str:
     AIB's residual mix."""
 
     text = _GREEN_E_CERTIFIED.sub(" ", text)
-    return _RESIDUAL_MIX.sub(" ", text) if _AIB.search(text) else text
+    return _without_residual_mix(text) if _AIB.search(text) else text
 
 
 def _read_as_one(raw: str) -> str | None:

@@ -48,7 +48,7 @@ MOBILE_USE_RE = re.compile(
 FUEL_WORD_RE = re.compile(r"\bpropane\b|\blpg\b")
 # Any other fuel named: a document that lists several fuels (a register, a template, a workbook) is not a propane record.
 OTHER_FUEL_RE = re.compile(
-    r"\bdiesel\b|\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bgasoline\b|\bpetrol\b|\bkerosene\b|\bcoal\b|"
+    r"\bdiesel\b|\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bgasoline\b|\bpetrol\b|\bkerosene\b|\bcoal\b|\bpetcoke\b|"
     r"\bbiogas\b|\bbiomass\b|\bcng\b|\blng\b|\bethanol\b|\bbiodiesel\b|\bresidual\b|\bwood\b|\bcoke\b")
 # Ordinary fuel logs that name no bill words and no vehicle: a gas meter log (meter start / end / consumed in
 # scf, ccf or mcf), a monthly "Fuel | Quantity | Unit" register of a combusted fuel, and a delivery-ticket log
@@ -61,7 +61,8 @@ GAS_VOLUME_RE = re.compile(r"\b(?:scf|ccf|mcf|hcf|cf|cubic (?:feet|foot|meters?)
 CONSUMED_RE = re.compile(r"\bconsum(?:ed|ption)\b|\busage\b")
 FUEL_REGISTER_RE = re.compile(r"\bfuel(?: type)?[\s,|;]+quantity[\s,|;]+unit\b")
 STATIONARY_FUEL_RE = re.compile(
-    r"\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bpropane\b|\blpg\b|\bcoal\b|\bbiomass\b|\bbiogas\b|\bkerosene\b")
+    r"\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bpropane\b|\blpg\b|\bcoal\b|\bbiomass\b|\bbiogas\b|\bkerosene\b|"
+    r"\bpet(?:roleum)?[ -]?coke\b")
 ROAD_FUEL_RE = re.compile(r"\bgasoline\b|\bdiesel\b|\bpetrol\b|\be85\b|\bcng\b|\blng\b")
 GAS_ONLY_UNIT_RE = re.compile(r"\b(?:scf|mcf|mmcf)\b")  # units only gas is measured in (ccf and cubic feet also meter water)
 WATER_WORD_RE = re.compile(r"\bwater\b|\bsewer\b|\bsewage\b|\bwastewater\b")
@@ -79,6 +80,17 @@ NOT_AN_ELECTRICITY_BILL_RE = re.compile(
     r"\bsteam\b|\bchilled water\b|\bhot water\b|\bmmbtu\b|\bcertificates?\b|\brecs?\b|\bpropane\b|\bdiesel\b|\bgasoline\b")
 # A run log that also names a craft, a trailer unit, a welder or a refrigerant is left for the reviewer.
 NOT_A_GENERATOR_LOG_RE = re.compile(r"\b(?:welders?|boats?|vessels?|ships?|tugs?|trailers?|reefers?|bus(?:es)?|refrigerants?)\b")
+# A document that calls itself natural gas usage or supply, with a gas or MMBtu quantity and no word of electricity,
+# steam or a vehicle. A bare "Natural gas (therm)" column says nothing of what the document is.
+NATURAL_GAS_QUANTITY_RE = re.compile(
+    r"\d[\d,.]*\s*(?:therms|ccf|mcf|dekatherms|dth|mmbtu)\b|\((?:therms?|ccf|mcf|dth|mmbtu)\)")
+NATURAL_GAS_DOCUMENT_RE = re.compile(r"\bnatural gas (?:usage|use|consumption|supply|invoice|bill|statement)\b")
+NOT_GAS_SUPPLY_RE = re.compile(
+    r"\bsteam\b|\bchilled water\b|\bhot water\b|\bco[2\u2082]\b|\bco2e\b|\bemissions?\b|"
+    r"\bquot(?:es?|ed|ation)\b|\bcontract(?:s|ed|ual)?\b|\bagreements?\b|\bbudget(?:s|ed)?\b|\bforecast(?:s|ed)?\b|"
+    r"\bvent(?:ed|ing)\b|\bflar(?:e|es|ed|ing)\b|\bsold\b|\bproduced\b|\bfeedstock\b|\bhydrogen\b|\blandlord\b|"
+    r"\bsurveys?\b")
+GAS_SUPPLY_CUE = "cue: natural gas quantity, no electricity or vehicle words"
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
 # (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
@@ -287,6 +299,11 @@ class ClassificationService:
                     review_required = False
 
             primary = selected_candidates[0]
+            if primary.get("rule_only") and status == "classified":
+                status, review_required = "low_confidence", True
+                notes = "Best candidate confidence did not meet variant threshold."
+            for candidate in scored_candidates:
+                candidate.pop("rule_only", None)
             if MAY_BE_REPORT in str(primary.get("reason") or ""):
                 review_required = True
                 notes = f"The document {MAY_BE_REPORT}."
@@ -448,6 +465,12 @@ class ClassificationService:
                     "review_required": True,
                 }
                 candidates.append(target)
+            # the natural gas cue alone carries it over its threshold: the type still asks a person to check it
+            if type_id == STATIONARY_TYPE and fuel_log_label == GAS_SUPPLY_CUE:
+                other = (has_gas_quantity and bool(CHARGE_RE.search(search_text))) or bool(stationary_site_use)
+                without = target["confidence"] + CUE_BONUS * (int(other) + int(bool(stationary_site_use)))
+                if without < target["threshold"]:
+                    target["rule_only"] = True
             target["matched_signals"]["key_phrases"].append(label)
             target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)
             if type_id == STATIONARY_TYPE and (stationary_site_use or fuel_log_label):
@@ -460,11 +483,15 @@ class ClassificationService:
 
         kept: list[dict[str, Any]] = []
         electricity_named = bool(ELECTRICITY_RE.search(search_text))
+        # A gas bill with no word of a vehicle or a road fuel: "receipt", "volume" or "fuel" in its small print
+        plain_gas_bill = (has_gas_quantity and bool(CHARGE_RE.search(search_text)) and "natural gas" in search_text
+                          and not any(cue.search(search_text)
+                                      for cue in (VEHICLE_RE, DISTANCE_RE, MOBILE_USE_RE, ROAD_FUEL_RE)))
         for candidate in candidates:
             type_id = candidate["canonical_type_id"]
             if type_id == ELECTRICITY_TYPE and not electricity_named and STATIONARY_TYPE in credits:
                 continue  # gas units and no kWh: not an electricity bill
-            if type_id == MOBILE_TYPE and stationary_site_use:
+            if type_id == MOBILE_TYPE and (stationary_site_use or plain_gas_bill):
                 # Fuel burned on site (a dryer, a boiler, deliveries to a tank) is not a vehicle's fuel.
                 candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
                 candidate["review_required"] = True
@@ -598,6 +625,10 @@ class ClassificationService:
         if (FUEL_REGISTER_RE.search(search_text) and STATIONARY_FUEL_RE.search(search_text)
                 and not ROAD_FUEL_RE.search(search_text)):
             return "cue: fuel register (fuel, quantity, unit) of a combusted fuel"
+        if (NATURAL_GAS_DOCUMENT_RE.search(search_text) and NATURAL_GAS_QUANTITY_RE.search(search_text)
+                and not ROAD_FUEL_RE.search(search_text) and not WATER_WORD_RE.search(search_text)
+                and not NOT_GAS_SUPPLY_RE.search(search_text)):
+            return GAS_SUPPLY_CUE
         if DELIVERY_TICKET_LOG_RE.search(search_text) and not TICKET_EQUIPMENT_RE.search(search_text):
             return "cue: fuel delivery ticket log (tickets with gallons, no vehicle)"
         return None

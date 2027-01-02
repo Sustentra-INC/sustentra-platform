@@ -399,6 +399,48 @@ def test_a_year_of_empty_records_is_missing_every_month_and_a_zero_covers_its_mo
     assert "missing_month" not in [f["trigger"] for f in run_checks([replace(r, amounts=(0.0,)) for r in year], YEAR)]
 
 
+# A record read by Sustentra's AI has no "meter column" id, so two meters of one bill were reported as counted twice.
+def _numbered(number: str | None, record: int, hint: str | None = None) -> EvidenceRecord:
+    from dataclasses import replace
+
+    return replace(_on(hint, record, None), meter_number=number)
+
+
+def test_two_clearly_read_meter_numbers_on_one_bill_are_not_counted_twice() -> None:
+    assert not _q004(_numbered("OE-551073", 1, "OE-551073"), _numbered("OE-551074", 2, "OE-551074"))
+    assert not _q004(_numbered("OE-551073", 1, "Toledo"), _numbered("OE-551074", 2, "Toledo"))
+
+
+@pytest.mark.parametrize(("one", "other"), [
+    ("OE-551073", "OE-551073"), ("OE-551073", "oe 551073"), ("OE-551073", "OE551073"), ("Main", "main"),
+    ("OE-551073", None), (None, None), ("", "OE-551073"),
+])
+def test_the_same_or_a_missing_meter_number_is_still_flagged(one: str | None, other: str | None) -> None:
+    assert _q004(_numbered(one, 1), _numbered(other, 2))
+
+
+@pytest.mark.parametrize(("item", "decision", "clear"), [
+    ({"normalized_value": "OE-1"}, None, "OE-1"),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_suggested"]}, None, "OE-1"),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_suggested", "ai_quote_not_found"]}, None, None),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_disagrees"]}, None, None),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_conflict"]}, None, None),
+    ({"normalized_value": "  "}, None, None),
+    ({"normalized_value": None}, None, None),
+    ({"normalized_value": "OE-1", "validation_flags": ["ai_disagrees"]},
+     {"decision": "edited", "reviewed_value": "OE-2"}, "OE-2"),
+    ({"normalized_value": "OE-1"}, {"decision": "rejected"}, None),
+])
+def test_which_meter_number_is_clearly_read(item: dict, decision: dict | None, clear: str | None) -> None:
+    from types import SimpleNamespace
+
+    from backend.app.services.engagement_recalculation_service import _clear_meter_number
+    from backend.app.services.reviewed_evidence import Resolution, reviewed_field
+
+    field = reviewed_field({"field_name": "meter_number", **item}, Resolution(decision=decision))
+    assert _clear_meter_number(SimpleNamespace(fields={"meter_number": field})) == clear  # type: ignore[arg-type]
+
+
 # PRO-180: the trigger is what tells a record that crosses the edge from one wholly outside it
 def test_only_a_record_across_the_edge_gets_the_crossing_trigger() -> None:
     dated = _dated("2024-11-05")
@@ -466,3 +508,29 @@ def test_one_supplys_gap_links_its_bills_and_gives_no_percentage() -> None:
     (finding,) = [f for f in run_checks(records, YEAR) if f["trigger"] == "missing_month"]
     assert [d["document_id"] for d in finding["document_refs"]] == ["NORTH"]
     assert "%" not in finding["message"] and "coverage_percent" not in finding["detail"]
+
+
+@pytest.mark.parametrize("name", ["GHG Inventory.xlsx", "inventory.XLSM", "fuel.csv"])
+def test_a_workbooks_own_rows_are_not_overlapping_bills(name: str) -> None:
+    """Open flag 225: rows of one workbook (one per boiler, say) cover the same dates and are not one bill twice."""
+
+    rows = [bill("W1", "2025-01-01", "2025-12-31", quantity, record=n, file_name=name, account=account)
+            for n, (quantity, account) in enumerate([(100.0, None), (200.0, None), (300.0, "A"), (400.0, "B")], 1)]
+    assert [f for f in run_checks(rows, YEAR) if f["check"] == "Q-004"] == []
+
+
+@pytest.mark.parametrize("account", [None, "11-22"])
+def test_a_row_pasted_twice_in_one_workbook_is_asked_about(account: str | None) -> None:
+    rows = [bill("W1", "2025-01-01", "2025-12-31", quantity, record=n, file_name="GHG.xlsx", account=account)
+            for n, quantity in enumerate([100.0, 100.0, 300.0], 1)]
+    (found,) = [f for f in run_checks(rows, YEAR) if f["check"] in ("Q-003", "Q-004")]
+    assert (found["trigger"], found["severity"]) == ("overlapping_period", "warning")
+    assert "counted twice" in found["message"]
+
+
+def test_a_workbooks_rows_are_still_compared_with_a_bill() -> None:
+    rows = [bill("W1", "2025-01-01", "2025-12-31", 100.0 * n, record=n, file_name="GHG.xlsx") for n in (1, 2)]
+    found = [f for f in run_checks([*rows, bill("D1", "2025-03-01", "2025-03-31")], YEAR) if f["check"] == "Q-004"]
+    assert [f["trigger"] for f in found] == ["overlap_same_source_different_document_id"] * 2
+    two = [bill("D2", "2025-01-01", "2025-01-31", q, record=n) for n, q in ((1, 5.0), (2, 6.0))]  # a PDF: still asked
+    assert [f["check"] for f in run_checks(two, (None, None))] == ["Q-004"]

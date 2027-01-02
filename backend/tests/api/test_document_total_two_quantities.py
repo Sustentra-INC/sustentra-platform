@@ -200,3 +200,21 @@ def test_a_plan_change_that_moves_no_value_leaves_the_open_record_usable(monkeyp
     driver, shown = _left_open(monkeypatch, meters, SPLIT, None)
     status, body = _accept(driver, shown["version"])
     assert status == 200 and body["record"]["quantity"]["number"] == 150, body
+
+
+def test_accept_all_never_overrides_a_quantity_a_person_turned_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read's first quantity (100 ccf) is rejected and the 990 therms accepted by hand: Accept all leaves which
+    quantity counts open, and the accepted 990 therms stays in the total."""
+
+    meters = [Meter("GM-1", 100, "ccf", second=990)]
+    driver = _driver(monkeypatch, meters, plan=None)
+    first = next(i for i in items_of(meters) if i["field_name"] == "activity_quantity")
+    status, body = driver.decide(first, "rejected", None, None)
+    assert status == 200, body
+    second = next(i for i in items_of(meters) if i["field_name"] == "alternate_quantity")
+    status, body = driver.decide(second, "accepted", None, None)
+    assert status == 200, body
+    status, body = driver.accept_all()
+    assert status == 200, body
+    assert _lines(driver) and list(_lines(driver).values()) == list(_one_by_one(monkeypatch, [
+        Meter("GM-1", 990, "therms")], plan=None).values())

@@ -45,7 +45,7 @@ _DAY = re.compile(r"^(\d{4})-\d\d-\d\d")
 _WRITTEN = frozenset({"statement_date", "due_date"})  # dates of the document, not of what was used
 
 _WHOLE = frozenset({"grand", "annual", "yearly", "year", "overall", "all", "combined"})  # of every line, whatever is between them
-_OWN = _WHOLE | {"total", "totals", "for", "the", "of", "in", "calendar", "usage", "use", "used", "consumption", "consumed",
+_OWN = _WHOLE | {"total", "totals", "sum", "for", "the", "of", "in", "calendar", "usage", "use", "used", "consumption", "consumed",
                  "quantity", "volume", "billed", "metered", "gas", "natural", "fuel", "energy", "electricity"}
 _LINES = frozenset({"month", "months", "bills", "periods"})
 
@@ -174,17 +174,20 @@ def _find(rows: Sequence[Any], column: Column) -> tuple[Any, Any, bool] | None:
     equal: list[tuple[bool, Decimal, int, tuple[Any, Any]]] = []
     near: list[tuple[Any, Any]] = []
     under = True  # nothing but totals between the last figure and this row
+    from backend.app.services.stationary_combustion_extractor import is_sum_label  # it imports a lot
     for row in rows[last + 1:]:
         if row.hidden:
             continue
         if row.sheet != rows[last].sheet:
             break
         words = _words(row)
-        if not _TOTAL.search(words) and not _PART.search(words):
-            under = under and not words
+        # what the readers leave out as a total is one here too: its first words say so, or it has none
+        labelled = is_sum_label(next((c.text.strip() for c in row.cells if c.text.strip() and _amount(c.text) is None), ""))
+        if words and not labelled and not _TOTAL.search(words) and not _PART.search(words):
+            under = False
             continue
         mine = [(c, n) for c in row.cells if (n := _amount(c.text)) is not None and _in_column(c, cells)]
-        if _OTHER.search(words) or len(mine) != 1:
+        if (_OTHER.search(words) and not labelled) or len(mine) != 1:
             continue
         cell, number = mine[0]
         named = _names(row, cell, column)
@@ -192,7 +195,7 @@ def _find(rows: Sequence[Any], column: Column) -> tuple[Any, Any, bool] | None:
         if off <= rounding([*numbers.values(), number]):
             if not column.years or all(y in column.years for t in words.lower().split() if (y := _year_of(t))):
                 equal.append((named is None, off, row.index, (row, cell)))
-        elif under and row.index - last <= NEAR and (row.sheet_row or 0) - (rows[last].sheet_row or 0) <= NEAR and not _PART.search(words) \
+        elif words and under and row.index - last <= NEAR and (row.sheet_row or 0) - (rows[last].sheet_row or 0) <= NEAR and not _PART.search(words) \
                 and named is not None and (not parted or named & _WHOLE) and _places(number) <= max(map(_places, numbers.values())) \
                 and not (between and abs(number - group) <= rounding([*numbers.values(), number])):
             near.append((row, cell))

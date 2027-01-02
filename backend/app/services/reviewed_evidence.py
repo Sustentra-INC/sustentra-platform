@@ -34,6 +34,7 @@ REVIEWED = ("accepted", "edited")
 NOT_FOR_PLACEMENT = ("rejected", "needs_more_evidence")  # a decision that says do not use this value
 RETRACTED = "retracted"  # B-1: a reviewer took back a value they added; see ``without_retracted``
 ADDED_BY_REVIEWER = "added_by_reviewer"  # B-1 phase 2: validation flag of a candidate a reviewer made (the read had none)
+ADDED_ROW = "found_on_second_read"  # a row only the reader's second reading found: in no total until accepted
 AI_SUGGESTED = "ai_suggested"  # validation flag of a value Claude read (services/ai_extraction.py)
 # Validation flag on a field whose edit or reject carried over a re-read where the extracted value changed.
 VALUE_CHANGED = "extracted_value_changed_since_review"
@@ -64,6 +65,7 @@ MUST_ENTER_FIELDS = frozenset({
 # Unambiguous extractor fuel codes -> EPA names. Everything else asks the reviewer.
 STATIONARY_AUTO = {
     "natural_gas": "Natural Gas", "kerosene": "Kerosene", "diesel": "Distillate Fuel Oil No. 2",
+    "petroleum_coke_solid": "Petroleum Coke (Solid)",
     # a fuel-oil grade the document names (heating oil, No. 2, distillate, No. 4/5/6); plain "fuel_oil" asks the reviewer
     "distillate_fuel_oil_no_1": "Distillate Fuel Oil No. 1", "distillate_fuel_oil_no_2": "Distillate Fuel Oil No. 2",
     "distillate_fuel_oil_no_4": "Distillate Fuel Oil No. 4", "residual_fuel_oil_no_5": "Residual Fuel Oil No. 5",
@@ -903,6 +905,8 @@ class ReviewedField:
     # What Claude read here, not yet decided by a reviewer (identifier fields only; see AI_IDENTIFIER_FIELDS).
     # Never an input to a calculation: best(), reviewed() and unit_of() do not see it.
     ai_reads: list[Any] = field(default_factory=list)
+    # The read itself is in doubt: the two readers differ, or the AI's quote for it is not on the document.
+    read_in_doubt: bool = False
     # Sustentra's AI read a value here that nobody has decided yet (hidden from ``best()``, awaiting acceptance).
     ai_pending: bool = False
     # What Sustentra's AI suggested, while ``ai_pending`` (never an input to a calculation; B-11 only compares it
@@ -979,6 +983,8 @@ class ReviewedRecord:
     facility_lines_disagree: bool = False
     # The one facility its typed lines name, where they spell it differently and so gave the field no value
     typed_facility: str | None = None
+    # Likewise the address its typed lines give, where no line of the read holds one
+    typed_address: str | None = None
     # PRO-124: this is the document's accepted total (``services/document_total``), counted instead of its read records
     holds_total: bool = False
     # Of an accepted total: the records it counts, with the values its Accept took (a suggestion of Sustentra's AI among
@@ -1061,6 +1067,8 @@ class ReviewedRecord:
         item = self.fields.get(name)
         if name == "facility_name" and self.typed_facility is not None:
             return self.typed_facility
+        if name == "service_address" and self.typed_address is not None:
+            return self.typed_address
         if item is None or (item.outside_record and name in DATE_FIELDS) or (item.taken_out and name in NAME_FIELDS) or (
                 self.facility_lines_disagree and name == "facility_name"):
             return None
@@ -1151,6 +1159,8 @@ class ReviewedRecord:
         item = self.fields.get(name)
         if name == "facility_name" and self.typed_facility is not None:
             return self.typed_facility
+        if name == "service_address" and self.typed_address is not None:
+            return self.typed_address
         if item is None or item.taken_out or item.status in NOT_FOR_PLACEMENT:
             return None
         return self.best(name)
@@ -1580,7 +1590,7 @@ def _trails(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {_doc_of(i): i[READ_TRAIL] for i in items if i.get(READ_TRAIL)}
 
 
-def _when(value: Any) -> datetime | None:
+def when(value: Any) -> datetime | None:
     moment = _moment(value)
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
@@ -1597,13 +1607,13 @@ def _read_of(decision: dict[str, Any], trail: dict[str, Any] | None) -> dict[str
     reads = [*trail["earlier"], {"at": trail["at"], "items": trail["now"]}]
     snapshot = decision.get("candidate_snapshot")
     snapshot = snapshot if isinstance(snapshot, dict) else {}
-    named = _when(snapshot.get(READ_AT))
-    found = next((r for r in reversed(reads) if _when(r["at"]) == named), None) if named is not None else None
-    made = _when(decision.get("reviewed_at"))
+    named = when(snapshot.get(READ_AT))
+    found = next((r for r in reversed(reads) if when(r["at"]) == named), None) if named is not None else None
+    made = when(decision.get("reviewed_at"))
     if found is None:
         if not trail["earlier"] or made is None:
             return None  # one stored read: the decision was made on it, also if it is older
-        timed = next((r for r in reversed(reads) if (at := _when(r["at"])) is not None and at <= made), None)
+        timed = next((r for r in reversed(reads) if (at := when(r["at"])) is not None and at <= made), None)
         place, key = place_of_value(snapshot), record_key_of(snapshot)
 
         def shows(read: dict[str, Any], same_record: bool) -> bool:
@@ -1906,6 +1916,10 @@ def unit_fields() -> frozenset[str]:
                       if c.value_type == "quantity" and c.expected_units} | {"alternate_quantity"})
 
 
+# Flags of a read value that leave it unclear (``ai_first_extraction``: AI_DISAGREES, AI_CONFLICT, AI_QUOTE_NOT_FOUND).
+_IN_DOUBT = frozenset({"ai_disagrees", "ai_conflict", "ai_quote_not_found"})
+
+
 def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: bool = False) -> ReviewedField:
     """One extracted value with the review decision that applies to it."""
 
@@ -1943,6 +1957,7 @@ def reviewed_field(item: dict[str, Any], resolved: Resolution, with_history: boo
         reread_changed=resolved.reread_changed,
         flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
         ai_pending=ai_pending, ai_value=ai_value,
+        read_in_doubt=not _IN_DOUBT.isdisjoint(item.get("validation_flags") or []),
         not_found_required="field_not_found" in (item.get("validation_flags") or []),
         unit_as_typed=bool(review and status in REVIEWED and not review.get("unit_by_name")),
         ai_check=_ai_check_state(item),

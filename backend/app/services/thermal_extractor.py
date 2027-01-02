@@ -426,6 +426,7 @@ class ThermalExtractor(ElectricityExtractor):
             if header is None:
                 continue
             records = self._table_records(rows, row, header)
+            self._flag_quarters(records)
             if not records:
                 unread.append(row)
                 continue

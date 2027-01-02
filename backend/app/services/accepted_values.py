@@ -139,6 +139,9 @@ def accepted_values(on_line: list[tuple[Any, list[ReviewedRecord]]], source_of: 
             mine = next((r for r in records if (r.record_index, r.holds_total) == (accept.record_index, accept.total)), None)
             if mine is None or (doc.document_id, accept.record_index) in seen:
                 continue
+            if not accept.total and (counting := mine.fields.get("activity_quantity")) is not None \
+                    and counting.status == "rejected":
+                continue  # the quantity that counts was turned down: the line counts nothing of this record
             seen.add((doc.document_id, accept.record_index))
             rows.append(row_of(doc.document_id, doc.document.get("file_name"), source_of(mine), accept,
                                (lambda name, rec_=mine, d=doc: place_of(d, rec_, name)) if place_of else (lambda _n: None), settings, mine))

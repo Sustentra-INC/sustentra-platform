@@ -37,6 +37,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Callable
 from copy import copy
 from dataclasses import replace
@@ -71,6 +72,7 @@ from backend.app.services.bill_alternate import ALTERNATE_FIELD, BASIS_FIELD
 from backend.app.services.engagement_setup import initials_of_signer, team_initials_for
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.reviewed_evidence import (
+    ADDED_ROW,
     LEFT_OUT,
     REVIEWED,
     added_candidates,
@@ -81,6 +83,7 @@ from backend.app.services.reviewed_evidence import (
     retracted_ids,
     reviews_for_latest_type,
     READ_AT,
+    when,
 )
 
 register_coded_errors(__name__)
@@ -162,6 +165,10 @@ def _refuse(status: int, code: str) -> HTTPException:
 class Loaded:
     def __init__(self, document: dict[str, Any], results: list[dict[str, Any]], items: list[dict[str, Any]],
                  decisions: list[dict[str, Any]], reference: frozenset[Any] = frozenset()) -> None:
+        # ``items``: the read's, without the records only its second reading found that nobody has accepted (PRO-137)
+        self.every_record = {i.get("record_index") for i in items}
+        canonical = str(results[-1].get("canonical_type_id") or "")
+        items = rec.without_held(dt.with_released(canonical, items, decisions), decisions)
         self.document, self.results, self.latest, self.items, self.decisions = document, results, results[-1], items, decisions
         self.canonical = str(self.latest.get("canonical_type_id") or "")
         self.reference = reference  # the records (``record_index``) that sit in Block 1 of a document split between places
@@ -620,8 +627,44 @@ def _other_records(loaded: Loaded) -> list[int]:
     held = {i.get("record_index") for i in loaded.shown_items}
     if loaded.shape == dt.TOTAL and loaded.counted.accept is not None:
         held = set(loaded.counted.in_total)
-    every = {i.get("record_index") for i in loaded.all_items}
+    every = {i.get("record_index") for i in loaded.all_items} | loaded.every_record
     return sorted(i for i in every - held - loaded.reference if isinstance(i, int))
+
+
+def _waiting_from_total(loaded: Loaded) -> list[int]:
+    """Of the records the reader's second reading found that still wait, those the latest Accept of a total counted: the
+    read it was made on had them as ordinary rows, and nobody had rejected them. A row rejected since is not waiting.
+    The screen says so, as the record's figure is lower without them."""
+
+    waiting = loaded.every_record - {i.get("record_index") for i in loaded.items}
+    accepted = [at for d in loaded.decisions if d.get(dt.DOCUMENT_TOTAL) and d.get("decision") != "retracted"
+                if (at := when(d.get("reviewed_at"))) is not None]
+    if not waiting or not accepted:
+        return []
+    made = max(accepted)
+    read = next((r for r in reversed(loaded.results) if (at := when(r.get("created_at"))) is None or at <= made), None)
+
+    def rows(items: list[dict[str, Any]]) -> dict[Any, tuple[str, ...]]:
+        said: dict[Any, dict[str, str]] = {}
+        for item in items:
+            if isinstance(item.get("record_index"), int):
+                said.setdefault(item["record_index"], {})[str(item.get("field_name"))] = str(item.get("normalized_value"))
+        return {index: tuple(v.get(n, "") for n in ("activity_quantity", "service_period_start", "service_period_end",
+                                                     "facility_name")) for index, v in said.items()}
+
+    before = [i for i in (read or {}).get("items") or [] if isinstance(i, dict)]
+    added = {i.get("record_index") for i in before if ADDED_ROW in (i.get("validation_flags") or [])}
+    then = [d for d in loaded.decisions if (at := when(d.get("reviewed_at"))) is None or at <= made]
+    added |= rec.counting_quantities(loaded.canonical, before, then)[1]  # rejected before it: in no total
+    waiting -= rec.counting_quantities(loaded.canonical, loaded.latest.get("items") or [], loaded.decisions)[1]
+    had = Counter(row for index, row in rows(before).items() if index not in added)
+    now = rows(loaded.latest.get("items") or [])
+    out = []
+    for index in sorted(i for i in now if i in waiting):
+        if had[now[index]]:
+            had[now[index]] -= 1
+            out.append(index)
+    return out
 
 
 def _quantity_gap(loaded: Loaded) -> str | None:
@@ -654,6 +697,7 @@ def _shown(state: dict[str, Any], loaded: Loaded) -> dict[str, Any]:
         "counted_in_total": sorted(i for i in loaded.counted.in_total if i is not None),
         "version": _version(state, loaded),
         "other_records": _other_records(loaded),
+        "waiting_from_total": _waiting_from_total(loaded),
         "quantity_gap": _quantity_gap(loaded),
         **_as_printed(loaded),
         "fields": rec.fields_of(loaded.canonical),
@@ -1046,12 +1090,44 @@ def _take_back(loaded: Loaded, which: Callable[[list[dt.Accept]], list[dt.Accept
     _write(loaded, request, user, UNDONE_EVENT, lambda _decisions, accepts: _take_back_entries(which(accepts), user), state)
 
 
-def _take_back_edited(loaded: Loaded, by_values: bool, state: dict[str, Any], request: Request,
+def _contradicted(loaded: Loaded, record: dict[str, Any],
+                  decisions: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The accepts and corrections of a figure (a quantity or its unit) standing on the document's record whose figure
+    ``record`` no longer says, by id: values accepted one at a time, also when the record was never accepted whole, and
+    the meters under a total. Another value the reviewer changed or removed is taken back by Accept, as before."""
+
+    merged = items_with_added(loaded.items, decisions)
+    shown = [i for i in merged if loaded.shape != dt.SEPARATE or loaded.holds(i)]
+    one_date = _one_date(loaded)
+    figures = {"activity_quantity", "activity_unit", ALTERNATE_FIELD}
+    gone: set[str] = set()
+    for name in figures & rec.record_fields(loaded.canonical):
+        taken = rec.overlay(loaded.canonical, record, shown, decisions, {name}, loaded.level2, one_date)[0]
+        if rec.differences(record, taken):
+            gone.add(name)
+    # a bill's two quantities are one figure: either can be the one that counts
+    if gone & {"activity_quantity", ALTERNATE_FIELD}:
+        gone |= {"activity_quantity", ALTERNATE_FIELD}
+    if not gone:
+        return {}
+    # a record whose quantity was rejected is not in a total: its values are its own
+    apart = rec.counting_quantities(loaded.canonical, merged, decisions)[1] if loaded.shape == dt.TOTAL else set()
+    # never a record a person added by hand: these are its only values, and it is removed on its own card
+    read = {i.get("record_index") for i in loaded.items}
+    held = {id(i) for i in shown if i.get("record_index") in read - apart}
+    return {str(r.decision["review_decision_id"]): r.decision
+            for item, r in zip(merged, resolve_decisions(merged, decisions))
+            if id(item) in held and item.get("field_name") in gone
+            and r.decision is not None and r.decision.get("decision") in REVIEWED}
+
+
+def _take_back_edited(loaded: Loaded, by_values: bool, record: dict[str, Any], state: dict[str, Any], request: Request,
                       user: CurrentUser) -> list[dict[str, Any]] | None:
-    """For an edit of an accepted record, in one write: take back its Accept (``_replaced``), and every accept or
-    correction that would stand after that on the values of the same records (made one at a time or with Accept all,
-    under the Accept or, ``by_values``, with none), so the calculation reads nothing the boxes no longer say. A total's
-    Accept decides on values of its own, so the decisions on its meters stay. The decisions as they are after it, when
+    """For an edit of the record, in one write: take back its Accept (``_replaced``), and every accept or correction that
+    would stand after that on the values of the same records (made one at a time or with Accept all, under the Accept or,
+    ``by_values``, with none). A total's Accept decides on values of its own, so a figure decided on one of its meters is
+    taken back only where the edited ``record`` no longer says it (``_contradicted``, as for a figure accepted on its own
+    before any Accept): no figure the boxes no longer say keeps counting. The decisions as they are after it, when
     there were any such ones to take back, else None."""
 
     after_all: list[dict[str, Any]] | None = None
@@ -1077,6 +1153,7 @@ def _take_back_edited(loaded: Loaded, by_values: bool, state: dict[str, Any], re
                     for item, r in zip(merged, resolve_decisions(merged, after))
                     if dt.record_name([item]) in records and item.get("field_name") in names
                     and r.decision is not None and r.decision.get("decision") in REVIEWED}
+            left |= _contradicted(loaded, record, after)
             if not left.keys() - taken:
                 after_all = after if under else None
                 return entries
@@ -1165,8 +1242,9 @@ async def save_record(
     state_now = _new_draft(loaded, record)
     _with_state(document_id, payload, state_now)  # too large to save: refused before anything is taken back
     # editing an accepted record, by its own Accept or by its values, un-accepts it: its decisions are taken back first
-    if by_values is not None or _replaced(loaded, loaded.accepts):
-        after = await run_in_threadpool(_take_back_edited, loaded, by_values is not None, state, request, user)
+    if (by_values is not None or _replaced(loaded, loaded.accepts)
+            or _contradicted(loaded, record, loaded.decisions)):
+        after = await run_in_threadpool(_take_back_edited, loaded, by_values is not None, record, state, request, user)
         if after is not None:  # the draft rests on the same read, with those decisions gone
             left = copy(loaded)
             left.decisions, left.accepts = after, []

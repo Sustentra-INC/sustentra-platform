@@ -144,6 +144,18 @@ def newer(record: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
     return _when(record) > _when(than)
 
 
+def _undone(record: Mapping[str, Any]) -> bool:
+    return (record.get("decision") or {}).get("status") in (None, "pending") and any(
+        m.get("action") in ("accept", "edit") for m in record.get("history") or [] if isinstance(m, Mapping))
+
+
+def _saved_for_all(record: Mapping[str, Any] | None) -> bool:
+    """A decision that counts and was saved before parts were named."""
+
+    return record is not None and not is_named(record) and sources.part_of(record) is None \
+        and (record.get("decision") or {}).get("status") in ("accepted", "edited")
+
+
 def records_of(records: Mapping[str, Mapping[str, Any]], part: Part) -> dict[str, Mapping[str, Any]]:
     """The records the part reads, under the names a line of one part has: its own tagged streams, the plain ones
     saved for it (or before parts were named) and the whole line's. Of a tagged and a plain one, the newer counts.
@@ -163,6 +175,8 @@ def records_of(records: Mapping[str, Mapping[str, Any]], part: Part) -> dict[str
                 continue  # another part's, or a place on the line
             elif not row and is_named(record) and sources.part_of(record) not in (part, None):
                 continue
+        if name != stream and is_heat_stream(name) and _undone(record) and _saved_for_all(records.get(name)):
+            continue  # a part's own entry undone: the heat content saved before parts were named stands again
         held = out.get(name)
         if held is None or _when(record) > _when(held):
             out[name] = record

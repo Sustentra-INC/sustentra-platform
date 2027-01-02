@@ -37,6 +37,7 @@ from backend.app.services import printed_total
 from backend.app.services import printed_values as pv
 from backend.app.services.bill_alternate import ALTERNATE_FIELD
 from backend.app.services.reviewed_evidence import (
+    ADDED_ROW,
     ELECTRICITY,
     MOBILE,
     REVIEWED,
@@ -202,6 +203,19 @@ class RecordInvalid(ValueError):
 
 def supported(canonical_type_id: Any) -> bool:
     return str(canonical_type_id or "") in TYPES
+
+
+def without_held(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``items`` without the records only the reader's second reading found (PRO-137) whose quantity no person has
+    accepted or edited yet: the document's record and its total hold none of them. They are reviewed one by one."""
+
+    second = [i for i in items if i.get("field_name") == "activity_quantity"
+              and ADDED_ROW in (i.get("validation_flags") or [])]
+    if not second:
+        return items
+    held = {i.get("record_index") for i, r in zip(second, resolve_decisions(second, decisions))
+            if r.decision is None or r.decision.get("decision") not in REVIEWED}
+    return [i for i in items if i.get("record_index") not in held]
 
 
 def record_index_of(items: list[dict[str, Any]]) -> Any:
@@ -1057,13 +1071,13 @@ def _typed_reference(canonical_type_id: str, record: dict[str, Any]) -> list[tup
     return [(name, pairs[0]) for name, pairs in _typed_lines(canonical_type_id, record).items() if _agree(name, pairs)]
 
 
-def typed_facility_names(canonical_type_id: str, record: dict[str, Any]) -> list[str]:
-    """The facility names of the typed lines, for a record that names its facility only by them (the read's own line,
-    where it still holds a value, is the one that counts)."""
+def typed_names(canonical_type_id: str, record: dict[str, Any], name: str) -> list[str]:
+    """What the typed lines say ``name`` is (the facility's name or its address), for a record that holds it only by them
+    (the read's own line, where it still holds a value, is the one that counts)."""
 
-    if any(pair["id"] == "ref-facility_name" and pair["value"] is not None for pair in record["reference"]):
+    if any(pair["id"] == f"ref-{name}" and pair["value"] is not None for pair in record["reference"]):
         return []
-    return [str(p["value"]) for p in _typed_lines(canonical_type_id, record).get("facility_name") or []]
+    return [str(p["value"]) for p in _typed_lines(canonical_type_id, record).get(name) or []]
 
 
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")

@@ -88,6 +88,7 @@ class EvidenceRecord:
     rejected: bool = False  # the reviewer rejected this record's quantity: it counts nowhere
     date_missing: bool = False  # ``ReviewedRecord.date_missing``: no accepted service period (the one definition)
     meter_kind: str | None = None  # "meter": ``meter`` was read from a meter column; "other": an invoice, ticket or tank id
+    meter_number: str | None = None  # the record's meter number, when a reviewer set it or it was read clearly
     # What the totals do with this record: "in_full" (it contributed to one), "not_counted" (accepted, but not on a
     # line / held / its line has no figure: ``not_counted_reason``), "not_accepted", "rejected", "needs_evidence".
     count_state: str = "in_full"
@@ -614,11 +615,18 @@ def _twice(a: EvidenceRecord, b: EvidenceRecord, counted: str) -> str:
             else "may be counted twice once both are counted")
 
 
+_SPREADSHEETS = (".xlsx", ".xlsm", ".xls", ".csv")
+
+
 def _different_meters(a: EvidenceRecord, b: EvidenceRecord) -> bool:
     """Both ids were read from a meter column and name different meters (compared like account numbers: ``PR-A1173``
     and ``PRA1173`` are one meter): separate usage on one bill, never a repeat. An invoice, ticket or tank id, or a
-    line with no id, does not tell two lines apart this way, so those are still flagged."""
+    line with no id, does not tell two lines apart this way, so those are still flagged. A meter number read clearly
+    on both records tells them apart too, however the lines were read."""
 
+    one, other = a.meter_number, b.meter_number
+    if one and other and not same_number(one, other) and one.strip().lower() != other.strip().lower():
+        return True
     return bool(a.meter and b.meter and a.meter_kind == "meter" and b.meter_kind == "meter"
                 and not same_number(a.meter, b.meter))
 
@@ -637,6 +645,10 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     continue  # already reported as a duplicate
                 if a.document_id == b.document_id and _duplicate_key(a) == _duplicate_key(b) and _repeat_in_file(a, b):
                     continue  # the same statement twice in one file: reported as a duplicate
+                if (a.document_id == b.document_id and a.file_name.lower().endswith(_SPREADSHEETS)
+                        and _duplicate_key(a) != _duplicate_key(b)):
+                    continue  # a workbook's own rows (a row per boiler, fuel or tab) are not one bill counted twice; a
+                    # row that repeats another in every figure is asked about
                 if a.document_id == b.document_id and _different_meters(a, b):
                     continue  # two meters on one bill: separate usage, not the same days counted twice
                 start = max(span_a[0], span_b[0]).isoformat()

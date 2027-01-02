@@ -84,7 +84,7 @@
       "target_unit": null,
       "date_format": null,
       "number_format": null,
-      "allowed_values": ["natural_gas", "fuel_oil", "propane", "diesel", "coal", "biomass"],
+      "allowed_values": ["natural_gas", "fuel_oil", "propane", "diesel", "coal", "biomass", "petroleum_coke_solid"],
       "unit_conversion_allowed": false,
       "trim_whitespace": true,
       "remove_thousands_separators": false

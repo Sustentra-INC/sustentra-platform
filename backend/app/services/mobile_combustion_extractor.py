@@ -1563,6 +1563,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 f"{cycle[2].isoformat()} to {cycle[3].isoformat()}"
                 + (", which runs over a year end, so each may belong to either year." if crossing else "."))
         notes += subtotal_notes + undated_notes + held_undated
+        if records:
+            self._hold_for_unread_rows(rows, records, candidates, notes)
         return ExtractionOutcome(candidates=candidates, records=len(record_list) if records else 0, notes=notes)
 
     # ---------------------------------------------------------------------------------

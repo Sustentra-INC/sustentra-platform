@@ -332,6 +332,50 @@ def test_a_value_decision_after_the_sign_off_makes_verification_stale_not_method
     assert stale_of(engagement, "page", "methodology_review")["stale"] is False
 
 
+def actions(engagement: str) -> list[str]:
+    return [e["action"] for e in events(engagement)]
+
+
+@pytest.mark.parametrize("target_type,target_key", [("page", "verification"), ("verification_block", "scope1"),
+                                                    ("calc_line", LINE)])
+def test_sign_again_is_one_request_that_replaces_the_stale_signature(lines: list[str], target_type: str,
+                                                                      target_key: str) -> None:
+    """Open flag 176."""
+
+    engagement = create()["id"]
+    post(engagement, target_type, target_key)
+    add_value_decision(engagement, datetime.now(UTC))
+    add_line_decision(engagement, LINE, datetime.now(UTC))
+    assert stale_of(engagement, target_type, target_key)["stale"] is True
+    again = post(engagement, target_type, target_key)
+    assert again.status_code == 201, again.text
+    assert again.json()["signed"] is True and again.json()["stale"] is False
+    assert actions(engagement) == ["signed", "cancelled", "signed"]
+    assert post(engagement, target_type, target_key).json()["detail"] == "already_signed"
+
+
+def test_sign_again_that_fails_part_way_keeps_the_earlier_review(monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement = create()["id"]
+    post(engagement)
+    add_value_decision(engagement, datetime.now(UTC))
+    real, calls = signoff_service.compute_basis, []
+
+    async def fails_the_second_time(*args: Any) -> dict[str, str]:
+        calls.append(1)
+        if len(calls) > 1:  # the first says the signature is stale; the second is the new one's
+            raise RuntimeError("no basis")
+        return await real(*args)
+
+    monkeypatch.setattr(signoff_service, "compute_basis", fails_the_second_time)
+    try:
+        assert post(engagement).status_code == 500
+    except RuntimeError:
+        pass
+    monkeypatch.undo()
+    assert len(calls) == 2 and actions(engagement) == ["signed"]
+    assert stale_of(engagement)["signed"] is True
+
+
 def test_a_calc_line_decision_makes_every_verification_target_stale(lines: list[str]) -> None:
     engagement = create()["id"]
     post(engagement)
@@ -859,7 +903,6 @@ def test_a_calculation_line_is_accepted_once_and_again_only_when_it_needs_review
     assert (second.status_code, second.json()["detail"]) == (409, "already_signed")
     assert post(engagement, "calc_line", LINE, "cancel", token="a_member_2").json() == {"detail": "not_signed"}
     add_value_decision(engagement, datetime.now(UTC))
-    assert post(engagement, "calc_line", LINE).json()["detail"] == "already_signed"  # one's own: cancel, then sign
     again = post(engagement, "calc_line", LINE, token="a_member_2")
     assert again.status_code == 201, again.text
     assert signers(again.json()) == [("Taylor Quinn", True, False)]

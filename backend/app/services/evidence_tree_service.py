@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -20,6 +20,7 @@ from backend.app.services import accepted_values, ai_facility, ai_value_check
 from backend.app.services import calculation_lines as cl
 from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
+from backend.app.services import printed_values
 from backend.app.services import line_plan
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
@@ -104,6 +105,8 @@ class DocState:
     facility_basis: list[dict[str, Any] | None] = field(default_factory=list)
     facility_candidates: list[list[dict[str, str]]] = field(default_factory=list)
     default_slots: list[cl.Slot] = field(default_factory=list)  # where it is filed before the reviewer's moves
+    # records shown beside the document's others (``_shown_slots``): never used to save a move or to count
+    follows: set[int] = field(default_factory=set)
     # Claude's suggested facility for a bill that names none (a suggestion, not a placement: services/ai_facility.py)
     facility_suggestion: dict[str, Any] | None = None
     # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
@@ -320,6 +323,9 @@ class EvidenceTreeService:
                 for r in doc.records], locked)
         for doc in docs:
             doc.slots = filed[doc.document_id]
+            doc.follows = self._suggested_on_the_others_line(
+                doc.records, [placements[id(r)] for r in doc.records], facilities, decisions, inputs,
+                engagement.get("client_name"), plan)
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked,
                                                   doc.document_id in not_evidence)
             doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
@@ -341,6 +347,58 @@ class EvidenceTreeService:
         period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
         return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
                       company=engagement.get("client_name"), aside=aside)
+
+    def _suggested_on_the_others_line(self, records: list[Any], placements: list[cl.RecordPlacement],
+                                      facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]],
+                                      inputs: Any, company: str | None, plan: line_plan.LinePlan | None) -> set[int]:
+        """The records with no line only because their fuel is read by Sustentra's AI and not yet accepted, where the
+        suggested fuel is on the one line all the document's placed records are on (flag 373). For display alone: where
+        a record is filed, moved and counted does not change."""
+
+        lines = {p.line_key for p in placements if p.level2}
+        if len(lines) != 1 or None in lines:
+            return set()
+        follows: set[int] = set()
+        for position, (record, placed) in enumerate(zip(records, placements)):
+            suggested = record.fields.get("fuel_type")
+            if placed.level2 or suggested is None or suggested.ai_value is None:
+                continue
+            read = replace(record, fields={**record.fields, "fuel_type": replace(suggested, extracted=suggested.ai_value)})
+            found = cl.place_record(read, ref=self.reference, facilities=facilities, decisions=decisions,
+                                    vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                    company=company, plan=plan)
+            if found.line_key in lines:
+                follows.add(position)
+        return follows
+
+    @staticmethod
+    def _shown_slots(doc: DocState, lines: dict[str, cl.CalculationLine],
+                     decision: dict[str, Any] | None) -> list[cl.Slot]:
+        """``doc.slots`` as the tree shows them: a ``follows`` record still in General is shown on the line the
+        document's placed records are now (a line, or where a person moved them). Not when a person's move put anything of
+        it in General, and never in Block 1."""
+
+        if not doc.follows:
+            return doc.slots
+        general = {cl.general_target(c) for c, _, _ in cl.CATEGORIES}
+        moves = (decision or {}).get("placements")
+        if any(isinstance(m, dict) and m.get("to") in general for m in (moves if isinstance(moves, list) else [])):
+            return doc.slots
+        placed = {i for s in doc.default_slots if s.target not in general | cl.FIXED_TARGETS for i in s.records}
+        holding = [s for s in doc.slots if s.records & placed]
+        if len(holding) != 1 or holding[0].target not in {*lines, *cl.FIXED_TARGETS} - {cl.BLOCK_SUMMARY}:
+            return doc.slots
+        shown: list[cl.Slot] = []
+        gained: set[int] = set()
+        for slot in doc.slots:
+            if slot.target in general:
+                gained |= slot.records & doc.follows
+                if not slot.records - doc.follows:
+                    continue
+                slot = cl.Slot(slot.target, slot.records - doc.follows, list(slot.flags), set(slot.aliases))
+            shown.append(slot)
+        return [cl.Slot(s.target, s.records | gained, list(s.flags), set(s.aliases))
+                if s.target == holding[0].target else s for s in shown]
 
     @staticmethod
     def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any],
@@ -422,7 +480,7 @@ class EvidenceTreeService:
         setup_names = {str(f.get("facilityId")): str(f.get("name")) for f in loaded.facilities}
         rows: dict[str, list[tuple[dict[str, Any], DocState, cl.Slot]]] = {}
         for doc in loaded.docs:
-            for slot in doc.slots:
+            for slot in self._shown_slots(doc, by_key, (decisions or {}).get(doc.document_id)):
                 line = by_key.get(slot.target)
                 if facility_id is not None and (line is None or line.facility_id is None):
                     # a place that is not a facility's line: in one facility's view, only the records on that facility
@@ -1136,6 +1194,8 @@ class EvidenceTreeService:
                 else:
                     value, unit = found, snapshot.get("unit") or item.unit
                 login = entry.get("reviewer_id")
+                if item.printed is not None and (said := printed_values.shown_as([item.printed], value, unit)) is not None:
+                    value, unit = said.number, said.printed_unit or None  # as the record shows it (PRO-161)
                 out.append({
                     **({"superseded_by_reread": True} if entry.get("superseded_by_reread") else {}),
                     "action": action, "actor_name": name_of(str(login)) if login else None,
