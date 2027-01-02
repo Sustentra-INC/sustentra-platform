@@ -19,6 +19,8 @@ export type TextFieldId =
 export type NumberFieldId = "corrected_location" | "uncorrected_location" | "corrected_market" | "uncorrected_market";
 export type FieldId = TextFieldId | NumberFieldId;
 
+export const NUMBER_FIELDS: readonly NumberFieldId[] = ["corrected_location", "uncorrected_location", "corrected_market", "uncorrected_market"];
+
 export interface FindingsField {
   field: FieldId;
   value: string;

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-import { ApiError } from "../../../../lib/api";
-import { changedField, putFindingsField, type FieldId, type FindingsField } from "../../api/findingsPage";
+import { changedField, NUMBER_FIELDS, putFindingsField, type FieldId, type FindingsField } from "../../api/findingsPage";
+import { noAnswer } from "../../api/signoffs";
 
 /**
  * What is typed and not yet saved on Findings and conclusions. It is held here, outside the page, so that leaving the
@@ -43,6 +43,9 @@ function warn(event: BeforeUnloadEvent) {
 }
 
 function put(key: string, next: FieldHeld) {
+  const { saved, draft } = next;
+  // A conflict shows and settles on the latest of theirs: they may save again while it is open.
+  if (saved && draft?.theirs && saved.version > draft.theirs.version) next = { saved, draft: { ...draft, theirs: saved } };
   held = new Map(held).set(key, next);
   if (typeof window !== "undefined") {
     if (unsavedFindings()) window.addEventListener("beforeunload", warn);
@@ -86,8 +89,10 @@ export function type(scope: string, field: FieldId, value: string): void {
   put(key, { ...now, draft: { value, base, saving: Boolean(now.draft?.saving), problem: null, theirs: now.draft?.theirs ?? null, unanswered: now.draft?.unanswered } });
 }
 
-/** A refusal is an answer; no connection, or a server that failed, leaves it unknown whether the text was saved. */
-const noAnswer = (error: unknown) => !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+/** A text as the server keeps it: a number without separators, its minus a hyphen. */
+function asStored(field: FieldId, value: string): string {
+  return (NUMBER_FIELDS as readonly FieldId[]).includes(field) ? value.trim().replaceAll("\u2212", "-").replaceAll(",", "") : value;
+}
 
 /** Sends what is typed. Resolves once it is saved or has failed; a field someone else changed waits for the person. */
 export function save(scope: string, engagementId: string, field: FieldId, onRefused: Refused, onSaved: () => void): Promise<void> {
@@ -112,7 +117,7 @@ export function save(scope: string, engagementId: string, field: FieldId, onRefu
         const now = held.get(key)?.draft ?? draft;
         const theirs = changedField(error);
         // The one change since the typing started is a text sent from here: our own save, whose answer was lost.
-        if (theirs && theirs.version === draft.base + 1 && draft.unanswered?.includes(theirs.value)) {
+        if (theirs && theirs.version === draft.base + 1 && draft.unanswered?.some((sent) => asStored(field, sent) === theirs.value)) {
           again = true;
           put(key, { saved: theirs, draft: { ...now, base: theirs.version, saving: false, problem: null, theirs: null, unanswered: [] } });
           return;
@@ -140,8 +145,13 @@ export function changedSinceShown(scope: string, ids: FieldId[], fields: Finding
   for (const theirs of fields.filter((f) => ids.includes(f.field))) {
     const key = keyOf(scope, theirs.field);
     const now = held.get(key) ?? {};
-    // Typed since: saving it finds the change by itself.
-    if (now.draft) continue;
+    // An older read never replaces a newer save.
+    if (now.saved && now.saved.version > theirs.version) continue;
+    if (now.draft) {
+      // Typed since: saving it finds the change by itself. A conflict already open takes their latest.
+      if (now.draft.theirs) put(key, { ...now, saved: theirs });
+      continue;
+    }
     const draft = { value: now.saved?.value ?? "", base: now.saved?.version ?? 0, saving: false, problem: null, theirs, untyped: true };
     put(key, { saved: theirs, draft });
   }

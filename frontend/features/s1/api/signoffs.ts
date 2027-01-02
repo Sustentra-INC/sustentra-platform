@@ -107,6 +107,9 @@ export function signoffCode(error: unknown): string | null {
   return typeof body?.detail === "string" ? body.detail : error.detail || null;
 }
 
+/** No connection, or a server that failed: whether the sign-off was saved is not known. A refusal is an answer. */
+export const noAnswer = (error: unknown) => !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+
 /** 409 already_signed: the state someone else just signed. */
 export function currentOf(error: unknown): SignoffState | null {
   if (!(error instanceof ApiError)) return null;

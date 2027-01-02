@@ -3,13 +3,11 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 
 import { ApiError } from "../../../../lib/api";
-import type { FieldId, NumberFieldId } from "../../api/findingsPage";
+import { NUMBER_FIELDS, type FieldId } from "../../api/findingsPage";
 import { signoffCode } from "../../api/signoffs";
 import { userFacingApiError } from "../../api/s1Backend";
 import { formatSavedAt } from "../../utils/formatSavedAt";
 import { save, settleConflict, type, useField } from "./drafts";
-
-export const NUMBER_FIELDS: readonly NumberFieldId[] = ["corrected_location", "uncorrected_location", "corrected_market", "uncorrected_market"];
 
 /** How long after the last keystroke a field saves by itself. */
 export const SAVE_AFTER_MS = 1500;
@@ -97,22 +95,25 @@ export function FieldInput({ field, label, showLabel = true }: { field: FieldId;
       {draft?.theirs ? (
         <div className="s1-fc-conflict" role="alert">
           <span id={problemId} className="s1-fc-problem">
-            Not saved. Changed by {draft.theirs.updated_by}
+            {/* With nothing typed there is nothing of theirs to save or keep: only the other person's text to take. */}
+            {draft.untyped ? "" : "Not saved. "}Changed by {draft.theirs.updated_by}
             {draft.theirs.updated_at ? ` · ${formatSavedAt(draft.theirs.updated_at)}` : ""}
           </span>
           <blockquote className="s1-fc-theirs" dir="auto">{draft.theirs.value}</blockquote>
           <span className="s1-fc-actions">
-            <button
-              type="button"
-              className="s1-button s1-button--compact"
-              disabled={ctx.readOnly}
-              onClick={() => {
-                settleConflict(ctx.scope, field, "mine");
-                send();
-              }}
-            >
-              Keep mine
-            </button>
+            {draft.untyped ? null : (
+              <button
+                type="button"
+                className="s1-button s1-button--compact"
+                disabled={ctx.readOnly}
+                onClick={() => {
+                  settleConflict(ctx.scope, field, "mine");
+                  send();
+                }}
+              >
+                Keep mine
+              </button>
+            )}
             <button type="button" className="s1-button s1-button--compact" onClick={() => settleConflict(ctx.scope, field, "theirs")}>
               Use theirs
             </button>
