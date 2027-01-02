@@ -309,12 +309,14 @@ def test_a_unit_in_thousands_is_times_one_thousand_once(text: str) -> None:
     assert mwh(HEAD + text) == [1250.0]  # 1,250 thousand kWh = 1,250,000 kWh = 1,250 MWh
 
 
-@pytest.mark.parametrize("text", [
-    "All usage in thousands of kWh\nMeter\tUsage\tUnit\nM-1\t1,250\t'000 kWh\n",
-    "All usage in thousands of kWh\nMeter\tPeriod\tUsage (kWh)\nM-1\tJan\t1,250\n",
-])
-def test_thousands_said_in_a_note_or_twice_keeps_the_printed_figure_for_a_person(text: str) -> None:
-    assert mwh(HEAD + text) == [1.25] and held(HEAD + text)
+def test_thousands_said_twice_is_applied_once() -> None:
+    text = "All usage in thousands of kWh\nMeter\tUsage\tUnit\nM-1\t1,250\t'000 kWh\n"
+    assert mwh(HEAD + text) == [1250.0] and not held(HEAD + text)
+
+
+def test_thousands_said_only_in_a_note_is_applied_once_and_waits_for_a_person() -> None:
+    text = "All usage in thousands of kWh\nMeter\tPeriod\tUsage (kWh)\nM-1\tJan\t1,250\n"
+    assert mwh(HEAD + text) == [1250.0] and held(HEAD + text)
 
 
 def test_mwh_is_not_scaled() -> None:
@@ -439,6 +441,7 @@ def test_a_note_about_meter_readings_does_not_scale_the_usage_column() -> None:
 
 def test_a_kvarh_note_does_not_scale_kwh() -> None:
     assert mwh("Reactive energy in '000 kVArh\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12,000\n") == [12.0]
+    assert not held("Reactive energy in '000 kVArh\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12,000\n")
 
 
 def test_a_note_above_another_table_does_not_scale_this_one() -> None:
@@ -456,10 +459,10 @@ def test_a_kwh_note_does_not_scale_a_figure_in_mwh() -> None:
     assert mwh("Consumption in '000 kWh\nTotal usage: 1,250 MWh\n") == [1250.0]
 
 
-def test_a_note_over_a_table_is_never_silent() -> None:
+def test_a_note_still_scales_the_table_directly_under_it_and_is_never_silent() -> None:
     for text in ("Consumption in '000 kWh\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12\n",
                  "Consumption in '000 kWh\n" + HEAD + "Meter\tPeriod\tkWh Used\nM-1\tJan\t12\n"):
-        assert mwh(text) == [0.012] and held(text)
+        assert mwh(text) == [12.0] and held(text)
 
 
 # 4. a charge line of another period is not read with this bill's period
@@ -577,7 +580,7 @@ def test_a_kwh_figure_times_1000_is_scaled() -> None:
     assert full(HEAD + "Total usage: 1,250 kWh x 1000\n") == [(1250.0, None, None, *JAN)]
     assert full(HEAD + "Meter\tPeriod\tkWh x 1000\nM-1\tJan\t12\n") == [(12.0, None, None, *JAN)]
     note = "Usage figures are kWh x 1000\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12\n"
-    assert mwh(note) == [0.012] and held(note)
+    assert mwh(note) == [12.0] and held(note)
 
 
 # --- round 2 (re-review of 492bf8df) -----------------------------------------------------------------------------

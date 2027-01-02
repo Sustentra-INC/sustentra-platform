@@ -115,8 +115,8 @@ def unread(rows: Sequence[Any], read: Sequence[float], unit: Callable[[str], str
             (column, of), = columns.items()
             usage.append((table, column, of, [f for _, cells in table.lines
                                               if column in cells and (f := _figure(cells[column].text)) is not None]))
-    for table, column, of, figures in usage:
-        if not figures or any(known(f) for f in figures) or known(sum(figures)) or near(sum(figures), sum(read)) \
+    for table, column, of, printed in usage:
+        if not printed or any(known(f) for f in printed) or known(sum(printed)) or near(sum(printed), sum(read)) \
                 or _NO_FURTHER_USE.search(table.above) or _PART.search(table.above):
             continue
         rest = [_norm(h) for n, h in enumerate(table.heads) if n != column]

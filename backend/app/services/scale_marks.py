@@ -54,7 +54,8 @@ _OTHER_SUBJECT = re.compile(
     r"[$\u20ac\u00a3]|\b(?:costs?|prices?|charges?|dollars?|usd|spend|payments?|revenues?|sales|budget|currency|eur|gbp|"
     r"customers?|population|residents?|households?|homes?|families|employees?|staff|headcount|people|persons?|"
     r"students?|visitors?|patients?|members?|passengers?|expenses?|expenditures?|income|profits?|earnings|fees?|tax(?:es)?|guests?|"
-    r"users?|subscribers?|workers?|citizens?|inhabitants?|attendance|footfall|tenants?|number of|counts? of|turnover|payroll|fte|meals|tickets)\b", re.I)
+    r"users?|subscribers?|workers?|citizens?|inhabitants?|attendance|footfall|tenants?|number of|counts? of|turnover|payroll|fte|meals|tickets|"
+    r"reactive|demand|k?w|kvarh?|kvah?)\b", re.I)
 # the words of a note that speaks of a whole table, wherever it stands
 _REACHES = re.compile(r"\b(?:all|figures?|amounts?|quantities|values?|numbers|volumes|everything|data|stated|shown|reported|"
                       r"expressed|presented|multipl(?:y|ied)|rounded|scale|note)\b", re.I)
@@ -538,7 +539,7 @@ def reaches(text: str) -> bool:
 def note_reaches(text: str, thermal: bool = False) -> list[Mark]:
     """The marks of a line of text that may speak of figures printed elsewhere."""
 
-    return of_figures(text, [m for m in marks_in(text, thermal) if not m.weak and not m.heading_only and not m.defines])
+    return of_figures(text, [m for m in marks_in(text, thermal) if not m.weak and not m.heading_only and not m.defines and m.beside is None])
 
 
 def sheet_marks(name: str, thermal: bool = False) -> list[Mark]:
