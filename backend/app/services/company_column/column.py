@@ -42,7 +42,7 @@ WORKBOOK_CELL, ENTERED = "workbook_cell", "entered"
 MAX_TEXT = 200
 MAX_NUMBER = 1e15
 MAX_ALSO_IN = 10
-READER = 7  # 7: a heat content is a higher one only where its header or row says so, or nothing says lower; a line with records takes its total from their tab only; a number with no certain unit is left empty. An older read is redone
+READER = 8  # 8: no figure stated in thousands or millions is taken for plain units; 7: a heat content is a higher one only where its header or row says so, or nothing says lower; a line with records takes its total from their tab only; a number with no certain unit is left empty. An older read is redone
 HEAT_READER = 7  # the first whose higher heating values can be relied on: no method is read from an older read
 SUPERSEDED = "superseded_lower"  # on a ``hhv.<n>`` record whose cell now reads as a lower value: not used, not shown
 MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
@@ -84,16 +84,19 @@ def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | 
 
 def with_ai_answers(record: dict[str, Any], before: Mapping[str, Any],
                     refuses: Callable[[str, str, int], bool] = lambda *_: False,
-                    lower: Callable[[str, str], bool] = lambda *_: False) -> dict[str, Any]:
+                    lower: Callable[[str, str], bool] = lambda *_: False,
+                    scaled: Callable[[str, str, str], bool] = lambda *_: False) -> dict[str, Any]:
     """A workbook read again by the rules alone (they read more than when it was first read) keeps what Sustentra's AI had
     found in it and the rules do not, except in a row that is, or may be, about vehicles. A heat content it took for a
-    higher one, in a cell that is a lower one (the rules read it so, or ``lower(sheet, cell)``), is kept as that."""
+    higher one, in a cell that is a lower one (the rules read it so, or ``lower(sheet, cell)``), is kept as that. One with
+    a unit that may be in thousands or millions of it (``scaled(value id, sheet, cell)``) is not kept."""
 
     for value_id, item in (before.get("found") or {}).items():
         source = item.get("source") or {}
         if refuses(value_id, str(source.get("sheet")), (parse_a1(str(source.get("cell") or "")) or (0, 0))[0]):
             continue
-        if item.get("origin") != "ai":
+        if item.get("origin") != "ai" or (
+                item.get("unit") and scaled(value_id, str(source.get("sheet")), str(source.get("cell") or ""))):
             continue
         if value_id.startswith("hhv."):
             lower_cells = {_cell_of(v.get("source")) for k, v in record["found"].items() if k.startswith("lhv.")}

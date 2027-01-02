@@ -84,6 +84,7 @@ def locate(grid: grids.Grid, lines: Sequence[rules.LineRef], *, ai: AiLocator | 
             for value_id in cv.totals_off_the_records_tab({k: (v.sheet, v.value) for k, v in line.found.items()}):
                 del line.found[value_id]
     marked = scaled.Marked(grid)
+    located.scaled_at = marked.scaled_at
     for line in located.lines.values():  # last, so a dropped value is not asked of the AI again
         scaled.without_scaled_units(grid, line.found, marked)
         cv.drop_uncertain_units(line.found)

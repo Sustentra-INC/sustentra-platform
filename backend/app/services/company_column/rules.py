@@ -2171,7 +2171,7 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
                             kind is None and _NEVER_USE.search(norm(head)) and not _GALLONS.search(norm(head)))):
                         continue
                     measure = "converted" if kind is not None and kind.name == "converted" else "activity"
-                if any(scaled.marks(t) for t in (*head.split(" | "), written_unit, *titles)):
+                if any(scaled.of_amounts(t) for t in (*head.split(" | "), written_unit, *titles)):
                     unit = None  # "thousand gal": not read
                 if namesake:
                     namesakes.append(len(out))

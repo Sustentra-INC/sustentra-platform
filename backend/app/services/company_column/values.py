@@ -153,6 +153,8 @@ class Located:
     refuses: Callable[[str, str, str, int], bool] = field(default=lambda *_: False, repr=False, compare=False)
     # (sheet, cell) -> a heat content there is a lower (net) heating value, by its header, its row or a note
     lower_at: Callable[[str, str], bool] = field(default=lambda *_: False, repr=False, compare=False)
+    # (value id, sheet, cell): whether the figure there may be in thousands or millions of its unit
+    scaled_at: Callable[[str, str, str], bool] = field(default=lambda *_: False, repr=False, compare=False)
     dropped: dict[str, int] = field(default_factory=dict)  # AI answers dropped by the cell check, by reason
 
     def line(self, key: str) -> LineLocated:
