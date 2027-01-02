@@ -115,11 +115,11 @@ _CATEGORIES = (  # GHG Protocol, Corporate Value Chain (Scope 3) Standard, 2011,
     ("purchased goods and services", r"purchased\s+goods(?:\s+(?:and|&)\s+services)?"), ("capital goods", r"capital\s+goods"),
     # with what table 5.4 (pages 34 and 41) puts in it by name: the energy lost in transmission and distribution
     ("fuel- and energy-related activities", r"(?:fuel[-\s]+and\s+energy[-\s]+related(?:\s+activities)?|(?:transmission\s+(?:and|&)\s+"
-     r"distribution(?:\s+\(T\s*&\s*D\))?|T\s*(?:&|and)\s*D)\s+loss(?:es)?)"),
+     r"distribution(?:\s+\(T\s*&\s*D\))?|T\s*(?:&|and)\s*D)\s+loss(?:es)?(?:\s+of\s+(?:purchased\s+)?electricity)?)"),
     ("upstream transportation and distribution", r"upstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?"),
     # page 44: disposal in a landfill is one of its treatments
     ("waste generated in operations", r"(?:waste(?:\s+generated)?(?:\s+in\s+operations)?|waste\s+(?:(?!sold\b)\w+\s+){0,5}landfills?)"),
-    ("business travel", r"business\s+travel"), ("employee commuting", r"(?:(?:employees?['’]?|staff)\s+)?commuting"),  # page 46
+    ("business travel", r"business\s+travel"), ("employee commuting", r"(?:(?:employees?['’]?|staff)\s+)?commuting(?:\s+by\s+(?:employees|staff))?"),  # page 46
     ("upstream leased assets", r"upstream\s+leased\s+assets"),
     ("downstream transportation and distribution", r"downstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?"),
     ("processing of sold products", r"processing\s+of\s+sold\s+products"), ("use of sold products", r"use\s+of\s+sold\s+products"),
@@ -214,7 +214,7 @@ CHECKED = (
     # Corporate Standard, chapter 3, page 17: "two distinct approaches", the equity share and the control approaches
     Figure("the two approaches to consolidation, both named in the same sentence (equity share and control)",
            "There are two consolidation approaches, equity share and control.",
-           r"\b(two|2)\s+(?:\w+\s+){0,2}approaches\b", r"(?=.*\bequity\s+share\b)(?=.*\bcontrol\b)",
+           r"\b(two|2)\s+(?:\w+\s+){0,2}(?:approaches|ways)\b", r"(?=.*\bequity\s+share\b)(?=.*\bcontrol\b)",
            rf"{_NOT_SO}|\bscopes?\s*[123]\b|-based\b"),
     # U.S. Energy Information Administration, Glossary, "Therm" (opened): one hundred thousand (100,000) Btu
     Figure("a therm of 100,000 British thermal units (Btu)", "A therm is 100,000 Btu.",

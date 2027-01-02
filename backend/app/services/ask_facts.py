@@ -1507,7 +1507,7 @@ class Checker:
             pass  # both totals stand in the sentence, and the answer says which months the one or the other lacks
         elif first.months != second.months:
             if not word:
-                if not self._each_its_months(span_tokens, first, second):
+                if not self._each_its_months(span_tokens, first, second, place):
                     raise Wrong("comparison_other_months", "The two figures are of different months: give each with its own months.")
             elif None in (told("month", first, True), told("month", first, False)):
                 raise Wrong("comparison_other_months", "The two figures are of different months: give each with its own months.")
@@ -1516,7 +1516,7 @@ class Checker:
             own = [t for t in span_tokens if t.kind == "period"] or [t for t in said if t.kind == "period"]
             whole = any(t.value[0] == "whole" for t in own)
             given = {m for t in own if t.value[0] == "months" for m in self.records.months if _says(t.value[1], m)}
-            if first.months != self.records.months and (given != first.months or whole):
+            if (given and given != first.months) or (first.months != self.records.months and (not given or whole)):
                 raise Wrong("comparison_months_not_said", "Say which months the two figures are of: " + ", ".join(sorted(first.months)) + ".")
         if not word:
             return
@@ -1539,36 +1539,45 @@ class Checker:
             if not re.search(r"(?:\b(?:not|never|no|cannot|neither|without)|n['’]t)\b[^.;:\n]*$", place.text[:m.start()], re.IGNORECASE):
                 raise Wrong("comparison_other_months", "The two figures are of different months, so they are not compared like for like.")
 
-    def _each_its_months(self, span_tokens: Sequence[Token], first: Side, second: Side) -> bool:
-        """"The gap between A in March and B in April": the months after each facility are that figure's own. Of one
-        facility, the months of both are given."""
+    def _each_its_months(self, tokens_: Sequence[Token], first: Side, second: Side, place: Place) -> bool:
+        """"The gap between A in March and B in April", "in March A …, B in April": each facility beside its own figure's
+        months. Of one facility, the months of both are given."""
 
-        named = [t for t in span_tokens if t.kind == "site"]
-        dated = [t for t in span_tokens if t.kind == "period" and t.value[0] == "months"]
+        dated = [t for t in tokens_ if t.kind == "period" and t.value[0] == "months"]
 
-        def given(tokens: Iterable[Token]) -> set[str]:
-            return {m for t in tokens for m in self.records.months if _says(t.value[1], m)}
+        def given(some: Iterable[Token]) -> set[str]:
+            return {m for t in some for m in self.records.months if _says(t.value[1], m)}
 
         if first.of("site") == second.of("site"):
             return given(dated) == set(first.months | second.months)
+        named: dict[str, int] = {}
+        for t in tokens_:
+            if t.kind == "site":
+                named.setdefault(t.value, t.start)
         if len(named) != 2:
             return False
-        own = {named[0].value: given(t for t in dated if named[0].start < t.start < named[1].start),
-               named[1].value: given(t for t in dated if t.start > named[1].start)}
-        return all(t.start > named[0].start for t in dated) and all(
-            one.months == own.get(next(iter(one.of("site")), "")) for one in (first, second))
+        (one, at), (other, then) = sorted(named.items(), key=lambda x: x[1])
+        before, between, after = (given(t for t in dated if a <= t.start < b) for a, b in ((0, at), (at, then), (then, len(place.text) + 1)))
+        if before and between:
+            return False
+        own = {one: before or between, other: after}
+        return all(side.months == own.get(next(iter(side.of("site")), "")) for side in (first, second))
 
     def _gaps_told(self, place: Place, sides: Sequence[Side]) -> bool:
         """Whether the answer itself gives both figures beside the difference, and says for each facility every month of
         the reporting period its figure has no bill for."""
 
         start, end = place.sentence
+        if any(t.kind == "period" and start <= t.start < end for t in place.found):
+            return False  # the totals are of all the months each has, not of one that is named
         if not {abs(one.value) for one in sides} <= {abs(t.value) for t in place.found if t.kind == "number" and t.value is not None and start <= t.start < end}:
             return False
         for one in sides:
             lacks = self.records.months - one.months
             told = {m for a, b in place.sentences if _ABSENT.search(place.text[a:b])
                     and {t.value for t in place.found if t.kind == "site" and a <= t.start < b} == one.of("site")
+                    and all(t.value in one.tags for t in place.found  # no bill of another fuel
+                            if t.kind == "label" and t.value[0] in ("fuel", "category") and a <= t.start < b)
                     for t in place.found if t.kind == "period" and t.value[0] == "months" and a <= t.start < b
                     for m in self.records.months if _says(t.value[1], m)}
             if not lacks <= told:
@@ -1840,12 +1849,13 @@ class Checker:
         if a.months and b.months and a.months != b.months and sites[0] != sites[1]:
             self._not_alike(place)
             if self._of_all_held(place, [(owners, one.months, one.tags) for owners, one in zip(sites, (a, b), strict=True)]) or self._gaps_told(
-                    place, [Side(shown, one.months, frozenset(("site", o) for o in owners)) for owners, one, (_, shown, *_) in zip(
+                    place, [Side(shown, one.months, one.tags | {("site", o) for o in owners}) for owners, one, (_, shown, *_) in zip(
                         sites, (a, b), each, strict=True)]):
                 return
             files = {ref for t in said if t.kind == "doc" for ref in t.value}
-            given = {m for t in said if t.kind == "period" and t.value[0] == "months" for m in self.records.months if _says(t.value[1], m)}
-            if not {_base(ref) for ref, *_ in each} <= files and not a.months | b.months <= given:
+            own = [Side(shown, one.months, frozenset(("site", o) for o in owners)) for owners, one, (_, shown, *_) in zip(
+                sites, (a, b), each, strict=True)]
+            if not {_base(ref) for ref, *_ in each} <= files and not self._each_its_months(said, own[0], own[1], place):
                 raise Wrong("comparison_other_months", "The two figures are of different months: give each with its own months.")
         if word and set(out.sides) == {"reported", "recalculated"} and self._company_side(place, word) not in ("", out.sides[0]):
             raise Wrong("comparison_order", "Say it the way round the fact does: the first figure's side first, then the second's.")
@@ -2160,7 +2170,7 @@ _EVENTS = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in 
 _EVENT_DATE = re.compile(
     r"\b(client\s+(?:(?:has|had|already)\s+)*sent|replied|respond\w*|answered|got\s+back|came\s+back|resolved|closed|received|arrived|came|uploaded|"
     r"provided|supplied|delivered|raised|created|opened|sent|went|asked|requested|withdrawn|accepted|reviewed|approved|excluded|"
-    r"left\s+out|not\s+counted|set\s+aside|decided)\b(?:(?!\b(?:for|covering|cover\w*|sold|because|asks?(?!-\d)|asking|of)\b)[^.;:,(\n])*?"
+    r"left\s+out|not\s+counted|set\s+aside|decided)\b(?:(?!\b(?:for|covering|cover\w*|sold|because|asks?(?!-\d)|asking|of)\b)(?:[^.;:,(\n]|\.(?=\w)))*?"
     r"\b(?:in|on|during|since|by|before|after)\s+$", re.IGNORECASE)
 _BILLS_HELD = re.compile(r"\b(?:bills|invoices)\s+(?:(?:that\s+)?(?:are|were)\s+)?(?:held|on\s+file|we\s+(?:have|hold)|received)\b", re.IGNORECASE)
 _LIKE_FOR_LIKE = re.compile(r"\blike[\s-]+(?:for|with|to)[\s-]+like\b|\bmonth[\s-]+(?:for|by|to)[\s-]+month\b|\bsame\s+(?:\w+\s+)?(?:months?|period)\b"

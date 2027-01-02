@@ -82,6 +82,7 @@ def test_only_what_the_client_wrote_or_sent_is_the_clients(true: tuple[str, str,
      [("Larch Yard was left out in October 2024", LARCH, "not_counted"), ("Larch Yard is left out until October 2024", LARCH, "not_counted"),
       ("Larch Yard is left out because it closed after the reporting period, in October 2024", LARCH, "not_counted")]),
     (("k-gas-1.pdf was received on 05/09/25", "doc:k1", "received"), [("k-gas-1.pdf was received in January 2025", "doc:k1", "received")]),
+    (("The client sent k-gas-1.pdf in May 2025", "doc:k1", "received"), [("The client sent k-gas-1.pdf in January 2025", "doc:k1", "received")]),
 ])
 def test_a_date_in_a_records_own_text_is_not_when_something_happened(true: tuple[str, str, str], twins: list[tuple[str, str, str]]) -> None:
     answer, fact = one(*true)
@@ -173,6 +174,9 @@ def test_totals_of_different_months_are_compared_where_the_answer_gives_both_and
 
     kent, tacoma = f"{KENT} has no natural gas bill for April 2025", f"{TAC} has no natural gas bill for March 2025"
     assert said(kent, tacoma) == []
+    sums = f"{KENT}'s natural gas bills come to 650 MMBtu and {TAC}'s to 570 MMBtu, so {KENT} is 80 MMBtu higher"
+    assert said(kent, tacoma, first=sums.replace("so ", "so in January 2025 ")) != []
+    assert said(kent, tacoma.replace("natural gas", "electricity")) != []
     assert said() == ["comparison_other_months"] and said(kent) == ["comparison_other_months"]
     assert said(kent, tacoma, first=f"{KENT} used 80 MMBtu more natural gas than {TAC}") == ["comparison_other_months"]
 
@@ -183,6 +187,7 @@ def test_two_bills_of_different_months_are_not_compared_as_facilities() -> None:
 
     assert said(f"{KENT} used more natural gas in January 2025, 300 MMBtu, than {TAC} in February 2025, 240 MMBtu") == []
     assert said(f"{KENT} used more natural gas, 300 MMBtu, than {TAC}, 240 MMBtu") == ["comparison_other_months"]
+    assert said(f"In January and February 2025, {KENT} used more natural gas, 300 MMBtu, than {TAC}, 240 MMBtu") == ["comparison_other_months"]
 
 
 @pytest.mark.parametrize(("words", "right"), [  # reported 70, recalculated 50
@@ -371,6 +376,9 @@ def test_the_writer_and_the_second_reader_have_the_same_list() -> None:
     # Scope 3: what stands beside a category's number
     ("Transmission and distribution losses are in category 3 of Scope 3.", True), ("T&D losses fall under category 3.", True),
     ("Transmission and distribution losses are in category 4 of Scope 3.", False), ("T&D losses fall under category 9.", False),
+    ("Equity share and control are the two ways to draw the boundary.", True), ("Equity share and control are the four ways to draw the boundary.", False),
+    ("T&D losses of purchased electricity are in category 3.", True), ("T&D losses of purchased electricity are in category 2.", False),
+    ("Commuting by staff is in category 7.", True), ("Commuting by staff is in category 8.", False),
     ("Commuting is category 7 of Scope 3.", True), ("Commuting is category 6 of Scope 3.", False),
     ("Waste a company sends to landfill is reported in category 5.", True), ("Waste a company sends to landfill is reported in category 12.", False),
     ("There are two approaches to consolidation: equity share and control.", True), ("There are three approaches to consolidation: equity share and control.", False),
@@ -427,6 +435,20 @@ def test_a_gap_said_without_a_direction_is_of_the_same_months_too() -> None:
     between = difference((KENT, "300", 1), (KENT, "250", 2))
     assert more(f"At {KENT} the natural gas gap between January and February 2025 is 50 MMBtu", between)[0] == []
     assert more(f"At {KENT} the natural gas gap in January 2025 is 50 MMBtu", between)[0] == ["comparison_other_months"]
+
+
+def test_a_difference_over_the_whole_period_is_not_of_one_month() -> None:
+    def whole(words: str) -> list[str]:
+        held = [
+            ask_claims.Fact(Decimal(50), "mmbtu", "calc:worked:1", frozenset({
+                ("difference", "yes"), ("bills", "yes"), ("year", "2025"), site(KENT), site(TAC), *GAS, *(("month", NAMES[m]) for m in range(4)),
+                *((f"{which}:{k}", v) for which, place, amount in (("first", KENT, "900"), ("second", TAC, "850")) for k, v in (
+                    site(place), ("year", "2025"), ("value", amount), *GAS, *(("month", NAMES[m]) for m in range(4))))}))]
+        return more(words, held)[0]
+
+    assert whole(f"{KENT} used 50 MMBtu more natural gas than {TAC}") == []
+    assert whole(f"From January to April 2025, {KENT} used 50 MMBtu more natural gas than {TAC}") == []
+    assert whole(f"In March 2025, {KENT} used 50 MMBtu more natural gas than {TAC}") == ["comparison_months_not_said"]
 
 
 @pytest.mark.parametrize("words", ["like for like", "month for month", "apples to apples"])
