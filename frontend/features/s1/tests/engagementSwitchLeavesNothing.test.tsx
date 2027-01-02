@@ -235,6 +235,19 @@ describe("switching to another engagement", () => {
     expect(saves).toEqual([]);
   });
 
+  it("switched with the Activity log open, the first one's page goes, and no two parts of the screen share a key", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await open("requests");
+    expect(text()).toContain("ALPHA");
+    await go("Activity log");
+    expect(screen.getByRole("dialog", { name: "Activity log" })).toBeInTheDocument();
+    await switchTo("Second engagement");
+    await go("Verification");
+    expect(await leaks()).toEqual([]);
+    expect(errors.mock.calls.filter(([said]) => /same key/.test(String(said)))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("the open engagement picked again on Setup stays as it is", async () => {
     await open();
     await go("Engagement setup");
