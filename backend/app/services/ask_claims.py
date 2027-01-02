@@ -56,8 +56,6 @@ def unit_after(text: str, at: int) -> str:
 
 SUMMARY_REFUSAL = "A value from a summary document or company workbook is reference only and is never added to others."
 UNCOUNTED_REFUSAL = "Only values that are in the totals can be added together."
-FLAGGED_REFUSAL = ("The quality check flags two of these records as duplicates or overlapping, so they are not added. Show the "
-                   "documents, or sum of a list_records list, which names them with their figures.")
 MEASURE_REFUSAL = "These measure different things and cannot be combined."
 SIDE_REFUSAL = "A reported figure and a recalculated one can only be compared (difference)."
 BASIS_REFUSAL = "Location-based and market-based figures can only be compared (difference)."

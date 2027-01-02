@@ -41,7 +41,6 @@ from backend.app.services import request_service
 from backend.app.services import request_tree_service as rts
 from backend.app.services.ask_claims import (
     BASIS_REFUSAL,
-    FLAGGED_REFUSAL,
     MEASURE_REFUSAL,
     OVERLAP_REFUSAL,
     PART_REFUSAL,
@@ -52,7 +51,7 @@ from backend.app.services.ask_claims import (
     WHOLE_REFUSAL,
 )
 from backend.app.services.ask_sustentra import Evidence, Figure, Ref, ToolArgs, ToolCall, Worked, doc_ref
-from backend.app.services.ask_words import gas_tonnes, is_number, percent, quantity, tonnes
+from backend.app.services.ask_words import gas_tonnes, is_number, percent, quantity, quoted, tonnes
 
 logger = logging.getLogger("sustentra.ask")
 
@@ -604,16 +603,26 @@ def _own_tags(kind: str, record: Any, rejected: bool) -> set[tuple[str, str]]:
     return out
 
 
-def _own_site(loaded: Any, decisions: dict[str, Any], doc: Any, kind: str, record: Any, rejected: bool) -> str:
-    """The facility of a record that is on no line: the one a reviewer chose for its document, else the one its own name,
-    address or number is of, by the rules every bill is placed by."""
+def _own_site(loaded: Any, decisions: dict[str, Any], doc: Any, kind: str, record: Any, rejected: bool) -> tuple[str, str]:
+    """(the facility of a record: the one a reviewer chose for its document, else the one its own name, address or number is
+    of, by the rules every bill is placed by; the facility it names itself, when a reviewer chose another)."""
 
     from backend.app.services.reviewed_evidence import _row_site, place_on_facility
 
     placed = place_on_facility(loaded.facilities, decisions, doc.document_id, record, loaded.company)
-    found = placed.facility or (None if placed.ambiguous or placed.conflict else _row_site(loaded.facilities, _said_value(record.fields.get("facility_name"), rejected),
-                      _said_value(record.fields.get("service_address"), rejected), "MOBFUEL" in kind, loaded.company))
-    return str(found["name"]) if found else ""
+    called = _said_value(record.fields.get("facility_name"), rejected)
+    itself = _row_site(loaded.facilities, called, _said_value(record.fields.get("service_address"), rejected), "MOBFUEL" in kind, loaded.company)
+    found = placed.facility or (None if placed.ambiguous or placed.conflict else itself)
+    other = str(itself["name"]) if itself else called
+    site = str(found["name"]) if found else ""
+    return site, other if placed.by == "reviewer" and other != site else ""
+
+
+def _not_in(doc: Any, record: Any, lines: set[str], totals: _Totals) -> str:
+    """Why Verification counts a record in no total, when nobody rejected it or set its document aside."""
+
+    return ("not on a calculation line" if not lines else "its calculation line is left out of the totals" if lines <= totals.lines_left_out else
+            "left out of the totals" if (doc.document_id, record.label) in totals.records_left_out else "another of its values is not accepted")
 
 
 def _state_of(doc: Any, loaded: Any, decisions: dict[str, Any], totals: _Totals, site_of: Callable[[Any], str], name_of: Callable[[str], str]) -> ask_records.DocState:
@@ -646,12 +655,15 @@ def _state_of(doc: Any, loaded: Any, decisions: dict[str, Any], totals: _Totals,
             tags.add(("refrigerant", code[1].casefold()))
         every |= tags
         site = site_of(doc.facility_ids[position] if position < len(doc.facility_ids) else None)
-        if not site and (aside or out) and not summary:
-            site = next((found for key in sorted(lines[position]) if (found := site_of(key.rsplit(":", 1)[-1]))), "") or _own_site(loaded, decisions, doc, kind, record, out)
+        chosen = bool((decisions.get(doc.document_id) or {}).get("facilityId"))
+        own, called = _own_site(loaded, decisions, doc, kind, record, out) if not summary and (chosen or not site and (aside or out)) else ("", "")
+        if not site and (aside or out):
+            site = next((found for key in sorted(lines[position]) if (found := site_of(key.rsplit(":", 1)[-1]))), "") or own
         wide = not site and ("category", "mobile") in tags and any(key.rsplit(":", 1)[-1] == cl.COMPANY_ANCHOR for key in lines[position])
         sites |= {site} if site else set()
         held = (doc.document_id, record.label) in totals.awaiting
         standing = _record_standing(doc, position, record, aside, totals)
+        left = _not_in(doc, record, lines[position], totals) if standing == "not_counted" and not aside else ""
         flagged = flagged or any(totals.duplicates.get(record_key_of(x)) for x in (record.parts or [record]))
         unit_field = record.fields.get("activity_unit")
         row = None if page is None or summary else _page_row(doc, record, page)
@@ -676,7 +688,7 @@ def _state_of(doc: Any, loaded: Any, decisions: dict[str, Any], totals: _Totals,
             (dropped if gone else values).append(ask_records.Value(
                 number, unit, reviewed, not gone and standing == "counted" and reviewed and (page is None or row is not None), start, end,
                 site, what, {"refrigerant_added": "added", "refrigerant_recovered": "recovered"}.get(key, ""), key if stated else "",
-                frozenset(tags), gone, wide))
+                frozenset(tags), gone, wide, "" if gone else left, called if called != site else ""))
     whole = [] if summary else [row for row in (page or {}).values() if row not in used and _number_of(row.get("quantity")) is not None]
     if whole:  # the document's accepted total is what the page counts, in place of its records
         values = [ask_records.Value(_number_of(row["quantity"]), str(row.get("unit") or ""), True, True,
@@ -745,8 +757,40 @@ async def records(ctx: Context) -> ask_records.Records:
             gaps.append(ask_records.Gap(f"calc:check:{safe(check.get('id'))}", str(check.get("facility") or ""), ask_claims.check_tags(check),
                                         months, str(said(check.get("message")) or ""), detail.get("coverage_percent") is not None))
     out.gaps = tuple(gaps)
+    out.overlaps = _overlaps(ctx.read["recalculation"].get("quality_checks") or [], out, loaded)
     ctx.read["records"] = out
     return out
+
+
+def _overlaps(checks: list[dict[str, Any]], held: ask_records.Records, loaded: Any) -> tuple[ask_records.Overlap, ...]:
+    """The pairs of bills the quality checks still ask about, with what tells the two apart."""
+
+    from backend.app.services.engagement_recalculation_service import record_key_of
+    from backend.app.services.facility_identifiers import same_number
+
+    ids = {record_key_of(part): {what: _said_value(record.fields.get(f"{what}_number")) for what in ("account", "meter")}
+           for doc in loaded.docs for record in doc.records for part in (record.parts or [record])}
+    out = []
+    for check in checks:
+        if check.get("resolved") or check.get("settled"):
+            continue
+        keys = {r["record_key"]: f"doc:{r['document_id']}" for r in check.get("record_refs") or []}
+        detail = check.get("detail") or {}
+        pairs = check.get("record_pairs") or ([list(keys)[:2]] if check.get("trigger") == "revised_bill_replaces_earlier" and len(keys) > 1 else [])
+        for a, b in pairs:
+            refs = tuple(dict.fromkeys((keys[a], keys[b])))
+            if any(r not in held.documents for r in refs):
+                continue
+            values = [[v for v in held.documents[r].values if v.number is not None] for r in (keys[a], keys[b])]
+            months = ask_records.months_between(str(detail.get("overlap_start") or ""), str(detail.get("overlap_end") or "")) or (
+                frozenset(m for v in values[0] for m in v.months) & frozenset(m for v in values[1] for m in v.months))
+            one, two = ids.get(a, {}), ids.get(b, {})
+            what = "" if check.get("trigger") in data_quality_checks.DUPLICATE_TRIGGERS or check.get("trigger") == "revised_bill_replaces_earlier" else next(
+                (k for k in ("account", "meter") if one.get(k) and two.get(k) and not same_number(one[k], two[k])), "")
+            sites = {v.site for side in values for v in side if not months or v.months & months}
+            out.append(ask_records.Overlap(refs, next(iter(sites)) if len(sites) == 1 else "", months, what,
+                                           frozenset({one[what].casefold(), two[what].casefold()}) if what else frozenset()))
+    return tuple(out)
 
 
 def _setup(ctx: Context, period: list[str], approach: str | None, decided: dict[str, Any]) -> dict[str, tuple[str, ...]]:
@@ -897,10 +941,10 @@ def _quantity_entry(doc: Any, group: list[_Held], totals: _Totals | None, refs: 
     figure = f"quantity|{key}|{site}|{what}|{first.state}{suffix}".replace(";", ",")
     stated = summary and key.endswith("_total")
     flow = {"refrigerant_added": " added", "refrigerant_recovered": " recovered"}.get(key, "")
-    told = (f"{ask_records.stated_of(key)} as stated by the company in {ask_words.quoted(name, 120)}" if stated else
-            _told(name, f"{ask_fuels.in_words(first.says)}{flow}", ask_words.quoted(site) if site else "", ask_words.period(*period.values()) if period else ""))
+    told = (f"{ask_records.stated_of(key)} as stated by the company in {quoted(name, 120)}" if stated else
+            _told(name, f"{ask_fuels.in_words(first.says)}{flow}", quoted(site) if site else "", ask_words.period(*period.values()) if period else ""))
     _figure(refs, ref, figure, total, unit, label, standing=first.standing, records=keys, duplicates=flagged, pending=pending,
-            told=told, short=ask_words.quoted(name, 120), rounded=quantity, **identity)
+            told=told, short=quoted(name, 120), rounded=quantity, **identity)
     return {"ref": ref, "figure": f"{ref}|{figure}", "field": label_field,
             "reported" if stated else "quantity": quantity(float(total)), "unit": unit,
             **({"total_of": key} if stated else {}), **({"on_line": lines} if lines else {}),
@@ -913,7 +957,7 @@ def _told(name: str, *about: str) -> str:
     """What a figure is of, in a sentence: the record's own name in quotation marks, and what is known of it."""
 
     held = ", ".join(" ".join(a.split()) for a in about if a.strip())
-    return f"{ask_words.quoted(name, 120)} ({held})" if held else ask_words.quoted(name, 120)
+    return f"{quoted(name, 120)} ({held})" if held else quoted(name, 120)
 
 
 def _covers_of_total(key: str) -> frozenset[tuple[str, ...]]:
@@ -994,7 +1038,7 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
                 _figure(refs, ref, f"{_field_label(name)}|{record.record_index}", shown, item.unit, _field_label(name),
                         measure="activity" if name == "activity_quantity" else f"field:{name}",
                         covers=bill("", wanted, f"r:{record.record_index}"), standing=standing, records=keys,
-                        duplicates=flagged, short=ask_words.quoted(file, 120), told=_told(file, _field_label(name).lower(), ask_words.quoted(site) if site else "", ask_words.period(*_span(record))),
+                        duplicates=flagged, short=quoted(file, 120), told=_told(file, _field_label(name).lower(), quoted(site) if site else "", ask_words.period(*_span(record))),
                         pending=frozenset() if reviewed else frozenset({f"{wanted}:{record.record_index}"}))
             values.append({
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
@@ -1106,7 +1150,7 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                         clip(v.get("file_name"), 80) or "Document", measure="activity",
                         covers=bill(key, did, f"s:{month}:{v.get('page')}"), standing=standing,
                         records=frozenset({str(v["record_key"])}) if v.get("record_key") else frozenset(),
-                        duplicates=flagged, told=_told(clip(v.get("file_name"), 120) or "Document", ask_words.quoted(tag) if tag else "", ask_words.quoted(site) if site else "", ask_words.period(
+                        duplicates=flagged, told=_told(clip(v.get("file_name"), 120) or "Document", quoted(tag) if tag else "", quoted(site) if site else "", ask_words.period(
                             str(v.get("service_period_start") or ""), str(v.get("service_period_end") or ""))),
                         pending=frozenset() if accepted else frozenset({f"{did}:{month}:{v.get('page')}"}))
             picked["quantity"] = quantity(picked["quantity"])
@@ -1277,16 +1321,16 @@ def _recalculation_rows(r: dict[str, Any], refs: Collector,
         # the key's anchor, or the line's own label where it is a listed facility's name
         site = sites(key.rsplit(":", 1)[-1]) or sites(f"label:{ln.get('label') or ''}")
         scope = {"s1": "1", "s2": "2", "scope1": "1", "scope2": "2"}.get(str(ln.get("scope") or ""), "")
-        told = _told(tag or key, "" if not site or site in tag else ask_words.quoted(site), f"Scope {scope}" if scope else "")
+        told = _told(tag or key, "" if not site or site in tag else quoted(site), f"Scope {scope}" if scope else "")
         where = {"line_key": key, **({"site": site} if site else {})}
         held: dict[str, Any] = {}  # a line left out of the boundary, or of no known source, has no place in a total
         if scope and source and not ln.get("excluded_from_boundary") and ln.get("category") != "biogenic":
             held = {"measure": "co2e", "covers": emissions(scope, source, key)}
         _figure(refs, ref, "total_co2e_t", results.get("total_co2e_t"), "t CO2e", label, lacking,
-                side="recalculated", basis="location" if scope == "2" else "", short=ask_words.quoted(tag or key, 120),
+                side="recalculated", basis="location" if scope == "2" else "", short=quoted(tag or key, 120),
                 told=f"{told}{' (location-based)' if scope == '2' else ''}, recalculated by Sustentra", **held)
         _figure(refs, ref, "reported_total_co2e_t", ln.get("reported_total_co2e_t"), "t CO2e", label,
-                side="reported", basis="unknown" if scope == "2" else "", short=ask_words.quoted(tag or key, 120), **held,  # which basis was reported is not said
+                side="reported", basis="unknown" if scope == "2" else "", short=quoted(tag or key, 120), **held,  # which basis was reported is not said
                 told=f"{told}{' (basis not stated)' if scope == '2' else ''}, reported by the company")
         _figure(refs, ref, "activity_total", step1.get("quantity"), step1.get("unit"), label, lacking,
                 measure="activity", covers=usage(key), told=f"{told}, quantity used",
@@ -1784,10 +1828,9 @@ def refusal(operation: str, figures: list[Figure]) -> str | None:
     if any(not f.unit for f in figures):
         return "One of these has no single unit, or its name stands for more than one figure."
     if len({_unit_key(f.unit) for f in figures}) > 1:
-        return "Different units cannot be combined: " + ", ".join(f"{f.label} is in {f.unit}" for f in figures)
-    unknown = [f.label for f in figures if not f.measure or not f.covers]
-    if unknown:
-        return "What these figures hold is not known, so they cannot be combined: " + clip("; ".join(unknown), 200)
+        return "Different units cannot be combined: " + ask_words.joined(f"{f.short or quoted(f.label)} is in {f.unit}" for f in figures) + "."
+    if unknown := [f.short or quoted(f.label) for f in figures if not f.measure or not f.covers]:
+        return f"What these figures hold is not known, so they cannot be combined: {ask_words.joined(unknown)}."
     if len({f.measure for f in figures}) > 1:
         return MEASURE_REFUSAL
     if operation == "difference":
@@ -1796,10 +1839,8 @@ def refusal(operation: str, figures: list[Figure]) -> str | None:
     if operation == "sum":
         if any(f.standing == "summary" for f in figures):
             return SUMMARY_REFUSAL
-        if any(f.standing != "counted" for f in figures):
-            return UNCOUNTED_REFUSAL
-        if any(a.duplicates & b.records for a in figures for b in figures):
-            return FLAGGED_REFUSAL
+        if out := list(dict.fromkeys(f.short or quoted(f.label) for f in figures if f.standing != "counted")):
+            return f"{UNCOUNTED_REFUSAL} {ask_words.joined(out)} {'does' if len(out) == 1 else 'do'} not count toward them."
     if len({f.side for f in figures}) > 1:
         return SIDE_REFUSAL
     if len({f.basis for f in figures if f.basis}) > 1:
@@ -1826,8 +1867,8 @@ _unit_of = ask_words.unit_of
 
 
 def alike(figures: list[Figure]) -> list[Figure]:
-    """The figures in one unit where their units are of one kind (kWh and MWh), each still shown as it was read; as they
-    are otherwise, for ``refusal``."""
+    """The figures in one unit where their units are of one kind (kWh and MWh), one that was converted saying so; as they are
+    otherwise, for ``refusal``."""
 
     goal = next((f.unit for f in figures if f.unit), "")
     out = []
@@ -1835,9 +1876,8 @@ def alike(figures: list[Figure]) -> list[Figure]:
         number = ask_words.in_unit(f.value, f.unit, goal) if f.unit and _unit_key(f.unit) != _unit_key(goal) else f.value
         if number is None:
             return figures
-        same = number == f.value
-        out.append(replace(f, value=number, unit=f.unit if _unit_key(f.unit) == _unit_key(goal) else goal,
-                           shown=f.shown if same else f"{f.shown} ({_amount(number, goal)})"))
+        out.append(f if number == f.value else replace(f, value=number, unit=goal, told=f"{f.told or quoted(f.label)}, converted from {ask_words.amount(2, f.unit)[2:]}",
+                                                       shown=_amount(number, goal)))
     return out
 
 
@@ -1889,7 +1929,7 @@ def _convert(values: str, evidence: Evidence) -> dict[str, Any]:
 def _as_shown(figure: Figure) -> Decimal:
     """The number as the sentence shows it: what is worked out from it agrees with what the reader sees."""
 
-    found = re.findall(r"-?\d[\d,]*(?:\.\d+)?", figure.shown.rsplit("(", 1)[-1])
+    found = re.findall(r"-?\d[\d,]*(?:\.\d+)?", figure.shown)
     return Decimal(found[0].replace(",", "")) if found else figure.value
 
 
@@ -1904,6 +1944,8 @@ def worked(operation: str, figures: list[Figure]) -> Worked:
         result = _amount(Decimal(str(number)), unit)
         if _amount(sum(shown, Decimal(0)), unit) != result:
             note = "The figures shown are rounded, so they do not add up exactly."
+        if any(a.duplicates & b.records for a in figures for b in figures):
+            note = f"{note} A quality check asks whether these bills count the same days twice. Verification counts them all.".strip()
     elif operation == "difference":
         number = float(values[0] - values[1])
         result = ask_words.amount(abs(shown[0] - shown[1]), unit)  # of the two as they are shown, never rounded again
@@ -1943,7 +1985,12 @@ def calculate(args: ToolArgs, evidence: Evidence) -> dict[str, Any]:
                          + ". Name each as ref|key; typed numbers are not accepted."}
     figures = alike([evidence.figures[n] for n in names])
     if why := refusal(operation, figures):
-        return {"error": why}
+        if operation != "sum":
+            return {"error": why}
+        ref = f"calc:worked:{sum(1 for r in evidence.refs if r.startswith('calc:worked:')) + 1}"  # a sum that is refused can be shown with its reason
+        evidence.add_ref(Ref(ref, "calculation", "No sum"))
+        evidence.worked[ref] = Worked("refused", [(f.told or quoted(f.label), f.shown) for f in figures], why)
+        return {"ref": ref, "error": why}
     done = worked(operation, figures)
     number, unit, missing = done.number, done.unit, done.missing
     shown = percent(number) if unit == "%" else tonnes(number) if "co2e" in _unit_key(unit) else quantity(number)

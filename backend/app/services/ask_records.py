@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
@@ -43,6 +43,8 @@ class Value:
     tags: Tags = frozenset()  # what its record is filed as, or is of by its own fuel or energy type
     rejected: bool = False  # a reviewer rejected it: it is in no figure, but the document is here
     wide: bool = False  # filed for the company as a whole, so of no one facility
+    left: str = ""  # why Verification counts it in no total although nobody rejected it or set it aside
+    named: str = ""  # the facility the bill itself names, when a reviewer filed it at another
 
     @property
     def months(self) -> frozenset[str]:
@@ -51,6 +53,12 @@ class Value:
     @property
     def shown(self) -> str:
         return ask_words.amount(ask_words.quantity(float(self.number or 0)), self.unit)
+
+    def as_in(self, unit: str) -> Value:
+        """The same in another unit of its kind; as it is when it has none."""
+
+        number = None if self.number is None or not self.unit else ask_words.in_unit(self.number, self.unit, unit)
+        return self if number is None else replace(self, number=number, unit=unit)
 
 
 @dataclass(frozen=True)
@@ -113,6 +121,17 @@ class Gap:
 
 
 @dataclass(frozen=True)
+class Overlap:
+    """Two bills of the same days that a quality check asks about and nobody has decided. Verification counts both."""
+
+    documents: tuple[str, ...]  # their refs; one, when both are in one file
+    site: str
+    months: frozenset[str]
+    what: str = ""  # "account" or "meter" when they name different ones; "" when one may repeat the other
+    ids: frozenset[str] = frozenset()  # those accounts or meters
+
+
+@dataclass(frozen=True)
 class Asked:
     """One request to the client; ``replies`` and ``files`` are the client's own, never our team's."""
 
@@ -134,6 +153,7 @@ class Records:
     requests: dict[str, Asked] = field(default_factory=dict)  # "req:ID"
     exclusions: dict[str, tuple[str, str]] = field(default_factory=dict)  # "meth:KEY" -> ("accepted" | "waiting", its text)
     gaps: tuple[Gap, ...] = ()
+    overlaps: tuple[Overlap, ...] = ()
     sites: tuple[str, ...] = ()
     months: frozenset[str] = frozenset()  # of the reporting period
     setup: dict[str, tuple[str, ...]] = field(default_factory=dict)  # a setting -> its values in words; empty when not set
@@ -192,7 +212,7 @@ def is_of(tags: Tags, fuel: str) -> bool:
                or (kind == "refrigerant" and word.removeprefix("r").strip() == value) for kind, value in tags)
 
 
-def _document_is(doc: DocState, state: str, period: frozenset[str]) -> bool:
+def document_is(doc: DocState, state: str, period: frozenset[str]) -> bool:
     return {"accepted": doc.accepted is True, "not_accepted": not all(doc.fields), "rejected": doc.rejected > 0,
             "in_totals": any(v.counted for v in doc.values), "not_in_totals": not any(v.counted for v in doc.values),
             "set_aside": doc.aside, "from_the_client": doc.by_client, "not_read": doc.read not in ("", "split"),
@@ -227,20 +247,24 @@ def held_by(doc: DocState) -> tuple[Value, ...]:
     return (*doc.values, *doc.dropped) or tuple(Value(None, site=one, tags=doc.tags) for one in sorted(doc.sites) or [""])
 
 
+IN_PART = "only partly read"
+
+
 def unsure(doc: DocState, site: str, fuel: str, months: frozenset[str]) -> str:
     """Why it cannot be said whether a document, or some of what it holds, is of this facility, fuel and these months; ""
-    when it can."""
+    when it can. A file read in part that is of this facility and fuel may hold these months too."""
 
     if doc.summary or doc.read == "split":
         return ""
     found = [_fitting(v, doc, site, fuel, months) for v in held_by(doc)]
     open_ = [f for f in found if None in f.values() and False not in f.values()]
     if not open_:
-        return ""
+        beside = doc.read == "partly_read" and any(f["facility"] is not False and f["fuel"] is not False for f in found)
+        return IN_PART if beside and not any(all(f.values()) for f in found) else ""
     if doc.unread:
         return "can't be read" if doc.read == "halted" else "not read yet"
     if all(f["facility"] is None for f in open_) and all(v.wide for v in held_by(doc)):
-        return "filed company-wide"
+        return "not tied to one facility"
     part = f"{ask_words.counted(len(open_), 'of its quantities', 'of its quantities')}: " if len(open_) < len(found) else ""
     return f"{part}{ask_words.joined(k for k in ('facility', 'fuel', 'month') if any(f[k] is None for f in open_))} not known"
 
@@ -255,9 +279,9 @@ def common_unit(values: Iterable[Value]) -> dict[str, str]:
 
 def sums(values: Iterable[Value], months: frozenset[str]) -> list[dict[str, Any]]:
     """The total of each kind of unit, accepted and waiting apart. A value that also covers other months is not in a
-    month's total, and a rejected one is in none."""
+    month's total, and one that is rejected or that Verification does not count is in none."""
 
-    added = [v for v in values if v.number is not None and v.unit and not v.covers and not v.rejected and (not months or v.months <= months)]
+    added = [v for v in values if v.number is not None and v.unit and not v.covers and not v.rejected and not v.left and (not months or v.months <= months)]
     units = common_unit(added)
     out: dict[tuple[str, str, bool], tuple[Decimal, int]] = {}
     for v in added:
@@ -307,13 +331,13 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
             if not held:
                 continue
             among += 1
-            if state and not _document_is(doc, state, records.months):
+            if state and not document_is(doc, state, records.months):
                 others += [(ref, v) for v in held if v.number is not None] or [(ref, None)]
                 continue
             rows.append({"ref": ref, **_document_row(doc)})
             values += [(ref, v) for v in held if v.number is not None]
         if fuel:
-            more = {"quantities": sums((v for ref, v in values if not records.documents[ref].aside and not records.documents[ref].flagged), months)}
+            more = {"quantities": sums((v for ref, v in values if not records.documents[ref].aside), months)}
         if unknown:
             more["not_counted"] = [{"ref": ref, "file_name": records.documents[ref].name, "why": why} for ref, why in unknown[:20]]
     elif what == "requests":
