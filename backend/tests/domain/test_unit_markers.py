@@ -36,7 +36,7 @@ BASE_OF_APP = {"kWh": "kWh", "therm": "therm", "scf": "scf", "m3": "m3", "gal": 
                "Btu": "Btu", "lb": "lb", "kg": "kg"}
 # the labels among the combinations that name a unit of their own, and its size in the base unit: fixed conventions
 OWN_UNITS = {"thousand cubic feet": 1000, "1000 cubic feet": 1000, "hundred cubic feet": 100, "100 cubic feet": 100,
-             "million cubic feet": 10**6, "million Btu": 10**6}
+             "million cubic feet": 10**6, "MMscf": 10**6, "MM Btu": 10**6, "MMBtu": 10**6, "million Btu": 10**6}
 
 
 def test_no_marker_is_ever_dropped() -> None:
@@ -76,20 +76,57 @@ def test_every_way_of_writing_a_unit_is_read_whole() -> None:
     assert [u for u in offered if fu.leaves_words_out(u, thermal=True)] == []
 
 
-@pytest.mark.parametrize("label", ["kWh used", "gallons of diesel", "kWh per day", "kWh/month", "therms billed",
-                                   "Hundred Cubic Feet (therms)", "CCF (gas)", "MMBtu (LHV)", "thousand lbs", "M lb"])
-def test_a_unit_with_words_left_over_is_not_read(label: str) -> None:
+@pytest.mark.parametrize("label", ["kWh net", "gross kWh", "kWh per day", "kWh per month", "kWh/month", "$/kWh",
+                                   "imperial gallons", "UK gallons", "gallons at 60F", "gallons at 14.73 psia", "MMBtu LHV",
+                                   "therms (HHV)", "Hundred Cubic Feet (therms)", "kWh of therms", "kWh widgets", "kWh x",
+                                   "kWh @ peak", "CCF (Mcf)", "thousand lbs", "M lb", "thousand btu"])
+def test_a_unit_with_wording_that_can_change_the_figure_is_not_read(label: str) -> None:
     assert fu.leaves_words_out(label)
 
 
+HARMLESS = ["{u}(s)", "{u}'s", "{u} used", "{u} usage", "{u} use", "{u} consumed", "{u} consumption", "billed {u}",
+            "{u} metered", "{u} delivered", "{u} purchased", "{u} received", "total {u}", "actual {u}", "estimated {u}",
+            "US {u}", "U.S. {u}", "{u} of", "{u} on peak", "{u} off-peak", "{u} on/off peak", "{u} (used)"]
+
+
+@pytest.mark.parametrize("wording", HARMLESS)
+def test_harmless_wording_keeps_the_unit(wording: str) -> None:
+    for unit in ("kWh", "therm", "gallon", "lbs", "short tons", "cubic feet", "MMBtu"):
+        label = wording.format(u=unit)
+        assert not fu.leaves_words_out(label), label
+        assert fu.unit_named(label) == fu.canonical_unit(unit), label
+
+
+def test_every_marker_beside_harmless_wording_is_still_not_read() -> None:
+    for (unit, _), marker, wording in itertools.product(UNITS.items(), MARKERS, HARMLESS):
+        label = wording.format(u=marker.format(u=unit))
+        if fu.unit_named(label) is None or marker.format(u=unit) in OWN_UNITS:
+            continue
+        # "10 US gal", "estimated MM kWh": whatever the wording, a marker is never dropped
+        assert fu.leaves_words_out(label), label
+
+
+@pytest.mark.parametrize(("label", "fuel", "refused"), [
+    ("gallons of diesel", "diesel-fuel", False), ("gallons of diesel", "motor-gasoline", True),
+    ("therms of natural gas", "natural-gas", False), ("therms of natural gas", "propane", True),
+    ("gal of gas", "motor-gasoline", False), ("gal of gas", "diesel-fuel", True),
+    ("gal of LPG", "propane", False), ("gal of fuel oil", "distillate-fuel-oil-no-2", False),
+    ("short tons of coal", "bituminous", False), ("short tons of coal", "wood-and-wood-residuals", True),
+    ("kWh of gas", "electricity", True), ("gal fuel", "diesel-fuel", False)])
+def test_a_fuel_name_must_fit_the_fuel_it_is_typed_for(label: str, fuel: str, refused: bool) -> None:
+    assert fu.leaves_words_out(label, fuel=fuel) is refused
+
+
 @pytest.mark.parametrize("unit", ["MMBtu/scf", "therm/ccf", "therms/CCF", "Btu per scf", "MMBtu/thousand cubic feet",
-                                  "therm/hundred cubic feet", "MMBtu/scf (HHV)", "MMBtu", "therms"])
+                                  "therm/hundred cubic feet", "MMBtu/scf (HHV)", "MMBtu/scf HHV", "therm/ccf used",
+                                  "MMBtu per gallon of diesel", "MMBtu", "therms"])
 def test_a_heat_content_unit_read_whole(unit: str) -> None:
     assert not rec.partly_read_unit("CT-S1-FUELQTY", "heat_content", unit)
 
 
 @pytest.mark.parametrize("unit", ["MMBtu/'000 scf", "therm/000s ccf", "thousand therms/ccf", "MMBtu/1000 scf",
-                                  "MMBtu per million scf", "therm/ccf x 100", "MMBtu/scf (LHV)", "k Btu/scf"])
+                                  "MMBtu per million scf", "therm/ccf x 100", "MMBtu/scf (LHV)", "k Btu/scf", "MMBtu/thousand lbs",
+                                  "MMBtu/M lb", "thousand Btu/scf"])
 def test_a_heat_content_unit_with_a_marker_on_either_side(unit: str) -> None:
     assert rec.partly_read_unit("CT-S1-FUELQTY", "heat_content", unit)
 
@@ -104,6 +141,12 @@ def test_a_refrigerant_mass_as_written(unit: str) -> None:
     assert not rec.partly_read_unit("CT-S1-REFRSVC", "refrigerant_added", unit)
 
 
-def test_the_documents_own_words_are_not_typed() -> None:
-    assert not rec.typed_unit_refused("CT-S1-FUELQTY", "activity_quantity", "kWh used", ["KWH  used"])
-    assert rec.typed_unit_refused("CT-S1-FUELQTY", "activity_quantity", "'000 kWh", ["kWh"])
+def test_kbtu_written_out_is_read_only_where_the_reader_knows_it() -> None:
+    assert not fu.heat_leaves_words_out("thousand Btu/scf", thermal_energy=True)  # the company workbook column
+    assert fu.heat_leaves_words_out("thousand Btu/scf")
+
+
+@pytest.mark.parametrize(("unit", "refused"), [("lbs used", False), ("lb", False), ("thousand lbs", True),
+                                               ("'000 lb used", True), ("M lb", True)])
+def test_a_refrigerant_mass_beside_wording(unit: str, refused: bool) -> None:
+    assert rec.partly_read_unit("CT-S1-REFRSVC", "refrigerant_added", unit) is refused

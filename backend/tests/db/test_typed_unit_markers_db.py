@@ -44,3 +44,20 @@ def test_one_saved_before_stays_and_does_not_stop_other_saves() -> None:
     assert again.json()["settings"]["recalculation"] == stored["recalculation"]
     changed = {**stored, "recalculation": settings("'000 kWh", 1500)["recalculation"]}
     assert call("PATCH", f"{BASE}/{engagement['id']}", "a_member", {"settings": changed}).status_code == 422
+
+
+@pytest.mark.parametrize(("key", "unit", "status"), [
+    ("s1:stationary:bituminous:company", "thousand lbs", 422),
+    ("s1:stationary:bituminous:company", "M lb", 422),
+    ("s1:stationary:bituminous:company", "short tons of coal", 200),
+    ("s1:stationary:natural-gas:company", "thousand btu", 422),
+    ("s1:stationary:natural-gas:company", "therms of diesel", 422),
+    ("s2:purchased_energy:steam:company", "thousand lbs", 200),
+    ("s2:purchased_energy:steam:company", "thousand lbs used", 200),
+    ("s2:purchased_energy:steam:company", "thousand btu", 200),
+    ("s2:purchased_energy:electricity:company", "thousand lbs", 422)])
+def test_a_unit_is_judged_as_the_line_of_its_key_reads_it(key: str, unit: str, status: int) -> None:
+    engagement = create()
+    sent = {**SETUP, "recalculation": {"reported_activity": {key: {"quantity": 100, "unit": unit}}}}
+    done = call("PATCH", f"{BASE}/{engagement['id']}", "a_member", {"settings": sent})
+    assert done.status_code == status, done.text

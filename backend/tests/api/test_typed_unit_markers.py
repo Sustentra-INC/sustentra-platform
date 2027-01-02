@@ -6,16 +6,22 @@ Hand-worked: 1 kWh = 0.003412141633 MMBtu, so 1,260,000 kWh = 4,299.298458 MMBtu
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.api import added_values as added_values_api
+from backend.app.api import reviews as reviews_api
 from backend.app.domain import fuel_units
 from backend.app.main import app
 from backend.app.services import electricity_extractor as electricity
 from backend.app.services import reported_totals as totals
+from backend.app.services import document_record as rec
+from backend.app.services.company_column import column
 from backend.app.services.document_record import UNREADABLE_UNIT
+from backend.app.services.review_field import Actor
 from backend.app.services.review_bulk_service import candidate_of
 from backend.tests.conftest import one_line_per_facility
 from backend.tests.added_values_support import EVIDENCE, gas_bill_items, item
@@ -31,7 +37,8 @@ from backend.tests.services.test_electricity_reader_gaps import HEAD, TARGETS, t
 
 MARKED = ["'000 kWh", "\u2019000 kWh", "000s kWh", "(000) kWh", "thousand kWh", "thousands of kWh", "x1000 kWh", "k kWh",
           "kWh '000", "kWh \u2019000", "kWh 000s", "kWh (000)", "kWh thousand", "kWh thousands", "kWh x1000", "kWh x 1,000",
-          "million kWh", "MM kWh", "M kWh", "hundred kWh", "kWh used"]
+          "million kWh", "MM kWh", "M kWh", "hundred kWh", "kWh net",
+          "'000 kWh used", "thousand kWh of natural gas", "MM kWh consumed"]
 KWH = 0.003412141633  # MMBtu
 ROUTES = ["review", "added-values"]
 
@@ -178,7 +185,7 @@ def test_a_figure_typed_on_a_calculation_line_is_not_converted_without_the_marke
 
 # --- the company column ---------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("value_id", ["activity.total", "hhv.1"])
-@pytest.mark.parametrize("unit", ["'000 kWh", "thousand therms", "MM gal", "MMBtu/'000 scf"])
+@pytest.mark.parametrize("unit", ["'000 kWh used", "thousand therms", "thousand gallons of diesel", "MMBtu/'000 scf"])
 def test_a_company_value_typed_with_a_marked_unit_is_refused(act_as: Any, company: Rows, value_id: str,  # noqa: F811
                                                              unit: str, monkeypatch: pytest.MonkeyPatch) -> None:
     one_line_per_facility(monkeypatch)
@@ -216,3 +223,89 @@ def test_a_reported_figure_with_a_marker_is_not_counted(unit: str, tonnes: float
     review = {"decision": "edited", "reviewed_value": 1260, "reviewed_unit": unit}
     found = totals.figure_of(one, review, {"document_id": "D", "file_name": "f"})
     assert (found.value_t if found else None) == tonnes
+
+
+# --- harmless wording counts; a value added by hand and the document's own words are not excused ----------------------
+@pytest.mark.parametrize("unit", ["kWh used", "kWh usage", "kWh use", "kWh consumed", "kWh consumption", "kWh (billed)",
+                                  "kWh metered", "kWh delivered", "kWh purchased", "kWh received", "total kWh",
+                                  "actual kWh", "estimated kWh", "US kWh", "kWh of natural gas", "kWh of gas",
+                                  "kWh on-peak", "kWh off peak", "kWh on/off peak", "kWh's"])
+@pytest.mark.parametrize("route", ROUTES)
+def test_harmless_wording_counts_at_the_unit_s_size(env: Env, client: TestClient, route: str, unit: str) -> None:  # noqa: F811
+    items = bill(env, "plain")
+    done = edit(client, route, items[1], "1260000", unit)
+    assert done.status_code in (200, 201), done.text
+    assert _co2(env) == pytest.approx(1_260_000 * KWH * 53.06 / 1000)
+
+
+def before_the_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a marked unit be saved, as it was before it was refused."""
+
+    for module in (added_values_api, reviews_api):
+        for name in ("partly_read_unit", "typed_unit_refused"):
+            monkeypatch.setattr(module, name, lambda *a, **k: False, raising=False)
+
+
+def test_a_value_added_before_keeps_no_excuse_for_its_unit(env: Env, client: TestClient,  # noqa: F811
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    bill(env, "plain")
+    with monkeypatch.context() as patch:
+        before_the_fix(patch)
+        added = client.post(URL, json={"field_name": "activity_quantity", "record_index": "new", "value": "1260",
+                                       "unit": "'000 kWh", "location": None, "note": "Bill page 2"})
+    assert added.status_code == 201, added.text
+    one = next(d for d in env.saved() if "::added-" in d["candidate_id"])
+    saved = len(env.saved())
+    for unit in ("'000 kWh", None):  # sent again, or left as it stands
+        refused = client.put(f"/v1/evidence/{EVIDENCE}/fields/activity_quantity/review", json={
+            "candidate": one["candidate_snapshot"], "decision": "edited", "reviewed_value": 1300, "reviewed_unit": unit,
+            "reviewer_note": "Bill page 2"})
+        assert refused.status_code == 422 and refused.json()["detail"] == UNREADABLE_UNIT, (unit, refused.text)
+        again = client.post(URL, json={"field_name": "activity_quantity", "record_index": added.json()["record_index"],
+                                       "value": "1300", "location": None, "note": "Bill page 2",
+                                       **({"unit": unit} if unit else {})})
+        assert again.status_code == 422 and again.json()["detail"] == UNREADABLE_UNIT, (unit, again.text)
+    assert len(env.saved()) == saved
+
+
+@pytest.mark.parametrize("unit", ["'000 kWh", "thousand therms"])
+def test_the_document_s_own_words_never_excuse_a_multiplier(env: Env, client: TestClient, unit: str) -> None:  # noqa: F811
+    items = bill(env, "plain")
+    items[1]["unit"] = unit
+    env.read(items)
+    refused = edit(client, "review", items[1], "1300", unit)
+    assert refused.status_code == 422 and refused.json()["detail"] == UNREADABLE_UNIT, refused.text
+
+
+def test_the_record_does_not_excuse_the_unit_of_a_value_added_before(page: MemoryDriver,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    parsed = {**text_bill(f"Facility: {KENT}\n{HEAD}Meter\tPeriod\tUsage (kWh)\nM-1\tJan\t1,260\n"), "document_id": DOC}
+    items = electricity.ElectricityExtractor().extract(parsed, TARGETS, EVIDENCE).candidates
+    store(page, [i for i in items if i["field_name"] not in ("activity_quantity", "activity_unit")], POWER)
+
+    def typed(number: str) -> None:
+        answer = page.show()
+        record = {**answer["record"], "date_kind": "period", "period_start": "2025-01-01", "period_end": "2025-01-31",
+                  "quantity": {**answer["record"]["quantity"], "number": number, "unit": "'000 kWh"}}
+        status, saved = page.save(record, answer["version"])
+        assert status == 200, saved
+
+    typed("1260")
+    with monkeypatch.context() as patch:
+        patch.setattr(rec, "refused_units", lambda *a: [])
+        status, accepted = page.accept()
+    assert status == 200, accepted
+    assert page.undo()[0] == 200
+    typed("1300")
+    status, refused = page.accept()
+    assert status == 422 and "quantity.unit" in refused["missing"], refused
+
+
+@pytest.mark.parametrize("unit", ["MMBtu/'000 scf", "thousand therms"])
+def test_the_workbook_s_own_words_never_excuse_a_multiplier(unit: str) -> None:
+    value_id = "hhv.1" if "/" in unit else "activity.total"
+    record = {"field_id": column.stream(value_id), "decision": None, "history": [], "suggestion": {"value": 1.0, "unit": unit}}
+    spec = column.cv.Spec(value_id, "line", "1", "Value")
+    with pytest.raises(column.ReviewInvalid):
+        column.decide(record, spec, "edit", value=1260, unit=unit, reason="their workbook", read_cell=lambda *a: None,
+                      actor=Actor(user_id="u", name="Mia Ember", login="m@acme.test"), now=datetime.now(UTC))
