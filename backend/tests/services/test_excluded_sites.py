@@ -827,6 +827,64 @@ def test_a_left_out_steam_bill_leaves_no_figure_of_zero() -> None:
     assert both["scope_totals"]["scope2_location"] is None  # was 0.0
 
 
+def of_fuel(kind: str, quantity: float, site: str, fuel_type: str) -> tuple[str, dict[str, Any]]:
+    """A stationary or mobile record in gallons, or a refrigerant service in pounds (``fuel_type``: the gas)."""
+
+    record = {"CT-S1-FUELQTY": lambda: _gas(quantity, "gal", fuel=fuel_type),
+              "CT-S1-MOBFUEL": lambda: _fill(quantity, "2025-05-01", fuel_type),
+              "CT-S1-REFRSVC": lambda: _refrigerant(fuel_type, "2025-05-01", added=quantity)}[kind]()
+    return kind, {**record, "facility_name": (site, None)}
+
+
+NO_FIGURE_OF_ITS_OWN = [  # the counted site's only record has no figure; the left-out site's is on another line
+    (of_fuel("CT-S1-FUELQTY", -100, "Kent Cannery", "distillate_fuel_oil_no_2"),
+     of_fuel("CT-S1-FUELQTY", 50, "Reno Depot", "propane")),
+    (of_fuel("CT-S1-MOBFUEL", -100, "Kent Cannery", "diesel"), of_fuel("CT-S1-MOBFUEL", 50, "Reno Depot", "gasoline")),
+    (of_fuel("CT-S1-REFRSVC", 10, "Kent Cannery", "R-999Z"), of_fuel("CT-S1-REFRSVC", 5, "Reno Depot", "R-410A")),
+]
+
+
+@pytest.mark.parametrize("counted, theirs", NO_FIGURE_OF_ITS_OWN, ids=["stationary", "mobile", "refrigerant"])
+def test_a_left_out_bill_on_another_line_leaves_no_figure_of_zero(counted: Any, theirs: Any) -> None:
+    alone, both = recalculated([counted]), recalculated([counted, theirs])
+    assert alone["scope_totals"]["scope1"] is None and asks(alone)
+    assert both["scope_totals"]["scope1"] is None  # was 0.0
+    assert asks(both) == asks(alone)
+    same_figures([counted], [theirs])
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("EXCLUDED_SITE_CASES", "30"))))
+def test_any_mix_of_fuels_shows_the_figures_of_the_counted_bills_alone(seed: int) -> None:
+    """Records of several fuels or gases of one category, so the left-out site's are often on lines of their own."""
+
+    rng = random.Random(f"fuels {seed}")
+    kind, fuels = rng.choice((("CT-S1-FUELQTY", ("distillate_fuel_oil_no_2", "propane", "kerosene")),
+                              ("CT-S1-MOBFUEL", ("diesel", "gasoline")),
+                              ("CT-S1-REFRSVC", ("R-999Z", "R-410A", "HFC-134a"))))
+
+    def some(site: str, most: int) -> list[tuple[str, dict[str, Any]]]:
+        signs = (1,) if kind == "CT-S1-REFRSVC" else (1, -1)
+        return [of_fuel(kind, rng.choice(signs) * rng.choice((50, 100, 100, 200)), site, rng.choice(fuels))
+                for _ in range(rng.randint(1, most))]
+
+    alone, both = same_figures(some("Kent Cannery", 3), some("Reno Depot", 2))
+    assert alone["scopes"] == both["scopes"]
+
+
+@pytest.mark.parametrize("credit", [False, True])
+def test_a_counted_line_of_zero_beside_a_left_out_bill_still_reads_zero(credit: bool) -> None:
+    """A facility of the list at 0% has a figure, 0: a left-out bill on another line must not take it away."""
+
+    zero = {"facilityId": "F2", "name": "Troy Mill", "address": "4 Mill St, Troy, NY 12180", "gridRegion": "NYUP"}
+    held = engagement(facilities=[KENT, zero], excluded=[RENO])
+    held[consolidation_basis.ATTACHED]["control_shares"] = {"F2": 0.0}
+    kept = [of_fuel("CT-S1-FUELQTY", 100, "Troy Mill", "distillate_fuel_oil_no_2"),
+            *([of_fuel("CT-S1-FUELQTY", -100, "Kent Cannery", "kerosene")] if credit else [])]
+    alone, both = worked(kept, held), worked([*kept, of_fuel("CT-S1-FUELQTY", 50, "Reno Depot", "propane")], held, 1)
+    assert alone["scope_totals"]["scope1"]["total_co2e"] == 0.0
+    assert both["scope_totals"]["scope1"]["total_co2e"] == 0.0
+
+
 @pytest.mark.parametrize("kind", ["CT-S2-ELEC", "CT-S1-FUELQTY", "CT-S1-MOBFUEL", "CT-S1-REFRSVC"])
 def test_a_bill_naming_no_facility_reads_as_without_the_site_left_out(kind: str) -> None:
     def one(site: str) -> tuple[str, dict[str, Any]]:
