@@ -26,7 +26,7 @@ def test_a_statement_that_fails_twice_is_left_out_and_the_rest_is_shown() -> Non
 
 
 def test_the_second_reading_drops_one_statement_without_another_try() -> None:
-    out = go(Script(LOOKUP, step(statements=[GOOD, says("That is because the boiler was replaced.", GAS)])), judge=no_to("boiler"))
+    out = go(Script(LOOKUP, step(statements=[GOOD, says("The boiler there is an old one.", GAS)])), judge=no_to("boiler"))
     assert out.status == "answered" and "boiler" not in out.answer and out.model_calls == 3
 
 
@@ -49,7 +49,7 @@ def test_when_the_rest_would_mislead_nothing_is_shown() -> None:
     out = go(script, judge=reader(lambda row: "line" in row["text"], misleads=True))
     assert out.status == "unverified" and out.answer == ask.UNVERIFIED and out.citations == []
     assert "would mislead" in script.contents[2] or "do not show this" in script.contents[2]
-    assert go(Script(LOOKUP, step(statements=[GOOD, ALSO])), judge=reader(misleads=True)).status == "answered"  # nothing was left out
+    assert go(Script(LOOKUP, step(statements=[GOOD, ALSO])), judge=reader(misleads=True)).status == "unverified"  # though each statement follows
 
 
 def test_a_closing_remark_without_a_source_is_left_out_without_another_try() -> None:

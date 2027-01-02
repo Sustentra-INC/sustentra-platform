@@ -166,6 +166,7 @@ def _states(sources: Sources) -> tuple[tuple[re.Pattern[str], State], ...]:
             (re.compile(r"\b(?:still|is|are|as)\s+(?:(?:a|an|only|just|in|still)\s+){0,2}drafts?\b", _I), request(lambda a: "draft" in a.states)),
             (re.compile(r"\b(?:closed|resolved)\b", _I), request(lambda a: not a.open)),
             (re.compile(r"\b(?:is|are|still|remains?|both|all)\s+open\b|\boutstanding\b|\bunresolved\b", _I), request(lambda a: a.open)),
+            (re.compile(r"\bunanswered\b", _I), request(lambda a: a.replies == 0)),
             (re.compile(r"\b(?:replied|responded|answered)\b|\b(?:has|have|had|with|without)\s+(?:\w+\s+)?repl(?:y|ies)\b", _I), request(lambda a: a.replies > 0)))
 
 
@@ -221,7 +222,8 @@ def states_differ(text: str, refs: Sequence[str], sources: Sources, named: Seque
             has = [h for ref in refs if (h := state(ref)) is not None]
             if not has and not named and not any(r in sources.lists for r in refs):  # the records cited have no such state: those of the fuel named do
                 has = [h for ref in of_kind if (h := state(ref)) is not None]
-            whole = _ALL_SO.search(text) if said else re.search(r"\b(?:none|neither|no one|nobody)\b", text, _I)
+            part = text[slice(*_clause(text, m.start()))]
+            whole = _ALL_SO.search(part) if said else re.search(r"\b(?:none|neither|no one|nobody)\b", part, _I)
             if has and (all(h is not said for h in has) or (whole and any(h is not said for h in has))) and not (named and group):
                 return m[0]
     return ""
@@ -323,6 +325,8 @@ def months_differ(text: str, cited: Sequence[str], sources: Sources, about: Abou
     gone = {int(m[5:]) for m in gaps[0].months}
     there = {int(m[5:]) for m in sources.records.months} - gone
     only = bool(_ONLY_THESE.search(text))
+    if len(gone) != 1 and (m := re.search(r"\b(?:the\s+)?only\s+(?:missing\s+)?month\b", text, _I)) and _LACKS.search(text) and _said(text, m):
+        return f"{len(gone)} months are missing"
     for part in _CLAUSE.split(text):
         named = months_named(part or "")
         if not named or _PERHAPS.search(f"{part} x"):
@@ -349,7 +353,7 @@ def _unsaid(listed: Listed, text: str, before: str, sources: Sources) -> str:
     """What a list was narrowed to that neither the statement nor what it follows says: its count is not the whole's."""
 
     said = f"{before} {text}"
-    labels = _labels(said, sources.records.sites)
+    labels = About(said, sources).labels
     if (fuel := str(listed.of.get("fuel") or "")) and not any(ask_fuels.fit(f, ask_fuels.key_of(fuel)) or f == fuel.casefold() for f in labels["fuel"]):
         return fuel
     if (site := str(listed.of.get("facility") or "")) and site.casefold() not in labels["site"] and len(sources.records.sites) > 1 \
@@ -401,6 +405,8 @@ def counts(n: Number, noun: str, text: str, cited: Sequence[str], sources: Sourc
             if kind == "documents" and ((fuel and not x.of.get("fuel")) or (site and not x.of.get("facility") and not x.of.get("words"))):
                 inside = _documents(sources, site if not x.of.get("facility") else "", fuel if not x.of.get("fuel") else "")
                 out.add(sum(m in inside for m in x.members))
+                if of:
+                    out.add(len(_documents(sources, site or str(x.of.get("facility") or "").casefold(), fuel or str(x.of.get("fuel") or "").casefold())))
             else:
                 out |= {x.count} | ({x.out_of} if of else set())
                 for pattern, state in _states(sources):
@@ -433,7 +439,8 @@ def _every_site(text: str, about: About, sources: Sources) -> bool | None:
 
     if not about.fuels and not re.search(r"\b(?:bills?|invoices?|documents?)\b", text, _I):
         return None
-    return all(any(_documents(sources, site.casefold(), fuel) for fuel in about.fuels or [""]) for site in sources.records.sites)
+    enough = any if re.search(r"\bor\b", text, _I) else all
+    return all(enough(bool(_documents(sources, site.casefold(), fuel)) for fuel in about.fuels or [""]) for site in sources.records.sites)
 
 
 def amount_differs(text: str, cited: Sequence[str], sources: Sources, about: About, before: str) -> tuple[str, str]:
@@ -465,6 +472,9 @@ def amount_differs(text: str, cited: Sequence[str], sources: Sources, about: Abo
         return ("" if ok or of_one else found[0], added)
     if found := _NONE.search(text):
         kinds = _kinds(found[0])
+        if kinds == {"facilities"} and about.fuels and not _COVERED.search(text):
+            some = any(_documents(sources, site.casefold(), fuel, about.months) for site in sources.records.sites for fuel in about.fuels)
+            return (found[0] if some else "", "")
         what = re.sub(rf"(?i)^(?:no|none\s+of)\b|\b(?:the|these|those|other|such)\b|\b{_THINGS}\b", " ", found[0])
         what = _blank(what, [m.span() for m in [*ask_fuels.pattern().finditer(what), *_GAS.finditer(what), *re.finditer(r"(?i)\belectricity\b", what)]])
         if re.search(r"\w", what) and not any(p.search(what) for p, _ in _states(sources)):
@@ -706,7 +716,7 @@ def scope_differs(numbers: Sequence[Number], text: str, here: Held, about: About
 # --- causes, and what is finished -----------------------------------------------------------------------------------------
 
 _CAUSE = re.compile(r"\b(?:because(?:\s+of)?|since(?!\s+(?:last|then|\d|" + _MONTH + r"))|due\s+to|owing\s+to|as\s+a\s+result\s+of|caused\s+by|explained\s+by|comes?\s+from|came\s+from"
-                    r"|stems?\s+from|thanks\s+to|on\s+account\s+of|waits?\s+on|depends\s+on|(?:reason|cause)\s+(?:is|was)(?:\s+that)?)\b(?P<why>.*?)(?=[.;]|,\s+(?:and|so|but)\b|;|$)", _I | re.DOTALL)
+                    r"|stems?\s+from|thanks\s+to|on\s+account\s+of|waits?\s+on|depends\s+on|(?:reason|cause)\s+(?:is|was|being)(?:\s+that)?)\b(?P<why>.*?)(?=[.;]|,\s+(?:and|so|but)\b|;|$)", _I | re.DOTALL)
 _PLAIN = frozenset("""that this they them their there these those with from have been were will would which what when then than also only still just about into some such other
   both each company company's client's bill bills document documents file files record records value values figure figures total totals recalculated recalculation reported scope
   waiting waits wait waited review reviewed accepted accept pending missing month months period because reason calculation engagement counted included covered covers cover
@@ -777,7 +787,7 @@ def unfinished(text: str, cited: Sequence[str], sources: Sources, about: About) 
     flagged = any("inputs_incomplete': True" in str(row) for ref in cited for row in sources.rows.get(ref, ()))
     whole = any(ref.startswith(("calc:", "line:")) and not ref.startswith("calc:list") for ref in cited) or about.labels["scope"] \
         or re.search(r"\b(?:evidence|totals?|inventory|calculation|facilit(?:y|ies))\b", text, _I)
-    if (m := _FINISHED.search(text)) and whole and _said(text, m) and (waiting or absent or flagged) and not re.search(r"\b(?:apart\s+from|except)\b", text, _I):
+    if (m := _FINISHED.search(text)) and whole and _said(re.sub(r"(?i)\bcan\b(?!\s+be\s+final)", "may", text), m) and (waiting or absent or flagged) and not re.search(r"\b(?:apart\s+from|except)\b", text, _I):
         return m[0]
     asked = any(a.open for a in r.requests.values()) and not site and not fuel
     if (m := _NOTHING_LEFT.search(text)) and not text.rstrip().endswith("?") and not _PERHAPS.search(text[:m.start()]) and not _kinds(m[0]) \

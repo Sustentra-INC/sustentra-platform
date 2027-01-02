@@ -6,7 +6,8 @@ Sustentra's AI never answers from memory. Each question runs a short loop over t
 1. every round the model returns a ``Step``: either up to ``MAX_TOOL_CALLS`` read-only lookups (``tool_calls``) or its
    final answer. The server runs the lookups (``ask_tools``), puts their results in the next request and asks again;
 2. the final answer is a few short **statements, each with the ids of the records it used**. What is a field of a record
-   (a figure and its unit, a date, a month, a file, a facility, a count) is compared with those records (``ask_check``).
+   (a figure and its unit, a date, a month, a file, a facility, a count) is compared with those records (``ask_check``),
+   and so is what it says of them that a field settles: a state, a count, which is larger, a cause (``ask_rules``).
    Counts, "all", "none" and "the only one" come from a list the server itself went through (``ask_records.listing``);
 3. a second reading gets the statements that are left with their records and says of each whether it follows;
 4. a statement that fails is left out and the rest is shown. The answer is refused only when nothing is left, or when what
@@ -609,7 +610,7 @@ class Checked:
 
 
 def check_statements(step: Step, evidence: Evidence, sources: ask_check.Sources | None) -> list[Checked]:
-    out = []
+    out: list[Checked] = []
     under = _items_sources(step.statements)
     for number, said in enumerate(step.statements, 1):
         text = clean_answer(_INLINE.sub("", said.text))
@@ -758,7 +759,7 @@ def strip_urls(text: str) -> str:
 
 
 def _draft_text(draft: DraftRequest) -> str:
-    return f"{draft.title} {draft.body}"
+    return f"{draft.title.rstrip(' .')}. {draft.body}"
 
 
 @dataclass

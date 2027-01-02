@@ -277,7 +277,7 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
             for total in (node.get("total_of"), node.get("company_stated_total_of")):  # a total a company's document states
                 if isinstance(total, str):
                     of = tags_of_ref(f"calc:{total.replace(' ', '_')}")
-                    tags = tags | (of if "based" in total or "market" in total or "location" in total else {t for t in of if t[0] != "basis"})
+                    tags = tags | (of if "based" in total or "market" in total or "location" in total else {t for t in of if t[0] != "basis"}) | {("side", "reported")}
             if "coverage_percent" in node:
                 tags = tags | check_tags(node)
             if node.get("side") in ("reported", "recalculated"):  # one part of a worked figure
@@ -309,7 +309,7 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
             for m in _NUMBER_TEXT.finditer(node):
                 add(m.group(0), unit=unit_after(node, m.end()), ref=ref, tags=tags)
             return
-        if isinstance(node, bool) or not isinstance(node, (int, float, str)):
+        if isinstance(node, bool) or not isinstance(node, (int, float, str, Decimal)):
             return
         own = ""
         if key.endswith(("_pct", "_percent")):

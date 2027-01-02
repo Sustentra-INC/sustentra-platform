@@ -14,11 +14,16 @@ LOCAL = {"TEST_DATABASE_URL": "postgresql+asyncpg://o@127.0.0.1:5/x", "TEST_APP_
 
 def test_it_may_run_on_a_throwaway_database_of_this_machine() -> None:
     assert ask_eval.refusal(LOCAL) == ""
+    assert ask_eval.refusal({**LOCAL, "TEST_DATABASE_URL": "postgresql://o:p%40ss@127.0.0.1:5/x?ssl=disable"}) == ""
 
 
 @pytest.mark.parametrize("change", [
     {"ENVIRONMENT": "production"}, {"ENVIRONMENT": "staging"}, {"ENVIRONMENT": " Production "}, {"ENVIRONMENT": "prod"},
-    {"TEST_DATABASE_URL": "postgresql+asyncpg://o@db.example.com/x"}, {"TEST_APP_DATABASE_URL": ""}, {"TEST_DB_DISPOSABLE": "0"},
+    {"TEST_DATABASE_URL": "postgresql+asyncpg://o@db.example.com/x"}, {"TEST_APP_DATABASE_URL": ""}, {"TEST_DATABASE_URL": "postgresql+asyncpg://o@127.0.0.1:5/x?host=db.example.com"},
+    {"TEST_DATABASE_URL": "postgresql+asyncpg://o@127.0.0.1:5/x?ssl=disable&HOST=db.example.com"}, {"TEST_APP_DATABASE_URL": "postgresql://a@localhost/x?hostaddr=10.0.0.1"},
+    {"TEST_DATABASE_URL": "postgresql://o@db.example.com,127.0.0.1/x"}, {"TEST_DATABASE_URL": "postgresql://o@127.0.0.1:5,db.example.com:5/x"},
+    {"TEST_DATABASE_URL": "postgresql://o@%2Fvar%2Frun/x"}, {"TEST_DATABASE_URL": "postgresql://o@127.0.0.1:port/x"}, {"TEST_DATABASE_URL": "postgresql://o@/x?service=prod"},
+    {"TEST_DB_DISPOSABLE": "0"},
     {"ANTHROPIC_API_KEY": " "}])
 def test_it_refuses_to_run_anywhere_else(change: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
     env = {**LOCAL, **change}
