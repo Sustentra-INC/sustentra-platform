@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from backend.app.domain import fuel_units
 from backend.app.services import printed_numbers as pn
 from backend.app.services import scale_marks
 from backend.app.services.ai_locator import DocumentLine
@@ -39,6 +40,20 @@ def _strong(marks: Sequence[Mark]) -> list[Mark]:
 
 def _printed(figure: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\d.,]){re.escape(figure)}(?!\d|[.,]\d)")
+
+
+def units_on(text: str) -> set[str]:
+    """Every unit printed on a line, canonical ("12,450 kWh" -> {"kWh"}); ambiguous short words are skipped."""
+
+    found: set[str] = set()
+    for match in fuel_units._THERMAL_TOKEN_RE.finditer(str(text)):
+        token = match.group(1)
+        if fuel_units.is_ambiguous_in_text(token):
+            continue
+        canonical = fuel_units.canonical_unit(token, True)
+        if canonical:
+            found.add(canonical)
+    return found
 
 
 class PageScales:
@@ -91,12 +106,28 @@ class PageScales:
         cells = [(at, cell) for at, one in enumerate(self.scales.lines) for cell in one.cells
                  if (cell.block_id == line.block_id or (reference and cell.source_reference_id == reference))
                  and holds.search(cell.text)]
-        found = {scale_marks.settle(*self.scales.of(at, cell, (), None, plain, unit), unit) for at, cell in cells}
+        found = set()
+        for at, cell in cells:
+            own, loose = self.scales.of(at, cell, (), None, plain, unit)
+            factor = scale_marks.settle(own, loose, unit)
+            found.add(factor if factor == 1 or any(m.of == unit for m in own) or self._named(at, unit) else None)
         if not found:
             return None if self.speaks else 1
         return found.pop() if len(found) == 1 else None
 
-    def factor(self, said: Said, unit: str, lines: Sequence[DocumentLine]) -> int | None:
+    def _named(self, at: int, unit: str) -> bool:
+        """Whether the page prints ``unit`` for the figures of a line: on the line, else on the nearest one above that
+        prints any. The AI may state the scale by another unit ("(000)" over kg read as tonnes): multiplied again, that
+        would be a thousand times too much."""
+
+        assert self.scales is not None
+        sheet = self.scales.lines[at].row.sheet
+        for line in reversed(self.scales.lines[:at + 1]):
+            if line.row.sheet == sheet and (units := units_on(" | ".join(c.text for c in line.cells))):
+                return unit in units
+        return False
+
+    def factor(self, said: Said, unit: str, lines: Sequence[DocumentLine], quote: str) -> int | None:
         """What the printed figure is multiplied by, or None when it waits for a person. ``unit``: canonical; ``lines``:
         where the figure is printed (none: its quote is not on the page's text)."""
 
@@ -114,6 +145,8 @@ class PageScales:
                 return 1
             if len({(m.factor, m.of or unit) for m in marks}) != 1 or not said.printed:
                 return None
+            if marks[0].of != unit and unit not in units_on(quote):
+                return None  # the quote does not print the AI's unit
             factor = scale_marks.settle(marks[:1], (), unit)
         return factor if factor is None or said.applied in (1, factor) else None
 

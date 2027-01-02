@@ -145,7 +145,7 @@ from backend.app.services.ai_locator import (
     value_in_quote,
 )
 from backend.app.services.ai_routing import UNAVAILABLE, DbLedger
-from backend.app.services.ai_scales import PageScales, multiplied
+from backend.app.services.ai_scales import PageScales, multiplied, units_on
 from backend.app.services.bill_notes import UNIT_AMBIGUOUS_FLAG
 
 logger = logging.getLogger(__name__)
@@ -641,20 +641,6 @@ def _unit_key(unit: str) -> str:
     return fuel_units.canonical_unit(unit, True) or norm(unit)
 
 
-def units_on(text: str) -> set[str]:
-    """Every unit printed on a line, canonical ("12,450 kWh" -> {"kWh"}); ambiguous short words are skipped."""
-
-    found: set[str] = set()
-    for match in fuel_units._THERMAL_TOKEN_RE.finditer(str(text)):
-        token = match.group(1)
-        if fuel_units.is_ambiguous_in_text(token):
-            continue
-        canonical = fuel_units.canonical_unit(token, True)
-        if canonical:
-            found.add(canonical)
-    return found
-
-
 def _clean(number: float) -> int | float:
     return int(number) if float(number).is_integer() else round(float(number), 6)
 
@@ -1120,7 +1106,7 @@ def _checked_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence
         figure, flags = None, ()
         if said is not None and scales is not None:
             places = [x for x in (line, usage) if x is not None] or scales.cited(str(reading.line), raw, all_lines)
-            factor = scales.factor(replace(said, value=raw), _unit_key(unit), places)
+            factor = scales.factor(replace(said, value=raw), _unit_key(unit), places, str(reading.quote))
             if factor is None:
                 flags = (UNIT_AMBIGUOUS_FLAG,)
             elif factor != 1:

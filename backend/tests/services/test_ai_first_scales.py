@@ -114,6 +114,25 @@ def test_a_quote_of_the_whole_line(kind: str, value: str) -> None:
     assert af.AI_QUOTE_NOT_FOUND not in item["validation_flags"]
 
 
+@pytest.mark.parametrize(("kind", "unit_cell", "said"), [
+    ("gas", "kg", "metric_ton"), ("gas", "scf", "Mcf"), ("steam", "lb", "Mlb"), ("electricity", "kWh", "MWh")])
+def test_a_scale_the_ai_put_in_its_unit_is_not_multiplied_again(kind: str, unit_cell: str, said: str) -> None:
+    _, _, title, heads, lead, *_ = KINDS[kind]
+    rows = [(1, title), (1, " | ".join([*heads, "Usage (000)", "Unit"])), (1, " | ".join([*lead, "1,250", unit_cell]))]
+    item, _ = read(kind, rows, "1,250", said)
+    assert item["normalized_value"] == 1_250 and HELD in item["validation_flags"]
+    own, _ = read(kind, rows, "1,250", unit_cell)
+    assert own["normalized_value"] == (1_250 if kind == "electricity" else 1_250_000)
+    assert HELD not in own["validation_flags"]
+
+
+def test_a_unit_the_page_does_not_print_is_not_multiplied() -> None:
+    _, _, _, heads, lead, *_ = KINDS["electricity"]
+    rows = [(1, "Quarry Lane usage 2025"), (1, " | ".join([*heads, "Usage (000)"])), (1, " | ".join([*lead, "1,250"]))]
+    item, _ = read("electricity", rows, "1,250", "kWh")
+    assert item["normalized_value"] == 1.25 and HELD in item["validation_flags"]
+
+
 def test_a_hold_of_the_rules_stays_and_the_two_do_not_agree() -> None:
     def hold(result: dict[str, Any]) -> None:
         for item in result["items"]:
@@ -145,6 +164,7 @@ def test_a_mark_on_another_row_says_nothing_of_the_others() -> None:
     ("1,250,000", "'000 {u}", "1,250", 1_250_000, False),
     ("3,700", "{u}", "1,250 thousand {u}", 3_700, True),  # not the quoted figure
     ("1,250", "million {u}", "1,250 thousand {u}", 1_250, True),  # two scales
+    ("1,250", "{u}", "1,250 (000)", 1_250, True),  # a unit the quote does not print
 ])
 def test_a_scan_without_text(kind: str, value: str, unit: str, quote: str, printed: int, held: bool) -> None:
     type_id, u, *_, measure, _, _, _ = KINDS[kind]
