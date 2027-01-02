@@ -112,14 +112,14 @@ Rows are folded when read; stored events are not changed. One record Accept or i
 - `shown`, `total`, `summary` and `people` come with the first page only (no `cursor`). `shown` and `total` count rows over the whole log.
 - `who.kind` is `team`, `client` (with `company`) or `system` (name "Sustentra's AI").
 - `count` is the number of stored events in the row. `detail` may be `""`.
-- `summary`: values and answers that stand accepted now, each once; `after_edit` is how many of them are edited now. Values on documents are counted as the Evidence tree's `value_totals.accepted` counts them.
-- An edit shows old and new values in `detail` where stored review decisions, calculation line decisions or methodology history hold both. The audit log holds no values. A Methodology edit keeps its old value on the history event (`from`) from now on; for an older one it is shown only where the move before it certainly left it standing.
+- `summary`: values and answers that stand accepted now, each once; `after_edit` is how many of them are edited now. A removed Methodology row and a value on a calculation line that is gone are not counted. Values on documents are counted as the Evidence tree's `value_totals.accepted` counts them.
+- An edit shows old and new values in `detail` where stored review decisions, calculation line decisions or methodology history hold both. The audit log holds no values. A Methodology edit keeps its old value on the history event (`from`) from now on (dropped first, oldest first, when an answer's record is full: it never costs a history event); for an older one it is shown only where the move before it certainly left it standing.
 - A save of a document's record that changes a value writes `document_values_edited` (document id and field names, no values). Only this route shows it: `/activity`, its CSV and the organization's audit log leave it out.
 - Events of one moment: a cancelled signature sorts below the others.
 
 ## GET /api/v1/engagements/{engagement_id}/activity-log/export.csv
 
-Same filters. Columns `time_utc,who,action,detail,step`. Every stored event that matches, not the folded rows, except the values an Accept or its Undo took back (that action's line says it). A value an Accept wrote reads "Accepted 1 value", never as edited or typed by the accepter. `who` is `AI` or `Automated check` for the system.
+Same filters. Columns `time_utc,who,action,detail,step`. Every stored event that matches, not the folded rows, except: the values an Accept or its Undo took back (that action's line says it), a client reply's second event, and an Accept all's total (each of its values has a line). A value an Accept wrote reads "Accepted 1 value", never as edited or typed by the accepter. `who` is `AI` or `Automated check` for the system.
 
 ---
 

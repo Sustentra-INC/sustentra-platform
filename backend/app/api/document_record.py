@@ -812,7 +812,8 @@ def _edited_names(loaded: Loaded, before: dict[str, Any], after: dict[str, Any])
 
     def values(record: dict[str, Any]) -> dict[str, tuple[Any, str | None]]:
         fuel = record.get("fuel")
-        return {name: (value, unit) for name, value, unit, _ in
+        # the quantity's unit is a value of its own (activity_unit): a unit changed alone is one edit, not two
+        return {name: (value, None if name == "activity_quantity" else unit) for name, value, unit, _ in
                 rec.decision_values(loaded.canonical, record, fuel, _one_date(loaded))}
 
     old, new = values(before), values(after)

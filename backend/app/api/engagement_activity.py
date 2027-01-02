@@ -39,7 +39,7 @@ from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set
 from backend.app.services import activity_changes as changes_service
 from backend.app.services import activity_log as log
 from backend.app.services import activity_rows as rows_service
-from backend.app.services import engagement_member_service, facility_list, workpaper_item_service
+from backend.app.services import category_lock, consolidation_basis, engagement_member_service, workpaper_item_service
 from backend.app.services.activity_words import Words
 from backend.app.services.activity_log import ActivityError
 from backend.app.services.reviewed_evidence import REVIEWED
@@ -369,12 +369,26 @@ async def _summary(db: AsyncSession, engagement: dict[str, Any], user: CurrentUs
     accepted, edited = await run_in_threadpool(values)
     stored = {str(r["item_key"]): log._meta(r["payload"])
               for r in await workpaper_item_service.list_items(db, engagement["id"], "methodology")}
-    answers = [d for r in stored.values() if (d := r.get("decision")) and d.get("status") == "accepted"]
+    answers = [d for r in stored.values()  # a removed row keeps its decision and is no answer any more
+               if not r.get("removed") and (d := r.get("decision")) and d.get("status") == "accepted"]
     shares = 0
-    if facility_list.ACCEPTED_KEY in (engagement.get("settings") or {}):
+    if consolidation_basis.ACCEPTED_KEY in (engagement.get("settings") or {}):
         shares = int((await methodology_api._list_state(db, user, engagement, stored))[0] == "accepted")
-    accepted += len(answers) + shares + await rows_service.accepted_line_values(db, engagement)
+    accepted += len(answers) + shares + await _line_values(db, engagement, user)
     return Summary(accepted=accepted, after_edit=edited + sum(bool(d.get("edited")) for d in answers))
+
+
+async def _line_values(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> int:
+    """Accepted calculation line and company values, on lines the calculation still has. A value on a line that was
+    deleted or renamed is kept but applied to nothing; a locked category's line is not built and is not gone."""
+
+    keys = await rows_service.accepted_line_values(db, engagement)
+    if not any(keys):  # only company-wide values: no line to look for
+        return len(keys)
+    result = await tree_api.recalculation_for(db, engagement, user)
+    current = {str(line["key"]) for line in result.get("calculation_lines") or [] if line.get("key") is not None}
+    locked = category_lock.locked_set(engagement.get("settings"))
+    return sum(k is None or k in current or category_lock.category_of_target(k) in locked for k in keys)
 
 
 @router.get("/engagements/{engagement_id}/activity-log", response_model=LogPage, response_model_exclude_none=True)
@@ -442,8 +456,9 @@ async def export_activity_log(
     db: AsyncSession = Depends(get_db_session, scope="function"),
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
 ) -> StreamingResponse:
-    """The record: every stored event the filters match (rows are folded on the page only), in five columns. The values
-    an Accept or its Undo took back have no line of their own: the action's line says it."""
+    """The record: every stored event the filters match (rows are folded on the page only), in five columns. No line for
+    the values an Accept or its Undo took back (the action's line says it), a client reply's second event, or an Accept
+    all's total (its values each have a line)."""
 
     engagement = await _engagement(db, engagement_id, user)
     query = await _query(db, engagement, who, step, from_, to, since_signoff)
@@ -467,6 +482,8 @@ async def export_activity_log(
                 for row in rows:
                     if row["event_type"] == "review_value_removed" and row.get("part_of"):
                         continue  # what an Accept or its Undo took back is said by that action's one line
+                    if row["said_elsewhere"]:
+                        continue  # a client's reply (its other event), or an Accept all (each of its values has its line)
                     action, detail = words.row(row, export=True)
                     out.append((row["created_at"].astimezone(UTC).isoformat(),
                                 _export_who(_who(row, None), row["event_type"]), action, detail,

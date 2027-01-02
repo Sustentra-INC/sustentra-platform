@@ -5,12 +5,15 @@ Fictional data only.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
+from backend.app.api import recalculation as recalculation_api
+from backend.tests.db.test_calc_line_review_db import LINE
 from backend.tests.db.test_activity_log_page import T0, actions, ev, every_row, exported, page
 from backend.tests.db.test_document_record_db import (  # noqa: F401 - the fixtures
     DOC,
@@ -25,7 +28,9 @@ from backend.tests.db.test_document_record_db import (  # noqa: F401 - the fixtu
     undo,
     url,
 )
-from backend.tests.db.test_engagements import A_ADMIN, A_MEMBER, BASE, ORG_A, _admin, call, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import A_ADMIN, A_MEMBER, BASE, ORG_A, _admin, call, create, pytestmark  # noqa: F401
+from backend.tests.db.test_facility_shares_db import FACILITIES, approach
+from backend.tests.db.test_facility_shares_db import accept as accept_shares
 from backend.tests.db.test_methodology_box_actions_db import accept_box, sug
 from backend.tests.db.test_methodology_review import act, suggest
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
@@ -267,3 +272,98 @@ def test_a_to_date_inside_a_run_of_emails_keeps_the_earlier_ones(store: FakeStor
         got = page(engagement_id, query)
         assert [(r["action"], r["count"]) for r in got["items"]] == [("Emailed request 4", count)], query
         assert got["shown"] == 1 and len(exported(engagement_id, query)) - 1 == count
+
+
+# --- the second review ----------------------------------------------------------------------------------------------
+def test_an_accepted_row_that_was_removed_is_not_accepted() -> None:
+    engagement_id = make_engagement()
+    base = f"{BASE}/{engagement_id}/methodology-review"
+    added = call("POST", f"{base}/rows", "a_member", {"group": "factor:scope2"})
+    assert added.status_code == 201, added.text
+    row = added.json()["field_id"]
+    value = {"database": "EPA eGRID", "edition": "eGRID2023"}
+    assert act(engagement_id, row, "edit", {"value": value}).status_code == 200
+    assert act(engagement_id, row, "accept").status_code == 200
+    assert page(engagement_id)["summary"] == {"accepted": 1, "after_edit": 1}
+    assert call("DELETE", f"{base}/{row}", "a_member").status_code == 200
+    assert page(engagement_id)["summary"] == {"accepted": 0, "after_edit": 0}
+
+
+def test_accepted_facility_shares_count_without_a_company_list() -> None:
+    engagement_id = create(settings={"facilities": FACILITIES})["id"]
+    approach(engagement_id, "Operational Control")
+    before = page(engagement_id)["summary"]["accepted"]
+    assert accept_shares(engagement_id).status_code == 200
+    assert page(engagement_id)["summary"]["accepted"] == before + 1
+
+
+def test_a_value_on_a_line_that_is_gone_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = [{"key": LINE}]
+
+    async def recalculated(db: Any, engagement: dict, user: Any, **kw: Any) -> dict:
+        return {"calculation_lines": lines}
+
+    monkeypatch.setattr(recalculation_api, "run_recalculation", recalculated)
+    engagement_id = create()["id"]
+    asyncio.run(_admin("DELETE FROM audit_logs"))
+    ev(engagement_id, "calc_line_decision",
+       {"line_key": LINE, "target": "input", "id": "activity.total", "side": "recomputed", "status": "accepted"})
+    ev(engagement_id, "company_value_decision", {"line_key": None, "id": "gwp.ch4", "status": "accepted"},
+       at=T0 + timedelta(seconds=1))
+    assert page(engagement_id)["summary"]["accepted"] == 2
+    lines.clear()
+    assert page(engagement_id)["summary"]["accepted"] == 1  # the company-wide value has no line to lose
+
+
+def test_a_client_reply_exports_one_line() -> None:
+    engagement_id = make_engagement()
+    asyncio.run(_admin("DELETE FROM audit_logs"))
+    for event_type in ("request_reply_added", "client_reply_added"):
+        ev(engagement_id, event_type, {"request_number": 1, "reply_id": "one", "file_count": 0}, request_id="req")
+    ev(engagement_id, "request_reply_added", {"request_number": 1, "reply_id": "two", "file_count": 0},
+       at=T0 - timedelta(minutes=1), request_id="req-2")  # the team's own reply keeps its line
+    assert len(exported(engagement_id)[1:]) == len(rows(engagement_id)) == 2
+
+
+def test_accept_all_exports_lines_that_add_up_to_the_values(store: FakeStore) -> None:  # noqa: F811
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    count = accept_all(engagement_id)["accepted"]
+    said = [r[2] for r in exported(engagement_id)[1:] if r[2].startswith("Accepted")]
+    assert count > 1 and said == ["Accepted 1 value"] * count, said
+
+
+@pytest.mark.parametrize("change, names", [({"unit": "therms"}, ["activity_unit"]),
+                                           ({"number": 120}, ["activity_quantity"]),
+                                           ({"number": 120, "unit": "therms"}, ["activity_quantity", "activity_unit"])])
+def test_a_unit_and_a_number_are_counted_apart(store: FakeStore, change: dict, names: list[str]) -> None:  # noqa: F811
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    record = record_of(engagement_id)["record"]
+    record["quantity"].update(change)
+    response = call("PUT", url(engagement_id), "a_member", record)
+    assert response.status_code == 200, response.text
+    sent = asyncio.run(_admin("SELECT metadata -> 'field_names' AS names FROM audit_logs "
+                              "WHERE event_type = 'document_values_edited' AND target_id = $1", engagement_id))
+    assert [json.loads(r["names"]) for r in sent] == [names]
+
+
+def test_emails_of_one_long_send_are_one_row_with_all_of_them(store: FakeStore) -> None:  # noqa: F811
+    engagement_id = make_engagement()
+    asyncio.run(_admin("DELETE FROM audit_logs"))
+    for n in range(4):  # each within 10 minutes of the next, 24 minutes in all
+        ev(engagement_id, "request_message_sent", {"request_number": 4, "contact_id": f"c{n}"},
+           at=T0 + timedelta(minutes=8 * n), request_id="req")
+    ev(engagement_id, "request_message_sent", {"request_number": 4, "contact_id": "c9"},
+       at=T0 - timedelta(minutes=11), request_id="req")  # another send
+    got = rows(engagement_id)
+    assert [r["count"] for r in got] == [4, 1] and got[0]["detail"] == "4 client contacts"
+    assert page(engagement_id)["total"] == 2
+
+
+def test_saving_the_same_answer_again_says_no_change() -> None:
+    engagement_id = make_engagement()
+    suggest(engagement_id, MOBILE, sug("No"))
+    assert act(engagement_id, MOBILE, "edit", {"value": "No"}).status_code == 200
+    assert act(engagement_id, MOBILE, "edit", {"value": "Yes"}).status_code == 200
+    assert edits(engagement_id) == ["No → Yes", ""]

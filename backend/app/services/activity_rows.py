@@ -263,7 +263,16 @@ async def fetch(db: AsyncSession, query: Query, *, after: tuple[datetime, uuid.U
        CASE WHEN a.event_type IN ({_quoted(_VALUE_EVENTS)}) THEN (
             SELECT s.event_type FROM audit_logs s WHERE {_SAME_ACTION} AND s.created_at = a.created_at
                AND s.event_type IN ({_quoted(_SUMMARIES)}) AND s.metadata ->> 'document_id' = a.metadata ->> 'document_id'
-             LIMIT 1) END AS part_of"""
+             LIMIT 1) END AS part_of,
+       CASE a.event_type
+            WHEN 'request_reply_added' THEN EXISTS (
+                 SELECT 1 FROM audit_logs s WHERE {_SAME_ACTION} AND s.created_at = a.created_at
+                    AND s.event_type = 'client_reply_added' AND s.metadata ->> 'reply_id' = a.metadata ->> 'reply_id')
+            WHEN 'review_values_bulk_accepted' THEN EXISTS (
+                 SELECT 1 FROM audit_logs s WHERE {_SAME_ACTION} AND s.created_at = a.created_at
+                    AND s.event_type IN ('review_value_accepted', 'review_value_edited', 'review_value_added')
+                    AND s.metadata ->> 'document_id' = a.metadata ->> 'document_id')
+            END AS said_elsewhere"""
     rows = (await db.execute(text(
         f"SELECT {columns} {_FROM} WHERE {' AND '.join(where)} "
         f"ORDER BY a.created_at DESC, {_rank('a')} DESC, a.id DESC LIMIT :limit"),
@@ -318,12 +327,12 @@ async def _add_members(db: AsyncSession, query: Query, rows: list[dict[str, Any]
     sent: list[dict[str, Any]] = []
     if emails:
         statement = text(f"SELECT {_COLUMNS} {_FROM} WHERE a.engagement_id = :eid AND a.engagement_id IS NOT NULL "
-                         "AND a.org_id = :org AND a.created_at >= :lo AND a.created_at <= :hi "
-                         f"AND a.event_type IN ({_quoted(_EMAILS)}) AND a.request_id = ANY(:rids)").bindparams(
+                         "AND a.org_id = :org AND a.created_at <= :hi "
+                         f"AND a.event_type IN ({_quoted(_EMAILS)}) AND a.request_id = ANY(:rids) "
+                         "ORDER BY a.created_at DESC, a.id DESC").bindparams(
             bindparam("rids", type_=ARRAY(Text())))
         sent = [{**r, "metadata": log._meta(r["metadata"])} for r in (await db.execute(statement, {
-            **query.params, "lo": min(r["created_at"] for r in emails) - timedelta(minutes=10),
-            "hi": max(r["created_at"] for r in emails), "rids": sorted({r["request_id"] for r in emails})})).mappings()]
+            **query.params, "hi": max(r["created_at"] for r in emails), "rids": sorted({r["request_id"] for r in emails})})).mappings()]
 
     def same_action(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
         return a["actor_user_id"] == b["actor_user_id"] and a["request_id"] == b["request_id"]
@@ -332,9 +341,14 @@ async def _add_members(db: AsyncSession, query: Query, rows: list[dict[str, Any]
         meta, event = row["metadata"], row["event_type"]
         if event in _EMAILS:
             if row["request_id"]:
-                row["members"] = [row, *(e for e in sent if e["id"] != row["id"] and e["event_type"] == event
-                                         and same_action(e, row) and e["created_at"] <= row["created_at"]
-                                         and _within(query, e["created_at"]))]
+                chain = [row]  # as listed: each email at most 10 minutes before the one after it
+                for e in sent:  # newest first
+                    if e["id"] != row["id"] and e["event_type"] == event and same_action(e, row) \
+                            and e["created_at"] <= chain[-1]["created_at"] and _within(query, e["created_at"]):
+                        if chain[-1]["created_at"] - e["created_at"] > timedelta(minutes=10):
+                            break
+                        chain.append(e)
+                row["members"] = chain
             continue
         others = [e for e in same_time.get(row["created_at"], []) if e["id"] != row["id"] and same_action(e, row)
                   and e["metadata"].get("document_id") == meta.get("document_id")]
@@ -379,23 +393,24 @@ async def count_rows(db: AsyncSession, query: Query) -> tuple[int, int]:
 
 
 _LINE_SQL = """
-SELECT count(*) FILTER (WHERE accepted) AS accepted FROM (
-  SELECT DISTINCT ON (key) accepted FROM (
+SELECT line_key FROM (
+  SELECT DISTINCT ON (key) accepted, line_key FROM (
     SELECT concat_ws('|', a.event_type, a.metadata ->> 'line_key', a.metadata ->> 'target', a.metadata ->> 'id',
                      a.metadata ->> 'side') AS key,
-           a.metadata ->> 'status' = 'accepted' AS accepted, a.created_at, a.id
+           a.metadata ->> 'status' = 'accepted' AS accepted, a.metadata ->> 'line_key' AS line_key, a.created_at, a.id
       FROM audit_logs a WHERE a.engagement_id = :eid AND a.engagement_id IS NOT NULL AND a.org_id = :org
        AND a.event_type IN ('calc_line_decision', 'company_value_decision')) moves
    ORDER BY key, created_at DESC, id DESC) standing
+ WHERE accepted
 """
 
 
-async def accepted_line_values(db: AsyncSession, engagement: Mapping[str, Any]) -> int:
-    """Calculation line and company values whose latest decision is an Accept. An edit here is final, so none of them
-    is "after an edit"."""
+async def accepted_line_values(db: AsyncSession, engagement: Mapping[str, Any]) -> list[str | None]:
+    """Calculation line and company values whose latest decision is an Accept, each as its line key (None: a
+    company-wide value). An edit here is final, so none of them is "after an edit"."""
 
     row = await db.execute(text(_LINE_SQL), {"eid": engagement["id"], "org": engagement["org_id"]})
-    return row.scalar_one()
+    return list(row.scalars())
 
 
 async def actor_ids(db: AsyncSession, engagement: Mapping[str, Any]) -> list[str]:

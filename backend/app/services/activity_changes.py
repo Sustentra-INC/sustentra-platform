@@ -56,7 +56,7 @@ def shown(value: Any, unit: Any = None) -> str | None:
 
 
 def _pair(old: str | None, new: str | None, unit: Any = None, old_unit: Any = None) -> str | None:
-    if old is None or new is None:
+    if old is None or new is None or old == new:  # saved again as it stood: nothing changed
         return None
     if unit and unit == old_unit and old.endswith(f" {unit}"):  # "1,240 → 1,420 therms"
         old = old[: -len(unit) - 1]
