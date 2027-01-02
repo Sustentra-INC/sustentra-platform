@@ -1,12 +1,12 @@
 """What ONE calculation line's sign-off depends on (``signoff_service``): the line's own records, values, documents,
-decisions and working, and everything that cannot be tied to particular lines.
+decisions, working and company column, and everything that cannot be tied to particular lines.
 
 Two halves, and the rule between them is "when unsure, stale":
 
 * of the line: the records filed on it as Supporting documents files them (every value and the decisions on it, the
   facility each is placed at), its documents' saved decisions, the reviewers' decisions on the line, its entry in the
   facility list and the reviewer's line list, and what the recalculation worked it from (rows, conversion, factors,
-  GWP, share);
+  GWP, share), and what its company column shows, whichever workbook it is from;
 * of every line: anything else that counts for a verification sign-off. A setting not named in ``_OF_A_LINE``, a
   Methodology decision other than a scope's factor source, a company value stored for the whole engagement, a decision
   on a document the tree does not know, the reporting period and the calculation rules.
@@ -97,6 +97,29 @@ def _values(record: Any) -> list[Any]:
     return [_sorted(found), record.holds_total, _sorted([_values(part) for part in record.parts])]
 
 
+def _company(states: Mapping[str, dict[str, Any]], key: str) -> list[Any]:
+    """What the company column of a stationary line shows, after the rules for withdrawn, replaced and duplicate
+    files: each value, its unit, the document it is from and how it stands. Of the engagement-wide values the panel
+    draws the GWPs only. An empty value is left out, so a workbook that says nothing of the line changes nothing."""
+
+    from backend.app.api import company_column as company_api  # lazy: the api package imports services
+    from backend.app.services.company_column import panel
+    from backend.app.services.company_column import values as cv
+
+    out: list[Any] = []
+    for value in company_api.line_column(states, key):
+        if value["level"] != cv.LINE and not value["id"].startswith("gwp."):
+            continue
+        said = panel.stated(value)
+        # a rejected value shows as rejected, and a share that cannot be read keeps the panel's total empty
+        if said is None and value["status"] != "rejected" and not (value["id"] == "share" and value.get("ambiguous")):
+            continue
+        source = (said or {}).get("source") or {}
+        out.append([value["id"], value["status"], (said or {}).get("value"), (said or {}).get("unit"),
+                    source.get("document_id"), source.get("set_aside"), value.get("period")])
+    return out
+
+
 def _working(line: Mapping[str, Any]) -> dict[str, Any]:
     """What a line is worked from, totals left out."""
 
@@ -132,6 +155,7 @@ class LineInputs:
         self.run: list[Mapping[str, Any]] | None = None  # the calculation lines; None: the recalculation failed
         self.methods: dict[str, Any] = {}
         self.methodology = ""
+        self.company: dict[str, dict[str, Any]] = {}  # what the company columns are built from
         self.line_decisions: dict[str, list[str]] = {}
         self.everyones_decisions: list[str] = []
         self.document_items: dict[str, dict[str, Any]] = {}
@@ -179,6 +203,8 @@ class LineInputs:
         if self.run is not None:
             out["working"] = evidence_cache.digest(_sorted([_stable(_working(line)) for line in run]))
             out["factors"] = evidence_cache.digest(_sorted([_stable(_factors(line)) for line in run]))
+            stationary = any(line.get("counts_toward") == "stationary" for line in run)  # no other panel has one
+            out["company"] = evidence_cache.digest(_stable(_company(self.company, key) if stationary else []))
         return out
 
     def settings_for(self, key: str, facility_ids: set[str]) -> list[Any]:
@@ -206,7 +232,7 @@ async def read(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUse
     """Everything ``LineInputs.of`` needs. ``run``: the recalculation (None where it failed); ``methods``: the
     company's methods by line key; ``settings``: the settings that count for a sign-off."""
 
-    from backend.app.api import evidence_tree  # lazy: the api package imports services
+    from backend.app.api import company_column, evidence_tree  # lazy: the api package imports services
     from backend.app.services import ef_source
     from backend.app.services.company_column import values as company_values
 
@@ -219,6 +245,7 @@ async def read(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUse
     out.period = [str(engagement.get("reporting_period_start")), str(engagement.get("reporting_period_end"))]
     out.documents = loaded.docs
     out.run = None if run is None else list(run.get("calculation_lines") or [])
+    out.company = await company_column.current_states(db, dict(engagement))
 
     scope_sources = tuple(f"{prefix}:" for prefix in ef_source.ROW_PREFIX.values())
     rows = (await db.execute(_METHODOLOGY, {**params, "meta": META_KEY})).all()
@@ -231,7 +258,8 @@ async def read(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUse
         else:
             out.line_decisions.setdefault(row.line_key, []).append(row.item_key)
 
-    # a document no line can be found for: one the tree does not know (one it knows and files on no line feeds none)
+    # a document no line can be found for: one the tree does not know. One it knows and files on no line feeds none,
+    # except the company workbook, which is compared through each line's company column.
     known = {doc.document_id for doc in (*loaded.docs, *loaded.aside)}
     out.document_items = {r.item_key: r.payload for r in (await db.execute(_DOCUMENT_ITEMS, params)).all()}
     out.untied_documents = [[k, evidence_cache.digest(v)] for k, v in out.document_items.items() if k not in known]

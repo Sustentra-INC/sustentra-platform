@@ -613,6 +613,8 @@ def _stale(event: Mapping[str, Any], now_basis: Mapping[str, Any]) -> dict[str, 
                 differs.add("lines")
             if "factors" in now and stored.get("factors") != now["factors"] and "lines" not in differs:
                 differs.add("methodology")
+            if "company" in now and stored.get("company") != now["company"]:
+                differs.add("values")
             changed = [p for p in parts if p in differs]
         else:
             changed = [p for p in parts
