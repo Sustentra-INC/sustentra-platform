@@ -4,20 +4,15 @@ import { useState } from "react";
 
 import type { EngagementConfig } from "../types";
 import type { AskOrigin, RequestType } from "../types/requests";
-import { REQUEST_TYPES } from "../types/requests";
-import { Dialog } from "./Dialog";
-import { Dropdown } from "./Dropdown";
-import { IconSend } from "./icons";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { problemText, settle, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
-import { readablePeriod } from "../utils/formatPeriod";
 
 /**
- * The Add to requests window, shared by the Evidence Workspace row and the
- * Extraction Review value card (the spec's "same window, one difference in the
- * pre-fill"). The caller supplies the stamped header line, the pre-selected
- * type, and the pre-filled "what is needed" text; the modal returns a complete
- * AskDraft for the single persist function.
+ * The Add to requests window: a small window at the button that opened it, with
+ * the screen behind it left as it is. The caller says what it is about and the
+ * text it starts with; the type and the rest the server keeps are filled in
+ * without being shown.
  */
 export interface AddToRequestsTarget {
   origin: AskOrigin;
@@ -31,6 +26,8 @@ export interface AddToRequestsTarget {
   arrival?: string | null;
   sourcePage?: number | null;
   lineKey?: string | null;
+  /** What the About box says; the item's own name when left out. */
+  about?: string;
   /** The stamped header line under the title (differs per screen). */
   headerLine: string;
   defaultType: RequestType;
@@ -38,14 +35,26 @@ export interface AddToRequestsTarget {
   prefill: string;
 }
 
+// The button last pressed, by pointer or keyboard: where the window opens. Noted as it happens, because a click does
+// not move focus to a button in every browser.
+let pressed: HTMLElement | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => {
+    pressed = (e.target as Element | null)?.closest?.("button") ?? pressed;
+  }, true);
+}
+
 export function AddToRequestsModal({
   target,
+  anchor,
   engagement,
   onCancel,
   onAdd,
   serverRecordsActor = false,
 }: {
   target: AddToRequestsTarget;
+  /** The button that opened it: the window sits there and focus goes back to it. */
+  anchor?: HTMLElement | null;
   engagement: EngagementConfig;
   onCancel: () => void;
   /** May answer after the server has: the window waits, and keeps its text if the save fails. */
@@ -53,7 +62,7 @@ export function AddToRequestsModal({
   /** The server records the signed-in user as the person who raised it, so no one is picked here. */
   serverRecordsActor?: boolean;
 }) {
-  const [type, setType] = useState<RequestType>(target.defaultType);
+  const [at] = useState<HTMLElement>(() => anchor ?? (pressed?.isConnected ? pressed : document.body));
   const [whatIsNeeded, setWhatIsNeeded] = useState(target.prefill);
   const team = engagement.engagementTeam ?? [];
   // The signed-in person by default; the Setup team list only adds choices.
@@ -71,13 +80,6 @@ export function AddToRequestsModal({
     if (!pending) onCancel();
   };
 
-  const about: [string, string][] = [
-    ["Item", target.itemLabel],
-    ...(target.scope ? ([["Scope", target.scope]] as [string, string][]) : []),
-    ["Facility", target.facilityName ?? "Not yet known"],
-    ["Period", target.period ? readablePeriod(target.period) : "Not stated"],
-    ...(target.sourcePage ? ([["Page", String(target.sourcePage)]] as [string, string][]) : []),
-  ];
   const add = () => {
     if (pending) return;
     const chosen = serverRecordsActor ? signed : ((team.length ? team : [signed]).find((m) => m.login === raisedBy) ?? signed);
@@ -91,8 +93,8 @@ export function AddToRequestsModal({
       arrival: target.arrival ?? null,
       sourcePage: target.sourcePage ?? null,
       lineKey: target.lineKey ?? null,
-      type,
-      whatIsNeeded,
+      type: target.defaultType,
+      whatIsNeeded: whatIsNeeded.trim(),
       raisedByName: chosen.name,
       raisedByLogin: chosen.login,
     };
@@ -109,24 +111,7 @@ export function AddToRequestsModal({
   };
 
   return (
-    <Dialog
-      size="md"
-      closeOnScrim
-      closeDisabled={pending}
-      icon={<IconSend size={18} />}
-      title="Add to requests"
-      context="Saved to Requests as not yet sent. Nothing is emailed from here."
-      onClose={close}
-    >
-      <dl className="s1-req-add__facts" title={target.headerLine}>
-        {about.map(([k, v]) => (
-          <div key={k} className="s1-req-add__fact">
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-      </dl>
-
+    <AnchoredPopover anchor={at} label="Add to requests" onClose={close} className="s1-atr" focusSelector="textarea">
       <form
         className="s1-req-add__form"
         onSubmit={(e) => {
@@ -134,37 +119,40 @@ export function AddToRequestsModal({
           add();
         }}
       >
-        <div className="s1-req-add__row">
-          <div className="s1-req-add__field">
-            <span id="atr-type-label" className="s1-field-label">
-              Request type
-            </span>
-            <Dropdown
-              value={type}
-              onChange={(v) => setType(v as RequestType)}
-              options={REQUEST_TYPES.map((t) => ({ value: t.value, label: t.label }))}
-              labelId="atr-type-label"
-            />
-          </div>
-          {serverRecordsActor ? null : (
-            <div className="s1-req-add__field">
-              <span id="atr-raisedby-label" className="s1-field-label">
-                Raised by
-              </span>
-              <Dropdown
-                value={raisedBy}
-                onChange={(v) => setRaisedBy(v)}
-                options={(team.length ? team : [signed]).map((m) => ({ value: m.login, label: m.name }))}
-                labelId="atr-raisedby-label"
-              />
-            </div>
-          )}
+        <div className="s1-filepop__head">
+          <span className="s1-filepop__title">Add to requests</span>
+          <span className="s1-muted">Saves a draft in Requests. Nothing is sent to the client yet</span>
+        </div>
+        <div className="s1-req-add__field">
+          <span className="s1-field-label">About</span>
+          <p className="s1-filepop__info">{target.about ?? target.itemLabel}</p>
         </div>
 
         <label className="s1-req-add__field">
           <span className="s1-field-label">What is needed</span>
-          <textarea className="s1-textarea s1-req-add__need" autoFocus rows={3} value={whatIsNeeded} onChange={(e) => setWhatIsNeeded(e.target.value)} />
+          <textarea
+            className="s1-textarea s1-req-add__need"
+            required
+            rows={3}
+            value={whatIsNeeded}
+            // The text starts after what it is about, ready to be finished.
+            onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+            onChange={(e) => setWhatIsNeeded(e.target.value)}
+          />
         </label>
+
+        {serverRecordsActor ? null : (
+          <label className="s1-req-add__field">
+            <span className="s1-field-label">Raised by</span>
+            <select className="s1-input" value={raisedBy} onChange={(e) => setRaisedBy(e.target.value)}>
+              {(team.length ? team : [signed]).map((m) => (
+                <option key={m.login} value={m.login}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {problem ? (
           <p className="s1-system-banner" role="alert">
@@ -181,6 +169,6 @@ export function AddToRequestsModal({
           </button>
         </div>
       </form>
-    </Dialog>
+    </AnchoredPopover>
   );
 }

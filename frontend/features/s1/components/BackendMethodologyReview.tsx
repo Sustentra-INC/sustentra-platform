@@ -1795,11 +1795,12 @@ export function boxRequestTarget(box: MethodologyBox, engagement: EngagementConf
     origin: "methodology_row",
     fieldKey: box.requestKey,
     itemLabel: box.label,
+    about: box.label,
     facilityName: null,
     period: year ? `FY ${year}` : null,
     headerLine: `Methodology review · ${box.label}`,
     defaultType: "clarify",
-    prefill: `${box.label}: please tell us what applies.`,
+    prefill: `${box.label}: `,
   };
 }
 

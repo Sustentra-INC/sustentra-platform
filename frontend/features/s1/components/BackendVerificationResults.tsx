@@ -302,7 +302,7 @@ export function BackendVerificationResults({
             return andThen(onSaveAsk(draft), () => {
               if (!askingOpen(mine)) return;
               setAsking(null);
-              flash("Added to requests · not yet sent");
+              flash("Added to requests");
             });
           }}
         />

@@ -15,7 +15,7 @@ import {
   reopenRequest,
   resolveRequest,
   sendRequests,
-  type SendMessage,
+  type SendMessage, type SendOptions,
   withdrawRequest,
   type RequestAction,
 } from "../api/requests";
@@ -36,7 +36,7 @@ export interface BackendRequestsStore {
   /** Raise a request, with its attachment when there is one (multipart, DA-2). Resolves to the ask the server made. */
   saveAsk(draft: AskDraft, attached?: AttachedFiles): Promise<Ask>;
   editAsk(askId: string, whatIsNeeded: string): Promise<void>;
-  sendAsks(askIds: string[], lineNumbers?: Record<string, number>, message?: SendMessage): Promise<ClientRequest & SendOutcome>;
+  sendAsks(askIds: string[], lineNumbers?: Record<string, number>, message?: SendMessage, options?: SendOptions): Promise<ClientRequest & SendOutcome>;
   resolveAsk(askId: string, resolution?: { link?: string | null; note?: string | null }): Promise<void>;
   reopenAsk(askId: string): Promise<void>;
   withdrawAsk(askId: string, reason: string): Promise<void>;
@@ -184,8 +184,8 @@ export function useBackendRequestsStore({
   );
 
   const sendAsks = useCallback(
-    async (askIds: string[], lineNumbers?: Record<string, number>, message?: SendMessage): Promise<ClientRequest & SendOutcome> => {
-      const sent = await perform("send", (id, signal) => sendRequests(id, askIds, lineNumbers, message, signal), (r) => r.asks);
+    async (askIds: string[], lineNumbers?: Record<string, number>, message?: SendMessage, options?: SendOptions): Promise<ClientRequest & SendOutcome> => {
+      const sent = await perform("send", (id, signal) => sendRequests(id, askIds, lineNumbers, message, signal, options), (r) => r.asks);
       return {
         requestNumber: sent.requestNumber,
         sentAt: sent.sentAt,

@@ -45,7 +45,7 @@ STORE_FOLDER = "request-replies"  # the "evidence" folder of the byte store's pa
 
 _REPLY_COLUMNS = (
     "id, engagement_id, ask_id, author_user_id, author_name, author_kind, body, created_at, edited_at, deleted_at, "
-    "deleted_by, idempotency_key, opening"
+    "deleted_by, idempotency_key, opening, client_response"
 )
 
 
@@ -143,6 +143,8 @@ def _reply_shape(row: Mapping[str, Any], files: Sequence[Mapping[str, Any]]) -> 
         "body": None if deleted else row["body"],  # a tombstone keeps who and when, never what
         "createdAt": rs.stamp(row["created_at"]),
         "editedAt": rs.stamp(row["edited_at"]) if row["edited_at"] else None,
+        # added by the team for an answer the client gave outside the portal: ``authorName`` is who added it
+        "clientResponse": bool(row.get("client_response")),
         "opening": bool(row.get("opening")),  # DA-2: the files the request was created with (never a reply)
         "deleted": deleted,
         "deletedAt": rs.stamp(row["deleted_at"]) if deleted else None,
@@ -181,7 +183,7 @@ async def activity(db: AsyncSession, engagement_id: Any, ask_ids: Sequence[str] 
     """Each request's replies summarised (replies that are not deleted), for the list and the tree. One query."""
 
     rows = await db.execute(
-        text("SELECT r.ask_id, r.author_kind, r.created_at, "
+        text("SELECT r.ask_id, r.author_kind, r.client_response, r.created_at, "
              "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id) AS file_count "
              "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND r.author_kind <> :system "
              "AND NOT r.opening"),  # DA-2: the opening files are not a reply
@@ -282,16 +284,19 @@ def digest(content: bytes) -> str:
 async def add_reply(
     db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, author: Author, ask_id: str, *,
     body: str, files: Sequence[StoredFile], key: str | None, meta: Mapping[str, Any], opening: bool = False,
+    client_response: bool = False,
 ) -> dict[str, Any]:
     """A reply with its files. ``opening`` (DA-2) writes the request's opening message instead: the files a request was
     created with. It is not a reply: no ``request_reply_added`` event (the create's own audit event carries the count)."""
 
     reply = (await db.execute(
         text("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, "
-             "body, idempotency_key, opening) "
-             f"VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key, :opening) RETURNING {_REPLY_COLUMNS}"),
+             "body, idempotency_key, opening, client_response) "
+             f"VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key, :opening, :recorded) "
+             f"RETURNING {_REPLY_COLUMNS}"),
         {"org": engagement["org_id"], "eid": engagement["id"], "ask": ask_id, "uid": author.user_id,
-         "name": author.name, "kind": author.kind, "body": body, "key": key, "opening": opening},
+         "name": author.name, "kind": author.kind, "body": body, "key": key, "opening": opening,
+         "recorded": client_response},
     )).mappings().one()
     stored: list[dict[str, Any]] = []
     for position, item in enumerate(files, start=1):
@@ -307,7 +312,8 @@ async def add_reply(
         stored.append(dict(row))
     if not opening:
         await _audit(db, "request_reply_added", engagement, user, meta, {
-            "ask_id": ask_id, "reply_id": str(reply["id"]), "author_kind": author.kind, "file_count": len(files)})
+            "ask_id": ask_id, "reply_id": str(reply["id"]), "author_kind": author.kind, "file_count": len(files),
+            **({"client_response": True} if client_response else {})})
     return _reply_shape(dict(reply), stored)
 
 
@@ -361,7 +367,7 @@ async def file_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str, 
     rid, fid = _uuid(reply_id, "file_not_found"), _uuid(file_id, "file_not_found")
     row = (await db.execute(
         text("SELECT f.id, f.reply_id, f.file_name, f.content_type, f.size_bytes, f.page_count, f.storage_key, "
-             "f.sha256, f.read_result, r.opening "
+             "f.sha256, f.read_result, r.opening, r.client_response "
              "FROM request_reply_files f JOIN request_replies r ON r.id = f.reply_id "
              "WHERE f.id = :fid AND f.reply_id = :rid AND f.engagement_id = :eid AND r.engagement_id = :eid "
              "AND r.ask_id = :ask AND r.deleted_at IS NULL"),

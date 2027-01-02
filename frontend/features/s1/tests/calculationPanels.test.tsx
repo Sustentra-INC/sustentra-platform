@@ -327,7 +327,7 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests?$/ }));
     await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));
     expect(onSaveAsk.mock.calls[0][0]).toMatchObject({ origin: "calculation_line", lineKey: STATIONARY });
-    expect(await screen.findByText("Added to requests · not yet sent")).toBeTruthy();
+    expect(await screen.findByText("Added to requests")).toBeTruthy();
     view.unmount();
     // A role that can only read has no button.
     renderScreen({ onSaveAsk, canDecide: false });

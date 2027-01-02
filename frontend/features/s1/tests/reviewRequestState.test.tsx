@@ -68,7 +68,7 @@ describe("extraction review: a value added to requests", () => {
     expect(reading.map((v) => v.reviewState)).toEqual(["requested", "requested"]);
     expect(reading[0].record.at(-1)).toMatchObject({ actor: "Thanishque", action: "added to requests", askId: ask.id });
 
-    expect(screen.getByText("Added to requests · not yet sent")).toBeInTheDocument();
+    expect(screen.getByText("Added to requests")).toBeInTheDocument();
     expect(view.chip()).toBe("Request not sent");
     expect(view.lines()).toContain("T · added to requests");
     expect(view.card().textContent).not.toMatch(/requested from client|Requested/);

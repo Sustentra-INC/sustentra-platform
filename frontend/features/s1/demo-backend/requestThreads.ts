@@ -13,7 +13,7 @@ import { ATTACH_MAX_BYTES, ATTACH_TYPES } from "../requests/threads";
 import { fileBlob, keepFile, pdfPageCount } from "../requests/threadFiles";
 import { buildTree } from "./evidenceTree";
 import { engagementNow } from "./linesModel";
-import { demoArrivalsDismissedAt, saveDemoDecision, setDemoArrivalsDismissedAt, setDemoEngagement, setDemoFromRequests } from "./state";
+import { demoArrivalsDismissedAt, demoArrivalsOpened, saveDemoDecision, setDemoArrivalsDismissedAt, setDemoArrivalsOpened, setDemoEngagement, setDemoFromRequests } from "./state";
 import { REQUEST_TYPES, type Ask } from "../types/requests";
 import { DEMO_ACTOR } from "./methodologyData";
 import { demoAsks, demoRequestNodePath, demoTreeRequest } from "./requestsTree";
@@ -67,8 +67,8 @@ function publishPlaced(): void {
 }
 
 /** The demo's replies, placed files and banner dismissal, for the demo's saved state; read back once on start. */
-export function demoRepliesSnapshot(): { replies: Record<string, Reply[]>; placed: Record<string, Placed>; arrivalsDismissedAt: string | null } {
-  return { replies, placed, arrivalsDismissedAt: demoArrivalsDismissedAt() };
+export function demoRepliesSnapshot(): { replies: Record<string, Reply[]>; placed: Record<string, Placed>; arrivalsDismissedAt: string | null; arrivalsOpened: string[] } {
+  return { replies, placed, arrivalsDismissedAt: demoArrivalsDismissedAt(), arrivalsOpened: demoArrivalsOpened() };
 }
 
 export function setDemoReplies(saved: unknown): void {
@@ -79,6 +79,8 @@ export function setDemoReplies(saved: unknown): void {
   placed = ok && s?.placed && typeof s.placed === "object" ? { ...(s.placed as Record<string, Placed>) } : {};
   const dismissed = ok ? (s as { arrivalsDismissedAt?: unknown }).arrivalsDismissedAt : null;
   setDemoArrivalsDismissedAt(typeof dismissed === "string" ? dismissed : null);
+  const opened = ok ? (s as { arrivalsOpened?: unknown }).arrivalsOpened : null;
+  setDemoArrivalsOpened(Array.isArray(opened) ? (opened as string[]) : []);
   publishPlaced();
 }
 
@@ -128,7 +130,7 @@ async function post(engagementId: string, askId: string, form: FormData, key: st
   checkFiles(files);
   const kept = await keepFiles(files);
   const reply: Reply = {
-    id: newId("MSG"), askId, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team",
+    id: newId("MSG"), askId, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team", ...(form.get("clientResponse") === "true" ? { clientResponse: true } : {}),
     body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, deletedAt: null, files: kept,
   };
   replies = { ...replies, [askId]: [...repliesOf(askId), reply] };
@@ -473,27 +475,23 @@ export const requestThreadRoutes: DemoRoute[] = [
     },
   },
   {
-    // Reopen (requests.md): resolved only, back to requested with its resolution cleared and a reopened event (the
-    // resolved one stays). The same 409 sentences as the server; the demo sends no notifications.
+    // Reopen (requests.md): closed or withdrawn, back to what it was. The same 409 sentences as the server; the demo
+    // sends no notifications.
     method: "POST",
     path: new RegExp(`${ONE}/reopen$`),
     handle: ({ params }) => {
       const ask = askOf(params.ask);
-      if (ask.state !== "resolved") {
+      if (ask.state !== "resolved" && ask.state !== "withdrawn") {
         const name = ask.requestNumber ? `Request ${ask.requestNumber}` : `The request for '${ask.source.itemLabel}'`;
-        const sentence =
-          ask.state === "requested"
-            ? `${name} is already open.`
-            : ask.state === "not_yet_sent"
-              ? `${name} hasn't been sent yet, so there is nothing to reopen.`
-              : `${name} is withdrawn and can't be reopened. Add a new request instead.`;
+        const sentence = ask.state === "requested" ? `${name} is already open.` : `${name} hasn't been sent yet, so there is nothing to reopen.`;
         throw new ApiError(409, sentence, { detail: sentence }, null);
       }
       const at = new Date().toISOString();
       const reopened: Ask = {
         ...ask,
-        state: "requested",
+        state: ask.state === "resolved" || ask.history.some((h) => h.kind === "sent") ? "requested" : "not_yet_sent",
         resolution: null,
+        withdrawReason: null,
         history: [...ask.history, { kind: "reopened", actorName: DEMO_ACTOR.name, actorLogin: DEMO_ACTOR.login, actorUserId: DEMO_USER_ID, at }],
       };
       return reopened;

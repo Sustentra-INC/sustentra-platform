@@ -30,14 +30,13 @@ def plan(box: str, stored: dict[str, dict[str, Any]]) -> tuple[list[str], dict[s
 def test_every_box_has_a_request_key_and_a_group_for_the_requests_tree() -> None:
     page = m.page_boxes({})
     assert [b["request_key"] for b in page] == [f"box:{b['box']}" for b in page]
-    groups = {g for g, _ in m.GROUPS}
+    keys = {n["key"] for n in tree.walk(tree.methodology_nodes())}
     for b in page:
         assert m.box_of_request_key(b["request_key"]) == b["box"]
-        assert tree.methodology_group_of(b["request_key"]) in groups  # every box files under a node the tree has
-    assert tree.methodology_group_of("box:scope2_location") == tree.methodology_group_of("box:scope2_market") == "scope2"
-    assert tree.methodology_group_of("box:gwp") == "gwp" and tree.methodology_group_of("gwp") == "gwp"  # a line still files by its group
-    assert tree.methodology_group_of("box:scope2") is None and tree.methodology_group_of("box:") is None
-    assert m.box_of_request_key("gwp") is None and m.box_of_request_key(7) is None
+        assert tree.methodology_node_of(b["request_key"]) == f"methodology:{b['box']}"
+        assert tree.methodology_node_of(b["request_key"]) in keys  # every box has its node
+    assert tree.methodology_node_of("gwp") == "methodology:gwp"  # a line files on the box it sits in
+    assert tree.methodology_node_of("box:scope2") is None and tree.methodology_node_of("box:") is None
 
 
 def test_every_field_and_row_id_names_its_box() -> None:

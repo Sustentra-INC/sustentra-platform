@@ -103,7 +103,7 @@ TOOL_HELP: dict[str, tuple[str, str]] = {
                           "needs_input, awaiting_review, excluded, quality_checks, partly_read_documents, or one "
                           "needs_input kind) and start (the number to start from; optional)"),
     "list_requests": ("Requests to the client: number, title, what is needed, status, category.",
-                      "status (not_yet_sent, requested, resolved, withdrawn; optional), query (words; optional)"),
+                      "status (Draft, Sent, Response received, Closed, Withdrawn; optional), query (words; optional)"),
     "get_methodology": ("What Sustentra's AI suggested on the Methodology review and why: field, suggested value, "
                         "quote, document and page, review status. Always with the exclusions: the sites and sources "
                         "Methodology review leaves out of the inventory.",

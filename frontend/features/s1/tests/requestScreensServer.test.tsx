@@ -71,7 +71,7 @@ function renderRequests(props: Partial<ComponentProps<typeof EvidenceRequests>> 
   return { ...handlers, ...view };
 }
 
-const rowOf = (label: string) => screen.getByRole("button", { name: label }).closest("tr") as HTMLElement;
+const rowOf = (label: string) => screen.getByRole("button", { name: `Actions for ${label}` }).closest("tr") as HTMLElement;
 const openBox = () => document.querySelector(".s1-req-box") as HTMLElement | null;
 
 /** A second request that is out, so two rows can have a box open one after the other. */
@@ -224,7 +224,7 @@ describe("fixture timing is unchanged", () => {
   it("withdraws, sends and edits at once with plain callbacks", () => {
     const view = renderRequests();
     fireEvent.click(openWithdraw("found on the next bill"));
-    expect(screen.getByText("Withdrawn")).toBeInTheDocument();
+    expect(document.querySelector(".s1-toast")).toHaveTextContent("Withdrawn");
     expect(openBox()).toBeNull();
     expect(view.onWithdraw).toHaveBeenCalledWith("ASK-SEED-1", "found on the next bill");
 
@@ -243,7 +243,7 @@ describe("fixture timing is unchanged", () => {
 describe("sending what is not yet sent", () => {
   it("sends every not-yet-sent request in the sub-tab from one button, and one from its row", () => {
     const view = renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
-    fireEvent.click(screen.getByRole("button", { name: /^Send 2 not yet sent/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send (2)" }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
     fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
@@ -260,7 +260,7 @@ describe("sending what is not yet sent", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     try {
       renderRequests({}, [seedAsks[0], seedAsks[1]]);
-      fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Send (1)" }));
       const copy = within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Copy message" });
       await act(async () => fireEvent.click(copy));
       expect(writeText).toHaveBeenCalledTimes(1);
@@ -269,7 +269,7 @@ describe("sending what is not yet sent", () => {
       cleanup();
       writeText.mockImplementation(() => Promise.reject(new Error("denied")));
       renderRequests({}, [seedAsks[0], seedAsks[1]]);
-      fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Send (1)" }));
       await act(async () => fireEvent.click(within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Copy message" })));
       expect(writeText).toHaveBeenCalledTimes(2);
       expect(screen.queryByText("Message copied")).toBeNull();
@@ -296,7 +296,7 @@ describe("sending what is not yet sent", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select third_unsent.pdf" }));
-    expect(screen.getByRole("button", { name: /^Send 3 not yet sent/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send (3)" })).toBeEnabled();
   });
 });
 
@@ -315,9 +315,7 @@ describe("the Add to requests window: who raised it", () => {
   it("asks who raised it without the prop, and uses the person picked", () => {
     const onAdd = vi.fn();
     render(<AddToRequestsModal target={target} engagement={engagementConfig} onCancel={vi.fn()} onAdd={onAdd} />);
-    // Open the Raised by Dropdown and pick R. Iqbal
-    fireEvent.click(screen.getByLabelText("Raised by"));
-    fireEvent.click(screen.getByRole("option", { name: "R. Iqbal" }));
+    fireEvent.change(screen.getByLabelText("Raised by"), { target: { value: "riqbal" } });
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
     expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ raisedByName: "R. Iqbal", raisedByLogin: "riqbal" }));
   });
@@ -326,7 +324,8 @@ describe("the Add to requests window: who raised it", () => {
     const onAdd = vi.fn();
     render(<AddToRequestsModal target={target} engagement={engagementConfig} onCancel={vi.fn()} onAdd={onAdd} serverRecordsActor />);
     expect(screen.queryByText("Raised by")).toBeNull();
-    expect(screen.getByLabelText("Request type")).toBeInTheDocument();
+    // The type is filled without being shown.
+    expect(screen.queryByText("Request type")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
     expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ raisedByName: "M. Osei", raisedByLogin: "mosei" }));
   });
@@ -343,24 +342,45 @@ describe("the Add to requests window: who raised it", () => {
     const saving = deferred<unknown>();
     const onCancel = vi.fn();
     render(<AddToRequestsModal target={target} engagement={engagementConfig} onCancel={onCancel} onAdd={() => saving.promise} />);
-    const scrim = screen.getByRole("dialog").parentElement!;
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
 
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.click(scrim);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.pointerDown(document.body);
     expect(onCancel).not.toHaveBeenCalled();
 
     await act(async () => saving.reject(new Error("Nope.")));
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.click(scrim);
-    expect(onCancel).toHaveBeenCalledTimes(4);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.pointerDown(document.body);
+    expect(onCancel).toHaveBeenCalledTimes(3);
+  });
+
+  it("opens at its button with the screen not dimmed, says what it is about, and gives the button back its focus", () => {
+    const onAdd = vi.fn();
+    const button = document.body.appendChild(document.createElement("button"));
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <AddToRequestsModal target={{ ...target, about: `${KENT} · Natural gas`, prefill: `${KENT}: ` }} anchor={button} engagement={engagementConfig} onCancel={() => setOpen(false)} onAdd={onAdd} serverRecordsActor />
+      ) : null;
+    }
+    render(<Harness />);
+    const window_ = screen.getByRole("dialog", { name: "Add to requests" });
+    expect(window_).not.toHaveAttribute("aria-modal");
+    expect(window_).toHaveTextContent("Saves a draft in Requests. Nothing is sent to the client yet");
+    expect(window_).toHaveTextContent(`About${KENT} · Natural gas`);
+    for (const gone of ["Item", "Facility", "Period", "Request type"]) expect(within(window_).queryByText(gone)).toBeNull();
+    const need = within(window_).getByLabelText("What is needed");
+    expect(need).toHaveValue(`${KENT}: `);
+    expect(need).toBeRequired();
+    expect(need).toHaveFocus();
+    fireEvent.keyDown(need, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+    button.remove();
   });
 
   it("waits for the save: the button is off while it is pending, and the window stays after a failure", async () => {
@@ -389,7 +409,7 @@ describe("Coverage & requests waits for the server", () => {
     const saving = deferred();
     const answer = vi.fn((closeIt: () => void) => saving.promise.then(closeIt));
     renderClosing(answer);
-    expect(rowStatus(SCAN)).toContain("Awaiting");
+    expect(rowStatus(SCAN)).toContain("Response received");
     fireEvent.click(openResolve());
 
     // The dialog is gone, one call, and the status reads Closed before the answer; the Close button is gone, so it can't send twice.
@@ -415,7 +435,7 @@ describe("Coverage & requests waits for the server", () => {
 
     await act(async () => saving.reject(new Error("Try again in a moment.")));
     expect(screen.getByRole("alert")).toHaveTextContent("Try again in a moment.");
-    expect(rowStatus(SCAN)).toContain("Awaiting");
+    expect(rowStatus(SCAN)).toContain("Response received");
     expect(within(screen.getByRole("region", { name: `Thread: ${SCAN}` })).getByRole("button", { name: "Close request" })).toBeEnabled();
     expect(screen.queryByText("Status changed.")).toBeNull();
   });
@@ -452,14 +472,14 @@ describe("Coverage & requests waits for the server", () => {
     expect(alert).toHaveTextContent("Request 3 is already withdrawn.");
     expect(openBox()).not.toBeNull();
     expect(confirm).toBeEnabled();
-    expect(screen.queryByText("Withdrawn")).toBeNull();
+    expect(document.querySelector(".s1-toast")).toBeNull();
 
     onWithdraw.mockResolvedValueOnce(undefined);
     fireEvent.click(confirm);
     // Starting the change again clears the message.
     expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(openBox()).toBeNull());
-    expect(screen.getByText("Withdrawn")).toBeInTheDocument();
+    expect(document.querySelector(".s1-toast")).toHaveTextContent("Withdrawn");
   });
 
   it("does not close another request when an earlier close answers late", async () => {
@@ -472,13 +492,13 @@ describe("Coverage & requests waits for the server", () => {
     // The person moves on to the other request while the first is on its way.
     fireEvent.click(rowOf(SECOND).querySelector("[data-thread-for]")!);
     const second = within(screen.getByRole("region", { name: `Thread: ${SECOND}` })).getByRole("button", { name: "Close request" });
-    expect(rowStatus(SECOND)).toContain("Awaiting");
+    expect(rowStatus(SECOND)).toContain("Sent");
 
     await act(async () => first.resolve());
     // The first close's answer leaves the second request open, its Close request still there.
     expect(screen.getByRole("region", { name: `Thread: ${SECOND}` })).toBeInTheDocument();
     expect(second).toBeEnabled();
-    expect(rowStatus(SECOND)).toContain("Awaiting");
+    expect(rowStatus(SECOND)).toContain("Sent");
     expect(screen.getByText("Status changed.")).toBeInTheDocument();
     expect(onResolve).toHaveBeenCalledTimes(1);
   });
@@ -496,7 +516,7 @@ describe("Coverage & requests waits for the server", () => {
     await act(async () => first.resolve());
     expect(openBox()).not.toBeNull();
     expect(within(openBox()!).getByLabelText("Reason (required)")).toHaveValue("also sent in error");
-    expect(screen.getByText("Withdrawn")).toBeInTheDocument();
+    expect(document.querySelector(".s1-toast")).toHaveTextContent("Withdrawn");
   });
 
   it("keeps the saved text and says why when an edit fails", async () => {
@@ -567,7 +587,7 @@ describe("Coverage & requests waits for the server", () => {
     await waitFor(() => expect(within(panel).getByRole("alert")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("dialog", { name: "Send requests" }).parentElement!);
     expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send (1)" }));
     expect(within(screen.getByRole("dialog", { name: "Send requests" })).queryByRole("alert")).toBeNull();
   });
 
@@ -585,11 +605,11 @@ describe("Coverage & requests waits for the server", () => {
       fireEvent.click(within(modal).getByRole("button", { name: "Add to requests" }));
       expect(onSaveAsk).toHaveBeenCalledTimes(1);
       expect(screen.getByRole("dialog", { name: "Add to requests" })).toBe(modal);
-      expect(screen.queryByText("Added to requests, not sent yet")).toBeNull();
+      expect(screen.queryByText("Added to requests")).toBeNull();
 
       await act(async () => saving.resolve());
       expect(screen.queryByRole("dialog", { name: "Add to requests" })).toBeNull();
-      expect(screen.getByText("Added to requests, not sent yet")).toBeInTheDocument();
+      expect(screen.getByText("Added to requests")).toBeInTheDocument();
     });
 
     it("stays open, and is not submitted twice, when it is closed while the save is on its way", async () => {
@@ -608,7 +628,7 @@ describe("Coverage & requests waits for the server", () => {
 
       await act(async () => saving.resolve());
       expect(screen.queryByRole("dialog", { name: "Add to requests" })).toBeNull();
-      expect(screen.getByText("Added to requests, not sent yet")).toBeInTheDocument();
+      expect(screen.getByText("Added to requests")).toBeInTheDocument();
     });
 
     it("does not close, or toast over, a window opened since an earlier save was started", async () => {
@@ -625,7 +645,7 @@ describe("Coverage & requests waits for the server", () => {
       await act(async () => saving.resolve());
       expect(screen.getByRole("dialog", { name: "Add to requests" })).toBeInTheDocument();
       expect(within(modal).getByLabelText("What is needed")).toHaveValue("Typed for the second check.");
-      expect(screen.queryByText("Added to requests, not sent yet")).toBeNull();
+      expect(screen.queryByText("Added to requests")).toBeNull();
       expect(onSaveAsk).toHaveBeenCalledTimes(1);
     });
 
@@ -639,7 +659,7 @@ describe("Coverage & requests waits for the server", () => {
       expect(screen.getByRole("dialog", { name: "Add to requests" })).toBe(modal);
       expect(within(modal).getByLabelText("What is needed")).toHaveValue("Our own words.");
       expect(within(modal).getByRole("button", { name: "Add to requests" })).toBeEnabled();
-      expect(screen.queryByText("Added to requests, not sent yet")).toBeNull();
+      expect(screen.queryByText("Added to requests")).toBeNull();
     });
 
     it("does not ask who raised it with serverRecordsActor", () => {
@@ -840,7 +860,7 @@ describe("Evidence waits for the server", () => {
 
     expect(await within(modal).findByRole("alert")).toHaveTextContent("Your role can view requests but not change them.");
     expect(screen.getByRole("dialog", { name: "Add to requests" })).toBe(modal);
-    expect(screen.queryByText("Added to requests · not yet sent")).toBeNull();
+    expect(screen.queryByText("Added to requests")).toBeNull();
   });
 
   it("cannot close the Add to requests window while the save is on its way", async () => {
@@ -875,7 +895,7 @@ describe("Evidence waits for the server", () => {
     await act(async () => saving.resolve());
     expect(screen.getByRole("dialog", { name: "Add to requests" })).toBeInTheDocument();
     expect(within(modal).getByLabelText("What is needed")).toHaveValue("Typed for the second file.");
-    expect(screen.queryByText("Added to requests · not yet sent")).toBeNull();
+    expect(screen.queryByText("Added to requests")).toBeNull();
   });
 
   it("closes the Add to requests window and toasts once the server has saved it, without asking who raised it", async () => {
@@ -891,7 +911,7 @@ describe("Evidence waits for the server", () => {
 
     await act(async () => saving.resolve());
     expect(screen.queryByRole("dialog", { name: "Add to requests" })).toBeNull();
-    expect(screen.getByText("Added to requests · not yet sent")).toBeInTheDocument();
+    expect(screen.getByText("Added to requests")).toBeInTheDocument();
   });
 });
 
@@ -951,7 +971,7 @@ describe("Extraction review waits for the server", () => {
     expect(screen.getByRole("dialog", { name: "Add to requests" })).toBe(modal);
     expect(view.chip()).toBe(chipBefore);
     expect(view.states()).toEqual(before);
-    expect(screen.queryByText("Added to requests · not yet sent")).toBeNull();
+    expect(screen.queryByText("Added to requests")).toBeNull();
   });
 
   it("turns the values requested only after the save has gone through", async () => {
@@ -965,7 +985,7 @@ describe("Extraction review waits for the server", () => {
     await act(async () => saving.resolve(raised()));
     expect(view.states().every((s) => s === "requested")).toBe(true);
     expect(screen.queryByRole("dialog", { name: "Add to requests" })).toBeNull();
-    expect(screen.getByText("Added to requests · not yet sent")).toBeInTheDocument();
+    expect(screen.getByText("Added to requests")).toBeInTheDocument();
   });
 
   it("cannot close the window while the save is on its way", async () => {
@@ -1003,7 +1023,7 @@ describe("Extraction review waits for the server", () => {
     expect(view.stateOf(otherId)).toBe("to_review");
     expect(screen.getByRole("dialog", { name: "Add to requests" })).toBeInTheDocument();
     expect(within(modal).getByLabelText("What is needed")).toHaveValue("Typed for the other card.");
-    expect(screen.queryByText("Added to requests · not yet sent")).toBeNull();
+    expect(screen.queryByText("Added to requests")).toBeNull();
   });
 
   it("names the person and the time the server recorded, with serverRecordsActor", async () => {

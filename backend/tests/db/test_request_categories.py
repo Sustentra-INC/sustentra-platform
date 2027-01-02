@@ -99,26 +99,29 @@ def events(*types: str) -> list[dict[str, Any]]:
 def test_documents_tree_has_block_one_scopes_categories_fuels_and_a_general_last(store: FakeStore) -> None:
     engagement_id = make_engagement(store, docs=1)
     body = tree(engagement_id).json()
-    assert body["tab"] == "documents" and body["uncategorised"]["key"] == "root:documents"
-    assert [n["key"] for n in body["nodes"]] == ["block:summary", "scope:s1", "scope:s2", "scope:biogenic"]
+    assert body["tab"] == "documents" and body["uncategorised"]["key"] == "root:documents" and body["uncategorised"]["label"] == ""
+    assert [n["key"] for n in body["nodes"]] == ["block:summary", "block:unassigned", "scope:s1", "scope:s2", "scope:biogenic", "supporting:unassigned"]
     assert body["nodes"][0]["label"] == "Summary documents and workbook" and body["nodes"][0]["kind"] == "system"
-    categories_ = {c["key"]: c for s in body["nodes"][1:] for c in s["children"]}
+    categories_ = {c["key"]: c for s in body["nodes"] if s["key"].startswith("scope:") for c in s["children"]}
     assert set(categories_) == {key for key, _, _ in cl.CATEGORIES}
     for key, category in categories_.items():
         last = category["children"][-1]
         assert last == {"key": f"{key}:general", "label": "Unassigned", "kind": "general", "children": [],
                         "requests": [], "openCount": 0, "closedCount": 0,  # always there, even when empty
-                        "statusCounts": {"all": 0, "draft": 0, "awaiting_client": 0, "awaiting_review": 0, "closed": 0}}
+                        "statusCounts": {"all": 0, "draft": 0, "awaiting_client": 0, "awaiting_review": 0, "closed": 0, "withdrawn": 0}}
     stationary = categories_["stationary"]["children"]
     assert [(c["key"], c["label"]) for c in stationary] == [(GAS_NODE, "Natural gas"), ("stationary:general", "Unassigned")]
-    assert [n["label"] for n in body["nodes"][1]["children"]][:2] == ["Stationary combustion", "Mobile combustion"]
+    assert [n["label"] for n in body["nodes"][2]["children"]][:2] == ["Stationary combustion", "Mobile combustion"]
 
 
 def test_methodology_and_verification_trees_mirror_their_tabs(store: FakeStore) -> None:
     engagement_id = make_engagement(store)
     methodology = tree(engagement_id, "methodology").json()
-    assert [n["key"] for n in methodology["nodes"]][:2] == ["methodology:boundary", "methodology:gases"]
-    assert methodology["nodes"][0]["label"] == "Organizational boundary"
+    assert [n["key"] for n in methodology["nodes"]] == [
+        "methodology:section:inventory", "methodology:section:methods", "methodology:base_year"]
+    boxes = methodology["nodes"][0]["children"]
+    assert [n["key"] for n in boxes][:2] == ["methodology:boundary", "methodology:gases"]
+    assert boxes[0]["label"] == "Organizational boundary"
     verification = tree(engagement_id, "verification").json()
     assert [n["key"] for n in verification["nodes"]] == [
         "verification:scope:s1", "verification:scope:s2", "verification:scope:biogenic"]
@@ -146,7 +149,8 @@ def test_counts_include_everything_under_a_node_and_requests_carry_the_summary_f
                      # BE-6: the origin, the document, and what the thread adds (nothing replied yet)
                      "origin": "workspace_document", "documentId": "D0", "status": "draft", "replyCount": 0,
                      "fileCount": 0, "lastActivityAt": first["raisedAt"], "lastReplyKind": None,
-                     "hasNewClientFile": False}
+                     "hasNewClientFile": False, "sentTo": [], "sentOn": None, "pendingSince": None, "closedOn": None,
+                     "withdrawnOn": None}
     assert first["raisedBy"] and second["state"] == "resolved" and second["requestNumber"] == 1
 
 
@@ -164,7 +168,7 @@ def test_default_category_by_origin_and_source(store: FakeStore) -> None:
     assert move(engagement_id, "D2", GAS_KENT, "block:summary").status_code == 200
     doc_ask(engagement_id, "IN-BLOCK1", document_id="D2")
     on = filed(engagement_id)
-    assert sorted(on[GAS_NODE]) == ["DP", "RV", "WD"] and sorted(on["root:documents"]) == ["EI", "GONE"]
+    assert sorted(on[GAS_NODE]) == ["DP", "RV", "WD"] and sorted(on["supporting:unassigned"]) == ["EI", "GONE"]
     assert on["stationary:general"] == ["IN-GENERAL"] and on["block:summary"] == ["IN-BLOCK1"]
     assert filed(engagement_id, "methodology") == {"methodology:boundary": ["ASK-METH-reporting_period"]}
     assert filed(engagement_id, "verification") == {}
@@ -175,12 +179,12 @@ def test_a_document_on_no_line_defaults_to_the_general_of_its_type_and_a_stale_c
     engagement_id = make_engagement(store, docs=1)
     assert move(engagement_id, "D0", GAS_KENT, "supporting:unassigned").status_code == 200
     doc_ask(engagement_id, "UNASSIGNED")
-    assert filed(engagement_id) == {"stationary:general": ["UNASSIGNED"]}
+    assert filed(engagement_id) == {"supporting:unassigned": ["UNASSIGNED"]}
     # a request stored with a node that is not there (a fuel that was deleted) falls back to its default, at read time
     asyncio.run(_admin(
         "UPDATE workpaper_items SET payload = payload || '{\"category\": \"stationary:propane\"}'::jsonb "
         "WHERE kind = 'ask' AND item_key = 'UNASSIGNED'"))
-    assert filed(engagement_id) == {"stationary:general": ["UNASSIGNED"]}
+    assert filed(engagement_id) == {"supporting:unassigned": ["UNASSIGNED"]}
     asyncio.run(_admin(
         "UPDATE workpaper_items SET payload = payload || '{\"category\": \"root:methodology\"}'::jsonb "
         "WHERE kind = 'ask' AND item_key = 'UNASSIGNED'"))
@@ -283,7 +287,7 @@ def test_labels_unicode_empty_long_and_hostile(store: FakeStore) -> None:
     assert same.status_code == 200 and not [e for e in events("request_category_renamed")]  # nothing changed
 
 
-def test_deleting_a_category_moves_its_requests_to_uncategorised_and_never_deletes_them(store: FakeStore) -> None:
+def test_deleting_a_category_moves_its_requests_to_unassigned_and_never_deletes_them(store: FakeStore) -> None:
     engagement_id = make_engagement(store, docs=1)
     top = made(engagement_id, "Questions for CFO")
     child = made(engagement_id, "Q3", parent=top)
@@ -294,9 +298,9 @@ def test_deleting_a_category_moves_its_requests_to_uncategorised_and_never_delet
     assert filed(engagement_id) == {top: ["IN-TOP"], child: ["IN-CHILD"], GAS_NODE: ["ELSEWHERE"]}
     deleted = call("DELETE", path(engagement_id, f"{CATEGORIES}/{top}"))
     assert deleted.status_code == 200, deleted.text
-    assert deleted.json() == {"deleted": [top, child], "movedRequests": 2, "movedTo": "root:documents",
-                              "message": "2 requests were moved to Uncategorised."}
-    assert sorted(filed(engagement_id)["root:documents"]) == ["IN-CHILD", "IN-TOP"]
+    assert deleted.json() == {"deleted": [top, child], "movedRequests": 2, "movedTo": "supporting:unassigned",
+                              "message": "2 requests were moved to Unassigned supporting evidence."}
+    assert sorted(filed(engagement_id)["supporting:unassigned"]) == ["IN-CHILD", "IN-TOP"]
     assert filed(engagement_id)[GAS_NODE] == ["ELSEWHERE"]
     assert top not in nodes_of(engagement_id) and child not in nodes_of(engagement_id)
     items = call("GET", path(engagement_id, "workpaper-items?kind=ask"), "a_member").json()["items"]
@@ -304,7 +308,7 @@ def test_deleting_a_category_moves_its_requests_to_uncategorised_and_never_delet
     assert {i["item_key"]: i["payload"]["state"] for i in items}["IN-TOP"] == "resolved"
     [event] = events("request_category_deleted")
     assert event["metadata"] == {"key": top, "tab": "documents", "label": "Questions for CFO",
-                                 "deleted_keys": [top, child], "moved_requests": 2, "moved_to": "root:documents"}
+                                 "deleted_keys": [top, child], "moved_requests": 2, "moved_to": "supporting:unassigned"}
     empty = made(engagement_id, "Empty")
     answer = call("DELETE", path(engagement_id, f"{CATEGORIES}/{empty}")).json()
     assert answer["movedRequests"] == 0 and answer["message"] == "No requests were in it."
@@ -312,7 +316,7 @@ def test_deleting_a_category_moves_its_requests_to_uncategorised_and_never_delet
     one = made(engagement_id, "One")
     assert put_in(engagement_id, "ELSEWHERE", one).status_code == 200
     assert call("DELETE", path(engagement_id, f"{CATEGORIES}/{one}")).json()["message"] == (
-        "1 request was moved to Uncategorised.")
+        "1 request was moved to Unassigned supporting evidence.")
 
 
 def test_system_nodes_cannot_be_renamed_or_deleted(store: FakeStore) -> None:
@@ -495,7 +499,7 @@ def test_user_categories_can_sit_under_system_nodes_two_levels_deep(store: FakeS
     deleted = call("DELETE", path(engagement_id, f"{CATEGORIES}/{under_category}")).json()
     assert deleted["deleted"] == [under_category, child] and under_fuel in nodes_of(engagement_id)
     gone = call("DELETE", path(engagement_id, f"{CATEGORIES}/{under_fuel}")).json()
-    assert gone["movedRequests"] == 1 and filed(engagement_id)["root:documents"] == ["A1"]
+    assert gone["movedRequests"] == 1 and filed(engagement_id)["supporting:unassigned"] == ["A1"]
 
 
 def test_a_user_category_under_a_fuel_that_disappears_stays_visible_at_the_top_level(store: FakeStore) -> None:
@@ -525,7 +529,7 @@ def test_a_methodology_follow_up_moved_to_a_fuel_that_is_then_deleted_is_in_docu
     assert put_in(engagement_id, key, "stationary:propane").status_code == 200
     assert filed(engagement_id) == {"stationary:propane": [key]} and filed(engagement_id, "methodology") == {}
     assert call("DELETE", path(engagement_id, "evidence-fuels/stationary/propane")).status_code == 200
-    assert filed(engagement_id) == {"root:documents": [key]}  # shown, in the root of the tab its category is on
+    assert filed(engagement_id) == {"supporting:unassigned": [key]}  # shown, in the root of the tab its category is on
     assert filed(engagement_id, "methodology") == {} and tree(engagement_id).json()["openCount"] == 1
     assert put_in(engagement_id, key, "methodology:boundary").status_code == 200  # and can be moved home
     assert filed(engagement_id, "methodology") == {"methodology:boundary": [key]} and filed(engagement_id) == {}

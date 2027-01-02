@@ -164,7 +164,6 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
 - Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"
 - Requests the page holds are listed when the tree can't be read — `frontend/features/s1/tests/requestsPage.test.tsx` › "says so and lists the requests the page holds, with their status and no folders"
-- "N values waiting for review" on Requests, with Review now — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows the count of values waiting for review, and Review now opens the review"
 - Sidebar badge on Requests: how many await your review — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows how many requests await review, and nothing at 0"
 - A request row says the request, then its document, facility and period, each once; who raised it and when sit in Last activity — `frontend/features/s1/tests/requestsPage.test.tsx` › "names the document, facility and who raised it once each, and the status column is the chip alone"
 - Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"

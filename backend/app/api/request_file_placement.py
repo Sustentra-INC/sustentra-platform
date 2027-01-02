@@ -404,6 +404,13 @@ async def _dismissed_at(db: AsyncSession, engagement: dict[str, Any], user: Curr
     return row[0] if row else None
 
 
+async def _opened(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> frozenset[str]:
+    rows = (await db.execute(
+        text("SELECT document_id FROM evidence_arrival_opens WHERE engagement_id = :eid AND user_id = :uid"),
+        {"eid": engagement["id"], "uid": user.id})).all()
+    return frozenset(row[0] for row in rows)
+
+
 @router.get("/engagements/{engagement_id}/evidence/arrivals", response_model=dict[str, Any])
 async def get_arrivals(
     engagement_id: str,
@@ -412,7 +419,8 @@ async def get_arrivals(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     """Documents saved or replaced from requests that still have values to accept, newest first, without what this user
-    dismissed (``dismissed_at``). The banner follows this list; the red dots in the Evidence tree do not."""
+    dismissed (``dismissed_at``) or has opened. ``opened_document_ids`` are the documents that lose their red dot for
+    this user; dismissing the banner does not."""
 
     from backend.app.api.engagements import _visible
 
@@ -424,9 +432,34 @@ async def get_arrivals(
             raise HTTPException(status_code=422, detail="invalid_since")
     _service, loaded, decisions = await _loaded(db, engagement, user)
     dismissed = await _dismissed_at(db, engagement, user)
-    found = rfs.arrivals(loaded, engagement.get("settings"), decisions, since=after, dismissed_at=dismissed)
-    return {"arrivals": found, "count": len(found),
+    opened = await _opened(db, engagement, user)
+    found = rfs.arrivals(loaded, engagement.get("settings"), decisions, since=after, dismissed_at=dismissed,
+                         opened=opened)
+    return {"arrivals": found, "count": len(found), "opened_document_ids": sorted(opened),
             "dismissed_at": rs.stamp(dismissed) if dismissed else None}
+
+
+@router.post("/engagements/{engagement_id}/evidence/arrivals/{document_id}/opened", response_model=dict[str, Any])
+async def open_arrival(
+    engagement_id: str,
+    document_id: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """The signed-in user opened a document that came from a request. Only such a document of this engagement is kept;
+    any other id is a 404. A view setting, like the banner's dismissal, and idempotent."""
+
+    from backend.app.api.engagements import _visible
+
+    engagement = await _visible(db, engagement_id, user)
+    _service, loaded, decisions = await _loaded(db, engagement, user)
+    if not any(d.document_id == document_id for d in loaded.docs) or not ro.origin_of(decisions.get(document_id)):
+        raise HTTPException(status_code=404, detail="document_not_found")
+    await db.execute(
+        text("INSERT INTO evidence_arrival_opens (org_id, engagement_id, document_id, user_id) "
+             "VALUES (:org, :eid, :doc, :uid) ON CONFLICT DO NOTHING"),
+        {"org": engagement["org_id"], "eid": engagement["id"], "doc": document_id, "uid": user.id})
+    return {"document_id": document_id}
 
 
 @router.post("/engagements/{engagement_id}/evidence/arrivals/dismiss", response_model=dict[str, Any])

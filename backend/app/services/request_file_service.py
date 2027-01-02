@@ -144,7 +144,8 @@ def request_node(ask: Mapping[str, Any], loaded: Loaded, settings: Mapping[str, 
         key = rts.default_key(ask, context)
         if rts.tab_of_key(key, {}) != "documents":
             return None
-    return key if key and not key.startswith("root:") else None
+    # The Unassigned folders are where a request goes when nothing places it: they suggest no folder for its files.
+    return key if key and not key.startswith("root:") and key not in rts.UNASSIGNED_NODES else None
 
 
 def node_label(node: str | None, loaded: Loaded) -> str | None:
@@ -513,14 +514,18 @@ def parse_time(value: Any) -> datetime | None:
 
 
 def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapping[str, Mapping[str, Any]], *,
-             since: datetime | None, dismissed_at: datetime | None) -> list[dict[str, Any]]:
+             since: datetime | None, dismissed_at: datetime | None,
+             opened: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Documents saved or replaced from requests that still have values waiting for a decision, newest first. The banner
-    hides what the user dismissed (``dismissed_at``) and what is not after ``since``; the red dots do not follow it."""
+    hides what the user dismissed (``dismissed_at``) and what is not after ``since``; the red dots do not follow it.
+    A document the user has opened (``opened``) is no longer new to them."""
 
     folders = folders_of(loaded, settings)
     names = {d.document_id: d.document.get("file_name") for d in [*loaded.docs, *loaded.aside]}
     found: list[tuple[datetime, dict[str, Any]]] = []
     for doc in loaded.docs:
+        if doc.document_id in opened:
+            continue
         origin = ro.origin_of(decisions.get(doc.document_id))
         at = parse_time(origin["saved_at"]) if origin else None
         if origin is None or at is None:

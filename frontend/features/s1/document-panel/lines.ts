@@ -7,6 +7,20 @@ export interface DocumentLine {
   label: string;
 }
 
+/** The fuel names of the lines each document sits on (what Add to requests says a document is about). */
+export function fuelsOfDocuments(tree: EvidenceTree): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const scope of tree.blocks.supporting.scopes)
+    for (const category of scope.categories)
+      for (const fuel of category.level2s)
+        for (const line of fuel.lines)
+          for (const d of line.documents) {
+            const named = out.get(d.document_id) ?? [];
+            if (!named.includes(fuel.label)) out.set(d.document_id, [...named, fuel.label]);
+          }
+  return out;
+}
+
 /** The lines each document sits on, in the tree's order, then where the rest of it waits to be placed. */
 export function linesOfDocuments(tree: EvidenceTree): Map<string, DocumentLine[]> {
   const out = new Map<string, DocumentLine[]>();

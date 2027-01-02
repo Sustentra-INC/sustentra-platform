@@ -1,5 +1,16 @@
 # Changelog
 
+## Requests page: five statuses, client response, Add to requests window (1 Jan 2027, PRO-196)
+
+**Migration 0065** (`request_replies.client_response`, new table `evidence_arrival_opens`); backwards compatible. See `requests.md`, "Statuses and dates".
+
+- `status` gains `withdrawn` and `statusCounts` gains `withdrawn`. `closedCount` counts closed and withdrawn.
+- "Awaiting your review" now means the client moved the request last; a team reply puts it back to Sent.
+- Reopen works on closed and withdrawn requests.
+- Request summaries gain `sentTo`, `sentOn`, `pendingSince`, `closedOn`, `withdrawnOn`. Send gains `sentTo` and `again`. A reply can be `clientResponse`.
+- Tree nodes changed: Unassigned documents, Unassigned supporting evidence, methodology sections and boxes, verification fuels. No "Uncategorised".
+- New route `POST .../evidence/arrivals/{document_id}/opened`; arrivals gains `opened_document_ids`.
+
 ## 2026-12-29: No GWP time horizon is assumed
 
 No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.

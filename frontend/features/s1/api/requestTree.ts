@@ -7,7 +7,7 @@ import type { AskStatus, GroupKind, GroupNode, RequestTab } from "../requests/re
  * routes with the same shapes.
  */
 
-export type ServerStatus = "draft" | "awaiting_client" | "awaiting_review" | "closed";
+export type ServerStatus = "draft" | "awaiting_client" | "awaiting_review" | "closed" | "withdrawn";
 export type StatusCounts = Record<"all" | ServerStatus, number>;
 
 /** One request as the tree lists it. */
@@ -24,6 +24,13 @@ export interface TreeRequest {
   requestNumber: number | null;
   category: string;
   status: ServerStatus;
+  /** The client contacts it was last sent to, by name; empty for a draft or where the record doesn't say. */
+  sentTo?: string[];
+  /** The Dates column (server ISO times), each null where it doesn't apply or the record doesn't hold it. */
+  sentOn?: string | null;
+  pendingSince?: string | null;
+  closedOn?: string | null;
+  withdrawnOn?: string | null;
   replyCount: number;
   fileCount: number;
   lastActivityAt?: string | null;
@@ -96,20 +103,22 @@ export function moveRequest(engagementId: string, askId: string, category: strin
   return api(`${base(engagementId)}/requests/${encodeURIComponent(askId)}/category`, { method: "POST", body: { category } });
 }
 
-/** The server's status on the four pills Requests shows. */
+/** The server's status on the pills Requests shows. */
 export const STATUS_FROM_SERVER: Record<ServerStatus, AskStatus> = {
   draft: "not_yet_sent",
   awaiting_client: "awaiting_client",
   awaiting_review: "awaiting_review",
   closed: "closed",
+  withdrawn: "withdrawn",
 };
 
-/** The four pills back to the server's status, for its counts. */
+/** The pills back to the server's status, for its counts. */
 export const SERVER_STATUS: Record<AskStatus, ServerStatus> = {
   not_yet_sent: "draft",
   awaiting_client: "awaiting_client",
   awaiting_review: "awaiting_review",
   closed: "closed",
+  withdrawn: "withdrawn",
 };
 
 /** What a category or move refusal says, by the contract's code. */
@@ -157,14 +166,16 @@ export interface RequestTreeView {
   loaded: Set<RequestTab>;
 }
 
-const ZERO: StatusCounts = { all: 0, draft: 0, awaiting_client: 0, awaiting_review: 0, closed: 0 };
+const ZERO: StatusCounts = { all: 0, draft: 0, awaiting_client: 0, awaiting_review: 0, closed: 0, withdrawn: 0 };
 
 /**
- * How a node draws: the tab's Uncategorised, a user category, a General folder, a heading (a top node that only
- * groups others, as Scope 1 does), or a folder.
+ * How a node draws: the tab's top level (no heading), an Unassigned folder, a user category, a General folder, a
+ * heading (a top node that only groups others, as Scope 1 does, or a Methodology section), or a folder.
  */
-function kindOf(node: TreeNode, top: boolean, uncategorised: boolean): GroupKind {
-  if (uncategorised) return "unassigned";
+function kindOf(node: TreeNode, top: boolean, root: boolean): GroupKind {
+  if (root) return "root";
+  if (node.key === "block:unassigned" || node.key === "supporting:unassigned") return "unassigned";
+  if (node.key.startsWith("methodology:section:")) return "heading";
   if (node.kind === "user") return "user";
   if (node.kind === "general") return "general";
   if (top && node.children.length && !node.requests.length) return "heading";
@@ -182,13 +193,13 @@ export function requestTreeView(trees: Partial<Record<RequestTab, RequestTreeRes
     if (!tree) continue;
     loaded.add(tab);
     // Everything under a category not in scope is out of scope too: no counts, not a place to move to.
-    const walk = (n: TreeNode, parent: string | null, top: boolean, uncategorised = false, underLocked = false): GroupNode => {
+    const walk = (n: TreeNode, parent: string | null, top: boolean, isRoot = false, underLocked = false): GroupNode => {
       const locked = underLocked || n.locked === true;
       const g: GroupNode = {
         key: n.key,
         tab,
         label: n.label,
-        kind: kindOf(n, top, uncategorised),
+        kind: kindOf(n, top, isRoot),
         parent,
         children: [],
         openCount: n.openCount,
@@ -205,11 +216,8 @@ export function requestTreeView(trees: Partial<Record<RequestTab, RequestTreeRes
       g.children = n.children.map((c) => walk(c, n.key, false, false, locked));
       return g;
     };
-    // Uncategorised where Claire's layout has it: second on Supporting documents (after Summary documents), first on
-    // the other two.
-    const top = tree.nodes.map((n) => walk(n, null, true));
-    const at = tab === "documents" ? Math.min(1, top.length) : 0;
-    roots[tab] = [...top.slice(0, at), walk(tree.uncategorised, null, true, true), ...top.slice(at)];
+    // What no folder takes (Methodology and Verification) is listed first, with no heading of its own.
+    roots[tab] = [walk(tree.uncategorised, null, true, true), ...tree.nodes.map((n) => walk(n, null, true))];
     tabs[tab] = { openCount: tree.openCount, closedCount: tree.closedCount, statusCounts: tree.statusCounts ?? null };
     // The strip's counts for the sub-tabs not read yet come with any tab's answer.
     for (const [other, counts] of Object.entries(tree.tabCounts ?? {}) as [RequestTab, { openCount: number; closedCount: number; statusCounts: StatusCounts }][]) {
@@ -219,7 +227,7 @@ export function requestTreeView(trees: Partial<Record<RequestTab, RequestTreeRes
   return { roots, index, placement, requests, tabs, loaded };
 }
 
-/** "Awaiting your review", across the three sub-tabs: the sidebar's Requests badge. */
+/** "Response received", across the three sub-tabs: the sidebar's Requests badge. */
 export function awaitingReviewCount(tree: RequestTreeResponse | undefined): number {
   if (!tree) return 0;
   const all = tree.tabCounts ? Object.values(tree.tabCounts) : [{ statusCounts: tree.statusCounts ?? ZERO }];

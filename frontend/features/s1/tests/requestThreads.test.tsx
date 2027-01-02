@@ -118,7 +118,6 @@ const type = (file: string, text: string) => fireEvent.change(within(thread(file
 describe("Requests: the open request", () => {
   it("opens in place with the request, the client's reply and its file, from the thread route", () => {
     setup();
-    expect(row("scan_0417.pdf")).toHaveTextContent("New reply with file");
     openThread("scan_0417.pdf");
     const items = within(thread("scan_0417.pdf")).getAllByRole("listitem");
     expect(items[0]).toHaveTextContent("M. Osei");
@@ -127,7 +126,7 @@ describe("Requests: the open request", () => {
     expect(within(items[1]).getByRole("button", { name: "Download modesto_electricity_aug_2025.pdf" })).toBeInTheDocument();
     // Only my own replies can be deleted.
     expect(within(items[1]).queryByRole("button", { name: "Delete" })).toBeNull();
-    expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
+    expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Response received");
   });
 
   it("sends a reply with a file through the route: the tree waits on the client, Replies counts it, and I can delete it", async () => {
@@ -140,15 +139,14 @@ describe("Requests: the open request", () => {
     expect(within(thread("scan_0417.pdf")).getByRole("button", { name: /Sending/ })).toBeDisabled();
     expect(posts[0]).toMatchObject({ askId: SCAN.id, body: "Thanks Dana. Could you send July too?", files: ["july_bill.pdf"] });
     expect(posts[0].key).toMatch(/.+/);
-    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting client"), SOON);
-    expect(row("scan_0417.pdf").querySelector(".s1-reqtree-c-replies")).toHaveTextContent("3 · 2 files");
+    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Sent"), SOON);
     expect(within(thread("scan_0417.pdf")).getByRole("textbox", { name: "Reply" })).toHaveValue("");
 
     const mine = within(thread("scan_0417.pdf")).getAllByRole("listitem")[2];
     fireEvent.click(within(mine).getByRole("button", { name: "Delete" }));
     fireEvent.click(within(within(mine).getByRole("group", { name: "Delete this reply?" })).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(thread("scan_0417.pdf")).toHaveTextContent("Reply deleted."), SOON);
-    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review"), SOON);
+    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Response received"), SOON);
   }, 15_000);
 
   it("keeps the text and the files when a reply is refused, and sends the same key again on a retry", async () => {

@@ -129,7 +129,8 @@ def test_categories_user_made_general_and_unknown() -> None:
     assert categories.of({"category": "stationary:general"})["label"] == "Stationary combustion"
     assert categories.of({"category": "methodology:boundary", "source": {"origin": "methodology_row"}})["key"] \
         == "methodology:boundary"
-    assert categories.of({"category": "cat-ffffffffffff"}) == {"key": "root:documents", "label": "Uncategorised"}
+    assert categories.of({"category": "cat-ffffffffffff"}) == {
+        "key": "supporting:unassigned", "label": "Unassigned supporting evidence"}
     assert not lists.needs_documents([{"category": "cat-0123456789ab"}, {"category": "block:summary"}], settings)
     assert lists.needs_documents([{"source": {"documentId": "document::1"}}], settings)
     assert lists.needs_documents([{"category": "stationary:natural-gas"}], settings)

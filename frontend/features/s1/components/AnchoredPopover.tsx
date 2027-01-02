@@ -58,7 +58,9 @@ export function AnchoredPopover({
   useEffect(() => {
     box.current?.querySelector<HTMLElement>(focusSelector)?.focus();
     const onDown = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close.current();
+      // The page itself stands in when there is no button: every press outside the window closes it then.
+      const onAnchor = anchor !== document.body && anchor.contains(e.target as Node);
+      if (!box.current?.contains(e.target as Node) && !onAnchor) close.current();
     };
     document.addEventListener("pointerdown", onDown);
     return () => {

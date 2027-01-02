@@ -285,7 +285,6 @@
   --modal-sm-w:     460px;   /* small dialog panel width */
   --modal-md-w:     520px;   /* medium dialog panel width (two-column forms) */
   --req-add-fact-min:  136px; /* Add to requests: narrowest fact column (3 fit at 520px, 1 on a phone) */
-  --req-add-field-min: 190px; /* Add to requests: narrowest field column before it stacks */
   --button-h-md:     40px;   /* dialog footer button height */
   --dlg-icon-box:    22px;   /* small dialog leading icon box */
   --rail-min-w:      72px;   /* collapsed icon rail (document view) */
@@ -332,8 +331,9 @@
   --cr-rule-icon-col:   22px; /* checks list: icon column */
   --cr-search-w:       200px; /* requests search field */
   --req-col-handle:    40px;  /* requests: drag handle column */
-  --req-col-status:   160px;  /* requests: status column (fits "Awaiting your review") */
-  --req-col-replies:   64px;  /* requests: replies column */
+  --req-col-status:   152px;  /* requests: status column (fits "Response received") */
+  --req-col-to:       128px;  /* requests: sent to column */
+  --req-col-dates:    136px;  /* requests: dates column (fits "Withdrawn Sep 28, 2025") */
   --req-col-last:     112px;  /* requests: last activity column */
   --req-col-actions:   48px;  /* requests: row menu */
   --reqtree-indent:    24px;  /* requests: one level of the tree */

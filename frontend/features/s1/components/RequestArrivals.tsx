@@ -45,7 +45,9 @@ export function ArrivalBanner({
             const path = shortPath(a.folder_path);
             return (
               <li key={a.document_id}>
-                <span className="s1-arrivals__file">{a.file_name}</span>
+                <button className="s1-linklike s1-arrivals__file" type="button" onClick={() => onReview(a.document_id)}>
+                  {a.file_name}
+                </button>
                 {a.reading ? (
                   <> is being read</>
                 ) : (
@@ -78,18 +80,12 @@ export function ArrivalBanner({
 /** As artboard 6 names a folder: its last two steps ("Electricity › Modesto Bottling"). */
 const shortPath = (path: string[]) => (path.length ? path.slice(-2).join(" › ") : "Supporting documents");
 
-/** The red dot after a folder name above a from-request document that still has values waiting. */
-export function NewDot() {
-  return (
-    <span className="s1-newdot" role="img" aria-label="Has a document from a request with values waiting" />
-  );
-}
-
-/** "● New from request" and "Saved by … · date, time" for a from-request document still waiting. */
-export function ArrivalMeta({ from }: { from: TreeFromRequest }) {
+/** "● New from request" (until this user has opened it) and "Saved by … · date, time" for a from-request document
+ *  still waiting. */
+export function ArrivalMeta({ from, opened = false }: { from: TreeFromRequest; opened?: boolean }) {
   return (
     <>
-      <span className="s1-state s1-state--blocking">New from request</span>
+      {opened ? null : <span className="s1-state s1-state--blocking">New from request</span>}
       <span className="s1-arrival__by">
         Saved by {from.by} · {formatSavedAt(from.at)}
       </span>

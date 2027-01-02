@@ -26,7 +26,7 @@ afterEach(() => demoTreeApi(() => ({ asks: [] })).reset());
 const treeCalls = (calls: { path: string }[]) => calls.filter((c) => c.path.includes("/requests/tree?tab="));
 
 describe("Requests reads one sub-tab's tree at a time", () => {
-  it("opens with one tree call, takes the strip's counts from its tabCounts, and reads another sub-tab when it opens", async () => {
+  it("opens with one tree call, shows no count on the sub-tabs, and reads another sub-tab when it opens", async () => {
     const tree = demoTreeApi(() => ({ asks: ASKS }));
     // The server's path (answers arrive later), not the demo's at-once trees.
     const treeApi = { ...tree.api, loadNow: undefined };
@@ -49,11 +49,10 @@ describe("Requests reads one sub-tab's tree at a time", () => {
       />
     );
     const tab = (label: string) => screen.getByRole("tab", { name: new RegExp(`^${label}`) });
-    await waitFor(() => expect(tab("Verification")).toHaveTextContent(`${perTab.verification} open`));
+    await waitFor(() => expect(document.querySelectorAll("tr.s1-reqtree-group").length).toBeGreaterThan(0), { timeout: 5000 });
     expect(treeCalls(tree.calls).map((c) => c.path)).toEqual(["/engagements/ENG-CASCADE-2025/requests/tree?tab=documents"]);
-    // Every sub-tab's count as its own tree gives it, the unread two from the open one's tabCounts.
-    expect(tab("Supporting documents")).toHaveTextContent(`${perTab.documents} open`);
-    expect(tab("Methodology review")).toHaveTextContent(`${perTab.methodology} open`);
+    // No sub-tab shows a count; the one answer still carries each one's (the Dashboard and the badge read them).
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Supporting documents", "Methodology review", "Verification"]);
     expect(perTab.methodology).toBeGreaterThan(0);
 
     await act(async () => {
@@ -74,7 +73,7 @@ describe("Requests reads one sub-tab's tree at a time", () => {
     const one = await tree.api.load("documents");
     const sum = (list: { statusCounts?: StatusCounts | null }[], status: keyof StatusCounts) =>
       list.reduce((n, t) => n + (t.statusCounts?.[status] ?? 0), 0);
-    for (const status of ["draft", "awaiting_client", "awaiting_review", "closed"] as const) {
+    for (const status of ["draft", "awaiting_client", "awaiting_review", "closed", "withdrawn"] as const) {
       expect(sum(Object.values(one.tabCounts ?? {}), status)).toBe(sum(three, status));
     }
     expect(sum(three, "draft") + sum(three, "awaiting_client")).toBeGreaterThan(0);

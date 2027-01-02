@@ -51,7 +51,7 @@ import { SignOffControl } from "./SignOff";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { Dialog } from "./Dialog";
-import { ArrivalAction, ArrivalMeta, NewDot, SupersededMeta, valuesText as arrivalValuesText } from "./RequestArrivals";
+import { ArrivalAction, ArrivalMeta, SupersededMeta, valuesText as arrivalValuesText } from "./RequestArrivals";
 
 /**
  * The Evidence page in backend mode: one tree, Scope > Category > fuel > calculation line, with the
@@ -115,6 +115,8 @@ export interface EvidenceTreeProps {
   onOpenExtraction: (documentId: string, lineKey?: string) => void;
   /** Opens the Add to requests window for a document. */
   onAddToRequest: (documentId: string) => void;
+  /** Documents from requests this user has opened: no red dot on their line. */
+  openedArrivals?: string[];
   /** Whether a document is already in a request; its menu then offers "View in requests". */
   hasRequest?: (documentId: string) => boolean;
   onOpenRequests?: () => void;
@@ -395,7 +397,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   }
 
   /** The red dot: values still waiting on documents from requests under a node, as the server rolls them up. */
-  const dotOf = (pending: number | undefined) => (pending ?? 0) > 0;
 
   function placeLabel(key: string): string {
     if (isGeneralKey(key)) {
@@ -526,7 +527,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         <span className="s1-et-doc__main">
         {docName(doc.document_id, doc.file_name, open)}
         <span className="s1-et-doc__meta">
-          {arrival ? <ArrivalMeta from={arrival.fromRequest} /> : null}
+          {arrival ? <ArrivalMeta from={arrival.fromRequest} opened={props.openedArrivals?.includes(doc.document_id)} /> : null}
           {/* Under a facility's own line the facility is already named by the line. */}
           {facility && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
             <span className="s1-chip" title={facility}>{facility}</span>
@@ -685,7 +686,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={line.label}
-        dot={dotOf(node.pendingFromRequests)}
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
         // Under a locked category the category's own row says it: no count, bar or % here.
         counts={locked ? undefined : node.counts}
@@ -736,7 +736,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={l2.label}
-        dot={dotOf(l2.pendingFromRequests)}
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
         counts={category.locked ? undefined : l2.counts}
         // A company-wide line has no row of its own, so its sign-off sits here (PRO-77).
@@ -785,7 +784,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={category.label}
-        dot={dotOf(category.pendingFromRequests)}
         counts={category.counts}
         locked={category.locked}
       >
@@ -863,7 +861,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         onToggle={toggle}
         title={general.label}
         subtitle={general.feedsCalculation ? undefined : GENERAL_NO_CALCULATION}
-        dot={dotOf(general.pendingFromRequests)}
         counts={category.locked ? undefined : general.counts}
       >
         {docList(docs, general.key, general.supersededDocuments)}
@@ -986,7 +983,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           open={isOpen("b:summary")}
           onToggle={toggle}
           title="Summary documents and workbook"
-          dot={dotOf(tree.blocks.summary_pendingFromRequests)}
           tag="Company-level methodology and calculation documents"
           counts={tree.blocks.summary_counts}
           countOnly
@@ -1034,7 +1030,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           {visibleScopes.filter((scope) => !noMatch(lineDocs([scope]))).map((scope) => {
             const id = `scope:${scope.scope}`;
             return (
-              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} dot={dotOf(scope.pendingFromRequests)} counts={scope.counts}>
+              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} counts={scope.counts}>
                 {scope.categories.map((c) => categoryNode(scope, c))}
               </Fold>
             );
@@ -1047,7 +1043,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               onToggle={toggle}
               title="Unassigned supporting evidence"
               subtitle="Not yet on a calculation line"
-              dot={dotOf(supporting.unassigned_pendingFromRequests)}
               counts={supporting.unassigned_counts}
             >
               {supporting.unassigned.length ? docList(supporting.unassigned, SUPPORTING_UNASSIGNED, supporting.unassigned_superseded) : <p className="s1-et-none">Nothing here.</p>}
@@ -1060,7 +1055,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               open={isOpen("b:client-uploads")}
               onToggle={toggle}
               title={uploads.label}
-              dot={dotOf(uploads.pendingFromRequests)}
               counts={uploads.counts}
             >
               {docList(uploaded, uploads.key, uploads.supersededDocuments)}
@@ -1079,7 +1073,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           onToggle={toggle}
           title="Unassigned documents"
           subtitle="System could not identify these"
-          dot={dotOf(tree.blocks.unassigned_pendingFromRequests)}
           counts={tree.blocks.unassigned_counts}
           countOnly
           className="s1-et-node--uncard"
@@ -1443,7 +1436,6 @@ function Fold({
   title,
   subtitle,
   tag,
-  dot,
   counts,
   countOnly,
   locked,
@@ -1461,7 +1453,6 @@ function Fold({
   subtitle?: string;
   tag?: string;
   /** A from-request document under it still has values waiting (W-08). */
-  dot?: boolean;
   counts?: TreeCounts;
   /** Document count only: no bar, no percent (these documents have no values to accept). */
   countOnly?: boolean;
@@ -1485,7 +1476,6 @@ function Fold({
             {icon ? <span className="s1-et-icon" aria-hidden>{icon}</span> : null}
             <span className="s1-et-title">
               {title}
-              {dot ? <NewDot /> : null}
               {tag ? <span className="s1-chip">{tag}</span> : null}
               {subtitle ? <span className="s1-et-sub">{subtitle}</span> : null}
             </span>

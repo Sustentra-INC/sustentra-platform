@@ -757,3 +757,34 @@ def test_the_password_hash_helper_is_the_one_the_invite_flow_uses() -> None:
     assert hash_password(PASSWORD) != hash_password(PASSWORD)  # salted: nothing here is a fixed value
     assert json.dumps(OTPS) == "[]"  # no code was sent for the failed attempt
     assert documents_api.current_upload_service() is not None
+
+
+def test_a_client_response_added_by_the_team_emails_nobody_and_stays_off_the_portal() -> None:
+    engagement, ids = engagement_with_contacts()
+    raise_and_send(engagement, "ASK-1")
+    token = invited_client(engagement, ids[DANA["email"]])
+    url = f"{BASE}/{engagement}/requests/ASK-1/replies"
+    MAILS.clear()
+
+    added = req("POST", url, "a_member", data={"body": "Sent by post.", "clientResponse": "true"}, files=[pdf_file()])
+    assert added.status_code == 201, added.text
+    reply = added.json()
+    assert reply["clientResponse"] is True and reply["authorKind"] == "team" and reply["authorName"]
+    assert MAILS == []
+    team = req("GET", f"{BASE}/{engagement}/requests/ASK-1/thread", "a_member").json()
+    assert team["ask"]["status"] == "awaiting_review" and team["replies"][0]["clientResponse"] is True
+
+    portal = req("GET", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/thread", token)
+    assert portal.status_code == 200 and portal.json()["replies"] == []
+    (ask,) = all_asks(portal_requests(engagement, token))
+    assert (ask["replyCount"], ask["fileCount"]) == (0, 0)
+    base = f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies/{reply['id']}/files/{reply['files'][0]['id']}"
+    for tail in ("download", "preview", "pages/1/image"):
+        assert req("GET", f"{base}/{tail}", token).status_code == 404, tail
+
+    # a client cannot add one, and a closed request takes none
+    assert req("POST", url, token, data={"body": "x", "clientResponse": "true"}).status_code == 404
+    assert req("POST", f"{BASE}/{engagement}/requests/ASK-1/resolve", "a_member", body={}).status_code == 200
+    closed = req("POST", url, "a_member", data={"body": "x", "clientResponse": "true"})
+    assert (closed.status_code, closed.json()["detail"]) == (409, "request_not_open")
+

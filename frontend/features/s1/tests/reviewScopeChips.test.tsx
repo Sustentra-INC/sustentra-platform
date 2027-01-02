@@ -105,10 +105,8 @@ describe("a backend electricity card's chips", () => {
     expect(chips(account)).toEqual([["General", "s1-xr-scope s1-xr-scope--general"]]);
 
     fireEvent.click(within(quantity as HTMLElement).getByRole("button", { name: "Request" }));
-    const about = document.querySelector(".s1-req-add__facts")!;
-    expect(about.getAttribute("title")).toContain(" · Scope 2 · location- and market-based · ");
-    // The window says the scope in words, beside the value in the message.
-    expect(within(about as HTMLElement).getByText("Scope").nextElementSibling).toHaveTextContent("Scope 2 · location- and market-based");
+    // The window says which document it is about; the scope is kept on the request, not shown.
+    expect(screen.getByRole("dialog", { name: "Add to requests" })).toHaveTextContent("About");
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe('Please confirm. We have "182.4".');
   });
 });

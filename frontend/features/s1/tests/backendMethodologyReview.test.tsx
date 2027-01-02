@@ -737,8 +737,9 @@ describe("Add to request on a box", () => {
     const { onSaveAsk } = await mount([]);
     fireEvent.click(screen.getByRole("button", { name: "Add to request: Organizational boundary" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: "Add to requests" })).toBeTruthy();
-    expect(within(dialog).getByText("Organizational boundary")).toBeTruthy(); // the Item line
+    expect(dialog.getAttribute("aria-label")).toBe("Add to requests");
+    expect(within(dialog).getByText("Organizational boundary")).toBeTruthy(); // the About box
+    expect(within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name: "What is needed" }).value).toBe("Organizational boundary: ");
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests$/ }));
     await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));
     const draft = (onSaveAsk.mock.calls[0] as unknown as [AskDraft])[0];

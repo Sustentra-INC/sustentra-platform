@@ -326,6 +326,12 @@ button.s1-state:focus-visible { outline: var(--focus-ring); outline-offset: var(
 }
 .s1-state--resolved::before { background: var(--dot-success); }
 
+.s1-state--withdrawn {
+  background: var(--sf-sunken);
+  color: var(--ink-3);
+}
+.s1-state--withdrawn::before { background: var(--ink-3); }
+
 .s1-state--active {
   background: var(--state-active-bg);
   color: var(--state-active-fg);
@@ -1122,9 +1128,8 @@ select:focus-visible,
 .s1-req-table td { vertical-align: top; }
 .s1-req-row--not_yet_sent td { background: var(--state-blocking-bg); }
 .s1-req-row--requested td { background: var(--state-open-bg); }
-.s1-req-row--resolved td { background: var(--state-resolved-bg); text-decoration: line-through; color: var(--ink-3); }
+.s1-req-row--resolved td { background: var(--state-resolved-bg); }
 .s1-req-row--withdrawn td { background: var(--sf-sunken); text-decoration: line-through; color: var(--ink-3); }
-.s1-req-row--resolved a, .s1-req-row--resolved button, .s1-req-row--resolved .s1-req-state,
 .s1-req-row--withdrawn a, .s1-req-row--withdrawn button, .s1-req-row--withdrawn .s1-req-state { text-decoration: none; }
 .s1-req-state { display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-req-state__label { font-size: var(--text-sm); }
@@ -1608,15 +1613,7 @@ html { font-size: 82%; }
 /* #4 Modal: real dimmed backdrop + lift (shadow, max-height and overflow now set in base). */
 /* Add to requests (shared Dialog, size md): facts strip, two fields side by side, what is needed.
    Both grids fill a column at a time, so a narrow dialog stacks them on its own. */
-.s1-req-add__facts {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--req-add-fact-min)), 1fr)); gap: var(--sp-2-5); margin: 0;
-  padding: var(--sp-3) var(--sp-3-5); border-radius: var(--r-card); background: var(--sf-sunken);
-}
-.s1-req-add__fact { display: flex; flex-direction: column; gap: var(--sp-half); min-width: 0; }
-.s1-req-add__fact dt { font-size: var(--text-xs); color: var(--ink-3); }
-.s1-req-add__fact dd { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink); overflow-wrap: anywhere; }
 .s1-req-add__form { display: flex; flex-direction: column; gap: var(--sp-4); }
-.s1-req-add__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--req-add-field-min)), 1fr)); gap: var(--sp-3); }
 .s1-req-add__field { display: flex; flex-direction: column; gap: var(--sp-1-5); min-width: 0; }
 .s1-req-add__field .s1-field-label { color: var(--ink-2); }
 .s1-textarea.s1-req-add__need { min-height: 0; font-size: var(--text-md); resize: vertical; }
@@ -2964,7 +2961,10 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-cr-reqs .s1-reqtree { width: 100%; }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--handle { width: var(--req-col-handle); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--status { width: var(--req-col-status); }
-.s1-cr-reqs .s1-reqtree .s1-reqtree-col--replies { width: var(--req-col-replies); }
+.s1-cr-reqs .s1-reqtree .s1-reqtree-col--to { width: var(--req-col-to); }
+.s1-cr-reqs .s1-reqtree .s1-reqtree-col--dates { width: var(--req-col-dates); }
+.s1-reqtree-c-to { font-size: var(--text-sm); overflow-wrap: anywhere; }
+.s1-reqtree-date { display: block; font-size: var(--text-sm); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--last { width: var(--req-col-last); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--actions { width: var(--req-col-actions); }
 .s1-cr-reqs .s1-reqtree :is(th, td):first-child { padding-left: var(--sp-4-5); padding-right: 0; }
@@ -2995,13 +2995,9 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-reqtree-edit--wide { display: flex; }
 .s1-reqtree-edit--wide .s1-input { flex: 1 1 var(--req-rename-w); width: auto; }
 .s1-reqtree-inline { display: none; }
-/* Narrow: Replies and Last activity move into the request's sub-line, so the table fits its card. */
+/* Narrow: every column stays; the table drops its minimum so it fits its card. */
 @media (max-width: 64rem) {
   .s1-cr-reqs .s1-reqtree { min-width: 0; }
-  /* The cells stay (so every row keeps the same columns) at no width, their text hidden. */
-  .s1-cr-reqs .s1-reqtree :is(.s1-reqtree-c-replies, .s1-reqtree-c-last) { width: 0; padding: 0; }
-  .s1-reqtree :is(.s1-reqtree-c-replies, .s1-reqtree-c-last) > span { display: none; }
-  .s1-reqtree-inline { display: inline; }
 }
 /* Requests (W-05): the open request is a bordered card, the row as its header and the thread under it. */
 .s1-reqtree-title { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
@@ -3013,7 +3009,6 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-reqtree-title:hover { color: var(--accent); }
 .s1-reqtree-title:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--r-sm); }
 .s1-req-row { cursor: pointer; }
-.s1-reqtree-new { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--accent); font-weight: var(--weight-strong); }
 .s1-cr-reqs .s1-reqtree tr.is-open > td { background: var(--accent-softer); border-top: var(--hairline-width) solid var(--accent-line); }
 .s1-cr-reqs .s1-reqtree tr.is-open > td:first-child { box-shadow: inset var(--hairline-width) 0 0 var(--accent-line); }
 .s1-cr-reqs .s1-reqtree tr.is-open > td:last-child { box-shadow: inset calc(var(--hairline-width) * -1) 0 0 var(--accent-line); }
@@ -3043,6 +3038,8 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-reqthread__file-status { flex: 1 1 100%; font-size: var(--text-sm); }
 .s1-reqthread__system { padding: var(--sp-1) var(--sp-4-5) var(--sp-1) calc(var(--sp-4-5) + var(--avatar-md) + var(--sp-3-5)); font-size: var(--text-sm); }
 .s1-dd__panel.s1-filepop { width: min(var(--filepop-w), calc(100vw - var(--sp-4-5) * 2)); max-height: min(var(--filepop-max-h), calc(100vh - var(--sp-4-5) * 2)); padding: var(--sp-3-5); gap: var(--sp-3); overflow: hidden; z-index: calc(var(--z-modal) + 1); }
+/* Add to requests: a small window at its button, never taller than the screen. */
+.s1-dd__panel.s1-atr { width: min(var(--filepop-w), calc(100vw - var(--sp-4-5) * 2)); max-height: calc(100vh - var(--sp-4-5) * 2); overflow-y: auto; padding: var(--sp-3-5); z-index: calc(var(--z-modal) + 1); }
 .s1-filepop__head { display: flex; flex-direction: column; gap: var(--sp-half); font-size: var(--text-base); }
 .s1-filepop__title { font-size: var(--text-title); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-filepop__body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2-5); padding: var(--sp-half); margin: calc(var(--sp-half) * -1); }

@@ -150,7 +150,8 @@ class Categories:
     def of(self, ask: Mapping[str, Any]) -> dict[str, str]:
         tab = rts.home_tab(ask, self._user_tabs)
         nodes = self._nodes[tab]
-        key = rts.place(ask, tab, nodes, self._user_tabs, self._context) or rts.root_key(tab)
+        root = rts.ALIASES.get(rts.root_key(tab), rts.root_key(tab))
+        key = rts.place(ask, tab, nodes, self._user_tabs, self._context) or root
         return {"key": key, "label": nodes[key]}
 
 

@@ -167,7 +167,7 @@ def test_a_free_text_request_can_be_raised_from_the_requests_tab() -> None:
     raise_and_send(engagement, "ASK-FREE", send=False, category="root:documents")
     got = thread(engagement, "ASK-FREE").json()["ask"]
     assert got["origin"] == "requests_tab" and got["documentId"] is None and got["status"] == "draft"
-    assert got["title"] == "August gap" and got["category"] == "root:documents"
+    assert got["title"] == "August gap" and got["category"] == "supporting:unassigned"
 
 
 # --- replies ------------------------------------------------------------------------------------
@@ -289,7 +289,11 @@ def tree(engagement_id: str, tab: str = "documents") -> dict[str, Any]:
 
 
 def listed(engagement_id: str) -> dict[str, dict[str, Any]]:
-    return {r["id"]: r for r in tree(engagement_id)["uncategorised"]["requests"]}
+    body = tree(engagement_id)
+    nodes = [*body["nodes"], body["uncategorised"]]
+    for node in nodes:  # walked as it grows: every node and sub-node
+        nodes.extend(node["children"])
+    return {r["id"]: r for node in nodes for r in node["requests"]}
 
 
 def client_reply(engagement_id: str, ask_id: str, with_file: bool, seconds_from_now: int = 0) -> None:
@@ -323,8 +327,7 @@ def test_status_counts_and_last_activity_in_the_tree() -> None:
     assert rows["A2"]["hasNewClientFile"] is True and rows["A1"]["hasNewClientFile"] is False
     assert rows["A3"]["replyCount"] == 0 and rows["A3"]["lastReplyKind"] is None
     assert rows["A1"]["lastActivityAt"] >= rows["A4"]["lastActivityAt"]  # the team reply is the latest thing on A1
-    assert body["statusCounts"] == {"all": 4, "draft": 1, "awaiting_client": 1, "awaiting_review": 1, "closed": 1}
-    assert body["uncategorised"]["statusCounts"] == body["statusCounts"]
+    assert body["statusCounts"] == {"all": 4, "draft": 1, "awaiting_client": 1, "awaiting_review": 1, "closed": 1, "withdrawn": 0}
     assert body["tabCounts"]["documents"] == {"openCount": 3, "closedCount": 1, "statusCounts": body["statusCounts"]}
     assert body["tabCounts"]["methodology"]["statusCounts"]["all"] == 0
 

@@ -42,6 +42,8 @@ export interface ThreadMessage {
   files: ThreadFile[];
   /** A line the app adds when a file is saved or replaced (W-07): small and muted, not a reply. */
   system?: boolean;
+  /** A response the client gave outside the portal, added by the team member named as its author. */
+  clientResponse?: boolean;
   /** A deleted reply: shown as a tombstone. */
   deleted?: boolean;
   /** Written by the signed-in person: they can delete it. */

@@ -59,7 +59,7 @@ export interface RequestsStore {
   editAsk: (askId: string, whatIsNeeded: string) => void;
   /** Bundle checked asks into one request and mark them sent. `lineNumbers`
    *  lets collapsed asks (that one document satisfies) share a line number. */
-  sendAsks: (askIds: string[], lineNumbers?: Record<string, number>, message?: unknown) => ClientRequest;
+  sendAsks: (askIds: string[], lineNumbers?: Record<string, number>, message?: unknown, options?: { sentToNames?: Ask["sentTo"] }) => ClientRequest;
   resolveAsk: (askId: string, resolution?: { link?: string | null; note?: string | null }) => void;
   /** Back to requested, its resolution cleared; the earlier resolved event stays (requests.md). `answered`: the
    *  request as the demo backend's reopen route returned it, kept as is. */
@@ -137,7 +137,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
     );
   }, []);
 
-  const sendAsks = useCallback((askIds: string[], lineNumbers?: Record<string, number>): ClientRequest => {
+  const sendAsks = useCallback((askIds: string[], lineNumbers?: Record<string, number>, _message?: unknown, options?: { sentToNames?: Ask["sentTo"] }): ClientRequest => {
     const now = new Date().toISOString();
     let requestNumber = 0;
     setRequests((cur) => {
@@ -150,7 +150,8 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
           ? {
               ...a,
               state: "requested",
-              requestNumber: requestNumber || cur.length,
+              ...(options?.sentToNames?.length ? { sentTo: options.sentToNames } : {}),
+              requestNumber: a.requestNumber ?? (requestNumber || cur.length),
               lineNumber: lineNumbers?.[a.id] ?? askIds.indexOf(a.id) + 1,
               history: [
                 ...a.history,
@@ -186,7 +187,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
         a.id === askId
           ? answered ?? {
               ...a,
-              state: "requested",
+              state: a.history.some((h) => h.kind === "sent") ? "requested" : "not_yet_sent",
               resolution: null,
               history: [...a.history, { kind: "reopened", actorName: a.raisedByName, actorLogin: a.raisedByLogin, at: now }],
             }

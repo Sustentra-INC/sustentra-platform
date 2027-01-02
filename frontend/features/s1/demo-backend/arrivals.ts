@@ -7,7 +7,7 @@ import type { Arrival, ArrivalsResponse } from "../api/arrivals";
 import type { TreeDocRow } from "../api/evidenceTree";
 import { demoError } from "./errors";
 import { buildTree } from "./evidenceTree";
-import { demoArrivalsDismissedAt, demoFromRequests, setDemoArrivalsDismissedAt } from "./state";
+import { demoArrivalsDismissedAt, demoArrivalsOpened, addDemoArrivalOpened, demoFromRequests, setDemoArrivalsDismissedAt } from "./state";
 import type { DemoRoute } from "./types";
 
 const READING = new Set(["queued", "processing", "pending", "in_progress"]);
@@ -33,7 +33,7 @@ export function demoArrivals(since: string | null): ArrivalsResponse {
   const arrivals: Arrival[] = [];
   for (const [documentId, from] of demoFromRequests()) {
     const row = rows.get(documentId);
-    if (!row) continue;
+    if (!row || demoArrivalsOpened().includes(documentId)) continue;
     const reading = READING.has(row.processing_status);
     const waiting = reading ? null : (row.valuesToAccept ?? 0);
     if (!reading && !waiting) continue;
@@ -57,7 +57,7 @@ export function demoArrivals(since: string | null): ArrivalsResponse {
     });
   }
   arrivals.sort((a, b) => b.at.localeCompare(a.at));
-  return { arrivals, count: arrivals.length, dismissed_at: dismissed };
+  return { arrivals, count: arrivals.length, dismissed_at: dismissed, opened_document_ids: demoArrivalsOpened() };
 }
 
 export const arrivalRoutes: DemoRoute[] = [
@@ -68,6 +68,15 @@ export const arrivalRoutes: DemoRoute[] = [
       const since = query.get("since");
       if (since !== null && (since.length > 64 || Number.isNaN(Date.parse(since)))) demoError(422, "invalid_since");
       return demoArrivals(since);
+    },
+  },
+  {
+    method: "POST",
+    path: /^\/engagements\/(?<id>[^/]+)\/evidence\/arrivals\/(?<document>[^/]+)\/opened$/,
+    handle: ({ params }) => {
+      if (!demoFromRequests().has(params.document)) demoError(404, "document_not_found");
+      addDemoArrivalOpened(params.document);
+      return { document_id: params.document };
     },
   },
   {

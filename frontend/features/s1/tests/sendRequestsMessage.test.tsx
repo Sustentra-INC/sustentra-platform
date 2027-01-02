@@ -105,7 +105,7 @@ describe("the send window", () => {
         onReopen={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send (1)" }));
     return { panel: screen.getByRole("dialog", { name: "Send requests" }), onSend };
   }
 
@@ -128,7 +128,7 @@ describe("the send window", () => {
     fireEvent.click(within(panel).getByRole("checkbox", { name: /Dana Whitfield/ }));
     fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0]).toHaveLength(2); // no message, so no recipients
+    expect((onSend.mock.calls[0] as unknown[])[2]).toBeUndefined(); // no message: nothing is emailed
   });
 
   it("reads Record as sent, not Send, when Setup has no client contacts", async () => {
@@ -136,7 +136,7 @@ describe("the send window", () => {
     expect(within(panel).queryByRole("button", { name: "Send" })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0]).toHaveLength(2);
+    expect((onSend.mock.calls[0] as unknown[])[2]).toBeUndefined(); // no message: nothing is emailed
   });
 
   it("records without emailing after Open in mail, even with a contact ticked", async () => {
@@ -146,6 +146,6 @@ describe("the send window", () => {
     fireEvent.click(mail);
     fireEvent.click(within(panel).getByRole("button", { name: "Record as sent" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0]).toHaveLength(2);
+    expect((onSend.mock.calls[0] as unknown[])[2]).toBeUndefined(); // no message: nothing is emailed
   });
 });

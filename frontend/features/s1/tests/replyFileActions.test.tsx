@@ -187,7 +187,7 @@ describe("reply file actions", () => {
     await waitFor(() => expect(thread()).toHaveTextContent("Saved to Scope 2 › Purchased energy › Electricity › Modesto Bottling by M. Osei"), SOON);
     expect(thread().textContent!.match(/by M\. Osei/g)).toHaveLength(1);
     // Saving leaves the status alone; closing is a person's choice.
-    expect(document.querySelector('[data-thread-for="ASK-SEED-1"]')!.closest("tr")!.querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
+    expect(document.querySelector('[data-thread-for="ASK-SEED-1"]')!.closest("tr")!.querySelector(".s1-req-state__label")).toHaveTextContent("Response received");
     // The Close request dialog offers the saved file as what answered it.
     fireEvent.click(within(thread()).getByRole("button", { name: "Close request" }));
     const dialog = screen.getByRole("dialog", { name: "Close request" });

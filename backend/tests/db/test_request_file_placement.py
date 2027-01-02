@@ -659,6 +659,13 @@ def test_arrivals_dots_dismissal_per_user_and_clearing_after_accept(world: FakeS
     assert kent_line(tree(engagement))["pendingFromRequests"] == waiting  # the dots stay
     assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", "b_member").status_code == 404
     assert audit("evidence_arrivals_dismissed")
+    # opening the document is the user's own too: it leaves their banner and is listed as opened
+    url_opened = f"{BASE}/{engagement}/evidence/arrivals/{new_id}/opened"
+    assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/D0/opened", "a_member").status_code == 404
+    assert call("POST", url_opened, "b_member").status_code == 404
+    assert call("POST", url_opened, "a_member").status_code == 200
+    assert call("POST", url_opened, "a_member").status_code == 200  # a repeat
+    assert tree(engagement, tail="evidence/arrivals")["opened_document_ids"] == [new_id]
     # accepted values clear the dot and the arrival
     give_values(world, new_id, engagement, "accepted")
     cleared = tree(engagement)
@@ -744,7 +751,8 @@ def test_a_member_who_is_not_on_the_engagement_gets_404_everywhere_until_added(w
              ("GET", f"{BASE}/{engagement}/evidence/arrivals", None)]
     writes = [("POST", url(engagement, reply, file_id, "save"), {"folder_key": GAS_KENT}),
               ("POST", url(engagement, reply, file_id, "replace"), {"document_id": "D0"}),
-              ("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", None)]
+              ("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", None),
+              ("POST", f"{BASE}/{engagement}/evidence/arrivals/D0/opened", None)]
     for method, path, body in [*reads, *writes]:
         refused = call(method, path, "a_member_2", body)
         assert refused.status_code == 404, (path, refused.text)

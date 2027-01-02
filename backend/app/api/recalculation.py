@@ -40,7 +40,7 @@ from backend.app.services import workpaper_export_service
 from backend.app.services.company_column import column as company_column
 from backend.app.services.company_column import company_side
 from backend.app.services.company_column import method as company_method
-from backend.app.services import workpaper_item_service
+from backend.app.services import request_reply_service, request_service, workpaper_item_service
 from backend.app.services import workpaper_copy_service
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.document_total import Placing
@@ -287,6 +287,14 @@ async def export_workpaper(
     if stopped is not None:
         return stopped
     items = await workpaper_item_service.list_items(db, engagement["id"])
+    # The Requests sheet states each request's status as the page does, which needs its replies.
+    activity = await request_reply_service.activity(db, engagement["id"])
+    items = [
+        {**i, "payload": {**i["payload"], "statusLabel": request_service.STATUS_LABEL[
+            request_service.status_of(i["payload"], activity.get(str(i["payload"].get("id"))))]}}
+        if i.get("kind") == "ask" and isinstance(i.get("payload"), dict) else i
+        for i in items
+    ]
     service = _service()
     visible = lambda record: can_see(record, user)  # noqa: E731
     # the one run Results answers (kept while unchanged); given the engagement as read, so its stamp is the same

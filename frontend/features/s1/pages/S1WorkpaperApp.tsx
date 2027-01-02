@@ -77,7 +77,7 @@ import { TypedGuard } from "../document-panel/leave";
 import { neighbourOf, type ListedDocument } from "../document-panel/order";
 import { recordMessage } from "../document-panel/recordClient";
 import { clearKeptEdits } from "../document-panel/useDocumentRecord";
-import { linesOfDocuments, type DocumentLine } from "../document-panel/lines";
+import { fuelsOfDocuments, linesOfDocuments, type DocumentLine } from "../document-panel/lines";
 import type { AcceptedFacilities, SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
@@ -194,7 +194,7 @@ import { SHOW_COVERAGE } from "../constants/features";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
-import { dismissArrivals, getArrivals, type ArrivalsResponse } from "../api/arrivals";
+import { dismissArrivals, getArrivals, openArrival, type ArrivalsResponse } from "../api/arrivals";
 import { addComment, commentSummary, commentVersions, deleteComment, editComment, listComments, summaryKey } from "../api/comments";
 import { demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
 import { getSignoffs, postSignoff, signoffCode, signoffKey, type SignoffState } from "../api/signoffs";
@@ -297,6 +297,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
   // The calculation lines each document is on, from the same read of the tree.
   const [documentLines, setDocumentLines] = useState<Map<string, DocumentLine[]>>(() => new Map());
+  const [documentFuels, setDocumentFuels] = useState<Map<string, string[]>>(() => new Map());
   const [summaryRecords, setSummaryRecords] = useState<ReturnType<typeof summaryRecordsOfDocuments> | null>(null);
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   // The server's value counts from the same tree read, for the engagement they belong to (PRO-125).
@@ -2147,6 +2148,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         setPlacements(placementOfDocuments(tree));
         setSummaryRecords(summaryRecordsOfDocuments(tree));
         setDocumentLines(linesOfDocuments(tree));
+        setDocumentFuels(fuelsOfDocuments(tree));
         setValueTotals({ id: engagement.engagementId, totals: serverValueTotals(tree) });
         setRequestRows(requestRowsOf(tree));
         setPlacementsError(null);
@@ -2345,6 +2347,25 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // handleSessionEnded and stillOpen change every render; the arrivals load when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataMode, evidenceOpen, engagement.engagementId, arrivalsKey]);
+  // A document from a request leaves the banner and loses its red dot once this user opens it.
+  const openedDocument = activeView.name === "extraction" ? activeView.documentId : null;
+  const openedFromRequest = Boolean(openedDocument && requestRows?.rows.get(openedDocument)?.fromRequest);
+  useEffect(() => {
+    const id = engagement.engagementId;
+    if (!openedDocument || !openedFromRequest || !id || (dataMode !== "fixture" && dataMode !== "backend")) return;
+    openArrival(id, openedDocument)
+      .then(() => {
+        if (!stillOpen(id)) return;
+        // The demo keeps it with its state, so it survives a reload.
+        if (dataMode === "fixture") setRequestReplies(demoRepliesSnapshot());
+        setArrivalsNudge((n) => n + 1);
+      })
+      .catch((error: unknown) => {
+        handleSessionEnded(error);
+      });
+    // handleSessionEnded and stillOpen change every render; this runs when another document opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openedDocument, openedFromRequest, dataMode, engagement.engagementId]);
   async function dismissArrivalBanner() {
     const id = engagement.engagementId;
     const { dismissed_at } = await dismissArrivals(id);
@@ -2353,7 +2374,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setArrivals((cur) => {
       if (!cur) return cur;
       const left = cur.arrivals.filter((a) => a.at > dismissed_at);
-      return { arrivals: left, count: left.length, dismissed_at };
+      return { ...cur, arrivals: left, count: left.length, dismissed_at };
     });
     // The demo keeps the dismissal with its state, so it survives a reload.
     if (dataMode === "fixture") setRequestReplies(demoRepliesSnapshot());
@@ -2514,6 +2535,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             lineLabel={line?.label}
             typeItem={evidenceView.find((e) => e.documentId === activeView.documentId)}
             inSummaryBlock={inSummaryBlock(activeView.documentId)}
+            fuels={documentFuels}
             onPlaceOnFacility={placeDocumentOnFacility}
             onOpenMethodology={() => onNavigate("methodology")}
             initialValueId={activeView.valueId}
@@ -2937,12 +2959,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagementForUser}
             asks={requests.asks}
             coverage={dataMode === "backend" ? backendCoverage : { rules: coverageRules }}
-            valuesToReview={
-              dataMode === "backend" && valueTotals?.id !== engagement.engagementId
-                ? 0
-                : valueTotals?.totals?.toReview ?? reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review" && !v.outsideRecord).length
-            }
-            onReview={() => openFirstReview()}
             onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
             treeApi={requestTreeApi}
             threadApi={requestThreadApi}
@@ -2959,7 +2975,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onSaveAsk={saveNewRequest}
             requestDraft={requestDraft}
             onRequestDraftOpened={() => setRequestDraft(null)}
-            onSend={(ids, lineNumbers, message) => requests.sendAsks(ids, lineNumbers, message)}
+            onSend={(ids, lineNumbers, message, options) => {
+              if (dataMode === "backend") return backendRequests.sendAsks(ids, lineNumbers, message, options);
+              // The demo keeps who it went to itself: it has no server to look the contacts up.
+              const to = message?.recipients.map((r) => r.contactId) ?? options?.sentTo ?? [];
+              const sentToNames = (engagement.clientContacts ?? []).filter((c) => c.id && to.includes(c.id)).map((c) => ({ contactId: c.id!, name: c.name }));
+              return fixtureRequests.sendAsks(ids, lineNumbers, message, { sentToNames });
+            }}
             onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}
             onEdit={requests.editAsk}
@@ -3039,6 +3061,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onOpenMethodology={() => setActiveView({ name: "methodology" })}
             arrivals={arrivals}
             requestRows={requestRows}
+            fuels={documentFuels}
             onDismissArrivals={dismissArrivalBanner}
             refreshKey={arrivalsKey}
             initialHeaderFilter={evidenceFilter}
@@ -3153,14 +3176,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       {openDocumentPanel()}
       {requestFor ? (
         <AddToRequestsModal
-          target={workspaceTarget(requestFor, engagement.reportingPeriod.start)}
+          target={workspaceTarget(requestFor, engagement.reportingPeriod.start, documentFuels.get(requestFor.documentId))}
           engagement={engagementForUser}
           serverRecordsActor={dataMode === "backend"}
           onCancel={() => setRequestFor(null)}
           onAdd={(draft) =>
             andThen(requests.saveAsk(draft), () => {
               setRequestFor(null);
-              flash("Added to requests · not yet sent");
+              flash("Added to requests");
             })
           }
         />

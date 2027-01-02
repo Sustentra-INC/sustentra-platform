@@ -13,7 +13,7 @@ export const REQUEST_TABS: { tab: RequestTab; label: string }[] = [
   { tab: "verification", label: "Verification" },
 ];
 
-export type GroupKind = "block" | "unassigned" | "heading" | "category" | "fuel" | "general" | "section" | "box" | "line" | "user";
+export type GroupKind = "root" | "block" | "unassigned" | "heading" | "category" | "fuel" | "general" | "section" | "box" | "line" | "user";
 
 export interface GroupNode {
   key: string;
@@ -25,27 +25,28 @@ export interface GroupNode {
   /** The server's counts for this node and everything under it (absent on a node the page built itself). */
   openCount?: number;
   closedCount?: number;
-  statusCounts?: Record<"all" | "draft" | "awaiting_client" | "awaiting_review" | "closed", number> | null;
+  statusCounts?: Record<"all" | "draft" | "awaiting_client" | "awaiting_review" | "closed" | "withdrawn", number> | null;
   /** A category not in scope for this engagement: no counts, not a place to move to or raise a request in. */
   locked?: boolean;
   /** A user category's level (1 or 2): one at level 2 holds no further categories. */
   depth?: number;
 }
 
-export type AskStatus = "not_yet_sent" | "awaiting_client" | "awaiting_review" | "closed";
+export type AskStatus = "not_yet_sent" | "awaiting_client" | "awaiting_review" | "closed" | "withdrawn";
 
 export const STATUS_LABEL: Record<AskStatus, string> = {
-  not_yet_sent: "Not yet sent",
-  awaiting_client: "Awaiting client",
-  awaiting_review: "Awaiting your review",
+  not_yet_sent: "Draft",
+  awaiting_client: "Sent",
+  awaiting_review: "Response received",
   closed: "Closed",
+  withdrawn: "Withdrawn",
 };
 
 /** A request's pill from its own state, only until the server's tree has listed it (the tree's status wins). */
 export function askStatus(ask: Ask): AskStatus {
   if (ask.state === "not_yet_sent") return "not_yet_sent";
   if (ask.state === "requested") return "awaiting_client";
-  return "closed";
+  return ask.state === "withdrawn" ? "withdrawn" : "closed";
 }
 
 export const isOpenStatus = (s: AskStatus | null) => s === "not_yet_sent" || s === "awaiting_client" || s === "awaiting_review";
@@ -65,8 +66,8 @@ export function groupPath(key: string, index: Map<string, GroupNode>): string {
 export function folderChoices(roots: Record<RequestTab, GroupNode[]>, index: Map<string, GroupNode>, tab?: RequestTab): { value: string; label: string; tab: RequestTab }[] {
   const out: { value: string; label: string; tab: RequestTab }[] = [];
   const walk = (n: GroupNode) => {
-    // A heading groups others; a category not in scope takes no requests.
-    if (n.kind !== "heading" && !n.locked) out.push({ value: n.key, label: groupPath(n.key, index), tab: n.tab });
+    // A heading groups others; the tab's top level has no name; a category not in scope takes no requests.
+    if (n.kind !== "heading" && n.kind !== "root" && !n.locked) out.push({ value: n.key, label: groupPath(n.key, index), tab: n.tab });
     n.children.forEach(walk);
   };
   for (const t of REQUEST_TABS) if (!tab || t.tab === tab) roots[t.tab].forEach(walk);
@@ -74,9 +75,10 @@ export function folderChoices(roots: Record<RequestTab, GroupNode[]>, index: Map
 }
 
 /** Folders a category can be placed under: the ones that group requests, not General or Unassigned. */
-export const canHoldCategories = (n: GroupNode) => n.kind !== "heading" && n.kind !== "general" && n.kind !== "unassigned";
+export const canHoldCategories = (n: GroupNode) => n.kind !== "heading" && n.kind !== "general" && n.kind !== "unassigned" && n.kind !== "root";
 
-/** A sub-tab's Uncategorised node, by the key the tree gives it. */
-export function rootKey(roots: Record<RequestTab, GroupNode[]>, tab: RequestTab): string {
-  return roots[tab].find((n) => n.kind === "unassigned")?.key ?? roots[tab][0]?.key ?? "";
+/** Where a request goes when nothing else is picked: Supporting documents' "Unassigned supporting evidence", else the
+ *  sub-tab's top level. */
+export function rootKey(_roots: Record<RequestTab, GroupNode[]>, tab: RequestTab): string {
+  return tab === "documents" ? "supporting:unassigned" : `root:${tab}`;
 }

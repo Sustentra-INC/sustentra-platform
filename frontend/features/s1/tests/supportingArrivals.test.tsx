@@ -95,9 +95,9 @@ describe("the demo's arrivals and dismiss routes (requests.md)", () => {
 
   it("hides the banner after Dismiss, not the dots; and lists nothing once the values are accepted", () => {
     replaced();
-    const dismiss = arrivalRoutes.find((r) => r.method === "POST")!;
+    const dismiss = arrivalRoutes.find((r) => r.method === "POST" && r.path.test("/engagements/ENG/evidence/arrivals/dismiss"))!;
     const { dismissed_at } = dismiss.handle({ params: { id: "ENG" }, query: new URLSearchParams(), body: null, headers: new Headers() }) as { dismissed_at: string };
-    expect(demoArrivals(null)).toEqual({ arrivals: [], count: 0, dismissed_at });
+    expect(demoArrivals(null)).toEqual({ arrivals: [], count: 0, dismissed_at, opened_document_ids: [] });
     expect(electricLine(buildTree(null)).pendingFromRequests).toBe(3);
     setDemoArrivalsDismissedAt(null);
     replaced("accepted");
@@ -156,7 +156,7 @@ describe("Unassigned folders on Supporting documents", () => {
 
 /* ------------------------------- the screen ------------------------------- */
 
-function renderTree(openIds: string[] | null, onOpenExtraction = vi.fn()) {
+function renderTree(openIds: string[] | null, onOpenExtraction = vi.fn(), openedArrivals: string[] = []) {
   render(
     <EvidenceTree
       engagement={engagementConfig}
@@ -166,6 +166,7 @@ function renderTree(openIds: string[] | null, onOpenExtraction = vi.fn()) {
       openIds={openIds}
       onOpenIdsChange={vi.fn()}
       onOpenExtraction={onOpenExtraction}
+      openedArrivals={openedArrivals}
       onAddToRequest={vi.fn()}
       onOpenSchedule={vi.fn()}
       onMovePlacement={vi.fn().mockResolvedValue(undefined)}
@@ -182,15 +183,14 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
     mocks.tree = replaced();
   });
 
-  it("puts a red dot on every node the server says has values waiting, and marks the row from its fields", async () => {
+  it("puts the red dot on the new document's own line only, and marks the row from its fields", async () => {
     const tree = mocks.tree as TreeData;
     const lineKey = electricLine(tree).line.key;
     const open = vi.fn();
     renderTree(["b:supporting", "scope:s2", "cat:s2:purchased_energy", "l2:purchased_energy:electricity", `line:${lineKey}`, "general:s2:purchased_energy"], open);
     await screen.findByText(SEED_FILE);
-    const dotted = screen.getAllByRole("img", { name: /values waiting/ }).map((d) => d.parentElement!.textContent!.trim());
-    // Staging's Evidence tabs (PR 1) have no visible "Supporting evidence" header, so the dots start at the scope.
-    expect(dotted).toEqual(["Scope 2", "Purchased energy", "Electricity", "Modesto Bottling"]);
+    // No dot on a facility, fuel, category or scope.
+    expect(screen.queryAllByRole("img", { name: /values waiting/ })).toHaveLength(0);
 
     const row = screen.getByText(SEED_FILE).closest(".s1-et-doc")!;
     expect(row).toHaveClass("s1-et-doc--new");
@@ -209,25 +209,14 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
     expect(screen.queryByText("No documents in this folder yet.")).toBeNull();
   });
 
-  it("draws a dot only where pendingFromRequests says so (nothing is worked out from the rows)", async () => {
-    const tree = structuredClone(mocks.tree as TreeData);
-    for (const s of tree.blocks.supporting.scopes) {
-      s.pendingFromRequests = 0;
-      for (const c of s.categories) {
-        c.pendingFromRequests = 0;
-        for (const l2 of c.level2s) {
-          l2.pendingFromRequests = 0;
-          for (const n of l2.lines) n.pendingFromRequests = 0;
-        }
-      }
-    }
-    mocks.tree = tree;
-    renderTree(["b:supporting", "scope:s2"]);
-    expect(await screen.findByText("Scope 2")).toBeInTheDocument();
-    expect(screen.queryAllByRole("img", { name: /values waiting/ })).toHaveLength(0);
+  it("drops the red dot from a document this user has opened; its values can still be reviewed", async () => {
+    renderTree(["b:supporting", "scope:s2", "cat:s2:purchased_energy", "l2:purchased_energy:electricity", `line:${electricLine(mocks.tree as TreeData).line.key}`], vi.fn(), [NEW_ID]);
+    const row = (await screen.findByText(SEED_FILE)).closest(".s1-et-doc") as HTMLElement;
+    expect(within(row).queryByText("New from request")).toBeNull();
+    expect(within(row).getByText("3 values to accept")).toBeInTheDocument();
   });
 
-  it("returns the row to normal and clears the dots once the server says nothing waits", async () => {
+  it("returns the row to normal once the server says nothing waits", async () => {
     mocks.tree = replaced("accepted");
     renderTree(null);
     expect(await screen.findByText("Supporting evidence")).toBeInTheDocument();

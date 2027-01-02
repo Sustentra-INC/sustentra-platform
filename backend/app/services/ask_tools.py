@@ -39,6 +39,7 @@ from backend.app.services import calculation_lines as cl
 from backend.app.services import ask_claims, ask_facts, category_lock, consolidation_basis, data_quality_checks, engagement_setup, methodology_review, workpaper_item_service
 from backend.app.services import methodology_assistant as meth
 from backend.app.services import request_reply_service as replies
+from backend.app.services import request_service
 from backend.app.services import request_tree_service as rts
 from backend.app.services.ask_claims import (
     BASIS_REFUSAL,
@@ -1343,7 +1344,10 @@ async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
                  for r in rows if isinstance(r.get("payload"), dict) and r["payload"].get("id")]
     status = args.status.strip().lower()
     if status:
-        summaries = [s for s in summaries if status in (str(s.get("status")), str(s.get("state")))]
+        summaries = [s for s in summaries if status in (
+            str(s.get("status")), str(s.get("state")), request_service.STATUS_LABEL[str(s["status"])].lower())]
+    # The words the screens show, so an answer never names a status the reader cannot find.
+    summaries = [{**s, "status": request_service.STATUS_LABEL[str(s["status"])]} for s in summaries]
     words = [w for w in args.query.casefold().split() if w]
     if words:
         summaries = [s for s in summaries if all(
@@ -1786,8 +1790,8 @@ async def list_request_categories(ctx: Context, db: AsyncSession, args: ToolArgs
     context = await categories_api._context(db, ctx.engagement, ctx.user)
     out = []
     for tab in rts.TABS:
-        tree = rts.build_tree(tab, ctx.engagement.get("settings"), [], context if tab == "documents" else None, {})
-        for node in [*rts.walk(tree["nodes"]), tree["uncategorised"]]:
+        tree = rts.build_tree(tab, ctx.engagement.get("settings"), [], context if tab != "methodology" else None, {})
+        for node in rts.walk(tree["nodes"]):
             out.append({"key": node["key"], "label": clip(node.get("label"), 120), "tab": tab})
     return {"categories": out[:200]}
 

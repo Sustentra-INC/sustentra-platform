@@ -230,7 +230,7 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
             return andThen(onSaveAsk(draft), () => {
               if (!askingOpen(mine)) return;
               setAsking(null);
-              flash("Added to requests · not yet sent");
+              flash("Added to requests");
             });
           }}
         />

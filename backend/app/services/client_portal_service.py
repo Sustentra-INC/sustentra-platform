@@ -441,8 +441,8 @@ def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None) -> dict[
         "createdAt": ask.get("raisedAt"),
         "sentAt": _sent_at(ask),
         "lastActivityAt": rs.last_activity_at(ask, act),
-        "replyCount": act.reply_count,
-        "fileCount": act.file_count,
+        "replyCount": act.reply_count - act.recorded_count,  # only what the client can see in the thread
+        "fileCount": act.file_count - act.recorded_file_count,
     }
 
 
@@ -470,7 +470,8 @@ def portal_reply(reply: Mapping[str, Any], me: uuid.UUID) -> dict[str, Any] | No
     """One reply as a client sees it, or None when they do not (a deleted reply). Team and client replies show who
     wrote them by name; any other kind of line (a system line) shows only that the audit team saved something."""
 
-    if reply.get("deleted"):
+    # A response the team wrote down for the client is never shown to them as something they (or anyone) sent.
+    if reply.get("deleted") or reply.get("clientResponse"):
         return None
     kind = reply.get("authorKind")
     if kind not in (rs.TEAM, rs.CLIENT):
@@ -508,6 +509,18 @@ async def sent_request_or_404(db: AsyncSession, engagement: Mapping[str, Any], a
     if not client_visible(ask):
         raise PortalError(404, "request_not_found")
     return ask
+
+
+async def refuse_recorded_file(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str, reply_id: str,
+                               file_id: str) -> None:
+    """404 ``file_not_found`` for a file of a client response the team added: it is not in the client's thread."""
+
+    try:
+        found = await replies.file_of(db, engagement, ask_id, reply_id, file_id)
+    except replies.ReplyError as exc:
+        raise PortalError(exc.status, exc.code) from exc
+    if found.get("client_response"):
+        raise PortalError(404, "file_not_found")
 
 
 # --- uploads --------------------------------------------------------------------------------

@@ -88,14 +88,15 @@ const shows = (...parts: string[]) => waitFor(() => parts.forEach((part) => expe
 /** The Dashboard shows no value count (Claire's sheet); this waits for the page. */
 const dashboard = () => shows("Summary documents and workbook");
 const findings = (accepted: number, left: number) => shows(`${accepted} of ${accepted + left} values reviewed`);
-const requests = (left: number) => shows(`${left} values waiting for review`);
+/** Requests shows no value count (Claire's sheet); this waits for the page. */
+const requests = () => shows("New request");
 
 const start = (view: Parameters<typeof viewToSearch>[0]) => {
   window.history.replaceState(null, "", `/?${viewToSearch(view)}&e=ENG-1`);
   return render(<S1WorkpaperApp user={USER} />);
 };
 
-describe("one value count on Requests and Findings", () => {
+describe("one value count on Findings, and none on Requests", () => {
   it("is the same on both, before and after a decision that saves after the reviewer has left", async () => {
     const { container } = start({ name: "extraction", documentId: "BILL", mode: "snippet" });
     await waitFor(() => expect(container.querySelectorAll(".s1-xr-card").length).toBeGreaterThan(0), SOON);
@@ -106,7 +107,7 @@ describe("one value count on Requests and Findings", () => {
     server.release!();
     await dashboard();
     nav(/^Requests/);
-    await requests(4);
+    await requests();
     nav(/^Findings and conclusions/);
     await findings(5, 4);
   });
@@ -115,7 +116,7 @@ describe("one value count on Requests and Findings", () => {
     start({ name: "dashboard" });
     await dashboard();
     nav(/^Requests/);
-    await requests(5);
+    await requests();
     nav(/^Findings and conclusions/);
     await findings(4, 5);
   });
@@ -127,14 +128,12 @@ describe("one value count on Requests and Findings", () => {
     expect(text()).not.toContain("4 / 9");
     nav(/^Requests/);
     await shows("Requests");
-    expect(text()).not.toContain("waiting for review");
     nav(/^Findings and conclusions/);
     await shows("Draft working paper");
     expect(text()).not.toContain("values reviewed");
   });
 
   it.each([
-    ["Requests", /^Requests/, () => requests(7)],
     ["Findings", /^Findings and conclusions/, () => findings(2, 7)],
   ] as const)("is read again when %s is opened", async (_, button, shown) => {
     start({ name: "dashboard" });
@@ -151,16 +150,5 @@ describe("one value count on Requests and Findings", () => {
     server.approach = "Equity Share";
     fireEvent.click(screen.getByRole("button", { name: "Methodology changed" }));
     await shows("Organizational boundary approachEquity Share");
-  });
-
-  it("offers the values of a split document's records outside Block 1 only, and opens the waiting one", async () => {
-    server.split = true;
-    const { container } = start({ name: "requests" });
-    await requests(5);
-    fireEvent.click(await screen.findByRole("button", { name: "Review now" }, SOON));
-    await waitFor(() => expect(container.querySelectorAll(".s1-xr-card")).toHaveLength(1), SOON);
-    const card = container.querySelector(".s1-xr-card")!.textContent;
-    expect(card).toContain("500");
-    expect(card).not.toContain("777");
   });
 });

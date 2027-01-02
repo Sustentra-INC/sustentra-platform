@@ -36,7 +36,7 @@ Returned by every action. Fields the client writes: `id`, `type`, `whatIsNeeded`
 | Field | Values |
 |---|---|
 | `type` | `missing_document`, `replace_document`, `missing_data`, `clarify`, `confirm_or_restate` |
-| `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved` -> (reopen) `requested`; or `withdrawn` from `not_yet_sent` / `requested` |
+| `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved`; or `withdrawn` from `not_yet_sent` / `requested`. Reopen takes `resolved` back to `requested`, and `withdrawn` back to `requested` or `not_yet_sent`, whichever it was |
 | `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]`; `calculation_line` (PRO-109); `inquiry` |
 | `source.lineKey`, `source.inputId` | PRO-109: only for `origin: "calculation_line"` (`lineKey` required, the key of the calculation line as in `/calculation-lines/{line_key}/...`; `inputId` optional, the line's input id). Absent on every other request. Returned unchanged in the request and in the Requests tree/thread summaries |
 | `requestNumber`, `lineNumber` | `null` until sent. The number is shared by the requests sent together; the line number is their position in that request |
@@ -47,7 +47,7 @@ Returned by every action. Fields the client writes: `id`, `type`, `whatIsNeeded`
 
 `category` is the Requests-tree node the request is filed under (see below); it is absent when none was given (it then shows under its default node, worked out when read). Times are `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 
-Allowed moves (anything else is `409` with a sentence that names the request and why): edit: `not_yet_sent` only; send: `not_yet_sent` only; resolve: `requested` only; reopen: `resolved` only; withdraw: `not_yet_sent` or `requested`.
+Allowed moves (anything else is `409` with a sentence that names the request and why): edit: `not_yet_sent` only; send: `not_yet_sent` only (or `requested` with `again`); resolve: `requested` only; reopen: `resolved` or `withdrawn`; withdraw: `not_yet_sent` or `requested`.
 
 ## POST /api/v1/engagements/{engagement_id}/requests  `[live on staging]`
 
@@ -159,8 +159,8 @@ Send drafts together as one numbered request. All or nothing.
 
 - Who: writers (org_admin, org_member on the engagement). Other org's engagement or request: `404`; provider_admin: `403 {"detail": "Forbidden"}`; client users: `404` (a client is refused on every team route like a stranger); archived engagement: `409`. No body.
 - Response `200`: the request (`state: "requested"`, `resolution: null`, `history` gains `{ "kind": "reopened", ... }`; the earlier `resolved` event stays). `requestNumber`, `lineNumber`, replies and files are unchanged.
-- Status rule: the status is not stored, it is worked out when listed (tree, thread, portal): `awaiting_review` when the latest non-deleted reply is from a client **and was written after the latest `reopened` event**, else `awaiting_client` (a reply the team had already resolved does not count again). Do not compute it from this response.
-- Errors (sentences, like the other request actions): `404 Request not found.`; `409` not resolved: `Request 3 is already open.` (requested), `... hasn't been sent yet, so there is nothing to reopen.` (draft), `... is withdrawn and can't be reopened. Add a new request instead.` (withdrawn stays closed); `409` a Methodology-row request whose row already has a newer open request: `... can't be reopened: this Methodology row already has an open request. Close or withdraw that one first.`; `404 That Methodology row is not on this engagement.` when the request's Methodology row was removed. Reopen and "mark for follow-up" on one row are serialised by a per-row lock, so a row never has two open requests
+- A withdrawn request reopens to what it was before: `requested` if it had been sent, else `not_yet_sent`. `withdrawReason` is cleared. The status then follows the rule under "Statuses and dates".
+- Errors (sentences, like the other request actions): `404 Request not found.`; `409` not resolved: `Request 3 is already open.` (requested), `... hasn't been sent yet, so there is nothing to reopen.` (draft), `409` a Methodology-row request whose row already has a newer open request: `... can't be reopened: this Methodology row already has an open request. Close or withdraw that one first.`; `404 That Methodology row is not on this engagement.` when the request's Methodology row was removed. Reopen and "mark for follow-up" on one row are serialised by a per-row lock, so a row never has two open requests
 - Side effects: audit `request_reopened` (`ask_id`, `request_number`); notifications of kind `request_reopened` (new, migration 0050; also a valid `kind` filter on `GET .../requests/activity`) after the commit: each tagged contact with portal access gets an in-app notification ("Request reopened: <title>", link to the portal request) and one email ("Your audit team has reopened a request.", no title), and each assignee gets an in-app notification and email ("<Name> reopened a request in Sustentra."); never the person who reopened it; an email failure never fails the call; the activity feed shows "<name> reopened the request for '<label>'". The row is locked, so two reopens at once: one `200`, one `409`. Idempotency: a repeat is `409` (already open). Resolve works again afterwards.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/withdraw  `[live on staging]`
@@ -178,6 +178,26 @@ Move a request to another tree node, in any state.
 - Side effects: audit `request_moved` (`from`, `to`).
 
 ---
+
+## Statuses and dates (PRO-196)
+
+One rule, worked out by the server from the request's history and replies whenever it is read; every screen, the export and Ask Sustentra use it. Never work it out on the client.
+
+| `status` | Label | When |
+|---|---|---|
+| `draft` | Draft | not yet sent |
+| `awaiting_client` | Sent | sent, and the audit team moved it last (the send, a team reply, a reopen) |
+| `awaiting_review` | Response received | sent, and the client moved it last: a client reply, or a response the team added (`clientResponse`) |
+| `closed` | Closed | resolved |
+| `withdrawn` | Withdrawn | withdrawn |
+
+What was written while a request was closed or withdrawn does not move it, so a reopen restores the status it had before. Requests closed or withdrawn before this change reopen the same way.
+
+Request summaries (tree, thread) also carry: `sentTo` (names of the client contacts it was last sent to; `[]` on a draft, and on an old request whose send stored no recipients), `sentOn` (first send, ISO 8601), `pendingSince` (when it last became Sent; only while `awaiting_client`), `closedOn`, `withdrawnOn`. Each is `null` where the stored history does not hold it. "Pending N days" is calendar days from `pendingSince` in the viewer's time zone.
+
+Sending: `POST .../requests/send` also takes `sentTo` (contact ids, used when no message is sent, to record who it was given to; validated like recipients, never emailed) and `again: true` to send one `requested` request again to other people (keeps its number; `422 one_request_at_a_time` for more than one).
+
+A response received outside the portal: `POST .../requests/{ask_id}/replies` takes the form field `clientResponse=true` (writers, on a `requested` request; else `409 request_not_open`). The reply carries `clientResponse: true`, keeps who added it as its author, emails nobody, and is not shown on the client portal.
 
 ## The Requests page: list, reminder, conclusion
 
@@ -226,7 +246,7 @@ Every request of the engagement, flat, with its tab. Who: readers (an archived e
 | `withdrawn` | withdrawn | `closed` |
 
 - `from`: `inquiry` (Inquiry), `supporting_documents` (Supporting documents), `methodology_review` (Methodology review), `verification` (Verification), `requests` (Requests). `source` holds the ids for the link back.
-- `type`: the five request types. `category` is the node the Requests tree puts the request on; a category's Unassigned folder shows as the category; `Uncategorised` when on none.
+- `type`: the five request types. `category` is the node the Requests tree puts the request on; a category's Unassigned folder shows as the category; the tab's Unassigned node when on none.
 - `conclusion` is `null` while open and on a request closed without one (old records, `/resolve`, withdrawn): no result is made up. Such a request shows `resolution.note` / `withdrawReason`.
 - Order: due follow-ups first (longest overdue at the top), then oldest raised first. The screen applies its own search and Type filter.
 
@@ -279,7 +299,7 @@ Closes a sent request with its conclusion. The server works out the result.
 
 Three sub-tabs: `documents`, `methodology`, `verification`. Each is a tree of nodes; every request sits on exactly one node of one tab.
 
-Node keys: `root:<tab>` (the tab's "Uncategorised"); documents tab: `block:summary` (Summary documents and workbook), `scope:s1|s2|biogenic`, `<category>` (`stationary`, `mobile`, `fugitive`, `process`, `purchased_energy`, `contractual`, `biogenic`), `<category>:<fuel id>`, `<category>:general`; methodology tab: `methodology:<group>` (`boundary`, `gases`, `scope1`, `scope2`, `biogenic`, `exclusions`, `factors`, `gwp`, `calculation`); verification tab: `verification:scope:<scope>`, `verification:<category>`; user categories: `cat-<12 hex>`. A request with no (or an unknown) `category` sits on its default node: by the document's line, the methodology row's group, or the tab root.
+Node keys: documents tab: `block:summary` (Summary documents and workbook), `block:unassigned` (Unassigned documents), `scope:s1|s2|biogenic`, `<category>` (`stationary`, `mobile`, `fugitive`, `process`, `purchased_energy`, `contractual`, `biogenic`), `<category>:<fuel id>`, `<category>:general`, `supporting:unassigned` (Unassigned supporting evidence); methodology tab: the review page's sections `methodology:section:inventory` and `methodology:section:methods`, one node per box `methodology:<box id>`, and `methodology:base_year`; verification tab: `verification:scope:<scope>`, `verification:<category>`, `verification:<category>:<fuel id>`; user categories: `cat-<12 hex>`; `root:<tab>` is the unlabelled top of the methodology and verification tabs. A request with no (or an unknown) `category` sits on its default node: by the document's line or the methodology box; else Unassigned supporting evidence (documents tab) or the tab's top. No request is ever left out. Older keys (`root:documents`, `methodology:scope2`, `methodology:factors`) are read as their new nodes.
 
 ### GET /api/v1/engagements/{engagement_id}/requests/tree  `[live on staging]`
 
@@ -300,14 +320,14 @@ Node keys: `root:<tab>` (the tab's "Uncategorised"); documents tab: `block:summa
       "openCount": 1, "closedCount": 0
     }
   ],
-  "uncategorised": { "key": "root:documents", "label": "Uncategorised", "kind": "system", "children": [], "requests": [], "openCount": 0, "closedCount": 0 },
+  "uncategorised": { "key": "root:documents", "label": "", "kind": "system", "children": [], "requests": [], "openCount": 0, "closedCount": 0 },
   "openCount": 1,
   "closedCount": 0
 }
 ```
 
   Node `kind`: `system`, `user` (also has `depth`, 1 or 2) or `general`. A node's counts include everything under it; `requests` are the ones filed on the node itself (oldest first). Open = `not_yet_sent` or `requested`; closed = `resolved` or `withdrawn`. `fileName` is the file name of the document the request was raised on (documents tab only; `null` otherwise or when not visible).
-- `[live on staging]` adds (additive): on every request summary: `status` (`draft`, `awaiting_client`, `awaiting_review`, `closed`), `replyCount`, `fileCount`, `lastActivityAt`, `lastReplyKind` (`team`, `client`, `null`), `hasNewClientFile`, `origin`, `documentId`; on every node and on the tab: `statusCounts` `{ "all": n, "draft": n, "awaiting_client": n, "awaiting_review": n, "closed": n }`; on the tab: `tabCounts` `{ "documents" | "methodology" | "verification": { "openCount", "closedCount", "statusCounts" } }` (for the sub-tab strip). Status: `closed` when resolved or withdrawn; `draft` when not yet sent; for a sent request, `awaiting_review` when the latest non-deleted reply is from a client, else `awaiting_client`.
+- `[live on staging]` adds (additive): on every request summary: `status` (`draft`, `awaiting_client`, `awaiting_review`, `closed`), `replyCount`, `fileCount`, `lastActivityAt`, `lastReplyKind` (`team`, `client`, `null`), `hasNewClientFile`, `origin`, `documentId`; on every node and on the tab: `statusCounts` `{ "all": n, "draft": n, "awaiting_client": n, "awaiting_review": n, "closed": n, "withdrawn": n }`; on the tab: `tabCounts` `{ "documents" | "methodology" | "verification": { "openCount", "closedCount", "statusCounts" } }` (for the sub-tab strip). Status: see "Statuses and dates". A node's `openCount` leaves out closed and withdrawn requests; `closedCount` counts both.
 - Errors: `422 invalid_tab`, `404`. 
 - UI notes: the Requests screen's left tree and list.
 
@@ -328,9 +348,9 @@ Add a user category.
 
 ### DELETE /api/v1/engagements/{engagement_id}/request-categories/{key}  `[live on staging]`
 
-Delete a user category and the user categories under it. Its requests are not deleted: they move to the tab's Uncategorised.
+Delete a user category and the user categories under it. Its requests are not deleted: they move to Unassigned supporting evidence (documents tab) or the tab's top.
 
-- Who: writers. Response `200`: `{ "deleted": ["cat-…", "cat-…"], "movedRequests": 2, "movedTo": "root:documents", "message": "2 requests were moved to Uncategorised." }`
+- Who: writers. Response `200`: `{ "deleted": ["cat-…", "cat-…"], "movedRequests": 2, "movedTo": "root:documents", "message": "2 requests were moved to Unassigned supporting evidence." }`
 - Errors: `404 Engagement not found.`, `409 Engagement is archived.` (sentences), then codes: `404 category_not_found`, `409 system_category`, `422 request_too_large`.
 - Side effects: audit `request_category_deleted`. A repeat is `404 category_not_found` (treat as done).
 
@@ -479,7 +499,7 @@ Full path: `POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{
 
 Documents saved or replaced from requests that still have values to accept: the "arrived from requests" banner on Supporting documents.
 
-- Who: readers. Query: `since` (ISO 8601, max 64, optional): only arrivals after this time.
+- Who: readers. Query: `since` (ISO 8601, max 64, optional): only arrivals after this time. A document the signed-in user has opened is left out, and listed in `opened_document_ids` (it loses its red dot).
 - Response `200`:
 
 ```json
@@ -496,6 +516,10 @@ Documents saved or replaced from requests that still have values to accept: the 
 ### POST /api/v1/engagements/{engagement_id}/evidence/arrivals/dismiss  `[live on staging]`
 
 - Who: readers (any reader of the engagement). No body. Response `200`: `{ "dismissed_at": "2026-11-29T10:00:00.000Z" }`. A per-user timestamp: hides the banner for this user only, not the red dots. Audit `evidence_arrivals_dismissed`. Idempotent.
+
+### POST /api/v1/engagements/{engagement_id}/evidence/arrivals/{document_id}/opened
+
+- Who: readers. No body. Response `200`: `{ "document_id": "…" }`. Kept per user, for a document of this engagement that came from a request; any other id is `404 document_not_found`. Idempotent.
 
 ### Evidence tree additions `[live on staging]`
 

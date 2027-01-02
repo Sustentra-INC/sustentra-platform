@@ -1892,7 +1892,7 @@ describe("row actions on documents and the data point review", () => {
     fireEvent.change(within(dialog).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add to requests" }));
     expect(onSaveAsk).toHaveBeenCalledWith(expect.objectContaining({ origin: "calculation_line", lineKey: KENT.key, itemLabel: "Kent · Natural gas", whatIsNeeded: "Please send the March bill." }));
-    expect(await screen.findByText("Added to requests · not yet sent")).toBeInTheDocument();
+    expect(await screen.findByText("Added to requests")).toBeInTheDocument();
   });
 });
 

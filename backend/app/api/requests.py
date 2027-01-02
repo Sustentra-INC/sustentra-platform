@@ -213,6 +213,11 @@ class RequestSend(_Body):
     # The auditor's own reminder on every request of the send: 3 days when left out, null for off. Emails nobody.
     reminderDays: Annotated[Literal[1, 3, 7] | None, BeforeValidator(whole_number)] = (
         request_list_service.DEFAULT_REMINDER_DAYS)
+    # The contacts checked in "To" when nothing is emailed from here ("Record as sent", "Open in mail"): kept as who the
+    # request was sent to. Nobody is tagged or emailed by it.
+    sentTo: list[str] | None = Field(default=None, max_length=notifications.MAX_RECIPIENTS)
+    # One request that is already with the client, sent once more. Asked for by name: a double-clicked send stays refused.
+    again: bool = False
 
     @field_validator("askIds")
     @classmethod
@@ -666,6 +671,8 @@ async def send_requests(
     try:
         message_to = await notifications.resolve_recipients(
             db, engagement, [(r.contactId, r.email) for r in body.recipients or []])
+        sent_to = message_to or await notifications.resolve_recipients(
+            db, engagement, [(contact_id, None) for contact_id in body.sentTo or []])
     except notifications.NotificationError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     if (body.subject is not None or body.body is not None) and not message_to:
@@ -676,16 +683,25 @@ async def send_requests(
                                                  sum(1 for r in message_to if r.email))
     except notifications.NotificationError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code, headers=exc.headers) from exc
-    number = await workpaper_item_service.next_request_number(db, engagement["id"])
+    if body.again and len(body.askIds) != 1:
+        raise HTTPException(status_code=422, detail="one_request_at_a_time")
+    kept_number = request_service.request_number(found[body.askIds[0]]) if body.again else None
+    number = kept_number if kept_number is not None else await workpaper_item_service.next_request_number(
+        db, engagement["id"])
     now = _now()
     with _rules():
-        sent = request_service.send(
-            {ask_id: found[ask_id] for ask_id in body.askIds},
-            number,
-            body.lineNumbers,
-            request_service.actor_of(user),
-            now,
-        )
+        if body.again:
+            ask_id = body.askIds[0]
+            again = request_service.send_again(found[ask_id], request_service.actor_of(user), now)
+            sent = {ask_id: {"lineNumber": 1, **again, "requestNumber": number}}
+        else:
+            sent = request_service.send(
+                {ask_id: found[ask_id] for ask_id in body.askIds},
+                number,
+                body.lineNumbers,
+                request_service.actor_of(user),
+                now,
+            )
     reminder = request_list_service.reminder(body.reminderDays, request_service.actor_of(user), now)
     sent = {ask_id: {**ask, "reminder": reminder} for ask_id, ask in sent.items()}
     # R-5: every request keeps the message it was sent with, and the contacts written to are tagged on it (so they
@@ -695,6 +711,11 @@ async def send_requests(
         for ask_id, ask in sent.items():
             tagged = list(dict.fromkeys([*notifications.contacts_of(ask), *(r.contact_id for r in message_to)]))
             sent[ask_id] = {**ask, "client_contacts": tagged, "sentMessage": {**(kept or {}), "sentAt": request_service.stamp(now)}}
+    if sent_to:
+        kept_names = [{"contactId": r.contact_id, "name": r.name} for r in sent_to]
+        sent = {ask_id: {**ask, "sentTo": kept_names} for ask_id, ask in sent.items()}
+    elif not body.again:  # sent to nobody in particular: never show the people of an earlier, unsent state
+        sent = {ask_id: {k: v for k, v in ask.items() if k != "sentTo"} for ask_id, ask in sent.items()}
     asks = [await _save(db, engagement, ask_id, ask, user) for ask_id, ask in sent.items()]
     # BE-10: each tagged contact with portal access is told, one email however many requests.
     notices = await notifications.notify_sent(db, engagement, asks)

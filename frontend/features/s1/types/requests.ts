@@ -72,6 +72,8 @@ export interface Ask {
   linkedFromAskId?: string | null;
   /** The Requests-tree node it is filed under (a key from the tree); absent: its default node. */
   category?: string | null;
+  /** The client contacts it was last sent to. */
+  sentTo?: { contactId: string; name: string }[];
   resolution?: {
     at: string;
     by: string;

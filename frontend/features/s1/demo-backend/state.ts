@@ -138,6 +138,15 @@ export function demoFromRequests(): ReadonlyMap<string, TreeFromRequest & { file
 
 /** When this user last dismissed the "arrived from requests" banner (the demo has one user). */
 let arrivalsDismissedAt: string | null = null;
+const arrivalsOpened = new Set<string>();
+export const demoArrivalsOpened = (): string[] => [...arrivalsOpened].sort();
+export function addDemoArrivalOpened(documentId: string): void {
+  arrivalsOpened.add(documentId);
+}
+export function setDemoArrivalsOpened(documentIds: string[]): void {
+  arrivalsOpened.clear();
+  documentIds.forEach((d) => arrivalsOpened.add(d));
+}
 
 export function setDemoArrivalsDismissedAt(at: string | null): void {
   arrivalsDismissedAt = at;
