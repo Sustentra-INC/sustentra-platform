@@ -134,13 +134,13 @@ def place(engagement: str, document: str) -> None:
             body={"from": "supporting:client_uploads", "to": "s1:stationary:natural-gas:fac-kc01"})
 
 
-def values(engagement: str, document: str) -> None:
+def values(engagement: str, document: str, therms: int = 100) -> None:
     """The file is read and a person accepts its figures: the same figures for every file, as the bytes are the same."""
 
     found = rows("SELECT evidence_id, org_id FROM s1_documents WHERE document_id=$1", document)[0]
     shared = {"document_id": document, "evidence_id": found["evidence_id"], "org_id": str(found["org_id"])}
     items, decisions = [], []
-    for name, (value, unit) in _gas(100, "2025-01-01", "2025-12-31").items():
+    for name, (value, unit) in _gas(therms, "2025-01-01", "2025-12-31").items():
         item = {"candidate_id": f"{document}:1:{name}", "field_name": name, "normalized_value": value, "unit": unit,
                 "source_reference": {"document_id": document, "page_number": 1}}
         items.append(item)
