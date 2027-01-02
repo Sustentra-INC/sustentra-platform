@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { IconPlus, IconTrash } from "./icons";
 
 import { DATA_SCOPE_OPTIONS, shownDataScope } from "../constants/dataScope";
-import { SHOW_SETUP_DATA_POINTS } from "../constants/features";
+import { SHOW_CLIENT_ACCESS, SHOW_SETUP_DATA_POINTS } from "../constants/features";
+import { ContactAccess } from "./ContactAccess";
 import type { ClientContact, EngagementConfig, TeamMember } from "../types";
 import type { InScopeField } from "../types/scope";
 import { MAX_CONTACTS, type SetupErrorPlace } from "../api/engagements";
@@ -84,6 +85,7 @@ export function SetupScreen({
   teamDirectory,
   save,
   readOnly = false,
+  backend = false,
 }: {
   engagement: EngagementConfig;
   onChange: (next: EngagementConfig) => void;
@@ -285,7 +287,8 @@ export function SetupScreen({
                 <span />
               </div>
               {contacts.map((c, i) => (
-                <div className="s1-people__row s1-people__row--contact" key={contactKeys[i] ?? c.id ?? `contact-at-${i}`}>
+                <Fragment key={contactKeys[i] ?? c.id ?? `contact-at-${i}`}>
+                <div className="s1-people__row s1-people__row--contact">
                   <PersonAvatar name={c.name} />
                   <input
                     ref={(el) => {
@@ -348,6 +351,10 @@ export function SetupScreen({
                     }}
                   />
                 </div>
+                {SHOW_CLIENT_ACCESS && backend && !readOnly && c.id ? (
+                  <ContactAccess engagementId={engagement.engagementId} contact={{ ...c, id: c.id }} />
+                ) : null}
+                </Fragment>
               ))}
               <button
                 className="s1-button s1-button--soft s1-people__add"

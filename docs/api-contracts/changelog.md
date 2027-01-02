@@ -1,5 +1,9 @@
 # Changelog
 
+## Review fixes: emailed answers, identical files (31 Dec 2026)
+
+`POST .../replies` with `receivedByEmailFrom` answers `409 idempotency_key_reused` for a key used by another kind of reply. Identical files of an engagement are always one document that counts. A failed upload that was never read or used (no read, value, decision, note, comment, sign-off or request link) is replaced by the same file sent again under the same name: same `documentId`, now whole, and it is returned as a new upload (`exact_duplicate_of: null`). A file whose reading failed, or that holds anything, stays the original and the new one is its copy. Which identical file counts: the first one not set aside, as before, unless nobody has judged a figure of it and another has an accepted or typed one; a failed upload also gives way to one that was read. When a client upload fails after another file was already stored as its copy, that other file becomes the document that counts and the failed one its copy.
+
 ## 2026-12-29: No GWP time horizon is assumed
 
 No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.
@@ -16,6 +20,13 @@ No migration, no new route, field or wording. **A "Reported" figure or unit can 
 - `settings.recalculation.reported` values with no screen (scope totals, per-gas rows, biogenic CO2) and `reported_units` no longer outrank an accepted summary-document figure. See `verification.md`, "Which reported figure is compared".
 - Category totals typed on their Verification row still win.
 - The calculation rules version is raised (`2026-12-30-decided-figures`, one name for both 29 December changes to figures), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+
+## Email as the fallback for a client contact without portal access (31 Dec 2026)
+
+Migration 0065 (only adds: `request_replies.via` and `recorded_by`). Behind `REQUEST_EMAIL_FALLBACK_ENABLED`, **off by default**.
+
+- On: emails to a contact without portal access carry Reply-To (the team member who pressed Send); replies and follow-ups reach them by email with their text, and the response lists `emails`; `POST …/requests/{id}/replies` takes `receivedByEmailFrom` to record an answer that came by email. See `requests.md`.
+- Off: no behaviour change. A portal reply now stores `via: portal` (not returned).
 
 ## Ask Sustentra: every stated fact is checked against the records (31 Dec 2026)
 

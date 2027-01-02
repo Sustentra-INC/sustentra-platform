@@ -78,6 +78,8 @@ git-ignored) and its sources. Code references are to staging `fc5f4915`, except 
 | Verification | Calculation lines, examinations, findings, recalculation inputs, sign-off | KEY_FEATURES, Verification |
 | Findings and conclusions | Totals, findings and the workpaper download | KEY_FEATURES, Findings and conclusions |
 | Requests | Requests to the client: draft, send, close, reopen, replies and files | KEY_FEATURES, Requests |
+| Client portal (`/portal`, `features/portal/`), off behind `SHOW_CLIENT_PORTAL` | The client's sent requests, replies and files, general upload, Done, notifications. Calls only the portal routes | tests `features/portal/__tests__`, `tests/portalRouting.test.tsx` |
+| Portal access on Engagement setup (`components/ContactAccess.tsx`), off behind `SHOW_CLIENT_ACCESS` | Give, resend and remove a client contact's access; these send email | test `features/s1/tests/contactAccess.test.tsx` |
 | Activity log | Who did what, filtered and exported | KEY_FEATURES, Activity log |
 
 ### Open items

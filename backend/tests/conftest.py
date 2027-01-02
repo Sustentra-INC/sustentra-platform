@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import smtplib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import botocore.client
 import pytest
 
 from backend.tests.methodology_gate_support import ef_accepted, gwp_accepted
@@ -69,6 +72,33 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
             "!", f"{gated} DB integration tests were SKIPPED: set TEST_DB_DISPOSABLE=1 (disposable test DB only)",
             yellow=True,
         )
+
+
+@pytest.fixture(autouse=True)
+def no_real_email(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """No test may reach a real mail server. A test replaces the sender (or the transport class); one that gets as far
+    as an SMTP connection or an SES call fails. The failure is raised after the test, because the app's sender
+    swallows delivery errors. Yields the attempts, for the guard's own test."""
+
+    attempts: list[str] = []
+
+    def smtp_connect(*_args: Any, **_kwargs: Any) -> Any:
+        attempts.append("SMTP")
+        raise OSError("tests must not send email (SMTP)")
+
+    api_call = botocore.client.BaseClient._make_api_call
+
+    def aws_call(client: Any, operation: str, params: Any) -> Any:
+        if client.meta.service_model.service_name in ("ses", "sesv2"):
+            attempts.append("SES")
+            raise OSError("tests must not send email (SES)")
+        return api_call(client, operation, params)
+
+    monkeypatch.setattr(smtplib.SMTP, "connect", smtp_connect)
+    monkeypatch.setattr(botocore.client.BaseClient, "_make_api_call", aws_call)
+    yield attempts
+    if attempts:
+        pytest.fail(f"this test reached a real email transport ({', '.join(attempts)}): replace the sender")
 
 
 # --- Methodology review choices: nothing is defaulted --------------------------------------------------------------

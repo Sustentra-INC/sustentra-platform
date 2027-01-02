@@ -61,6 +61,7 @@ from backend.app.services import workpaper_item_service
 from backend.app.services.engagement_setup import present_settings
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.task_service import PendingEmail, deliver_task_emails
+from backend.app.services.otp_delivery import usable_reply_to
 
 logger = logging.getLogger("sustentra.request_notifications")
 
@@ -305,9 +306,16 @@ async def _notify(db: AsyncSession, engagement: Mapping[str, Any], recipients: S
 MAX_SUBJECT = 160  # the most an email subject shows (otp_delivery.MAX_SUBJECT_CHARS)
 MAX_MESSAGE = 6000
 MAX_RECIPIENTS = 10
+_SENT_BY = "Sent by {firm} through Sustentra."
+_NOT_READ = " Replies to this email are not read."
+
+
 def message_footer(firm: str, with_link: bool) -> str:
-    return (f"Sent by {firm} through Sustentra. Replies to this email are not read"
-            + (": answer in Sustentra through the link above." if with_link else "."))
+    if with_link:
+        return _SENT_BY.format(firm=firm) + " Replies to this email are not read: answer in Sustentra through the link above."
+    return _SENT_BY.format(firm=firm) + _NOT_READ
+
+
 _EMAIL_SHAPE = re.compile(r"^[^@\s,;<>\"'\\\x00-\x1f\x7f]+@[^@\s,;<>\"'\\\x00-\x1f\x7f]+\.[^@\s,;<>\"'\\\x00-\x1f\x7f]+\Z")
 
 
@@ -377,7 +385,7 @@ def stored_message(subject: str | None, body: str | None, recipients: Sequence[M
 
 async def check_message_budget(db: AsyncSession, org_id: Any, user_id: Any, emails: int) -> None:
     """Refuse (429 ``too_many_emails``, with Retry-After) a send whose typed-text emails would pass the hourly budget of
-    the person or of the org. Counted from the ``request_sent`` audit events of the last hour, under an org lock so two
+    the person or of the org. Counted from the ``request_sent`` and ``request_reply_added`` audit events of the last hour, under an org lock so two
     sends at once cannot both pass. Called before anything is saved or sent."""
 
     if emails <= 0:
@@ -385,11 +393,11 @@ async def check_message_budget(db: AsyncSession, org_id: Any, user_id: Any, emai
     cfg = get_settings()
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"request-message:{org_id}"})
     row = (await db.execute(
-        text("SELECT COALESCE(sum((metadata->>'message_emails_queued')::int), 0) AS org_total, "
-             "COALESCE(sum((metadata->>'message_emails_queued')::int) FILTER (WHERE actor_user_id = :uid), 0) AS mine, "
-             "extract(epoch FROM min(created_at) + interval '1 hour' - now()) AS wait "
-             "FROM audit_logs WHERE org_id = :org AND event_type = 'request_sent' "
-             "AND metadata ? 'message_emails_queued' AND created_at > now() - interval '1 hour'"),
+        text("SELECT COALESCE(sum(n), 0) AS org_total, COALESCE(sum(n) FILTER (WHERE uid = :uid), 0) AS mine, "
+             "extract(epoch FROM min(at) + interval '1 hour' - now()) AS wait FROM ("
+             "SELECT actor_user_id AS uid, (metadata->>'message_emails_queued')::int AS n, created_at AS at "
+             "FROM audit_logs WHERE org_id = :org AND event_type IN ('request_sent', 'request_reply_added') "
+             "AND metadata ? 'message_emails_queued' AND created_at > now() - interval '1 hour') AS queued"),
         {"org": org_id, "uid": user_id})).mappings().one()
     if row["mine"] + emails > cfg.request_message_user_per_hour or row["org_total"] + emails > cfg.request_message_org_per_hour:
         wait = max(60, min(3600, int(row["wait"] or 3600)))
@@ -450,7 +458,7 @@ def message_emails(engagement: Mapping[str, Any], asks: Sequence[Mapping[str, An
 
 
 async def deliver_message_emails(sessionmaker: Any, sender: Any, org_id: Any, engagement_id: Any, actor: CurrentUser,
-                                 request_number: int, emails: Sequence[MessageEmail], meta: Mapping[str, Any]) -> None:
+                                 request_number: int | None, emails: Sequence[MessageEmail], meta: Mapping[str, Any]) -> None:
     """Background task, after the commit: send each message through the shared pipeline (SES on staging, Mailpit
     locally), then record what became of it: the notification row's ``email_status`` and one audit event per email
     (``request_message_sent`` / ``request_message_failed``; ids and the request number, never the text or the address).
@@ -460,7 +468,8 @@ async def deliver_message_emails(sessionmaker: Any, sender: Any, org_id: Any, en
 
     for item in emails:
         try:
-            delivered = bool(await asyncio.to_thread(sender, "request_message", item.to, item.variables))
+            variables = answerable_by_email(item.variables, actor)
+            delivered = bool(await asyncio.to_thread(sender, "request_message", item.to, variables))
         except Exception:  # noqa: BLE001 - an email problem must never break the send it follows
             logger.error("request message email failed")
             delivered = False
@@ -483,11 +492,95 @@ async def deliver_message_emails(sessionmaker: Any, sender: Any, org_id: Any, en
 
 
 def schedule_message_emails(background: Any, sessions: Any, sender: Any, org_id: Any, engagement_id: Any,
-                            actor: CurrentUser, request_number: int, emails: Sequence[MessageEmail],
+                            actor: CurrentUser, request_number: int | None, emails: Sequence[MessageEmail],
                             meta: Mapping[str, Any]) -> None:
     if emails:
         background.add_task(deliver_message_emails, sessions, sender, org_id, engagement_id, actor, request_number,
                             list(emails), dict(meta))
+
+
+# --- email as the fallback for contacts without portal access ------------------------------------------
+# All of it is behind REQUEST_EMAIL_FALLBACK_ENABLED (off by default): off, nothing below changes anything.
+
+def email_fallback_on() -> bool:
+    return get_settings().request_email_fallback_enabled
+
+
+def answerable_by_email(variables: Mapping[str, Any], actor: CurrentUser) -> dict[str, Any]:
+    """The variables of a ``request_message`` email as it leaves. To a contact who has no portal link, with the
+    fallback on, it carries Reply-To: the signed-in address of the team member who pressed Send (never anything a
+    client typed), and says so instead of "Replies to this email are not read". Without a usable address the email
+    stays as it was."""
+
+    out = dict(variables)
+    address = str(actor.email or "").strip()
+    if not email_fallback_on() or out.get("link") or actor.role == "client" or not usable_reply_to(address):
+        return out
+    out["reply_to"] = address
+    out["footer"] = str(out.get("footer") or "").removesuffix(_NOT_READ)
+    return out
+
+
+@dataclass(frozen=True)
+class Fallback:
+    """What a reply or follow-up sends by email to the contacts without portal access, and what the answer says
+    about every tagged contact: ``status`` is ``queued``, ``portal`` (has access: told in the portal, as before),
+    ``no_address``, ``access_removed``, ``same_address`` (another email of this send goes to that mailbox) or
+    ``no_text`` (files only: nothing is attached or named in an email)."""
+
+    emails: tuple[MessageEmail, ...] = ()
+    report: tuple[dict[str, Any], ...] = ()
+
+
+async def plan_fallback(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any], message: str,
+                        *, follow_up: bool) -> Fallback:
+    """The emails are only the text the sender wrote to the client: no title, file name, note or value."""
+
+    if not email_fallback_on() or not was_open_to_clients(ask) or not contacts_of(ask):
+        return Fallback()
+    from backend.app.services import client_portal_service as portal
+
+    tagged = list(dict.fromkeys(contacts_of(ask)))
+    shown = present_settings(engagement.get("settings"), engagement["id"]) or {}
+    setup = {c["id"]: c for c in shown.get("clientContacts") or []
+             if isinstance(c, dict) and isinstance(c.get("id"), str)}
+    access = {u["contact_id"]: str(u["email"]).strip().lower()
+              for u in await client_users(db, engagement, tagged)}
+    statuses = await portal.portal_statuses(db, engagement["id"], tagged)
+
+    def address_of(contact_id: str) -> str | None:
+        value = str(setup.get(contact_id, {}).get("email") or "").strip().lower()
+        return value if value and len(value) <= 320 and _EMAIL_SHAPE.match(value) else None
+
+    taken = {a for cid in access for a in (address_of(cid), access[cid]) if a}
+    firm = await org_name_of(db, engagement["org_id"])
+    ask_id = str(ask["id"])
+    subject = ("Your audit team is following up on a request." if follow_up
+               else "Your audit team replied to a request.")
+    emails: list[MessageEmail] = []
+    report: list[dict[str, Any]] = []
+    for contact_id in tagged:
+        name = _clip(str(setup.get(contact_id, {}).get("name") or "").strip(), 200) or None
+        address = address_of(contact_id)
+        if contact_id in access:
+            status = "portal"
+        elif statuses[contact_id]["status"] == "revoked":
+            status = "access_removed"  # someone took this contact's access away: no request text by email
+        elif address is None:
+            status = "no_address"
+        elif not message:
+            status = "no_text"
+        elif address in taken:
+            status = "same_address"
+        else:
+            status = "queued"
+            taken.add(address)
+            emails.append(MessageEmail((), address, {
+                "email_subject": subject, "message": message, "link": "", "link_label": "",
+                "reply_note": f"{firm} will share a secure link to reply.",
+                "footer": message_footer(firm, False)}, contact_id, (ask_id,)))
+        report.append({"contactId": contact_id, "name": name, "status": status})
+    return Fallback(tuple(emails), tuple(report))
 
 
 # --- the events --------------------------------------------------------------------------------------

@@ -3,6 +3,9 @@
 {% if link %}
 {{ link_label }}:
 {{ link }}
+{% elif reply_to is defined and reply_to %}
+{# NEEDS OK (31 Dec): shown only with REQUEST_EMAIL_FALLBACK_ENABLED. #}
+To answer, reply to this email. You can attach files to your reply.
 {% else %}
 {{ reply_note }}
 {% endif %}

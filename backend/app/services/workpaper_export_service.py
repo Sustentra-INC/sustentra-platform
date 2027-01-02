@@ -810,7 +810,7 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
 
 
 def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, Any],
-                     items: list[dict[str, Any]]) -> list[list[Any]]:
+                     items: list[dict[str, Any]], copies: Mapping[str, str] | None = None) -> list[list[Any]]:
     """The Summary's document and value counts, each labelled with what it counts. They overlap (a document can be
     halted and also set aside), so they are not parts of one whole: "uploaded" is the whole, and the rest are
     answers to separate questions. Nothing here is computed from the totals."""
@@ -819,7 +819,8 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     decisions = {str((i.get("payload") or {}).get("documentId") or i.get("item_key")): i.get("payload") or {}
                  for i in items if i.get("kind") == "document"}
     uploaded = {str(d.get("document_id")) for d in documents}
-    decisions = add_exact_copies(decisions, exact_copies(documents))  # an exact copy of a file is set aside (B6)
+    # an exact copy of a file is set aside (B6); ``copies``: as the store answers, as the totals have it
+    decisions = add_exact_copies(decisions, exact_copies(documents) if copies is None else copies)
     # a part of a split file is set aside with its file (DB-10), as the Evidence page and the totals have it
     decisions = inherit_for_parts(decisions, {str(d["document_id"]): str(d["parent_document_id"])
                                               for d in documents if d.get("parent_document_id")})
@@ -1299,12 +1300,13 @@ def build_workbook(
     comments_unavailable: bool = False,
     signoffs: Sequence[Mapping[str, Any]] | None = None,
     signoffs_unavailable: bool = False,
+    copies: Mapping[str, str] | None = None,
 ) -> bytes:
     return build_workbook_with_fingerprint(
         engagement=engagement, recalculation=recalculation, register=register, items=items, exported_by=exported_by,
         monthly=monthly, monthly_unavailable=monthly_unavailable, comments=comments,
-        comments_unavailable=comments_unavailable, signoffs=signoffs, signoffs_unavailable=signoffs_unavailable
-    )[0]
+        comments_unavailable=comments_unavailable, signoffs=signoffs, signoffs_unavailable=signoffs_unavailable,
+        copies=copies)[0]
 
 
 def build_workbook_with_fingerprint(
@@ -1320,6 +1322,7 @@ def build_workbook_with_fingerprint(
     comments_unavailable: bool = False,
     signoffs: Sequence[Mapping[str, Any]] | None = None,
     signoffs_unavailable: bool = False,
+    copies: Mapping[str, str] | None = None,
 ) -> tuple[bytes, str]:
     """The workbook's bytes and its ``content_fingerprint`` (what it says, without when it was prepared).
 
@@ -1401,7 +1404,7 @@ def build_workbook_with_fingerprint(
            *zero_note("inventory_location", "Inventory total, location-based"),
            ["Inventory total, market-based (t CO2e)", node("inventory_market_total")],
            *zero_note("inventory_market", "Inventory total, market-based")] if rollup else []),
-        *_document_counts(recalculation, register, items),
+        *_document_counts(recalculation, register, items, copies),
         *_partly_read_rows(recalculation, register, items),
         *_fuel_from_line_rows(recalculation),
         *([["WARNING", "Where each document sits could not be read: no value from the evidence is counted and "

@@ -218,7 +218,7 @@ def _store_document(engagement: dict[str, Any], user: CurrentUser, content: byte
                     client_upload_id: str | None) -> tuple[dict[str, Any], bool]:
     """Runs in a worker thread (the document stores are synchronous, and read the S1 scope bound for the request):
     one file becomes a document tagged ``uploaded_by_client`` (queued for reading later, once filed). Returns
-    (the document, whether it was made now: False for a replayed upload id)."""
+    (the document, whether it was made now: False when another request stored this upload id meanwhile)."""
 
     service = documents_api.current_upload_service()
     engagement_id, org_id = str(engagement["id"]), str(engagement["org_id"])
@@ -230,6 +230,8 @@ def _store_document(engagement: dict[str, Any], user: CurrentUser, content: byte
             existing = service.find_by_client_upload_id(
                 engagement_id=engagement_id, org_id=org_id, client_upload_id=client_upload_id)
             if existing is not None:
+                if existing.get("processing_status") == "failed":  # a discard that did not complete: not "uploaded"
+                    raise RuntimeError("An earlier attempt at this upload failed and could not be set aside.")
                 return existing, False  # the same upload id is the same upload: not a second copy
         document = service.upload_document(
             engagement_id=engagement_id, file_name=checked.file_name, content=content, mime_type=checked.content_type,
@@ -244,6 +246,18 @@ def _store_document(engagement: dict[str, Any], user: CurrentUser, content: byte
         return store()
 
 
+def _earlier_upload(engagement: dict[str, Any], client_upload_id: str) -> dict[str, Any] | None:
+    return documents_api.current_upload_service().find_by_client_upload_id(
+        engagement_id=str(engagement["id"]), org_id=str(engagement["org_id"]), client_upload_id=client_upload_id)
+
+
+def _is_whole(document: dict[str, Any]) -> bool:
+    """Stored and not failed, so it only needs filing."""
+
+    storage = documents_api.current_upload_service().storage_service
+    return document.get("processing_status") != "failed" and storage.exists(str(document.get("storage_uri")))
+
+
 def _discard_documents(documents: list[dict[str, Any]]) -> None:
     """Best effort, after a failed upload: remove the bytes of the files already stored in this request, and mark
     their records failed where the byte store cannot take a document's bytes away (the Postgres store removes
@@ -256,13 +270,13 @@ def _discard_documents(documents: list[dict[str, Any]]) -> None:
         except Exception:
             logger.exception("portal upload: could not remove stored bytes of %s", document.get("document_id"))
         try:
-            service.update_processing_status(str(document["document_id"]), "failed")
+            service.discard_upload(str(document["document_id"]), document.get("storage_uri"))
         except Exception:
             logger.exception("portal upload: could not mark %s failed", document.get("document_id"))
 
 
 def _upload_view(document: dict[str, Any], checked: Any) -> dict[str, Any]:
-    return {"id": document["document_id"], "name": document.get("file_name") or checked.file_name,
+    return {"id": document["document_id"], "name": checked.file_name,  # as the client named it, not as stored
             "type": document.get("mime_type") or checked.content_type, "size": checked.size_bytes,
             "uploadedAt": document.get("uploaded_at"), "uploadedByClient": True}
 
@@ -301,7 +315,19 @@ async def upload_documents(
     for index, (content, info) in enumerate(checked):
         derived = str(uuid.uuid5(uuid.UUID(upload_id), str(index))) if upload_id else None
         try:
-            document, created = await run_in_threadpool(_store_document, engagement, user, content, info, derived)
+            # An upload id seen before is a repeat only if that attempt was filed. One that was stored and never filed
+            # (the server stopped in between) is filed now; a failed one is set aside and the file stored again.
+            # Two retries at once cannot both get here: ``check_upload_rate`` holds this client's lock to the commit.
+            earlier = await run_in_threadpool(_earlier_upload, engagement, derived) if derived else None
+            if earlier is not None and await portal.upload_is_filed(db, engagement, str(earlier["document_id"])):
+                items.append(_upload_view(earlier, info))
+                continue
+            if earlier is not None and await run_in_threadpool(_is_whole, earlier):
+                document, created = earlier, True
+            else:
+                if earlier is not None:
+                    await run_in_threadpool(_discard_documents, [earlier])
+                document, created = await run_in_threadpool(_store_document, engagement, user, content, info, derived)
         except ValueError as exc:  # the upload service refused it (a blank name after cleaning, ...)
             await run_in_threadpool(_discard_documents, made)
             raise HTTPException(status_code=422, detail="invalid_file") from exc

@@ -546,6 +546,15 @@ async def file_in_client_inbox(db: AsyncSession, engagement: Mapping[str, Any], 
         user_id=user.id)
 
 
+async def upload_is_filed(db: AsyncSession, engagement: Mapping[str, Any], document_id: str) -> bool:
+    """Whether :func:`file_in_client_inbox` was committed for the document (or someone has since moved it)."""
+
+    found = await db.execute(
+        text("SELECT 1 FROM workpaper_items WHERE engagement_id = :e AND kind = 'document' AND item_key = :k"),
+        {"e": engagement["id"], "k": document_id})
+    return found.first() is not None
+
+
 # --- hooks and events ----------------------------------------------------------------------
 
 async def record_client_event(db: AsyncSession, event: str, engagement: Mapping[str, Any], user: CurrentUser,

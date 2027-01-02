@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { SHOW_CLIENT_PORTAL } from "./features/s1/constants/features";
+import { isPortalPath } from "./lib/portal-path";
 import { loginUrlFor, parseRealm, REALM_COOKIE, sameOriginPath } from "./lib/realm-cookie";
 import { SESSION_COOKIE } from "./lib/session-cookie";
 
@@ -42,6 +44,18 @@ export function middleware(request: NextRequest): NextResponse {
     return NextResponse.redirect(url);
   }
 
+  // The client portal. An emailed link (`/portal?e=...&ask=...`) survives the sign-in. A browser last used by a
+  // provider admin is asked for the organization: a client never signs in at the provider login. Switch off: no page.
+  if (isPortalPath(pathname)) {
+    if (!SHOW_CLIENT_PORTAL) return NextResponse.next();
+    const realm = parseRealm(request.cookies.get(REALM_COOKIE)?.value);
+    const url = request.nextUrl.clone();
+    const target = new URL(loginUrlFor(realm?.kind === "org" ? realm : null, pathname + request.nextUrl.search), url);
+    url.pathname = target.pathname;
+    url.search = target.search;
+    return NextResponse.redirect(url);
+  }
+
   // Provider admin area.
   if (pathname === "/provider-admin" || pathname.startsWith("/provider-admin/")) {
     if (PUBLIC_PROVIDER_PAGE.test(pathname)) return NextResponse.next();
@@ -68,5 +82,5 @@ function redirectTo(request: NextRequest, loginPath: string, from: string): Next
 }
 
 export const config = {
-  matcher: ["/", "/provider-admin/:path*", "/org/:path*"],
+  matcher: ["/", "/portal/:path*", "/provider-admin/:path*", "/org/:path*"],
 };

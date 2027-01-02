@@ -124,13 +124,23 @@ class DocumentUploadService:
         find = getattr(self._document_repository, "find_original_by_content", None)
         if find is None:
             return self._document_repository.save(record)
+        take_over = getattr(self._document_repository, "take_over_unused_failed", None)
         for _ in range(3):
             original = find(record["engagement_id"], record.get("org_id"), digest)
+            if original is not None and take_over is not None and original.get("processing_status") == "failed":
+                revived = {**record, "document_id": original["document_id"], "exact_duplicate_of": None}
+                if take_over(revived):  # an upload that never got anywhere: this one takes its place
+                    return revived
             record["exact_duplicate_of"] = original["document_id"] if original else None
             try:
-                return self._document_repository.save(record)
+                saved = self._document_repository.save(record)
             except OriginalTaken:
                 continue  # another upload of the same bytes was stored first: look again, now it is the original
+            if original is None:
+                return saved
+            # the upload it repeats may have been discarded while this one was being stored: then this one counts
+            self._document_repository.hand_over_if_discarded(str(original["document_id"]))
+            return self._document_repository.get_by_id(str(saved["document_id"])) or saved
         delete = getattr(self._storage_service, "delete_upload", None)
         if delete is not None:  # nothing keeps this file: do not leave its bytes behind
             delete(record["storage_uri"])
@@ -178,6 +188,14 @@ class DocumentUploadService:
 
         guard = getattr(self._document_repository, "upload_guard", None)
         return guard(f"upload:{org_id}:{engagement_id}:{client_upload_id}") if guard else nullcontext()
+
+    def discard_upload(self, document_id: str, storage_uri: str | None = None) -> bool:
+        """A failed upload's record: marked failed and no longer the answer to its upload id. It keeps its content hash,
+        so the same file sent again takes its place. When another file is already its copy, that one becomes the
+        document that counts and this one its copy. ``False``, and nothing is marked, when the record is no longer the
+        upload stored at ``storage_uri``."""
+
+        return self._document_repository.discard(document_id, storage_uri)
 
     def find_by_client_upload_id(self, *, engagement_id: str, org_id: str | None, client_upload_id: str) -> dict | None:
         """The document already stored for this upload id in this organization's engagement."""
