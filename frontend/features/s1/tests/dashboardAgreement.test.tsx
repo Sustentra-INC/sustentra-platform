@@ -156,7 +156,7 @@ describe("the Dashboard's figures are the pages' own", () => {
     );
     await screen.findByText("three.xlsx", {}, SOON);
     const rows = (title: string) => [...screen.getByText(title, { selector: ".s1-et-title, .s1-et-title *" }).closest("section")!.querySelectorAll(".s1-et-doc")];
-    const own = rows("Summary documents and workbook");
+    const own = [...page.container.querySelector(".s1-et-node--bare")!.querySelectorAll(".s1-et-doc")]; // no title of its own since PRO-170
     const total = own.length;
     const accepted = own.filter((r) => r.textContent!.includes("Accepted by")).length;
     const reviewed = own.filter((r) => r.textContent!.includes("Reviewed by")).length;
