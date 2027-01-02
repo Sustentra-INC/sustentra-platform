@@ -121,6 +121,15 @@ describe("Reopen on a closed request", () => {
     expect(screen.queryByText("Status changed.")).toBeNull();
   });
 
+  it("shows why under the request when Reopen was picked from its menu, with the thread closed", async () => {
+    const sentence = "Request 1 can't be reopened just now.";
+    renderReopening(() => Promise.reject(refusal(sentence)));
+    fireEvent.click(screen.getByRole("button", { name: `Actions for ${SCAN}` }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Reopen" }));
+    await act(async () => {});
+    expect(within(thread()).getByRole("alert")).toHaveTextContent(sentence);
+  });
+
   it.each([
     "Request 1 can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first.",
     "That Methodology row is not on this engagement.",

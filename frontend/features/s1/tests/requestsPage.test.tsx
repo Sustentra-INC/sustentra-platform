@@ -164,8 +164,9 @@ describe("Requests page", () => {
     expect(rows.indexOf(kent)).toBeGreaterThan(rows.indexOf(folderRow("Natural gas")));
     expect(folderRow("Stationary combustion")).not.toHaveTextContent("open");
     const groups = [...document.querySelectorAll("tr.s1-reqtree-group .s1-reqtree-name")].map((n) => n.textContent);
-    expect(groups.slice(0, 2)).toEqual(["Summary documents and workbook", "Unassigned documents"]);
-    expect(groups.at(-1)).toBe("Unassigned supporting evidence");
+    // The Supporting documents tab's order: the supporting folder closes the evidence, the unidentified documents follow.
+    expect(groups[0]).toBe("Summary documents and workbook");
+    expect(groups.slice(-2)).toEqual(["Unassigned supporting evidence", "Unassigned documents"]);
     expect(groups).not.toContain("Uncategorised");
   });
 

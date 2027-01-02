@@ -326,7 +326,8 @@ describe("calculation panels in Verification results", () => {
     fireEvent.change(within(dialog).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests?$/ }));
     await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));
-    expect(onSaveAsk.mock.calls[0][0]).toMatchObject({ origin: "calculation_line", lineKey: STATIONARY });
+    // Filed under the line's fuel on the Verification sub-tab.
+    expect(onSaveAsk.mock.calls[0][0]).toMatchObject({ origin: "calculation_line", lineKey: STATIONARY, category: expect.stringMatching(/^verification:stationary:.+/) });
     expect(await screen.findByText("Added to requests")).toBeTruthy();
     view.unmount();
     // A role that can only read has no button.

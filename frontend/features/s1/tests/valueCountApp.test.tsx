@@ -151,4 +151,13 @@ describe("one value count on Findings, and none on Requests", () => {
     fireEvent.click(screen.getByRole("button", { name: "Methodology changed" }));
     await shows("Organizational boundary approachEquity Share");
   });
+
+  it("reviews a split document's records outside Block 1 only", async () => {
+    server.split = true; // record 2 of BILL (777) is a summary document's, in Block 1; record 1 (500) is not
+    const { container } = start({ name: "extraction", documentId: "BILL", mode: "snippet" });
+    await waitFor(() => expect(container.querySelectorAll(".s1-xr-card")).toHaveLength(1), SOON);
+    const card = container.querySelector(".s1-xr-card")!.textContent;
+    expect(card).toContain("500");
+    expect(card).not.toContain("777");
+  });
 });

@@ -225,7 +225,7 @@ describe("Requests: the open request", () => {
     expect(t.queryByRole("textbox", { name: "Reply" })).toBeNull();
     expect(t.queryByRole("button", { name: "Raise follow-up" })).toBeNull();
     const reopen = t.getByRole("button", { name: "Reopen" });
-    expect(reopen).toHaveAttribute("title", "Reopens the request and notifies the client.");
+    expect(reopen).toHaveAttribute("title", "Reopens the request.");
     fireEvent.click(reopen);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onReopen).toHaveBeenCalledWith(SCAN.id);
