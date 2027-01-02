@@ -8,7 +8,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-from backend.app.services import ask_check, ask_claims, ask_records, ask_tools
+from backend.app.services import ask_check, ask_claims, ask_records, ask_tools, ask_rules
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_sustentra import Contacts, Evidence, Ref, Step, ToolCall
 
@@ -94,7 +94,7 @@ def not_held(text: str, evidence: Evidence) -> list[str]:
 
     sources = ask_check.Sources(ask_records.Records(), [*evidence.facts, *ask_claims.facts_of_figures(evidence.figures)],
                                 evidence.rows, evidence.lists)
-    wrong, _ = ask_check.check(text, list({f.ref for f in sources.facts if f.ref}), sources)
+    wrong, _ = ask_rules.check(text, list({f.ref for f in sources.facts if f.ref}), sources)
     return [p.split(" ", 1)[0] for p in wrong if p.rule == "figure_not_in_source"]
 
 

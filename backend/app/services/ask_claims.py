@@ -274,8 +274,10 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
                 tags = tags | {("source", "workbook")}
             if flow := {"Refrigerant added": "added", "Refrigerant recovered": "recovered"}.get(str(node.get("field"))):
                 tags = tags | {("flow", flow)}
-            if isinstance(node.get("total_of"), str):  # a total a company's document states
-                tags = tags | tags_of_ref(f"calc:{node['total_of']}")
+            for total in (node.get("total_of"), node.get("company_stated_total_of")):  # a total a company's document states
+                if isinstance(total, str):
+                    of = tags_of_ref(f"calc:{total.replace(' ', '_')}")
+                    tags = tags | (of if "based" in total or "market" in total or "location" in total else {t for t in of if t[0] != "basis"})
             if "coverage_percent" in node:
                 tags = tags | check_tags(node)
             if node.get("side") in ("reported", "recalculated"):  # one part of a worked figure

@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from backend.app.services import ask_check, ask_claims, ask_records
+from backend.app.services import ask_check, ask_claims, ask_records, ask_rules
 from backend.app.services.ask_records import Asked, DocState, Gap, Listed, Records, Value, months_between
 
 A, B, STATED = "doc:A", "doc:B", "doc:S"
@@ -40,7 +40,7 @@ TOTAL = "calc:scope1_total"
 
 
 def rules(text: str, *refs: str, drafted: bool = False) -> list[str]:
-    return [p.rule for p in ask_check.check(text, list(refs), SOURCES, drafted=drafted)[0]]
+    return [p.rule for p in ask_rules.check(text, list(refs), SOURCES, drafted=drafted)[0]]
 
 
 @pytest.mark.parametrize(("text", "refs"), [
@@ -92,7 +92,7 @@ def test_a_statement_its_records_contradict_is_refused_by_name(text: str, refs: 
 
 
 def test_a_right_figure_whose_source_was_left_out_gets_it() -> None:
-    problems, added = ask_check.check("Kent Cannery used 4,120 therms in January 2025, and Tacoma Works used 1,873 therms in July 2025.",
+    problems, added = ask_rules.check("Kent Cannery used 4,120 therms in January 2025, and Tacoma Works used 1,873 therms in July 2025.",
                                       [A, "eng:setup"], SOURCES)
     assert added == [B] and [p.rule for p in problems if p.rule.startswith("figure")] == []
 
@@ -107,7 +107,7 @@ def test_a_draft_may_ask_for_any_month_and_states_no_figure_of_its_own() -> None
 def test_a_figure_shown_rounded_gains_no_decimals_and_is_not_rounded_again(written: str, fits: bool) -> None:
     fact = ask_claims.Fact(Decimal(437), ask_claims.unit_name("t CO2e"), "calc:x", raw=Decimal("437.1812"))
     sources = ask_check.Sources(Records(), [fact], {"calc:x": [{"ref": "calc:x"}]})
-    assert (ask_check.check(f"It is {written} t CO2e.", ["calc:x"], sources)[0] == []) is fits
+    assert (ask_rules.check(f"It is {written} t CO2e.", ["calc:x"], sources)[0] == []) is fits
 
 
 @pytest.mark.parametrize(("what", "asked", "count", "out_of", "so"), [

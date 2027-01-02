@@ -36,6 +36,7 @@ class Value:
     months: frozenset[str] = frozenset()  # "2025-01"
     site: str = ""
     covers: str = ""  # what a company's stated total is of: "scope1"
+    days: int = 0  # how many days its service period covers; 0: not known
 
 
 @dataclass(frozen=True)
@@ -109,12 +110,14 @@ class Records:
 
 @dataclass(frozen=True)
 class Listed:
-    """A complete list the server went through: how many match, out of how many, and which."""
+    """A complete list the server went through: how many match, out of how many, and which. Of missing months, the months
+    are counted; of facilities, each one, though they share one source."""
 
     what: str
     count: int
     out_of: int
     members: tuple[str, ...] = ()
+    of: Mapping[str, Any] = field(default_factory=dict)  # what it was narrowed to: status, facility, fuel, months
 
 
 def months_between(start: str, end: str) -> frozenset[str]:
@@ -209,7 +212,7 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
     elif what == "missing_months":
         gaps = [g for g in records.gaps if (not facility or g.site == site) and (not fuel or _is_of(g.tags, fuel))
                 and (not months or g.months & months)]
-        among = len(records.gaps)
+        among = sum(len(g.months) for g in records.gaps)
         rows = [{"ref": g.ref, "facility": g.site, "of": sorted({v.replace("_", " ") for _, v in g.tags}), "missing_months": sorted(g.months)} for g in gaps]
     elif what == "facilities":
         among = len(records.sites)
@@ -219,9 +222,32 @@ def listing(records: Records, what: str, *, state: str = "", facility: str = "",
         rows = [{"ref": ref, "excluded": text, "review": "accepted" if s == "accepted" else "waiting for Accept"}
                 for ref, (s, text) in records.exclusions.items() if not state or (s == "accepted") == (state == "accepted")]
     asked = {k: v for k, v in (("status", state), ("facility", site), ("fuel", fuel), ("months", sorted(months))) if v}
-    answer = "none" if not rows else "all" if len(rows) == among else "the only one" if len(rows) == 1 else "some"
-    return ({"list_of": what, "that_are": asked or "any", "count": len(rows), "out_of": among, "so": answer, **more,
-             "members": rows}, Listed(what, len(rows), among, tuple(dict.fromkeys(r["ref"] for r in rows))))
+    count = sum(len(r["missing_months"]) for r in rows) if what == "missing_months" else len(rows)
+    answer = "none" if not count else "all" if count == among else "the only one" if count == 1 else "some"
+    return ({"list_of": what, "that_are": asked or "any", "count": count, "out_of": among, "so": answer, **more,
+             "members": rows}, Listed(what, count, among, tuple(dict.fromkeys(r["ref"] for r in rows)), asked))
+
+
+def members(records: Records, listed: Listed) -> list[Any]:
+    """A list's members as the second reading gets them: what each is called, and its state or its months."""
+
+    if listed.what == "facilities":
+        return [listed.of["facility"]] if listed.of.get("facility") else list(records.sites)
+    gaps = {g.ref: {"facility": g.site, "of": sorted(v.replace("_", " ") for _, v in g.tags), "missing_months": sorted(g.months)}
+            for g in records.gaps}
+    out: list[Any] = []
+    for ref in listed.members:
+        if doc := records.documents.get(ref):
+            out.append([doc.name, doc.review, *sorted(doc.months), *sorted(doc.sites), *(["set aside"] if doc.aside else []),
+                        *(["possible duplicate"] if doc.flagged else []), *([doc.read.replace("_", " ")] if doc.read else [])])
+        elif asked := records.requests.get(ref):
+            out.append([asked.title, *sorted(asked.states), f"{asked.replies} replies from the client"])
+        elif ref in records.exclusions:
+            state, text = records.exclusions[ref]
+            out.append([text, "accepted" if state == "accepted" else "waiting for Accept"])
+        elif ref in gaps:
+            out.append(gaps[ref])
+    return out
 
 
 def _document_row(doc: DocState) -> dict[str, Any]:

@@ -17,7 +17,7 @@ import logging
 import math
 import re
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -520,7 +520,7 @@ async def list_documents(ctx: Context, db: AsyncSession, args: ToolArgs, refs: C
                                                         if d.get("halted") else {}),
                     **({"review": _review_of(doc)} if loaded else {}),
                     **({"quantities": held} if (held := _quantities(ctx, doc, loaded, totals, refs)) else {})})
-    result = {**_counted(ctx, refs, "documents", [f"doc:{d['document_id']}" for d in items], len(every)), "documents": out,
+    result = {**_counted(ctx, refs, "documents", [f"doc:{d['document_id']}" for d in items], len(every), of=_narrowed(args)), "documents": out,
               **({"more": more} if more else {})}
     if len(ask.dump(result)) > ask.MAX_RECALCULATION_CHARS:  # very many documents: every name stays, not the figures
         result["documents"] = [{k: v for k, v in d.items() if k != "quantities"} for d in out]
@@ -533,15 +533,21 @@ _PAGE = {"documents": ("line", "Supporting documents"), "requests": ("request", 
          "exclusions": ("methodology", "Methodology review")}  # the page a list is of
 
 
-def _counted(ctx: Context, refs: Collector, what: str, members: list[str], out_of: int) -> dict[str, Any]:
+def _narrowed(args: ToolArgs) -> dict[str, str]:
+    return {k: v for k, v in (("status", args.status.strip().lower()), ("words", args.query.strip())) if v}
+
+
+def _counted(ctx: Context, refs: Collector, what: str, members: list[str], out_of: int, *, count: int | None = None,
+             of: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """A list's own source and count, so that an answer can take the count from it."""
 
     n = ctx.read["lists"] = ctx.read.get("lists", 0) + 1
     kind, page = _PAGE[what]
     ref = f"calc:list:{n}"
     refs.append(Ref(ref, kind, page))
-    refs.lists[ref] = ask_records.Listed(what, len(members), out_of, tuple(dict.fromkeys(members)))
-    return {"ref": ref, "count": len(members), "out_of": out_of}
+    count = len(members) if count is None else count
+    refs.lists[ref] = ask_records.Listed(what, count, out_of, tuple(dict.fromkeys(members)), of or {})
+    return {"ref": ref, "count": count, "out_of": out_of}
 
 
 async def list_records(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
@@ -563,7 +569,7 @@ async def list_records(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Col
                             for q in result.get("quantities", [])]
     if not result["quantities"]:
         del result["quantities"]
-    return {**result, **_counted(ctx, refs, what, list(listed.members), listed.out_of), "count": listed.count,
+    return {**result, **_counted(ctx, refs, what, list(listed.members), listed.out_of, count=listed.count, of=listed.of),
             "members": shown, **({"more": more} if more else {})}
 
 
@@ -599,6 +605,15 @@ async def _from_the_client(db: AsyncSession, engagement_id: Any) -> _Came:
              f"AND {_BY_THE_CLIENT} GROUP BY r.ask_id"), {"eid": engagement_id, "client": request_service.CLIENT})
     return _Came(await replies.activity(db, engagement_id), {
         str(row["ask_id"]): (int(row["replies"]), int(row["files"]), request_service.stamp(row["last"])[:10]) for row in rows.mappings()})
+
+
+def _days(start: str, end: str) -> int:
+    """How many days a period covers, its ends included; 0 when a date cannot be read."""
+
+    try:
+        return (date.fromisoformat(end.strip()[:10]) - date.fromisoformat(start.strip()[:10])).days + 1
+    except ValueError:
+        return 0
 
 
 async def records(ctx: Context) -> ask_records.Records:
@@ -655,6 +670,7 @@ async def records(ctx: Context) -> ask_records.Records:
                     for k in ("service_period_start", "service_period_end", "service_date", "transaction_date")
                     if (f := record.fields.get(k))]
             months = ask_records.months_between(min(w for w in when if w), max(when)) if any(when) else frozenset()
+            days = _days(min(w for w in when if w), max(when)) if any(when) else 0
             for key, field_ in record.fields.items():
                 if field_.status == "rejected":
                     continue
@@ -669,7 +685,7 @@ async def records(ctx: Context) -> ask_records.Records:
                 counted = standing == "counted" and reviewed and (page is None or row is not None)
                 values.append(ask_records.Value(number, unit, reviewed, counted, months, site,
                                               key.removesuffix("_total").replace("_", " ")
-                                              if summary and key.endswith("_total") else ""))
+                                              if summary and key.endswith("_total") else "", days))
         halted = "halted" if item.get("halted") else "partly_read" if item.get("partly_read") else (
             "not_read" if str(item.get("processing_status") or "").lower() not in {"completed", "complete", "read"}
             else "")
@@ -1460,7 +1476,7 @@ async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
                     "replies_from_the_client": came.replies.get(str(s["id"]), (0, 0, ""))[0],
                     "files_from_the_client": came.replies.get(str(s["id"]), (0, 0, ""))[1],
                     "text": clip(s.get("text"))})
-    return {**_counted(ctx, refs, "requests", [f"req:{safe(s['id'])}" for s in summaries], every), "by_status": counts,
+    return {**_counted(ctx, refs, "requests", [f"req:{safe(s['id'])}" for s in summaries], every, of=_narrowed(args)), "by_status": counts,
             "requests": out, **({"more": more} if more else {})}
 
 

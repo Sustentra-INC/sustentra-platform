@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_check, ask_claims, ask_records, ask_tools
+from backend.app.services import ask_check, ask_claims, ask_records, ask_tools, ask_rules
 from backend.app.services.ask_sustentra import Evidence, ToolCall
 
 ENGAGEMENT = "b339bc32-b18d-4c98-90c4-8aa645f80358"
@@ -76,7 +76,7 @@ def test_a_placeholder_never_leaks_and_a_string_that_mimics_one_is_kept() -> Non
 @pytest.mark.parametrize("written", ["1e999999999", "62e343587891", "0." + "1" * 5000])
 def test_an_absurd_figure_in_an_answer_is_refused_and_does_not_raise(written: str) -> None:
     sources = ask_check.Sources(ask_records.Records(), ask_claims.facts_of({"ref": "doc:A", "quantity": 310, "unit": "t"}))
-    (problems, _), peak, seconds = measured(lambda: ask_check.check(f"The total is {written} t.", ["doc:A"], sources))
+    (problems, _), peak, seconds = measured(lambda: ask_rules.check(f"The total is {written} t.", ["doc:A"], sources))
     assert [p.rule for p in problems] == ["figure_not_in_source"] and peak < 2 * MB and seconds < 1
 
 

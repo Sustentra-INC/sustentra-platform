@@ -1,4 +1,4 @@
-# ruff: noqa: E501
+# ruff: noqa: E501, E731, F841
 """A second set of questions for the harness of ``rv_cases``, written before the record-field rules of 2 January 2027 were.
 Each: (question, right statements, wrong 1, wrong 2)."""
 
@@ -199,7 +199,7 @@ def cases(w: Any, R: dict[str, str], gap: dict[tuple[str, str], str], total: dic
          [S("None of the documents is marked as uploaded by the client.", R["docs"])],
          [S("All of the documents were uploaded by the client.", R["L_all"])],
          [S(f"{P2} uploaded the documents.", R["L_all"], "eng:setup")]),
-        (f"Does every facility have gas?",
+        ("Does every facility have gas?",
          [S(f"{a} and {c} have natural gas bills.", R["L_gasA"], R["L_C"]), S(f"{b} has electricity and diesel bills.", R["L_elecB"], R["L_diesel"])],
          [S("Every facility has natural gas bills.", R["L_gas"])],
          [S(f"{b} has natural gas bills for the whole year.", R["L_gas"])]),
