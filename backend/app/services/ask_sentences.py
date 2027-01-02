@@ -819,7 +819,8 @@ def _extreme(high: bool) -> Callable[[str, str, Evidence, Records], Said]:
         # what could change it comes first, and is not said again below
         loose = [(r, v, "facility not known") for r, v in fit if at and not v.site and not v.wide and (v.site, next(iter(v.months))) not in top
                  and _may_change(v, "", unit, high, totals, best, records)]
-        doubt = [(r, v, why) for r, v, why in left if _may_change(v, why, unit, high, totals, best, records)]
+        beside = set() if of.of.get("status") in (None, "accepted", "in_totals") else {r for r, _ in of.others}  # not what was asked about
+        doubt = [(r, v, why) for r, v, why in left if r not in beside and _may_change(v, why, unit, high, totals, best, records)]
         part = [(records.documents[r].name, _EARLIER[read][0].lower() + _EARLIER[read][1:]) for r in dict.fromkeys(r for r, _ in used) if (read := records.documents[r].read) in _EARLIER]
         names: dict[str, str] = {}
         for r, lost, why in (*doubt, *loose):

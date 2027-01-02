@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import pytest
 
-from backend.app.services import ask_records, ask_sentences, ask_tools
+from backend.app.services import ask_records, ask_sentences, ask_tools, ask_words
 from backend.app.services.ask_records import DocState, Gap, Overlap, Records, Value
 from backend.app.services.ask_sustentra import Evidence, Figure, Ref
 from backend.tests.services.ask_states import SITES, TAGS, YEAR, doc, made, omissions, show, told, value
@@ -98,6 +98,11 @@ def test_no_document_that_belongs_or_may_belong_goes_unsaid(seed: int, monkeypat
                 for word, accepted in (("accepted", True), ("not accepted yet", False)):
                     total = sum(int(v.number or 0) for v in every if v.accepted is accepted)
                     assert (f"{total:,} kWh {word}" in text or f"gives {total:,} kWh." in text) is bool(total), (text, every)
+                if site and "No usable bill" in text or site and every:
+                    held_ = [v for d in records.documents.values() if not d.aside for v in d.values if ask_records.fits(v, d, site, fuel, months)]
+                    lack = (months or YEAR) - {m for v in held_ for m in v.months}
+                    line = f"No usable bill for {ask_words.stretch(lack, 'or')}."
+                    assert (line in text) if lack else "No usable bill" not in text, (text, lack)
             if how in ("highest", "lowest") and figure and not state and not text.startswith("No "):
                 _the_month_is_right(how, text, records, site, fuel, months)
             if figure and not state and not month:

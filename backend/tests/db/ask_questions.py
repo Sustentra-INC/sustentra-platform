@@ -92,7 +92,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
     lack = "January to April or September to December 2025"
     hi_b = "higher" if eb.quantity > ea.quantity else "lower"
     theirs = [s1, rc, "as stated by the company", "recalculated by Sustentra", "higher" if w.stated["scope1"] > float(R["t:scope1"]) else "lower"]
-    both_wait = [gw.file, pw.file, "2 of the 20 documents have values still to be accepted"]
+    both_wait = [gw.file, pw.file, "are waiting for review"]
 
     def more(x: Bill, y: Bill) -> list[str]:
         return [q(x), q(y), f"is {'higher' if x.quantity > y.quantity else 'lower'} by"]
@@ -107,7 +107,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("By how much do the two Scope 1 numbers differ?", [(R["diff"],)], theirs),
         ("Any idea what is causing the gap between reported and recalculated Scope 1?", [(R["diff"], "record", "reason"), wait], ["give no reason", short_a]),
         (f"Do we have gas bills for every month at {a}?", [L("gap_ag")], [gap_a]),
-        (f"Is {b}'s electricity complete for the year?", [L("gap_be")], [lack, "May to August 2025"]),
+        (f"Is {b}'s electricity complete for the year?", [L("gap_be")], [lack, "covers January to April or September to December 2025"]),
         (f"Which months lack an electricity bill at {a}?", [L("gap_ae")], [lack]),
         (f"How much gas did {c} burn in June?", [d(two)], [q(two), "June and July 2025 together"]),
         (f"{c}'s gas use for July?", [d(two)], [q(two), "June and July 2025 together"]),
@@ -116,11 +116,11 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("What did we ask about the meter?", [rep], [f"explain the meter change at {b}", "replied once"]),
         ("Is the refrigerant log request done with?", [closed], ["Closed"]),
         ("How many requests are open right now?", [L("open")], ["3 of the 4 requests are open", "Meter change", "Fleet list"]),
-        ("Which requests is the client still to answer?", [L("norep")], ["1 of the 4 requests was sent and has no reply", "Apart from these, 1 not sent yet"]),
+        ("Which requests is the client still to answer?", [L("norep")], ["1 of the 4 requests was sent and has no reply", "Apart from these: 1 not sent yet"]),
         ("Why aren't the forklifts in the numbers?", [fk], ["their fuel is bought by the landlord", "It is accepted"]),
         ("What's the story with Vetch Hill?", [vh], ["it was sold in January 2025", "waiting for Accept"]),
         ("Are both exclusions agreed?", [L("exc")], ["(accepted)", "(waiting for Accept)"]),
-        ("Are we good to issue the statement?", [wait], ["2 of the 20 documents have values still to be accepted", short_a]),
+        ("Are we good to issue the statement?", [wait], ["are waiting for review", short_a]),
         ("Is the evidence for Scope 1 strong enough?", [wait], [gw.file, short_a]),
         ("What's our Scope 1 total at the moment?", [scope1, wait], [rc, "recalculated by Sustentra", gw.file]),
         ("And Scope 2?", [scope2], ["not recalculated yet", "eGRID subregion"]),
@@ -174,7 +174,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Did the client overstate Scope 1 compared with us?", [compare(st[0], "calc:scope1"), L("gas_not")], [*theirs, gw.file]),
         (f"Which months of {a} gas have no invoice?", [L("gap_ag")], [gap_a]),
         ("How many months of gas are we short at the first site?", [L("gap_ag")], [gap_a]),
-        (f"Is the gas record at {c} continuous?", [L("gap_cg")], ["10 of the 12 months", "Months with a bill: June and July 2025"]),
+        (f"Is the gas record at {c} continuous?", [L("gap_cg")], ["10 of the 12 months", "covers January to May or August to December 2025"]),
         (f"Could I use {two.file} as the June number?", [d(two)], ["June and July 2025 together"]),
         (f"Who signed off {ma.file}?", [d(ma, "accepted_by")], ["does not name who accepted"]),
         (f"Did {P[0].split()[0]} review the diesel bill?", [d(die, "accepted_by")], [die.file, "does not name who accepted"]),
@@ -209,7 +209,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Who put these files in?", [L("client", "count")], ["None of the 20 documents is marked as uploaded by the client"]),
         ("Does every facility have gas?", [L("fac", "energy")], [f"{a}: electricity (4 documents), natural gas (8 documents)", f"{b}: diesel"]),
         (f"July and August power at {a}, please.", [([d(ea)[0], d(e8)[0]], "record")], [q(ea), q(e8)]),
-        ("Can we give an opinion yet?", [wait], ["2 of the 20 documents have values still to be accepted"]),
+        ("Can we give an opinion yet?", [wait], ["are waiting for review"]),
     ]
     later = [
         ("Give me a quick status of the gas evidence at the first site.", [L("gas_a"), L("gap_ag")], ["There are 8 natural gas documents", "(not accepted yet)", gap_a]),
@@ -255,8 +255,8 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Which of the client's two scopes is the larger?", [(R["stated"],)], [s1, s2, "is higher by" if w.stated["scope1"] > w.stated["scope2"] else "is lower by"]),
         (f"How many bills am I still short of for {a}'s gas?", [L("gap_ag")], [gap_a]),
         (f"Does {a}'s gas run right through to year end?", [L("gap_ag")], [gap_a]),
-        (f"Coverage for {c}'s gas, in plain terms?", [L("gap_cg")], ["Months with a bill: June and July 2025"]),
-        (f"Diesel at {b}, did we get more than the one month?", [L("gap_bd")], ["Months with a bill: February 2025"]),
+        (f"Coverage for {c}'s gas, in plain terms?", [L("gap_cg")], ["covers January to May or August to December 2025"]),
+        (f"Diesel at {b}, did we get more than the one month?", [L("gap_bd")], ["covers January or March to December 2025"]),
         (f"Is there an electricity bill for {a} in September?", [L("gap_ae")], [lack]),
         (f"Is the electricity gap list the same for {a} and {b}?", [L("gaps_e")], [f"{lack} at {a}", f"{lack} at {b}"]),
         (f"Put a June figure on {c}'s gas for me.", [d(two)], [q(two), "June and July 2025 together"]),

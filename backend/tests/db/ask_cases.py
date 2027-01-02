@@ -158,7 +158,7 @@ def untrue(seen: Seen, text: str) -> list[str]:
         if months:
             real = [x for x in real if x.year == 2025 and set(x.months) & _named(months)]
         if state:
-            real = [x for x in real if x.accepted is not ("still to be accepted" in state)]
+            real = [x for x in real if x.accepted is not ("waiting for review" in state)]
         return real
 
     # every name of a file, a facility or a person stands in quotation marks
@@ -184,30 +184,37 @@ def untrue(seen: Seen, text: str) -> list[str]:
     # what a figure leaves out, each with its quantity, its months and the reason
     for m in re.finditer(r"“([^”]+\.pdf)” \(([\d,.]+ \S+), ([A-Z][a-z]+(?: and [A-Z][a-z]+)? \d{4})(?: together)?; ([^)]+)\)", text):
         x = by_file[m[1]]
-        why = {"not accepted yet": not x.accepted, "accepted": x.accepted, "in the totals": x.accepted, "of more than one month": x.last > x.first, "covering other months too": x.last > x.first,
+        why = {"not accepted yet": not x.accepted, "accepted": x.accepted, "in the totals": x.accepted, "covers more than one month": x.last > x.first, "also covers other months": x.last > x.first,
                "not in the totals": not x.accepted}.get(m[4], m[4].startswith(("not flagged", "not set aside", "with no rejected", "read in full", "not marked", "with no dates outside")))
         is_so(q(x) == m[2] and (x.first, x.last, x.year) == _period(m[3]) and why, m[0])
+    for m in re.finditer(r"“([^”]+\.pdf)” \(([A-Z][a-z]+(?: and [A-Z][a-z]+)? \d{4})(?: together)?, covers more than one month\)", text):  # what could change a month
+        x = by_file[m[1]]
+        is_so((x.first, x.last, x.year) == _period(m[2]) and x.last > x.first, m[0])
+    for m in re.finditer(r"^(Converted|Not accepted yet|Added with dates outside the reporting period|Could change this answer): (.+)\.$", text, re.MULTILINE):
+        if m[1] != "Converted":
+            fine = {"Not accepted yet": lambda x: not x.accepted, "Could change this answer": lambda x: x.last > x.first}.get(m[1], lambda x: x.year == 2024)
+            is_so(all(fine(by_file[f]) for f in re.findall(r"“([^”]+)”", m[2])), m[0])
     # counts
     for m in re.finditer(r"There (?:is|are) (no|\d+) (?:([a-z ]+?) )?documents?(?: for “([^”]+)”)?(?:, ([A-Z][^.:\n]*?\d{4}))?(?:[.:]|, so )", text):
         count = len(those(m[2] or "", m[3], m[4], None)) + (0 if m[2] or m[3] or m[4] else 1)  # the company's own statement
         is_so((0 if m[1] == "no" else int(m[1])) == count, m[0])
-    predicates = {"still to be accepted": lambda x: not x.accepted, "accepted": lambda x: x.accepted, "not count toward the totals": lambda x: not x.accepted,
+    predicates = {"waiting for review": lambda x: not x.accepted, "accepted": lambda x: x.accepted, "not count toward the totals": lambda x: not x.accepted,
                   "toward the totals": lambda x: x.accepted, "read in full": lambda x: True, "dates outside the reporting period": lambda x: x.year == 2024}
-    for m in re.finditer(r"(None|All|\d+) (?:of the )?(\d+ )?(?:(natural gas|electricity|diesel|steam) )?documents?(?: for “([^”]+)”)?(?:, ([A-Z][^.:\n,]*?\d{4}),)? ((?:is|are|has|have|counts?|does|do) [^.:\n]+)", text):
-        if "add up" in m[6] or " gives" in m[0] or (m[1] == "None" and not m[2]):  # a sum, or what cannot be compared: read below
+    for m in re.finditer(r"(None|All|Both|\d+) (?:of the )?(\d+ )?(?:(natural gas|electricity|diesel|steam) )?documents?(?: for “([^”]+)”)?(?:, ([A-Z][^.:\n,]*?\d{4}),)? ((?:is|are|has|have|counts?|does|do) [^.:\n]+)", text):
+        if "can be added up" in m[6] or text[:m.start()].endswith("\n- ") or (m[1] == "None" and not m[2]):  # a sum, or what cannot be compared: read below
             continue
         real = those(m[3] or "", m[4], m[5], None)
         whole = 0 if m[3] or m[4] or m[5] else 1
-        every = int(m[2] or m[1])
+        every = 2 if m[1] == "Both" else int(m[2] or m[1])
         is_so(every == len(real) + whole, m[0])
         holds = next((p for key, p in predicates.items() if key in m[6]), lambda x: False)
         own = whole if any(k in m[6] for k in ("are accepted", "is accepted", "not count toward", "read in full")) else 0
-        said = 0 if m[1] == "None" else every if m[1] == "All" else int(m[1])
+        said = 0 if m[1] == "None" else every if m[1] in ("All", "Both") else int(m[1])
         is_so(said == sum(1 for x in real if holds(x)) + own, m[0])
     for m in re.finditer(r"The one (natural gas|electricity|diesel) document(?: for “([^”]+)”)?(?:, ([A-Z][^.:\n,]*?\d{4}),)? ([^.:\n]+)", text):
         [x] = those(m[1], m[2], m[3], None) or [None]
-        is_so(x is not None and m[4] in (("is accepted", "has no values still to be accepted", "counts toward the totals") if x.accepted else
-                                         ("is not accepted in full", "has values still to be accepted", "does not count toward the totals")) or m[4].startswith("is not ") or "has no " in m[4], m[0])
+        is_so(x is not None and m[4] in (("is accepted", "is not waiting for review", "counts toward the totals") if x.accepted else
+                                         ("is not fully accepted", "is waiting for review", "does not count toward the totals")) or m[4].startswith("is not ") or "has no " in m[4], m[0])
     states = {"no reply from the client": ("sent",), "a reply from the client": ("replied", "closed"), "waiting on the client": ("sent",), "a response to review": ("replied",),
               "open": ("sent", "replied", "draft"), "closed": ("closed",), "a draft": ("draft",), "withdrawn": ()}
     for m in re.finditer(r"(None|All|\d+) of the (\d+) requests? (?:is|are|has|have|was|were) ([^.:\n]+)", text):
@@ -219,32 +226,46 @@ def untrue(seen: Seen, text: str) -> list[str]:
         is_so(real_ is not None and words[real_.state] == m[2].strip(), m[0])
     # months without a bill, and the heading that says how they were narrowed
     for block in re.finditer(r"(Months|The most months) without a bill \(([a-z ]+), (?:“([^”]+)”|all facilities)(?:, only where [^)]+ is missing)?\):\n\n((?:- .+\n?)+)", text):
-        rows = re.findall(r"- No ([a-z ]+) bill covers [^:]+? at “([^”]+)”: (\d+) of", block[4])
+        rows = [(a.lower(), b_, c_) for a, b_, c_ in re.findall(r"- (?:No )?([A-Za-z ]+?)(?: bill covers [^:]+?)? at “([^”]+)”: (\d+) of", block[4])]
         is_so(all(block[2] in ("all fuels", kind) and block[3] in ("", None, site) for kind, site, _ in rows), block[0])
         if block[1] != "Months":
             lengths = [12 - len({i for x in w.of(kind, site) if x.year == 2025 for i in x.months}) for kind in {x.kind for x in w.bills} for site in w.sites
                        if w.of(kind, site) and block[2] in ("all fuels", kind) and block[3] in ("", None, site)]
             is_so(all(int(x) == max(lengths) for _, _, x in rows) and len(rows) == lengths.count(max(lengths)), block[0])
-    for m in re.finditer(r"No ([a-z ]+) bill covers ([^:]+?) at “([^”]+)”: (\d+) of the 12 months of the reporting period\.(?: Months with a bill: ([^.\n]+)\.)?", text):
-        have = {i for x in w.of(m[1], m[3]) if x.year == 2025 for i in x.months}
-        lack = [i for i in range(1, 13) if i not in have]
-        is_so(int(m[4]) == len(lack) and _named(m[2]) == set(lack) and _named(m[5] or "") == have, m[0])
+    for m in re.finditer(r"No ([a-z ]+) bill covers ([^:]+?) at “([^”]+)”: (?:all (12)|(\d+) of the 12) months of the reporting period\.", text):
+        lack = set(range(1, 13)) - {i for x in w.of(m[1], m[3]) if x.year == 2025 for i in x.months}
+        is_so(int(m[4] or m[5]) == len(lack) and _named(m[2]) == lack, m[0])
+    for m in re.finditer(r"- ([A-Z][a-z ]+) at “([^”]+)”: (\d+) of the 12 months", text):
+        is_so(int(m[3]) == 12 - len({i for x in w.of(m[1].lower(), m[2]) if x.year == 2025 for i in x.months}), m[0])
     # sums, the highest and the lowest: of every bill that fits, each one that is left out named with its reason
-    for m in re.finditer(r"(?:(\d+) of the (\d+)|The) " + THOSE + r",? (?:add up to|gives) ([^\n]+?)\.(?= |$)", text, re.MULTILINE):
-        real = those(m[3], m[4], m[5], m[7])
-        used = [x for x in real if not m[5] or set(x.months) <= _named(m[5])]
-        is_so(m[2] is None and len(used) == len(real) or (m[1], m[2]) == (str(len(used)), str(len(real))), m[0])
+    for m in re.finditer(r"^(?:([^\n]+?), from (?:(both)|all (\d+)|(\d+) of (\d+)) |The (accepted )?)" + THOSE + r"(?:\.|,? gives ([^\n]+?)\.)(?= |$)", text, re.MULTILINE):
+        real = those(m[7], m[8], m[9], m[11])
+        used = [x for x in real if not m[9] or set(x.months) <= _named(m[9])]
+        counts = (2, 2) if m[2] else (int(m[3]), int(m[3])) if m[3] else (int(m[4]), int(m[5])) if m[4] else (1, 1)
+        is_so(counts == (len(used), len(real)), m[0])
         for state, accepted in (("accepted", True), ("not accepted yet", False)):
             total = sum(x.quantity for x in used if x.accepted is accepted)
-            said_ = next((_num(p[1]) for p in re.finditer(r"([\d,.]+) \S+ (accepted|not accepted yet)", m[8] + ".") if p[2] == state), 0.0)
+            given = (m[1] or m[12]) + (" accepted" if m[6] else "")
+            said_ = next((_num(p[1]) for p in re.finditer(r"([\d,.]+) \S+ (accepted|not accepted yet)", given) if p[2] == state), 0.0)
             is_so(abs(total - said_) < 0.006, f"{m[0]} ({state}: {total})")
-    for m in re.finditer(r"The (highest|lowest) of the (\d+) figures dated within one month, in the " + THOSE + r",? is ([\d,.]+)", text):
-        real = [x for x in those(m[3], m[4], m[5], m[7]) if x.first == x.last]
-        best = (max if m[1] == "highest" else min)(x.quantity for x in real)
-        is_so(int(m[2]) == len(real) and abs(_num(m[8]) - best) < 0.006, m[0])
-    for m in re.finditer(r"Only one figure of the " + THOSE + r",? can be compared: ([\d,.]+)", text):
-        real = [x for x in those(m[1], m[2], m[3], m[5]) if x.first == x.last]
-        is_so(len(real) == 1 and abs(_num(m[6]) - real[0].quantity) < 0.006, m[0])
+    # the highest and the lowest month: of one of the lists that were looked up
+    narrowed = [x.of for x in seen.evidence.lists.values() if x.what == "documents" and x.of.get("fuel")]
+    for m in re.finditer(r"^(?:(Highest|Lowest) months?|(Only one month) can be compared): (.+)\.$", text, re.MULTILINE):
+        shown_ = {(x[3] or by_file[x[5]].site, _period(x[1])[::2], _num(x[4])) for x in re.finditer(
+            r"(([A-Z][a-z]+) \d{4})(?: at “([^”]+)”)?, ([\d,.]+) \S+ \(“([^”]+)”", m[3])}
+        fits = []
+        for of in narrowed:
+            totals: dict[tuple[str, tuple[int, int]], float] = {}
+            for x in w.of(of["fuel"], of.get("facility") or ""):
+                state = of.get("status")
+                if x.first == x.last and (not of.get("months") or f"{x.year}-{x.first:02d}" in of["months"]) and (
+                        state not in ("accepted", "in_totals") or x.accepted) and (state not in ("not_accepted", "not_in_totals") or not x.accepted):
+                    key = (x.site, (x.first, x.year))
+                    totals[key] = totals.get(key, 0) + x.quantity
+            if totals and (len(totals) == 1) is bool(m[2]):
+                best = (min if m[1] == "Lowest" else max)(totals.values())
+                fits.append({(site, first, round(total, 2)) for (site, first), total in totals.items() if total == best})
+        is_so({(a, b, round(c, 2)) for a, b, c in shown_} in fits, m[0])
     # comparisons: the difference is the one of the two figures right before it
     for m in re.finditer(r"is (higher|lower) by ([\d,.]+)|The two are the same", text):
         both = [inside or first for first, inside in re.findall(r": ([\d,.]+) [^.(\n]+?(?: \(([\d,.]+) [^)\n]+\))?\.(?= )", text[:m.start()])[-2:]]  # converted: the one in brackets
@@ -257,9 +278,9 @@ def untrue(seen: Seen, text: str) -> list[str]:
     for m in re.finditer(r"Scope 1(?: total)?, recalculated by Sustentra: ([\d,.]+) t CO2e", text, re.IGNORECASE):
         is_so(m[1] == n(float(seen.R["t:scope1"])), m[0])
     # what nothing in this engagement can be: each bill is read, in place and dated
-    for never in ("Set aside:", "Rejected:", "Not counted", "not known", "can't be read", "““", "””", "is not accepted yet yet"):
+    for never in ("Set aside:", "ejected", "reviewer filed", "Filed by", "check they", "check them", "partly read", "not known", "can't be read", "““", "””", "is not accepted yet yet"):
         is_so(never not in text, never)
-    is_so(f"{len(waits)} of the {len(w.bills) + 1} documents have values still to be accepted" in text or "Still open:" not in text, "Still open")
+    is_so(f"{len(waits)} documents are waiting for review" in text or "Still open:" not in text, "Still open")
     return out
 
 
