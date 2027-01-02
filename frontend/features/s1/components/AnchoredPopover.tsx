@@ -58,6 +58,8 @@ export function AnchoredPopover({
   useEffect(() => {
     box.current?.querySelector<HTMLElement>(focusSelector)?.focus();
     const onDown = (e: PointerEvent) => {
+      // A menu a field inside the popover opened is drawn outside it: choosing there keeps the popover open.
+      if ((e.target as Element).closest?.('[role="listbox"]')) return;
       if (!box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close.current();
     };
     document.addEventListener("pointerdown", onDown);
@@ -76,7 +78,8 @@ export function AnchoredPopover({
       aria-label={label}
       style={{ top: place?.top ?? -9999, left: place?.left ?? -9999 }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        // A dropdown inside that takes Escape to close its own menu marks it: the popover stays.
+        if (e.key === "Escape" && !e.defaultPrevented) {
           e.stopPropagation();
           close.current();
         }

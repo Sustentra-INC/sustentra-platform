@@ -81,7 +81,7 @@ function printed(v: ReviewValue): string {
   const raw = v.rawText ?? v.value;
   // The printed number of a converted value is not in the unit it was converted to.
   const converted = Boolean(v.unit) && Number(raw.replace(/,/g, "")) !== Number(v.value);
-  const { value, unit } = v.asPrinted ?? { value: converted ? v.value : raw, unit: v.unit };
+  const { value, unit } = (v.asPrinted?.unitGuessed ? null : v.asPrinted) ?? { value: converted ? v.value : raw, unit: v.unit };
   return [value, unit].filter(Boolean).join(" ");
 }
 

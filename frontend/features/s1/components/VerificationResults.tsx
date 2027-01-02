@@ -1,78 +1,45 @@
 "use client";
 
-import { InfoTip } from "./InfoTip";
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { settle } from "../requests/maybePromise";
+import { InfoTip } from "./InfoTip";
 import type { Finding } from "../types/verification";
-import type { GasResultRow, ResultBoxKey, ResultBoxTotal, ResultLine } from "../types/verificationResults";
-import type { VerificationStore } from "../verification/verificationStore";
 import { useToast } from "./Toast";
 import { SignOffControl } from "./SignOff";
-import { VerificationWorkspace, type FindingTarget, type RowExtra } from "./VerificationWorkspace";
+import { VerificationPage, type VerificationPageProps } from "./VerificationPage";
+import type { FindingTarget } from "./VerificationWorkspace";
 
 /**
- * Verification results (screen 6): the live results' boxes, cards and calculation panels (VerificationWorkspace), with
- * Register finding on a card's line. Examination state and next action are the verifier's, kept in the verification store.
+ * Verification (screen 6): the page's title line and boxes (VerificationPage), with Register finding on a panel's line.
+ * Examination state and findings are the verifier's, kept in the verification store.
  */
 
 export function VerificationResults({
-  store,
   inputs,
-  lines,
-  boxTotals,
-  gasRows,
-  basis,
-  onOpenDocument,
-  registerFindings = false,
   onSaveFinding,
-  liveMateriality,
+  registerFindings = false,
   under,
-  lineDetail,
-  lineHead,
-  opens,
-  focus,
-  focusBox,
-  readOnly,
-  rowExtras,
-}: {
-  readOnly?: boolean;
-  /** A compact line under a row's name (an input or open flag that row needs), by row id. */
-  rowExtras?: Record<string, RowExtra>;
-  store: VerificationStore;
-  /** Shown above the results table, e.g. the recalculation inputs. */
+  basis,
+  ...page
+}: Omit<VerificationPageProps, "onRegisterFinding"> & {
+  /** Shown above the boxes, e.g. the recalculation inputs. */
   inputs?: ReactNode;
-  /** The client's inventory lines, by facility: Results shows reported vs recomputed in three panes. */
-  lines: ResultLine[];
-  /** Live results: each box's own totals (see VerificationWorkspace). */
-  boxTotals?: Partial<Record<ResultBoxKey, ResultBoxTotal>>;
-  /** Live results: the per-gas data points. */
-  gasRows?: GasResultRow[];
-  /** Live results: what the numbers rest on (documents, GWP basis, materiality), behind the ⓘ. */
-  basis?: string;
-  /** Live results: open a reviewed record's document from the Source pane. */
-  onOpenDocument?: (documentId: string) => void;
   /**
-   * Each calculation card offers Register finding for its line. Findings show on Findings and conclusions and in the
+   * Each calculation panel offers Register finding for its line. Findings show on Findings and conclusions and in the
    * Activity log.
    */
   registerFindings?: boolean;
   /** Saves a just-registered finding: "Finding registered." once it resolves; a rejection was already shown. */
   onSaveFinding?: (finding: Finding) => Promise<void>;
-  /** Live results: the materiality tolerance as a fraction (0.05), for the % material colours. */
-  liveMateriality?: number;
-  /** Live results: what stands under the boxes (the lines not in scope). */
+  /** What stands under the boxes (the lines not in scope). */
   under?: ReactNode;
-  /** Live results: a panel's header, the rows that open with no figures yet, and the row a link opens (see VerificationWorkspace). */
-  lineHead?: ComponentProps<typeof VerificationWorkspace>["detailHead"];
-  opens?: ReadonlySet<string>;
-  focus?: { row: string; key: string };
-  focusBox?: ResultBoxKey;
-  /** Live results: what a row's drawer shows in place of its facility table, or null to keep the table. */
-  lineDetail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
+  /** What the numbers rest on (documents, GWP basis, materiality), behind the ⓘ. */
+  basis?: string;
 }) {
   const [findingFor, setFindingFor] = useState<FindingTarget | null>(null);
   const { show: flash, toast } = useToast();
+  const { store } = page;
 
   return (
     <section className="s1-content s1-vr">
@@ -84,26 +51,14 @@ export function VerificationResults({
             {basis ? ` ${basis}` : null}
           </InfoTip>
         </div>
-        <SignOffControl target={{ type: "page", key: "verification" }} name="Verification" />
+        <div className="s1-vp-pagehead">
+          <span>Materiality threshold ±{page.tolerancePct}%</span>
+          <SignOffControl target={{ type: "page", key: "verification" }} name="Verification" />
+        </div>
       </header>
 
       {inputs}
-      <VerificationWorkspace
-        lines={lines}
-        store={store}
-        boxTotals={boxTotals}
-        gasRows={gasRows}
-        onOpenDocument={onOpenDocument}
-        onRegisterFinding={registerFindings ? setFindingFor : undefined}
-        materiality={liveMateriality}
-        detail={lineDetail}
-        detailHead={lineHead}
-        opens={opens}
-        focus={focus}
-        focusBox={focusBox}
-        readOnly={readOnly}
-        rowExtras={rowExtras}
-      />
+      <VerificationPage key={page.engagementId} {...page} onRegisterFinding={registerFindings ? setFindingFor : undefined} />
       {under}
 
       {findingFor ? (

@@ -28,7 +28,7 @@ const HAS_A_NOTE: ReadonlySet<string> = new Set(["estimated_read", "ai_disagrees
 
 const DATES = ["service_period_start", "service_period_end", "transaction_date"];
 const plain = (text: string) => text.toLowerCase().replace(/[\s,_]+/g, " ").trim();
-const shown = (v: ReviewValue) => v.asPrinted ?? { value: v.value, unit: v.unit };
+const shown = (v: ReviewValue) => (v.asPrinted && !v.asPrinted.unitGuessed ? v.asPrinted : { value: v.value, unit: v.unit });
 const textOf = (v: ReviewValue) => {
   if (DATES.includes(v.methodologyFieldId ?? "")) return showDate(v.value) || v.value;
   const { value, unit } = shown(v);

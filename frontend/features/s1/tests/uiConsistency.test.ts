@@ -128,6 +128,9 @@ describe("every control is a shared part", () => {
     "s1-searchpanel__esc": "the Esc key hint that also closes search",
     "s1-bell__item": "a notification row in the bell's list",
     // A header that folds its own section.
+    "s1-vp-foldbtn": "a Verification box, category or Level 2 name that folds what is under it",
+    "s1-vp-headbtn": "a Verification column header that opens the column's window",
+    "s1-vp-radio": "one of the two choices (Net, Absolute) in the Difference column's window",
     "s1-mr-group__head": "a Methodology group header that folds the group",
     "s1-mb-expand": "the chevron that opens a Methodology row",
     "s1-mb-boxtoggle": "a Methodology box title that folds the box",

@@ -1,5 +1,6 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
+import { openScope1 } from "./scope1";
 import { createElement } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -197,9 +198,9 @@ describe("the staging screens over the demo backend", () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(createElement(BackendVerificationResults, { engagement: engagementConfig, store: store.current, onSaveInputs: async () => {}, onError: () => false }));
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    fireEvent.click(within(boxes).getByRole("button", { name: /^Diesel/ }));
+    openScope1(boxes, "Mobile combustion");
     expect(screen.getByRole("region", { name: "Scope 1 › Mobile combustion by line" })).toBeTruthy();
-    fireEvent.click(within(boxes).getByRole("button", { name: /^Natural gas/i }));
+    openScope1(boxes, "Stationary combustion");
     expect(screen.getByRole("region", { name: "Scope 1 › Stationary combustion by line" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Recalculation inputs" })).toBeNull();
