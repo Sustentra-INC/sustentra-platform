@@ -159,7 +159,7 @@ _SPELLED = {"two": "2", "three": "3", "four": "4", "seven": "7"}
 
 def _figures_of(text: str) -> set[str]:
     return {_SPELLED.get(n.lower(), n) for n in re.findall(
-        r"(?<![A-Za-z\d])\d+|\b(?:two|three|four|five|six|seven|eight|nine|ten)\b",
+        r"(?<![A-Za-z\d])\d+(?:,\d{3})*|\b(?:two|three|four|five|six|seven|eight|nine|ten)\b",
         re.sub(r"Scope \d", "", text))}
 
 
@@ -180,7 +180,7 @@ def test_the_call_is_told_exactly_the_figures_the_check_lets_through(monkeypatch
             assert ask_general.answer_refusal(figure.example), figure.example
     assert _figures_of(told) == allowed
     elsewhere = ask.GENERAL_INSTRUCTIONS.replace(told, "")  # the rest of the instructions offers no figure
-    assert _figures_of(elsewhere) <= {"900", "1", "3", "2"}, _figures_of(elsewhere)  # its own length, and scopes by name
+    assert _figures_of(elsewhere) <= {"900", "1", "3", "2", "14064"}, _figures_of(elsewhere)  # its own length, and scopes and a standard by name
 
 
 # --- why an answer was refused ------------------------------------------------------------------------------------

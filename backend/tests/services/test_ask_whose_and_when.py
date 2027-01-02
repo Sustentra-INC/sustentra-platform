@@ -355,3 +355,100 @@ def test_the_writer_and_the_second_reader_have_the_same_list() -> None:
     for said in ask_general.DEFINITIONS:
         assert said in ask.GENERAL_INSTRUCTIONS and ask_general.answer_refusal(said) is None, said
     assert go(Script(step(general=True)), question="What is Scope 2?", isolated=None).status == "unverified"
+
+
+# --- the limits of a listed figure, and what a category holds -----------------------------------------------------
+
+@pytest.mark.parametrize(("answer", "fine"), [
+    ("AR5 gives non-fossil methane a 100-year GWP of 28.", True), ("In AR5 the GWP of nitrous oxide is 265 over 100 years.", True),
+    ("Burned in a boiler, fuel gives off non-fossil methane, and its AR5 value is 28.", True),
+    ("Methane escaping from a gas pipeline has an AR5 GWP of 28.", False), ("In AR5 fugitive methane has a GWP of 28.", False),
+    ("In AR5 the GWP of methane from coal mines is 28.", False), ("AR5 puts all methane at a GWP of 28.", False),
+    ("In AR5 methane has a GWP of 28 regardless of where it comes from.", False), ("The AR5 GWP of 28 for methane includes carbon feedbacks.", False),
+    ("The newest GWP of methane is AR5's 28.", False), ("A company must use AR5's GWP of 28 for methane.", False), ("In AR5 methane lasts 28 years.", False),
+    ("In AR5 nitrous oxide has a short-term GWP of 265.", False), ("In AR5 nitrous oxide has a warming value of 265 that includes climate feedbacks.", False),
+    ("In AR5 nitrous oxide persists for 265 years.", False),
+    # Scope 3: what stands beside a category's number
+    ("Transmission and distribution losses are in category 3 of Scope 3.", True), ("T&D losses fall under category 3.", True),
+    ("Transmission and distribution losses are in category 4 of Scope 3.", False), ("T&D losses fall under category 9.", False),
+    ("Commuting is category 7 of Scope 3.", True), ("Commuting is category 6 of Scope 3.", False),
+    ("Waste a company sends to landfill is reported in category 5.", True), ("Waste a company sends to landfill is reported in category 12.", False),
+    ("There are two approaches to consolidation: equity share and control.", True), ("There are three approaches to consolidation: equity share and control.", False),
+    ("There are two approaches to consolidation: operational and financial control.", False),
+    ("A therm is 100,000 Btu.", True), ("A therm is 10,000 Btu.", False), ("A therm is 100,000 kWh.", False), ("A kilowatt-hour is 100,000 Btu.", False),
+])
+def test_a_listed_figure_is_held_to_its_limits(answer: str, fine: bool) -> None:
+    assert (ask_general.answer_refusal(answer) is None) is fine
+
+
+def test_the_second_reading_gets_the_limits_of_both_warming_values() -> None:
+    told = next(x for x in ask_general.KNOWN["figures and the only senses they are right in"] if x.startswith("28 for methane"))
+    for limit in ("over 100 years", "without climate-carbon feedback", "non-fossil methane only", "a different number, which must not be stated",
+                  "natural gas systems", "Nitrous oxide has the one value"):
+        assert limit in told
+    assert told in ask.GENERAL_INSTRUCTIONS
+    everything = json.dumps(ask_general.KNOWN)
+    for topic in ("T&D losses", "commuting for short", "landfill", "operating lease", "eGRID", "ISO 14064-3", "a therm of 100,000"):
+        assert topic in everything
+    assert "SB 253" not in everything
+
+
+@pytest.mark.parametrize("question", ["What is a therm?", "What is eGRID?", "How are leased vehicles treated?", "Where does employee commuting go?",
+                                      "Where do transmission and distribution losses go?", "Where does waste sent to a landfill go?"])
+def test_these_questions_reach_the_general_call(question: str) -> None:
+    assert ask_general.question_refusal(question, [KENT]) is None
+    assert ask_general.question_refusal(question.replace("?", f" at {KENT}?"), [KENT])
+
+
+# --- a difference, whatever words it is in -----------------------------------------------------------------------
+
+def test_the_bills_held_in_a_named_month_are_not_every_bill_held() -> None:
+    docs = {k: v for k, v in WORLD.documents.items() if k != "doc:k4"}
+    records = replace(WORLD, documents=docs, names=None)
+
+    def said(words: str) -> list[str]:
+        return reading(f"{words} [calc:worked:3].", stated(words, ("calc:worked:3", "80", "MMBtu")), records=records)[0]
+
+    assert said(f"On the bills held, {KENT} used 80 MMBtu more natural gas than {TAC}") == []
+    assert said(f"On the bills held for January 2025, {KENT} used 80 MMBtu more natural gas than {TAC}") == ["comparison_other_months"]
+    assert said(f"In February 2025, on the bills held, {KENT} used 80 MMBtu more natural gas than {TAC}") == ["comparison_other_months"]
+
+
+def test_a_gap_said_without_a_direction_is_of_the_same_months_too() -> None:
+    same, apart = difference((KENT, "300", 1), (TAC, "250", 1)), difference((KENT, "300", 1), (TAC, "250", 2))
+    gap = "the natural gas gap between"
+    assert more(f"In January 2025 {gap} {KENT} and {TAC} is 50 MMBtu", same)[0] == []
+    assert more(f"{gap.capitalize()} {KENT} and {TAC} is 50 MMBtu", same)[0] == ["comparison_months_not_said"]
+    assert more(f"{gap.capitalize()} {KENT} in January 2025 and {TAC} in February 2025 is 50 MMBtu", apart)[0] == []
+    for wrong in (f"In January 2025 {gap} {KENT} and {TAC} is 50 MMBtu", f"{gap.capitalize()} {KENT} and {TAC} is 50 MMBtu",
+                  f"{gap.capitalize()} {KENT} and {TAC} over January and February 2025 is 50 MMBtu",
+                  f"{gap.capitalize()} {KENT} in February 2025 and {TAC} in January 2025 is 50 MMBtu"):
+        assert more(wrong, apart)[0] == ["comparison_other_months"], wrong
+    between = difference((KENT, "300", 1), (KENT, "250", 2))
+    assert more(f"At {KENT} the natural gas gap between January and February 2025 is 50 MMBtu", between)[0] == []
+    assert more(f"At {KENT} the natural gas gap in January 2025 is 50 MMBtu", between)[0] == ["comparison_other_months"]
+
+
+@pytest.mark.parametrize("words", ["like for like", "month for month", "apples to apples"])
+def test_figures_of_different_months_are_not_called_alike(words: str) -> None:
+    same, apart = difference((KENT, "300", 1), (TAC, "250", 1)), difference((KENT, "300", 1), (TAC, "250", 2))
+    alike = f"In January 2025, {words}, {KENT} used 50 MMBtu more natural gas than {TAC}"
+    assert more(alike, same)[0] == []
+    own = f"{KENT} used 50 MMBtu more natural gas in January 2025 than {TAC} in February 2025"
+    assert more(own, apart)[0] == []
+    assert more(f"{words.capitalize()}, {own}", apart)[0] == ["comparison_other_months"]
+    assert more(f"Over the same months, {own}", apart)[0]
+
+
+def test_a_number_before_a_unit_is_an_amount_and_never_a_year() -> None:
+    def kinds(text: str) -> list[tuple[str, Any]]:
+        return [(t.kind, t.value) for t in ask_facts.tokens(text, WORLD)[0] if t.kind in ("number", "period")]
+
+    assert kinds("2000 therms were used") == [("number", Decimal(2000))]
+    assert kinds("In March 2000 therms were used") == [("period", ("months", frozenset({"????-03"}))), ("number", Decimal(2000))]
+    assert kinds("In March 2025 therms were used less")[0] == ("period", ("months", frozenset({"????-03"})))
+    assert kinds("In March 2025 the gas was used") == [("period", ("months", frozenset({"2025-03"})))]
+    assert kinds("In 2025 the gas was used") == [("period", ("year", frozenset({"2025"})))]
+    held = difference((KENT, "2300", 1), (TAC, "300", 1))
+    assert more(f"In January 2025, {KENT} used 2000 MMBtu more natural gas than {TAC}", held, "2000")[0] == []
+    assert more(f"In January 2025, {KENT} used 2001 MMBtu more natural gas than {TAC}", held, "2001")[0]

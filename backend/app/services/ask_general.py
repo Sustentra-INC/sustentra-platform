@@ -65,7 +65,7 @@ _TOPIC = re.compile(
     r"verification|verifier|materiality|misstatement|boundary|boundaries|operational control|financial control|"
     r"equity share|inventory|baseline|base year|recs?|renewable|residual mix|electricity|steam|evidence|sampling|"
     r"uncertainty|finding|gap|request|main evidence|supportive evidence|document typing|classification|type review|"
-    r"fields extracted)\b", re.IGNORECASE)
+    r"fields extracted|commuting|landfill|leas(?:e|es|ed|ing)|transmission|egrid|therms?)\b", re.IGNORECASE)
 _THINGS = (r"(?:company|bills?|values?|requests?|documents?|records?|invoices?|files?|facility|facilities|sites?|"
            r"findings?|figures?|data)\b")
 # A question that refers to this engagement: our own words for it, a particular thing, what happened, or its state.
@@ -99,7 +99,7 @@ _NUMBER_OR_WORD = re.compile(
 # ``words`` holds, each number a group, in a sentence that also has ``needs`` and has none of ``bars``. ``example`` is such
 # a sentence; a test holds the three together. A figure anywhere else, or beside anything else, is refused. Add one only
 # with its source.
-# NOT OPENED by anyone here, so taken on trust: the IPCC assessment reports' own tables, and the definitions of ISO 14064-3.
+# NOT OPENED by anyone here, so taken on trust: the IPCC assessment reports' own tables, and the text of ISO 14064-3.
 
 
 @dataclass(frozen=True)
@@ -113,17 +113,20 @@ class Figure:
 
 _CATEGORIES = (  # GHG Protocol, Corporate Value Chain (Scope 3) Standard, 2011, table 5.3: number, name, and how it is written
     ("purchased goods and services", r"purchased\s+goods(?:\s+(?:and|&)\s+services)?"), ("capital goods", r"capital\s+goods"),
-    ("fuel- and energy-related activities", r"fuel[-\s]+and\s+energy[-\s]+related(?:\s+activities)?"),
+    # with what table 5.4 (pages 34 and 41) puts in it by name: the energy lost in transmission and distribution
+    ("fuel- and energy-related activities", r"(?:fuel[-\s]+and\s+energy[-\s]+related(?:\s+activities)?|(?:transmission\s+(?:and|&)\s+"
+     r"distribution(?:\s+\(T\s*&\s*D\))?|T\s*(?:&|and)\s*D)\s+loss(?:es)?)"),
     ("upstream transportation and distribution", r"upstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?"),
-    ("waste generated in operations", r"waste(?:\s+generated)?(?:\s+in\s+operations)?"),
-    ("business travel", r"business\s+travel"), ("employee commuting", r"employee\s+commuting"),
+    # page 44: disposal in a landfill is one of its treatments
+    ("waste generated in operations", r"(?:waste(?:\s+generated)?(?:\s+in\s+operations)?|waste\s+(?:(?!sold\b)\w+\s+){0,5}landfills?)"),
+    ("business travel", r"business\s+travel"), ("employee commuting", r"(?:(?:employees?['’]?|staff)\s+)?commuting"),  # page 46
     ("upstream leased assets", r"upstream\s+leased\s+assets"),
     ("downstream transportation and distribution", r"downstream\s+transport\w*(?:\s+(?:and|&)\s+distribution)?"),
     ("processing of sold products", r"processing\s+of\s+sold\s+products"), ("use of sold products", r"use\s+of\s+sold\s+products"),
     ("end-of-life treatment of sold products", r"end[-\s]of[-\s]life(?:\s+treatment)?(?:\s+of\s+sold\s+products)?"),
     ("downstream leased assets", r"downstream\s+leased\s+assets"), ("franchises", r"franchises"), ("investments", r"investments"))
-_IS = (r"\s*(?:,|:|\(|-|–|—)?\s*(?:(?:is|are|covers?|falls?\s+(?:in|under)|belongs?\s+(?:in|to)|counts?\s+(?:as|in|under)|in|under)"
-       r"\s+)?(?:(?:the\s+)?scope\s*3,?\s+)?")
+_IS = (r"\s*(?:,|:|\(|-|–|—)?\s*(?:(?:(?:is|are)\s+(?:(?:reported\s+|counted\s+|included\s+)?(?:in|under)|part\s+of)|is|are|covers?"
+       r"|falls?\s+(?:in|under)|belongs?\s+(?:in|to)|counts?\s+(?:as|in|under)|in|under)\s+)?(?:(?:the\s+)?scope\s*3,?\s+)?")
 _OTHER_SCOPE = r"\bscopes?\s*[12]\b"
 _OTHER_GAS = r"\b(?:SF6|NF3|HFCs?|PFCs?|hexafluoride|trifluoride|refrigerants?)\b"
 _NITROUS, _METHANE = r"\b(?:nitrous\s+oxide|N2O)\b", r"\b(?:methane|CH4)\b"
@@ -132,11 +135,27 @@ _NOT_SO = (r"\b(?:not|never|no|nor|neither|than|except|unlike|instead|wrong)\b|n
 _SCOPE_3 = f"{_NOT_SO}|{_OTHER_SCOPE}"
 _AR5 = r"\b(?:AR5|Fifth\s+Assessment\s+Report)\b"
 _OTHER_REPORT = r"\bAR[1-46]\b|\b(?:first|second|third|fourth|sixth)\s+assessment\b"
-# other values of the same report: over 20 years, for fossil methane, or with climate-carbon feedback
+# other values of the same report: over 20 years, for fossil methane, or with climate-carbon feedback; and what the value
+# is not: the newest, one that has to be used, or a span of years
 _NOT_THAT_VALUE = (rf"{_OTHER_REPORT}|{_OTHER_GAS}|\b(?:20|twenty)[-\s]years?\b|\bGWP[-\s]?20\b|(?<!non-)(?<!non )\bfossil\b"
-                   r"|\b(?:with|including)\b[^.]*\bfeedbacks?\b|\b(?:not|never|smaller|lower|less)\b|n['’]t\b")
+                   r"|\b(?:with|includ\w+)\b[^.]*\bfeedbacks?\b|\b(?:not|never|smaller|lower|less)\b|n['’]t\b"
+                   r"|\b(?:whatever|regardless|irrespective|whichever|any|all|every|each)\b|\bshort[-\s]term\b|\bdecades?\b"
+                   r"|\b(?:must|shall|ha(?:s|ve)\s+to|requires?|required|mandatory)\b|\b(?:latest|newest|current|most\s+recent)\b")
+# methane that gets the other value: of fossil origin, released and not burned (the GWP table, page 1)
+_FOSSIL_METHANE = (r"\b(?:leak\w*|fugitive|vent(?:ed|ing|s)?|escap\w+|pipelines?|natural\s+gas|(?:oil|petroleum|gas)\s+(?:and\s+gas\s+)?"
+                   r"(?:systems?|wells?|fields?|networks?|industry)|coal|min(?:es?|ing))\b")
+_A_GWP = r"(?=.*(?:\bGWP|\bpotentials?\b|\bwarm|\bvalues?\b|\btimes\b|\bCO2|\bcarbon\s+dioxide\b))"
 _TOLD_CATEGORIES = "a Scope 3 category's own number beside its name: " + ", ".join(
-    f"{n} {name}" for n, (name, _) in enumerate(_CATEGORIES, 1))
+    f"{n} {name}" for n, (name, _) in enumerate(_CATEGORIES, 1)) + (
+    ". The number may also stand beside transmission and distribution losses, commuting, or waste sent to a landfill, which "
+    "are part of the category the definitions put them in")
+_TOLD_GWPS = (
+    "28 for methane and 265 for nitrous oxide, each in a sentence of its own that names the Fifth Assessment Report or AR5. "
+    "Their limits: both are that report's values over 100 years, without climate-carbon feedback, and not values of any other "
+    "report or time span. 28 is for non-fossil methane only, which includes methane from burning fuel, so say non-fossil. "
+    "Fossil methane that is released without being burned, such as leaks from natural gas systems, oil wells or coal mines, has "
+    "a different number, which must not be stated, and 28 is never said of it or of methane whatever its source. Nitrous oxide "
+    "has the one value whatever its source. Neither is a value a company has to use")
 _TOLD_SPLIT = "Scope 3's 15 categories, 1 to 8 upstream and 9 to 15 downstream, so 8 upstream and 7 downstream"
 
 CHECKED = (
@@ -183,15 +202,24 @@ CHECKED = (
     Figure("carbon dioxide's global warming potential of 1", "Carbon dioxide has a global warming potential of 1.",
            r"\b(?:GWP(?:-?100)?|potential)\s+(?:of|is)\s+(1)(?![\d.,]*\d)", r"\bcarbon\s+dioxide\b|\bCO2\b",
            rf"{_NOT_SO}|{_OTHER_GAS}|{_NITROUS}|{_METHANE}|{_OTHER_REPORT}"),
-    # IPCC Fifth Assessment Report, 2013, working group I, table 8.A.1 (not opened): 100-year values, both without
-    # climate-carbon feedback, methane's for non-fossil methane. No Sixth Assessment Report value is here: a correction of
-    # October 2025 is reported to change nitrous oxide's, and nobody here has opened it.
-    Figure("28 for methane and 265 for nitrous oxide, each in a sentence of its own that names the Fifth Assessment Report or "
-           "AR5", "The Fifth Assessment Report (AR5) gives methane a 100-year global warming potential of 28.",
-           r"\b(28|twenty[-\s]eight)(?!\s*%)\b", rf"(?=.*{_METHANE})(?=.*{_AR5})", rf"{_NOT_THAT_VALUE}|{_NITROUS}"),
-    Figure("28 for methane and 265 for nitrous oxide, each in a sentence of its own that names the Fifth Assessment Report or "
-           "AR5", "In AR5 the 100-year global warming potential of nitrous oxide is 265.",
-           r"\b(265)(?!\s*%)\b", rf"(?=.*{_NITROUS})(?=.*{_AR5})", rf"{_NOT_THAT_VALUE}|{_METHANE}"),
+    # GHG Protocol, IPCC Global Warming Potential Values, version 2.0, August 2024, page 2 (opened): over 100 years AR5 has 28
+    # for non-fossil methane, a higher value for fossil methane, and 265 for nitrous oxide; page 1 says which methane is
+    # which. That both are without climate-carbon feedback is from the IPCC's own table 8.A.1, which nobody here opened. No
+    # Sixth Assessment Report value is here: a correction of October 2025 is reported to change nitrous oxide's.
+    Figure(_TOLD_GWPS, "The Fifth Assessment Report (AR5) gives non-fossil methane a 100-year global warming potential of 28.",
+           r"\b(28|twenty[-\s]eight)(?!\s*(?:%|years?\b))\b", rf"(?=.*{_METHANE})(?=.*{_AR5}){_A_GWP}",
+           rf"{_NOT_THAT_VALUE}|{_NITROUS}|{_FOSSIL_METHANE}"),
+    Figure(_TOLD_GWPS, "In AR5 the 100-year global warming potential of nitrous oxide is 265.",
+           r"\b(265)(?!\s*(?:%|years?\b))\b", rf"(?=.*{_NITROUS})(?=.*{_AR5}){_A_GWP}", rf"{_NOT_THAT_VALUE}|{_METHANE}"),
+    # Corporate Standard, chapter 3, page 17: "two distinct approaches", the equity share and the control approaches
+    Figure("the two approaches to consolidation, both named in the same sentence (equity share and control)",
+           "There are two consolidation approaches, equity share and control.",
+           r"\b(two|2)\s+(?:\w+\s+){0,2}approaches\b", r"(?=.*\bequity\s+share\b)(?=.*\bcontrol\b)",
+           rf"{_NOT_SO}|\bscopes?\s*[123]\b|-based\b"),
+    # U.S. Energy Information Administration, Glossary, "Therm" (opened): one hundred thousand (100,000) Btu
+    Figure("a therm of 100,000 British thermal units (Btu)", "A therm is 100,000 Btu.",
+           r"\btherm\s+(?:is|equals|means)\s+(?:a\s+unit\s+of\s+(?:heat\s+)?energy\s+(?:equal\s+to|of)\s+)?(100,000)\s+"
+           r"(?:Btu|British\s+thermal\s+units)\b", "", _NOT_SO),
     # Corporate Standard, chapter 10: a rule of thumb about the part of the organization being verified, not a requirement
     Figure("5% for materiality, said to be a rule of thumb about the part of the organization being verified, never a "
            "requirement", "As a rule of thumb, an error above 5% of the total for the part of the organization being verified is "
@@ -254,6 +282,29 @@ DEFINITIONS = tuple(said for said, _ in (
      "dioxide equivalent (CO2e) expresses different gases on that common basis.", "Corporate Standard, glossary"),
     ("The gases are carbon dioxide, methane, nitrous oxide, hydrofluorocarbons, perfluorocarbons, sulfur hexafluoride and "
      "nitrogen trifluoride.", "Scope 2 Guidance, glossary (greenhouse gases)"),
+    ("In Scope 3, fuel- and energy-related activities are what Scope 1 and Scope 2 leave out of the fuels and energy a company "
+     "buys: producing and transporting them, and, reported by the end user, the energy lost on the way to it in the "
+     "transmission and distribution system (T&D losses). A utility that owns that system has the losses in its own Scope 2.",
+     "Scope 3 Standard, table 5.4, page 34, and chapter 5, pages 41 and 42"),
+    ("Employee commuting, or commuting for short, is a Scope 3 category: employees travelling between their homes and their "
+     "worksites in vehicles the company does not own or control. Business travel is a category of its own: employees travelling "
+     "for business in vehicles owned or operated by others.", "Scope 3 Standard, chapter 5, page 46"),
+    ("Waste generated in operations is a Scope 3 category: others disposing of and treating the waste of the company's own "
+     "operations in their facilities, such as in a landfill or by incineration, recycling or composting. Waste treated in the "
+     "company's own facilities is in Scope 1 and Scope 2. Products it sold, once thrown away, are in the category for "
+     "end-of-life treatment of sold products.", "Scope 3 Standard, chapter 5, pages 44 and 49"),
+    ("Leased vehicles and other leased assets, for the company that leases and uses them: under operational control, fuel burned "
+     "in them is Scope 1 and purchased electricity used in them is Scope 2. Under equity share or financial control it is the "
+     "same for a finance or capital lease, and for an operating lease they are in Scope 3, as upstream leased assets. A company "
+     "that can show it has no operational control of an asset under an operating lease may report it in Scope 3, if it "
+     "discloses and justifies that.", "Scope 3 Standard, appendix A, pages 124 and 125; Corporate Standard, chapter 4, pages 31 and 32"),
+    ("eGRID is the U.S. Environmental Protection Agency's (EPA) Emissions & Generation Resource Integrated Database: data on the "
+     "environmental characteristics of almost all electric power generated in the United States. Its total output emission "
+     "rates are an example of grid-average factors for the location-based method.",
+     "EPA, epa.gov/egrid, opened 1 January 2027; Scope 2 Guidance, table 6.2"),
+    ("ISO 14064-3 is an assurance standard of the International Organization for Standardization: a specification with guidance "
+     "for validating and verifying greenhouse gas assertions. Assurance standards set requirements on how the assurer works.",
+     "Scope 3 Standard, chapter 10, pages 116 and 117 (the ISO text was not opened)"),
     ("Verification is an independent assessment of how reliable, complete and accurate an inventory is. A materiality "
      "threshold is often used to decide whether an error or omission is a material discrepancy; it is not a size below which "
      "sources may be left out.", "Corporate Standard, chapter 10 and glossary"),

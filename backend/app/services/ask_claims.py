@@ -67,6 +67,7 @@ _UNITS: tuple[tuple[str, str], ...] = (
     ("km", r"(?:km|kilomet(?:re|er)s?)(?![A-Za-z])"),
 )
 _UNIT = "|".join(f"(?P<u{i}>{pattern})" for i, (_, pattern) in enumerate(_UNITS))
+A_UNIT = r"[\s-]{0,2}(?:" + "|".join(pattern for _, pattern in _UNITS) + ")"
 _UNIT_AFTER = re.compile(r"[\s-]{0,2}(?:" + _UNIT + ")", re.IGNORECASE)
 
 

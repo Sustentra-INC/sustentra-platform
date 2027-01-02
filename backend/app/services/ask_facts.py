@@ -238,13 +238,14 @@ _LIST_ITEM = re.compile(r"^[ \t]*(?:\d{1,2}[.)]|[-*•])[ \t]+", re.MULTILINE)
 _NUMBER = re.compile(r"(?<![\w.])(?:\d[\d,]*(?:\.\d+)?|\.\d+)|(?<=[^\W\d])(?:\d[\d,]*\.\d+|\d{3,})")
 _MONTH = (r"(?:(?-i:January|February|March|April|May|June|July|August|September|October|November|December)|"
           r"(?-i:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\b\.?)")
-_YEAR = r"(?:,?\s*\b((?:19|20)\d\d)\b)"
+_A_UNIT = rf"(?i:{ask_claims.A_UNIT})"  # "2000 therms" is an amount, never a year
+_YEAR = rf"(?:,?\s*\b((?:19|20)\d\d)\b(?!{_A_UNIT}))"
 _DATE = re.compile(r"\b(\d{4}-\d\d(?:-\d\d)?|\d\d/\d\d/(?:\d{4}|\d\d)|\d\d/\d{4})\b")
 _MONTHS = re.compile(rf"\b({_MONTH})(?![A-Za-z]){_YEAR}?(?:\s*(?:-|–|\bto\b|\bthrough\b|\buntil\b)\s*({_MONTH})(?![A-Za-z]){_YEAR}?)?")
 _QUARTER = re.compile(r"\b(?:Q([1-4])|H([12]))\b|\b(first|second|third|fourth)\s+(quarter|half)\b", re.IGNORECASE)
 _WHOLE_YEAR = re.compile(r"\b(?:whole|full|entire)[\s-]+(?:reporting\s+)?period\b|\bhalf[\s-]year\b|\b(?:annual(?:ly)?|yearly|(?:full|whole|entire|this|the|reporting|calendar|fiscal)[\s-]+year"
                          r"|reporting\s+period|(?:12|twelve)[\s-]months?)\b", re.IGNORECASE)
-_BARE_YEAR = re.compile(r"\b(?:FY\s*)?((?:19|20)\d\d)\b(?![.,]\d)")
+_BARE_YEAR = re.compile(r"\b(?:FY\s*)?((?:19|20)\d\d)\b(?![.,]\d)" + rf"(?!{_A_UNIT})")
 
 
 # --- what the text holds --------------------------------------------------------------------------------------
@@ -1099,7 +1100,7 @@ class Checker:
                 out.direction = "higher" if (signed[0] > 0) == (whose == "recalculated") else "lower"
                 out.held.append({**{f"{side} total": str(f.value) for side, f in sorted(own.items())},
                                  "the higher of the two": "recalculated" if signed[0] > 0 else "reported (the client's own)"})
-        if kind == "figure" and word and len(sources) == 1 and sources[0][0].startswith("calc:worked"):
+        if kind == "figure" and len(sources) == 1 and sources[0][0].startswith("calc:worked"):
             self._which_side(out, sources[0][0], span_tokens, said, word, place)
         out.subjects = len(sources)
         out.refs = {ref for ref, _, _ in sources}
@@ -1467,10 +1468,11 @@ class Checker:
              "months": sorted(one.months), **{k: sorted(one.of(k)) for k in ("scope", "category", "fuel", "side", "basis") if one.of(k)}}
             for one in sides], "the higher one": "the first"}
 
-    def _which_side(self, out: Checked, ref: str, span_tokens: Sequence[Token], said: Sequence[Token], word: Token,
+    def _which_side(self, out: Checked, ref: str, span_tokens: Sequence[Token], said: Sequence[Token], word: Token | None,
                     place: Place) -> None:
         """Which of the two figures of a worked difference is the higher: the words must name each on its own side, and
-        two facilities are compared over the same months, which are named when they are not the whole period."""
+        two facilities are compared over the same months, which are named when they are not the whole period. "The gap
+        between A and B" says no direction, and the months are held to all the same."""
 
         facts = [f for f in self.held.get(ref, []) if ("difference", "yes") in f.tags and abs(f.value) in {abs(n) for n in out.numbers}]
         if not facts:
@@ -1479,7 +1481,9 @@ class Checker:
         if sides is None:
             raise Wrong("comparison_sides_unknown", "Which of the two is higher is not known: give the two figures instead.")
         first, second = sides
-        zone = _zones(place, word)
+        if first.months != second.months:
+            self._not_alike(place)
+        zone = _zones(place, word) if word else lambda at: True
 
         def told(kind: str, one: Side, subject: bool) -> bool | None:
             """Whether what the words name there is that figure's; None when they name nothing that tells the two apart."""
@@ -1502,7 +1506,10 @@ class Checker:
         elif first.months != second.months and self._gaps_told(place, sides):
             pass  # both totals stand in the sentence, and the answer says which months the one or the other lacks
         elif first.months != second.months:
-            if None in (told("month", first, True), told("month", first, False)):
+            if not word:
+                if not self._each_its_months(span_tokens, first, second):
+                    raise Wrong("comparison_other_months", "The two figures are of different months: give each with its own months.")
+            elif None in (told("month", first, True), told("month", first, False)):
                 raise Wrong("comparison_other_months", "The two figures are of different months: give each with its own months.")
             apart.append("month")
         else:
@@ -1511,6 +1518,8 @@ class Checker:
             given = {m for t in own if t.value[0] == "months" for m in self.records.months if _says(t.value[1], m)}
             if first.months != self.records.months and (given != first.months or whole):
                 raise Wrong("comparison_months_not_said", "Say which months the two figures are of: " + ", ".join(sorted(first.months)) + ".")
+        if not word:
+            return
         ways = []
         for higher in (True, False):
             subject, other = (first, second) if higher else (second, first)
@@ -1522,6 +1531,32 @@ class Checker:
         if ways[0] != word.value:
             raise Wrong("comparison_wrong", f"It is the other way round: {first.value} is the higher, {second.value} the lower.")
         out.direction = word.value
+
+    def _not_alike(self, place: Place) -> None:
+        """The answer calls two figures of different months like for like."""
+
+        for m in _LIKE_FOR_LIKE.finditer(place.text):
+            if not re.search(r"(?:\b(?:not|never|no|cannot|neither|without)|n['’]t)\b[^.;:\n]*$", place.text[:m.start()], re.IGNORECASE):
+                raise Wrong("comparison_other_months", "The two figures are of different months, so they are not compared like for like.")
+
+    def _each_its_months(self, span_tokens: Sequence[Token], first: Side, second: Side) -> bool:
+        """"The gap between A in March and B in April": the months after each facility are that figure's own. Of one
+        facility, the months of both are given."""
+
+        named = [t for t in span_tokens if t.kind == "site"]
+        dated = [t for t in span_tokens if t.kind == "period" and t.value[0] == "months"]
+
+        def given(tokens: Iterable[Token]) -> set[str]:
+            return {m for t in tokens for m in self.records.months if _says(t.value[1], m)}
+
+        if first.of("site") == second.of("site"):
+            return given(dated) == set(first.months | second.months)
+        if len(named) != 2:
+            return False
+        own = {named[0].value: given(t for t in dated if named[0].start < t.start < named[1].start),
+               named[1].value: given(t for t in dated if t.start > named[1].start)}
+        return all(t.start > named[0].start for t in dated) and all(
+            one.months == own.get(next(iter(one.of("site")), "")) for one in (first, second))
 
     def _gaps_told(self, place: Place, sides: Sequence[Side]) -> bool:
         """Whether the answer itself gives both figures beside the difference, and says for each facility every month of
@@ -1543,8 +1578,10 @@ class Checker:
     def _of_all_held(self, place: Place, sides: Sequence[tuple[Collection[str], frozenset[str], Collection[tuple[str, str]]]]) -> bool:
         """"On the bills held": each figure is of every month its facility has a bill of that kind for."""
 
-        if not _BILLS_HELD.search(place.text[slice(*place.sentence)]):
-            return False
+        start, end = place.sentence
+        if not _BILLS_HELD.search(place.text[start:end]) or any(
+                t.kind == "period" and t.value[0] == "months" and start <= t.start < end for t in place.found):
+            return False  # with a month named it is of that month, not of every bill held
         for sites, months, tags in sides:
             kinds = [t for t in tags if t[0] in _NAMING and t[0] != "scope"]
             have = {m for ref, _ in self.universe("values", sites, kinds, frozenset()) for doc in [self.records.documents[ref]]
@@ -1801,6 +1838,7 @@ class Checker:
         word = next((t for t in span_tokens if t.kind == "compare" and t.value in ("higher", "lower")), None)
         sites = [{o for o in one.owners if not o.startswith("doc:")} for one in (a, b)]
         if a.months and b.months and a.months != b.months and sites[0] != sites[1]:
+            self._not_alike(place)
             if self._of_all_held(place, [(owners, one.months, one.tags) for owners, one in zip(sites, (a, b), strict=True)]) or self._gaps_told(
                     place, [Side(shown, one.months, frozenset(("site", o) for o in owners)) for owners, one, (_, shown, *_) in zip(
                         sites, (a, b), each, strict=True)]):
@@ -2125,6 +2163,8 @@ _EVENT_DATE = re.compile(
     r"left\s+out|not\s+counted|set\s+aside|decided)\b(?:(?!\b(?:for|covering|cover\w*|sold|because|asks?(?!-\d)|asking|of)\b)[^.;:,(\n])*?"
     r"\b(?:in|on|during|since|by|before|after)\s+$", re.IGNORECASE)
 _BILLS_HELD = re.compile(r"\b(?:bills|invoices)\s+(?:(?:that\s+)?(?:are|were)\s+)?(?:held|on\s+file|we\s+(?:have|hold)|received)\b", re.IGNORECASE)
+_LIKE_FOR_LIKE = re.compile(r"\blike[\s-]+(?:for|with|to)[\s-]+like\b|\bmonth[\s-]+(?:for|by|to)[\s-]+month\b|\bsame\s+(?:\w+\s+)?(?:months?|period)\b"
+                            r"|\b(?:equal|level)\s+(?:terms|footing|basis)\b|\bapples\s+(?:to|with|and)\s+apples\b", re.IGNORECASE)
 _ARRIVED = re.compile(r"\b(?:received|arrived|came|uploaded|provided|supplied|delivered|sent)\b", re.IGNORECASE)
 _A_DAY = re.compile(r"\d{4}-\d\d-\d\d|\d\d/\d\d/(?:\d{4}|\d\d)")
 _PERIOD_IS = re.compile(r"\b(?:reporting\s+)?(?:period|engagement)\s+(?:is|runs?|covers?|goes|spans?|lasts?)\b", re.IGNORECASE)
