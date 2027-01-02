@@ -572,6 +572,9 @@ def excluded_sites(settings: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     taken = {facility_anchor_id(dict(f)) for f in listed}
     out = []
     for s in _not_listed((accepted_of(settings) or {}).get("excluded") or [], listed):
+        # at a listed facility's address it is not clearly out: its bills are placed as if it were not there
+        if s["address"] and any(same_address(s["address"], _address_of(f)) for f in listed):
+            continue
         facility_id = s.get("facilityId") or f"facility-{_slug(key_of(s['name']))}"
         if facility_id in taken:
             facility_id = f"excluded-site-{_hash(list_key(s['name'], s['address']))}"

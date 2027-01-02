@@ -15,6 +15,7 @@ No migration, no new route, field on screen or wording. **A figure can drop, but
 - A site left out, listed again and left out again keeps its first `facilityId`, as does one a list accepted before kept no id for, when the Accept's record of the change still has it.
 - A file name that shows doubt ("Draft", "old", a sentence) keeps every site in, as a note that does.
 - A reviewer's corrections on a line holding left-out bills act on the counted bills: a record can be corrected, and a total or share typed for the line is of the counted bills. Electricity is the exception: its line holds one run per facility, the left-out site's too, and takes no correction.
+- A site left out at a listed facility's address is not clearly out, so its bills are placed as if it were not in the list.
 - The calculation rules version is not raised: nothing changes without an Accept, which already marks sign-offs as changed.
 
 ## 2027-01-01: Older accepts, late fuels and signed figures

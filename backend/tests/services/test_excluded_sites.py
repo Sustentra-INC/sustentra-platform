@@ -792,3 +792,13 @@ def test_a_bill_naming_no_facility_reads_as_without_the_site_left_out(kind: str)
         lines = worked(docs, held, left)["calculation_lines"]
         # "not reported", never a share of 0% made out of the bill on the site left out
         assert [(ln["share_unmapped"], ln["consolidated_share_pct"]) for ln in lines] == [(True, None)], alone["asks"]
+
+
+@pytest.mark.parametrize("placed", [{"name": "Reno Depot"}, {"account_number": "AC-900100"},
+                                    {"meter_number": "M-778899"}])
+def test_a_site_left_out_at_a_listed_address_is_not_clearly_out(placed: dict[str, str]) -> None:
+    terminal = {"facilityId": "F2", "name": "Reno Terminal", "address": RENO["address"], "gridRegion": "NYUP"}
+    one = bill(500, **placed)
+    without = elec(one, excluded=[], facilities=[KENT, terminal])
+    with_left = elec(one, facilities=[KENT, terminal])
+    assert scope2(with_left) == scope2(without) and asks(with_left) == asks(without)
