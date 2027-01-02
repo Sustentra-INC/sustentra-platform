@@ -13,7 +13,7 @@ import { signaturesOf, signoffKey, type Signature, type SignoffState } from "../
 export interface Figures {
   reported: number | null;
   recomputed: number | null;
-  /** Σ |Recomputed − Reported| of the lines beneath; null where one of them lacks either. */
+  /** Σ |Recomputed − Reported| of the lines beneath that have both; null where none has. */
   absolute: number | null;
 }
 
@@ -30,17 +30,26 @@ export function sumAll(values: (number | null)[]): number | null {
   return total;
 }
 
+/** The sum of what there is; null when there is nothing. */
+function sumAny(values: (number | null)[]): number | null {
+  const held = values.filter((v): v is number => v !== null);
+  return held.length ? held.reduce((total, v) => total + v, 0) : null;
+}
+
+/** Two figures that are the same but for the order they were added in. */
+export const sameTonnes = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+
 /** One row's figures from what is reported and recomputed for it alone. */
 export function ownFigures(reported: number | null, recomputed: number | null): Figures {
   return { reported, recomputed, absolute: reported === null || recomputed === null ? null : Math.abs(recomputed - reported) };
 }
 
-/** A higher row's figures: each is the sum of the rows beneath it, only when every one of them has it. */
+/** A higher row's figures: Reported and Recomputed only when every row beneath has one. */
 export function addFigures(parts: Figures[]): Figures {
   return {
     reported: sumAll(parts.map((p) => p.reported)),
     recomputed: sumAll(parts.map((p) => p.recomputed)),
-    absolute: sumAll(parts.map((p) => p.absolute)),
+    absolute: sumAny(parts.map((p) => p.absolute)),
   };
 }
 
@@ -48,7 +57,9 @@ export type DifferenceMode = "net" | "absolute";
 
 export function differenceOf(row: Figures, mode: DifferenceMode): number | null {
   if (row.reported === null || row.recomputed === null) return null;
-  return mode === "net" ? row.recomputed - row.reported : row.absolute;
+  if (mode === "net") return row.recomputed - row.reported;
+  // Never 0 for two figures that differ (the lines that would show it lack a value).
+  return row.absolute === 0 && !sameTonnes(row.reported, row.recomputed) ? null : row.absolute;
 }
 
 /* ---------------------------------- the % columns ---------------------------------- */
@@ -201,7 +212,7 @@ export function lineTotal(line: CalculationLine): number | null {
   return line.results?.total_co2e_t ?? null;
 }
 
-const CATEGORY_NAMES: Record<string, string> = {
+export const CATEGORY_NAMES: Record<string, string> = {
   stationary: "Stationary combustion",
   mobile: "Mobile combustion",
   fugitive: "Fugitive emissions",
@@ -281,4 +292,19 @@ export function scope1Rows(
     return { category: d.category, name: d.name, locked: d.locked, level2s, ...summed(level2s.flatMap((l) => l.lines)) };
   });
   return { categories, ...summed(categories.flatMap((c) => c.level2s.flatMap((l) => l.lines))) };
+}
+
+/**
+ * The categories the server has a row for and the tree and the lines do not (records on no calculation line, or a
+ * category figure alone): each gets its row, in the usual order, with no lines under it.
+ */
+export function withCategories(rows: CategoryRow[], categories: string[]): CategoryRow[] {
+  const order = Object.keys(CATEGORY_NAMES);
+  const out = [...rows];
+  for (const category of categories) {
+    if (out.some((c) => c.category === category)) continue;
+    const at = out.findIndex((c) => order.indexOf(c.category) > order.indexOf(category));
+    out.splice(at < 0 ? out.length : at, 0, { category, name: CATEGORY_NAMES[category] ?? category, locked: false, level2s: [], figures: NO_FIGURES, count: { accepted: 0, total: 0 } });
+  }
+  return out;
 }

@@ -22,3 +22,8 @@ export function openScope1(boxes: HTMLElement, category: string, line?: string |
   fireEvent.click(button);
   return button;
 }
+
+/** Scope 2's location-based box starts folded: opens it. */
+export function openScope2(boxes: HTMLElement) {
+  open(within(boxes).getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!);
+}

@@ -241,27 +241,23 @@ describe("the Dashboard's figures are the pages' own", () => {
     }
     const page = render(<Page />);
     await waitFor(() => expect(page.container.querySelector('[data-box="scope1"] .s1-vw-total')).not.toBeNull(), SOON);
-    const total = (key: string) => [...(page.container.querySelector(`[data-box="${key}"] .s1-vw-total`)?.querySelectorAll("td") ?? [])].map((c) => c.textContent);
-    const boxes = ["scope1", "scope2_location", "scope2_market"].map(total);
-    // Biogenic starts folded, and keeps its own columns.
-    fireEvent.click(within(page.container.querySelector<HTMLElement>('[data-box="biogenic"]')!).getByRole("button", { name: "Biogenic CO₂" }));
-    const biogenic = total("biogenic");
+    const total = [...page.container.querySelectorAll('[data-box="scope1"] .s1-vw-total td')].map((c) => c.textContent);
+    // Scope 2 and Biogenic keep their boxes, with the figures in the head.
+    const boxes = ["scope2_location", "scope2_market", "biogenic"].map((key) => page.container.querySelector(`.s1-vw-tone--${key} .s1-vw-box__figures`)?.textContent ?? null);
     page.unmount();
 
     dashboard();
-    const titles = ["Scope 1", "Scope 2, location-based", "Scope 2, market-based"];
+    const value = async (title: string, label: string) => within(await card(title)).getByText(label).parentElement!.lastElementChild!.textContent!;
+    // Scope 1's Recomputed on the page waits until every line is accepted; the Dashboard keeps the server's figure.
+    // The page says the number alone; the Dashboard may add the unit.
+    expect(await value("Scope 1", "Reported")).toContain(total[0]!);
+    expect(total[1]).toBe("—");
+    const titles = ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"];
     for (const [i, title] of titles.entries()) {
-      const box = await card(title);
-      const value = (label: string) => within(box).getByText(label).parentElement!.lastElementChild!.textContent!;
-      // The page says the number alone; the Dashboard may add the unit.
-      expect(value("Reported"), `${title} Reported`).toContain(boxes[i]![0]!);
-      // Scope 1's Recomputed on the page waits until every line is accepted; the Dashboard keeps the server's figure.
-      if (title !== "Scope 1") expect(value("Recomputed"), `${title} Recomputed`).toContain(boxes[i]![1]!);
+      if (boxes[i] === null) continue;
+      for (const label of ["Reported", "Recomputed"]) expect(boxes[i], `${title} ${label}`).toContain(`${label}${await value(title, label)}`);
     }
-    expect(boxes[0]![1]).toBe("—");
-    const bio = await card("Biogenic CO₂");
-    const bioValue = (label: string) => within(bio).getByText(label).parentElement!.lastElementChild!.textContent!;
-    for (const label of ["Reported", "Recomputed"]) expect(biogenic.some((cell) => cell && bioValue(label).includes(cell)), `Biogenic ${label} ${bioValue(label)} in ${biogenic.join("|")}`).toBe(true);
+    expect(boxes[0]).not.toBeNull();
   });
 
   it("Verification: calculation lines, % Accepted and Review status are the page's", async () => {

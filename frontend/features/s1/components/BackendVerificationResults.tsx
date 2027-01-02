@@ -129,8 +129,8 @@ export function BackendVerificationResults({
   const askingOpen = useStillOpen(asking);
   const { show: flash, toast } = useToast();
   const [reference, setReference] = useState<RecalculationReference | null>(null);
-  // Supporting documents' tree: Scope 1's rows.
-  const [tree, setTree] = useState<EvidenceTree | null>(null);
+  // Supporting documents' tree: Scope 1's rows. The last one read, held through a re-read that fails.
+  const [tree, setTree] = useState<{ engagementId: string; rows: EvidenceTree } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -148,10 +148,15 @@ export function BackendVerificationResults({
   useEffect(() => {
     if (!engagementId) return;
     let live = true;
-    Promise.all([getRecalculation(engagementId), getRecalculationReference(), getEvidenceTree(engagementId)])
+    // The tree is read on its own: without it the page still shows, with what it has.
+    const treeRead = getEvidenceTree(engagementId).catch((error: unknown) => {
+      if (live) onErrorRef.current(error);
+      return null;
+    });
+    Promise.all([getRecalculation(engagementId), getRecalculationReference(), treeRead])
       .then(([next, ref, rows]) => {
         if (!live) return;
-        setTree(rows);
+        if (rows) setTree({ engagementId, rows });
         setResult(next);
         setReference(ref);
         setLoadError(null);
@@ -323,7 +328,8 @@ export function BackendVerificationResults({
       lines={live.lines}
       boxTotals={live.boxTotals}
       gasRows={live.gasRows}
-      tree={tree}
+      tree={tree?.engagementId === engagementId ? tree.rows : null}
+      rowsIncomplete={tree?.engagementId !== engagementId}
       calcLines={result.calculation_lines ?? []}
       tolerancePct={result.tolerance_pct}
       basis={resultsBasis(result)}

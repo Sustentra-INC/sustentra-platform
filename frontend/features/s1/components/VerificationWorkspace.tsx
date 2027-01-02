@@ -1,5 +1,7 @@
 "use client";
 
+import { SignOffControl } from "./SignOff";
+import { CountedAsZeroNote } from "./CountedAsZeroNote";
 import { ExcludesLockedNote } from "./ExcludesLockedNote";
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import {
@@ -22,11 +24,14 @@ import {
   X,
   Zap,
   type LucideIcon,
+  ArrowRight,
+  FlaskConical,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 import { isExamined as examinedOn, type Examination } from "../types/verification";
 import type {
+  GasResultRow,
   CalcCell,
   CalcStep,
   FacilityResult,
@@ -37,6 +42,8 @@ import type {
   TraceSource,
 } from "../types/verificationResults";
 import {
+  formatSignedGasTonnes,
+  formatGasTonnes,
   consolidatedShare,
   differs,
   examinationKey,
@@ -1209,6 +1216,238 @@ export function RecordExamination({
           Save
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Live results: the pill says in words what its colour says (design standard §4). */
+function livePillText(pct: number, difference: number, material: boolean): string {
+  if (!differs(difference)) return `${formatPercent(pct, true)} · agrees`;
+  return `${formatPercent(pct, true)} · ${material ? "above" : "below"} materiality`;
+}
+
+export function BoxPanel({
+  box,
+  open,
+  onToggle,
+  selectedId,
+  onSelect,
+  materiality,
+  rowExtras,
+  opens,
+}: {
+  opens?: ReadonlySet<string>;
+  rowExtras?: Record<string, RowExtra>;
+  box: ResultBox;
+  open: boolean;
+  onToggle: () => void;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  /** Live results: the tolerance as a fraction (0.05), for each row's % material colour. */
+  materiality?: number;
+}) {
+  const Icon = BOX_ICON[box.key];
+  const { totals, live } = box;
+  const reportedRows = box.rows.filter((r) => !r.notReported);
+  const differing = reportedRows.filter((r) => differs(r.difference)).length;
+  const bodyId = `s1-vw-box-${box.key}`;
+  // Live results: the box compares only when both totals are there and nothing holds it open.
+  const compared = !live || (live.reported !== null && live.recomputed !== null && !live.state);
+  const recomputedLines = reportedRows.reduce((n, r) => n + (r.line?.calculatedLines ?? (r.notTested ? 0 : 1)), 0);
+  const differingLines = reportedRows.some((r) => r.line?.countsSites) ? 0 : reportedRows.reduce((n, r) => n + (r.line?.differingLines ?? (differs(r.difference) ? 1 : 0)), 0);
+  // Live: red only where the backend finds the total beyond tolerance; a reported 0 has no %.
+  const boxMaterial = live ? Boolean(live.material) : undefined;
+  const pctShown = !live || totals.pctDifference !== null;
+  const pillTone = !differs(totals.difference)
+    ? " s1-vw-pill--agrees"
+    : boxMaterial === false
+      ? " s1-vw-pill--open"
+      : " s1-vw-pill--differs";
+  return (
+    <div className={`s1-vw-box s1-vw-tone--${box.key}${open ? " is-open" : ""}`} data-box={box.key}>
+      <div className="s1-vw-box__headrow">
+        <button
+          className={`s1-vw-box__head${live ? " s1-vw-box__head--live" : ""}`}
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+        >
+          <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
+          <span className="s1-vw-box__icon">
+            <Icon className="s1-vw-ico" aria-hidden />
+          </span>
+          <span className="s1-vw-box__name">
+            <span className="s1-vw-box__title">{box.title}</span>
+            <span className="s1-vw-box__sub">
+              {box.key === "biogenic"
+                ? "Outside scopes · not added to any total"
+                : live
+                  ? `${recomputedLines} recomputed ${recomputedLines === 1 ? "line" : "lines"}${differingLines ? ` · ${differingLines} differ` : ""}`
+                  : `${reportedRows.length} reported ${reportedRows.length === 1 ? "line" : "lines"} · ${
+                      differing ? `${differing} differ` : "all agree"
+                    }`}
+            </span>
+          </span>
+          <span className={`s1-vw-box__figures${live ? " s1-vw-box__figures--live" : ""}`}>
+            <span className="s1-vw-fig">
+              <span className="s1-vw-fig__label">Reported</span>
+              <span className="s1-vw-fig__value">
+                {live?.reported === null ? <span className="s1-muted">Not entered</span> : formatTonnes(totals.reported)}
+              </span>
+            </span>
+            <ArrowRight className="s1-vw-ico s1-vw-fig__arrow" aria-hidden />
+            <span className="s1-vw-fig">
+              <span className="s1-vw-fig__label">Recomputed</span>
+              <span className="s1-vw-fig__value">
+                {live?.recomputed === null ? <span className="s1-muted">Not available</span> : formatTonnes(totals.recomputed)}
+              </span>
+            </span>
+            {compared ? (
+              <>
+                <Delta value={totals.difference} material={boxMaterial} />
+                <span className={`s1-vw-pill${pillTone}`}>
+                  {!live
+                    ? `${formatPercent(totals.pctMaterial, true)} material`
+                    : pctShown
+                      ? livePillText(totals.pctMaterial, totals.difference, Boolean(boxMaterial))
+                      : differs(totals.difference)
+                        ? "Above materiality"
+                        : "Agrees"}
+                </span>
+              </>
+            ) : (
+              // In the difference and pill columns. No ⓘ inside the header button: the reason sits under the table.
+              <span className="s1-vw-box__state">
+                {live?.state ? <span className={`s1-state s1-state--${live.state.tone}`}>{live.state.label}</span> : null}
+              </span>
+            )}
+            {live?.locked ? null : (
+              <span className="s1-vw-box__meta">
+                <ClipboardCheck className="s1-vw-ico" aria-hidden />
+                {totals.examined}/{totals.facilities}
+              </span>
+            )}
+          </span>
+        </button>
+        <SignOffControl target={{ type: "verification_block", key: box.key }} name={box.title} compact />
+        <NoteButton target={{ type: "verification_block", key: box.key }} name={box.title} />
+      </div>
+      {open ? (
+        <div className="s1-vw-box__body" id={bodyId}>
+          <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} rowExtras={rowExtras} opens={opens} />
+          <div className="s1-vw-box__lines">
+            {live ? (
+              <>
+                {live.state ? <StateChip state={live.state} /> : null}
+                <ExcludesLockedNote names={live.excludesLocked} />
+                {live.notes?.map((note) => <span key={note}>{note}</span>)}
+                <CountedAsZeroNote labels={live.countedAsZero} />
+              </>
+            ) : (
+              <span>Coverage: {formatWholePercent(totals.share)}</span>
+            )}
+            {compared && pctShown ? (
+              <span>
+                Total % material:{" "}
+                <span className={materialTone(totals.difference, boxMaterial).trim() || undefined}>
+                  {formatPercent(totals.pctMaterial, true)}
+                </span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const GAS_GROUPS = ["Scope 1", "Scope 2, location-based", "Scope 2, market-based"];
+
+/**
+ * Live results: the per-gas data points (workbook rows 23-37, Required), in tonnes of each
+ * gas. The boxes are in CO₂e by activity, so these fold on their own, closed at first.
+ */
+export function GasPanel({ rows }: { rows: GasResultRow[] }) {
+  const [open, setOpen] = useState(false);
+  const entered = rows.filter((r) => r.reported !== null).length;
+  const differing = rows.filter((r) => r.state?.tone === "blocking").length;
+  const groups = [...GAS_GROUPS, ...rows.map((r) => r.group).filter((g) => !GAS_GROUPS.includes(g))];
+  return (
+    <div className={`s1-vw-box s1-vw-gases${open ? " is-open" : ""}`}>
+      <div className="s1-vw-box__headrow">
+        <button
+          className="s1-vw-box__head s1-vw-box__head--live"
+          type="button"
+          aria-expanded={open}
+          aria-controls="s1-vw-box-gases"
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
+          <span className="s1-vw-box__icon">
+            <FlaskConical className="s1-vw-ico" aria-hidden />
+          </span>
+          <span className="s1-vw-box__name">
+            <span className="s1-vw-box__title">Emissions by gas</span>
+            <span className="s1-vw-box__sub">Required data points, in tonnes of each gas</span>
+          </span>
+          <span className="s1-vw-box__figures">
+            <span className="s1-vw-box__meta s1-vw-box__count">
+              {entered} of {rows.length} reported values entered
+              {differing ? <span className="s1-state s1-state--blocking">{differing} exceed</span> : null}
+            </span>
+          </span>
+        </button>
+        <NoteButton target={{ type: "verification_block", key: "gases" }} name="Emissions by gas" />
+      </div>
+      {open ? (
+        <div className="s1-vw-box__body" id="s1-vw-box-gases">
+          <div className="s1-vw-scroll">
+            <table className="s1-vw-table">
+              <thead>
+                <tr>
+                  <th>Data point</th>
+                  <th>Unit</th>
+                  <th className="s1-vw-num">Reported</th>
+                  <th className="s1-vw-num">Recomputed</th>
+                  <th className="s1-vw-num">Difference</th>
+                  <th className="s1-vw-num">% Difference</th>
+                  <th>State</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map((group) => {
+                  const own = rows.filter((r) => r.group === group);
+                  if (!own.length) return null;
+                  return (
+                    <Fragment key={group}>
+                      <tr className="s1-vw-group">
+                        <td colSpan={7}>{group}</td>
+                      </tr>
+                      {own.map((row) => (
+                        <tr key={row.key} className="s1-vw-gasrow">
+                          <td>{row.gas}</td>
+                          <td>{row.unit ?? <span className="s1-muted">To confirm</span>}</td>
+                          <td className="s1-vw-num">
+                            {row.reported === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(row.reported)}
+                          </td>
+                          <td className="s1-vw-num">{row.recomputed === null ? "" : formatGasTonnes(row.recomputed)}</td>
+                          <td className="s1-vw-num">{row.difference === null ? "" : formatSignedGasTonnes(row.difference)}</td>
+                          <td className="s1-vw-num">{row.pctDifference === null ? "" : formatPercent(row.pctDifference, true)}</td>
+                          <td>
+                            {row.state ? <StateChip state={row.state} /> : null}
+                            <ExcludesLockedNote names={row.excludesLocked} />
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

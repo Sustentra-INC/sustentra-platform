@@ -323,6 +323,7 @@ describe("notes on Verification", () => {
     }
     // A line's notes sit in the row of the panels that keep a lines table (Stationary's are inside its line, at the end).
     const boxes = within(screen.getByRole("region", { name: "Reported vs recomputed" }));
+    fireEvent.click(boxes.getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!);
     fireEvent.click(boxes.getAllByRole("button", { name: "Electricity" })[0]);
     // The category's own notes are in the panel's header.
     expect(screen.getByRole("button", { name: "Add a note on Scope 2 › Purchased electricity" })).toBeInTheDocument();

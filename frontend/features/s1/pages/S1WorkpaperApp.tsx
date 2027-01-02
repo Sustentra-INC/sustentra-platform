@@ -522,6 +522,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // read when Methodology review or Verification opens and again after anything that can make one stale.
   const [signoffStates, setSignoffStates] = useState<ReadonlyMap<string, SignoffState>>(new Map());
   const [signoffsNudge, setSignoffsNudge] = useState(0);
+  // The engagement whose sign-offs were read last, null after a read that failed.
+  const [signoffsReadFor, setSignoffsReadFor] = useState<string | null>(null);
   const [signoffsArchived, setSignoffsArchived] = useState(false);
   const [signoffsForbidden, setSignoffsForbidden] = useState(false);
   // Demo: the demo backend lists the app's requests and threads on its Requests tree. Set while rendering.
@@ -2250,10 +2252,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then(({ items }) => {
         if (!live || !stillOpen(id)) return;
         setSignoffStates(new Map(items.map((s) => [signoffKey(s), s])));
+        setSignoffsReadFor(id);
         if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
       })
       .catch((error: unknown) => {
         if (!live || handleSessionEnded(error)) return;
+        setSignoffsReadFor(null);
         // Only the contract's code sends the page back to the engagement list (a bare 404 is not that).
         if (signoffCode(error) === "engagement_not_found") engagementGone(id);
       });
@@ -2442,6 +2446,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const engagementArchived = engagements?.find((e) => e.id === engagement.engagementId)?.status === "archived";
   const signOffContext: SignOffContextValue = {
     states: signoffStates,
+    unread: signoffsReadFor !== engagement.engagementId,
     // A provider admin reads only (403 on writes); an archived engagement takes no new sign-off.
     readOnly:
       signoffsArchived || engagementArchived ? "archived" : signoffsForbidden || (dataMode === "backend" && user?.role === "provider_admin") ? "staff" : null,

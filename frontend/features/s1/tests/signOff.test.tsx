@@ -277,6 +277,7 @@ describe("sign-off on Verification", () => {
     ]);
     // One per calculation line, in the line's row (Stationary's is at the end of its line, so open Electricity's panel).
     const boxes = within(screen.getByRole("region", { name: "Reported vs recomputed" }));
+    fireEvent.click(boxes.getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!);
     fireEvent.click(boxes.getAllByRole("button", { name: "Electricity" })[0]);
     const lineReviews = [...document.querySelectorAll(".s1-cp-notes-col .s1-signoff__review")];
     expect(lineReviews.length).toBeGreaterThan(0);

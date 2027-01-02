@@ -7,6 +7,7 @@ import type { EvidenceTree } from "../api/evidenceTree";
 import type { CalculationLine } from "../api/recalculation";
 import type { SignoffState } from "../api/signoffs";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
+import { openScope2 } from "./scope1";
 import { VerificationPage } from "../components/VerificationPage";
 import {
   addFigures,
@@ -145,12 +146,15 @@ describe("the page", () => {
   const LINES = [calc("a", 100, 105), calc("b", 100, 80)];
   const PAGE_TREE = tree([{ category: "stationary", categoryLabel: "Stationary combustion", level2: "natural_gas", label: "Natural gas", lines: [{ key: "a", label: "Annex" }, { key: "b", label: "Boiler" }] }]);
 
+  // The server's stationary row: the company's own category figure, 190, which is not the sum of its lines' 200.
+  const COMPANY: ResultLine = { id: "s1-stationary", box: "scope1", activity: "Stationary combustion", noBoundaryShare: true, facilities: null, reported: 190, recomputed: 185 };
+
   function Page({ states }: { states: Map<string, SignoffState> }) {
     const store = useVerificationStore();
     const value = { states, readOnly: null, post: vi.fn(), onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() } as unknown as SignOffContextValue;
     return (
       <SignOffContext.Provider value={value}>
-        <VerificationPage engagementId="E" lines={[]} tree={PAGE_TREE} calcLines={LINES} tolerancePct={5} store={store} />
+        <VerificationPage engagementId="E" lines={[COMPANY]} boxTotals={{ scope1: { reported: null, recomputed: 185, material: false } }} tree={PAGE_TREE} calcLines={LINES} tolerancePct={5} store={store} />
       </SignOffContext.Provider>
     );
   }
@@ -177,7 +181,9 @@ describe("the page", () => {
     const boiler = within(box()).getByText("Boiler").closest("tr")!;
     expect(boiler.querySelector(".s1-vp-over")!.textContent).toBe("−20.0%");
     const category = within(box()).getByRole("button", { name: "Stationary combustion" }).closest("tr")!;
-    expect([...category.querySelectorAll("td")].slice(0, 4).map((c) => c.textContent)).toEqual(["200", "185", "−15", "−7.5%"]);
+    expect([...category.querySelectorAll("td")].slice(0, 4).map((c) => c.textContent)).toEqual(["190", "185", "−5", "−2.6%"]);
+    // Level 2 has no figure of the company's own.
+    expect(cells("Natural gas").slice(0, 2)).toEqual(["—", "185"]);
     expect(box().textContent).toContain("2 of 2 accepted");
 
     // Absolute adds the lines' differences (5 + 20), and the percent follows.
@@ -187,7 +193,7 @@ describe("the page", () => {
     fireEvent.keyDown(net, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Absolute" }));
     fireEvent.click(document.activeElement as HTMLElement);
-    expect([...category.querySelectorAll("td")].slice(2, 4).map((c) => c.textContent)).toEqual(["25", "12.5%"]);
+    expect([...category.querySelectorAll("td")].slice(2, 4).map((c) => c.textContent)).toEqual(["25", "13.2%"]);
   });
 
   it("adds, renames and removes a column, and keeps the choice after a reload", () => {
@@ -217,11 +223,14 @@ describe("the page", () => {
     expect(box().querySelector(".s1-vp-over")).toBeNull();
   });
 
-  it("opens with every box unfolded but Biogenic, folds a box from its title, and closes a panel with Escape", () => {
+  it("opens Inventory totals and Scope 1, and the other boxes folded, folds a box from its title, and closes a panel with Escape", () => {
     render(<Scope2 reported={100} recomputed={110} />);
     const fold = (name: string) => screen.getByRole("button", { name });
-    for (const name of ["Inventory totals", "Emissions by gas", "Scope 1", "Scope 2, location-based", "Scope 2, market-based"]) expect(fold(name).getAttribute("aria-expanded"), name).toBe("true");
-    expect(fold("Biogenic CO₂").getAttribute("aria-expanded")).toBe("false");
+    for (const name of ["Inventory totals", "Scope 1"]) expect(fold(name).getAttribute("aria-expanded"), name).toBe("true");
+    for (const name of [/^Scope 2, location-based/, /^Scope 2, market-based/, /^Biogenic CO₂/]) {
+      expect(screen.getAllByRole("button", { name }).find((b) => b.hasAttribute("aria-controls"))!.getAttribute("aria-expanded"), String(name)).toBe("false");
+    }
+    openScope2(screen.getByRole("region", { name: "Reported vs recomputed" }));
 
     const location = () => document.querySelector<HTMLElement>('[data-box="scope2_location"]')!;
     const row = within(location()).getByRole("button", { name: "Electricity" });
@@ -230,7 +239,7 @@ describe("the page", () => {
     expect(document.querySelector(".s1-vw-panel .s1-vw-delta")!.className).toBe("s1-vw-delta"); // red; amber is "s1-vw-delta--below"
     fireEvent.keyDown(window, { key: "Escape" });
     expect(document.querySelector(".s1-vw-panel")).toBeNull();
-    fireEvent.click(fold("Scope 2, location-based"));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Scope 2, location-based/ }).find((b) => b.hasAttribute("aria-controls"))!);
     expect(within(location()).queryByRole("button", { name: "Electricity" })).toBeNull();
   });
 });
@@ -243,3 +252,58 @@ function Scope2({ reported, recomputed }: { reported: number; recomputed: number
   ];
   return <VerificationPage engagementId="E" lines={lines} boxTotals={{ scope2_location: { reported, recomputed, material: true } }} tree={null} calcLines={[]} tolerancePct={5} store={store} />;
 }
+
+describe("figures the rows cannot account for", () => {
+  beforeEach(() => window.localStorage.clear());
+  const LINES = [calc("a", 100, 105), calc("b", 100, 80)];
+  const PAGE_TREE = tree([{ category: "stationary", categoryLabel: "Stationary combustion", level2: "natural_gas", label: "Natural gas", lines: [{ key: "a", label: "Annex" }, { key: "b", label: "Boiler" }] }]);
+  const server = (category: string, reported: number | null, recomputed: number): ResultLine => ({ id: `s1-${category}`, box: "scope1", activity: category, noBoundaryShare: true, facilities: null, reported, recomputed });
+
+  function Page({ total, extra = [], unread, incomplete, lines = LINES }: { total: number; extra?: ResultLine[]; unread?: boolean; incomplete?: boolean; lines?: typeof LINES }) {
+    const store = useVerificationStore();
+    const value = { states: accepted(["a", "b"]), unread, readOnly: null, post: vi.fn(), onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() } as unknown as SignOffContextValue;
+    return (
+      <SignOffContext.Provider value={value}>
+        <VerificationPage engagementId="E" lines={[server("stationary", 200, total), ...extra]} boxTotals={{ scope1: { reported: 300, recomputed: total, material: false } }} tree={incomplete ? null : PAGE_TREE} calcLines={lines} tolerancePct={5} store={store} rowsIncomplete={incomplete} opens={new Set(extra.map((l) => l.id))} />
+      </SignOffContext.Provider>
+    );
+  }
+  const box = () => document.querySelector<HTMLElement>('[data-box="scope1"]')!;
+  const row = (name: string) => [...within(box()).getByText(name).closest("tr")!.querySelectorAll("td")].map((c) => c.textContent);
+
+  it("shows — for the Scope 1 total and Inventory totals where the rows do not make up the server's total", () => {
+    // The server counts 1.2 t on no row (a biogenic fuel's CH4 and N2O).
+    render(<Page total={186.2} />);
+    expect(row("Scope 1 total").slice(0, 4)).toEqual(["300", "—", "—", "—"]);
+    expect(box().querySelector(".s1-vw-total .s1-vp-over")).toBeNull();
+    const inventory = document.querySelector<HTMLElement>('[data-box="inventory"]')!;
+    const scope1 = within(inventory).getAllByText("Scope 1")[0]!.closest("tr")!;
+    expect([...scope1.querySelectorAll("td")].slice(1, 3).map((c) => c.textContent)).toEqual(["—", "—"]);
+  });
+
+  it("keeps a category with records on no calculation line, and opens the existing panel from its name", () => {
+    render(<Page total={185} extra={[server("mobile", null, 0)]} />);
+    const button = within(box()).getByRole("button", { name: "Mobile combustion" });
+    expect(button.getAttribute("aria-expanded")).toBeNull();
+    fireEvent.click(button);
+    expect(document.querySelector(".s1-vw-panel")).not.toBeNull();
+  });
+
+  it("counts nothing as accepted until the sign-offs are read", () => {
+    render(<Page total={185} unread />);
+    expect(box().textContent).not.toMatch(/accepted/);
+    expect(row("Scope 1 total").slice(0, 3)).toEqual(["300", "—", "—"]);
+  });
+
+  it("holds the total and the counts at — when the tree could not be read", () => {
+    render(<Page total={185} incomplete />);
+    expect(box().textContent).not.toMatch(/accepted/);
+    expect(row("Scope 1 total").slice(0, 3)).toEqual(["300", "—", "—"]);
+  });
+
+  it("never shows an Absolute difference of 0 on the total where Reported and Recomputed differ", () => {
+    const equal = ownFigures(100, 100);
+    expect(differenceOf({ ...addFigures([equal]), recomputed: 150 }, "absolute")).toBeNull();
+    expect(differenceOf(addFigures([equal]), "absolute")).toBe(0);
+  });
+});

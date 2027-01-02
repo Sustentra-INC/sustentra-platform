@@ -50,9 +50,8 @@ describe("a scope with nothing calculated (PRO-130)", () => {
     const engagement = { ...engagementConfig, engagementId: result.engagement_id };
     const store = renderHook(() => useVerificationStore()).result.current;
     render(<BackendVerificationResults engagement={engagement} store={store} onSaveInputs={async () => {}} onError={() => false} />);
-    const box = (await screen.findByRole("button", { name: /Scope 2.*location-based/i })).closest<HTMLElement>(".s1-vp-box")!;
-    // Reported, then Recomputed: a dash, never 0.
-    expect(box.querySelector(".s1-vw-total")!.querySelectorAll("td")[1]!.textContent).toBe("—");
+    const box = await screen.findByRole("button", { name: /Scope 2.*location-based/i });
+    expect(box.textContent).toMatch(/RecomputedNot available/);
     expect(box.textContent).toContain("Awaiting review");
     cleanup();
 

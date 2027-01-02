@@ -23,7 +23,7 @@ import calcLines from "./fixtures/calculationLines.json";
 import unplacedExample from "./fixtures/calculationUnplaced.json";
 import liveExample from "./fixtures/recalculationLive.json";
 import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
-import { openScope1 } from "./scope1";
+import { openScope1, openScope2 } from "./scope1";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import traceFixture from "../api/__fixtures__/calcTraceStationary.json";
 
@@ -75,6 +75,7 @@ function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerifica
 const ROWS = { "Scope 1 › Stationary combustion": "Stationary combustion", "Scope 1 › Mobile combustion": "Mobile combustion", "Scope 1 › Fugitive › Refrigerants": "Fugitive emissions", "Scope 2 › Purchased electricity": "Electricity" };
 async function panel(title: keyof typeof ROWS) {
   const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+  if (title.startsWith("Scope 2")) openScope2(boxes);
   if (title.startsWith("Scope 2")) fireEvent.click(within(boxes).getAllByRole("button", { name: ROWS[title] })[0]!);
   else openScope1(boxes, ROWS[title]);
   return screen.getByRole("region", { name: `${title} by line` });
@@ -825,6 +826,7 @@ describe("calculation panels in Verification results", () => {
       const store = renderHook(() => useVerificationStore()).result;
       const view = render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} canDecide={canDecide} />);
       const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+      openScope2(boxes);
       fireEvent.click(within(boxes).getAllByRole("button", { name: "Electricity" })[0]!);
       const panel = document.querySelector<HTMLElement>(".s1-vw-panel")!;
       expect(panel.querySelector(".s1-vw-card")).toBeTruthy();
@@ -845,6 +847,7 @@ describe("calculation panels in Verification results", () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    openScope2(boxes);
     expect(boxes.querySelector(".s1-vp-line")).toBeNull();
     fireEvent.click(within(boxes).getAllByRole("button", { name: "Electricity" })[0]!);
     expect(document.querySelector(".s1-vw-facilities")).toBeTruthy();

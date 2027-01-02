@@ -1,6 +1,9 @@
 /* @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import postcss from "postcss";
 import { describe, expect, it, vi } from "vitest";
 
 const responses = vi.hoisted(() => ({ byPath: {} as Record<string, unknown> }));
@@ -15,8 +18,8 @@ import type { Recalculation, RecalculationReference } from "../api/recalculation
 import { BackendVerificationResults, resultsBasis } from "../components/BackendVerificationResults";
 import { OutputScreen } from "../components/OutputScreen";
 import { VerificationResults } from "../components/VerificationResults";
-import { VerificationPage } from "../components/VerificationPage";
 import { VerificationSource } from "../components/VerificationSource";
+import { PageHarness as VerificationWorkspace } from "./pageHarness";
 import { PanelHarness } from "./panelHarness";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
@@ -44,15 +47,7 @@ import workbookExample from "./fixtures/recalculationWorkbookExample.json";
  */
 const LIVE = liveExample as unknown as Recalculation;
 const WORKBOOK = workbookExample as unknown as Recalculation;
-
-/** The page's row for Scope 2 location-based electricity, and the cells it highlights. */
-function electricityRow(lines: ResultLine[], boxTotals: Parameters<typeof VerificationPage>[0]["boxTotals"]) {
-  const store = renderHook(() => useVerificationStore()).result.current;
-  render(<VerificationPage engagementId="E" lines={lines} boxTotals={boxTotals} tree={null} calcLines={[]} tolerancePct={5} store={store} />);
-  const box = document.querySelector<HTMLElement>('[data-box="scope2_location"]')!;
-  const row = within(box).getByRole("button", { name: "Electricity" }).closest("tr")!;
-  return { cells: [...row.querySelectorAll("td")].map((c) => c.textContent), over: row.querySelectorAll(".s1-vp-over").length };
-}
+const { lines: LIVE_LINES, boxTotals: LIVE_TOTALS } = liveResultsFromRecalculation(LIVE);
 
 const byId = (result: Recalculation) => Object.fromEntries(liveResultsFromRecalculation(result).lines.map((l) => [l.id, l]));
 
@@ -480,6 +475,144 @@ describe("one compare rule on Verification results and Output", () => {
 
 });
 
+describe("the box header's count of recomputed lines", () => {
+  const calc = (key: string, counts_toward: string, level2: string, total: number | null, extra: object = {}) => ({
+    key, counts_toward, level2, level2_key: level2.toLowerCase(), category: counts_toward, scope: "s1", label: "Facility A",
+    results: { total_co2e_t: total }, ...extra,
+  });
+  const header = (calculation_lines: unknown[], name: RegExp) => {
+    const { lines, boxTotals } = liveResultsFromRecalculation({ ...LIVE, calculation_lines } as unknown as Recalculation);
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={boxTotals} materiality={0.05} />);
+    return screen.getByRole("button", { name }).textContent;
+  };
+
+
+  it("counts Scope 2 by its lines too", () => {
+    const lines = [calc("a", "purchased_energy", "Electricity", 5), calc("b", "purchased_energy", "Electricity", 6), calc("s", "steam", "Steam", 1)];
+    expect(header(lines, /^Scope 2, location-based/)).toContain("3 recomputed lines");
+  });
+
+  const boxes = (excluded?: string) => {
+    const lines = ["Kent", "Modesto", "Tualatin"].map((key) =>
+      key === excluded
+        ? { key, mass_t: { CO2: 0 }, flags: ["consolidated_share_applied"], steps: [] }
+        : { key, mass_t: { CO2: 10 }, flags: [], steps: [] });
+    const category = { lines, gwp: { CO2: { value: 1 } }, details: {} };
+    // As backend/app sends a line holding every site's bills: no facility of its own.
+    const one = { ...calc("company-electricity", "purchased_energy", "Electricity", 30), category: "purchased_energy", facility_id: null, label: "Company", difference_t: 5 };
+    const live = liveResultsFromRecalculation({
+      ...LIVE,
+      categories: { purchased_electricity_location_based: category, purchased_electricity_market_based: category },
+      calculation_lines: [one],
+    } as unknown as Recalculation);
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={live.lines} store={store} boxTotals={live.boxTotals} materiality={0.05} />);
+    return ["location", "market"].map((basis) => screen.getByRole("button", { name: new RegExp(`^Scope 2, ${basis}-based`) }).textContent);
+  };
+
+  it("counts the sites of one company-wide electricity line, with no count of differing lines", () => {
+    const [location, market] = boxes();
+    expect(location).toContain("3 recomputed lines");
+    expect(location).not.toContain("differ");
+    expect(market).toContain("3 recomputed lines");
+  });
+
+  it("does not count an excluded site in either Scope 2 box", () => {
+    const [location, market] = boxes("Modesto");
+    expect(location).toContain("2 recomputed lines");
+    expect(market).toContain("2 recomputed lines");
+  });
+
+  it("counts the lines that differ, not the categories", () => {
+    const lines = [
+      calc("a", "purchased_energy", "Electricity", 10, { difference_t: 3 }),
+      calc("b", "purchased_energy", "Electricity", 4, { difference_t: -2 }),
+      calc("c", "purchased_energy", "Electricity", 2, { difference_t: 0.2 }),
+    ];
+    expect(header(lines, /^Scope 2, location-based/)).toContain("4 recomputed lines · 2 differ");
+  });
+
+});
+
+describe("live % material colours", () => {
+  const facility = (id: string, recomputed: number) => ({ facilityId: id, facility: id, reported: null, recomputed, steps: [], cause: "" });
+  const lines: ResultLine[] = [
+    { id: "s2l-electricity", box: "scope2_location", activity: "Electricity", facilities: [facility("a", 1010)], reported: 1000, recomputed: 1010, noBoundaryShare: true },
+    { id: "s2l-steam", box: "scope2_location", activity: "Steam", facilities: [facility("a", 200)], reported: 100, recomputed: 200, noBoundaryShare: true },
+    { id: "s2m-electricity", box: "scope2_market", activity: "Electricity", facilities: [facility("a", 50)], reported: null, reportedNote: "Total only", recomputed: 50, noBoundaryShare: true },
+  ];
+  const boxTotals = {
+    scope2_location: { reported: 1100, recomputed: 1210, material: true },
+    scope2_market: { reported: 0, recomputed: 50, material: true },
+  };
+
+  function renderBoxes(totals = boxTotals) {
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={totals} materiality={0.05} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, market-based/ }));
+    return within(screen.getByRole("region", { name: "Reported vs recomputed" }));
+  }
+
+  it("reds a % material and its difference only above materiality, and ambers them below it", () => {
+    const view = renderBoxes();
+    const location = within(view.getByRole("button", { name: /^Scope 2, location-based/ }).closest(".s1-vw-box") as HTMLElement);
+    const row = (name: string) => location.getByRole("button", { name }).closest("tr")!;
+    expect(row("Electricity").querySelectorAll("td")[5].className).toContain("s1-vw-amber"); // +10 of 1,100: +0.9%
+    expect(row("Electricity").querySelector(".s1-vw-delta")?.className).toContain("s1-vw-delta--below");
+    expect(row("Steam").querySelectorAll("td")[5].className).toContain("s1-vw-red"); // +100 of 1,100: +9.1%
+    expect(row("Steam").querySelector(".s1-vw-delta")?.className).not.toContain("s1-vw-delta--below");
+    expect(view.getByRole("button", { name: /^Scope 2, location-based/ }).querySelector(".s1-vw-pill--differs")?.textContent).toBe(
+      "+10.0% · above materiality"
+    );
+  });
+
+  it("ambers a box the backend keeps within tolerance throughout: header, total row and panel", () => {
+    const view = renderBoxes({ ...boxTotals, scope2_location: { reported: 1100, recomputed: 1130, material: false } });
+    const head = view.getByRole("button", { name: /^Scope 2, location-based/ });
+    // Not by colour alone: the pill says "below materiality" in words.
+    expect(head.querySelector(".s1-vw-pill--open")?.textContent).toBe("+2.7% · below materiality");
+    expect(head.querySelector(".s1-vw-delta--below")?.textContent).toBe("+30");
+    expect(head.querySelector(".s1-vw-pill--differs")).toBeNull();
+    expect(view.getByText("+2.7%", { selector: ".s1-vw-box__lines .s1-vw-amber" })).toBeTruthy();
+    const total = view.getByText("Scope 2 location-based total").closest("tr")!;
+    expect(total.querySelector(".s1-vw-delta")?.className).toContain("s1-vw-delta--below");
+    expect(total.querySelectorAll("td")[5].className).toContain("s1-vw-amber");
+    // The panel of a line below materiality: its Difference and total row are amber too.
+    const location = within(head.closest(".s1-vw-box") as HTMLElement);
+    fireEvent.click(location.getByRole("button", { name: "Electricity" }));
+    const panel = screen.getByRole("complementary", { name: "Scope 2, location-based · Electricity" });
+    expect(within(panel).getByText("+10", { selector: "strong" }).className).toBe("s1-vw-amber");
+    expect(panel.querySelector(".s1-vw-total .s1-vw-delta")?.className).toContain("s1-vw-delta--below");
+  });
+
+  it("says a reported-0 line is above materiality on Results, as Output does", () => {
+    const store = renderHook(() => useVerificationStore()).result.current;
+    const zero: ResultLine = {
+      id: "s2l-heating", box: "scope2_location", activity: "Heating", facilities: [facility("a", 20)], reported: 0, recomputed: 20, noBoundaryShare: true,
+    };
+    render(<VerificationWorkspace lines={[...lines, zero]} store={store} boxTotals={boxTotals} materiality={0.05} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
+    const heating = screen.getByRole("button", { name: "Heating" }).closest("tr")!;
+    expect(heating.querySelectorAll("td")[5].textContent).toBe("Above materiality");
+    expect(heating.querySelectorAll("td")[5].className).toContain("s1-vw-red");
+    expect(heating.querySelector(".s1-vw-delta")?.className).not.toContain("s1-vw-delta--below");
+    const output = liveStatementFigures([...lines, zero], boxTotals, INVENTORY, 5);
+    expect(output.rows.find((r) => r.label === "Scope 2 · heating")?.outcome).toBe("material");
+  });
+
+  it("shows no 0.0% material for a reported 0, and calls it above materiality", () => {
+    const view = renderBoxes();
+    const head = view.getByRole("button", { name: /^Scope 2, market-based/ });
+    expect(head.querySelector(".s1-vw-pill--differs")?.textContent).toBe("Above materiality");
+    expect(head.textContent).not.toMatch(/0\.0%/);
+    const total = view.getByText("Scope 2 market-based total").closest("tr")!;
+    expect(total.textContent).not.toMatch(/%/);
+    expect(total.textContent).toContain("Above materiality");
+  });
+});
+
 const INVENTORY = {
   location: { reported: 1100, recomputed: 1210, partial: false },
   market: { reported: 0, recomputed: 50, partial: false },
@@ -496,8 +629,16 @@ describe("one threshold comparison everywhere: strictly above, as the backend", 
   ];
   const boxTotals = { scope2_location: { reported: 100, recomputed: 105, material: false } };
 
-  it("does not call 5.0% at a 5% threshold material, on the page or on Output", () => {
-    expect(electricityRow(lines, boxTotals)).toMatchObject({ cells: ["100", "105", "+5", "+5.0%", ""], over: 0 });
+  it("calls 5.0% at a 5% threshold below materiality on the pill, the total row, the row and Output", () => {
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={boxTotals} materiality={0.05} />);
+    const head = screen.getByRole("button", { name: /^Scope 2, location-based/ });
+    expect(head.querySelector(".s1-vw-pill--open")?.textContent).toBe("+5.0% · below materiality");
+    fireEvent.click(head);
+    const row = screen.getByRole("button", { name: "Electricity" }).closest("tr")!;
+    expect(row.querySelectorAll("td")[5]).toMatchObject({ textContent: "+5.0%", className: "s1-vw-num s1-vw-amber" });
+    const total = screen.getByText("Scope 2 location-based total").closest("tr")!;
+    expect(total.querySelectorAll("td")[5].className).toContain("s1-vw-amber");
     const output = liveStatementFigures(lines, boxTotals, { location: { reported: 100, recomputed: 105, partial: false }, market: INVENTORY.market }, 5);
     expect(output.rows.filter((r) => r.basis === "Location-based" || r.total).map((r) => [r.label, r.outcome])).toEqual([
       ["Scope 2 · electricity", "differs"],
@@ -506,7 +647,7 @@ describe("one threshold comparison everywhere: strictly above, as the backend", 
     expect(output.materialBoxes).toEqual([]);
   });
 
-  it("judges an exactly-at-threshold float on the whole scope (43 → 50 of 140)", () => {
+  it("judges a row on the same quotient as Output, so exactly-at-threshold floats agree (43 → 50 of 140)", () => {
     // +7 of a box reported at 140 is exactly 5%. As % difference × share it is 0.05000000000000001.
     expect((7 / 43) * (43 / 140)).toBeGreaterThan(0.05);
     const probe: ResultLine[] = [
@@ -516,8 +657,14 @@ describe("one threshold comparison everywhere: strictly above, as the backend", 
       },
     ];
     const totals = { scope2_location: { reported: 140, recomputed: 147, material: false } };
-    // The page divides by the row's own Reported (7 ÷ 43), not by the scope's.
-    expect(electricityRow(probe, totals)).toMatchObject({ cells: ["43", "50", "+7", "+16.3%", ""], over: 1 });
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={probe} store={store} boxTotals={totals} materiality={0.05} />);
+    const head = screen.getByRole("button", { name: /^Scope 2, location-based/ });
+    expect(head.querySelector(".s1-vw-pill--open")?.textContent).toBe("+5.0% · below materiality");
+    fireEvent.click(head);
+    const row = screen.getByRole("button", { name: "Electricity" }).closest("tr")!;
+    expect(row.querySelectorAll("td")[5]).toMatchObject({ textContent: "+5.0%", className: "s1-vw-num s1-vw-amber" });
+    expect(row.querySelector(".s1-vw-delta")?.className).toContain("s1-vw-delta--below");
     const output = liveStatementFigures(probe, totals, { location: { reported: 140, recomputed: 147, partial: false }, market: INVENTORY.market }, 5);
     expect(output.rows.find((r) => r.label === "Scope 2 · electricity")?.outcome).toBe("differs");
   });
@@ -533,7 +680,7 @@ describe("a line in a scope reported as 0", () => {
   ];
   const totals = { scope2_location: { reported: 0, recomputed: 327, material: true } };
 
-  it("says the scope total is reported as 0, not the line, on Output", () => {
+  it("says the scope total is reported as 0, not the line, on Output; above materiality on both screens", () => {
     const output = liveStatementFigures(lines, totals, { location: { reported: 0, recomputed: 327, partial: false }, market: INVENTORY.market }, 5);
     expect(output.differences.find((d) => d.label === "Scope 2 · electricity (location-based)")).toMatchObject({
       zero: "scope",
@@ -545,13 +692,33 @@ describe("a line in a scope reported as 0", () => {
     expect(
       screen.getByText("Scope 2 · electricity (location-based), +27 tCO2e: the Scope 2, location-based total is reported as 0")
     ).toBeTruthy();
-    // The page divides by the row's own Reported, so the scope's 0 does not reach the row.
-    expect(electricityRow(lines, totals)).toMatchObject({ cells: ["300", "327", "+27", "+9.0%", ""], over: 1 });
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={lines} store={store} boxTotals={totals} materiality={0.05} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
+    const row = screen.getByRole("button", { name: "Electricity" }).closest("tr")!;
+    expect(row.querySelectorAll("td")[5]).toMatchObject({ textContent: "Above materiality", className: "s1-vw-num s1-vw-red" });
   });
+});
 
-  it("has no percent and no highlight on the page for a line reported as 0", () => {
-    const zero: ResultLine[] = [{ ...lines[0]!, reported: 0 }];
-    expect(electricityRow(zero, totals)).toMatchObject({ cells: ["0", "327", "+327", "—", ""], over: 0 });
+describe("the live box head layout", () => {
+  it("wraps the live figures under the name from 64rem to 79.5rem, where the wider pill row does not fit", () => {
+    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
+    const wraps: Record<string, string> = {};
+    postcss.parse(css).walkAtRules("media", (media) => {
+      if (media.params !== "(min-width: 64rem) and (max-width: 79.5rem)") return;
+      media.walkRules((rule) =>
+        rule.walkDecls((d) => {
+          wraps[`${rule.selector} ${d.prop}`] = d.value;
+        })
+      );
+    });
+    expect(wraps).toMatchObject({
+      ".s1-vw-box__head.s1-vw-box__head--live:has(> .s1-vw-box__figures--live) grid-template-columns": "1rem auto minmax(0, 1fr)",
+      ".s1-vw-box__head--live .s1-vw-box__figures--live grid-column": "1 / -1",
+    });
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationWorkspace lines={LIVE_LINES} store={store} boxTotals={LIVE_TOTALS} materiality={0.05} />);
+    expect(screen.getByRole("button", { name: /^Scope 2, market-based/ }).className).toContain("s1-vw-box__head--live");
   });
 });
 
@@ -562,17 +729,19 @@ describe("live calculation cards, Source pane and dialog", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
     const view = render(
       <VerificationResults
-        lines={ODD.lines}
-        boxTotals={ODD.boxTotals}
-        store={store}
         engagementId="ENG-1"
         tree={null}
         calcLines={[]}
         tolerancePct={5}
+        lines={ODD.lines}
+        boxTotals={ODD.boxTotals}
+        store={store}
+       
         onOpenDocument={onOpenDocument}
       />
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "Electricity" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Electricity" }));
     return { view, panel: screen.getByRole("complementary", { name: "Scope 2, location-based · Electricity" }) };
   }
 
@@ -659,21 +828,25 @@ describe("Verification results in backend mode", () => {
     // The company's own reported total; nothing is accepted, so nothing is shown as recomputed.
     const total = within(boxes).getByText("Scope 1 total").closest("tr")!;
     expect([...total.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent)).toEqual(["1,600", "—"]);
-    expect(boxes.textContent).not.toMatch(/materiality|differ|recomputed line/);
+    const market = within(boxes).getByRole("button", { name: /^Scope 2, market-based/ });
+    expect(market.textContent).toContain("+8.9% · above materiality");
+    expect(within(boxes).getByRole("button", { name: /^Emissions by gas/ }).textContent).toContain("1 of 21 reported values entered");
   });
 
-  it("shows partial on the gas rows whose sources are still partial", async () => {
+  it("shows partial on the By gas rows whose sources are still partial", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    fireEvent.click(within(boxes).getByRole("button", { name: /^Emissions by gas/ }));
     const rows = Array.from(boxes.querySelectorAll(".s1-vw-gasrow")).map((r) => r.textContent ?? "");
     // Natural gas is partial, so Scope 1 CO₂ (reported) reads Incomplete and an unreported Scope 1 gas reads Partial.
     expect(rows[0]).toContain("Incomplete");
-    expect(rows.filter((t) => t.includes("Partial")).length).toBeGreaterThan(0);
+    expect(rows.filter((t) => t.endsWith("Partial")).length).toBeGreaterThan(0);
   });
 
   it("registers a finding on a line from its calculation card, as Output and the Excel export list them", async () => {
     const { store } = renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    fireEvent.click(within(boxes).getByRole("button", { name: /^Scope 2, location-based/ }));
     fireEvent.click(within(boxes).getAllByRole("button", { name: "Electricity" })[0]!);
     const panel = screen.getByRole("complementary", { name: /· Electricity$/ });
     fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
@@ -789,8 +962,6 @@ describe("Verification results in backend mode", () => {
     await expect(failed).rejects.toThrow("Server error");
     expect(onError).toHaveBeenCalledTimes(1);
   });
-
-
 
   it("names the factor sources the server lists in the page's ⓘ, never a fixed one", () => {
     const hub = { id: "epa_ghg_hub_2024", label: "EPA GHG Emission Factors Hub 2024", edition: "Hub 2024" };
