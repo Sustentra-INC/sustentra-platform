@@ -190,7 +190,18 @@ export function SignOffControl({
             dimension="review"
             value="accepted"
             label={
-              compact ? (
+              compact && line ? (
+                // A calculation line's: parts its table can wrap between; the words are one line of text.
+                <span className="s1-signoff__label">
+                  <span className="s1-signoff__who">
+                    {said} {who}
+                  </span>
+                  <span className="s1-signoff__date">
+                    <span className="s1-signoff__sep"> · </span>
+                    {when}
+                  </span>
+                </span>
+              ) : compact ? (
                 <>
                   {said} {who}
                   <span className="s1-signoff__date"> · {when}</span>
