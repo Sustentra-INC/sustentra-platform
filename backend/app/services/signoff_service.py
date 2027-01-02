@@ -273,9 +273,22 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
     methods = await _moving_methods(db, engagement)
     if methods:  # the workbook has a line on another equation than Eq. 1: a figure rests on it, so a sign-off does too
         lines = f"{lines}:{evidence_cache.digest(methods)}"
+    documents = row["documents"]
+    resolved = await _resolved_files(db, engagement)
+    if resolved:  # identical files or a replacement leave something out: an upload alone can change what
+        documents = f"{documents}:{evidence_cache.digest(resolved)}"
     return {"methodology": row["methodology"], "values": row["values"], "lines": lines,
-            "documents": row["documents"], "settings": evidence_cache.digest(counted),
+            "documents": documents, "settings": evidence_cache.digest(counted),
             "rules": CALCULATION_RULES_VERSION}
+
+
+async def _resolved_files(db: AsyncSession, engagement: Mapping[str, Any]) -> list[list[Any]]:
+    """What the decisions in force come to for identical and replaced files: the ones the recalculation reads."""
+
+    from backend.app.api import evidence_tree  # lazy: the api package imports services
+    from backend.app.services.reviewed_evidence import resolved_contents
+
+    return resolved_contents(*await evidence_tree.decisions_in_force(db, dict(engagement)))
 
 
 async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, Any]:

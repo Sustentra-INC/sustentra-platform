@@ -23,6 +23,7 @@ No migration, no new route or field. **Recalculated figures can differ** where a
 - Where the old bytes are later sent back as the replacement of their replacement, they count again, once.
 - Where identical files are involved, two replacements that go round through a part of a split file are ignored, as any loop is.
 - A correction marked as a duplicate of the very bill it replaced chooses the old bill: the replacement is read as not made, and every identical file of the correction is set aside with it (unless a later bill has replaced the correction).
+- A page or box signature also goes stale (`documents`) when an upload alone changes which identical or replaced files count.
 - The calculation rules version is raised (`2027-01-02-identical-files`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 
 ## Review fixes: emailed answers, identical files (31 Dec 2026)

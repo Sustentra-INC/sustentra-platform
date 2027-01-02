@@ -2457,6 +2457,60 @@ def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, 
     return out
 
 
+def resolved_contents(
+    decisions: dict[str, dict[str, Any]], copies: Mapping[str, str], parents: Mapping[str, str],
+) -> list[list[Any]]:
+    """What identical files and replacements come to, by content, for a sign-off's basis: a plain upload can change it
+    and saves nothing. A content is a group of identical files, or one file; a part of a split file goes with its file.
+    ``decisions``: those in force (``add_exact_copies``, ``inherit_for_parts``).
+
+    Listed, as [content, files of it that count, parts of those that are set aside, replaced]: only a content that has
+    identical files or that a replacement names, and only where it does not simply count once. So a copy that changes
+    nothing lists nothing new, and an engagement with neither lists nothing."""
+
+    retired = {part for part, original in copies.items() if original.startswith(RETIRED_PREFIX)}
+    group_of = {copy: original for copy, original in copies.items() if copy not in retired}
+    group_of.update({original: original for original in list(group_of.values())})
+
+    def file_of(document_id: str) -> str:
+        seen = {document_id}
+        while (parent := parents.get(document_id)) is not None and parent not in seen:
+            seen.add(parent)
+            document_id = parent
+        return document_id
+
+    def content(document_id: str) -> str:
+        file = file_of(document_id)
+        return group_of.get(file, file)
+
+    claimed, standing = _claims(decisions)
+    involved = {*group_of.values(), *(content(d) for pair in claimed | standing for d in pair)}
+    if not involved:
+        return []
+    superseded = superseded_ids(decisions)
+
+    def counts(document_id: str) -> bool:
+        return set_aside_reason(decisions, document_id, superseded) is None
+
+    files: dict[str, set[str]] = {key: set() for key in involved}
+    for document_id in (*group_of, *involved):
+        key = group_of.get(document_id, document_id)
+        if key in files:
+            files[key].add(document_id)
+    parts: dict[str, list[str]] = {}
+    for part in parents:
+        if part not in retired:
+            parts.setdefault(file_of(part), []).append(part)
+    replaced = {content(d) for d in superseded}
+    out: list[list[Any]] = []
+    for key in sorted(involved):
+        counting = [file for file in files[key] if counts(file)]
+        parts_out = sum(1 for file in counting for part in parts.get(file, ()) if not counts(part))
+        if len(counting) != 1 or parts_out:
+            out.append([key, len(counting), parts_out, key in replaced])
+    return out
+
+
 def inherit_for_parts(decisions: dict[str, dict[str, Any]], parents: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """``decisions`` with each part of a split file set aside when its parent file is (DB-10): withdrawn, a duplicate, or
     superseded by another file. ``parents``: part document id -> the file it was split from. The decisions are derived,
