@@ -2773,11 +2773,14 @@ class StationaryCombustionExtractor:
                 return False
         return True
 
-    def _adds_up_to_something_else(self, header: Row, column: int, under: Sequence[Row],
+    def _adds_up_to_something_else(self, rows: Sequence[Row], header: Row, column: int, under: Sequence[Row],
                                    records: Sequence[UsageRecord]) -> bool:
         """Whether the lines right under ``header`` hold figures whose sum is not the sum of what was read: a summary
-        of the read lines (by unit, by building) adds up to the same and is left alone."""
+        of the read lines (by unit, by building) adds up to the same and is left alone. One line is enough under a
+        heading whose scale ("'000 therms") is not that of a table that was read."""
 
+        read_scales = {rows[r.table_header].scale_words for r in records if r.table_header is not None}
+        enough = 2 if header.scale_words in (read_scales or {()}) else 1
         theirs: list[float] = []
         for position, row in enumerate(under):
             if row.index != header.index + 1 + position or row.sheet != header.sheet \
@@ -2792,7 +2795,7 @@ class StationaryCombustionExtractor:
         ours = [(self._printed_figures.get(line.quantity.raw), parse_number(line.quantity.raw, quantity=True))
                 for record in records for line in (record, *record.blank_before)]
         read = sum(float(figure[0]) if printed is None else printed for printed, figure in ours if figure is not None)
-        return len(theirs) >= 2 and sum(theirs) > 0 and abs(sum(theirs) - read) > max(1.0, 0.001 * read)
+        return len(theirs) >= enough and sum(theirs) > 0 and abs(sum(theirs) - read) > max(1.0, 0.001 * read)
 
     def _hold_for_unread_rows(self, rows: Sequence[Row], records: Sequence[UsageRecord], candidates: list[dict],
                               notes: list[str]) -> None:
@@ -2890,7 +2893,7 @@ class StationaryCombustionExtractor:
                 # heating oil beside diesel is further use whatever it adds up to: said, never a silently low total
                 read_text = [r.quantity_header or "" for r in records] + [r.fuel.raw for r in records if r.fuel]
                 beside = ("heating oil" in around) != any("heating oil" in _norm(text) for text in read_text)
-                if not beside and not self._adds_up_to_something_else(header, column, under, records):
+                if not beside and not self._adds_up_to_something_else(rows, header, column, under, records):
                     continue
             found: list[str] = []
             for row in under:
