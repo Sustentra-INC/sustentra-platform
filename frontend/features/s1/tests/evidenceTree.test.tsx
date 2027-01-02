@@ -821,10 +821,25 @@ describe("the two tabs", () => {
 describe("the blocks match the design", () => {
   const head = (title: string) => (screen.getAllByText(title).find((el) => el.closest("section"))!.closest("section") as HTMLElement).querySelector(".s1-et-head") as HTMLElement;
 
-  it("shows Block 1 and Block 2 with a document count and no bar or percent", async () => {
+  it("draws no second title under either tab, and keeps the header's description and count (PRO-170)", async () => {
     render(<Harness tab="summary" />);
     await screen.findByRole("button", { name: "Expand all" });
-    for (const title of ["Summary documents and workbook", "Unassigned documents"]) {
+    const titles = (name: string) => screen.queryAllByText(name).filter((el) => el.getAttribute("role") !== "tab" && el.closest(".s1-et-title, h2"));
+    expect(titles("Summary documents and workbook")).toEqual([]);
+    const meta = document.querySelector(".s1-et-bar__meta") as HTMLElement;
+    expect(within(meta).getByText("Company-level methodology and calculation documents")).toBeInTheDocument();
+    expect(within(meta).getByText("1 document")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "GHG workbook.xlsx" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Supporting evidence" }));
+    expect(screen.queryByRole("heading", { name: "Supporting evidence" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Supporting evidence" })).toBeInTheDocument();
+    expect(document.querySelector(".s1-et-bar .s1-et-supp__legend")).not.toBeNull();
+  });
+
+  it("shows Block 2 with a document count and no bar or percent", async () => {
+    render(<Harness tab="summary" />);
+    await screen.findByRole("button", { name: "Expand all" });
+    for (const title of ["Unassigned documents"]) {
       const h = head(title);
       expect(within(h).getByText("1 document")).toBeInTheDocument();
       expect(h.querySelector(".s1-et-bar-track")).toBeNull();
