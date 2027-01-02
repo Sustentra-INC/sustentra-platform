@@ -222,6 +222,19 @@ def line_key(scope: str, category: str, level2: str, anchor_kind: str, anchor_id
     return f"{scope}:{category}:{slug(level2)}:{anchor}"
 
 
+def fuel_of_key(key: str) -> str | None:
+    """The fuel (Level 2) a line key names: "natural-gas" in "s1:stationary:natural-gas:fac-kc01"."""
+
+    parts = key.split(":")
+    return parts[2] if len(parts) > 3 else None
+
+
+def is_steam_key(key: str) -> bool:
+    """Whether a line key is of purchased steam, whose calculation also reads the district energy units."""
+
+    return key.split(":")[1:3] == ["purchased_energy", "steam"]
+
+
 # --- the line -----------------------------------------------------------------------------
 @dataclass(frozen=True)
 class CalculationLine:
