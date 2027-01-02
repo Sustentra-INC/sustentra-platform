@@ -88,7 +88,7 @@ const DOC = { documentId: "DOC-1", filename: "kent_electric_feb_2025.pdf", forma
 const bill = () =>
   reviewValuesFromFields(
     [
-      field(candidate("activity_quantity", "182,400", 182.4, { unit: "MWh", validation_flags: ["unit_converted"] })),
+      field(candidate("activity_quantity", "182,400", 182.4, { unit: "MWh", validation_flags: ["unit_converted"] }), { printedUnit: "kWh" }),
       field(candidate("activity_unit", "kWh", "MWh", { validation_flags: ["unit_converted"] })),
       field(candidate("service_period_start", "02/01/2025", "2025-02-01")),
       field(candidate("service_period_end", "02/28/2025", "2025-02-28")),
@@ -170,8 +170,8 @@ describe("backend values as printed", () => {
       [DOC]
     );
     expect(values.filter((v) => v.unit === "MWh").map((v) => v.asPrinted)).toEqual([
-      { value: "41,200", unit: "kWh", converted: true },
-      { value: "3", unit: "GWh", converted: true },
+      { value: "41,200", unit: "kWh", converted: true, unitGuessed: true },
+      { value: "3", unit: "GWh", converted: true, unitGuessed: true },
     ]);
   });
 
@@ -244,6 +244,49 @@ describe("a backend card as printed", () => {
     fireEvent.click(within(card()).getByRole("button", { name: "Correct" }));
     expect(screen.getByLabelText("Value")).toHaveValue("0.001037");
     expect(screen.getByLabelText("Unit")).toHaveValue("MMBtu/scf");
+  });
+
+  // A bill in thousands of kWh: the read keeps "kWh" as the unit's word, and the server sends no printed unit
+  // because 1,250 kWh is not 1,250 MWh.
+  const thousands = (extra: Partial<ExtractedField> = {}) => () =>
+    reviewValuesFromFields(
+      [
+        field(candidate("activity_quantity", "1,250", 1250, { unit: "MWh", validation_flags: ["unit_converted"] }), extra),
+        field(candidate("activity_unit", "kWh", "MWh", { validation_flags: ["unit_converted"] })),
+      ],
+      [DOC]
+    );
+
+  it("opens a figure the server gave no printed unit for as stored, and says what is used", () => {
+    const { card, onPersistCorrect } = renderBill(undefined, undefined, thousands());
+    expect(card().querySelector(".s1-xr-card__value")?.textContent).toBe("1,250kWh= 1250 MWh, used in the calculation");
+    fireEvent.click(within(card()).getByRole("button", { name: "Correct" }));
+    expect(screen.getByLabelText("Value")).toHaveValue("1250");
+    expect(screen.getByLabelText("Unit")).toHaveValue("MWh");
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "1300" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Typo in the read" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    expect(onPersistCorrect).toHaveBeenCalledWith(expect.anything(), { value: "1300", unit: "MWh" }, "Typo in the read");
+  });
+
+  it("quotes such a figure, and offers it on the record's boxes, as stored", () => {
+    const onSaveAsk = vi.fn();
+    const { card } = renderBill(undefined, onSaveAsk, thousands());
+    fireEvent.click(within(card()).getByRole("button", { name: "Request" }));
+    expect(screen.getByRole("textbox")).toHaveValue('Please confirm. We have "1250 MWh".');
+    expect(asPrinted("activity_quantity", "1250", "MWh", thousands()())).toEqual({ number: "1,250", unit: "MWh" });
+  });
+
+  it("opens ton-hours in the screen's word, and sends the read's name back", () => {
+    const read = () => reviewValuesFromFields([field(candidate("activity_quantity", "900", 900, { unit: "ton_hour" }))], [DOC]);
+    const { card, onPersistCorrect } = renderBill(undefined, undefined, read);
+    fireEvent.click(within(card()).getByRole("button", { name: "Correct" }));
+    expect(screen.getByLabelText("Unit")).toHaveValue("ton-hours");
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Typo in the read" } });
+    expect(screen.getByRole("button", { name: "Save correction" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "950" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    expect(onPersistCorrect).toHaveBeenCalledWith(expect.anything(), { value: "950", unit: "ton_hour" }, "Typo in the read");
   });
 
   it("asks the client in words that quote the bill, and saves the request's period as data", () => {

@@ -7,7 +7,7 @@ import { periodAsData } from "../utils/formatPeriod";
 import { anchorOf } from "../utils/sourceAnchor";
 import { withRecordPeriods } from "../utils/recordPeriods";
 import { decodeReviewCandidateToken } from "./fieldAdapter";
-import { asPrinted, printedUnitsByRecord } from "./printedValue";
+import { asPrinted, originalAs, printedUnitsByRecord } from "./printedValue";
 import { warningFlags } from "../utils/valueWarnings";
 
 /**
@@ -126,7 +126,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         methodologyFieldId: fieldNameOf(field) ?? undefined,
         reviewState: accepted ? "accepted" : corrected ? "corrected" : rejected ? "rejected" : "to_review",
         originalValue: corrected ? field.value : undefined,
-        originalAs: corrected && field.value !== null ? asPrinted(field, candidate, printedUnits, true) ?? { value: field.value, unit: field.unit ?? "" } : undefined,
+        originalAs: corrected && field.value !== null ? originalAs(field, candidate, printedUnits) : undefined,
         record: [
           {
             kind: "machine",

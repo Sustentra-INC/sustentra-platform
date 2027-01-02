@@ -44,9 +44,7 @@ function staleText(state: Pick<Signature, "stale_parts" | "stale_reason">): stri
   // A summary document's (PRO-62) has two things that can change.
   if (state.stale_parts?.includes("reading")) return "The document was read again.";
   if (state.stale_parts?.includes("accept")) return "Its Accept no longer stands.";
-  const parts = state.stale_parts?.length ? state.stale_parts.join(", ") : null;
-  const reason = state.stale_reason && state.stale_reason !== parts ? state.stale_reason : null;
-  return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
+  return `Changed since it was signed off: ${state.stale_reason || state.stale_parts?.join(", ") || "something it depends on"}.`;
 }
 
 /** What a refused write changes beyond its message: the archive banner, the engagement list, read-only. */

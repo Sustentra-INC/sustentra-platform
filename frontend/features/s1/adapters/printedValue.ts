@@ -30,7 +30,8 @@ export function asPrinted(
   if (quantity && converted && typeof candidate.normalized_value === "number" && raw !== null && raw !== undefined && (NUMBER.test(String(raw).trim()) || (credits && CREDIT.test(String(raw).trim())))) {
     const unit = candidate.field_name !== "activity_quantity" || field.printedUnit ? field.printedUnit : printedUnits.get(recordKeyOf(field.documentId, candidate.candidate_id));
     const printed = String(raw).trim();
-    if (unit) return { value: CREDIT.test(printed) ? printed : grouped(printed), unit, converted: true };
+    const guessed = candidate.field_name === "activity_quantity" && !field.printedUnit;
+    if (unit) return { value: CREDIT.test(printed) ? printed : grouped(printed), unit, converted: true, ...(guessed ? { unitGuessed: true } : {}) };
   }
   if (converted && typeof candidate.normalized_value === "string" && typeof raw === "string" && raw.trim() && raw.trim() !== value) {
     return { value: raw.trim(), unit: "", converted: true }; // the unit itself: "kWh" read, MWh recorded
@@ -41,6 +42,16 @@ export function asPrinted(
     return { value: grouped(value), unit: field.unit ?? "" };
   }
   return undefined;
+}
+
+/** The read's value as "was" says it: as printed, else as stored (also where the printed unit would be a guess). */
+export function originalAs(
+  field: ExtractedField,
+  candidate: ReturnType<typeof decodeReviewCandidateToken>,
+  printedUnits: Map<string, string>
+): ReviewValue["originalAs"] {
+  const printed = asPrinted(field, candidate, printedUnits, true);
+  return printed && !printed.unitGuessed ? printed : { value: field.value ?? "", unit: field.unit ?? "" };
 }
 
 /** A plain number, with or without thousands separators: "182400", "182,400", "-1250.5". */
