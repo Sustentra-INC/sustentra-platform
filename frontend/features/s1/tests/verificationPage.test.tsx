@@ -386,6 +386,17 @@ describe("never a partial difference, and nothing compared with an incomplete to
     expect(total.partialNote).toMatch(/^Partial: at least .* open\.$/);
   });
 
+  it("names an open category once, with the verb its name takes", () => {
+    const note = (sources: string[]) => {
+      const recalculation = structuredClone(liveExample) as unknown as Recalculation;
+      const node = recalculation.rollup!.nodes.scope1_total!;
+      node.missing = sources.map((source) => ({ ...node.missing![0], source })) as typeof node.missing;
+      return liveResultsFromRecalculation(recalculation).boxTotals.scope1!.partialNote;
+    };
+    expect(note(["mobile_combustion", "mobile_combustion"])).toMatch(/while mobile combustion is open\.$/);
+    expect(note(["process_sources"])).toMatch(/while process sources are open\.$/);
+  });
+
   it("shows — , never 0, for a refrigerant line whose GWP is still needed", () => {
     const needed = calc("r454b", null, 0, { category: "fugitive" as CalculationLine["category"], counts_toward: "fugitive" as CalculationLine["counts_toward"], level2: "R-454B", level2_key: "r454b", flags: ["refrigerant_gwp_needed"] });
     expect(lineTotal(needed)).toBeNull();

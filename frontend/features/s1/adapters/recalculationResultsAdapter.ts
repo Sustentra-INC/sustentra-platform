@@ -878,7 +878,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   // The server's line says it once; the browser-built line stays only where the server sends nothing (older backend, demo).
   const notes = serverZero(result, spec.box as CountedAsZeroKey) ? [] : countedAsZero(node.countedAsZero);
   const reported = out?.reported ?? null;
-  const open = node.missing.map((m) => m.source).filter((s): s is RollupSourceKey => s !== "biogenic_combustion");
+  const open = [...new Set(node.missing.map((m) => m.source))].filter((s): s is RollupSourceKey => s !== "biogenic_combustion");
   const locked = Boolean(out?.locked || node.locked);
   const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
