@@ -679,6 +679,16 @@ describe("raising a request again after a try that got no answer", () => {
     expect(idSent(2)).not.toBe(idSent(1));
   });
 
+  it("goes to the engagement of the screen it was written on, whatever is open when it is sent", async () => {
+    fetchMock.mockImplementation(() => json(serverAsk()));
+    const { result, rerender } = renderStore();
+    const written = result.current; // a window of ENG-1, still open when ENG-2 opens
+    rerender({ engagementId: "ENG-2" });
+    await act(async () => void (await written.saveAsk(draft)));
+    expect(lastCall().url).toBe("/api/v1/engagements/ENG-1/requests");
+    expect(result.current.asks).toEqual([]);
+  });
+
   it("does not reuse the id in another engagement", async () => {
     vi.useFakeTimers();
     let posts = 0;

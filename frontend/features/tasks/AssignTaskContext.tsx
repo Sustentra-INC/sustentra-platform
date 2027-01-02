@@ -34,14 +34,16 @@ export function AssignTaskProvider({
   engagementId: string | null;
   children: ReactNode;
 }) {
-  const [target, setTarget] = useState<AssignTarget | null>(null);
-  const open = useCallback<Assign>((next) => setTarget(next), []);
+  // With the engagement it was opened in: another one's window never shows, or assigns, it.
+  const [asked, setAsked] = useState<{ target: AssignTarget; engagementId: string | null } | null>(null);
+  const target = asked && asked.engagementId === engagementId ? asked.target : null;
+  const open = useCallback<Assign>((next) => setAsked({ target: next, engagementId }), [engagementId]);
   const value = useMemo<Assign | null>(() => (orgId ? open : null), [orgId, open]);
   return (
     <AssignContext.Provider value={value}>
       {children}
       {orgId && target ? (
-        <AssignTaskDialog orgId={orgId} engagementId={engagementId} target={target} onClose={() => setTarget(null)} />
+        <AssignTaskDialog orgId={orgId} engagementId={engagementId} target={target} onClose={() => setAsked(null)} />
       ) : null}
     </AssignContext.Provider>
   );
