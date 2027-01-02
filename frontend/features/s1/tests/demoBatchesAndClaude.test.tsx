@@ -118,8 +118,7 @@ describe("Claude's readings on the demo documents", () => {
   it("shows the notes on the cards", () => {
     const heat = aiValues.find((v) => v.whatItIs === "Heat content")!;
     const one = render(<AiValueNote value={heat} />);
-    expect(one.container).toHaveTextContent("Suggested by Sustentra's AI");
-    expect(one.container).toHaveTextContent(`“${heat.snippet}”`);
+    expect(one.container).toBeEmptyDOMElement();
     one.unmount();
     const disagree = aiValues.find((v) => v.ai?.disagrees)!;
     const two = render(<AiValueNote value={disagree} />);

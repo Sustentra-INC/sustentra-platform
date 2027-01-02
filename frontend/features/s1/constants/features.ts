@@ -51,3 +51,10 @@ export const SHOW_CLIENT_PORTAL: boolean = false;
  * are approved. These buttons send real email.
  */
 export const SHOW_CLIENT_ACCESS: boolean = false;
+
+/**
+ * SHOW_NEW_GLOSSARY: the Glossary page of the 29 Dec design sheet (colour key, status grid, word lists, search), reading
+ * its words and marks from constants/statusWords.ts. Off: today's Glossary page stays exactly as it is. true replaces it
+ * at the same address and menu place.
+ */
+export const SHOW_NEW_GLOSSARY: boolean = false;

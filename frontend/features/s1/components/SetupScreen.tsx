@@ -47,7 +47,7 @@ const REGULATION_OPTIONS = [
 const METHODOLOGY_OPTIONS = ["GHG Protocol Corporate Standard"];
 // Scope 3 is not calculated, so it is not offered (realness audit, M8). An engagement saved with another scope keeps
 // showing its saved choice until it is changed.
-const ASSURANCE_STANDARD_OPTIONS = ["ISO 14064-3"];
+export const ASSURANCE_STANDARD_OPTIONS = ["ISO 14064-3"];
 const ASSURANCE_LEVEL_SEG = [
   { value: "Limited assurance", label: "Limited" },
   { value: "Reasonable assurance", label: "Reasonable" },
