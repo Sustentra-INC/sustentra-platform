@@ -22,7 +22,9 @@ import { columnLetter, findInLine, sameText, type OpenedPlace } from "../utils/s
 export interface SheetContent {
   name: string | null;
   columns: number;
-  rows: { number: number | null; cells: (string | null)[] }[];
+  /** `cells` is the text as it was read, which marks are matched on; `shown` is what to print instead, by column (a
+   *  date cell, as the sheet itself prints it). */
+  rows: { number: number | null; cells: (string | null)[]; shown?: Record<string, string> }[];
   /** A workbook sheet whose cells were not sent with the file: read when it is opened. */
   loaded?: false;
   /** The rows here are not all of the sheet. */
@@ -430,7 +432,7 @@ export function DocumentContentView({
                     )}
                   </th>
                   {columns.map((c) => {
-                    const text = row.cells[c] ?? "";
+                    const text = row.shown?.[c] ?? row.cells[c] ?? "";
                     const entry = row.number !== null ? spots.get(`s${sheet}:r${row.number}:c${c}`) : undefined;
                     return (
                       <td
