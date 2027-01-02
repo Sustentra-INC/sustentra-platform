@@ -135,6 +135,20 @@ def test_record_as_sent_emails_nobody_and_the_contacts_it_names_are_the_last_rec
     assert mailed() == [SAM["email"]]
 
 
+def test_recorded_as_sent_with_nobody_ticked_emails_nobody_later() -> None:
+    engagement, dana, sam, _, _ = two_clients()
+    assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",
+               body={"client_contacts": [dana]}).status_code == 200
+    MAILS.clear()
+    send(engagement, sentTo=[])
+    team_reply(engagement)
+    post(engagement, "/ASK-1/follow-up")
+    assert mailed() == []
+    send(engagement, **MESSAGE, recipients=to(sam), again=True)  # a later send names who is emailed from then on
+    team_reply(engagement)
+    assert mailed() == [SAM["email"], SAM["email"]]
+
+
 def test_a_request_with_no_recorded_recipients_emails_its_tagged_contacts_as_before() -> None:
     engagement, dana, _, _, _ = two_clients()
     assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",

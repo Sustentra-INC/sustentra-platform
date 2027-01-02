@@ -1468,7 +1468,7 @@ function RequestsView({
             setSending(true);
             const again = orderedIds.length === 1 && asks.find((a) => a.id === orderedIds[0])?.state === "requested";
             const options: SendOptions = {
-              ...(sentTo?.length ? { sentTo } : {}),
+              ...(sentTo ? { sentTo } : {}), // an empty list says nobody was ticked
               ...(again ? { again, ...(mine.seen ? { seenActivityAt: mine.seen } : {}) } : {}),
             };
             settle(
@@ -2454,9 +2454,9 @@ function RequestThreadPanel({
     files: thread?.requestFiles ?? [],
   };
   const notSent = ask.state === "not_yet_sent";
-  // Who the request last went to; before that, or on an older one, the engagement's contact.
+  // Who the request last went to. A draft names the engagement's contact; one sent to nobody recorded names nobody.
   const sentTo = firstNames((ask.sentTo ?? []).map((c) => c.name));
-  const firstName = sentTo || (engagement.clientContact?.name ?? "").split(" ")[0] || "the client";
+  const firstName = sentTo || (notSent && (engagement.clientContact?.name ?? "").split(" ")[0]) || "the client";
 
   return (
     <div

@@ -29,13 +29,13 @@ const again: Ask = {
   ],
 };
 
-function draw() {
+function draw(ask: Ask = again) {
   const onSend = vi.fn(() => 1);
   render(
     <EvidenceRequests
-      treeApi={demoTreeApi(() => ({ asks: [again] })).api}
+      treeApi={demoTreeApi(() => ({ asks: [ask] })).api}
       engagement={engagement}
-      asks={[again]}
+      asks={[ask]}
       coverage={{ rules: coverageRules }}
       onOpenSource={vi.fn()}
       onSaveAsk={vi.fn()}
@@ -64,6 +64,25 @@ describe("sending a request again", () => {
       expect.objectContaining({ recipients: [{ contactId: "c-sam" }] }),
       { again: true, seenActivityAt: expect.any(String) }
     );
+  });
+
+  it("tells the server when nobody was ticked, so nobody tagged is emailed later", () => {
+    const draft: Ask = { ...seedAsks[0], state: "not_yet_sent", sentTo: undefined, sends: undefined };
+    const onSend = draw(draft);
+    fireEvent.click(screen.getByRole("button", { name: `Actions for ${SCAN}` }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Send to client" }));
+    const panel = within(screen.getByRole("dialog", { name: "Send requests" }));
+    for (const box of panel.getAllByRole("checkbox", { name: /Made Up/ })) if ((box as HTMLInputElement).checked) fireEvent.click(box);
+    fireEvent.click(panel.getByRole("button", { name: "Record as sent" }));
+    expect(onSend).toHaveBeenCalledWith([draft.id], expect.anything(), undefined, { sentTo: [] });
+  });
+
+  it("names nobody in the reply box of a sent request that kept no recipients", () => {
+    draw({ ...again, sentTo: undefined });
+    fireEvent.click(document.querySelector(`[data-thread-for="${again.id}"]`)!);
+    expect(screen.getByRole("region", { name: `Thread: ${SCAN}` })).not.toHaveTextContent("Reply to Dana");
+    expect(screen.queryByLabelText("Reply to Dana")).toBeNull();
+    expect(screen.queryByPlaceholderText(/Reply to Dana/)).toBeNull();
   });
 
   it("shows every message sent, the first one too", () => {

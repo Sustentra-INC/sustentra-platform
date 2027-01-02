@@ -1126,7 +1126,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="7"
+                colspan="6"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1829,7 +1829,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="7"
+                colspan="6"
               >
                 <span
                   class="s1-reqtree-label"
@@ -2356,7 +2356,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="7"
+                colspan="6"
               >
                 <span
                   class="s1-reqtree-label"

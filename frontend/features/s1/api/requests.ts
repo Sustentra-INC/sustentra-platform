@@ -199,7 +199,7 @@ export function sendRequests(
   options?: SendOptions
 ): Promise<SentRequest> {
   const body: { askIds: string[]; lineNumbers?: Record<string, number> } & Partial<SendMessage> & SendOptions = { askIds };
-  if (options?.sentTo?.length) body.sentTo = options.sentTo;
+  if (options?.sentTo) body.sentTo = options.sentTo;
   if (options?.again) body.again = true;
   if (options?.seenActivityAt) body.seenActivityAt = options.seenActivityAt;
   if (lineNumbers && Object.keys(lineNumbers).length > 0) body.lineNumbers = lineNumbers;

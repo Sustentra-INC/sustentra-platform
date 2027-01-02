@@ -727,6 +727,8 @@ button.s1-state:focus-visible { outline: var(--focus-ring); outline-offset: var(
   color: var(--ink-3);
 }
 .s1-menu__item--danger .s1-menu__item-icon { color: var(--state-blocking-fg); }
+/* In a menu where some items have an icon, the others start at the same place as their labels. */
+.s1-menu__panel:has(.s1-menu__item-icon) .s1-menu__item:not(:has(.s1-menu__item-icon)) { padding-left: calc(var(--sp-2-5) + var(--sp-4) + var(--sp-2-5)); }
 
 .s1-menu__sep {
   height: var(--hairline-width);
@@ -3089,12 +3091,13 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 /* PRO-168: the thread, its reply box, the withdraw box and the record sit under their request's title. The thread's own
    blocks already pad by --sp-4-5, the withdraw box by --sp-3. */
 .s1-cr-reqs .s1-reqtree tr.s1-reqtree-under > td { --reqtree-title-x: calc(var(--req-col-handle) + (var(--reqtree-depth, 0) + 1) * var(--reqtree-indent)); padding-left: var(--reqtree-title-x); }
-.s1-cr-reqs .s1-reqtree tr.s1-reqthread-row > td { padding-left: calc(var(--reqtree-title-x) - var(--sp-4-5)); }
-.s1-cr-reqs .s1-reqtree tr.s1-req-subrow > td { padding-left: calc(var(--reqtree-title-x) - var(--sp-3)); }
+.s1-cr-reqs .s1-reqtree tr.s1-reqthread-row > td { padding-left: var(--reqtree-title-x); }
+.s1-cr-reqs .s1-reqtree tr.s1-req-subrow > td { --reqbox-x: calc(var(--reqtree-title-x) + var(--sp-4-5) - var(--sp-3)); padding-left: var(--reqbox-x); }
+.s1-reqtree tr.s1-req-subrow .s1-req-box { position: sticky; left: var(--reqbox-x); width: calc(100cqw - var(--reqbox-x)); box-sizing: border-box; }
 .s1-reqtree .s1-reqthread__messages { padding-left: 0; }
 .s1-reqthread { display: flex; flex-direction: column; }
 /* In the list it keeps to the card's own width, so its text and buttons are in view while the table scrolls sideways. */
-.s1-reqtree .s1-reqthread { --reqthread-x: calc(var(--reqtree-title-x) - var(--sp-4-5)); position: sticky; left: var(--reqthread-x); width: calc(100cqw - var(--reqthread-x)); box-sizing: border-box; }
+.s1-reqtree .s1-reqthread { --reqthread-x: var(--reqtree-title-x); position: sticky; left: var(--reqthread-x); width: calc(100cqw - var(--reqthread-x)); box-sizing: border-box; }
 .s1-reqthread__messages { list-style: none; margin: 0; padding: var(--sp-2-5) var(--sp-2-5) var(--sp-1); display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-reqthread__msg { display: flex; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); border-radius: var(--r-card); }
 .s1-reqthread__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1-5); }
