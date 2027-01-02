@@ -46,6 +46,7 @@ const EVENT_LABELS: Record<string, string> = {
   document_type_confirmed: "Document type confirmed",
   document_exact_copy_set_aside: "Document set aside as an exact copy",
   document_partial_accepted: "Partly read document accepted as is",
+  document_values_edited: "Document values edited",
   document_record_accepted: "Document record accepted",
   document_record_accept_undone: "Document record Accept undone",
   review_value_added: "Value added by a reviewer",
