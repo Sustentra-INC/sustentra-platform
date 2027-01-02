@@ -130,4 +130,18 @@ describe("the Activity log page (SHOW_NEW_ACTIVITY_LOG)", () => {
     expect(dayHeading(new Date(2026, 11, 31, 9, 0).toISOString(), NOW)).toBe("Thursday · 31 Dec 2026");
     expect(activityLogExportPath("e1", { who: "ai", sinceSignoff: true })).toContain("/engagements/e1/activity-log/export.csv?who=ai&since_signoff=true");
   });
+
+  it("keeps Load older activity usable after the filter is changed while it loads, then changed back", async () => {
+    const load = vi.fn(async (filters: LogFilters, cursor: string | null) =>
+      cursor ? new Promise<LogPage>(() => {}) : first([row(filters.step ?? "all", { detail: "" })], { next_cursor: "c", total: 9 })
+    );
+    setup(load);
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Load older activity" }));
+    expect(screen.getByRole("button", { name: "Load older activity" })).toBeDisabled();
+    choose("Step", /Findings/);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+    choose("Step", /Everything/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load older activity" })).toBeEnabled());
+  });
 });

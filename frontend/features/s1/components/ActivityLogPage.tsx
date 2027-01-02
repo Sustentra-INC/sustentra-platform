@@ -168,12 +168,15 @@ export function ActivityLogPage({ api, onEngagementGone }: { api: ActivityLogApi
     { value: "client", label: "Client" },
     { value: "ai", label: "Sustentra's AI" },
   ];
+  // Another list is asked for: older rows still on their way belong to the one left, which may be asked for again.
   const changed = <T,>(set: (value: T) => void) => (value: T) => {
+    setOlderOf(null);
     setProblem(null);
     set(value);
   };
   const filtered = Boolean(who || step || when);
   const clear = () => {
+    setOlderOf(null);
     setProblem(null);
     setWho("");
     setStep("");
