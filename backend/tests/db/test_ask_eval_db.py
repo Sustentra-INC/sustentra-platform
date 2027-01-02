@@ -44,8 +44,29 @@ def test_planted_picks_go_to_the_second_reading_within_the_same_cap(
     use(monkeypatch, model := FakeModel(cost=10_000))
     ask_eval.run([], 1, 0.025, planted=6)
     out = capsys.readouterr().out
-    assert len(model.judged) == 3 and "The cap is reached." in out  # 0.03: one call past it
-    assert "3 wrong: said yes" in out and "Cost: $0.03" in out
+    assert len(model.judged) == 3 and "The cap is reached: 3 of 8 answers were read." in out  # 0.03: one call past it
+    assert "2 wrong: said yes" in out and "1 right: said yes" in out and "Cost: $0.03." in out and "INCOMPLETE" in out  # mixed
+
+
+def test_the_planted_part_runs_whatever_the_questions_cost(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The scripted lookups of the planted part are no cost, and the tests' own $1 a month does not stop them."""
+
+    use(monkeypatch, model := FakeModel(tools(("get_engagement", {})), {"facts": [fact("eng:setup", field="period")]}, cost=500_000))
+    outcomes = ask_eval.run(["One?"], 1, 5.0, planted=3)
+    out = capsys.readouterr().out
+    assert outcomes == {"answered": 1} and len(model.judged) == 1 + 4 and "3 wrong: said yes" in out and "Cost: $3.50." in out and "INCOMPLETE" not in out, out
+
+
+@pytest.mark.parametrize("ends", [KeyboardInterrupt, RuntimeError])
+def test_a_call_that_gave_no_reply_is_counted(ends: type[BaseException], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def judge(content: str) -> dict[str, object]:
+        raise ends("x")
+
+    use(monkeypatch, FakeModel(tools(("get_engagement", {})), {"facts": [fact("eng:setup", field="period")]}, cost=20_000, judge=judge))
+    outcomes = ask_eval.run(["One?"], 1, 5.0)
+    out = capsys.readouterr().out
+    assert outcomes is not None and bool(outcomes["stopped early"]) is (ends is KeyboardInterrupt)
+    assert "Cost: $0.06, with 1 call that gave no reply, counted at $0.0200 each" in out, out
 
 
 def test_the_tally_and_the_cost_are_printed_when_the_cap_is_reached_or_the_run_breaks(
@@ -54,7 +75,8 @@ def test_the_tally_and_the_cost_are_printed_when_the_cap_is_reached_or_the_run_b
     use(monkeypatch, FakeModel(tools(("get_engagement", {})), final, cost=10_000))
     outcomes = ask_eval.run(["One?", "Two?", "Three?"], 1, 0.02, planted=3)
     out = capsys.readouterr().out
-    assert outcomes == {"ai_limit_reached": 1} and "Three?" not in out and "The cap is reached." in out and "Cost: $0.02" in out
+    assert outcomes is not None and outcomes[ask_eval.CAPPED] and "Two?" not in out and "The cap is reached: 1 of 3 questions were asked" in out
+    assert "Cost: $0.02" in out and "INCOMPLETE" in out
     use(monkeypatch, FakeModel(tools(("get_engagement", {})), final, cost=10_000))
     monkeypatch.setattr(ask_eval._Watch, "tell", lambda *_: 1 / 0)
     outcomes = ask_eval.run(["One?", "Two?"], 1, 5.0)

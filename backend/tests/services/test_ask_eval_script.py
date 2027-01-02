@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -40,3 +41,19 @@ def test_the_number_of_questions_is_limited(tmp_path: Path) -> None:
     assert ask_eval.questions(path, 3) == ["Question 0?", "Question 1?", "Question 2?"]
     assert len(ask_eval.questions(path, 1000)) == ask_eval.MAX_QUESTIONS and ask_eval.questions(path, -1) == []
     assert len(ask_eval.questions(ask_eval.QUESTIONS, 1000)) == 25
+
+
+@pytest.mark.parametrize("given", [[], ["--max-usd", "0"], ["--max-usd", "5.01"], ["--max-usd", "nan"]])
+def test_the_cap_is_always_given_and_at_most_five_dollars(given: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    for name in ("ENVIRONMENT", *LOCAL):
+        monkeypatch.setenv(name, LOCAL.get(name, ""))
+    monkeypatch.setattr(ask_eval, "run", lambda *_: pytest.fail("it ran"))
+    assert ask_eval.main(given) == 2 and "--max-usd" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("outcomes", "code"), [({"answered": 2}, 0), ({"answered": 1, ask_eval.CAPPED: 1}, 1), ({"stopped early": 1}, 1), (None, 2)])
+def test_a_run_that_is_cut_short_says_so_in_its_exit_code(outcomes: dict[str, int] | None, code: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ENVIRONMENT", *LOCAL):
+        monkeypatch.setenv(name, LOCAL.get(name, ""))
+    monkeypatch.setattr(ask_eval, "run", lambda *_: None if outcomes is None else Counter(outcomes))
+    assert ask_eval.main(["--max-usd", "2"]) == code
