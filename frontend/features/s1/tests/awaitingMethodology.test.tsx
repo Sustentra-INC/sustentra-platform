@@ -1,5 +1,6 @@
 /* @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { openScope1 } from "./scope1";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const responses = vi.hoisted(() => ({ byPath: {} as Record<string, unknown> }));
@@ -145,8 +146,7 @@ describe("opening a line with the gate closed", () => {
     responses.byPath["/engagements/ENG-1/recalculation"] = gated();
     responses.byPath["/reference/recalculation"] = { dataset: "x", gwp_sets: ["AR5"], egrid_subregions: [], stationary_fuels: [], mobile_fuels: [], reported_data_points: [] } as RecalculationReference;
     render(<Page />);
-    const stationary = await screen.findByRole("button", { name: /Natural gas/ });
-    fireEvent.click(stationary);
+    openScope1(await screen.findByRole("region", { name: "Reported vs recomputed" }), "Stationary combustion");
     const panel = await waitFor(() => screen.getByRole("region", { name: "Scope 1 › Stationary combustion by line" }));
     expect(within(panel).getByRole("button", { name: "Kent Cannery · MMBtu" })).toBeTruthy();
   });

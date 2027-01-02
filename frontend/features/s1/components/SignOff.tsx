@@ -23,6 +23,8 @@ export interface SignOffContextValue {
   states: ReadonlyMap<string, SignoffState>;
   /** Writes are off: a provider admin (403), or an archived engagement. */
   readOnly: "staff" | "archived" | null;
+  /** The states are not known: not read yet for this engagement, or the last read failed. */
+  unread?: boolean;
   /** role "preparer": a summary document's Accept, whose answer is not a sign-off state (don't pass it to onState). */
   post: (target: SignoffTarget, action: "sign" | "cancel", role?: "preparer") => Promise<SignoffState>;
   /** One target's new state (an answer, or `current` from 409 already_signed). */
@@ -44,9 +46,13 @@ function staleText(state: Pick<Signature, "stale_parts" | "stale_reason">): stri
   // A summary document's (PRO-62) has two things that can change.
   if (state.stale_parts?.includes("reading")) return "The document was read again.";
   if (state.stale_parts?.includes("accept")) return "Its Accept no longer stands.";
-  const parts = state.stale_parts?.length ? state.stale_parts.join(", ") : null;
-  const reason = state.stale_reason && state.stale_reason !== parts ? state.stale_reason : null;
-  return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
+  return `Changed since it was signed off: ${state.stale_reason || state.stale_parts?.join(", ") || "something it depends on"}.`;
+}
+
+/** A calculation line's Accept in words: "Accepted by <name> · <when>". */
+export function acceptedText(signature: Pick<Signature, "name" | "initials" | "at">): string {
+  const who = signature.initials || signature.name;
+  return `Accepted by ${signature.name.includes("@") ? who : signature.name} · ${formatStampTime(signature.at)}`;
 }
 
 /** What a refused write changes beyond its message: the archive banner, the engagement list, read-only. */
@@ -173,7 +179,8 @@ export function SignOffControl({
     const who = signature.initials || signature.name;
     const when = line ? formatStampTime(signature.at) : formatSavedAt(signature.at);
     const stale = signature.stale;
-    const explain = `${line ? "Accepted by" : "Signed off as reviewer by"} ${signature.name.includes("@") ? who : signature.name} · ${when}${stale ? `. ${staleText(signature)}` : ""}`;
+    const by = line ? acceptedText(signature) : `Signed off as reviewer by ${signature.name.includes("@") ? who : signature.name} · ${when}`;
+    const explain = `${by}${stale ? `. ${staleText(signature)}` : ""}`;
     const asking = signature.mine ? confirming : null;
     return (
       <span key={signature.user_id ?? `${signature.name}|${index}`} className="s1-signoff__row">
