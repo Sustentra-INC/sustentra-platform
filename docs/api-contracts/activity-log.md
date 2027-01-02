@@ -110,6 +110,7 @@ Rows are folded when read; stored events are not changed. One record Accept or i
 ```
 
 - `shown`, `total`, `summary` and `people` come with the first page only (no `cursor`). `shown` and `total` count rows over the whole log.
+- `summary` and `people` are left out when they cannot be read; the list still answers. Where the calculation cannot be run, values on calculation lines are all counted.
 - `who.kind` is `team`, `client` (with `company`) or `system` (name "Sustentra's AI").
 - `count` is the number of stored events in the row. `detail` may be `""`.
 - `summary`: values and answers that stand accepted now, each once; `after_edit` is how many of them are edited now. A removed Methodology row and a value on a calculation line that is gone are not counted. Values on documents are counted as the Evidence tree's `value_totals.accepted` counts them.

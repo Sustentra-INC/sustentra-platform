@@ -11,8 +11,12 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 
+from backend.app.api import engagement_activity as activity_api
+from backend.app.api import evidence_tree as tree_api
 from backend.app.api import recalculation as recalculation_api
+from backend.app.services import activity_rows as rows_service
 from backend.tests.db.test_calc_line_review_db import LINE
 from backend.tests.db.test_activity_log_page import T0, actions, ev, every_row, exported, page
 from backend.tests.db.test_document_record_db import (  # noqa: F401 - the fixtures
@@ -367,3 +371,43 @@ def test_saving_the_same_answer_again_says_no_change() -> None:
     assert act(engagement_id, MOBILE, "edit", {"value": "No"}).status_code == 200
     assert act(engagement_id, MOBILE, "edit", {"value": "Yes"}).status_code == 200
     assert edits(engagement_id) == ["No → Yes", ""]
+
+
+# --- a part beside the list that cannot be read does not close the page ---------------------------------------------
+def accepted_on_a_line() -> str:
+    engagement_id = create()["id"]
+    asyncio.run(_admin("DELETE FROM audit_logs"))
+    ev(engagement_id, "calc_line_decision",
+       {"line_key": LINE, "target": "input", "id": "activity.total", "side": "recomputed", "status": "accepted"})
+    return engagement_id
+
+
+async def raises(db: Any, *args: Any, **kw: Any) -> Any:
+    raise RuntimeError("made up")
+
+
+async def bad_query(db: Any, *args: Any, **kw: Any) -> Any:
+    await db.execute(text("SELECT 1 / 0"))
+
+
+@pytest.mark.parametrize("failure", [raises, bad_query])
+def test_the_page_opens_when_the_recalculation_fails(monkeypatch: pytest.MonkeyPatch, failure: Any) -> None:
+    logged: list[str] = []
+    monkeypatch.setattr(activity_api.logger, "warning", lambda message, **kw: logged.append(message))
+    engagement_id = accepted_on_a_line()
+    monkeypatch.setattr(recalculation_api, "run_recalculation", failure)
+    got = page(engagement_id)
+    assert got["summary"]["accepted"] == 1 and got["people"] and len(got["items"]) == 1
+    assert "activity_log_lines_unchecked" in logged
+
+
+@pytest.mark.parametrize("failure", [raises, bad_query])
+@pytest.mark.parametrize("part, where, name", [("summary", tree_api, "loaded_for"),
+                                               ("people", rows_service, "actor_ids")])
+def test_the_page_opens_without_a_part_it_cannot_read(monkeypatch: pytest.MonkeyPatch, failure: Any, part: str,
+                                                      where: Any, name: str) -> None:
+    engagement_id = accepted_on_a_line()
+    monkeypatch.setattr(where, name, failure)
+    got = page(engagement_id)
+    assert part not in got and ({"summary", "people"} - {part}).pop() in got
+    assert len(got["items"]) == 1 and got["total"] == got["shown"] == 1

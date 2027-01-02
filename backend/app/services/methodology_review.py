@@ -1143,6 +1143,11 @@ async def save_suggestion(db: AsyncSession, *, org_id: uuid.UUID, engagement_id:
     if not found or found[0]["payload"].get("removed"):
         return None
     updated = with_suggestion(found[0]["payload"], field, suggestion)
+    history = updated.get("history") or []
+    for i, event in enumerate(history):  # replaced values give way, oldest first; no event is dropped for a proposal
+        if payload_size(updated) <= MAX_PAYLOAD_BYTES:
+            break
+        history[i] = {k: v for k, v in event.items() if k != "from"}
     if payload_size(updated) > MAX_PAYLOAD_BYTES:
         raise MethodologyInvalid(f"The suggestion for '{field['label']}' is too long to record.")
     row = await workpaper_item_service.update_payload(db, engagement_id, KIND, field_id, updated, user_id)

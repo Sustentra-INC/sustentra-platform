@@ -16,10 +16,11 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 
 import csv
 import io
+import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
@@ -46,6 +47,8 @@ from backend.app.services.reviewed_evidence import REVIEWED
 
 router = APIRouter(prefix="/v1", tags=["engagement-activity"])
 register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
+logger = logging.getLogger("sustentra.activity_log")
+T = TypeVar("T")
 
 TEAM_ROLES = ("org_admin", "org_member", "provider_admin")
 
@@ -385,10 +388,26 @@ async def _line_values(db: AsyncSession, engagement: dict[str, Any], user: Curre
     keys = await rows_service.accepted_line_values(db, engagement)
     if not any(keys):  # only company-wide values: no line to look for
         return len(keys)
-    result = await tree_api.recalculation_for(db, engagement, user)
+    try:
+        async with db.begin_nested():  # a failed query in there must not end the page's transaction
+            result = await tree_api.recalculation_for(db, engagement, user)
+    except Exception as exc:  # which lines are gone is not known: every accepted value counts
+        logger.warning("activity_log_lines_unchecked", extra={"error_type": type(exc).__name__})
+        return len(keys)
     current = {str(line["key"]) for line in result.get("calculation_lines") or [] if line.get("key") is not None}
     locked = category_lock.locked_set(engagement.get("settings"))
     return sum(k is None or k in current or category_lock.category_of_target(k) in locked for k in keys)
+
+
+async def _beside_the_list(db: AsyncSession, part: str, load: Awaitable[T]) -> T | None:
+    """A part of the first page that is not the list itself. None when it cannot be read: the page opens without it."""
+
+    try:
+        async with db.begin_nested():  # the next part reads in the same transaction
+            return await load
+    except Exception as exc:
+        logger.warning("activity_log_part_unread", extra={"part": part, "error_type": type(exc).__name__})
+        return None
 
 
 @router.get("/engagements/{engagement_id}/activity-log", response_model=LogPage, response_model_exclude_none=True)
@@ -421,8 +440,8 @@ async def activity_log_page(
     answer = LogPage(items=items, next_cursor=next_cursor)
     if cursor is None:
         answer.shown, answer.total = await rows_service.count_rows(db, query)
-        answer.summary = await _summary(db, engagement, user)
-        answer.people = await _people(db, engagement)
+        answer.summary = await _beside_the_list(db, "summary", _summary(db, engagement, user))
+        answer.people = await _beside_the_list(db, "people", _people(db, engagement))
     return answer
 
 
