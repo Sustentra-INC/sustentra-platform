@@ -163,6 +163,7 @@ class _Totals:
     records_left_out: set[tuple[str, str]]  # (document, record label)
     duplicates: dict[str, set[str]]  # record key -> the keys it is flagged against, unless resolved
     rows: dict[str, dict[Any, dict[str, Any]]] | None = None  # document -> value id -> the row the page counts
+    awaiting: frozenset[tuple[str, str]] = frozenset()  # (document, record label) the calculation waits on
 
 
 async def _loaded(ctx: Context, db: AsyncSession) -> Any:
@@ -236,7 +237,9 @@ def _keep_totals(ctx: Context, r: dict[str, Any]) -> _Totals:
         {str(ln.get("key")) for ln in r.get("calculation_lines") or []
          if ln.get("excluded_from_boundary") or ln.get("locked")},
         {(str(x.get("document_id")), str(x.get("record"))) for x in r.get("excluded") or []}, duplicates,
-        _page_rows(r))
+        _page_rows(r),
+        frozenset((str(x.get("document_id")), str(x.get("record"))) for x in r.get("awaiting_review") or []
+                  if isinstance(x, dict)))
     return held
 
 
@@ -292,8 +295,21 @@ def _held_back(doc: Any, record: Any, totals: _Totals) -> bool:
 
 
 _STANDING = {"summary": "summary document or company workbook: reference only, never added to other values",
-             "not_counted": "no: left out of the totals (not filed to a line, excluded or set aside)",
+             "not_counted": "no: left out of the totals (not filed to a line, excluded, set aside, or another value it needs is not accepted)",
+             "waiting": "no: not accepted yet, and only accepted or edited values are in the totals",
+             "rejected": "no: rejected",
              "unknown": "not known"}
+
+
+def _in_totals(standing: str, item: Any) -> dict[str, str]:
+    """What a lookup says of a value's place in the totals. ``standing`` is its record's; ``item``: the value, or the
+    quantity its record rests on. Only an accepted or edited one counts, whatever line it is filed to."""
+
+    from backend.app.services.reviewed_evidence import REVIEWED
+
+    if standing == "counted" and item is not None and item.status not in REVIEWED:
+        standing = "rejected" if item.status == "rejected" else "waiting"
+    return {"in_totals": _STANDING[standing]} if standing in _STANDING else {}
 
 
 def _line_tag(label: Any, level2: Any) -> str:
@@ -303,6 +319,18 @@ def _line_tag(label: Any, level2: Any) -> str:
     if name.casefold() == "company-wide" and kind:
         return f"{kind}, {name}"
     return name
+
+
+def _row_in_totals(standing: str, row: dict[str, Any]) -> dict[str, str]:
+    """The same of a line schedule's row, which waits while any value it needs does."""
+
+    from backend.app.services.reviewed_evidence import REVIEWED
+
+    decision = row.get("decision")
+    if standing == "counted" and (decision not in REVIEWED or row.get("waiting_on")):
+        standing = ("rejected" if decision == "rejected" else
+                    "not_counted" if decision == "awaiting_other_fields" else "waiting")
+    return {"in_totals": _STANDING[standing]} if standing in _STANDING else {}
 
 
 Tool = Callable[[Context, AsyncSession, ToolArgs, Collector], Awaitable[dict[str, Any]]]
@@ -485,6 +513,7 @@ async def list_documents(ctx: Context, db: AsyncSession, args: ToolArgs, refs: C
         refs.append(Ref(ref, "document", clip(d.get("file_name"), 120) or "Document", document_id=str(d["document_id"])))
         out.append({"ref": ref, **_pick(d, ("file_name", "document_type", "processing_status", "read_outcome",
                                              "uploaded_by", "uploaded_at")),
+                    "uploaded_by_the_client": bool(d.get("uploaded_by_client")),
                     "halted": bool(d.get("halted")), "partly_read": bool(d.get("partly_read")),
                     "set_aside": d.get("set_aside"), **({"halt_reason": clip(d.get("halt_reason"), 200)}
                                                         if d.get("halted") else {}),
@@ -510,6 +539,27 @@ def _review_of(doc: Any) -> str:
     return "accepted" if done == len(states) else "not accepted" if not done else "partly accepted"
 
 
+@dataclass(frozen=True)
+class _Came:
+    activity: dict[str, Any]  # every request's replies, our team's included, as the request list counts them
+    replies: dict[str, tuple[int, int, str]]  # request id -> the client's own replies, their files, the day of the last
+
+
+# THE one place that says which replies are the client's answer: what the client wrote, never our own team's messages. A
+# client response our team enters for the client is the client's too (the system's line about filing its file is not).
+_BY_THE_CLIENT = "(r.author_kind = :client OR (r.client_response AND r.author_kind <> :system))"
+
+
+async def _from_the_client(db: AsyncSession, engagement_id: Any) -> _Came:
+    rows = await db.execute(
+        text("SELECT r.ask_id, count(*) AS replies, max(r.created_at) AS last, coalesce(sum("
+             "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id)), 0) AS files "
+             "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND NOT r.opening "
+             f"AND {_BY_THE_CLIENT} GROUP BY r.ask_id"), {"eid": engagement_id, "client": request_service.CLIENT, "system": replies.SYSTEM})
+    return _Came(await replies.activity(db, engagement_id), {
+        str(row["ask_id"]): (int(row["replies"]), int(row["files"]), request_service.stamp(row["last"])[:10]) for row in rows.mappings()})
+
+
 async def records(ctx: Context) -> ask_facts.Records:
     """Every record an answer's facts are checked against, read from the engagement itself. Raises when it cannot be."""
 
@@ -522,7 +572,7 @@ async def records(ctx: Context) -> ask_facts.Records:
         loaded = await _loaded(ctx, db)
         totals = await _totals(ctx, db)
         requests = await workpaper_item_service.list_items(db, ctx.engagement["id"], "ask")
-        activity = await replies.activity(db, ctx.engagement["id"])
+        came = await _from_the_client(db, ctx.engagement["id"])
         decided = await workpaper_item_service.list_items(db, ctx.engagement["id"], methodology_review.KIND)
         approach = await consolidation_basis.accepted_approach(db, ctx.engagement["id"])
     if totals is None:
@@ -553,7 +603,7 @@ async def records(ctx: Context) -> ask_facts.Records:
         for position, record in enumerate(doc.records if doc else []):
             assert doc is not None
             site = _site_of(ctx, doc.facility_ids[position] if position < len(doc.facility_ids) else None)
-            held = _held_back(doc, record, totals)
+            held = (doc.document_id, record.label) in totals.awaiting
             standing = _record_standing(doc, position, record, doc in loaded.aside, totals)
             flagged = flagged or any(totals.duplicates.get(record_key_of(x)) for x in (record.parts or [record]))
             unit_field = record.fields.get("activity_unit")
@@ -565,7 +615,7 @@ async def records(ctx: Context) -> ask_facts.Records:
             for key, field_ in record.fields.items():
                 if field_.status == "rejected":
                     continue
-                reviewed = field_.status in REVIEWED and not (held and key in _QUANTITIES and doc not in loaded.aside)
+                reviewed = field_.status in REVIEWED and not (held and key in _QUANTITIES)
                 fields.append(reviewed)
                 if not (key in _QUANTITIES or (summary and key.endswith("_total"))):
                     continue
@@ -582,15 +632,24 @@ async def records(ctx: Context) -> ask_facts.Records:
             else "")
         out.documents[f"doc:{item['document_id']}"] = ask_facts.DocState(
             clip(item.get("file_name"), 120) or "Document", tuple(values), tuple(fields), bool(item.get("withdrawn")),
-            bool(item.get("set_aside") or item.get("withdrawn")), flagged, halted, frozenset(tags), frozenset(sites))
+            bool(item.get("set_aside") or item.get("withdrawn")), flagged, halted, frozenset(tags), frozenset(sites),
+            bool(item.get("uploaded_by_client")))
+        if day := str(item.get("uploaded_at") or "")[:10]:
+            out.dates[f"doc:{item['document_id']}"] = {"received": day}
     for row in requests:
         ask_ = row.get("payload")
         if isinstance(ask_, dict) and ask_.get("id"):
-            s = rts.request_summary(ask_, rts.key_of(ask_), None, activity.get(str(ask_.get("id"))))
+            s = rts.request_summary(ask_, rts.key_of(ask_), None, came.activity.get(str(ask_.get("id"))))
             digits = re.search(r"\d+", str(s.get("requestNumber") or s["id"]))
             out.requests[f"req:{safe(s['id'])}"] = (int(digits[0]) if digits else None,
                                                     frozenset({str(s.get("state")), str(s.get("status"))}),
                                                     str(s.get("title") or ""))
+            sent_back = came.replies.get(str(ask_["id"]), (0, 0, ""))
+            out.asked[f"req:{safe(s['id'])}"] = (*sent_back[:2], str(s.get("text") or ""))
+            happened = {str(e.get("kind")): str(e.get("at") or "")[:10] for e in ask_.get("history") or [] if isinstance(e, dict)}
+            out.dates[f"req:{safe(s['id'])}"] = {k: v for k, v in (
+                *((kind, happened.get(kind, "")) for kind in ("raised", "sent", "resolved", "withdrawn")),
+                ("the client's last reply", sent_back[2])) if v}
     gwp: Any = next((row["payload"] for row in decided if row["item_key"] == "gwp"), {})
     chosen = (gwp.get("decision") or {}) if isinstance(gwp, dict) else {}
     value = chosen.get("value") if chosen.get("status") == "accepted" else None
@@ -600,7 +659,8 @@ async def records(ctx: Context) -> ask_facts.Records:
     out.setup = frozenset(" ".join(str(x).casefold().replace("-", " ").split()) for x in known if x)
     out.about = {k: v for k, v in (
         ("accepted approach", approach), ("accepted GWP set", value.get("set") if isinstance(value, dict) else value),
-        ("client", ctx.engagement.get("client_name")),
+        ("client", ctx.engagement.get("client_name")), ("status", ctx.engagement.get("status")),
+        ("reporting period", [str(shown_dates(day)) for day in period if day]),
         ("client contacts", [c.get("name") for c in settings.get("clientContacts") or [] if isinstance(c, dict)])) if v}
     for entry in _exclusions({row["item_key"]: row["payload"] for row in decided}, Collector()):
         out.exclusions[entry["ref"]] = "accepted" if entry["review_status"] == "accepted" else "waiting"
@@ -664,16 +724,19 @@ def _quantities(ctx: Context, doc: Any, loaded: Any, totals: _Totals | None, ref
                                         "transaction_date")
                     if (f := record.fields.get(k)) and (v := f.value if f.status in REVIEWED else f.extracted)}
             counted = reviewed if summary or page is None else row is not None and reviewed
-            state = standing if counted or summary or standing == "not_counted" else "not_counted" if reviewed \
-                else f"{standing}, not accepted"
-            if summary and not reviewed:
-                state = f"{standing}, not accepted"
-            found.append(_Held(key, site, unit, what, state, counted, not reviewed, number, record.record_index,
+            # as the calculation does: a value filed to a line that nobody has accepted is in no total
+            place = standing if counted or summary or not reviewed else "not_counted"
+            state = "not_counted" if place == "counted" and not reviewed else place
+            if not reviewed and place != "not_counted":
+                state += ", not accepted"
+            held = totals is not None and (doc.document_id, record.label) in totals.awaiting
+            found.append(_Held(key, site, unit, what, state, place, _in_totals(place, item), reviewed and not held,
+                               counted, not reviewed, number, record.record_index,
                                position, keys, when))
     for row in (page or {}).values():  # a document's accepted total is a row of its own
         if row not in used and (number := _number_of(row.get("quantity"))) is not None and row.get("unit"):
             index = len(found)
-            found.append(_Held("activity_quantity", "", str(row["unit"]), "", "counted", True, False, number, None,
+            found.append(_Held("activity_quantity", "", str(row["unit"]), "", "counted", "counted", {}, True, True, False, number, None,
                                -1 - index, frozenset(), {"service_period_start": str(row.get("period_start") or ""),
                                                          "service_period_end": str(row.get("period_end") or "")}))
     groups: dict[tuple[str, str, str, str, str], list[_Held]] = {}
@@ -704,7 +767,10 @@ class _Held:
     site: str
     unit: str
     what: str
-    state: str
+    state: str  # what the model reads in the figure's name
+    standing: str  # of its record, for ``calculate``: whether it may be added once it is accepted
+    in_totals: dict[str, str]
+    accepted: bool
     counted: bool
     pending: bool
     number: Decimal
@@ -720,7 +786,6 @@ def _quantity_entry(doc: Any, group: list[_Held], totals: _Totals | None, refs: 
 
     first = group[0]
     key, site, unit, what = first.key, first.site, first.unit, first.what
-    standing, _, waiting = first.state.partition(", ")
     total = sum((r.number for r in group), Decimal(0))
     if not math.isfinite(float(total)):
         return None
@@ -751,17 +816,15 @@ def _quantity_entry(doc: Any, group: list[_Held], totals: _Totals | None, refs: 
         label_field = next((label for k, label, *_ in DATA_POINTS if k == key), label_field)
     label = name  # what a source label calls a document: its file name, never an internal field or fuel key
     figure = f"quantity|{key}|{site}|{what}|{first.state}{suffix}".replace(";", ",")
-    _figure(refs, ref, figure, total, unit, label, standing=standing, records=keys, duplicates=flagged,
-            about=about, pending=pending, **identity)
+    _figure(refs, ref, figure, total, unit, label, standing=first.standing, records=keys,
+            duplicates=flagged, about=about, pending=pending, **identity)
     stated = summary and key.endswith("_total")
-    accepted = all(r.counted for r in group)
     return {"ref": ref, "figure": f"{ref}|{figure}", "field": label_field,
             "reported" if stated else "quantity": quantity(float(total)), "unit": unit,
             **({"total_of": key} if stated else {}), **({"on_line": lines} if lines else {}),
             **({"site": site} if site else {}), **({"of": what} if what else {}),
-            **period, "accepted": accepted,
-            **({"records": len(group)} if len(group) > 1 else {}),
-            **({"in_totals": _STANDING[standing]} if standing in _STANDING else {})}
+            **period, "accepted": all(r.accepted for r in group),
+            **({"records": len(group)} if len(group) > 1 else {}), **first.in_totals}
 
 
 def _covers_of_total(key: str) -> frozenset[tuple[str, ...]]:
@@ -825,6 +888,7 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
             said = item and (item.value if item.status in REVIEWED else item.extracted)
             if isinstance(said, str):
                 where[name] = said
+        rests_on = record.fields.get("activity_quantity") or record.fields.get("refrigerant_added")
         for name, item in record.fields.items():
             reviewed = item.status in REVIEWED
             ref_page = (item.source_reference or {}).get("page_number")
@@ -846,7 +910,7 @@ async def get_document_values(ctx: Context, db: AsyncSession, args: ToolArgs, re
             values.append({
                 "ref": ref, "record": record.record_index, "field": _field_label(name), "value": clip(shown, 200),
                 "unit": item.unit, "review_state": item.status,
-                **({"in_totals": _STANDING[standing]} if standing in _STANDING else {}),
+                **_in_totals(standing, item if name in _QUANTITIES else rests_on),
                 **({"possible_duplicate_or_overlap": True} if flagged else {}), **where,
                 **({"as_read": clip(item.extracted, 200)} if reviewed and item.extracted != item.value else {}),
                 **({"flags": list(item.flags)} if item.flags else {}),
@@ -957,7 +1021,7 @@ async def get_line_schedule(ctx: Context, db: AsyncSession, args: ToolArgs, refs
                         pending=frozenset() if accepted else frozenset({f"{did}:{month}:{v.get('page')}"}))
             picked["quantity"] = quantity(picked["quantity"])
         values.append({"ref": ref, **picked, **where,
-                       **({"in_totals": _STANDING[standing]} if standing in _STANDING else {}),
+                       **_row_in_totals(standing, v),
                        **({"ai_read": clip((v.get("ai_read") or {}).get("value"), 200)}
                           if v.get("ai_check") == "disagree" and v.get("ai_read") else {}),
                        **({"date_missing": True} if v.get("date_missing") else {}),
@@ -1339,8 +1403,8 @@ def _recalculation(r: dict[str, Any], args: ToolArgs, refs: Collector,
 
 async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Collector) -> dict[str, Any]:
     rows = await workpaper_item_service.list_items(db, ctx.engagement["id"], "ask")
-    activity = await replies.activity(db, ctx.engagement["id"])
-    summaries = [rts.request_summary(r["payload"], rts.key_of(r["payload"]), None, activity.get(str(r["payload"].get("id"))))
+    came = await _from_the_client(db, ctx.engagement["id"])
+    summaries = [rts.request_summary(r["payload"], rts.key_of(r["payload"]), None, came.activity.get(str(r["payload"].get("id"))))
                  for r in rows if isinstance(r.get("payload"), dict) and r["payload"].get("id")]
     status = args.status.strip().lower()
     if status:
@@ -1361,7 +1425,9 @@ async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
         ref = f"req:{safe(s['id'])}"
         refs.append(Ref(ref, "request", clip(s.get("title"), 120) or str(s["id"]), request_id=str(s["id"])))
         out.append({"ref": ref, **_pick(s, ("requestNumber", "title", "type", "state", "status", "category",
-                                            "raisedBy", "raisedAt", "documentId", "replyCount", "fileCount")),
+                                            "raisedBy", "raisedAt", "documentId")),
+                    "replies_from_the_client": came.replies.get(str(s["id"]), (0, 0, ""))[0],
+                    "files_from_the_client": came.replies.get(str(s["id"]), (0, 0, ""))[1],
                     "text": clip(s.get("text"))})
     return {"count": len(summaries), "by_status": counts, "requests": out, **({"more": more} if more else {})}
 
@@ -1840,6 +1906,16 @@ def _file_names(node: Any) -> set[str]:
     return set().union(*(_file_names(v) for v in node)) if isinstance(node, list) else set()
 
 
+def _quotes_of(node: Any) -> set[tuple[str, str]]:
+    """(document ref, its own words) of each quote a lookup gives."""
+
+    if isinstance(node, dict):
+        own = {(node["ref"], node["quote"])} if isinstance(node.get("quote"), str) and str(node.get("ref")).startswith("doc:") \
+            else set()
+        return own.union(*(_quotes_of(v) for v in node.values()))
+    return set().union(*(_quotes_of(v) for v in node)) if isinstance(node, list) else set()
+
+
 async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     """Run one lookup and return its result as the model sees it (JSON, cut to size). The sources it named that are
     still in that text become citable; the figures in it are the ones an answer may state."""
@@ -1889,6 +1965,9 @@ async def look(ctx: Context, call: ToolCall, evidence: Evidence) -> str:
     evidence.chars += len(text)
     evidence.numbers |= years
     evidence.facts += ask_claims.facts_of(shown_dates(result), rounded)
+    if isinstance(tolerance := result.get("tolerance_pct"), (int, float)):
+        evidence.settings.add(str(tolerance))
+    evidence.quotes |= _quotes_of(result)
     for row in result.get("exclusions") or []:
         if row["ref"] in evidence.refs:
             evidence.excluded[row["ref"]] = row["excluded"]

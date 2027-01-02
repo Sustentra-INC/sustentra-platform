@@ -4,15 +4,18 @@ unit conversions. Real lookups, a scripted model."""
 # ruff: noqa: F811 - the fixtures come from the other Ask tests
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 
 from backend.tests.services.ask_stated import stated
 from backend.app.services import ask_sustentra as ask
+from backend.app.services import ask_tools
 from backend.tests.db.test_ask_sustentra_db import (  # noqa: F401
     ORG_A, FakeModel, FakeStore, ask_it, engagement, fresh_throttle, seeded, store, use, wired)
-from backend.tests.db.test_engagements import pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import BASE, _admin, call, pytestmark  # noqa: F401
+from backend.tests.db.test_request_replies import client_reply, raise_and_send
 from backend.tests.services.test_calculation_lines import _elec, _gas
 
 NONE = {name: "" for name in ask.ToolArgs.model_fields}
@@ -108,7 +111,7 @@ def test_a_quantity_from_the_question_or_a_lookup_converts_and_no_other(wired: F
 
 
 def test_converting_a_value_not_accepted_says_so(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    given = figure("TacElecFeb", "activity_quantity", "Tacoma Works", "", "counted, not accepted")
+    given = figure("TacElecFeb", "activity_quantity", "Tacoma Works", "", "not_counted, not accepted")
     text = seen(wired, monkeypatch, DOCS, ("calculate", {"operation": "convert", "values": given + ";kWh"}))
     assert '"result":10000' in text and "1 value is not accepted yet" in text
 
@@ -302,3 +305,153 @@ def test_a_state_is_held_to_the_record_over_the_route(wired: FakeStore, monkeypa
     use(monkeypatch, FakeModel(looks, reply, reply, reply))
     body = ask_it(eid, "What is the state of these bills?").json()
     assert body["status"] == status, body
+
+
+GAS_LINE = "s1:stationary:natural-gas:company"
+STATES = {  # one bill each, of its own quantity: the state it is put in, and what the calculation makes of it
+    "accepted": (101, True), "edited": (102, True), "waiting": (103, False), "rejected": (104, False),
+    "withdrawn": (105, False), "copy": (106, False), "held": (107, False), "unfiled": (108, False),
+    "twin_a": (109, True), "twin_b": (109, True)}
+
+
+def standing_world(wired: FakeStore) -> str:
+    """A bill in every state a value can be in, each at its own month and fuel so that only the twins look alike."""
+
+    eid = engagement(wired, docs=0)
+    for n, (name, (quantity, _)) in enumerate(STATES.items()):
+        day = 1 if name.startswith("twin") else n + 2
+        bill = _gas(quantity, f"2025-03-{day:02d}", f"2025-03-{day:02d}", plant="Kent Cannery")
+        wired.add_document(name, "CT-S1-FUELQTY", [bill], engagement_id=eid, org_id=str(ORG_A),
+                           decision=None if name == "waiting" else "rejected" if name == "rejected" else "accepted")
+        for review in list(wired.reviews[name]):
+            if name == "edited" and review["field_name"] == "activity_quantity":
+                review |= {"decision": "edited", "reviewed_value": quantity, "reviewed_unit": "MMBtu"}
+            if name == "held" and review["field_name"] == "fuel_type":  # its fuel type is not accepted yet
+                wired.reviews[name].remove(review)
+    for name, decision in (("withdrawn", {"disposition": "withdrawn"}),
+                           ("copy", {"relationships": [{"kind": "duplicate", "otherDocumentId": "accepted"}]})):
+        made = call("PUT", f"{BASE}/{eid}/workpaper-items/document/{name}", "a_member", {"payload": {"documentId": name, **decision}})
+        assert made.status_code == 200, made.text
+    moved = call("POST", f"{BASE}/{eid}/documents/unfiled/placements", "a_member", {"from": GAS_LINE, "to": "supporting:unassigned"})
+    assert moved.status_code == 200, moved.text
+    return eid
+
+
+def test_every_lookup_says_what_the_calculation_does_with_a_value(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = standing_world(wired)
+    got: dict[str, Any] = {}
+    real = dict(ask_tools.TOOLS)
+
+    def kept(name: str) -> Any:
+        async def lookup(ctx: Any, db: Any, args: Any, refs: Any) -> dict[str, Any]:
+            got["ctx"] = ctx
+            out = await real[name](ctx, db, args, refs)
+            got.setdefault(name, {})[args.document_id or args.line_key] = out
+            return out
+        return lookup
+
+    for name in ("list_documents", "get_document_values", "get_line_schedule", "get_recalculation"):
+        monkeypatch.setitem(ask_tools.TOOLS, name, kept(name))
+    real_records = ask_tools.records
+
+    async def records(ctx: Any) -> Any:
+        got["records"] = await real_records(ctx)
+        return got["records"]
+
+    monkeypatch.setattr(ask_tools, "records", records)
+    looks = [("list_documents", {}), ("get_recalculation", {}), ("get_line_schedule", {"line_key": GAS_LINE})]
+    values = [("get_document_values", {"document_id": name}) for name in STATES]
+    replies = [calls(*looks), *(calls(*values[at:at + 4]) for at in range(0, len(values), 4))]
+    answer = {"answer": "harbor", "facts": [stated("harbor", ("doc:accepted", "101", "MMBtu"))]}
+    use(monkeypatch, FakeModel(*replies, answer, answer, answer))
+    assert ask_it(eid, "Which bills count?").status_code == 200
+
+    # what the calculation really added up
+    lines = got["ctx"].read["recalculation"]["calculation_lines"]
+    counts = {row["document_id"] for ln in lines for row in (ln.get("step1") or {}).get("rows") or []}
+    assert counts == {name for name, (_, counted) in STATES.items() if counted}
+
+    listed = {d["ref"].removeprefix("doc:"): d for d in got["list_documents"][""]["documents"]}
+    for name, (quantity, _) in STATES.items():
+        counted = name in counts
+        rows = listed[name].get("quantities") or []
+        assert len(rows) == (0 if name == "rejected" else 1), name
+        for row in rows:
+            assert row["quantity"] == quantity and ("in_totals" not in row) is counted, (name, row)
+            assert row["figure"].rsplit("|", 1)[-1].split(", ")[0] == ("counted" if counted else "not_counted"), row
+            assert row["accepted"] is (name not in ("waiting", "held")), row
+        shown = next(v for v in got["get_document_values"][name]["values"] if "MMBtu" in str(v["unit"]) and v["value"] == quantity)
+        assert ("in_totals" not in shown) is counted, (name, shown)
+        assert counted or shown["in_totals"].startswith("no: ")
+        held = got["records"].documents[f"doc:{name}"]
+        assert all((v.counted and not held.aside) is counted for v in held.values), (name, held)
+        assert all(v.accepted is (name not in ("waiting", "held")) for v in held.values), (name, held)
+    for name in ("twin_a", "twin_b"):  # a possible duplicate nobody has decided is still in the totals, and is flagged
+        assert got["records"].documents[f"doc:{name}"].flagged
+        assert all(v.get("possible_duplicate_or_overlap") for v in got["get_document_values"][name]["values"])
+    on_line = {row["ref"].removeprefix("doc:").split("#")[0]: row for row in got["get_line_schedule"][GAS_LINE]["values"]}
+    assert counts <= set(on_line) and {"waiting", "held"} <= set(on_line)
+    for name, row in on_line.items():
+        assert ("in_totals" not in row) is (name in counts), (name, row)
+
+
+def test_a_value_not_accepted_is_never_called_counted(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    text = seen(wired, monkeypatch, DOCS, TOTALS, ("get_document_values", {"document_id": "TacElecFeb"}))
+    assert "|counted, not accepted" not in text and "|not_counted, not accepted" in text
+    assert "no: not accepted yet" in text
+
+
+def test_our_own_messages_and_uploads_are_never_the_clients(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = scenario(wired)
+    wired.documents[0]["uploaded_by_client"] = True
+    for ask_id in ("A1", "A2", "A3"):
+        raise_and_send(eid, ask_id)
+    team = ("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, body) "
+            "SELECT org_id, id, $2, NULL, 'Robin Vale', 'team', 'A reminder.' FROM engagements WHERE id = $1::uuid RETURNING id")
+    for ask_id in ("A1", "A2"):  # a reminder of ours with a file, on both
+        reply = asyncio.run(_admin(team, eid, ask_id))[0]["id"]
+        asyncio.run(_admin("INSERT INTO request_reply_files (org_id, engagement_id, reply_id, position, file_name, content_type, size_bytes, "
+                           "sha256, storage_key) SELECT org_id, engagement_id, id, 1, 'form.pdf', 'application/pdf', 10, repeat('a', 64), "
+                           "'local-data/uploads/x/y' FROM request_replies WHERE id = $1", reply))
+    client_reply(eid, "A2", with_file=True)
+    client_reply(eid, "A3", with_file=False)
+    got: list[Any] = []
+    real = ask_tools.records
+
+    async def records(ctx: Any) -> Any:
+        got.append(await real(ctx))
+        return got[-1]
+
+    monkeypatch.setattr(ask_tools, "records", records)
+    said = {"answer": "The client has replied to request 1 [req:A1].", "facts": [stated("The client has replied to request 1", ("req:A1",), kind="state", state="replied")]}
+    model = FakeModel(calls(("list_requests", {}), ("list_documents", {})), said, said)
+    use(monkeypatch, model)
+    assert ask_it(eid, "Did the client answer?").json()["status"] == "unverified"
+    held = got[0]
+    assert {ref: counts[:2] for ref, counts in held.asked.items()} == {"req:A1": (0, 0), "req:A2": (1, 1), "req:A3": (1, 0)}
+    assert set(held.dates["req:A1"]) == {"raised", "sent"} and "the client's last reply" in held.dates["req:A2"]
+    assert [d.by_client for d in held.documents.values()].count(True) == 1 and held.documents["doc:KentGas"].by_client is True
+    shown = model.contents[1].replace("\\", "")
+    assert shown.count('"replies_from_the_client":1') == 2 and '"replies_from_the_client":0' in shown and "replyCount" not in shown
+    assert shown.count('"uploaded_by_the_client":true') == 1
+
+
+def test_a_client_response_the_team_entered_is_the_clients(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = scenario(wired)
+    raise_and_send(eid, "A1")
+    asyncio.run(_admin("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_name, author_kind, body, "
+                       "client_response) SELECT org_id, id, 'A1', 'Robin Vale', 'team', 'Dana answered by phone.', true "
+                       "FROM engagements WHERE id = $1::uuid", eid))
+    got: list[Any] = []
+    real = ask_tools.records
+
+    async def records(ctx: Any) -> Any:
+        got.append(await real(ctx))
+        return got[-1]
+
+    monkeypatch.setattr(ask_tools, "records", records)
+    words = "Request 1 is Response received"  # the words list_requests gives for its status
+    said = {"answer": f"{words} [req:A1].", "facts": [stated(words, ("req:A1",), kind="state", state="replied")]}
+    use(monkeypatch, FakeModel(calls(("list_requests", {})), said, said))
+    assert ask_it(eid, "Has the client answered?").json()["status"] != "unverified"
+    assert got[0].asked["req:A1"][:2] == (1, 0) and "the client's last reply" in got[0].dates["req:A1"]

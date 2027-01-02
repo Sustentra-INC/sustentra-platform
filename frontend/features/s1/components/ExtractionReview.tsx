@@ -468,7 +468,7 @@ export function ExtractionReview({
               reviewState: "corrected",
               // The machine's original stays visible beside the change.
               originalValue: x.originalValue ?? x.value,
-              originalAs: x.originalAs ?? (x.originalValue ? undefined : shown(x)),
+              originalAs: x.originalAs ?? (x.originalValue ? undefined : quoted(x)),
               // A Correct over a highlight leaves nothing to take back: the highlight is no longer the last word. A value
               // added by hand is taken back whole, its corrections with it.
               addedDecisionId: x.addedByHand ? x.addedDecisionId : undefined,
@@ -658,7 +658,7 @@ export function ExtractionReview({
     const v = vs[0];
     const facilityName = v.facilityId ? engagement.facilities.find((f) => f.facilityId === v.facilityId)?.name ?? null : null;
     const scope = scopeLabels(vs).join(" + ");
-    const { value, unit } = shown(v);
+    const { value, unit } = quoted(v);
     setRequestIds(vs.map((x) => x.id));
     const facLabel = facilityName ?? (v.entityLevel ? "entity-level" : "not yet known");
     setModalTarget({
@@ -1451,8 +1451,9 @@ function ValueCard({
     refocusReject.current = true;
     setRejecting(false);
   };
-  const [draftValue, setDraftValue] = useState(v.value);
-  const [draftUnit, setDraftUnit] = useState(v.unit);
+  const own = toCorrect(v);
+  const [draftValue, setDraftValue] = useState(own.value);
+  const [draftUnit, setDraftUnit] = useState(own.unit);
   const [draftReason, setDraftReason] = useState("");
   const [reasonError, setReasonError] = useState<string | null>(null);
   // A value the reading missed keeps the reason optional; replacing one that is there needs it.
@@ -1464,13 +1465,13 @@ function ValueCard({
   };
   const startEditing = () => {
     setRejecting(false);
-    setDraftValue(v.value);
-    setDraftUnit(v.unit);
+    setDraftValue(own.value);
+    setDraftUnit(own.unit);
     setDraftReason("");
     setReasonError(null);
     setEditing(true);
   };
-  const changed = draftValue.trim() !== v.value || draftUnit.trim() !== v.unit;
+  const changed = draftUnit.trim() !== own.unit || (draftValue.trim() !== own.value && !(own !== v && sameNumber(draftValue, own.value)));
   const needsUnit = hasUnit(v.methodologyFieldId, v.readUnit ?? v.unit);
   const canSave = Boolean(draftValue.trim()) && changed && !(needsUnit && !draftUnit.trim()) && !(hasValue && !draftReason.trim());
   useTyped(v.id, (editing && (changed || Boolean(draftReason.trim()))) || (rejecting && Boolean(reason.trim())), onTyped);
@@ -1498,7 +1499,7 @@ function ValueCard({
           <>
             <span className="s1-xr-val">{shown(v).value}</span>
             {shown(v).unit ? <span className="s1-xr-unit">{shown(v).unit}</span> : null}
-            {v.asPrinted?.converted ? (
+            {v.asPrinted?.converted && !correctsAsPrinted(v) ? (
               <span className="s1-xr-conv">
                 = {v.value}
                 {v.unit ? ` ${v.unit}` : ""}, used in the calculation
@@ -1730,6 +1731,26 @@ function shown(v: ReviewValue): { value: string; unit: string } {
   return v.asPrinted ?? { value: v.value, unit: v.unit };
 }
 
+/** The read's names for a quantity and a heat content: corrected in the unit the document prints, which the server converts. */
+const IN_PRINTED_UNIT = new Set(["activity_quantity", "alternate_quantity", "heat_content"]);
+
+/** Whether the server said what unit this quantity or heat content is printed in, and it was converted. */
+function correctsAsPrinted(v: ReviewValue): boolean {
+  return Boolean(v.asPrinted?.converted) && !v.asPrinted?.unitGuessed && IN_PRINTED_UNIT.has(v.methodologyFieldId ?? "");
+}
+
+/** What a correction opens with: a quantity or heat content stored in another unit as its card shows it, anything else as stored. */
+function toCorrect(v: ReviewValue): { value: string; unit: string } {
+  return correctsAsPrinted(v) && v.asPrinted ? v.asPrinted : v;
+}
+
+/** A value as it is quoted where the "used in the calculation" line does not stand beside it. */
+function quoted(v: ReviewValue): { value: string; unit: string } {
+  return v.asPrinted?.unitGuessed ? { value: v.value, unit: v.unit } : shown(v);
+}
+
+const sameNumber = (a: string, b: string) => a.trim() !== "" && Number(a.replace(/,/g, "")) === Number(b.replace(/,/g, ""));
+
 /** "was 103.7 MMBtu": the read's value in the read's unit, as printed where the untouched card shows it as printed. */
 function wasText(v: ReviewValue): string {
   const was = v.originalAs ?? { value: v.originalValue, unit: "" };
@@ -1744,7 +1765,7 @@ export function twoQuantities(items: ReviewValue[], value: ReviewValue): { prima
   const first = sibling("activity_quantity");
   const second = sibling("alternate_quantity");
   if (!first || !second) return undefined;
-  const text = (v: ReviewValue) => `${shown(v).value}${shown(v).unit ? ` ${shown(v).unit}` : ""}`;
+  const text = (v: ReviewValue) => `${quoted(v).value}${quoted(v).unit ? ` ${quoted(v).unit}` : ""}`;
   return { primary: text(first), alternate: text(second) };
 }
 
@@ -1753,7 +1774,7 @@ function pageMarks(items: ReviewValue[], documentId: string): PageMark[] {
   return items
     .filter((v) => v.documentId === documentId && (v.span || v.anchor) && !v.missing && !v.withdrawn)
     .map((v) => ({ id: v.id, span: v.span ?? null, anchor: v.anchor ?? null, rawText: v.rawText ?? null,
-      label: `${v.whatItIs}: ${shown(v).value}${shown(v).unit ? ` ${shown(v).unit}` : ""}`, reviewState: v.reviewState }));
+      label: `${v.whatItIs}: ${quoted(v).value}${quoted(v).unit ? ` ${quoted(v).unit}` : ""}`, reviewState: v.reviewState }));
 }
 
 /** What a content view (workbook, CSV, Word) needs to select values from the file. */
@@ -1843,8 +1864,8 @@ function AcceptAllDialog({
           <li key={card[0].id}>
             <span>{card[0].whatItIs}</span>
             <span className="s1-num">
-              {shown(card[0]).value}
-              {shown(card[0]).unit ? ` ${shown(card[0]).unit}` : ""}
+              {quoted(card[0]).value}
+              {quoted(card[0]).unit ? ` ${quoted(card[0]).unit}` : ""}
             </span>
           </li>
         ))}

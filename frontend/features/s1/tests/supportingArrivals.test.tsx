@@ -247,6 +247,8 @@ describe("Supporting documents after a save or replace (artboard 6), from the tr
     const row = (await screen.findByText(SEED_FILE)).closest(".s1-et-doc") as HTMLElement;
     expect(row).not.toHaveClass("s1-et-doc--new");
     expect(within(row).queryByText("New from request")).toBeNull();
+    expect(screen.getByRole("region", { name: "Supporting evidence" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("img", { name: /values waiting/ })).toHaveLength(0);
   });
 });
 

@@ -1,6 +1,7 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
 import { render, renderHook, screen, within } from "@testing-library/react";
+import { scope1Lines } from "./scope1";
 import { describe, expect, it, vi } from "vitest";
 
 const responses = vi.hoisted(() => ({ byPath: {} as Record<string, unknown> }));
@@ -98,11 +99,12 @@ describe("Verification on screen", () => {
     responses.byPath["/reference/recalculation"] = REFERENCE;
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    expect((await screen.findAllByText(NOT_IN_SCOPE)).length).toBeGreaterThan(0);
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
     expect(screen.getAllByText("Excludes categories not in scope")[0]).toHaveAttribute("title", "Process emissions");
-    const list = screen.getByRole("list", { name: "Calculation lines not in scope" });
-    expect(within(list).getByText("Lime kiln · Kent Cannery")).toBeInTheDocument();
-    expect(within(list).getByText(NOT_IN_SCOPE)).toBeInTheDocument();
+    scope1Lines(boxes, "Stationary combustion");
+    const locked = [...boxes.querySelectorAll<HTMLElement>(".s1-vp-line")].find((r) => r.textContent!.includes(NOT_IN_SCOPE));
+    expect(locked!.textContent).toContain(NOT_IN_SCOPE);
+    expect(within(locked!).queryByRole("button")).toBeNull();
   });
 });
 

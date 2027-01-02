@@ -388,8 +388,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     props.onFacilityChange(facility);
   }
 
-  /** The red dot: values still waiting on documents from requests under a node, as the server rolls them up. */
-
   function placeLabel(key: string): string {
     if (isGeneralKey(key)) {
       const category = tree?.blocks.supporting.scopes.flatMap((s) => s.categories).find((c) => c.general?.key === key);
@@ -895,6 +893,24 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     setDialog({ kind: "delete", line, documents });
   }
 
+  const summaryList = (
+    <>
+      {summaryBody()}
+      {foldersOn && props.writesEnabled && !filtered ? (
+        <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newFolder" })}>
+          <Plus aria-hidden /> New folder
+        </button>
+      ) : null}
+    </>
+  );
+  const legend = (
+    <div className="s1-et-supp__legend" aria-hidden>
+      <span className="s1-et-supp__leg-item s1-et-supp__leg-item--accepted">Accepted</span>
+      <span className="s1-et-supp__leg-item s1-et-supp__leg-item--review">To review</span>
+      <span className="s1-et-supp__leg-item s1-et-supp__leg-item--blocked">Blocked</span>
+    </div>
+  );
+
   return (
     <div className="s1-et">
       <div className="s1-et-bar">
@@ -914,6 +930,18 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             />
           </div>
         ) : null}
+        {/* PRO-170: on a tab the card under it draws no title of its own (the tab says it); what that header held sits here. */}
+        {!only && tab === "summary" ? (
+          <span className="s1-et-bar__meta">
+            <span className="s1-chip">Company-level methodology and calculation documents</span>
+            {tree.blocks.summary_counts ? (
+              <span className="s1-et-n">
+                {tree.blocks.summary_counts.documents} {tree.blocks.summary_counts.documents === 1 ? "document" : "documents"}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+        {!only && tab === "supporting" ? legend : null}
         <span className="s1-et-bar__fold">
           <button className="s1-et-fold-btn" type="button" aria-label="Expand all" onClick={() => setOpen(collectIds(tree))}>
             <IconExpandAll size={16} aria-hidden />
@@ -950,7 +978,12 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         </div>
       ) : null}
 
-      {(only ? !noMatch(summary) : tab === "summary") ? (
+      {!only && tab === "summary" ? (
+        <section className="s1-et-node s1-et-node--d0 s1-et-node--sumrow s1-et-node--bare">
+          <div className="s1-et-body">{summaryList}</div>
+        </section>
+      ) : null}
+      {only && !noMatch(summary) ? (
         <Fold
           id="b:summary"
           depth={0}
@@ -963,34 +996,21 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           className="s1-et-node--sumrow"
           icon={<IconDocument size={20} />}
         >
-          {summaryBody()}
-          {foldersOn && props.writesEnabled && !filtered ? (
-            <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newFolder" })}>
-              <Plus aria-hidden /> New folder
-            </button>
-          ) : null}
+          {summaryList}
         </Fold>
       ) : null}
 
       {(only ? !noMatch(supporting.unassigned, uploaded, lineDocs(visibleScopes)) : tab === "supporting") ? (
         <>
-        <section className="s1-et-supp" aria-labelledby="et-supp-title">
-          {/* The demo's card frame (title, legend, column headers) around the same rows. W-08's dots stay on the scopes. */}
-          <div className="s1-et-supp__head">
-            <h2 id="et-supp-title" className="s1-et-supp__title">Supporting evidence</h2>
-            <div className="s1-et-supp__legend" aria-hidden>
-              <span className="s1-et-supp__leg-item s1-et-supp__leg-item--accepted">Accepted</span>
-              <span className="s1-et-supp__leg-item s1-et-supp__leg-item--review">To review</span>
-              <span className="s1-et-supp__leg-item s1-et-supp__leg-item--blocked">Blocked</span>
+        <section className="s1-et-supp" aria-label="Supporting evidence">
+          {/* The demo's card frame around the same rows. W-08's dots stay on the scopes. With a filter by documents both
+              blocks show together, so each keeps its title; on the tab alone the title would repeat the tab (PRO-170). */}
+          {only ? (
+            <div className="s1-et-supp__head">
+              <h2 className="s1-et-supp__title">Supporting evidence</h2>
+              {legend}
             </div>
-          </div>
-          <div className="s1-et-supp__cols" aria-hidden>
-            <span>Data point</span>
-            <span>Documents</span>
-            <span />
-            <span className="s1-et-supp__col-pct">Accepted</span>
-            <span />
-          </div>
+          ) : null}
           {tree.facilities.length === 0 ? (
             <p className="s1-et-none s1-et-nofac">
               Upload the company&apos;s facility list, then accept it on Methodology review.{" "}

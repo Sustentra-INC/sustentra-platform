@@ -1,6 +1,7 @@
 /* @vitest-environment jsdom */
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { openScope1 } from "./scope1";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../document-panel/pdfText", () => ({ pageWords: async () => [] }));
@@ -632,6 +633,7 @@ describe("a session that ends", () => {
 describe("a document opened from a calculation panel", () => {
   const ACCEPTED = { document_id: "jan", record: RECORD, accepted: { by: "Casey Quinn", at: "2026-12-27T14:41:00" }, can_undo_accept: true, counted_in_total: [], other_records: [], quantity_gap: null, version: "2", fields: FIELDS };
   const panel = () => document.querySelector(".s1-vw-panel");
+  let line: HTMLElement;
   async function openOverPanel() {
     const lines = JSON.parse(JSON.stringify(calcLines).replace(/"document_id": ?"[^"]+"/g, '"document_id":"jan"'));
     let reads = 0;
@@ -646,7 +648,7 @@ describe("a document opened from a calculation panel", () => {
     window.history.replaceState(null, "", "/?view=results&e=ENG-1");
     render(<S1WorkpaperApp user={USER} />);
     await settle();
-    fireEvent.click(await screen.findByRole("button", { name: "Diesel Fuel" }));
+    line = openScope1(await screen.findByRole("region", { name: "Reported vs recomputed" }), "Mobile combustion");
     await settle();
     expect(panel()).toBeTruthy();
     fireEvent.click(within(panel() as HTMLElement).getByRole("button", { name: "2025-01-01 to 2025-12-31" }));
@@ -667,7 +669,7 @@ describe("a document opened from a calculation panel", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await settle();
     expect(panel()).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Diesel Fuel" }));
+    expect(document.activeElement).toBe(line);
   });
 
   it("Back closes the document only, and leaves the calculation line open", async () => {

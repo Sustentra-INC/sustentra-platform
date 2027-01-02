@@ -20,7 +20,7 @@ import { serverValueTotals, treeValueTotals } from "../api/dashboard";
 import type { EvidenceTree } from "../api/evidenceTree";
 import type { Recalculation } from "../api/recalculation";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
-import { VerificationWorkspace } from "../components/VerificationWorkspace";
+import { PageHarness } from "./pageHarness";
 import { useVerificationStore } from "../verification/verificationStore";
 import liveExample from "./fixtures/recalculationLive.json";
 import probeExample from "./fixtures/recalculationCompareProbes.json";
@@ -76,18 +76,23 @@ describe("built-in help", () => {
   it("describes a scope total in the words Verification draws", () => {
     const drawn = [liveExample, workbookExample, probeExample].map((response) => {
       const { lines, boxTotals } = liveResultsFromRecalculation(response as unknown as Recalculation);
-      const Screen = () => <VerificationWorkspace lines={lines} boxTotals={boxTotals} materiality={0.05} store={useVerificationStore()} />;
+      const Screen = () => <PageHarness lines={lines} boxTotals={boxTotals} store={useVerificationStore()} />;
       const view = render(<Screen />);
       const text = view.container.textContent ?? "";
       view.unmount();
       return text;
     }).join(" ");
-    for (const word of ["above materiality", "below materiality", "agrees", "Not entered", "Incomplete", "Not in scope", "Not calculated yet"]) {
+    // "Incomplete" and "Not in scope" were drawn by the Scope 1 box alone, which is now the sheet's table (PRO-197).
+    for (const word of ["above materiality", "below materiality", "agrees", "Not entered", "Not calculated yet"]) {
       expect(drawn, word).toContain(word);
       expect(help).toContain(word);
     }
     expect(help).not.toContain("Not reported");
   });
+
+  // The help still says every scope total reads in these words; the Scope 1 table draws none of them, and new help
+  // wording has to be approved first.
+  it.todo("no longer describes the Scope 1 total with words its table does not draw");
 
   it("names nothing that is gone from the screens", () => {
     for (const gone of ["Check coverage", "Extraction review", "Recalculation inputs", "Show working", "Set aside", "phase tracker", "Could not check", "tiles on Verification"]) {

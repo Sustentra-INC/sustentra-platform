@@ -63,3 +63,24 @@ describe("a fact and its quote", () => {
     expect(screen.getByText("Leased offices are excluded. Vehicles are included.")).toBeInTheDocument();
   });
 });
+
+// PRO-172: a Revert moves a decision's `by` to whoever reverted; the document side panel says who accepted.
+describe("the side panel after a Revert", () => {
+  const bob = { name: "Bob Byrne", login: "bob@acme.test" };
+  const reverted = { action: "revert", by: bob, at: "2026-11-04T08:00:00Z" };
+  const draw = (accepted?: object) => {
+    const record = { fieldId: def.fieldId, suggestion: null, decision: { status: "accepted", value: "Operational Control", by: bob, at: reverted.at, ...(accepted ? { accepted } : {}) }, history: [reverted] } as unknown as MethodologyRecord;
+    render(<ul><FieldRow layout="list" engagementId="e1" def={def} record={record} busy={false} entitiesNamed={false} onAct={vi.fn()} onOpenDocument={vi.fn()} /></ul>);
+  };
+
+  it("names who accepted", () => {
+    draw({ by: { name: "Alice Ng", login: "alice@acme.test" }, at: "2026-11-02T10:00:00Z" });
+    expect(screen.getByText(said(/^Accepted by AN ·/))).toBeInTheDocument();
+    expect(screen.queryByText(said(/BB/))).toBeNull();
+  });
+
+  it("names nobody where no Accept was kept", () => {
+    draw();
+    expect(screen.getByText(said(/^Accepted by a reviewer$/))).toBeInTheDocument();
+  });
+});
