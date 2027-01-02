@@ -879,6 +879,9 @@ def _as_records(refs: Collection[str], evidence: Evidence, sources: ask_check.So
     return out
 
 
+# a statement that a draft request comes with the answer
+_ANNOUNCES = re.compile(r"\bdraft\w*\b[^.]*\b(?:attached|below|ready|included|review|edit)\b|\b(?:attached|here is|i have|i['’]ve)\b[^.]*\b(?:draft\w*|request)\b",
+                        re.IGNORECASE)
 DRAFT = 0  # the drafted request's number in the second reading
 
 
@@ -1099,9 +1102,12 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         if draft and DRAFT not in follows:
             _note(trail, [Problem("draft:second_reading_no", "")])
             step.draft_request = []
+        attached = _as_draft(step, contacts, category_ok)
         for c in left:
             if c.number not in follows:
                 c.problems.append(Problem("second_reading_no", "The records do not show this."))
+            elif attached is None and _ANNOUNCES.search(c.text) and not any(r.startswith("req:") for r in c.refs):
+                c.problems.append(Problem("draft_not_shown", "No draft request goes with this answer."))
         wrong = [p for c in left for p in c.problems]
         kept = standing(checked, {c.number for c in checked if c.problems})
         if kept and misleads and len(kept) < len(checked):
@@ -1112,7 +1118,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
         if kept:
             shown = list(dict.fromkeys(r for c in kept for r in c.refs))
             return end("answered", as_shown(kept, evidence), citations=[evidence.refs[r].public() for r in shown],
-                       draft_request=_as_draft(step, contacts, category_ok))
+                       draft_request=attached)
         fallback = None
         if not sent_back(wrong, _told(checked, wrong)):
             return end("unverified", UNVERIFIED)

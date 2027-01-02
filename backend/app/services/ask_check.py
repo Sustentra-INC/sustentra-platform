@@ -434,7 +434,7 @@ def unknown_names(text: str, sources: Sources, vocabulary: str) -> list[str]:
     for m in _NAME.finditer(text):
         known = [holds(everywhere, w) or holds(own, w) for w in re.findall(r"[A-Z][\w'’-]{2,}", m[0])]
         opens = not text[:m.start()].strip() or text[:m.start()].rstrip()[-1] in ".:!?-\""  # its first word may be any word
-        if known and (not any(known) if opens else not all(known)):
+        if len(known) > 1 and (not any(known) if opens else not all(known)):
             out.append(m[0])
     return out
 
@@ -505,7 +505,7 @@ def check(text: str, cited: Sequence[str], sources: Sources, *, drafted: bool = 
     bare = _NAMES.sub(lambda m: " " * len(m[0]), _blank(bare, spans))
 
     years = {m[0] for m in here.months} | {int(m[:4]) for m in sources.records.months}
-    counted = {Decimal(n): r for r, x in _lists_near(cited, sources).items() for n in (x.out_of, x.count)}
+    near = _lists_near(cited, sources)
     labels = _labels(words, sources.records.sites)
 
     def _told(f: Fact) -> bool:  # the statement itself says what the figure is of, so the record it is from is plain
@@ -518,8 +518,10 @@ def check(text: str, cited: Sequence[str], sources: Sources, *, drafted: bool = 
         if facts:
             figures.append((n, facts))
             continue
-        if n.counts and not n.unit and n.value in counted:
-            added.append(counted[n.value])
+        of = re.search(r"\bof\s+(?:\S+\s+){0,4}$", bare[:n.at]) is not None  # "3 of the 11": only then is it the whole's
+        if n.counts and not n.unit and (theirs := [r for r, x in near.items() if {base(m) for m in x.members} == {base(c) for c in cited}
+                                               and (n.value == x.count or (of and n.value == x.out_of))]):
+            added.append(theirs[0])
             continue
         if (not n.unit and 1900 <= n.value <= 2100 and not n.places
                                                                 and (str(int(n.value)) in here.text or int(n.value) in years)):

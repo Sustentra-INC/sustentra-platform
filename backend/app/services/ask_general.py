@@ -317,7 +317,7 @@ def _named(text: str, names: Collection[str]) -> bool:
     """Whether ``text`` holds a name of the engagement's: whole, or one of its own words written as a name."""
 
     held = _folded(text)
-    words = {w.casefold() for w in _WORD.findall(text)[1:] if w[0].isupper()}
+    words = {re.sub(r"['’]s$", "", w.casefold()) for w in _WORD.findall(text)[1:] if w[0].isupper()}
     for name in names:
         whole = _folded(name)
         if len(whole) >= 3 and whole not in VOCABULARY | _GENERIC and not whole.isdigit() \
