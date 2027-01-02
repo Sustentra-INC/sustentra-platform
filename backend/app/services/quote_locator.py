@@ -156,7 +156,13 @@ def _over_lines(page: Any, wanted: list[str], read: _Page) -> list[dict[str, flo
         segments, owners = _segments(page)
         read.pieces = PrintedPieces(segments), owners
     pieces, owners = read.pieces
-    parts = dict.fromkeys(part for run in pieces.runs(wanted) for part in run)
+    runs = pieces.runs(wanted)
+    for run in runs:  # a heading over a figure: the figure's row cannot be told when its column prints it again
+        at, first, end = run[-1]
+        last = [token for word in pieces.segments[at].words[first:end] for token in word]
+        if not any(char.isalpha() for token in last for char in token) and len(_matches(read.tokens, last)) > 1:
+            return []
+    parts = dict.fromkeys(part for run in runs for part in run)
     return _page_rects(page, [owners[i][first:end] for i, first, end in parts])
 
 

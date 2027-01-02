@@ -187,3 +187,13 @@ def test_a_repeated_address(tmp_path: Path) -> None:
     assert isinstance(found, DocumentLine) and cited.block_id in found.source_reference["parser_block_ids"]
     two_pages = bill(tmp_path / "pages.pdf", TWO, pages=2)
     assert locate_on_pdf(two_pages, ADDRESS, None) is None
+
+
+def test_a_heading_over_a_figure_printed_twice_is_not_placed_on_the_first_row(tmp_path: Path) -> None:
+    """ "Delivered 845" may be the first row or the third, so no row is marked; an address printed twice still is."""
+
+    def rows(name: str, last: str) -> Path:
+        return bill(tmp_path / name, [(60, ["Date", "Jan 4", "Feb 6", "Mar 9"]), (200, ["Delivered", "845", "610", last])])
+
+    assert locate_on_pdf(rows("twice.pdf", "845"), "Delivered 845", 1) is None
+    assert locate_on_pdf(rows("once.pdf", "711"), "Delivered 845", 1) is not None
