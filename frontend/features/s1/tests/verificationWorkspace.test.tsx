@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { summaryKey } from "../api/comments";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
-import { VerificationWorkspace } from "../components/VerificationWorkspace";
+import { PanelHarness } from "./panelHarness";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { FacilityResult, ResultLine, SourceRef } from "../types/verificationResults";
 import { fuelByEnergy } from "../utils/calculationChains";
@@ -183,34 +183,10 @@ describe("the demo inventory", () => {
 function Harness() {
   // The demo has no server to say who examined, so its store stamps the signed-in name.
   const store = useVerificationStore({}, [], "M. Osei", true);
-  return <VerificationWorkspace lines={verificationLines} store={store} />;
+  return <PanelHarness lines={verificationLines} store={store} />;
 }
 
-describe("the Verification results page", () => {
-  it("folds boxes to their summary line and opens a line's calculation in a panel that Esc closes", () => {
-    render(<Harness />);
-    // Scope 1 starts open; the other boxes show their summary line and fold open on click.
-    const boxHead = (name: RegExp) =>
-      screen.getAllByRole("button", { name }).find((b) => b.hasAttribute("aria-expanded")) as HTMLElement;
-    const location = boxHead(/Scope 2, location-based/);
-    expect(location.getAttribute("aria-expanded")).toBe("false");
-    expect(location.textContent).toContain("+0.8% material");
-    expect(screen.queryByRole("button", { name: "Steam" })).toBeNull();
-    fireEvent.click(location);
-    expect(location.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("button", { name: "Steam" })).toBeTruthy();
-
-    // A row opens its line in the panel; Esc closes it.
-    fireEvent.click(boxHead(/Scope 2, market-based/));
-    const market = boxHead(/Scope 2, market-based/).closest(".s1-vw-box") as HTMLElement;
-    fireEvent.click(within(market).getByRole("button", { name: "Electricity" }));
-    expect(within(screen.getByRole("region", { name: "Calculation" })).getByRole("heading", { level: 2 }).textContent).toBe(
-      "Scope 2, market-based › Electricity"
-    );
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("region", { name: "Calculation" })).toBeNull();
-  });
-
+describe("the calculation panel", () => {
   it("resizes the calculation panel by its left edge and the arrow keys, maximizes it, and remembers the width for the session", () => {
     window.sessionStorage.clear();
     render(<Harness />);
@@ -240,10 +216,7 @@ describe("the Verification results page", () => {
 
   it("opens the differing facility's card and its sources, and records the examination", () => {
     render(<Harness />);
-    const gasRow = screen.getByRole("button", { name: "Natural gas" }).closest("tr") as HTMLElement;
-    expect(within(gasRow).getByText("0 of 3")).toBeTruthy();
-
-    fireEvent.click(within(gasRow).getByRole("button", { name: "Natural gas" }));
+    fireEvent.click(screen.getByRole("button", { name: "Natural gas" }));
     const calc = screen.getByRole("region", { name: "Calculation" });
     expect(within(calc).getByRole("heading", { level: 2 }).textContent).toBe("Scope 1 › Stationary combustion › Natural gas");
     expect(calc.querySelector(".s1-vw-summary")?.textContent).toBe("Reported 9,561Recomputed 9,906Difference +345");
@@ -295,9 +268,7 @@ describe("the Verification results page", () => {
 
   it("leaves biogenic CO₂ without a consolidated share", () => {
     render(<Harness />);
-    const head = screen.getAllByRole("button", { name: /Biogenic CO₂/ }).find((b) => b.hasAttribute("aria-expanded")) as HTMLElement;
-    fireEvent.click(head);
-    fireEvent.click(within(head.closest(".s1-vw-box") as HTMLElement).getByRole("button", { name: "Direct" }));
+    fireEvent.click(screen.getByRole("button", { name: "Direct" }));
     const calc = screen.getByRole("region", { name: "Calculation" });
     expect(within(calc).queryByText("Consolidated share")).toBeNull();
     expect(within(calc).queryByText("Consolidated")).toBeNull();

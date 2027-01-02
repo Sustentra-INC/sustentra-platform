@@ -49,6 +49,12 @@ function staleText(state: Pick<Signature, "stale_parts" | "stale_reason">): stri
   return `Changed since it was signed off: ${[reason, parts].filter(Boolean).join(" · ") || "something it depends on"}.`;
 }
 
+/** A calculation line's Accept in words: "Accepted by <name> · <when>". */
+export function acceptedText(signature: Pick<Signature, "name" | "initials" | "at">): string {
+  const who = signature.initials || signature.name;
+  return `Accepted by ${signature.name.includes("@") ? who : signature.name} · ${formatStampTime(signature.at)}`;
+}
+
 /** What a refused write changes beyond its message: the archive banner, the engagement list, read-only. */
 export function followSignoffRefusal(ctx: { onArchived: () => void; onEngagementGone: () => void; onForbidden: () => void }, error: unknown): void {
   const code = signoffCode(error);
@@ -174,7 +180,8 @@ export function SignOffControl({
     const who = signature.initials || signature.name;
     const when = line ? formatStampTime(signature.at) : formatSavedAt(signature.at);
     const stale = signature.stale;
-    const explain = `${line ? "Accepted by" : "Signed off as reviewer by"} ${signature.name.includes("@") ? who : signature.name} · ${when}${stale ? `. ${staleText(signature)}` : ""}`;
+    const by = line ? acceptedText(signature) : `Signed off as reviewer by ${signature.name.includes("@") ? who : signature.name} · ${when}`;
+    const explain = `${by}${stale ? `. ${staleText(signature)}` : ""}`;
     const asking = signature.mine ? confirming : null;
     return (
       <span key={signature.user_id ?? `${signature.name}|${index}`} className="s1-signoff__row">

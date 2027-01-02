@@ -50,8 +50,9 @@ describe("a scope with nothing calculated (PRO-130)", () => {
     const engagement = { ...engagementConfig, engagementId: result.engagement_id };
     const store = renderHook(() => useVerificationStore()).result.current;
     render(<BackendVerificationResults engagement={engagement} store={store} onSaveInputs={async () => {}} onError={() => false} />);
-    const box = await screen.findByRole("button", { name: /Scope 2.*location-based/i });
-    expect(box.textContent).toMatch(/RecomputedNot available/);
+    const box = (await screen.findByRole("button", { name: /Scope 2.*location-based/i })).closest<HTMLElement>(".s1-vp-box")!;
+    // Reported, then Recomputed: a dash, never 0.
+    expect(box.querySelector(".s1-vw-total")!.querySelectorAll("td")[1]!.textContent).toBe("—");
     expect(box.textContent).toContain("Awaiting review");
     cleanup();
 
@@ -63,7 +64,7 @@ describe("a scope with nothing calculated (PRO-130)", () => {
 });
 
 describe("a category with nothing reported and nothing calculated", () => {
-  it("shows the input it waits for, on its own row", async () => {
+  it("still asks for the input it waits for, with no row of its own to sit under", async () => {
     // The message sends the reviewer to "the inputs on the Fugitive emissions row": they have to be there.
     const result = structuredClone(liveExample) as unknown as Recalculation;
     for (const [key, node] of Object.entries(result.rollup!.nodes))
@@ -76,10 +77,7 @@ describe("a category with nothing reported and nothing calculated", () => {
     const engagement = { ...engagementConfig, engagementId: result.engagement_id };
     const store = renderHook(() => useVerificationStore()).result.current;
     render(<BackendVerificationResults engagement={engagement} store={store} onSaveInputs={async () => {}} onError={() => false} />);
-    const row = (await screen.findAllByText("Fugitive emissions")).map((e) => e.closest("tr")).find(Boolean)!;
-    expect(row.className).toContain("is-unreported");
-    expect(within(row).getByRole("button", { name: /1 input needed/i })).toBeTruthy();
-    expect(screen.getByLabelText("GWP of R-9999")).toBeTruthy();
+    expect(await screen.findByLabelText("GWP of R-9999")).toBeTruthy();
   });
 });
 

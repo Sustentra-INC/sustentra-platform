@@ -277,12 +277,11 @@ describe("sign-off on Verification", () => {
     ]);
     // One per calculation line, in the line's row (Stationary's is at the end of its line, so open Electricity's panel).
     const boxes = within(screen.getByRole("region", { name: "Reported vs recomputed" }));
-    fireEvent.click(boxes.getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!);
     fireEvent.click(boxes.getAllByRole("button", { name: "Electricity" })[0]);
     const lineReviews = [...document.querySelectorAll(".s1-cp-notes-col .s1-signoff__review")];
     expect(lineReviews.length).toBeGreaterThan(0);
     expect(reviewsNow().length).toBe(5 + lineReviews.length);
-    const head = scope1.closest(".s1-vw-box__headrow")!.querySelector<HTMLButtonElement>(".s1-vw-box__head")!;
+    const head = scope1.closest(".s1-vw-box__headrow")!.querySelector<HTMLButtonElement>(".s1-vp-foldbtn")!;
     const folded = head.getAttribute("aria-expanded");
     fireEvent.click(scope1);
     expect(head.getAttribute("aria-expanded")).toBe(folded);

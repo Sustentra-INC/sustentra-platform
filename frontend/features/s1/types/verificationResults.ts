@@ -55,6 +55,8 @@ export interface ResultBoxTotal {
    * a reported 0 included): the only case the box's % material turns red.
    */
   material?: boolean;
+  /** Live results: open work leaves this total a lower bound. */
+  partial?: boolean;
 }
 
 /**

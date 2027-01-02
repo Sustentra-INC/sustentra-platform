@@ -35,6 +35,7 @@ import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromi
 import type { AskDraft } from "../requests/requestsStore";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { CalculationPanels, panelHeader, panelIds } from "./CalculationPanels";
+import { getEvidenceTree, type EvidenceTree } from "../api/evidenceTree";
 import { lineTarget, reportingYear } from "./SupportingSchedule";
 import { useToast } from "./Toast";
 import { openFlagChecks, QualityChecksPanel, QualityFlagLines } from "./QualityChecksPanel";
@@ -62,9 +63,8 @@ function panelsOfRow(row: string, lines: CalculationLine[], unplaced: CalcUnplac
 }
 
 /**
- * Verification results in backend mode: the demo's boxes and calculation panel, filled from
- * the engagement's recalculation (reviewed evidence only) by the live results adapter. Its
- * inputs and data quality checks fold above the boxes.
+ * Verification in backend mode: the page's boxes and calculation panel, filled from the engagement's recalculation
+ * (reviewed evidence only) by the live results adapter, with Scope 1's rows as Supporting documents' tree has them.
  */
 
 /** What the numbers rest on, for the page's ⓘ. */
@@ -129,6 +129,8 @@ export function BackendVerificationResults({
   const askingOpen = useStillOpen(asking);
   const { show: flash, toast } = useToast();
   const [reference, setReference] = useState<RecalculationReference | null>(null);
+  // Supporting documents' tree: Scope 1's rows.
+  const [tree, setTree] = useState<EvidenceTree | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -146,9 +148,10 @@ export function BackendVerificationResults({
   useEffect(() => {
     if (!engagementId) return;
     let live = true;
-    Promise.all([getRecalculation(engagementId), getRecalculationReference()])
-      .then(([next, ref]) => {
+    Promise.all([getRecalculation(engagementId), getRecalculationReference(), getEvidenceTree(engagementId)])
+      .then(([next, ref, rows]) => {
         if (!live) return;
+        setTree(rows);
         setResult(next);
         setReference(ref);
         setLoadError(null);
@@ -315,24 +318,27 @@ export function BackendVerificationResults({
         </p>
       ) : null}
     <VerificationResults
+      engagementId={result.engagement_id}
       store={store}
       lines={live.lines}
       boxTotals={live.boxTotals}
       gasRows={live.gasRows}
+      tree={tree}
+      calcLines={result.calculation_lines ?? []}
+      tolerancePct={result.tolerance_pct}
       basis={resultsBasis(result)}
       onOpenDocument={onOpenDocument}
-      liveMateriality={result.tolerance_pct / 100}
       registerFindings
       readOnly={!canDecide}
       onSaveFinding={onSaveFinding}
       opens={new Set([...openLines, ...unplaced].map(rowOfLine))}
       focus={focused ? { row: rowOfLine(focused), key: focused.key } : undefined}
       focusBox={focusBox}
-      lineHead={(line) => {
+      detailHead={(line) => {
         const only = panelsOfRow(line.id, openLines, unplaced);
         return only.length ? panelHeader(only, openLines, unplaced, result.comparisons) : null;
       }}
-      lineDetail={(line, tools) => {
+      detail={(line, tools, lineKey) => {
         const only = panelsOfRow(line.id, openLines, unplaced);
         // No line (and no unplaced record) in this panel: the drawer keeps its facility table.
         if (!only.length) return null;
@@ -343,12 +349,12 @@ export function BackendVerificationResults({
             only={only}
             totals={{ reported, recomputed, difference: reported === null || recomputed === null ? null : recomputed - reported }}
             {...calculationProps}
-            focusLineKey={focused && rowOfLine(focused) === line.id ? focused.key : undefined}
+            focusLineKey={lineKey}
             onRegisterFinding={only[0] === "stationary" && tools.registerFinding ? () => tools.registerFinding?.() : undefined}
           />
         );
       }}
-      under={<LockedLines lines={lockedLines} />}
+      under={<LockedLines lines={lockedLines.filter((l) => l.scope !== "s1" || l.category === "biogenic")} />}
       rowExtras={rowExtras}
       inputs={
         SHOW_RECALCULATION_INPUTS_BOX ? (

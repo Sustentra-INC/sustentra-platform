@@ -926,6 +926,8 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
     ...(!locked && zeroLabels(result, spec.box as CountedAsZeroKey) ? { countedAsZero: zeroLabels(result, spec.box as CountedAsZeroKey) } : {}),
     ...(!locked && excludes.length ? { excludesLocked: excludes } : {}),
     ...(locked ? { locked: true } : {}),
+    // A source is still open, so the figure is a lower bound: a total over it (Inventory totals) does not show it.
+    ...(node.status === "partial" && !(excludes.length && !node.missing.length) ? { partial: true } : {}),
   };
 }
 
