@@ -245,3 +245,13 @@ def total(figures: Sequence[Figure], value: Any, unit: Any) -> Printed | None:
     if printed == unit or abs(worked - value) > 2 * ROUNDED * len(figures) + 1e-9 * abs(value):
         return None
     return Printed(float(value), str(unit), plain(number), word)
+
+
+def shown_as(found: Iterable[Printed], value: Any, unit: Any) -> Printed | None:
+    """The one of ``found`` the document prints for this stored figure (a number, or one typed as text), else None."""
+
+    try:
+        number = float(str(value).replace(",", "")) if not isinstance(value, bool) and value is not None else None
+    except ValueError:
+        return None
+    return next((p for p in found if number is not None and p.unit == unit and same(p.value, number)), None)

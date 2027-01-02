@@ -12,6 +12,7 @@ tree, the workpaper's value list and the record say with the model after each on
 
 from __future__ import annotations
 
+import copy
 import random
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -430,16 +431,45 @@ class Model:
         self.drop_own(self.replaceable())
         return found
 
-    def take_back_edited(self, by_values: bool) -> None:
+    def take_back_edited(self, by_values: bool, value: float | None, unit: str | None) -> None:
         """What an edit of an accepted record takes back: its Accept, and every accept or correction on the same values,
-        under that Accept or (the record read as accepted by its values) with none. A rejection stays, and a total's
-        Accept leaves what was decided on its meters."""
+        under that Accept or (the record read as accepted by its values) with none; and then any accept or correction of
+        a quantity the edited box no longer says (``value``, ``unit``), on the meters the record is of, under a total or
+        accepted one at a time before any Accept. A rejection stays, and so does a meter a person added."""
 
         edited = {*self.replaceable(), *([self.meters[0].key] if by_values else [])}
         self.take_back_replaced()
         for (key, name), entries in self.log.items():
             if key in edited and name != BASIS:  # which quantity counts is a choice, not one of the record's values
                 entries[:] = [e for e in entries if e.kind == "rejected"]
+        self.take_back_unsaid(value, unit)
+
+    def take_back_unsaid(self, value: float | None, unit: str | None) -> None:
+        total = self.is_total()
+        while True:
+            meters = [m for m in (self.meters if total else self.meters[:1])
+                      if m in self.read_meters and not (total and self.waits_beside(m))]
+            figure, said = self.base()
+            if not total and said is None:
+                said = self.meters[0].unit
+            number_differs = figure != value and not (figure is not None and value is not None and close(figure, value))
+            unit_differs = said != unit and not (total and figure is None and value is None)
+            if not number_differs and not unit_differs:
+                return
+            names = ["quantity", "second"] if number_differs or total else ["quantity"]
+            if unit_differs or total:
+                names += ["unit", *(["quantity", "second"] if "second" not in names else [])]
+            found = False
+            for m in meters:
+                for name in dict.fromkeys(names):
+                    entry = self.now(m, name)
+                    if entry is not None and entry.kind != "rejected":
+                        self.log[(m.key, name)].remove(entry)
+                        found = True
+            self.owns = {k: by for k, by in self.owns.items()
+                         if any(e.by == by for n in VALUES for e in self.log[(k, n)])}
+            if not found:
+                return
 
     def accepted(self, value: float, unit: str) -> None:
         has_second = self.shown_second()
@@ -620,15 +650,18 @@ def _make(move: str, fault: str | None, model: Model, driver: Driver, rng: rando
             value, unit = rng.choice([155, 12.5, 100.1, 150.3]), rng.choice([unit or "MMBtu", *TYPED_UNITS])
             record["quantity"] = {**record["quantity"], "number": value, "unit": unit}
         by_values = shown.get("accepted_by_values") is not None
-        takes_back = by_values or model.total is not None or bool(model.replaceable())
+        trial = copy.deepcopy(model)
+        trial.take_back_edited(by_values, value, unit)
+        takes_back = by_values or model.total is not None or bool(model.replaceable()) or any(
+            len(entries) != len(model.log.get(key, ())) for key, entries in trial.log.items())
         sent = {**(turned_over(record) if turned else record), "second_in_main": shown["second_in_main"]}
         status, body = driver.save(sent, shown["version"])
         if takes_back and lost:
             assert status == 503, (where, body)
             if fault == "after":
-                model.take_back_edited(by_values)
+                model.take_back_edited(by_values, value, unit)
             return
-        model.take_back_edited(by_values)
+        model.take_back_edited(by_values, value, unit)
         if fault == "draft":
             assert status == 503, (where, body)
             return
