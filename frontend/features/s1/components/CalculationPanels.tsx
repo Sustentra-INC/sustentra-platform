@@ -1037,6 +1037,27 @@ export function panelHeader(ids: string[], lines: CalculationLine[], unplaced: C
   };
 }
 
+/** A sign-off pill that has to break before its date is only as wide as its longer line: CSS leaves it the cell's width. */
+function fitSignOffPills(box: HTMLDivElement | null) {
+  if (!box?.firstElementChild || typeof ResizeObserver === "undefined") return;
+  const fit = () => {
+    for (const label of box.querySelectorAll<HTMLElement>(".s1-cp-signoff .s1-signoff__label")) {
+      label.style.width = "";
+      const [who, date] = Array.from(label.children) as HTMLElement[];
+      if (who && date && date.offsetTop > who.offsetTop) label.style.width = `${Math.max(who.offsetWidth, date.offsetWidth)}px`;
+    }
+  };
+  const resized = new ResizeObserver(fit);
+  resized.observe(box.firstElementChild);
+  const changed = new MutationObserver(fit);
+  changed.observe(box, { childList: true, subtree: true, characterData: true });
+  fit();
+  return () => {
+    resized.disconnect();
+    changed.disconnect();
+  };
+}
+
 export function CalculationPanels({
   lines,
   comparisons,
@@ -1142,7 +1163,7 @@ export function CalculationPanels({
                 <NoteButton target={{ type: "verification_block", key: panel.noteKey }} name={panel.title} />
               </div>
             ) : null}
-            <div className={`s1-vw-scroll s1-cp-scroll${panelLines.some((l) => l.key === openLine) ? " is-expanded" : ""}`}>
+            <div ref={fitSignOffPills} className={`s1-vw-scroll s1-cp-scroll${panelLines.some((l) => l.key === openLine) ? " is-expanded" : ""}`}>
               <table className={`s1-vw-table s1-cp-lines${claire ? "" : " s1-cp-lines--signoff"}`}>
                 <thead>
                   <tr>

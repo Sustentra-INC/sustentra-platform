@@ -4638,7 +4638,14 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-cp-signoff > .s1-signoff:not(.s1-signoff--many), .s1-cp-signoff > .s1-signoff:not(.s1-signoff--many) > .s1-signoff__row { display: contents; }
 .s1-cp-signoff > .s1-signoff.s1-signoff--many { flex: 0 1 auto; flex-direction: column; align-items: flex-end; }
 .s1-cp-signoff .s1-signoff__row, .s1-cp-signoff .s1-signoff__confirm { flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1) var(--sp-2); }
-.s1-cp-signoff .s1-state { flex-wrap: wrap; row-gap: 0; }
+/* "Accepted by" stays on one line where it fits; where it does not, the date goes under it. Each part leads with a slot
+   as wide as the separator, and the slot at the start of a line is clipped, so no line begins with a dot. */
+.s1-cp-signoff .s1-signoff__label { --sep: var(--sp-3); display: flex; flex-wrap: wrap; min-width: 0; margin-left: calc(-1 * var(--sep)); clip-path: inset(0 0 0 var(--sep)); }
+.s1-cp-signoff .s1-signoff__who::before, .s1-cp-signoff .s1-signoff__date::before { content: ""; display: inline-block; width: var(--sep); text-align: center; }
+.s1-cp-signoff .s1-signoff__date::before { content: "·" / ""; }
+.s1-cp-signoff .s1-signoff__sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A signed line asks for the width of the pill on one line (three-letter initials included); the other columns give. */
+.s1-cp-lines--signoff:has(.s1-signoff--signed) .s1-cp-notes-col { width: calc(var(--icon-button-size) * 8); }
 /* A stale line: what is said about it first, then Accept, Undo accept and Note together on the next line. */
 .s1-cp-signoff .s1-signoff__row:has(> .s1-signoff__again)::after { content: ""; order: 1; flex-basis: 100%; }
 .s1-cp-signoff:has(.s1-signoff__again) button { order: 2; }
@@ -4647,9 +4654,13 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-cp-signoff .s1-signoff > [role="alert"] { width: 0; min-width: 100%; white-space: normal; }
 /* A narrow calculation box gives the sign-off room by closing up the other columns. */
 @container (max-width: 92rem) {
-  .s1-vw-table.s1-cp-lines--signoff th, .s1-vw-table.s1-cp-lines--signoff td:not([colspan]) { padding-inline: var(--sp-1); }
-  .s1-vw-table.s1-cp-lines--signoff th { letter-spacing: 0; }
-  .s1-vw-table.s1-cp-lines--signoff td:nth-child(2):not([colspan]) { min-width: 8rem; }
+  .s1-vw-table.s1-cp-lines--signoff > thead > tr > th, .s1-vw-table.s1-cp-lines--signoff > tbody > tr:not(.s1-cp-expanded) > td { padding-inline: var(--sp-1); }
+  .s1-vw-table.s1-cp-lines--signoff > thead > tr > th { letter-spacing: 0; }
+  .s1-vw-table.s1-cp-lines--signoff > tbody > tr:not(.s1-cp-expanded):not(.s1-vw-total) > td:nth-child(2):not([colspan]) { min-width: 8rem; }
+  /* The Total row's second cell is Reported, not Facility, so it takes no Facility width. Its Difference makes up the
+     half hairline that the Examined rule takes from the lines above. */
+  .s1-vw-table.s1-cp-lines--signoff > tbody > tr.s1-vw-total > td:nth-child(2) { min-width: 0; }
+  .s1-vw-table.s1-cp-lines--signoff > tbody > tr.s1-vw-total > td:nth-child(4) { padding-right: calc(var(--sp-1) + var(--hairline-width) / 2); }
 }
 .s1-notebtn { flex: none; color: var(--ink-3); }
 .s1-notebtn.has-notes { width: auto; gap: var(--sp-1); padding-inline: var(--sp-1-5); color: var(--accent); }
