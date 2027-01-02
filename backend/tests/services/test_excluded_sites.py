@@ -444,7 +444,8 @@ def _rounded(value: Any) -> Any:
 
 
 def figures_of(docs: list[tuple[str, dict[str, Any]]], *, left: int = 0, recalculation: dict[str, Any] | None = None,
-               held: dict[str, Any] | None = None, **given: Any) -> dict[str, Any]:
+               held: dict[str, Any] | None = None, events: list[dict[str, Any]] | None = None,
+               **given: Any) -> dict[str, Any]:
     """Every figure the engagement shows: its totals, open items, lines and workpaper. The last ``left`` documents are the
     left-out site's: where one is listed as itself (a row naming it) it is not compared."""
 
@@ -463,7 +464,7 @@ def figures_of(docs: list[tuple[str, dict[str, Any]]], *, left: int = 0, recalcu
     held = {**held, "settings": {**held["settings"], "recalculation": {
         **held["settings"].get("recalculation", {}), **(recalculation or {})}}}
     service = _service(store)
-    result = service.recalculate(held, _own)
+    result = service.recalculate(held, _own, line_decisions=events)
     tree = EvidenceTreeService(store, store, store)
     monthly = {}
     for line in result["calculation_lines"]:
@@ -692,6 +693,55 @@ def correction(result: dict[str, Any], line_key: str, input_id: str, value: floa
     return []
 
 
+def corrected(seed: int) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[str, dict[str, Any]]], dict[str, Any],
+                                  tuple[str, str, float] | None]:
+    """A drawn case and one correction to make in it: (line, input, the new value)."""
+
+    kept, left, held = drawn(seed)
+    rng = random.Random(seed * 7 + 1)
+    on_road = rng.random() < 0.5  # fuel records that say their vehicle, so CH4 and N2O follow each one's distance
+    kept, left = ([(kind, {**record, **{k: (v, None) for k, v in (
+        ("vehicle_type", "Medium- and Heavy-Duty Vehicles"), ("model_year", 2018), ("distance", 900 + 100 * i),
+        ("distance_unit", "mi"))}} if on_road and kind == "CT-S1-MOBFUEL" else record)
+        for i, (kind, record) in enumerate(docs)] for docs in (kept, left))
+    held = {**held, "settings": {**held["settings"], "facilityList": {
+        **held["settings"]["facilityList"], "excluded": [RENO]}}}
+    offered = correctable(worked(kept, held))
+    if not offered:
+        return kept, left, held, None
+    line, input_id, holder = rng.choice(offered[rng.choice(sorted(offered))])
+    now = (holder.get("recomputed") or {}).get("value")
+    if not isinstance(now, int | float) or now != now:
+        return kept, left, held, None
+    return kept, left, held, (line["key"], input_id, round(abs(now) * rng.choice((0.4, 0.5, 2.0)) or 7.0, 6))
+
+
+def _replaced(events: list[dict[str, Any]]) -> str:
+    return str(events[0]["record"]["decision"]["basis"]) if events else ""
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("EXCLUDED_SITE_CASES", "40"))))
+def test_any_correction_shows_the_figures_of_the_counted_bills_alone(seed: int) -> None:
+    kept, left, held, chosen = corrected(seed)
+    if chosen is None:
+        pytest.skip("nothing on this case's lines to correct")
+    mine = correction(worked(kept, held), *chosen)
+    alone = figures_of(kept, held=held, events=mine)
+    not_left_out = {**held, "settings": {**held["settings"], "facilityList": {
+        **held["settings"]["facilityList"], "excluded": []}}}
+    for saved_on in (held, not_left_out):  # after the list was accepted, and before
+        events = correction(worked([*kept, *left], saved_on, len(left)), *chosen)
+        if saved_on is not held:
+            after = correction(worked([*kept, *left], held, len(left)), *chosen)
+            if not events or _replaced(events) != _replaced(after):
+                continue  # the screen then showed another figure (it counted that site): it is asked again
+        if not events and chosen[0].startswith("s2:purchased_energy:electricity"):
+            pytest.skip("the left-out site's own run locks the line: the expected failure below")
+        assert events
+        both = figures_of([*kept, *left], left=len(left), held=held, events=events)
+        assert differences(alone, both) == [], (chosen, saved_on is held)
+
+
 # --- the review's findings, each on its own figures ------------------------------------------------------------------
 def diesel(gallons: float, site: str) -> tuple[str, dict[str, Any]]:
     return "CT-S1-MOBFUEL", {**_fill(gallons, "2025-05-01"), "facility_name": (site, None)}
@@ -814,3 +864,18 @@ def test_the_certificates_note_stays_beside_a_left_out_bill() -> None:
     alone, both = (worked(docs, held, n) for docs, n in ((kept, 0), ([*kept, *theirs], 1)))
     assert "certificates_vs_boundary" in asks(alone)
     assert "certificates_vs_boundary" in asks(both)
+
+
+def test_a_total_typed_for_a_line_below_zero_stands_beside_left_out_bills() -> None:
+    docs = [gas(-600, "Kent Cannery"), gas(100, "Kent Cannery"), gas(-500, "Reno Depot"), gas(500, "Reno Depot")]
+    result = corrected_to(docs, 2, "activity.total", 200.0, saved_before=False)
+    alone = corrected_to(docs[:2], 0, "activity.total", 200.0, saved_before=False)
+    assert 0 < scope1(alone) and scope1(result) == pytest.approx(scope1(alone))  # was no figure at all
+
+
+@pytest.mark.xfail(strict=True, reason="Open: electricity is worked as one run per facility, the left-out site's too, "
+                                       "and a line of more than one run takes no correction")
+def test_a_site_left_out_leaves_the_electricity_line_open_to_corrections() -> None:
+    result = corrected_to([("CT-S2-ELEC", bill(500, "Kent Cannery")), ("CT-S2-ELEC", bill(100, "Reno Depot"))], 1,
+                          "activity.total", 200.0, saved_before=False)
+    assert scope2(result) > 0

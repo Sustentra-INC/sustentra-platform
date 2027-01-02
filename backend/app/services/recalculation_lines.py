@@ -676,6 +676,11 @@ class _Builder:
         try:
             found = line_shares.weighted(
                 (self._amount(bucket.family, c, sub), self.bill_shares.get(id(c.record), 100.0)) for c in contribs)
+            kept = [c for c in contribs if id(c.record) not in self.left_bills]
+            if found is None and len(kept) < len(contribs):  # with bills of sites left out: ask only if kept cancel too
+                found = line_shares.weighted(
+                    (self._amount(bucket.family, c, sub), self.bill_shares.get(id(c.record), 100.0)) for c in kept
+                ) if kept else 0.0
         except (fuel_units.UnitError, KeyError, ValueError):
             found = None  # a run that cannot be added up has no figure either
         if found is None and bucket.line is not None:

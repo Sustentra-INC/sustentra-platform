@@ -22,6 +22,7 @@ engagement:
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import math
 import re
@@ -216,6 +217,23 @@ def _unusable_message(fuel: str, entry: dict[str, Any], exc: Exception | None = 
         return (f"{head}: the emission factors for {fuel} cannot be applied to that unit without a heat content or a "
                 f"conversion. {tail}")
     return f"{head}. {str(exc).rstrip('.')}. {tail}"
+
+
+TYPED_TOTAL = "input|activity.total|recomputed"  # the decision stream of a line's typed Step 1 total
+
+
+def _replacing(record: Mapping[str, Any], shown: float, kept: float) -> Mapping[str, Any]:
+    """A typed total's decision saying it replaced ``kept``, where it says it replaced the total ``shown``."""
+
+    decision = record.get("decision") or {}
+    try:
+        basis = json.loads(decision.get("basis") or "")
+        if not math.isclose(float(basis["value"]), shown, rel_tol=1e-9, abs_tol=1e-9):
+            return record
+    except (ValueError, TypeError, KeyError):
+        return record
+    basis["value"] = kept
+    return {**record, "decision": {**decision, "basis": json.dumps(basis, separators=(",", ":"))}}
 
 
 def _set_aside(entry: dict[str, Any]) -> list[Contribution]:
@@ -1897,6 +1915,7 @@ class EngagementRecalculationService:
             self._mobile(records, inputs, period, scratch_needs, scratch_wait)
             self._electricity(records, inputs, period, scratch_needs, scratch_wait, {}, {})
             contributions = list(self._ledger.contributions)
+            shown: dict[str, float] = {}
             nets: dict[tuple[str, tuple[str, ...]], float] = {}
             gross: dict[tuple[str, tuple[str, ...]], float] = {}
             keys: dict[int, str] = {}
@@ -1906,12 +1925,14 @@ class EngagementRecalculationService:
                 if line is None or not (c.in_total or c.aside):
                     continue
                 keys[id(c)] = line.key
-                if self._nowhere(c.record):  # of a site left out: in no sum, so it neither hides nor makes a figure
-                    continue
                 if c.family == "electricity":
                     amount = c.counted / 1000 if c.unit == "kWh" else c.counted
                 else:
                     amount = fuel_units.convert_exact(c.counted, c.unit, c.sub[1])
+                # the line's Step 1 total as the screen shows it, which a total typed for the line says it replaces
+                shown[line.key] = shown.get(line.key, 0.0) + (0.0 if c.aside else amount)
+                if self._nowhere(c.record):  # of a site left out: in no sum, so it neither hides nor makes a figure
+                    continue
                 nets[(line.key, c.sub)] = nets.get((line.key, c.sub), 0.0) + amount
                 gross[(line.key, c.sub)] = gross.get((line.key, c.sub), 0.0) + abs(amount)
             parts_of: dict[str, list[float]] = {}
@@ -1924,6 +1945,11 @@ class EngagementRecalculationService:
                 by_line: dict[str, dict[str, dict[str, Any]]] = {}
                 for event in events:
                     by_line.setdefault(str(event["line_key"]), {})[str(event.get("stream"))] = event.get("record") or {}
+                for key, streams in by_line.items():
+                    found = streams.get(TYPED_TOTAL)
+                    if found and key in shown:  # the probe's lines hold no bills of sites left out
+                        kept_net = sum(net for (line_key, _), net in nets.items() if line_key == key)
+                        streams[TYPED_TOTAL] = dict(_replacing(found, shown[key], kept_net))
                 try:
                     self._ledger.contributions = [c for c in contributions if not self._nowhere(c.record)]
                     probe = recalculation_lines.build(
